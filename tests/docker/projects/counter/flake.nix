@@ -1,11 +1,7 @@
 {
   inputs = {
     flow.url = "git+http://gitlab:18081/root/coreref-flow.git?ref=fixture";
-    nixpkgs.follows = "flow/nixpkgs";
-    increment = {
-      url = "git+http://gitlab:18081/root/increment.git?ref=fixture";
-      inputs.flow.follows = "flow";
-    };
+    increment.url = "git+http://gitlab:18081/root/increment.git?ref=fixture";
   };
 
   outputs =
@@ -13,11 +9,10 @@
       self,
       flow,
       increment,
-      nixpkgs,
       ...
     }:
     let
-      inherit (nixpkgs) lib;
+      inherit (flow.inputs.nixpkgs) lib;
       mkCounter =
         step:
         flow.lib.mkProject {
@@ -65,6 +60,10 @@
           ) variants
         );
     in
+    assert flow.lib.requireSameRevision "flow" {
+      inherit flow;
+      "increment/flow" = increment.inputs.flow;
+    };
     default
     // {
       packages = lib.mapAttrs (system: packages: packages // targets system) default.packages;

@@ -1,18 +1,10 @@
 {
-  inputs = {
-    flow.url = "git+http://gitlab:18081/root/coreref-flow.git?ref=fixture";
-    nixpkgs.follows = "flow/nixpkgs";
-  };
+  inputs.flow.url = "git+http://gitlab:18081/root/coreref-flow.git?ref=fixture";
 
   outputs =
-    {
-      self,
-      flow,
-      nixpkgs,
-      ...
-    }:
+    { self, flow }:
     let
-      inherit (nixpkgs) lib;
+      inherit (flow.inputs.nixpkgs) lib;
       mkSram =
         { depth, width }:
         assert builtins.isInt depth && depth >= 2 || throw "sram: depth must be an integer >= 2";

@@ -1,25 +1,9 @@
 {
   inputs = {
     flow.url = "git+http://gitlab:18081/root/coreref-flow.git?ref=fixture";
-    nixpkgs.follows = "flow/nixpkgs";
-    increment = {
-      url = "git+http://gitlab:18081/root/increment.git?ref=fixture";
-      inputs.flow.follows = "flow";
-    };
-    counter = {
-      url = "git+http://gitlab:18081/root/counter.git?ref=fixture";
-      inputs.flow.follows = "flow";
-      inputs.increment.follows = "increment";
-    };
-    status-register = {
-      url = "git+http://gitlab:18081/root/status-register.git?ref=fixture";
-      inputs.flow.follows = "flow";
-      inputs.increment.follows = "increment";
-    };
-    sram = {
-      url = "git+http://gitlab:18081/root/sram.git?ref=fixture";
-      inputs.flow.follows = "flow";
-    };
+    counter.url = "git+http://gitlab:18081/root/counter.git?ref=fixture";
+    status-register.url = "git+http://gitlab:18081/root/status-register.git?ref=fixture";
+    sram.url = "git+http://gitlab:18081/root/sram.git?ref=fixture";
   };
 
   outputs =
@@ -35,6 +19,16 @@
       counterStep = 1;
       counterVariant = counter.lib.variants."plus-${toString counterStep}";
     in
+    assert flow.lib.requireSameRevision "flow" {
+      inherit flow;
+      "counter/flow" = counter.inputs.flow;
+      "status-register/flow" = status-register.inputs.flow;
+      "sram/flow" = sram.inputs.flow;
+    };
+    assert flow.lib.requireSameRevision "increment" {
+      "counter/increment" = counter.inputs.increment;
+      "status-register/increment" = status-register.inputs.increment;
+    };
     flow.lib.mkProject {
       name = "soc";
       source = self.outPath;

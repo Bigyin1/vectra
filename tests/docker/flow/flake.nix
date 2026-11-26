@@ -8,10 +8,7 @@
       url = "https://files.pythonhosted.org/packages/source/e/edalize/edalize-0.6.7.tar.gz";
       flake = false;
     };
-    coreref = {
-      url = "git+http://gitlab:18081/root/coreref.git?ref=fixture";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
+    coreref.url = "git+http://gitlab:18081/root/coreref.git?ref=fixture";
   };
 
   outputs =
@@ -25,6 +22,16 @@
     let
       inherit (nixpkgs) lib;
       inherit (lib) fileset;
+      requireSameRevision =
+        name: inputs:
+        let
+          revisions = builtins.mapAttrs (
+            _: input: input.rev or (input.narHash or (toString input.outPath))
+          ) inputs;
+          details = lib.mapAttrsToList (path: revision: "  ${path}: ${revision}") revisions;
+        in
+        builtins.length (lib.unique (builtins.attrValues revisions)) <= 1
+        || throw "conflicting revisions of ${name}:\n${lib.concatStringsSep "\n" details}";
       forSystems = lib.genAttrs [
         "aarch64-darwin"
         "aarch64-linux"
@@ -117,9 +124,14 @@
       }) bySystem;
       devShells = lib.mapAttrs (_: flow: { default = flow.shell; }) bySystem;
     in
+    assert requireSameRevision "nixpkgs" {
+      inherit nixpkgs;
+      "coreref/nixpkgs" = coreref.inputs.nixpkgs;
+    };
     {
       inherit apps devShells;
       packages = lib.mapAttrs (_: flow: { default = flow.cli; }) bySystem;
+      lib.requireSameRevision = requireSameRevision;
       lib.mkProject =
         config:
         let

@@ -1,11 +1,7 @@
 {
   inputs = {
     flow.url = "git+http://gitlab:18081/root/coreref-flow.git?ref=fixture";
-    nixpkgs.follows = "flow/nixpkgs";
-    increment = {
-      url = "git+http://gitlab:18081/root/increment.git?ref=fixture";
-      inputs.flow.follows = "flow";
-    };
+    increment.url = "git+http://gitlab:18081/root/increment.git?ref=fixture";
   };
 
   outputs =
@@ -15,6 +11,10 @@
       increment,
       ...
     }:
+    assert flow.lib.requireSameRevision "flow" {
+      inherit flow;
+      "increment/flow" = increment.inputs.flow;
+    };
     flow.lib.mkProject {
       name = "status-register";
       source = self.outPath;

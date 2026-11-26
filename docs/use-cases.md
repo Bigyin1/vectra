@@ -80,7 +80,18 @@ Liberty, LEF и GDS для каждой геометрии. Верхний си�
 `counter` команда `coreref-flow targets` покажет их, а
 `coreref-flow plus-3-gds` соберёт GDS выбранного варианта.
 
-Ревизию зависимости выбирает `flake.lock`. Пока SoC использует старый lock,
+Каждый проект закрепляет свои входы в `flake.lock`. SoC сверяет ревизии
+общего flow и двух вложенных входов `counter/increment` и
+`status-register/increment`. При расхождении Nix показывает пути к входам и
+их ревизии. Для локальной правки `increment` подключите одну рабочую
+директорию к обоим входам через `coreref-flow workspace`.
+
+~~~sh
+coreref-flow workspace checkout counter/increment .coreref/increment
+coreref-flow workspace add status-register/increment .coreref/increment
+~~~
+
+Пока SoC использует старый lock,
 новый коммит в репозитории макроблока не меняет сборку. После обновления lock
 Nix вычисляет стадии по новым входам. Правка RTL макроблока меняет ключ
 верхнего синтеза при использовании этого RTL. Правка одной документации

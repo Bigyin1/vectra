@@ -10,16 +10,25 @@ cp flake.lock "$lock"
 nix develop --no-update-lock-file "$baseline" --command bash -ec '
     python -c "from coreref import Project; from coreref_flow.cli import app"
     coreref-flow deps
-' | grep -F $'increment\t'
+' | grep -F $'status-register\t'
 
-"${cli[@]}" workspace checkout increment .coreref/increment
+"${cli[@]}" workspace checkout counter/increment .coreref/increment
 cp /suite/variants/increment.v .coreref/increment/rtl/increment.v
+if conflict=$("${cli[@]}" build rtl . --no-link 2>&1); then
+    printf 'An inconsistent increment checkout unexpectedly built.\n' >&2
+    exit 1
+fi
+grep -F 'conflicting revisions of increment' <<<"$conflict"
+grep -F 'counter/increment:' <<<"$conflict"
+grep -F 'status-register/increment:' <<<"$conflict"
+"${cli[@]}" workspace add status-register/increment .coreref/increment
 rtl=$("${cli[@]}" build rtl . --no-link)
 grep -rF '// Workspace override' "$rtl/hdl"
 rtl_url=$("${cli[@]}" build rtl "path:$PWD" --no-link)
 grep -rF '// Workspace override' "$rtl_url/hdl"
 cmp "$lock" flake.lock
-"${cli[@]}" workspace remove increment
+"${cli[@]}" workspace remove counter/increment
+"${cli[@]}" workspace remove status-register/increment
 locked_rtl=$("${cli[@]}" build rtl "path:$PWD" --no-link)
 test "$locked_rtl" != "$rtl_url"
 cmp "$lock" flake.lock

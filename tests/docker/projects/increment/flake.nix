@@ -1,8 +1,5 @@
 {
-  inputs = {
-    flow.url = "git+http://gitlab:18081/root/coreref-flow.git?ref=fixture";
-    nixpkgs.follows = "flow/nixpkgs";
-  };
+  inputs.flow.url = "git+http://gitlab:18081/root/coreref-flow.git?ref=fixture";
 
   outputs =
     { self, flow, ... }:

@@ -1,38 +1,62 @@
 # Evaluate the actual fixture flakes without starting GitLab or any EDA tools.
 let
   core = builtins.getFlake (toString ../..);
-  inherit (core.inputs) nixpkgs;
   inherit (nixpkgs) lib;
   experimental = import ./flow/flake.nix;
   # Use the same release as the fixture flake while replacing its GitLab input.
   flowLock = builtins.fromJSON (builtins.readFile ./flow/flake.lock);
+  nixpkgs = builtins.getFlake (builtins.flakeRefToString flowLock.nodes.nixpkgs.locked);
   flowInputs = {
     inherit nixpkgs;
     coreref = core;
     edalizeSrc = builtins.fetchTree flowLock.nodes.edalizeSrc.locked;
     verilatorPkgs = builtins.getFlake (builtins.flakeRefToString flowLock.nodes.verilatorPkgs.locked);
   };
-  flow = experimental.outputs flowInputs;
+  evalFlow =
+    inputs:
+    experimental.outputs inputs
+    // {
+      outPath = ./flow;
+      inherit inputs;
+    };
+  flow = evalFlow flowInputs;
+  mismatchedNixpkgs = evalFlow (
+    flowInputs
+    // {
+      coreref = core // {
+        inputs = core.inputs // {
+          nixpkgs = flowInputs.verilatorPkgs;
+        };
+      };
+    }
+  );
   project =
     name: args:
     let
       source = ./projects + "/${name}";
-    in
-    (import (source + "/flake.nix")).outputs (
-      {
-        self.outPath = source;
-        inherit flow nixpkgs;
+      inputs = {
+        inherit flow;
       }
-      // args
-    );
+      // args;
+    in
+    (import (source + "/flake.nix")).outputs (inputs // { self.outPath = source; })
+    // {
+      outPath = source;
+      inherit inputs;
+    };
   increment = project "increment" { };
   alternateRtl = increment.lib.mkRtl { step = 2; };
   counter = project "counter" { inherit increment; };
   status = project "status-register" { inherit increment; };
   sram = project "sram" { };
-  withConfig = overrides: {
-    lib.mkProject = config: flow.lib.mkProject (lib.recursiveUpdate config overrides);
-  };
+  withConfig =
+    overrides:
+    flow
+    // {
+      lib = flow.lib // {
+        mkProject = config: flow.lib.mkProject (lib.recursiveUpdate config overrides);
+      };
+    };
   missingScript = ./missing-dft-script;
   statusWithoutDft = project "status-register" {
     inherit increment;
@@ -46,6 +70,22 @@ let
       flow = withConfig overrides;
     };
   soc = socWith { };
+  mismatchedIncrement = project "soc" {
+    inherit sram;
+    counter = project "counter" {
+      increment = increment // {
+        rev = "other-revision";
+      };
+    };
+    status-register = status;
+  };
+  mismatchedFlow = project "counter" {
+    increment = increment // {
+      inputs.flow = flow // {
+        rev = "other-revision";
+      };
+    };
+  };
   counterPlusThree = counter.lib.variants.plus-3;
   socPlusThree = socWith {
     dependencies =
@@ -86,7 +126,7 @@ let
     (project "soc" {
       inherit counter sram;
       status-register = status;
-      flow = experimental.outputs (
+      flow = evalFlow (
         flowInputs
         // {
           # Evaluation only. A different source must affect the verification environments.
@@ -139,6 +179,9 @@ in
   check =
     assert import ./component-selection.nix { inherit lib; };
     assert builtins.attrNames core.lib == [ "mkStage" ];
+    assert !(builtins.tryEval mismatchedNixpkgs).success;
+    assert !(builtins.tryEval mismatchedIncrement).success;
+    assert !(builtins.tryEval mismatchedFlow).success;
     assert builtins.attrNames soc.apps.${system} == [ "flow" ];
     assert lib.isDerivation soc.devShells.${system}.default;
     assert lib.hasSuffix "-soc-dft/hdl" synth;
