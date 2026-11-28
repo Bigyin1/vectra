@@ -8,11 +8,11 @@ from unittest.mock import patch
 
 import pytest
 
-from coreref_flow.stages.memory import generate
-from coreref_flow.stages.netlist_check import check_synthesis
-from coreref_flow.stages.physical_lint import check_inputs
-from coreref_flow.stages.rtl import assemble, assemble_dft, read_defines, read_source_list
-from coreref_flow.stages.verification import simulate
+from coreref.stages.memory import generate
+from coreref.stages.netlist_check import check_synthesis
+from coreref.stages.physical_lint import check_inputs
+from coreref.stages.rtl import assemble, assemble_dft, read_defines, read_source_list
+from coreref.stages.verification import simulate
 
 
 def test_rtl_preserves_the_declared_source_order(tmp_path: Path) -> None:
@@ -43,7 +43,7 @@ def test_hierarchical_dft_output_excludes_other_modules(tmp_path: Path) -> None:
     (own / "design.v").write_text("module design; endmodule\n")
     (tmp_path / "dft_module.v").write_text("module scan_output; endmodule\n")
 
-    with patch("coreref_flow.stages.rtl.subprocess.run") as tcl:
+    with patch("coreref.stages.rtl.subprocess.run") as tcl:
         assemble_dft(tmp_path, tmp_path / "stage.log", {})
 
     assert tcl.call_args.args[0] == ["tclsh", "script", "dft_module.v", "files/000000/design.v"]
@@ -59,7 +59,7 @@ def test_hierarchical_dft_output_excludes_other_modules(tmp_path: Path) -> None:
 def test_dft_propagates_a_tcl_error(tmp_path: Path) -> None:
     (tmp_path / "files").touch()
     with (
-        patch("coreref_flow.stages.rtl.subprocess.run", side_effect=CalledProcessError(1, "tclsh")),
+        patch("coreref.stages.rtl.subprocess.run", side_effect=CalledProcessError(1, "tclsh")),
         pytest.raises(CalledProcessError),
     ):
         assemble_dft(tmp_path, tmp_path / "stage.log", {})
@@ -73,7 +73,7 @@ def test_non_power_of_two_sram_depth(tmp_path: Path) -> None:
     assert source.read_text() == "sram_5x4; address_bits=3"
 
 
-def test_simulation_passes_ordered_sources_and_defines_to_edalize(tmp_path: Path) -> None:
+def test_simulation_passes_ordered_sources_and_defines_to_verilator(tmp_path: Path) -> None:
     directory = tmp_path / "rtl"
     directory.mkdir()
     (directory / "sources.f").write_text("z.v\na.sv\n", encoding="utf-8")
@@ -83,24 +83,24 @@ def test_simulation_passes_ordered_sources_and_defines_to_edalize(tmp_path: Path
     def run_tool(
         command: list[str], *, stdout: BinaryIO, **_kwargs: object
     ) -> CompletedProcess[bytes]:
-        if command[0] == "./Vtestbench":
+        if command[0] == "./obj_dir/Vtestbench":
             stdout.write(b"PASS\n")
         return CompletedProcess(command, 0)
 
-    with patch("edalize.flows.edaflow.run", side_effect=run_tool) as tool:
+    with patch("coreref.stages.verification.subprocess.run", side_effect=run_tool) as tool:
         simulate(
             tmp_path,
             tmp_path / "stage.log",
             {"defines": ["TB_STEP=2", 'TB_LABEL="hello world"', "DFT"]},
         )
 
-    options = (tmp_path / "verification.vc").read_text(encoding="utf-8").splitlines()
-    sources = [line for line in options if line.endswith((".v", ".sv"))]
+    options = tool.call_args_list[0].args[0]
+    assert options[0] == "verilator"
+    sources = [option for option in options if option.endswith((".v", ".sv"))]
     assert sources == ["rtl/z.v", "rtl/a.sv", "testbench.sv"]
-    assert {"--binary", "--assert", '-DTB_STEP="2"', '-DLIBRARY="2"', "-DDFT=1"}.issubset(options)
-    assert r'-DTB_LABEL="\"hello world\""' in options
-    assert tool.call_args_list[0].args[0][0] == "make"
-    assert tool.call_args_list[1].args[0] == ["./Vtestbench"]
+    assert {"--binary", "--assert", "-DTB_STEP=2", "-DLIBRARY=2", "-DDFT"}.issubset(options)
+    assert '-DTB_LABEL="hello world"' in options
+    assert tool.call_args_list[1].args[0] == ["./obj_dir/Vtestbench"]
     assert (tmp_path / "simulation.log").read_bytes() == b"PASS\n"
 
 

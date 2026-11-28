@@ -5,22 +5,16 @@ on:
 permissions:
   contents: read
 jobs:
-  quality:
+  nix:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
         with:
-          version: "0.13.4"
-      - run: uv sync --frozen
-      - run: make check unit build
-  integration:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
+          fetch-depth: 0
       - uses: cachix/install-nix-action@v31
         with:
           set_as_trusted_user: false
           enable_kvm: false
-      - run: make integration integration-graph integration-ip
+      - run: nix flake check -L
+      - run: nix develop --command bash tests/integration/cache.sh

@@ -29,7 +29,7 @@ in {
 }
 ~~~
 
-Проект передаёт Flow пути к RTL и SDC. `nix build .#netlist` запускает синтез.
+Пример передаёт маршруту пути к RTL и SDC. `nix build .#netlist` запускает синтез.
 `nix build .#lef` выполняет физическую реализацию при промахе кэша. При наличии
 LEF в кэше Nix скачивает этот выход. Изменение SDC меняет
 рецепт `layout`. Рецепт `synth` зависит от Verilog и своего инструмента.
@@ -40,13 +40,13 @@ LEF в кэше Nix скачивает этот выход. Изменение S
 
 ## Выбор RTL по параметрам
 
-Тестовый проект `increment` предоставляет `mkRtl`. Опция `step` выбирает файл
+Проект из `examples/increment` объявляет функцию `mkIncrement`. Опция `step` выбирает файл
 с реализацией шага и define для тестбенча.
 
 ~~~nix
-variant = increment.lib.mkRtl { step = 2; };
-rtl = variant.packages.${system}.rtl;
-simulation = variant.packages.${system}.simulate;
+variant = mkIncrement { step = 2; };
+rtl = variant.packages.rtl;
+simulation = variant.packages.simulate;
 ~~~
 
 Вход `rtl` стадии симуляции подключён через `rtl.artifacts.out`. При сборке
@@ -72,30 +72,16 @@ Liberty, LEF и GDS для каждой геометрии. Верхний си�
 макроблока с флагом Yosys `-lib`. Если поставщик уже предоставляет Verilog-файл
 с портами, проект может передать его в `rtl.blackbox`.
 
-У `counter` есть два готовых варианта с одинаковым интерфейсом.
-`counter.lib.variants.plus-1` увеличивает счётчик на 1, а
-`counter.lib.variants.plus-3` увеличивает его на 3. SoC подключает один
-из них в `dependencies` через `counterVariant.lib.componentFor system`.
-Каждая конфигурация предоставляет свои цели. В окружении проекта
-`counter` команда `coreref-flow targets` покажет их, а
-`coreref-flow plus-3-gds` соберёт GDS выбранного варианта.
+У `counter` есть два варианта с одинаковым интерфейсом. Параметр `step`
+задаёт приращение на 1 или на 3. SoC выбирает один вариант через параметр
+`counterStep`. Каждая конфигурация имеет свои цели, например
+`nix run . -- counter-plus-3-gds`.
 
-Каждый проект закрепляет свои входы в `flake.lock`. SoC сверяет ревизии
-общего flow и двух вложенных входов `counter/increment` и
-`status-register/increment`. При расхождении Nix показывает пути к входам и
-их ревизии. Для локальной правки `increment` подключите одну рабочую
-директорию к обоим входам через `coreref-flow workspace`.
-
-~~~sh
-coreref-flow workspace checkout counter/increment .coreref/increment
-coreref-flow workspace add status-register/increment .coreref/increment
-~~~
-
-Пока SoC использует старый lock,
-новый коммит в репозитории макроблока не меняет сборку. После обновления lock
-Nix вычисляет стадии по новым входам. Правка RTL макроблока меняет ключ
-верхнего синтеза при использовании этого RTL. Правка одной документации
-при тех же входах позволяет переиспользовать ранее собранный netlist.
+Ревизия флейка закрепляет исходники всех примеров, а его `flake.lock`
+закрепляет внешние входы. Nix выбирает зависимости по ссылкам на деривации.
+Правка файлов стадии меняет её ключ и ключи потребителей результата.
+Проверка графа демонстрирует, что замена Tcl размещения сохраняет
+деривации синтеза и floorplan.
 
 ## Бэкенд до готовности DFT
 

@@ -5,29 +5,21 @@ build-backend = "hatchling.build"
 [project]
 name = "coreref"
 version = "0.1.0"
-description = "Framework for Nix build stages implemented in Python"
+description = "Experimental RTL-to-GDS flow with Nix and Python"
 readme = "README.md"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = ["typer>=0.24"]
 
-[dependency-groups]
-dev = [
-    "pytest>=8.4",
-    "pytest-cov>=6",
-    "ruff>=0.14",
-    "mypy>=1.18",
-    "edalize==0.6.7",  # Match the Flow fixture's Edalize.
-    "typer==0.24.0",  # Match the Flow fixture's Typer from nixpkgs.
-]
+[project.scripts]
+coreref-flow = "coreref.cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/coreref"]
 
 [tool.ruff]
-required-version = ">=0.17.2,<0.18"
 target-version = "py310"
 line-length = 100
-src = ["src", "tests/docker/flow/src"]
+src = ["src"]
 
 [tool.ruff.lint]
 preview = true
@@ -57,11 +49,11 @@ max-statements = 40
 [tool.mypy]
 python_version = "3.10"
 strict = true
-mypy_path = ["src", "tests/docker/flow/src"]
+mypy_path = ["src"]
 explicit_package_bases = true
 files = ["src", "tests"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["tests/docker/flow/src"]
+pythonpath = ["src"]
 addopts = "-ra"

@@ -1,0 +1,20 @@
+services:
+  gitlab:
+    image: gitlab/gitlab-ce@sha256:d3727f8b1a1ee6de44916bb9113f3dc40339dba2d6a6ad6ef331d0f239004056
+    hostname: gitlab
+    shm_size: 256m
+    ports:
+      - "127.0.0.1:${COREFREF_TEST_GITLAB_PORT:-18081}:${COREFREF_TEST_GITLAB_PORT:-18081}"
+    environment:
+      GITLAB_OMNIBUS_CONFIG: |
+        external_url 'http://127.0.0.1:${COREFREF_TEST_GITLAB_PORT:-18081}'
+        puma['worker_processes'] = 0
+        sidekiq['concurrency'] = 5
+        prometheus_monitoring['enable'] = false
+        gitlab_kas['enable'] = false
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:${COREFREF_TEST_GITLAB_PORT:-18081}/-/readiness"]
+      interval: 5s
+      timeout: 5s
+      start_period: 90s
+      retries: 36

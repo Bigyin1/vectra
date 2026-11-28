@@ -1,12 +1,18 @@
-# Exercise named outputs and separate stage environments.
+# Checks exposed by the root flake.
 {
   pkgs,
-  coreref,
   mkStage,
+  mkProject,
+  projectFor,
+  python,
+  examples,
 }:
 let
   inherit (pkgs) lib;
-  runtime = import ./runtime.nix { inherit pkgs coreref; };
+  runtime = import ./runtime.nix {
+    inherit pkgs;
+    coreref = python.package;
+  };
   stage = mkStage {
     inherit pkgs;
     python = _: runtime;
@@ -46,6 +52,11 @@ let
     outputs.out = "result.txt";
   };
   producerDrv = builtins.unsafeDiscardStringContext producer.package.drvPath;
+  licensed =
+    (import ./licensed.nix {
+      inherit pkgs mkStage;
+      coreref = python.package;
+    }).licensed-test;
   fails = value: !(builtins.tryEval (builtins.deepSeq value true)).success;
   stageWithOutput =
     path:
@@ -64,11 +75,46 @@ assert lib.all (path: fails (stageWithOutput path).package.drvPath) [
 ];
 assert lib.hasSuffix "/results dir/data.txt" (stageWithOutput "results dir/data.txt").artifacts.out;
 assert builtins.hasAttr producerDrv (builtins.getContext materialized.package.stagePlan);
+assert licensed.requiredSystemFeatures == [ "coreref-eda-test-v1" ];
+assert licensed.__noChroot;
 {
+  python =
+    pkgs.runCommand "coreref-python-checks"
+      {
+        nativeBuildInputs = [
+          python.development
+          pkgs.ruff
+        ];
+        src = lib.fileset.toSource {
+          root = ../..;
+          fileset = lib.fileset.unions [
+            ../../pyproject.toml
+            (lib.fileset.fileFilter (file: !file.hasExt "pyc") ../../src)
+            (lib.fileset.fileFilter (file: file.hasExt "py") ../.)
+          ];
+        };
+      }
+      ''
+        cp -R "$src/." .
+        ruff check .
+        ruff format --check .
+        mypy
+        pytest
+        coreref-flow --help > "$out"
+      '';
+
   stage-graph = pkgs.runCommand "coreref-stage-graph-test" { } ''
     test "$(cat ${materialized.artifacts.out})" = "producer consumer ok"
     test "$(cat ${lib.getOutput "summary" producer.package}/summary.txt)" = "producer"
     test "$(cat ${consumeDirectories.artifacts.out})" = "data producer"
     touch "$out"
   '';
+}
+// import ./flow.nix {
+  inherit
+    pkgs
+    mkProject
+    projectFor
+    examples
+    ;
 }
