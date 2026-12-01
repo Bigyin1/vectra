@@ -7,9 +7,9 @@ from functools import partial
 import pytest
 from pytest_benchmark.fixture import BenchmarkFixture
 
-from coreref.api.graph import Graph
-from coreref.api.records import InstalledRecord
 from tests.performance.support import Content, Registry, check_files, fetch, graph_setup
+from vectra._internal.dependency_graph import Graph
+from vectra.api.records import Record
 
 pytestmark = [pytest.mark.performance, pytest.mark.conan_remote]
 
@@ -37,15 +37,13 @@ def test_full_tree(
     assert all((r.source is not None) == (sources and r.has_source) for r in records)
 
 
-def incremental_fetch(graph: Graph) -> tuple[InstalledRecord, ...]:
-    selected = graph.ordered_refs(graph.requirements[-1])
+def incremental_fetch(graph: Graph) -> tuple[Record, ...]:
+    root = graph.requirements[-1]
+    selected = (*(record.ref for record in graph.dependencies(root)), root)
     first = graph.get_with_sources(selected)
-    remaining = tuple(
-        ref for ref in graph.ordered_refs(graph.record.ref)[:-1] if ref not in selected
-    )
-    rest = graph.get_with_sources(remaining)
+    all_records = graph.get_with_sources()
     assert graph.get_with_sources(selected) == first
-    return first + rest
+    return all_records
 
 
 @pytest.mark.parametrize("state", ["cold", "disk"])

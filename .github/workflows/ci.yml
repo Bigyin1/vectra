@@ -23,8 +23,8 @@ jobs:
         with:
           version: "0.13.4"
       - run: uv sync --frozen
-      - run: uv run --frozen pytest -m 'not conan_remote and not performance' --cov=coreref
-      - run: uv run --frozen pytest -m 'conan_remote and not performance' --cov=coreref --cov-append --cov-fail-under=95
+      - run: uv run --frozen pytest -m 'not conan_remote and not performance' --cov=vectra
+      - run: uv run --frozen pytest -m 'conan_remote and not performance' --cov=vectra --cov-append --cov-fail-under=95
   performance:
     runs-on: ubuntu-latest
     timeout-minutes: 20

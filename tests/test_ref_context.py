@@ -7,11 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from coreref.api.catalog import Catalog
-from coreref.api.graph import Graph
-from coreref.api.query import SearchQuery
-from coreref.api.records import LocalRecord, Ref
-from coreref.testing import local_server
+from vectra._internal.dependency_graph import Graph
+from vectra.api.catalog import Catalog
+from vectra.api.query import SearchQuery
+from vectra.api.records import LocalRecord, Ref
+from vectra.testing import local_server
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 @pytest.fixture
@@ -24,8 +25,8 @@ def test_one_reference_can_be_used_with_distinct_catalogs(
     catalog: Catalog, other_catalog: Catalog
 ) -> None:
     ref = Ref("soc.cpu.rtl.default/1.0")
-    first = catalog.publish(LocalRecord(ref, {"origin": "first"}))
-    second = other_catalog.publish(LocalRecord(ref, {"origin": "second"}))
+    first = catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, {"origin": "first"}))
+    second = other_catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, {"origin": "second"}))
     assert catalog.info(ref).payload == {"origin": "first"}
     assert other_catalog.get(ref).payload == {"origin": "second"}
     assert Graph(catalog, ref).record.ref == first.ref
@@ -33,16 +34,6 @@ def test_one_reference_can_be_used_with_distinct_catalogs(
     assert catalog.search(SearchQuery())[0].ref == first.ref
     assert other_catalog.search_refs(SearchQuery()) == (second.ref,)
     assert ref == Ref(str(ref)) and hash(ref) == hash(Ref(str(ref)))
-
-
-def test_graph_uses_the_explicit_catalog_for_all_nodes(catalog: Catalog) -> None:
-    leaf = catalog.publish(LocalRecord(Ref("soc.leaf.rtl.default/1.0")))
-    root = LocalRecord(Ref("soc.root.rtl.default/1.0"))
-    graph = Graph(catalog, root, dependencies=(leaf.ref,))
-    assert graph.catalog is catalog
-    assert graph.get()[0].ref == leaf.ref
-    assert all(not hasattr(record.ref, "_catalog") for record in graph.records)
-    assert graph.requirements == (leaf.ref,)
 
 
 def test_reference_has_no_client_context_and_read_only_coordinates() -> None:

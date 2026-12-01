@@ -12,10 +12,11 @@ import pytest
 from conan.tools.scm import Git  # type: ignore[import-untyped]
 from requests.sessions import Session
 
-from coreref._internal.recipe import StoredRecipe
-from coreref.api.query import SearchQuery
-from coreref.api.records import LocalRecord
 from tests.performance.support import Registry, Shape, check_files
+from vectra._internal.recipe import StoredRecipe
+from vectra.api.query import SearchQuery
+from vectra.api.records import LocalRecord
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 pytestmark = [pytest.mark.performance, pytest.mark.conan_remote]
 
@@ -52,6 +53,7 @@ def test_lock_keeps_revision_without_preselection(registry: Registry, tmp_path: 
     lock = dataset.resolve(reader).create_lockfile(tmp_path / "project.lock")
     original = dataset.records[-1].ref
     newer = registry.publisher.publish(
+        FIXTURE_RECIPE,
         LocalRecord(original.without_revision(), payload={"new": True}),
         dependencies=(dataset.records[0].ref,),
     )
@@ -66,10 +68,8 @@ def test_lock_keeps_revision_without_preselection(registry: Registry, tmp_path: 
 
 def test_incremental_install_budget(registry: Registry) -> None:
     graph = registry.dataset("shared", 8, "mixed").resolve(registry.reader())
-    selected = graph.ordered_refs(graph.requirements[-1])
-    remaining = tuple(
-        ref for ref in graph.ordered_refs(graph.record.ref)[:-1] if ref not in selected
-    )
+    root = graph.requirements[-1]
+    selected = (*(record.ref for record in graph.dependencies(root)), root)
     with (
         patch.object(graph.catalog._client, "run", wraps=graph.catalog._client.run) as commands,
         patch.object(Session, "send", autospec=True, side_effect=Session.send) as requests,
@@ -78,8 +78,8 @@ def test_incremental_install_budget(registry: Registry) -> None:
     ):
         first = graph.get_with_sources(selected)
         assert clones.call_count == sum(record.has_source for record in first)
-        rest = graph.get_with_sources(remaining)
-        assert clones.call_count == sum(record.has_source for record in first + rest)
+        all_records = graph.get_with_sources()
+        assert clones.call_count == sum(record.has_source for record in all_records)
         assert [call.args[0] for call in commands.call_args_list] == ["install", "install"]
         archives = [
             call.args[1].url
@@ -89,13 +89,11 @@ def test_incremental_install_budget(registry: Registry) -> None:
         assert len(archives) == len(set(archives)), "Repeated binary download"
         commands.reset_mock()
         requests.reset_mock()
-        by_ref = {record.ref: record for record in first + rest}
-        assert graph.get_with_sources() == tuple(
-            by_ref[ref] for ref in graph.ordered_refs(graph.record.ref)[:-1]
-        )
+        assert graph.get_with_sources() == all_records
+        assert graph.get_with_sources(selected) == first
         assert not commands.called and not requests.called
         assert reads.call_count == 0
-    check_files(first + rest, sources=True)
+    check_files(all_records, sources=True)
 
 
 @pytest.mark.parametrize("sources", [False, True], ids=["files-only", "with-sources"])
@@ -121,7 +119,7 @@ def test_full_install_budget(registry: Registry, *, sources: bool) -> None:
 def test_search_refs_reads_no_recipes(registry: Registry) -> None:
     dataset = registry.dataset("wide", 100)
     reader = registry.reader()
-    query = SearchQuery(namespace=dataset.namespace, view="rtl")
+    query = SearchQuery(namespace=dataset.namespace, team="rtl")
     with (
         patch.object(reader._client, "run", wraps=reader._client.run) as commands,
         recipe_reads() as reads,
@@ -141,11 +139,6 @@ def test_snapshot_queries_do_not_perform_io(registry: Registry) -> None:
         patch.object(Session, "send", side_effect=AssertionError("Network I/O")),
         patch.object(StoredRecipe, "__init__", side_effect=AssertionError("Recipe I/O")),
     ):
-        assert graph.networkx is graph.networkx
-        order = graph.ordered_refs(graph.record.ref)
-        assert graph.ordered_refs(graph.record.ref) is order
-        stops = (graph.requirements[-1],)
-        pruned = graph.ordered_refs(graph.record.ref, stop_at=stops)
-        assert graph.ordered_refs(graph.record.ref, stop_at=stops) is pruned
-        assert len(graph.dependencies(transitive=True)) == 32
-        assert all(graph.info(ref).ref == ref for ref in order)
+        assert graph.edges is graph.edges
+        assert len(graph.dependencies()) == 32
+        assert all(graph.info(record.ref) is record for record in graph.records)

@@ -6,31 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from coreref._internal.types import NativeGraph
-from coreref.api.catalog import Catalog
-from coreref.api.graph import Graph
-from coreref.api.records import JSON, LocalRecord, Ref
 from tests.test_models import UserPayload
-
-
-def test_graph_shares_the_mutable_project_without_encoding_payload(
-    catalog: Catalog, tmp_path: Path
-) -> None:
-    items: list[JSON] = ["original"]
-    payload = UserPayload({"items": items})
-    local = LocalRecord(
-        Ref("soc.top.rtl.default/1.0"), payload, files={"report": tmp_path / "original.txt"}
-    )
-    graph = Graph(catalog, local)
-    assert graph.record is local and graph.records[0] is local
-    assert payload.calls == 0
-    items.append("changed")
-    local.files.clear()
-    local.source = tmp_path
-    assert graph.record.payload is payload
-    assert graph.record.files == {} and graph.record.source == tmp_path
-    assert Graph(catalog, local).record is local
-    assert payload.calls == 0
+from vectra._internal.types import NativeGraph
+from vectra.api.catalog import Catalog
+from vectra.api.errors import CatalogError
+from vectra.api.query import SearchQuery
+from vectra.api.records import LocalRecord, Ref
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_publish_snapshots_before_conan_commands(
@@ -46,14 +28,16 @@ def test_publish_snapshots_before_conan_commands(
     )
     export = catalog._client.export_package
 
-    def change_inputs(directory: Path, *, lockfile: Path | None = None) -> NativeGraph:
+    def change_inputs(
+        path: Path, *, lockfile: Path | None = None, output: Path | None = None
+    ) -> NativeGraph:
         local.payload = {"changed": True}
         local.files = {}
         payload.data = None
-        return export(directory, lockfile=lockfile)
+        return export(path, lockfile=lockfile, output=output)
 
     monkeypatch.setattr(catalog._client, "export_package", change_inputs)
-    stored = catalog.publish(local)
+    stored = catalog.publish(FIXTURE_RECIPE, local)
     assert payload.calls == 1
     assert stored.payload == {"original": True}
     assert stored.files["report"].read_text() == "report"
@@ -61,29 +45,24 @@ def test_publish_snapshots_before_conan_commands(
     assert local.payload == {"changed": True} and local.files == {}
 
 
-def test_construction_resolves_once_and_keeps_the_working_record(
-    catalog: Catalog, monkeypatch: pytest.MonkeyPatch
+def test_changed_artifact_prevents_publication(
+    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    dependency = catalog.publish(
-        LocalRecord(Ref.from_fields("soc", "leaf", "rtl", "default", "1.0"))
-    )
-    local = LocalRecord(Ref.from_fields("soc", "top", "rtl", "default", "1.0"))
-    resolve = catalog._client.graph
-    calls = 0
+    artifact = tmp_path / "report.txt"
+    artifact.write_text("before")
+    local = LocalRecord(Ref("soc.top.be.report/1.0"), files={"report": artifact})
+    export = catalog._client.export_package
 
-    def change_inputs(
-        directory: Path, *, lockfile: Path | None = None, update: bool = False
+    def change_file(
+        path: Path, *, lockfile: Path | None = None, output: Path | None = None
     ) -> NativeGraph:
-        nonlocal calls
-        calls += 1
-        local.payload = {"edited": True}
-        return resolve(directory, lockfile=lockfile, update=update)
+        artifact.write_text("after")
+        return export(path, lockfile=lockfile, output=output)
 
-    monkeypatch.setattr(catalog._client, "graph", change_inputs)
-    project = Graph(catalog, local, dependencies=(dependency.ref,))
-    assert calls == 1
-    assert project.networkx.number_of_edges() == 1
-    assert project.info(local.ref) is local and project.record.payload == {"edited": True}
-    assert project.ordered_refs(local.ref) == (dependency.ref, local.ref)
-    assert project.ordered_refs(local.ref) == (dependency.ref, local.ref)
-    assert calls == 1
+    with monkeypatch.context() as patch:
+        patch.setattr(catalog._client, "export_package", change_file)
+        with pytest.raises(CatalogError, match="prepare the package"):
+            catalog.publish(FIXTURE_RECIPE, local)
+    assert catalog.search_refs(SearchQuery(component="top")) == ()
+    published = catalog.publish(FIXTURE_RECIPE, local)
+    assert published.files["report"].read_text() == "after"

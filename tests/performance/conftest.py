@@ -8,8 +8,8 @@ from importlib.metadata import version
 import pytest
 from pytest_benchmark.fixture import BenchmarkFixture
 
-from coreref.testing import local_server
 from tests.performance.support import Registry
+from vectra.testing import local_server
 
 
 @pytest.fixture(scope="session")
@@ -23,6 +23,4 @@ def registry(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Registry]:
 def report_environment(request: pytest.FixtureRequest) -> None:
     if "benchmark" in request.fixturenames:
         benchmark: BenchmarkFixture = request.getfixturevalue("benchmark")
-        benchmark.extra_info.update(
-            {name: version(name) for name in ("conan", "coreref", "networkx")}
-        )
+        benchmark.extra_info.update({name: version(name) for name in ("conan", "vectra")})

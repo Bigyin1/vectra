@@ -8,12 +8,13 @@ from pathlib import Path
 
 import pytest
 
-from coreref._internal.recipe import LocalRecipe
-from coreref._internal.types import NativeGraph
-from coreref.api.catalog import Catalog
-from coreref.api.errors import CatalogError, Conflict, InvalidPackage
-from coreref.api.graph import Graph
-from coreref.api.records import LocalRecord, Record, Ref
+from tests.native_recipes import LocalRecipe
+from vectra._internal.dependency_graph import Graph
+from vectra._internal.types import NativeGraph
+from vectra.api.catalog import Catalog
+from vectra.api.errors import CatalogError, Conflict, InvalidPackage
+from vectra.api.records import LocalRecord, Record, Ref
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_sources_and_files_are_fetched_once_without_project_lockfile(
@@ -25,14 +26,16 @@ def test_sources_and_files_are_fetched_once_without_project_lockfile(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     leaf = catalog.publish(
+        FIXTURE_RECIPE,
         LocalRecord(
             Ref.from_fields("soc", "leaf", "rtl", "default", "1.0"),
             source=checkout,
-        )
+        ),
     )
     artifact = tmp_path / "report.txt"
     artifact.write_text("report")
     parent = catalog.publish(
+        FIXTURE_RECIPE,
         LocalRecord(
             Ref.from_fields("soc", "parent", "rtl", "default", "1.0"),
             source=checkout,
@@ -64,17 +67,22 @@ def test_sources_and_files_are_fetched_once_without_project_lockfile(
     assert graph.get_with_sources((leaf.ref,))[0] is fetched[1]
     assert graph.get_with_sources(()) == ()
     assert all(
-        not hasattr(record, "source") for record in graph.records if isinstance(record, Record)
+        record.source is None and not record.files
+        for record in graph.records
+        if isinstance(record, Record)
     )
-    assert "coreref-batch-" not in capsys.readouterr().err
+    assert "vectra-" not in capsys.readouterr().err
     assert len(calls) == 1 and calls[0][0] == "install"
+    assert calls[0].count("--requires") == 2 and "--output-folder" not in calls[0]
     assert not Path(calls[0][calls[0].index("--lockfile") + 1]).exists()
 
 
 def test_metadata_only_selection_does_not_run_conan(
     catalog: Catalog, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    record = catalog.publish(LocalRecord(Ref.from_fields("soc", "meta", "be", "default", "1.0")))
+    record = catalog.publish(
+        FIXTURE_RECIPE, LocalRecord(Ref.from_fields("soc", "meta", "be", "default", "1.0"))
+    )
     graph = Graph(
         catalog,
         LocalRecord(Ref.from_fields("soc", "top", "rtl", "default", "1.0")),
@@ -99,7 +107,8 @@ def test_failed_batch_can_be_retried(
     catalog: Catalog, checkout: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     dependency = catalog.publish(
-        LocalRecord(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"), source=checkout)
+        FIXTURE_RECIPE,
+        LocalRecord(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"), source=checkout),
     )
     graph = Graph(
         catalog,
@@ -107,11 +116,13 @@ def test_failed_batch_can_be_retried(
         dependencies=(dependency.ref,),
     )
 
-    def fail(_directory: Path, _sources: Mapping[str, bool]) -> NativeGraph:
+    def fail(
+        _requires: tuple[str, ...], _sources: Mapping[str, bool], **_kwargs: Path
+    ) -> NativeGraph:
         raise CatalogError("temporary failure")
 
     with monkeypatch.context() as patch:
-        patch.setattr(catalog._client, "install_project", fail)
+        patch.setattr(catalog._client, "install", fail)
         with pytest.raises(CatalogError, match="temporary failure"):
             graph.get_with_sources((dependency.ref,))
     assert graph.get_with_sources((dependency.ref,))[0].source is not None
@@ -121,19 +132,22 @@ def test_install_must_match_the_resolved_references(
     catalog: Catalog, checkout: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     requested = catalog.publish(
-        LocalRecord(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"), source=checkout)
+        FIXTURE_RECIPE,
+        LocalRecord(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"), source=checkout),
     )
     unexpected = catalog.publish(
-        LocalRecord(Ref.from_fields("soc", "other", "rtl", "default", "1.0"))
+        FIXTURE_RECIPE, LocalRecord(Ref.from_fields("soc", "other", "rtl", "default", "1.0"))
     )
     root = LocalRecord(Ref.from_fields("soc", "top", "rtl", "default", "1.0"))
     graph = Graph(catalog, root, dependencies=(requested.ref,))
     wrong = Graph(catalog, root, dependencies=(unexpected.ref,))
 
-    def changed(_directory: Path, _sources: Mapping[str, bool]) -> NativeGraph:
+    def changed(
+        _requires: tuple[str, ...], _sources: Mapping[str, bool], **_kwargs: Path
+    ) -> NativeGraph:
         return wrong._package.graph.native
 
-    monkeypatch.setattr(catalog._client, "install_project", changed)
+    monkeypatch.setattr(catalog._client, "install", changed)
     with pytest.raises(Conflict, match="resolved graph"):
         graph.get_with_sources((requested.ref,))
 
@@ -141,7 +155,9 @@ def test_install_must_match_the_resolved_references(
 def test_unpinned_external_requirement_stays_at_resolved_revision(
     catalog: Catalog, checkout: Path, tmp_path: Path
 ) -> None:
-    leaf = catalog.publish(LocalRecord(Ref.from_fields("soc", "leaf", "rtl", "default", "1.0")))
+    leaf = catalog.publish(
+        FIXTURE_RECIPE, LocalRecord(Ref.from_fields("soc", "leaf", "rtl", "default", "1.0"))
+    )
     parent = Ref.from_fields("soc", "parent", "rtl", "default", "1.0")
     LocalRecipe(LocalRecord(parent, source=checkout), (str(leaf.ref),)).write(tmp_path / "external")
     native = catalog._client.export_package(tmp_path / "external")
@@ -165,12 +181,14 @@ def test_required_parent_does_not_fetch_unselected_transitive_source(
     hidden_checkout = tmp_path / "hidden-checkout"
     shutil.copytree(checkout, hidden_checkout)
     hidden = catalog.publish(
+        FIXTURE_RECIPE,
         LocalRecord(
             Ref.from_fields("soc", "hidden", "rtl", "default", "1.0"),
             source=hidden_checkout,
-        )
+        ),
     )
     parent = catalog.publish(
+        FIXTURE_RECIPE,
         LocalRecord(
             Ref.from_fields("soc", "parent", "rtl", "default", "1.0"),
             source=checkout,
@@ -201,7 +219,8 @@ def test_metadata_only_record_is_not_installed_with_source_packages(
     LocalRecipe(LocalRecord(metadata, {"meta": True})).write(tmp_path / "recipe-only")
     catalog._client.upload(catalog._client.export(tmp_path / "recipe-only"))
     dependency = catalog.publish(
-        LocalRecord(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"), source=checkout)
+        FIXTURE_RECIPE,
+        LocalRecord(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"), source=checkout),
     )
     graph = Graph(
         catalog,
@@ -221,11 +240,12 @@ def test_batch_files_do_not_require_scm_and_can_be_upgraded_to_sources(
     artifact.write_text("library")
     records = tuple(
         catalog.publish(
+            FIXTURE_RECIPE,
             LocalRecord(
                 Ref.from_fields("soc", component, "rtl", "default", "1.0"),
                 source=checkout,
                 files={"result.lib": artifact},
-            )
+            ),
         )
         for component in ("cpu", "gpio")
     )
@@ -264,10 +284,11 @@ def test_source_only_metadata_get_does_not_install(
     catalog: Catalog, checkout: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     dependency = catalog.publish(
+        FIXTURE_RECIPE,
         LocalRecord(
             Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"),
             source=checkout,
-        )
+        ),
     )
     graph = Graph(
         catalog,
@@ -287,12 +308,14 @@ def test_published_graph_does_not_fetch_scm_enabled_by_profile(
     catalog: Catalog, checkout: Path, tmp_path: Path
 ) -> None:
     leaf = catalog.publish(
+        FIXTURE_RECIPE,
         LocalRecord(
             Ref.from_fields("soc", "leaf", "rtl", "default", "1.0"),
             source=checkout,
-        )
+        ),
     )
     parent = catalog.publish(
+        FIXTURE_RECIPE,
         LocalRecord(Ref.from_fields("soc", "top", "rtl", "default", "1.0")),
         dependencies=(leaf.ref,),
     )

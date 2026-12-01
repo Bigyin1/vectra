@@ -7,9 +7,11 @@ from collections.abc import Mapping
 from enum import Enum
 from pathlib import Path
 
-from coreref.api.catalog import Catalog
-from coreref.api.graph import Graph
-from coreref.api.records import JSON, InstalledRecord, LocalRecord, Record, Ref
+from vectra._internal.dependency_graph import Graph
+from vectra.api.catalog import Catalog
+from vectra.api.recipes import PackageRecipe
+from vectra.api.records import JSON, LocalRecord, Record, Ref
+from vectra.testing import git_commit
 
 
 class ProjectTypeId(str, Enum):
@@ -69,7 +71,7 @@ def graph_json(result: Graph) -> str:
         ],
         "dependencies": [
             {"source": source.to_dict(), "target": target.to_dict()}
-            for source, target in sorted(result.networkx.edges)
+            for source, target in sorted(result.edges)
         ],
     }
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
@@ -88,7 +90,34 @@ def local_record(
         record.ref.without_revision(),
         record.payload,
         source,
-        dict(record.files)
-        if files is None and isinstance(record, InstalledRecord)
-        else (files or {}),
+        dict(record.files) if files is None else files,
     )
+
+
+def rtl_recipe(ref: Ref, fields: str = "") -> str:
+    """Write small standalone recipe declarations for inline RTL fixtures."""
+    return (
+        "from vectra.api.recipes import RtlRecipe\n"
+        "from vectra.api.rtl import RtlKind, RtlMetadata\n\n"
+        "class Recipe(RtlRecipe):\n"
+        f"    name = {ref.package_name!r}\n"
+        f"    version = {ref.version!r}\n"
+        f"{fields}"
+    )
+
+
+def write_rtl_recipe(directory: Path, ref: Ref, fields: str = "") -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "conanfile.py"
+    path.write_text(rtl_recipe(ref, fields))
+    return path
+
+
+def locked_recipe(catalog: Catalog, path: Path, *, commit: bool = False) -> PackageRecipe:
+    """Prepare a fixture project's lockfile and optionally commit it to its bare origin."""
+    recipe = catalog.read_recipe(path)
+    lockfile = recipe.lockfile
+    catalog._client.create_lockfile(lockfile.parent)
+    if commit:
+        git_commit(lockfile.parent, {lockfile.name: lockfile.read_bytes()}, push=True)
+    return recipe

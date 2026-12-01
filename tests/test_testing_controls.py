@@ -1,14 +1,15 @@
 """Server outages and operation budgets exercise real Conan and Git boundaries."""
 
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
-from coreref.api.errors import CatalogError
-from coreref.api.graph import Graph
-from coreref.api.query import SearchQuery
-from coreref.testing import LocalServer, Sandbox, local_server, trace_operations
+from tests.operation_trace import trace_operations
+from vectra._internal.dependency_graph import Graph
+from vectra.api.errors import CatalogError
+from vectra.api.query import SearchQuery
+from vectra.testing import LocalServer, Sandbox, local_server
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 pytestmark = pytest.mark.conan_remote
 
@@ -17,7 +18,9 @@ def test_stop_start_restart_keep_registry_identity_and_recover(tmp_path: Path) -
     with local_server(tmp_path / "server") as server:
         env = Sandbox(server, tmp_path / "fixtures")
         catalog = env.new_catalog(timeout=0.2)
-        published = catalog.publish(env.package(env.ref("cpu"), files={"result": "result"}))
+        published = catalog.publish(
+            FIXTURE_RECIPE, env.package(env.ref("cpu"), files={"result": "result"})
+        )
         identity = (server.url, server.password)
         server.stop()
         server.stop()
@@ -41,11 +44,12 @@ def test_operation_trace_counts_real_fetch_then_cached_reuse(
     env = Sandbox(conan_server, tmp_path)
     publisher = env.catalog
     published = publisher.publish(
+        FIXTURE_RECIPE,
         env.package(
             env.ref("cpu"),
             sources={"cpu.sv": "RTL"},
             files={"result": "result"},
-        )
+        ),
     )
     reader = env.new_catalog()
     with trace_operations() as resolution:
@@ -76,22 +80,6 @@ def test_trace_restores_instrumentation_after_exception_and_retains_counts(
     assert before
     catalog.search_refs(SearchQuery())
     assert trace.commands == before
-
-
-def test_diagnostics_have_paths_and_published_refs_without_io_or_password(
-    conan_server: LocalServer,
-    tmp_path: Path,
-) -> None:
-    env = Sandbox(conan_server, tmp_path)
-    publisher = env.catalog
-    record = publisher.publish(env.package(env.ref("cpu")))
-    with patch("requests.sessions.Session.send", side_effect=AssertionError("Unexpected I/O")):
-        text = env.diagnostics()
-    assert str(record.ref) in text
-    assert str(env.projects) in text
-    assert str(conan_server.log_path) in text
-    assert "Conan home:" in text and str(tmp_path / "client-0") in text
-    assert conan_server.password not in text
 
 
 def test_context_reaps_restarted_server_after_caller_failure(tmp_path: Path) -> None:

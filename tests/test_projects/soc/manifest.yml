@@ -1,3 +1,0 @@
-ref: demo.soc.rtl.default/1.0
-dependencies:
-  - demo.cpu.rtl.default/1.0

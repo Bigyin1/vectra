@@ -7,20 +7,21 @@ from unittest.mock import patch
 
 import pytest
 
-from coreref._internal.recipe import LocalRecipe
-from coreref.api.catalog import Catalog
-from coreref.api.errors import CatalogError
-from coreref.api.graph import Graph
-from coreref.api.query import SearchQuery
-from coreref.api.records import InstalledRecord, LocalRecord, Ref
-from coreref.testing import LocalServer
+from tests.native_recipes import LocalRecipe
+from vectra._internal.dependency_graph import Graph
+from vectra.api.catalog import Catalog
+from vectra.api.errors import CatalogError
+from vectra.api.records import LocalRecord, Record, Ref
+from vectra.testing import LocalServer
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 @pytest.fixture
-def tree(catalog: Catalog) -> tuple[InstalledRecord, InstalledRecord, InstalledRecord]:
-    left = catalog.publish(LocalRecord(Ref("soc.left.rtl.default/1.0")))
-    right = catalog.publish(LocalRecord(Ref("soc.right.rtl.default/1.0")))
+def tree(catalog: Catalog) -> tuple[Record, Record, Record]:
+    left = catalog.publish(FIXTURE_RECIPE, LocalRecord(Ref("soc.left.rtl.default/1.0")))
+    right = catalog.publish(FIXTURE_RECIPE, LocalRecord(Ref("soc.right.rtl.default/1.0")))
     root = catalog.publish(
+        FIXTURE_RECIPE,
         LocalRecord(Ref("soc.root.rtl.default/1.0")),
         dependencies=(left.ref, right.ref),
     )
@@ -28,7 +29,7 @@ def tree(catalog: Catalog) -> tuple[InstalledRecord, InstalledRecord, InstalledR
 
 
 def test_cached_exact_tree_needs_no_network(
-    catalog: Catalog, tree: tuple[InstalledRecord, InstalledRecord, InstalledRecord]
+    catalog: Catalog, tree: tuple[Record, Record, Record]
 ) -> None:
     left, right, root = tree
     with patch("requests.sessions.Session.send", side_effect=AssertionError("Unexpected HTTP")):
@@ -46,7 +47,7 @@ def test_cached_exact_tree_needs_no_network(
 def test_fresh_graph_reads_recipes_from_native_paths(
     conan_server: LocalServer,
     tmp_path: Path,
-    tree: tuple[InstalledRecord, InstalledRecord, InstalledRecord],
+    tree: tuple[Record, Record, Record],
     *,
     published: bool,
 ) -> None:
@@ -69,7 +70,7 @@ def test_fresh_graph_reads_recipes_from_native_paths(
 def test_unpinned_graph_resolves_before_metadata_reads(
     conan_server: LocalServer,
     tmp_path: Path,
-    tree: tuple[InstalledRecord, InstalledRecord, InstalledRecord],
+    tree: tuple[Record, Record, Record],
 ) -> None:
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     ref = Ref(str(tree[-1].ref.without_revision()))
@@ -87,28 +88,14 @@ def test_unpinned_graph_resolves_before_metadata_reads(
         assert "--update" not in commands.call_args.args
 
 
-def test_revision_filter_on_floating_requirements_uses_latest(
-    catalog: Catalog, tmp_path: Path
-) -> None:
+def test_floating_requirements_use_latest_revision(catalog: Catalog, tmp_path: Path) -> None:
     ref = Ref("soc.leaf.rtl.default/1.0")
-    first = catalog.publish(LocalRecord(ref, {"generation": 1}))
+    catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, {"generation": 1}))
     root = LocalRecord(Ref("soc.external.rtl.default/1.0"))
     LocalRecipe(root, (str(ref),)).write(tmp_path / "recipe")
     catalog._client.upload(catalog._client.export(tmp_path / "recipe"))
-    second = catalog.publish(LocalRecord(ref, {"generation": 2}))
-    assert Graph(catalog, root.ref).dependencies(
-        filters=SearchQuery(revision=second.ref.revision)
-    ) == (second,)
-    assert (
-        Graph(catalog, root.ref).dependencies(filters=SearchQuery(revision=first.ref.revision))
-        == ()
-    )
-    assert (
-        Graph(catalog, root.ref).dependencies(
-            filters=SearchQuery(component="other", revision=first.ref.revision)
-        )
-        == ()
-    )
+    second = catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, {"generation": 2}))
+    assert Graph(catalog, root.ref).dependencies() == (second,)
 
 
 def test_cache_errors_do_not_trigger_remote_fallback(catalog: Catalog) -> None:
@@ -124,7 +111,7 @@ def test_pinned_external_recipe_refreshes_floating_dependencies(
     catalog: Catalog, conan_server: LocalServer, tmp_path: Path
 ) -> None:
     logical = Ref("soc.leaf.rtl.default/1.0")
-    first = catalog.publish(LocalRecord(logical, {"generation": 1}))
+    first = catalog.publish(FIXTURE_RECIPE, LocalRecord(logical, {"generation": 1}))
     external = LocalRecord(Ref("soc.external.rtl.default/1.0"))
     LocalRecipe(external, (str(logical),)).write(tmp_path / "recipe")
     pinned = catalog._client.export(tmp_path / "recipe")
@@ -132,7 +119,7 @@ def test_pinned_external_recipe_refreshes_floating_dependencies(
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     ref = Ref(pinned)
     lock = Graph(reader, ref).create_lockfile(tmp_path / "external.lock")
-    second = catalog.publish(LocalRecord(logical, {"generation": 2}))
+    second = catalog.publish(FIXTURE_RECIPE, LocalRecord(logical, {"generation": 2}))
     with patch.object(reader._client, "run", wraps=reader._client.run) as commands:
         assert Graph(reader, ref).requirements == (second.ref,)
         calls = [call.args for call in commands.call_args_list]

@@ -1,0 +1,20 @@
+modules:
+  soc:
+    exported: true
+    rtl_src: [soc.sv]
+    defines:
+      - {def: SOC_SYN, when: SYN}
+      - {def: SOC_SIM, when: SIM}
+      - {def: SOC_TRACE, when: TRACE}
+    deps:
+      external:
+        - {name: demo.cpu, imports: [cpu]}
+        - {name: demo.stdlib, imports: [util]}
+  soc_tb:
+    testbench: true
+    rtl_src: [soc_tb.sv]
+    deps: {local: [soc]}
+  soc_trace_tb:
+    testbench: true
+    rtl_src: [soc_trace_tb.sv]
+    deps: {local: [soc]}

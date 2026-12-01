@@ -1,0 +1,76 @@
+"""Stub stages for DFT insertion, scan Tcl generation and vector simulation."""
+
+from functools import cached_property
+from pathlib import Path
+
+from vectra.api.records import JSON
+from vectra.api.rtl import RtlPackage, SourceList
+
+from ..packages import (
+    BackendResultPackage,
+    DftRtlPackage,
+    DftSimulationPackage,
+    NetlistPackage,
+    OutputKind,
+    ScanTclPackage,
+)
+from ..runtime import StageContext
+
+
+class DftInsertionStage(StageContext):
+    """Prepare RTL for synthesis with DFT inserted."""
+
+    parents = (RtlPackage,)
+    result = DftRtlPackage
+
+    @cached_property
+    def rtl_sources(self) -> SourceList:
+        """Resolve sources from the direct RTL input to insertion."""
+        rtl = self.upstream_package(RtlPackage)
+        return rtl.sources(self._catalog, exclude_macros=True, lockfile=self.lockfile)
+
+    def _extra_input_metadata(self) -> dict[str, JSON]:
+        return {"sources": [path.name for path in self.rtl_sources.files]}
+
+    def run(self, directory: Path) -> dict[OutputKind, Path]:
+        outputs = {OutputKind.DFT_RTL: directory / "dft.sv"}
+        return self._write_stub_outputs(outputs, rtl_sources=self.rtl_sources.files)
+
+
+class ScanTclStage(StageContext):
+    """Generate scan Tcl from the synthesized netlist."""
+
+    parents = (NetlistPackage,)
+    result = ScanTclPackage
+
+    @property
+    def netlist(self) -> Path:
+        return self.upstream_package(NetlistPackage).netlist
+
+    def run(self, directory: Path) -> dict[OutputKind, Path]:
+        outputs = {OutputKind.SCAN_TCL: directory / "scan.tcl"}
+        return self._write_stub_outputs(outputs, netlist=self.netlist)
+
+
+class DftSimulationStage(StageContext):
+    """Simulate DFT vectors on the routed netlist."""
+
+    parents = (BackendResultPackage,)
+    result = DftSimulationPackage
+
+    @property
+    def netlist(self) -> Path:
+        return self.upstream_package(BackendResultPackage).routed_netlist
+
+    @property
+    def atpg_simulation_data(self) -> Path:
+        return self.upstream_package(BackendResultPackage).atpg_simulation_data
+
+    def run(self, directory: Path) -> dict[OutputKind, Path]:
+        outputs = {OutputKind.VECTORS: directory / "vectors.json"}
+        return self._write_stub_outputs(
+            outputs, netlist=self.netlist, atpg_simulation_data=self.atpg_simulation_data
+        )
+
+
+STAGES = (DftInsertionStage, ScanTclStage, DftSimulationStage)

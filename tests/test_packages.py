@@ -10,13 +10,16 @@ import pytest
 import yaml  # type: ignore[import-untyped]
 from dulwich.repo import Repo
 
-from coreref._internal.recipe import LocalRecipe, StoredRecipe
-from coreref.api.catalog import Catalog
-from coreref.api.errors import CatalogError, InvalidPackage, NotFound
-from coreref.api.graph import Graph
-from coreref.api.query import SearchQuery
-from coreref.api.records import LocalRecord, Record, Ref
 from tests.helpers import local_record, resolve_published
+from tests.native_recipes import LocalRecipe
+from vectra._internal.dependency_graph import Graph
+from vectra._internal.recipe import StoredRecipe
+from vectra._internal.types import declared_requirements
+from vectra.api.catalog import Catalog
+from vectra.api.errors import CatalogError, InvalidPackage, NotFound
+from vectra.api.query import SearchQuery
+from vectra.api.records import LocalRecord, Record, Ref
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 @pytest.fixture
@@ -26,11 +29,12 @@ def packages(catalog: Catalog) -> Catalog:
 
 def test_publish_dependencies_and_stored_files(packages: Catalog, tmp_path: Path) -> None:
     rtl = packages.publish(
-        local_record(Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0")))
+        FIXTURE_RECIPE, local_record(Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0")))
     )
     artifact = tmp_path / "cpu.lib"
     artifact.write_bytes(b"library(cpu) {}\n\x00")
     record = packages.publish(
+        FIXTURE_RECIPE,
         local_record(
             Record(
                 Ref.from_fields("soc", "cpu", "be", "lib-lef", "4.0"),
@@ -44,25 +48,24 @@ def test_publish_dependencies_and_stored_files(packages: Catalog, tmp_path: Path
     assert record.source is None
     assert packages.get(record.ref) == record
     assert Graph(packages, record.ref).dependencies() == (rtl,)
-    assert tuple(sorted(resolve_published(packages, record.ref).networkx.edges)) == (
-        (record.ref, rtl.ref),
-    )
+    assert tuple(sorted(resolve_published(packages, record.ref).edges)) == ((record.ref, rtl.ref),)
     artifact.unlink()
     content = packages.get(record.ref).files["timing/cpu.lib"]
     assert content.read_bytes() == b"library(cpu) {}\n\x00"
     assert packages.get(record.ref).files["timing/cpu.lib"] == content
-    assert packages.publish(local_record(record), dependencies=(rtl.ref,)) == record
+    assert packages.publish(FIXTURE_RECIPE, local_record(record), dependencies=(rtl.ref,)) == record
 
 
 def test_local_source_is_captured_once_outside_payload(packages: Catalog, checkout: Path) -> None:
     record = packages.publish(
+        FIXTURE_RECIPE,
         local_record(
             Record(
                 Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"),
                 {"tool": "synthesis"},
             ),
             source=checkout,
-        )
+        ),
     )
     assert record.payload == {"tool": "synthesis"}
     assert packages.get(record.ref) == record
@@ -83,7 +86,7 @@ def test_local_source_is_captured_once_outside_payload(packages: Catalog, checko
 def test_pinned_source_round_trip_uses_conan_scm(checkout: Path, *, catalog: Catalog) -> None:
     catalog = Catalog(catalog._client.home)
     description = Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))
-    record = catalog.publish(local_record(description, source=checkout))
+    record = catalog.publish(FIXTURE_RECIPE, local_record(description, source=checkout))
     folder = catalog._package(record.ref).recipe().directory
     assert "exports_sources" not in (folder / "conanfile.py").read_text()
     assert "source" not in json.loads((folder / "record.json").read_text())
@@ -93,7 +96,7 @@ def test_pinned_source_round_trip_uses_conan_scm(checkout: Path, *, catalog: Cat
     fetched = catalog.get_with_sources(record.ref)
     assert fetched.source is not None
     assert (fetched.source / "cpu.sv").is_file()
-    changed = catalog.publish(local_record(description))
+    changed = catalog.publish(FIXTURE_RECIPE, local_record(description))
     assert changed.ref != record.ref
     assert catalog.get_with_sources(record.ref).source == fetched.source
 
@@ -103,10 +106,11 @@ def test_dirty_source_fails_before_publication(checkout: Path, *, catalog: Catal
     catalog = Catalog(catalog._client.home)
     with pytest.raises(CatalogError, match="Could not prepare the package") as error:
         catalog.publish(
+            FIXTURE_RECIPE,
             local_record(
                 Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0")),
                 source=checkout,
-            )
+            ),
         )
     assert error.value.__cause__ is not None
     assert "dirty" in str(error.value.__cause__)
@@ -119,10 +123,11 @@ def test_copy_cannot_escape_package_directory(packages: Catalog, tmp_path: Path,
     artifact.write_text("input")
     with pytest.raises(InvalidPackage):
         packages.publish(
+            FIXTURE_RECIPE,
             local_record(
                 Record(Ref.from_fields("soc", "cpu", "be", "lib-lef", "4.0")),
                 files={name: artifact},
-            )
+            ),
         )
     assert not packages.search(SearchQuery())
 
@@ -142,7 +147,7 @@ def test_invalid_artifact_inputs_do_not_publish(
     elif problem == "overlap":
         files["a/b"] = artifact
     with pytest.raises(InvalidPackage):
-        record = packages.publish(local_record(record, files=files))
+        record = packages.publish(FIXTURE_RECIPE, local_record(record, files=files))
     assert not packages.search(SearchQuery())
 
 
@@ -155,7 +160,7 @@ def test_invalid_source_inputs_do_not_publish(
     if problem == "file":
         source_path.write_text("not a checkout")
     with pytest.raises(InvalidPackage):
-        record = packages.publish(local_record(record, source=source_path))
+        record = packages.publish(FIXTURE_RECIPE, local_record(record, source=source_path))
     assert not packages.search(SearchQuery())
 
 
@@ -163,7 +168,7 @@ def test_missing_content_and_record(packages: Catalog) -> None:
     record = Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))
     with pytest.raises(NotFound):
         packages.get(record.ref)
-    record = packages.publish(local_record(record))
+    record = packages.publish(FIXTURE_RECIPE, local_record(record))
     assert packages.get(record.ref).files == {}
 
 
@@ -171,10 +176,11 @@ def test_source_is_not_in_binary_and_requires_git_on_first_retrieval(
     packages: Catalog, checkout: Path
 ) -> None:
     record = packages.publish(
+        FIXTURE_RECIPE,
         local_record(
             Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0")),
             source=checkout,
-        )
+        ),
     )
     shutil.rmtree(checkout)
     assert packages.get(record.ref) == record
@@ -194,9 +200,10 @@ def test_recipe_declares_requires_and_conandata_tracks_scm(
     catalog: Catalog, checkout: Path
 ) -> None:
     dependency = catalog.publish(
-        LocalRecord(Ref.from_fields("soc", "leaf", "rtl", "default", "1.0"))
+        FIXTURE_RECIPE, LocalRecord(Ref.from_fields("soc", "leaf", "rtl", "default", "1.0"))
     )
     parent = catalog.publish(
+        FIXTURE_RECIPE,
         LocalRecord(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"), source=checkout),
         dependencies=(dependency.ref,),
     )
@@ -205,19 +212,19 @@ def test_recipe_declares_requires_and_conandata_tracks_scm(
     data = yaml.safe_load((recipe.directory / "conandata.yml").read_text())
     assert record["format"] == 7
     assert set(record) == {"format", "ref", "payload"}
-    assert not (recipe.directory / "coreref.json").exists()
-    assert set(data) == {"scm"}
-    assert catalog._client.recipe_requirements(recipe.directory) == (str(dependency.ref),)
+    assert not (recipe.directory / "vectra.json").exists()
+    assert set(data) == {"scm", "ref", "requires"}
+    native = catalog._client.inspect_recipe(recipe.directory / "conanfile.py")
+    assert declared_requirements(native) == (str(dependency.ref),)
     assert data["scm"]["commit"] == _commit(checkout)
     assert recipe.has_source
     assert Graph(catalog, parent.ref).dependencies() == (dependency,)
-    assert str(dependency.ref) in (recipe.directory / "conanfile.py").read_text()
+    assert data["requires"] == [str(dependency.ref)]
+    assert (recipe.directory / "conanfile.py").read_bytes() == FIXTURE_RECIPE.read_bytes()
     assert catalog.get_with_sources(parent.ref).source is not None
 
 
-def test_legacy_conandata_requirements_can_still_be_inspected(
-    catalog: Catalog, tmp_path: Path
-) -> None:
+def test_native_conandata_requirements_can_be_inspected(catalog: Catalog, tmp_path: Path) -> None:
     record = LocalRecord(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))
     LocalRecipe(record).write(tmp_path)
     (tmp_path / "conanfile.py").write_text(
@@ -232,7 +239,8 @@ def test_legacy_conandata_requirements_can_still_be_inspected(
     }
     (tmp_path / "conandata.yml").write_text(yaml.safe_dump(data))
     recipe = StoredRecipe(tmp_path, reference=str(record.ref))
-    assert catalog._client.recipe_requirements(tmp_path) == ("ordinary-library/1.0",)
+    native = catalog._client.inspect_recipe(tmp_path / "conanfile.py")
+    assert declared_requirements(native) == ("ordinary-library/1.0",)
     assert recipe.has_source
 
 
@@ -250,7 +258,8 @@ def test_conan_reports_missing_scm_coordinates_when_sources_are_requested(
     catalog: Catalog, checkout: Path
 ) -> None:
     record = catalog.publish(
-        LocalRecord(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"), source=checkout)
+        FIXTURE_RECIPE,
+        LocalRecord(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"), source=checkout),
     )
     folder = catalog._package(record.ref).recipe().directory
     (folder / "conandata.yml").write_text(yaml.safe_dump({"scm": {"commit": "HEAD"}}))

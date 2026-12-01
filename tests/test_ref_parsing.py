@@ -6,9 +6,9 @@ from unittest.mock import patch
 
 import pytest
 
-from coreref._internal.references import from_conan_reference
-from coreref.api.errors import InvalidPackage
-from coreref.api.records import Ref
+from vectra._internal.references import from_conan_reference
+from vectra.api.errors import InvalidPackage
+from vectra.api.records import Ref
 
 
 @pytest.mark.parametrize(
@@ -21,7 +21,7 @@ from coreref.api.records import Ref
     ],
 )
 def test_parse_round_trip_without_conan_calls(value: str) -> None:
-    with patch("coreref._internal.client.ConanAPI", side_effect=AssertionError("Conan")):
+    with patch("vectra._internal.client.ConanAPI", side_effect=AssertionError("Conan")):
         ref = Ref(value)
         assert str(ref) == value
         assert Ref(str(ref.without_revision())) == ref.without_revision()
@@ -55,7 +55,7 @@ def test_parse_rejects_noncanonical_or_floating_revisions(value: str) -> None:
     [
         {"component": "cpu.alu"},
         {"namespace": "soc.cpu"},
-        {"view": "rtl.default"},
+        {"team": "rtl.default"},
         {"type": "default.extra"},
         {"version": "1.0#abc123"},
     ],
@@ -64,9 +64,14 @@ def test_from_fields_does_not_reinterpret_embedded_separators(fields: dict[str, 
     coordinates = {
         "namespace": "soc",
         "component": "cpu",
-        "view": "rtl",
+        "team": "rtl",
         "type": "default",
         "version": "1.0",
     }
     with pytest.raises(InvalidPackage):
         Ref.from_fields(**(coordinates | fields))
+
+
+def test_from_fields_requires_an_exact_version() -> None:
+    with pytest.raises(InvalidPackage, match="requires a version"):
+        Ref.from_fields("soc", "cpu")

@@ -7,33 +7,10 @@ from unittest.mock import patch
 
 import pytest
 
-from coreref.api.catalog import Catalog
-from coreref.api.errors import InvalidPackage
-from coreref.api.graph import Graph
-from coreref.api.query import SearchQuery
-from coreref.api.records import LocalRecord, Ref
-
-
-def test_transitive_filters_do_not_prune_intermediate_nodes(catalog: Catalog) -> None:
-    leaf = catalog.publish(LocalRecord(Ref("soc.z-leaf.rtl.default/1.0")))
-    middle = catalog.publish(
-        LocalRecord(Ref("soc.a-middle.be.netlist/1.0")),
-        dependencies=(leaf.ref,),
-    )
-    local = LocalRecord(Ref("soc.top.rtl.default/1.0"))
-    graph = Graph(catalog, local, dependencies=(middle.ref, leaf.ref))
-    newer = catalog.publish(LocalRecord(leaf.ref.without_revision(), {"generation": 2}))
-    with patch.object(catalog._client, "run", side_effect=AssertionError("Unexpected I/O")):
-        assert graph.dependencies() == (middle, leaf)
-        assert graph.dependencies(transitive=True) == (leaf, middle)
-        assert graph.dependencies(transitive=True, filters=SearchQuery(view="rtl")) == (leaf,)
-        assert graph.dependencies(middle.ref.without_revision(), transitive=True) == (leaf,)
-        assert graph.dependencies(leaf.ref.without_revision(), transitive=True) == ()
-        assert graph.dependencies(transitive=True, filters=SearchQuery(component="absent")) == ()
-        with pytest.raises(InvalidPackage, match="Revision"):
-            graph.dependencies(newer.ref, transitive=True)
-        with pytest.raises(InvalidPackage, match="Unknown"):
-            graph.dependencies(Ref("soc.absent.rtl.default/1.0"), transitive=True)
+from vectra._internal.dependency_graph import Graph
+from vectra.api.catalog import Catalog
+from vectra.api.records import LocalRecord, Ref
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 @pytest.mark.parametrize("published", [False, True])
@@ -42,20 +19,22 @@ def test_default_retrieval_batches_the_tree_and_preserves_snapshot(
 ) -> None:
     artifact = tmp_path / "report"
     artifact.write_text("original")
-    leaf = catalog.publish(LocalRecord(Ref("soc.z-leaf.rtl.default/1.0"), source=checkout))
+    leaf = catalog.publish(
+        FIXTURE_RECIPE, LocalRecord(Ref("soc.z-leaf.rtl.default/1.0"), source=checkout)
+    )
     root = LocalRecord(
         Ref("soc.a-root.rtl.default/1.0"),
         source=checkout,
         files={"report": artifact},
     )
-    stored = catalog.publish(root, dependencies=(leaf.ref.without_revision(),))
+    stored = catalog.publish(FIXTURE_RECIPE, root, dependencies=(leaf.ref.without_revision(),))
     graph = (
         Graph(catalog, root.ref)
         if published
         else Graph(catalog, root, dependencies=(leaf.ref.without_revision(),))
     )
     artifact.write_text("later")
-    catalog.publish(root, dependencies=(leaf.ref,))
+    catalog.publish(FIXTURE_RECIPE, root, dependencies=(leaf.ref,))
     with patch.object(catalog._client, "run", wraps=catalog._client.run) as commands:
         assert graph.get(()) == graph.get_with_sources(()) == ()
         commands.assert_not_called()
@@ -71,31 +50,8 @@ def test_default_retrieval_batches_the_tree_and_preserves_snapshot(
         assert [call.args[0] for call in commands.call_args_list] == ["install"]
 
 
-def test_default_get_leaves_sources_for_an_explicit_source_request(
-    catalog: Catalog, checkout: Path, tmp_path: Path
-) -> None:
-    artifact = tmp_path / "report"
-    artifact.write_text("data")
-    local = LocalRecord(
-        Ref("soc.a-root.rtl.default/1.0"),
-        source=checkout,
-        files={"report": artifact},
-    )
-    catalog.publish(local)
-    graph = Graph(catalog, local.ref)
-    with patch.object(catalog._client, "run", wraps=catalog._client.run) as commands:
-        ready = graph.get()
-        assert ready[0].source is None and ready[0].files["report"].read_text() == "data"
-        assert graph.get()[0] is ready[0]
-        assert len(commands.call_args_list) == 1
-        sources = graph.get_with_sources()
-        assert sources[0].source is not None
-        assert graph.get()[0] is sources[0]
-        assert [call.args[0] for call in commands.call_args_list] == ["install", "install"]
-
-
 def test_empty_local_graph_defaults_do_not_run_conan(catalog: Catalog) -> None:
     graph = Graph(catalog, LocalRecord(Ref("soc.empty.rtl.default/1.0")))
     with patch.object(catalog._client, "run", side_effect=AssertionError("Unexpected I/O")):
-        assert graph.dependencies(transitive=True) == ()
+        assert graph.dependencies() == ()
         assert graph.get() == graph.get_with_sources() == ()

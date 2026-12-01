@@ -6,12 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from coreref.api.catalog import Catalog
-from coreref.api.errors import Conflict, InvalidPackage, NotFound
-from coreref.api.graph import Graph
-from coreref.api.query import SearchQuery
-from coreref.api.records import Record, Ref
 from tests.helpers import local_record
+from vectra._internal.dependency_graph import Graph
+from vectra.api.catalog import Catalog
+from vectra.api.errors import Conflict, InvalidPackage, NotFound
+from vectra.api.query import SearchQuery
+from vectra.api.records import Record, Ref
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 @pytest.fixture
@@ -26,19 +27,22 @@ def record(name: str, version: str = "1.0") -> Record:
 def test_unpublished_consumer_resolves_shared_dependencies(local_catalog: Catalog) -> None:
     catalog = local_catalog
     leaf, left, right = (record(name) for name in ("leaf", "left", "right"))
-    leaf = catalog.publish(local_record(leaf))
+    leaf = catalog.publish(FIXTURE_RECIPE, local_record(leaf))
     left, right = (
-        catalog.publish(local_record(branch), dependencies=(leaf.ref,)) for branch in (left, right)
+        catalog.publish(FIXTURE_RECIPE, local_record(branch), dependencies=(leaf.ref,))
+        for branch in (left, right)
     )
     root = Record(record("top").ref, {"local": ["working-tree"]})
     graph = Graph(local_catalog, local_record(root), dependencies=(left.ref, right.ref))
     assert {item.ref for item in graph.records} == {root.ref, leaf.ref, left.ref, right.ref}
-    assert set(graph.networkx.edges) == {
+    assert set(graph.edges) == {
         (root.ref, left.ref),
         (root.ref, right.ref),
         (left.ref, leaf.ref),
         (right.ref, leaf.ref),
     }
+    native_order = tuple(map(Ref, graph._package.graph.references))
+    assert tuple(record.ref for record in graph.get()) == native_order
     stored_root = next(item for item in graph.records if item.ref == root.ref)
     assert stored_root.payload == {"local": ("working-tree",)}
     with pytest.raises(NotFound):
@@ -50,20 +54,20 @@ def test_local_consumer_with_no_dependencies(local_catalog: Catalog) -> None:
     root = record("top")
     graph = Graph(local_catalog, local_record(root))
     assert graph.records == (local_record(root),)
-    assert tuple(sorted(graph.networkx.edges)) == ()
+    assert tuple(sorted(graph.edges)) == ()
     assert local_catalog.search(SearchQuery()) == ()
 
 
 def test_local_data_overrides_published_root(local_catalog: Catalog) -> None:
     catalog = local_catalog
     old, current, root = (record(name) for name in ("old", "current", "top"))
-    old = catalog.publish(local_record(old))
-    current = catalog.publish(local_record(current))
-    root = catalog.publish(local_record(root), dependencies=(old.ref,))
+    old = catalog.publish(FIXTURE_RECIPE, local_record(old))
+    current = catalog.publish(FIXTURE_RECIPE, local_record(current))
+    root = catalog.publish(FIXTURE_RECIPE, local_record(root), dependencies=(old.ref,))
     local = Record(root.ref, {"local": True})
     graph = Graph(catalog, local_record(local), dependencies=(current.ref,))
     assert graph.records == (current, local_record(local))
-    assert tuple(sorted(graph.networkx.edges)) == ((root.ref.without_revision(), current.ref),)
+    assert tuple(sorted(graph.edges)) == ((root.ref.without_revision(), current.ref),)
     assert catalog.get(Ref.from_fields(**root.ref.to_dict())) == root
     assert Graph(catalog, Ref.from_fields(**root.ref.to_dict())).dependencies() == (old,)
 
@@ -76,9 +80,9 @@ def test_local_graph_checks_versions_across_branches(local_catalog: Catalog) -> 
     )
     left, right, root = (record(name) for name in ("left", "right", "top"))
     for item in (first, second):
-        catalog.publish(local_record(item))
-    left = catalog.publish(local_record(left), dependencies=(first.ref,))
-    right = catalog.publish(local_record(right), dependencies=(second.ref,))
+        catalog.publish(FIXTURE_RECIPE, local_record(item))
+    left = catalog.publish(FIXTURE_RECIPE, local_record(left), dependencies=(first.ref,))
+    right = catalog.publish(FIXTURE_RECIPE, local_record(right), dependencies=(second.ref,))
     with pytest.raises(Conflict):
         Graph(local_catalog, local_record(root), dependencies=(left.ref, right.ref))
 
@@ -90,8 +94,8 @@ def test_local_graph_rejects_cycles_and_missing_dependencies(local_catalog: Cata
         Graph(catalog, local_record(root), dependencies=(root.ref,))
     with pytest.raises(NotFound):
         Graph(catalog, local_record(root), dependencies=(child.ref,))
-    root = catalog.publish(local_record(root))
-    child = catalog.publish(local_record(child), dependencies=(root.ref,))
+    root = catalog.publish(FIXTURE_RECIPE, local_record(root))
+    child = catalog.publish(FIXTURE_RECIPE, local_record(child), dependencies=(root.ref,))
     with pytest.raises(InvalidPackage):
         Graph(catalog, local_record(root), dependencies=(child.ref,))
 
@@ -103,7 +107,7 @@ def test_conan_resolves_one_consumer_without_exporting(
     catalog = connection
     dependencies = tuple(record(name) for name in ("left", "right"))
     for item in dependencies:
-        catalog.publish(local_record(item))
+        catalog.publish(FIXTURE_RECIPE, local_record(item))
     operations: list[tuple[str, ...]] = []
     original_run = connection._client.run
 
@@ -119,7 +123,8 @@ def test_conan_resolves_one_consumer_without_exporting(
     )
     graphs = [args for args in operations if args[:2] == ("graph", "info")]
     assert len(graphs) == 1
-    assert not Path(graphs[0][2]).exists()  # Temporary consumer is removed.
+    assert graphs[0].count("--requires") == 2
+    assert all(str(item.ref) in graphs[0] for item in dependencies)
     assert not {args[0] for args in operations} & {"export", "export-pkg", "upload"}
     with pytest.raises(NotFound):
         catalog.get(Ref.from_fields(**record("top").ref.to_dict()))
@@ -131,8 +136,8 @@ def test_conan_local_consumer_uses_opaque_project_lockfile(
     connection = Catalog(catalog._client.home)
     catalog = connection
     leaf, child, root = (record(name) for name in ("leaf", "child", "top"))
-    leaf = catalog.publish(local_record(leaf))
-    child = catalog.publish(local_record(child), dependencies=(leaf.ref,))
+    leaf = catalog.publish(FIXTURE_RECIPE, local_record(leaf))
+    child = catalog.publish(FIXTURE_RECIPE, local_record(child), dependencies=(leaf.ref,))
     lockfile = Graph(catalog, local_record(root), dependencies=(child.ref,)).create_lockfile(
         tmp_path / "project/conan.lock"
     )

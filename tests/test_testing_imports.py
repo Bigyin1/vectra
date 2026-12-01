@@ -20,9 +20,9 @@ class BlockDulwich(importlib.abc.MetaPathFinder):
             raise AssertionError("Server helpers must not import Dulwich")
 
 sys.meta_path.insert(0, BlockDulwich())
-from coreref.api.records import Ref
-from coreref.testing import configured_home, local_server, Sandbox
-from coreref.testing.server import LocalServer
+from vectra.api.records import Ref
+from vectra.testing import configured_home, local_server, Sandbox
+from vectra.testing.server import LocalServer
 
 root = Path(sys.argv[1])
 configured_home(root / "offline")

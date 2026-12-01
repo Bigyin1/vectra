@@ -3,26 +3,24 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "coreref"
+name = "vectra"
 version = "0.1.0"
 description = "Hardware component representations and dependencies on Conan"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
  "conan>=2.34,<2.35",
- "jinja2>=3.1.6,<4",
  "pyyaml>=6,<7",
+ "simpleeval>=1.0.8,<2",
  "pydantic>=2.14,<3",
  "networkx>=3.4,<4",
  "frozendict>=2.4.7,<3",
- "edify>=0.3,<1; python_version < '3.11'",
- "edify>=1.1.2,<2; python_version >= '3.11'",
  "typing-extensions>=4.12,<5",
 ]
 
 [project.optional-dependencies]
 cli = ["typer>=0.24,<1"]
-testing = ["conan-server>=2.34,<2.35", "dulwich>=1.2.18,<2", "pytest>=8.4,<10"]
+testing = ["conan-server>=2.34,<2.35", "dulwich>=1.2.18,<2"]
 
 [dependency-groups]
 dev = [
@@ -38,7 +36,7 @@ dev = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/coreref"]
+packages = ["src/vectra"]
 
 [tool.ruff]
 required-version = ">=0.17.2,<0.18"
@@ -68,6 +66,8 @@ max-branches = 8
 max-statements = 40
 
 [tool.ruff.lint.per-file-ignores]
+# The recipe classes declare dependencies as dictionaries that Vectra only reads.
+"examples/stub-flow/projects/**/conanfile.py" = ["RUF012"]
 "tests/**" = ["S101", "PLR2004"]
 
 [tool.mypy]
@@ -76,11 +76,6 @@ python_version = "3.10"
 untyped_calls_exclude = ["pytest_benchmark"]
 strict = true
 files = ["src", "tests"]
-
-# Edify 0.3 (Python 3.10) has no typing metadata; 1.x remains typed.
-[[tool.mypy.overrides]]
-module = ["edify", "edify.*"]
-ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -93,5 +88,5 @@ addopts = "-ra -m 'not performance'"
 
 [tool.ruff.lint.flake8-bugbear]
 extend-immutable-calls = [
-    "coreref.api.query.SearchQuery",
+    "vectra.api.query.SearchQuery",
 ]

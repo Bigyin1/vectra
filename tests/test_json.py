@@ -9,8 +9,8 @@ from math import inf, nan
 import pytest
 from frozendict import deepfreeze
 
-from coreref.api.records import JSON, Record
 from tests.helpers import local_record, release, run
+from vectra.api.records import JSON, Record
 
 
 @pytest.mark.parametrize("value", [nan, inf, -inf])

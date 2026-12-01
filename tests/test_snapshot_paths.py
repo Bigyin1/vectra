@@ -4,9 +4,10 @@ from pathlib import Path
 
 import pytest
 
-from coreref.api.catalog import Catalog
-from coreref.api.graph import Graph
-from coreref.api.records import LocalRecord, Ref
+from vectra._internal.dependency_graph import Graph
+from vectra.api.catalog import Catalog
+from vectra.api.records import LocalRecord, Ref
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 pytestmark = pytest.mark.conan_remote
 
@@ -23,13 +24,13 @@ def test_publish_and_lockfile_stay_in_original_project_after_chdir(
     (second / "result").write_text("second artifact")
     monkeypatch.chdir(first)
     record = LocalRecord(Ref("test.cpu.be.report/1.0"), files={"result": Path("result")})
-    Graph(catalog, record).create_lockfile("deps.lock")
+    lockfile = Graph(catalog, record).create_lockfile("deps.lock")
     graph = Graph(catalog, record, lockfile=Path("deps.lock"))
     monkeypatch.chdir(second)
     snapshot = graph.record
     assert isinstance(snapshot, LocalRecord)
     assert snapshot.files["result"] == first / "result"
-    assert graph.lockfile == first / "deps.lock"
-    assert graph.create_lockfile() == first / "deps.lock"
+    assert lockfile == first / "deps.lock"
     assert not (second / "deps.lock").exists()
-    assert catalog.publish(graph).files["result"].read_text() == "first artifact"
+    published = catalog.publish(FIXTURE_RECIPE, record, lockfile=lockfile)
+    assert published.files["result"].read_text() == "first artifact"

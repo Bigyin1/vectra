@@ -4,8 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from coreref.api.catalog import Catalog
-from coreref.testing import LocalServer, Sandbox, configured_home
+from vectra.api.catalog import Catalog
+from vectra.testing import LocalServer, Sandbox, configured_home
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 pytestmark = pytest.mark.conan_remote
 
@@ -70,7 +71,7 @@ def test_repeated_configuration_preserves_settings_and_switches_local_scm_policy
     assert "core.scm:local_url=block" in config.read_text()
     env = Sandbox(conan_server, tmp_path / "infra")
     record = env.package(env.ref("metadata"))
-    assert Catalog(home).publish(record).ref.without_revision() == record.ref
+    assert Catalog(home).publish(FIXTURE_RECIPE, record).ref.without_revision() == record.ref
 
 
 def test_conflicting_remote_does_not_overwrite_existing_configuration(

@@ -6,27 +6,29 @@ import subprocess
 import sys
 from textwrap import dedent
 
-from coreref.api.catalog import Catalog
+from vectra.api.catalog import Catalog
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_public_models_import_independently_of_conan(catalog: Catalog) -> None:
     code = dedent("""
         import sys
+        from importlib.util import find_spec
         from pathlib import Path
 
-        from coreref import api
+        from vectra import api
 
         assert "pydantic" not in sys.modules
         assert "networkx" not in sys.modules
         assert "conan" not in sys.modules
 
-        from coreref.api import errors
+        from vectra.api import errors
 
-        assert "coreref.api.records" not in sys.modules
+        assert "vectra.api.records" not in sys.modules
         assert "pydantic" not in sys.modules
         assert "conan" not in sys.modules
 
-        from coreref.api import records
+        from vectra.api import records
 
         assert "networkx" not in sys.modules
         assert "pydantic" not in sys.modules
@@ -35,11 +37,14 @@ def test_public_models_import_independently_of_conan(catalog: Catalog) -> None:
         assert str(offline) == "public.offline.rtl.default/v1"
         assert "conan" not in sys.modules
 
-        from coreref.api.graph import Graph
+        from vectra.api.rtl import macro_artifacts, source_list
+        assert callable(source_list) and callable(macro_artifacts)
+        assert find_spec("vectra.api.graph") is None
+        assert not hasattr(records, "InstalledRecord")
         assert "conan" not in sys.modules
 
-        from coreref.api import catalog
-        from coreref.api import query
+        from vectra.api import catalog
+        from vectra.api import query
 
         manifest: dict[str, records.JSON] = {"views": ["rtl", "timing"]}
         instance = catalog.Catalog(Path(sys.argv[1]))
@@ -47,15 +52,11 @@ def test_public_models_import_independently_of_conan(catalog: Catalog) -> None:
             ref=records.Ref("public.rtl.rtl.default/v1"),
             payload=manifest,
         )
-        record = instance.publish(record=local)
+        record = instance.publish(Path(sys.argv[2]), record=local)
         stored = instance.get(record.ref)
         assert stored.ref == record.ref
         assert stored.payload["views"] == ("rtl", "timing")
         assert instance.search(query.SearchQuery()) == (stored,)
-        assert Graph(instance, record.ref).dependencies() == ()
-        resolved = Graph(instance, local)
-        assert isinstance(resolved.records[0], records.LocalRecord)
-        assert resolved.record is local
         assert local.payload is manifest
         assert local.payload == {"views": ["rtl", "timing"]}
         try:
@@ -68,7 +69,7 @@ def test_public_models_import_independently_of_conan(catalog: Catalog) -> None:
         assert "dulwich" not in sys.modules, "Conan source retrieval uses its native Git helper"
     """)
     result = subprocess.run(  # noqa: S603 - fixed script with the current Python interpreter
-        [sys.executable, "-I", "-c", code, str(catalog._client.home)],
+        [sys.executable, "-I", "-c", code, str(catalog._client.home), str(FIXTURE_RECIPE)],
         capture_output=True,
         text=True,
         check=False,

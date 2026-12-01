@@ -7,22 +7,19 @@ from pathlib import Path
 
 import pytest
 
-from coreref.api.catalog import Catalog
-from coreref.api.records import InstalledRecord, LocalRecord, Record, Ref
+from vectra.api.catalog import Catalog
+from vectra.api.records import LocalRecord, Record, Ref
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_installed_paths_and_payload_are_detached_and_read_only(tmp_path: Path) -> None:
     paths = {"lib": str(tmp_path / "cpu.lib")}
-    record = InstalledRecord(
-        Record(
-            Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"),
-            payload={"external": paths},
-            file_names=("report",),
-            has_source=True,
-        ),
-        source=tmp_path / "source",
-        files={"report": tmp_path / "report.txt"},
-    )
+    record = Record(
+        Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"),
+        payload={"external": paths},
+        file_names=("report",),
+        has_source=True,
+    )._with_contents(source=tmp_path / "source", files={"report": tmp_path / "report.txt"})
     paths.clear()
     output = json.loads(json.dumps(record.to_dict(), allow_nan=False))
     assert output["source"] == str(record.source)
@@ -39,7 +36,7 @@ def test_package_file_input_validation_belongs_to_caller(name: str, path: Path) 
     record = LocalRecord(Ref.from_fields("soc", "cpu", "be", "lib-lef", "4.0"), files={name: path})
     assert record.files == {name: path}
     assert (
-        InstalledRecord(Record(record.ref, file_names=(name,)), files=record.files).files
+        Record(record.ref, file_names=(name,))._with_contents(files=record.files).files
         == record.files
     )
 
@@ -50,7 +47,7 @@ def test_external_paths_are_opaque_payload(catalog: Catalog, paths: dict[str, st
         Ref.from_fields("soc", "cpu", "be", "lib-lef", "4.0"),
         payload={"resources": paths},
     )
-    record = catalog.publish(local)
+    record = catalog.publish(FIXTURE_RECIPE, local)
     assert catalog.get(record.ref).payload == {"resources": paths}
     assert not hasattr(local, "nfs")
     assert not hasattr(record, "nfs")

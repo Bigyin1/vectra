@@ -8,24 +8,28 @@ from unittest.mock import patch
 
 import pytest
 
-from coreref.api.catalog import Catalog
-from coreref.api.errors import CatalogError, Conflict, InvalidPackage
-from coreref.api.graph import Graph
-from coreref.api.query import SearchQuery
-from coreref.api.records import InstalledRecord, LocalRecord, Ref, Requirement
-from coreref.api.workspace import Workspace
+from tests.helpers import locked_recipe, rtl_recipe
+from vectra._internal.dependency_graph import Graph
+from vectra.api.catalog import Catalog
+from vectra.api.errors import CatalogError, Conflict, InvalidPackage
+from vectra.api.records import LocalRecord, Record, Ref
+from vectra.api.workspace import Workspace
+from vectra.testing import git_commit
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 pytestmark = pytest.mark.conan_remote
 
 
 @pytest.fixture
-def rtl(catalog: Catalog, checkout: Path, git_origin: Path) -> InstalledRecord:
+def rtl(catalog: Catalog, checkout: Path, git_origin: Path) -> Record:
     assert git_origin.is_dir()
-    return catalog.publish(LocalRecord(Ref("soc.cpu.rtl.default/1.0"), source=checkout))
+    path = checkout / "conanfile.py"
+    git_commit(checkout, {path.name: rtl_recipe(Ref("soc.cpu.rtl.default/1.0"))}, push=True)
+    return locked_recipe(catalog, path, commit=True).publish(catalog)
 
 
-def test_open_writes_only_recipe_and_preserves_work(
-    catalog: Catalog, rtl: InstalledRecord, tmp_path: Path
+def test_open_reuses_repository_recipe_and_preserves_work(
+    catalog: Catalog, rtl: Record, tmp_path: Path
 ) -> None:
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     source = workspace.open(rtl.ref)
@@ -34,7 +38,7 @@ def test_open_writes_only_recipe_and_preserves_work(
     assert not (source / "record.json").exists()
     assert not (source / "conandata.yml").exists()
     text = (source / "conanfile.py").read_text()
-    assert "coreref_local" not in text and "coreref_revision" not in text
+    assert "vectra_local" not in text and "vectra_revision" not in text
     (source / "cpu.sv").write_text("local edits")
     stamp = (source / "conanfile.py").stat().st_mtime_ns
     with patch.object(catalog._client, "open_sources", side_effect=AssertionError("Clone")):
@@ -43,24 +47,33 @@ def test_open_writes_only_recipe_and_preserves_work(
     assert (source / "conanfile.py").stat().st_mtime_ns == stamp
 
 
-def test_open_keeps_declared_version_range_in_editable_recipe(
-    catalog: Catalog, checkout: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_open_keeps_declared_exact_version_in_editable_recipe(
+    catalog: Catalog,
+    checkout: Path,
+    git_origin: Path,
+    tmp_path: Path,
+    *,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    catalog.publish(LocalRecord(Ref("shared.stdlib/1.2")))
-    cpu = catalog.publish(
-        LocalRecord(Ref("soc.cpu.rtl.default/1.0"), source=checkout),
-        dependencies=(Requirement("shared.stdlib/[>=1 <2]"),),
+    assert git_origin.is_dir()
+    dependency = Ref("shared.stdlib/1.2")
+    chosen = catalog.publish(FIXTURE_RECIPE, LocalRecord(dependency))
+    path = checkout / "conanfile.py"
+    declaration = f"    requires_packages = ({str(dependency)!r},)\n"
+    git_commit(
+        checkout, {path.name: rtl_recipe(Ref("soc.cpu.rtl.default/1.0"), declaration)}, push=True
     )
+    cpu = locked_recipe(catalog, path, commit=True).publish(catalog)
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     workspace.open(cpu.ref)
-    newer = catalog.publish(LocalRecord(Ref("shared.stdlib/1.3")))
+    catalog.publish(FIXTURE_RECIPE, LocalRecord(Ref("shared.stdlib/1.3")))
     monkeypatch.chdir(workspace.path.parent)
     graph = Graph(catalog, cpu.ref.without_revision())
-    assert graph.requirements == (newer.ref,)
+    assert graph.requirements == (chosen.ref,)
 
 
 def test_native_discovery_supplies_working_sources_instead_of_cached_sources(
-    catalog: Catalog, rtl: InstalledRecord, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    catalog: Catalog, rtl: Record, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cached = catalog.get_with_sources(rtl.ref)
     assert not cached.is_editable and cached.source is not None
@@ -87,15 +100,16 @@ def test_native_discovery_supplies_working_sources_instead_of_cached_sources(
     assert catalog.get(rtl.ref).is_editable
 
 
-def test_mixed_graph_batches_only_cached_packages_and_supports_filters(
+def test_mixed_graph_batches_cached_and_editable_packages(
     *,
     catalog: Catalog,
-    rtl: InstalledRecord,
+    rtl: Record,
     checkout: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     parent = catalog.publish(
+        FIXTURE_RECIPE,
         LocalRecord(Ref("soc.parent.rtl.default/1.0"), source=checkout),
         dependencies=(rtl.ref,),
     )
@@ -104,7 +118,7 @@ def test_mixed_graph_batches_only_cached_packages_and_supports_filters(
     monkeypatch.chdir(workspace.path.parent)
     graph = Graph(catalog, parent.ref)
     with patch.object(catalog._client, "run", wraps=catalog._client.run) as commands:
-        selected = graph.get_with_sources(filters=SearchQuery(component="cpu"))
+        selected = graph.get_with_sources((rtl.ref.without_revision(),))
         assert len(selected) == 1 and selected[0].source == source
         assert selected[0].is_editable
         assert not commands.call_args_list
@@ -116,16 +130,22 @@ def test_mixed_graph_batches_only_cached_packages_and_supports_filters(
 
 
 def test_editable_artifact_paths_can_exist_only_after_local_build(
-    catalog: Catalog, checkout: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    catalog: Catalog,
+    checkout: Path,
+    git_origin: Path,
+    tmp_path: Path,
+    *,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    assert git_origin.is_dir()
     artifact = tmp_path / "original.lib"
     artifact.write_text("published library")
-    record = catalog.publish(
-        LocalRecord(
-            Ref("soc.cpu.be.lib-lef/1.0"),
-            source=checkout,
-            files={"timing/cpu.lib": artifact},
-        )
+    ref = Ref("soc.cpu.be.lib-lef/1.0")
+    path = checkout / "conanfile.py"
+    declaration = "    artifacts = {'timing/cpu.lib': 'artifacts/timing/cpu.lib'}\n"
+    git_commit(checkout, {path.name: rtl_recipe(ref, declaration)}, push=True)
+    record = locked_recipe(catalog, path, commit=True).publish(
+        catalog, record=LocalRecord(ref, source=checkout, files={"timing/cpu.lib": artifact})
     )
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     source = workspace.open(record.ref)
@@ -142,7 +162,7 @@ def test_editable_artifact_paths_can_exist_only_after_local_build(
 
 
 def test_workspace_consumer_can_save_and_reuse_native_lockfile(
-    catalog: Catalog, rtl: InstalledRecord, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    catalog: Catalog, rtl: Record, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     source = workspace.open(rtl.ref)
@@ -152,11 +172,11 @@ def test_workspace_consumer_can_save_and_reuse_native_lockfile(
     lock = graph.create_lockfile(tmp_path / "project.lock")
     locked = Graph(catalog, local, dependencies=(rtl.ref.without_revision(),), lockfile=lock)
     assert locked.get_with_sources()[0].source == source
-    assert tuple(sorted(locked.networkx.edges)) == tuple(sorted(graph.networkx.edges))
+    assert tuple(sorted(locked.edges)) == tuple(sorted(graph.edges))
 
 
 def test_open_without_repository_source_is_rejected(catalog: Catalog, tmp_path: Path) -> None:
-    record = catalog.publish(LocalRecord(Ref("soc.meta.data.default/1.0")))
+    record = catalog.publish(FIXTURE_RECIPE, LocalRecord(Ref("soc.meta.data.default/1.0")))
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     with pytest.raises(InvalidPackage, match="no repository source"):
         workspace.open(record.ref)
@@ -164,7 +184,7 @@ def test_open_without_repository_source_is_rejected(catalog: Catalog, tmp_path: 
 
 
 def test_failed_clone_exposes_sdk_error_and_preserves_original_cause(
-    catalog: Catalog, rtl: InstalledRecord, git_origin: Path, tmp_path: Path
+    catalog: Catalog, rtl: Record, git_origin: Path, tmp_path: Path
 ) -> None:
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     git_origin.rename(tmp_path / "offline.git")
@@ -189,12 +209,13 @@ def test_malformed_workspace_is_reported_without_backend_text(
 def test_a_cached_snapshot_does_not_silently_switch_to_new_editables(
     *,
     catalog: Catalog,
-    rtl: InstalledRecord,
+    rtl: Record,
     checkout: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     parent = catalog.publish(
+        FIXTURE_RECIPE,
         LocalRecord(Ref("soc.parent.rtl.default/1.0"), source=checkout),
         dependencies=(rtl.ref,),
     )
@@ -204,12 +225,12 @@ def test_a_cached_snapshot_does_not_silently_switch_to_new_editables(
     monkeypatch.chdir(workspace.path.parent)
     with pytest.raises(Conflict, match="Workspace changed"):
         snapshot.get_with_sources()
-    ready = Graph(catalog, parent.ref).get_with_sources(filters=SearchQuery(component="cpu"))
+    ready = Graph(catalog, parent.ref).get_with_sources((rtl.ref.without_revision(),))
     assert ready[0].is_editable and ready[0].source == source
 
 
 def test_open_does_not_adopt_an_unrelated_existing_directory(
-    catalog: Catalog, rtl: InstalledRecord, tmp_path: Path
+    catalog: Catalog, rtl: Record, tmp_path: Path
 ) -> None:
     source = tmp_path / "existing"
     source.mkdir()

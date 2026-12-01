@@ -326,78 +326,6 @@ wheels = [
 ]
 
 [[package]]
-name = "coreref"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "conan" },
-    { name = "edify", version = "0.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "edify", version = "1.1.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "frozendict" },
-    { name = "jinja2" },
-    { name = "networkx", version = "3.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
-    { name = "networkx", version = "3.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "pydantic" },
-    { name = "pyyaml" },
-    { name = "typing-extensions" },
-]
-
-[package.optional-dependencies]
-cli = [
-    { name = "typer" },
-]
-testing = [
-    { name = "conan-server" },
-    { name = "dulwich" },
-    { name = "pytest" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "conan-server" },
-    { name = "dulwich" },
-    { name = "mypy" },
-    { name = "pytest" },
-    { name = "pytest-benchmark" },
-    { name = "pytest-cov" },
-    { name = "ruff" },
-    { name = "typer" },
-    { name = "types-networkx" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "conan", specifier = ">=2.34,<2.35" },
-    { name = "conan-server", marker = "extra == 'testing'", specifier = ">=2.34,<2.35" },
-    { name = "dulwich", marker = "extra == 'testing'", specifier = ">=1.2.18,<2" },
-    { name = "edify", marker = "python_full_version < '3.11'", specifier = ">=0.3,<1" },
-    { name = "edify", marker = "python_full_version >= '3.11'", specifier = ">=1.1.2,<2" },
-    { name = "frozendict", specifier = ">=2.4.7,<3" },
-    { name = "jinja2", specifier = ">=3.1.6,<4" },
-    { name = "networkx", specifier = ">=3.4,<4" },
-    { name = "pydantic", specifier = ">=2.14,<3" },
-    { name = "pytest", marker = "extra == 'testing'", specifier = ">=8.4,<10" },
-    { name = "pyyaml", specifier = ">=6,<7" },
-    { name = "typer", marker = "extra == 'cli'", specifier = ">=0.24,<1" },
-    { name = "typing-extensions", specifier = ">=4.12,<5" },
-]
-provides-extras = ["cli", "testing"]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "conan-server", specifier = ">=2.34,<2.35" },
-    { name = "dulwich", specifier = ">=1.2.18,<2" },
-    { name = "mypy", specifier = ">=1.18" },
-    { name = "pytest", specifier = ">=8.4" },
-    { name = "pytest-benchmark", specifier = ">=5.3,<6" },
-    { name = "pytest-cov", specifier = ">=6" },
-    { name = "ruff", specifier = ">=0.14" },
-    { name = "typer", specifier = ">=0.24,<1" },
-    { name = "types-networkx" },
-]
-
-[[package]]
 name = "coverage"
 version = "7.16.2"
 source = { registry = "https://pypi.org/simple" }
@@ -738,32 +666,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/bb/49/441199f5970812a82783c8841d579b6956dd62279e1117237f055bd23368/dulwich-1.2.19-cp315-cp315t-win32.whl", hash = "sha256:b1e763816c16637cc0ccfdb6d6c927e41e4ff40c7d52bf69017360a33b42cffd", size = 1111024, upload-time = "2026-10-22T10:06:50.19Z" },
     { url = "https://files.pythonhosted.org/packages/39/c6/1ba5ff4a5cba18360bc52ee098d7116e8e4fedb8a153b54923a4ec8efae1/dulwich-1.2.19-cp315-cp315t-win_amd64.whl", hash = "sha256:3983613d7027c60085bf9e3b3ff05591fb48ec34db5498e25de4e708dcb37039", size = 1128824, upload-time = "2026-10-22T10:06:51.871Z" },
     { url = "https://files.pythonhosted.org/packages/f3/f1/f8abd5626e413c356a70aef0804893895dbc75de770cec87dba72302c577/dulwich-1.2.19-py3-none-any.whl", hash = "sha256:efe585c9c2a921a26136dc2fba785faafb16d5eed39ea6d40c5dd1cd8140f0a3", size = 755694, upload-time = "2026-10-22T10:06:53.357Z" },
-]
-
-[[package]]
-name = "edify"
-version = "0.3.0"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "python_full_version < '3.11'",
-]
-sdist = { url = "https://files.pythonhosted.org/packages/51/50/f48237a43c712ef65c300e07698cc145c16b68a58a87825af750e30a3576/edify-0.3.0.tar.gz", hash = "sha256:c32641d539beca6d89017d337393c176d7ac8844c3defd4d538425ab7ea673e6", size = 609909, upload-time = "2026-04-29T08:03:49.257Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/77/18/f2f71e984aeaa459cdad082895e80cd157ebf716b33e8aa994032b9b677e/edify-0.3.0-py3-none-any.whl", hash = "sha256:7699571a63371a781dd1e4b5e063750762e2464f604294a8afed33eb2a17501e", size = 27094, upload-time = "2026-04-29T08:03:48.066Z" },
-]
-
-[[package]]
-name = "edify"
-version = "1.1.2"
-source = { registry = "https://pypi.org/simple" }
-resolution-markers = [
-    "python_full_version >= '3.15'",
-    "python_full_version >= '3.12' and python_full_version < '3.15'",
-    "python_full_version == '3.11.*'",
-]
-sdist = { url = "https://files.pythonhosted.org/packages/a1/0f/6c9e1da3b9e2e36d85c787b0a1c5b4e7873e7940865625f8fa7a789ff778/edify-1.1.2.tar.gz", hash = "sha256:2fc7886dc60e5c9ce5106953e598c8aa5e24d041d30741de32c06083832f9982", size = 559478, upload-time = "2026-10-22T14:09:34.984Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/b7/dd/a5d464d52521e1a6c7794a55afa664a4e8ed465c1fe5861e574bf8e2ebb6/edify-1.1.2-py3-none-any.whl", hash = "sha256:959ba373479c7a02560c271c07f06ad9eb16aa15fd20dfe3e2d27401f89b67c4", size = 277667, upload-time = "2026-10-22T14:09:33.336Z" },
 ]
 
 [[package]]
@@ -1672,6 +1574,15 @@ wheels = [
 ]
 
 [[package]]
+name = "simpleeval"
+version = "1.0.8"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/89/3e/25326f373871a34e78cac231c0d3c18a0a5c3a80aa4813b50b9f26a5d460/simpleeval-1.0.8.tar.gz", hash = "sha256:b417f869c11f2de034eb919820a825f35d12ce99f63a43971947ce73679eb9ba", size = 31846, upload-time = "2026-09-12T10:16:08.103Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/12/33/d1ecd9f4f5f272b36ad7b268e307ba0a59c109d8ad134a231cda780baac9/simpleeval-1.0.8-py3-none-any.whl", hash = "sha256:c9c4ff42879ebf0c05f6562cb81031869948916be343bcc950b81fcc081fe9ce", size = 18925, upload-time = "2026-09-12T10:16:06.862Z" },
+]
+
+[[package]]
 name = "six"
 version = "1.17.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1813,4 +1724,70 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/e3/05/b17359e1cefb4f909b5e40b1b90a496d987258916dbbf88e842c729f510e/urllib3-2.8.0.tar.gz", hash = "sha256:63bf2ead4c879426ebf22ef2a781eeb4aa3b4ae798a0435506f8687fd5bb9b63", size = 458972, upload-time = "2026-09-15T19:29:36.253Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl", hash = "sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3", size = 135717, upload-time = "2026-09-15T19:29:34.577Z" },
+]
+
+[[package]]
+name = "vectra"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "conan" },
+    { name = "frozendict" },
+    { name = "networkx", version = "3.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
+    { name = "networkx", version = "3.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
+    { name = "simpleeval" },
+    { name = "typing-extensions" },
+]
+
+[package.optional-dependencies]
+cli = [
+    { name = "typer" },
+]
+testing = [
+    { name = "conan-server" },
+    { name = "dulwich" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "conan-server" },
+    { name = "dulwich" },
+    { name = "mypy" },
+    { name = "pytest" },
+    { name = "pytest-benchmark" },
+    { name = "pytest-cov" },
+    { name = "ruff" },
+    { name = "typer" },
+    { name = "types-networkx" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "conan", specifier = ">=2.34,<2.35" },
+    { name = "conan-server", marker = "extra == 'testing'", specifier = ">=2.34,<2.35" },
+    { name = "dulwich", marker = "extra == 'testing'", specifier = ">=1.2.18,<2" },
+    { name = "frozendict", specifier = ">=2.4.7,<3" },
+    { name = "networkx", specifier = ">=3.4,<4" },
+    { name = "pydantic", specifier = ">=2.14,<3" },
+    { name = "pyyaml", specifier = ">=6,<7" },
+    { name = "simpleeval", specifier = ">=1.0.8,<2" },
+    { name = "typer", marker = "extra == 'cli'", specifier = ">=0.24,<1" },
+    { name = "typing-extensions", specifier = ">=4.12,<5" },
+]
+provides-extras = ["cli", "testing"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "conan-server", specifier = ">=2.34,<2.35" },
+    { name = "dulwich", specifier = ">=1.2.18,<2" },
+    { name = "mypy", specifier = ">=1.18" },
+    { name = "pytest", specifier = ">=8.4" },
+    { name = "pytest-benchmark", specifier = ">=5.3,<6" },
+    { name = "pytest-cov", specifier = ">=6" },
+    { name = "ruff", specifier = ">=0.14" },
+    { name = "typer", specifier = ">=0.24,<1" },
+    { name = "types-networkx" },
 ]
