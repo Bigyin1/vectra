@@ -12,6 +12,7 @@ from tests.helpers import local_record
 from vectra.api.catalog import Catalog
 from vectra.api.query import SearchQuery
 from vectra.api.records import JSON, JSONSerializable, LocalRecord, Record, Ref
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 @dataclass
@@ -38,7 +39,7 @@ def test_any_json_payload_roundtrips(catalog: Catalog, value: JSON) -> None:
         Ref.from_fields("demo", "opaque", "release", "default", "1.0"),
         UserPayload(value),
     )
-    record = catalog.publish(local_record(record))
+    record = catalog.publish(FIXTURE_RECIPE, local_record(record))
     stored = catalog.get(Ref.from_fields(**record.ref.to_dict()))
     assert stored == record
     assert not isinstance(stored.payload, JSONSerializable)
@@ -48,7 +49,8 @@ def test_custom_payload_is_serialized_once_and_frozen(catalog: Catalog) -> None:
     nested: list[JSON] = [1, {"ports": [2, 3]}]
     payload = UserPayload({"nested": nested})
     catalog.publish(
-        LocalRecord(Ref.from_fields("demo", "core", "release", "default", "1.0"), payload)
+        FIXTURE_RECIPE,
+        LocalRecord(Ref.from_fields("demo", "core", "release", "default", "1.0"), payload),
     )
     assert payload.calls == 1
     nested.append(4)
@@ -69,11 +71,12 @@ def test_invalid_custom_payload_does_not_publish_any_records(catalog: Catalog) -
 
     with pytest.raises(json.JSONDecodeError):
         catalog.publish(
+            FIXTURE_RECIPE,
             local_record(
                 Record(
                     Ref.from_fields("demo", "invalid", "release", "default", "1.0"),
                     InvalidPayload(),
                 )
-            )
+            ),
         )
     assert not catalog.search(SearchQuery())

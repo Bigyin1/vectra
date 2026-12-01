@@ -28,10 +28,10 @@ CI проверяет обе группы тестов с общим порог�
 |---|---|
 | `tools/cli.py` | Подключаемые группы Typer deps/workspace без отдельной точки входа; необязательная зависимость `[cli]` |
 | `api/catalog.py`, `records.py`, `query.py` | Публикация/поиск, координаты и записи, фильтры |
-| `tools/manifest.py` | Необязательный стандарт YAML, пути и прямые объявления зависимостей |
+| `api/recipes.py` | Базовые Conan-рецепты RTL и результатов стадий |
 | `_internal/dependency_graph.py`, `workspace.py` | Разрешённые зависимости, рабочий LocalRecord и Git-копии |
 | `_internal/package.py` | LocalPackage, StoredPackage и PackageGraph: операции и повторное использование рецептов/установок |
-| `_internal/recipe.py`, `templates/` | Чтение метаданных и Jinja-шаблоны временных рецептов |
+| `_internal/recipe.py` | Подготовка данных публикации и чтение рецептов из кэша |
 | `_internal/graph.py`, `client.py` | Нативный граф и команды Conan API |
 | `_internal/references.py` | Кодирование координат |
 
@@ -43,7 +43,7 @@ Conan закреплён на 2.34.x: доступ к его внутренни�
 ## Правила изменений
 
 - Сохранять короткий публичный API; доменную семантику RTL/BE/DFT оставлять flow.
-- LocalRecord — рабочий объект короткой CLI-команды; ManifestFile и Graph используют его напрямую.
+- LocalRecord хранит данные публикации и пути к выходам короткой CLI-команды.
   Resolve фиксирует зависимости/revisions, не копирует и не замораживает локальные metadata/files.
   Payload сериализовать при сохранении/публикации; готовые файлы копировать в staging перед Conan.
 - Чтение метаданных отделять от получения файлов и SCM. Повторно использовать рецепты
@@ -59,11 +59,9 @@ Ruff ограничивает сложность: 6, аргументы: 5 (по
 Смежный проект `../hwcatalog_conan_exp` использует SDK в flow RTL/BE/DFT.
 При изменении публичного контракта обновлять его вызовы и примеры одновременно.
 
-Workspace делегирует init/add/remove и SCM open Conan. Только conanfile.py добавляется
-в директорию зависимости из LocalRecord/зависимостей или опубликованных метаданных.
-Workspace не импортирует tools и не читает манифесты. YAML-адаптер ManifestFile.add_to_workspace
-готовит рецепт, читающий выбранный YAML; соответствующий CLI также находится в tools.
-Состояние workspace хранит Conan; дополнительных метаданных в checkout SDK не создаёт.
+Workspace делегирует регистрацию и SCM checkout Conan. Каждый проект содержит свой
+`conanfile.py`. При публикации Vectra передаёт Conan этот файл и данные пакета.
+Состояние workspace хранит Conan.
 Ref содержит только координаты; Catalog и Graph получают контекст операций явно.
 Имя содержит два сегмента `namespace.component` или четыре с `team.type`.
 Зависимости задаются через `Ref` с конкретными версиями. При публикации рецепт
@@ -75,14 +73,8 @@ Editable-узлы определяются по нативному статус�
 рецепта и layout. Локальные artifacts могут отсутствовать; проверка полноты скачанных
 пакетов сохраняется. Record.is_editable показывает происхождение записи.
 
-ManifestFile — адаптер manifest.yml, не обязательный формат flow. Install читает существующий
-lockfile, отдельный lock разрешает объявления заново. CLI не добавляет зависимости,
-которые flow находит динамически; такой flow сохраняет lockfile итогового Graph сам.
-
-`tools/` — необязательная надстройка: стандартный YAML и готовый CLI. Основные операции
-API принимают LocalRecord и Ref; собственные форматы flow остаются возможны.
-Workspace.add(directory, record=..., dependencies=...) принимает данные собственного flow.
-ManifestFile.add_to_workspace(workspace) — надстройка для стандартного YAML.
+Рецепт использует соседний `conan.lock` при разрешении графа. Conan сохраняет выбор
+точных версий и ревизий. Готовая CLI-группа для workspace находится в `tools/cli.py`.
 
 ## Производительность SDK
 
@@ -217,24 +209,20 @@ def test_package_graph(tmp_path):
 Git-upstreams — локальные bare-репозитории на файловой системе, без отдельного
 Git-сервиса. Рабочие checkout можно удалить после публикации: получение исходников
 по-прежнему работает из upstream. Для проверки editable-сценариев можно добавить
-несколько checkout в один `Sandbox.workspace()`, передав их зависимости в
-`Workspace.add(..., dependencies=...)`; остальные узлы будут получены с Conan server.
+несколько checkout с собственными рецептами в один `Sandbox.workspace()`.
+Зависимости объявляются в рецептах, остальные узлы будут получены с Conan server.
 
 ### Consumer-проекты и инкрементальные сценарии
 
 ```python
-with environment(tmp_path / "infra", namespace="soc") as env:
-    cpu = env.package(env.ref("cpu"), sources={"cpu.sv": "module cpu; endmodule"})
-    published = env.publish(cpu)
+with environment(tmp_path / "infra") as env:
+    projects = env.load_projects(fixtures, repositories=("cpu",))
+    catalog = env.catalog
+    cpu = catalog.read_recipe(projects / "cpu/conanfile.py")
+    published = cpu.publish(catalog)
 
-    # Обычный ManifestFile: можно менять зависимости через add/remove/save.
-    project = env.project(env.ref("top"), path=tmp_path / "top/manifest.yml")
-    project.add(published.ref.without_revision())
-    project.save()
-
-    # Workspace находится над проектом; Conan обнаружит его из top/.
-    workspace = env.workspace(directory=tmp_path)
-    workspace.add(cpu.source, record=cpu)
+    workspace = env.workspace(directory=projects)
+    workspace.add(projects / "cpu")
 ```
 
 `package(ref, source=existing_directory)` использует готовые исходники без изменения
@@ -244,8 +232,6 @@ with environment(tmp_path / "infra", namespace="soc") as env:
 В публикации набора значения
 `dependencies` могут смешивать короткие имена и уже опубликованные `Ref`.
 `ref(component, version="1.0", team="rtl", type="default")` использует namespace окружения.
-`project(..., dependencies=(...))` сразу записывает зависимости; параметр `path`
-позволяет выбрать собственное имя YAML и расположение проекта.
 
 Git-хелперы поддерживают `FixtureFile(content, mode=0o755)` для исполняемых файлов.
 `git_repository(directory, files)` принимает существующую директорию без Git;
@@ -265,10 +251,9 @@ pytest_plugins = ["vectra.testing.pytest_plugin"]
 ```
 
 Плагин предоставляет function-scoped фикстуры `vectra_environment`, `vectra_server`,
-`vectra_catalog`, `vectra_project` (последний создаёт `tmp_path/manifest.yml`). Они используют
+и `vectra_catalog`. Они используют
 один сервер и один `env.catalog` на тест; `vectra_catalog is vectra_environment.catalog`.
-Сервер автоматически освобождается после ошибки. Создание манифеста через
-`vectra_project` само по себе не настраивает Conan-клиент.
+Сервер автоматически освобождается после ошибки.
 Окружение настраивается через обычную фикстуру `vectra_options` в `conftest.py`.
 По умолчанию она возвращает пустой словарь. Vectra не регистрирует и не обрабатывает
 собственных маркеров; группировку тестов определяет сам flow.
@@ -286,14 +271,14 @@ tests/
 ├── test_testing_projects.py
 └── test_projects/
     ├── soc/                    # Локальный consumer: soc → cpu → stdlib
-    │   ├── manifest.yml
+    │   ├── conanfile.py
     │   └── rtl/soc.sv
     ├── cpu/
-    │   ├── manifest.yml
+    │   ├── conanfile.py
     │   ├── rtl/cpu.sv
     │   └── scripts/run.sh
     ├── stdlib/
-    │   ├── manifest.yml
+    │   ├── conanfile.py
     │   └── rtl/stdlib.sv
     └── physical/               # Проект со своим JSON-форматом и файлами без SCM
         ├── project.json
@@ -303,7 +288,6 @@ tests/
 ```python
 from pathlib import Path
 from vectra.testing import environment
-from vectra.tools.manifest import ManifestFile
 
 
 def test_soc(tmp_path):
@@ -312,11 +296,10 @@ def test_soc(tmp_path):
         catalog = env.catalog
         # Flow сам читает манифесты и выполняет нужные команды.
         for name in ("stdlib", "cpu"):
-            project = ManifestFile(env.projects / name / "manifest.yml")
-            record = project.record
-            catalog.publish(record, dependencies=project.dependencies)
-        soc = ManifestFile(env.projects / "soc/manifest.yml")
-        assert all(env.catalog.get_with_sources(ref).source for ref in soc.dependencies)
+            recipe = catalog.read_recipe(env.projects / name / "conanfile.py")
+            recipe.publish(catalog)
+        soc = catalog.read_recipe(env.projects / "soc/conanfile.py")
+        assert all(catalog.get_with_sources(ref).source for ref in soc.references)
 ```
 
 `projects` указывает на исходное дерево; `env.projects` — отдельная рабочая копия
@@ -326,8 +309,7 @@ def test_soc(tmp_path):
 ссылки перенаправляются в рабочую копию, внешние ссылки отклоняются до копирования;
 Git-метаданные исходных репозиториев не переносятся, `.gitignore` учитывается при
 создании коммита. Исходное дерево не изменяется, существующая рабочая копия не
-перезаписывается. Манифесты могут иметь любой формат: helper их не разбирает
-и автоматически не публикует пакеты.
+перезаписывается. Хелпер копирует рецепты вместе с проектами. Пакеты публикует код теста.
 
 В pytest можно воспользоваться тем же методом на готовой фикстуре:
 `vectra_environment.load_projects(source, repositories=("stdlib", "cpu"))`.

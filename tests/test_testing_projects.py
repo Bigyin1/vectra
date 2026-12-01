@@ -8,9 +8,10 @@ import pytest
 from dulwich.objects import Commit, Tree
 from dulwich.repo import Repo
 
+from vectra._internal.dependency_graph import Graph
 from vectra.api.records import LocalRecord, Ref
 from vectra.testing import LocalServer, Sandbox, environment, git_repository
-from vectra.tools.manifest import ManifestFile
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 PROJECTS = Path(__file__).with_name("test_projects")
 pytestmark = pytest.mark.conan_remote
@@ -21,12 +22,10 @@ def test_soc_cpu_stdlib_from_ordinary_directories(tmp_path: Path) -> None:
         publisher = env.catalog
         published = {}
         for name in ("stdlib", "cpu"):
-            project = ManifestFile(env.projects / name / "manifest.yml")
-            record = project.record
-            record.source = project.path.parent
-            published[name] = publisher.publish(record, dependencies=project.dependencies)
+            project = publisher.read_recipe(env.projects / name / "conanfile.py")
+            published[name] = project.publish(publisher)
         reader = env.new_catalog()
-        soc = ManifestFile(env.projects / "soc/manifest.yml")
+        soc = reader.read_recipe(env.projects / "soc/conanfile.py")
         graph = soc._resolve(reader)
         records = {record.ref.component: record for record in graph.get_with_sources()}
         assert set(records) == {"cpu", "stdlib"}
@@ -54,13 +53,15 @@ def test_project_copy_preserves_custom_manifest_and_can_be_editable(
         Ref(manifest["ref"]),
         files={name: projects / "physical" / path for name, path in manifest["files"].items()},
     )
-    published = catalog.publish(record)
+    published = catalog.publish(FIXTURE_RECIPE, record)
     assert env.new_catalog().get(published.ref).files["timing"].read_text() == "library(cpu) {}\n"
     workspace = env.workspace(directory=projects)
     for name in ("stdlib", "cpu"):
-        ManifestFile(projects / name / "manifest.yml").add_to_workspace(workspace)
+        workspace.add(projects / name)
     monkeypatch.chdir(projects / "soc")
-    records = ManifestFile(projects / "soc/manifest.yml")._resolve(catalog).get_with_sources()
+    records = (
+        catalog.read_recipe(projects / "soc/conanfile.py")._resolve(catalog).get_with_sources()
+    )
     assert all(record.is_editable for record in records)
     assert {record.source for record in records} == {projects / "stdlib", projects / "cpu"}
     assert not (projects / "stdlib/.git").exists()
@@ -94,7 +95,7 @@ def test_git_repository_can_commit_a_directory_without_inline_file_definitions(
         assert isinstance(commit, Commit)
         tree = repo[commit.tree]
         assert isinstance(tree, Tree)
-        assert b"manifest.yml" in tree
+        assert b"conanfile.py" in tree
         assert b"scratch" not in tree
 
 
@@ -160,18 +161,17 @@ def test_absolute_repository_symlink_cannot_initialize_the_source_directory(
 def test_inline_packages_and_projects_can_extend_a_directory_fixture(tmp_path: Path) -> None:
     with environment(tmp_path, projects=PROJECTS, repositories=("stdlib",)) as env:
         catalog = env.catalog
-        stdlib = ManifestFile(env.projects / "stdlib/manifest.yml")
-        record = stdlib.record
-        record.source = stdlib.path.parent
-        dependency = catalog.publish(record)
+        stdlib = catalog.read_recipe(env.projects / "stdlib/conanfile.py")
+        dependency = stdlib.publish(catalog)
         generated = env.package(
             env.ref("generated"),
             sources={"generated.sv": "module generated; endmodule\n"},
             files={"report.txt": "inline result"},
         )
-        published = catalog.publish(generated, dependencies=(dependency.ref,))
-        consumer = env.project(env.ref("inline-soc"), dependencies=(published.ref,))
-        installed = consumer._resolve(env.new_catalog()).get_with_sources()
+        published = catalog.publish(FIXTURE_RECIPE, generated, dependencies=(dependency.ref,))
+        consumer = LocalRecord(env.ref("inline-soc"))
+        graph = Graph(env.new_catalog(), consumer, dependencies=(published.ref,))
+        installed = graph.get_with_sources()
         assert {record.ref.component for record in installed} == {"generated", "stdlib"}
         result = next(record for record in installed if record.ref == published.ref)
         assert result.files["report.txt"].read_text() == "inline result"

@@ -90,3 +90,22 @@ def local_record(
         source,
         dict(record.files) if files is None else files,
     )
+
+
+def rtl_recipe(ref: Ref, fields: str = "") -> str:
+    """Write small standalone recipe declarations for inline RTL fixtures."""
+    return (
+        "from vectra.api.recipes import RtlRecipe\n"
+        "from vectra.api.rtl import RtlKind, RtlMetadata\n\n"
+        "class Recipe(RtlRecipe):\n"
+        f"    name = {ref.package_name!r}\n"
+        f"    version = {ref.version!r}\n"
+        f"{fields}"
+    )
+
+
+def write_rtl_recipe(directory: Path, ref: Ref, fields: str = "") -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "conanfile.py"
+    path.write_text(rtl_recipe(ref, fields))
+    return path

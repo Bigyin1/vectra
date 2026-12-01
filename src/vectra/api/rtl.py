@@ -24,7 +24,6 @@ from .query import SearchQuery
 from .records import LocalRecord, Record, Ref
 
 if TYPE_CHECKING:
-    from ..tools.manifest import ManifestFile
     from .catalog import Catalog
     from .recipes import PackageRecipe
 
@@ -120,15 +119,15 @@ class RtlPackage:
 
 def source_list(
     catalog: Catalog,
-    project: ManifestFile | PackageRecipe | Ref,
+    project: PackageRecipe | Ref,
     top: str | None = None,
     *,
     targets: Iterable[str] | None = None,
     exclude_macros: bool = False,
 ) -> SourceList:
-    """Generate the source list of a local recipe, YAML manifest or published RTL package.
+    """Generate the source list of a local recipe or published RTL package.
 
-    Use the manifest lockfile when available. External imports follow declared component
+    Use the recipe lockfile when available. External imports follow declared component
     dependencies. With ``exclude_macros``, dependency macro branches stop at their RTL
     package, and shared modules reached along other paths still contribute their files.
     ``SourceList.macros`` records the exact macro references reached during generation.

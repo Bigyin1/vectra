@@ -13,8 +13,7 @@ import networkx as nx
 from ..api.catalog import Catalog
 from ..api.records import LocalRecord, Record, Ref
 from ..api.workspace import Workspace
-from ..tools.manifest import ManifestFile
-from .catalog import _RecordingCatalog
+from .catalog import FIXTURE_RECIPE, _RecordingCatalog
 from .git import FixtureFile, git_repository, git_upstream, write_files
 from .projects import copy_projects
 from .server import LocalServer, local_server
@@ -117,7 +116,9 @@ class Sandbox:
         lockfile: Path | None = None,
     ) -> Record:
         """Publish one fixture or local graph through the shared catalog."""
-        return self.catalog.publish(record, dependencies=dependencies, lockfile=lockfile)
+        return self.catalog.publish(
+            FIXTURE_RECIPE, record, dependencies=dependencies, lockfile=lockfile
+        )
 
     def publish_set(
         self,
@@ -156,7 +157,7 @@ class Sandbox:
         """Copy an ordinary project tree and prepare selected Git checkouts/origins.
 
         Return self.projects. Names are relative project directories in the copied
-        tree. Manifests are left to the flow; no packages are published implicitly.
+        tree. Recipes are left to the flow; no packages are published implicitly.
         Existing destinations are preserved, and source .git metadata is not copied.
         """
         source = source.resolve()
@@ -181,27 +182,11 @@ class Sandbox:
             origin = self.root / "upstreams" / f"{next(self._sequence)}-{project.name}.git"
             git_upstream(project, origin)
 
-    def project(
-        self,
-        ref: Ref,
-        *,
-        path: Path | None = None,
-        dependencies: tuple[Ref, ...] = (),
-    ) -> ManifestFile:
-        """Create a consumer manifest; add/save/resolve it through ManifestFile."""
-        path = path or self.root / f"project-{next(self._sequence)}" / "manifest.yml"
-        document = ManifestFile.create(ref, path)
-        for dependency in dependencies:
-            document.add(dependency)
-        document.save()
-        return document
-
     def workspace(self, *, directory: Path | None = None) -> Workspace:
         """Initialize a native workspace with the shared catalog; add with Workspace.add().
 
         Resolve graphs from the workspace directory to enable Conan discovery.
         Set directory to the project directory or an ancestor for normal discovery.
-        Tests can use monkeypatch.chdir(project.path.parent) for that scope.
         """
         directory = directory or self.root / f"workspace-{next(self._sequence)}"
         workspace = Workspace(self.catalog, directory / "conanws.yml")

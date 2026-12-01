@@ -10,20 +10,30 @@ pytestmark = pytest.mark.conan_remote
 
 def test_downstream_plugin_fixtures_and_editable_project(pytester: pytest.Pytester) -> None:
     pytester.makeconftest('pytest_plugins = ["vectra.testing.pytest_plugin"]')
-    pytester.makepyfile("""
-def test_flow(vectra_environment, vectra_catalog, vectra_project, vectra_server, monkeypatch):
+    pytester.makepyfile(r"""
+from vectra._internal.dependency_graph import Graph
+from vectra.api.records import LocalRecord
+
+def test_flow(vectra_environment, vectra_catalog, vectra_server, monkeypatch):
     env = vectra_environment
     assert vectra_server is env.server
     assert vectra_catalog is env.catalog
     cpu = env.package(env.ref("cpu"), sources={"cpu.sv": "RTL"})
     published = env.publish(cpu)
-    vectra_project.add(published.ref.without_revision())
-    vectra_project.save()
-    assert vectra_project._resolve(vectra_catalog).get_with_sources()[0].source is not None
-    workspace = env.workspace(directory=vectra_project.path.parent)
-    workspace.add(cpu.source, record=cpu)
-    monkeypatch.chdir(vectra_project.path.parent)
-    assert vectra_project._resolve(vectra_catalog).get_with_sources()[0].is_editable
+    consumer = LocalRecord(env.ref("consumer"))
+    requirements = (published.ref.without_revision(),)
+    assert Graph(vectra_catalog, consumer, dependencies=requirements).get_with_sources()[0].source
+    workspace = env.workspace()
+    (cpu.source / "conanfile.py").write_text(
+        'from vectra.api.recipes import RtlRecipe\n'
+        'class CPU(RtlRecipe):\n'
+        '    name = "test.cpu.rtl.default"\n'
+        '    version = "1.0"\n'
+    )
+    workspace.add(cpu.source)
+    monkeypatch.chdir(workspace.path.parent)
+    ready = Graph(vectra_catalog, consumer, dependencies=requirements).get_with_sources()
+    assert ready[0].is_editable
     assert len(list(env.root.glob("client-*"))) == 1
 """)
     result = pytester.runpytest_inprocess("-q", "--strict-markers")
@@ -74,7 +84,8 @@ def test_failed_test_report_contains_paths_and_published_refs(pytester: pytest.P
     pytester.makepyfile("""
 def test_failure(vectra_environment, vectra_catalog):
     env = vectra_environment
-    vectra_catalog.publish(env.package(env.ref("cpu")))
+    assert vectra_catalog is env.catalog
+    env.publish(env.package(env.ref("cpu")))
     assert False, "intended failure"
 """)
     result = pytester.runpytest_inprocess("-q")
@@ -237,18 +248,6 @@ def vectra_options():
 
 def test_absolute(vectra_environment):
     assert (vectra_environment.projects / "name.txt").read_text() == "absolute fixture"
-""")
-    result = pytester.runpytest_inprocess("-q", "--strict-markers")
-    result.assert_outcomes(passed=1)
-
-
-def test_project_fixture_does_not_create_an_unused_catalog(pytester: pytest.Pytester) -> None:
-    pytester.makeconftest('pytest_plugins = ["vectra.testing.pytest_plugin"]')
-    pytester.makepyfile("""
-def test_project(vectra_project, vectra_environment):
-    assert vectra_project.path.is_file()
-    assert vectra_project.record.source == vectra_project.path.parent
-    assert list(vectra_environment.root.glob("client-*")) == []
 """)
     result = pytester.runpytest_inprocess("-q", "--strict-markers")
     result.assert_outcomes(passed=1)

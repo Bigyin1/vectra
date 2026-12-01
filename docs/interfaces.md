@@ -22,7 +22,7 @@ namespace.component.team.type/version[#revision]
 | `catalog.info(ref)` | Метаданные пакета без установки файлов |
 | `catalog.get(ref)` | Метаданные и файлы пакета |
 | `catalog.get_with_sources(ref)` | Метаданные, файлы и SCM-исходники |
-| `catalog.publish(record, *, dependencies=(), lockfile=None)` | Публикация одного `LocalRecord`. Возвращает `Record` с точным `Ref` |
+| `catalog.publish(recipe_file, record, *, dependencies=(), lockfile=None)` | Публикация существующего рецепта с данными `LocalRecord`. Возвращает `Record` с точным `Ref` |
 | `catalog.search(query, *, all_revisions=False)` | Метаданные пакетов, соответствующих фильтру |
 | `catalog.search_refs(query, *, all_revisions=False)` | Ссылки по тому же фильтру без загрузки рецептов |
 
@@ -53,9 +53,8 @@ Vectra сохраняет SCM-координаты в Conan и упаковыв�
 
 ```python
 from vectra.api.rtl import macro_artifacts, source_list
-from vectra.tools.manifest import ManifestFile
 
-project = ManifestFile("manifest.yml")
+project = catalog.read_recipe("conanfile.py")
 for_sim = source_list(catalog, project, "soc_tb", targets=["SIM"])
 for_lint = source_list(catalog, project, "soc", exclude_macros=True)
 for macro in macro_artifacts(catalog, for_lint, "lib-lef"):
@@ -102,40 +101,6 @@ for macro in macro_artifacts(catalog, for_lint, "lib-lef"):
 `conanfile.py` наследуется от Vectra, поэтому Vectra должна быть установлена в
 Python-окружении Conan на машинах издателя и потребителей.
 
-## Манифест проекта в YAML
-
-```yaml
-ref: soc.top.rtl.default/1.0
-dependencies:
-  - soc.cpu/1.0
-  - shared.stdlib/1.2
-files:
-  report.json: out/report.json
-payload:
-  owner: rtl
-```
-
-Обязателен `ref` с конкретной версией. Пути в `files` считаются от каталога YAML.
-Из этой же директории Vectra по умолчанию берёт Git-исходники. Для артефакта без SCM
-flow может установить `project.record.source = None`. Секция `rtl` задаёт метаданные
-soft IP или hard macro и входит в `payload.rtl` публикуемого пакета.
-
-| Операция `ManifestFile` | Результат |
-|---|---|
-| `ManifestFile(path="manifest.yml")` | Прочитать YAML и подготовить одну рабочую запись |
-| `create(ref, path="manifest.yml")` | Создать манифест, сохранив существующие файлы |
-| `record`, `dependencies` | Рабочий `LocalRecord` и прямые ссылки `Ref` |
-| `path`, `lockfile` | Путь YAML и одноимённого `.lock` |
-| `add(ref)`, `remove(ref)`, `save()` | Изменить объявления и явно сохранить YAML |
-| `create_lockfile(catalog)` | Зафиксировать актуальное разрешение Conan |
-| `publish(catalog)` | Опубликовать рабочую запись с объявленными входами и имеющимся lockfile |
-| `add_to_workspace(workspace)` | Подготовить YAML-рецепт для рабочей копии |
-
-`add` заменяет объявление с тем же именем пакета, включая его версию и revision.
-Для `remove` должны совпасть имя и версия, а при указанном `#revision` также ревизия.
-Чтение и редактирование YAML доступны без `Catalog`. `save()` записывает канонический
-YAML, исходное оформление и комментарии при этом теряются.
-
 ## Workspace
 
 `Workspace(catalog, path="conanws.yml")` управляет рабочими копиями Conan.
@@ -144,7 +109,7 @@ Conan обнаруживает workspace по текущей директори�
 | Операция | Результат |
 |---|---|
 | `init()` | Инициализировать workspace |
-| `add(directory, *, record=None, dependencies=())` | Подключить готовый проект или создать для него рецепт |
+| `add(directory)` | Подключить проект с собственным `conanfile.py` |
 | `open(ref, *, directory=None)` | Получить Git-копию опубликованного пакета и подключить её |
 | `remove(directory)` | Убрать регистрацию рабочей копии |
 | `members` | Получить отображение `Ref` в локальные пути |
@@ -154,25 +119,19 @@ Conan обнаруживает workspace по текущей директори�
 
 ## Команды для CLI flow
 
-Установите `vectra[cli]` и подключите готовые группы Typer.
+Установите `vectra[cli]` и подключите группу Typer для workspace.
 
 ```python
 import typer
-from vectra.tools.cli import create_deps_app, create_workspace_app
+from vectra.tools.cli import create_workspace_app
 
 app = typer.Typer()
-app.add_typer(create_deps_app(), name="deps")
 app.add_typer(create_workspace_app(), name="workspace")
 ```
 
-Группа `deps` предоставляет `init`, `add`, `remove`, `list`, `lock` и `install`.
-В `--file` / `-f` указывают нужный манифест. `install` получает дерево зависимостей
-с существующим lockfile и выводит JSON. Для получения файлов без Git есть
-`--no-sources`. `lock` явно обновляет зафиксированный выбор.
-
 Группа `workspace` предоставляет `init`, `add`, `open`, `remove`, `list`.
 `--project-dir` задаёт корень workspace, а `open --directory` — путь для Git-копии.
-У обеих групп можно передать `catalog_factory`, возвращающую настроенный `Catalog`.
+В `create_workspace_app` можно передать `catalog_factory`, возвращающую настроенный `Catalog`.
 
 Ошибки SDK представлены `CatalogError`, `NotFound`, `Conflict` и `InvalidPackage`.
 Публикации необходим настроенный remote Conan.

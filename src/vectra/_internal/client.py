@@ -285,10 +285,6 @@ class ConanClient:
         except (ConanException, OSError) as exc:
             raise CatalogError(f"Could not inspect Conan recipe {path}: {exc}") from exc
 
-    def recipe_requirements(self, directory: Path) -> tuple[str, ...]:
-        """Read editable declarations from a cached recipe without resolving its graph."""
-        return declared_requirements(self.inspect_recipe(directory / "conanfile.py"))
-
     def open_sources(self, reference: str, destination: Path) -> None:
         """Use Conan's workspace SCM checkout directly, without installing cache sources."""
         try:

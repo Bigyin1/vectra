@@ -5,13 +5,14 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.helpers import rtl_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
-from vectra.api.errors import Conflict, InvalidPackage, NotFound
+from vectra.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
+from vectra.api.recipes import PackageRecipe
 from vectra.api.records import Record, Ref
 from vectra.api.rtl import RtlKind, RtlMetadata, RtlPackage, macro_artifacts, source_list
 from vectra.testing import LocalServer, Sandbox, git_repository, git_upstream
 from vectra.testing.configuration import configured_home
-from vectra.tools.manifest import ManifestFile
 
 
 @pytest.mark.parametrize(
@@ -64,7 +65,7 @@ def test_source_order_targets_and_paths_relative_to_each_manifest(tmp_path: Path
     ):
         (tmp_path / path).touch()
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    project = ManifestFile.create(Ref("ip.dev/1.0"), tmp_path / "dependencies.yaml")
+    project = catalog.read_recipe(write_rtl_recipe(tmp_path, Ref("ip.dev/1.0")))
     listing = source_list(catalog, project, "top_tb", targets=["SIM"])
     assert tuple(path.name for path in listing.rtl_src) == (
         "helper_a.sv",
@@ -95,7 +96,7 @@ def test_source_order_targets_and_paths_relative_to_each_manifest(tmp_path: Path
 def test_invalid_rtl_declarations(tmp_path: Path, declarations: str, error: str) -> None:
     (tmp_path / "module.yaml").write_text(f"modules:\n  {declarations}\n")
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    project = ManifestFile.create(Ref("ip.dev/1.0"), tmp_path / "dependencies.yaml")
+    project = catalog.read_recipe(write_rtl_recipe(tmp_path, Ref("ip.dev/1.0")))
     with pytest.raises(InvalidPackage, match=error):
         source_list(catalog, project, "top", targets=["SIM"])
 
@@ -104,38 +105,30 @@ def test_duplicate_module_names_across_files(tmp_path: Path) -> None:
     for name in ("module.yaml", "modules.yml"):
         (tmp_path / name).write_text("modules: {top: {}}\n")
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    project = ManifestFile.create(Ref("ip.dev/1.0"), tmp_path / "dependencies.yaml")
+    project = catalog.read_recipe(write_rtl_recipe(tmp_path, Ref("ip.dev/1.0")))
     with pytest.raises(InvalidPackage, match="Duplicate RTL module 'top'"):
         source_list(catalog, project, "top")
 
 
-def test_rtl_manifest_requires_a_macro_top(tmp_path: Path) -> None:
-    manifest_file = tmp_path / "dependencies.yaml"
-    manifest_file.write_text("ref: ip.dev/1.0\nrtl: {kind: hard-macro}\n")
-    with pytest.raises(InvalidPackage, match="requires a fixed RTL top"):
-        ManifestFile(manifest_file)
-
-
-def test_manifest_round_trips_rtl_and_custom_payload(tmp_path: Path) -> None:
-    path = tmp_path / "dependencies.yaml"
-    path.write_text("ref: ip.dev/1.0\nrtl: {kind: hard-macro, top: top}\npayload: {owner: impl}\n")
-    manifest = ManifestFile(path)
-    manifest.save()
-    assert ManifestFile(path).record.payload == {
-        "owner": "impl",
-        "rtl": {"kind": "hard-macro", "top": "top", "targets": []},
-    }
+def test_rtl_recipe_requires_a_macro_top(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    path = write_rtl_recipe(
+        tmp_path, Ref("ip.dev/1.0"), "    rtl = RtlMetadata(RtlKind.HARD_MACRO)\n"
+    )
+    with pytest.raises(CatalogError, match="requires a fixed RTL top"):
+        catalog.read_recipe(path)
 
 
 @pytest.mark.conan_remote
-def test_published_rtl_source_lists_use_manifest_dependencies(
+def test_published_rtl_source_lists_use_recipe_dependencies(
     catalog: Catalog, tmp_path: Path
 ) -> None:
     macro = git_repository(
         tmp_path / "macro",
         {
-            "dependencies.yaml": (
-                "ref: ip.macro/1.0\nrtl: {kind: hard-macro, top: macro, targets: [SYN]}\n"
+            "conanfile.py": rtl_recipe(
+                Ref("ip.macro/1.0"),
+                '    rtl = RtlMetadata(RtlKind.HARD_MACRO, top="macro", targets=("SYN",))\n',
             ),
             "module.yaml": """modules:
   macro:
@@ -147,10 +140,12 @@ def test_published_rtl_source_lists_use_manifest_dependencies(
         },
     )
     git_upstream(macro, tmp_path / "macro.git")
-    manifest = ManifestFile(macro / "dependencies.yaml")
-    published = manifest.publish(catalog)
+    published = catalog.read_recipe(macro / "conanfile.py").publish(catalog)
     assert published.has_source
-    assert published.payload == {"rtl": {"kind": "hard-macro", "top": "macro", "targets": ("SYN",)}}
+    assert published.payload == {
+        "stage": "rtl",
+        "rtl": {"kind": "hard-macro", "top": "macro", "targets": ("SYN",)},
+    }
     rtl = RtlPackage(catalog.info(published.ref))
     assert rtl.ref == published.ref
     assert rtl.source is None
@@ -161,7 +156,7 @@ def test_published_rtl_source_lists_use_manifest_dependencies(
     library = git_repository(
         tmp_path / "library",
         {
-            "dependencies.yaml": "ref: ip.lib.rtl.default/1.0\nrtl: {kind: soft-ip}\n",
+            "conanfile.py": rtl_recipe(Ref("ip.lib.rtl.default/1.0")),
             "module.yaml": """modules:
   helper:
     exported: true
@@ -176,12 +171,13 @@ def test_published_rtl_source_lists_use_manifest_dependencies(
         },
     )
     git_upstream(library, tmp_path / "library.git")
-    ManifestFile(library / "dependencies.yaml").publish(catalog)
+    catalog.read_recipe(library / "conanfile.py").publish(catalog)
     consumer = tmp_path / "consumer"
     consumer.mkdir()
-    (consumer / "dependencies.yaml").write_text(
-        "ref: ip.soc/1.0\nrtl: {kind: soft-ip}\n"
-        "dependencies: [ip.macro/1.0, ip.lib.rtl.default/1.0]\n"
+    path = write_rtl_recipe(
+        consumer,
+        Ref("ip.soc/1.0"),
+        '    requires_packages = ("ip.macro/1.0", "ip.lib.rtl.default/1.0")\n',
     )
     (consumer / "module.yaml").write_text("""modules:
   soc:
@@ -198,7 +194,7 @@ def test_published_rtl_source_lists_use_manifest_dependencies(
     deps: {external: [{name: ip.lib, imports: [internal]}]}
 """)
     (consumer / "soc.sv").touch()
-    project = ManifestFile(consumer / "dependencies.yaml")
+    project = catalog.read_recipe(path)
     assert tuple(path.name for path in source_list(catalog, project, "soc").files) == (
         "macro_impl.sv",
         "internal.sv",
@@ -213,7 +209,7 @@ def test_published_rtl_source_lists_use_manifest_dependencies(
 
 
 @pytest.fixture
-def macro_project(conan_server: LocalServer, tmp_path: Path) -> tuple[Sandbox, ManifestFile, Ref]:
+def macro_project(conan_server: LocalServer, tmp_path: Path) -> tuple[Sandbox, PackageRecipe, Ref]:
     env = Sandbox(conan_server, tmp_path / "sandbox")
     shared = env.publish(
         env.package(
@@ -244,9 +240,13 @@ def macro_project(conan_server: LocalServer, tmp_path: Path) -> tuple[Sandbox, M
     )
     macro.payload = {"rtl": {"kind": "hard-macro", "top": "macro", "targets": []}}
     release = env.publish(macro, dependencies=(shared.ref,))
-    project = env.project(Ref("ip.soc/1.0"), dependencies=(release.ref, shared.ref))
-    (project.path.parent / "top.sv").touch()
-    (project.path.parent / "module.yaml").write_text("""modules:
+    consumer = tmp_path / "soc"
+    dependencies = (str(release.ref), str(shared.ref))
+    path = write_rtl_recipe(
+        consumer, Ref("ip.soc/1.0"), f"    requires_packages = {dependencies!r}\n"
+    )
+    (consumer / "top.sv").touch()
+    (consumer / "module.yaml").write_text("""modules:
   soc:
     rtl_src: [top.sv]
     deps:
@@ -257,12 +257,12 @@ def macro_project(conan_server: LocalServer, tmp_path: Path) -> tuple[Sandbox, M
     deps: {external: [{name: ip.macro, imports: [macro]}]}
   unrelated: {rtl_src: [top.sv]}
 """)
-    return env, project, release.ref
+    return env, env.catalog.read_recipe(path), release.ref
 
 
 @pytest.mark.conan_remote
 def test_source_list_cuts_macro_branches_and_keeps_shared_modules(
-    macro_project: tuple[Sandbox, ManifestFile, Ref],
+    macro_project: tuple[Sandbox, PackageRecipe, Ref],
 ) -> None:
     env, project, macro = macro_project
     reader = env.new_catalog()
@@ -287,7 +287,7 @@ def test_source_list_cuts_macro_branches_and_keeps_shared_modules(
 
 @pytest.mark.conan_remote
 def test_macro_artifacts_follow_exact_rtl_lineage_and_download_only_selected_binary(
-    macro_project: tuple[Sandbox, ManifestFile, Ref],
+    macro_project: tuple[Sandbox, PackageRecipe, Ref],
 ) -> None:
     env, project, macro = macro_project
     synth = env.publish(

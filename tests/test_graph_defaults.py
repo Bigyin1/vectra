@@ -10,6 +10,7 @@ import pytest
 from vectra._internal.dependency_graph import Graph
 from vectra.api.catalog import Catalog
 from vectra.api.records import LocalRecord, Ref
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 @pytest.mark.parametrize("published", [False, True])
@@ -18,20 +19,22 @@ def test_default_retrieval_batches_the_tree_and_preserves_snapshot(
 ) -> None:
     artifact = tmp_path / "report"
     artifact.write_text("original")
-    leaf = catalog.publish(LocalRecord(Ref("soc.z-leaf.rtl.default/1.0"), source=checkout))
+    leaf = catalog.publish(
+        FIXTURE_RECIPE, LocalRecord(Ref("soc.z-leaf.rtl.default/1.0"), source=checkout)
+    )
     root = LocalRecord(
         Ref("soc.a-root.rtl.default/1.0"),
         source=checkout,
         files={"report": artifact},
     )
-    stored = catalog.publish(root, dependencies=(leaf.ref.without_revision(),))
+    stored = catalog.publish(FIXTURE_RECIPE, root, dependencies=(leaf.ref.without_revision(),))
     graph = (
         Graph(catalog, root.ref)
         if published
         else Graph(catalog, root, dependencies=(leaf.ref.without_revision(),))
     )
     artifact.write_text("later")
-    catalog.publish(root, dependencies=(leaf.ref,))
+    catalog.publish(FIXTURE_RECIPE, root, dependencies=(leaf.ref,))
     with patch.object(catalog._client, "run", wraps=catalog._client.run) as commands:
         assert graph.get(()) == graph.get_with_sources(()) == ()
         commands.assert_not_called()

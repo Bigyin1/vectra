@@ -7,6 +7,7 @@ import sys
 from textwrap import dedent
 
 from vectra.api.catalog import Catalog
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_public_models_import_independently_of_conan(catalog: Catalog) -> None:
@@ -51,7 +52,7 @@ def test_public_models_import_independently_of_conan(catalog: Catalog) -> None:
             ref=records.Ref("public.rtl.rtl.default/v1"),
             payload=manifest,
         )
-        record = instance.publish(record=local)
+        record = instance.publish(Path(sys.argv[2]), record=local)
         stored = instance.get(record.ref)
         assert stored.ref == record.ref
         assert stored.payload["views"] == ("rtl", "timing")
@@ -68,7 +69,7 @@ def test_public_models_import_independently_of_conan(catalog: Catalog) -> None:
         assert "dulwich" not in sys.modules, "Conan source retrieval uses its native Git helper"
     """)
     result = subprocess.run(  # noqa: S603 - fixed script with the current Python interpreter
-        [sys.executable, "-I", "-c", code, str(catalog._client.home)],
+        [sys.executable, "-I", "-c", code, str(catalog._client.home), str(FIXTURE_RECIPE)],
         capture_output=True,
         text=True,
         check=False,

@@ -12,15 +12,16 @@ from vectra.api.errors import InvalidPackage
 from vectra.api.query import SearchQuery
 from vectra.api.records import LocalRecord, Ref
 from vectra.testing import LocalServer
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_search_refs_reads_only_the_index_and_defaults_to_one_revision(
     catalog: Catalog, conan_server: LocalServer, tmp_path: Path
 ) -> None:
     logical = Ref("soc.cpu.rtl.default/1.0")
-    first = catalog.publish(LocalRecord(logical, {"generation": 1}))
-    second = catalog.publish(LocalRecord(logical, {"generation": 2}))
-    library = catalog.publish(LocalRecord(Ref("soc.cpu/1.0")))
+    first = catalog.publish(FIXTURE_RECIPE, LocalRecord(logical, {"generation": 1}))
+    second = catalog.publish(FIXTURE_RECIPE, LocalRecord(logical, {"generation": 2}))
+    library = catalog.publish(FIXTURE_RECIPE, LocalRecord(Ref("soc.cpu/1.0")))
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     with (
         patch.object(reader._client, "download_recipe", side_effect=AssertionError("Metadata")),

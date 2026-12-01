@@ -8,12 +8,15 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.helpers import rtl_recipe
 from vectra._internal.dependency_graph import Graph
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, Conflict, InvalidPackage
 from vectra.api.query import SearchQuery
 from vectra.api.records import LocalRecord, Record, Ref
 from vectra.api.workspace import Workspace
+from vectra.testing import git_commit
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 pytestmark = pytest.mark.conan_remote
 
@@ -21,10 +24,12 @@ pytestmark = pytest.mark.conan_remote
 @pytest.fixture
 def rtl(catalog: Catalog, checkout: Path, git_origin: Path) -> Record:
     assert git_origin.is_dir()
-    return catalog.publish(LocalRecord(Ref("soc.cpu.rtl.default/1.0"), source=checkout))
+    path = checkout / "conanfile.py"
+    git_commit(checkout, {path.name: rtl_recipe(Ref("soc.cpu.rtl.default/1.0"))}, push=True)
+    return catalog.read_recipe(path).publish(catalog)
 
 
-def test_open_writes_only_recipe_and_preserves_work(
+def test_open_reuses_repository_recipe_and_preserves_work(
     catalog: Catalog, rtl: Record, tmp_path: Path
 ) -> None:
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
@@ -44,17 +49,25 @@ def test_open_writes_only_recipe_and_preserves_work(
 
 
 def test_open_keeps_declared_exact_version_in_editable_recipe(
-    catalog: Catalog, checkout: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    catalog: Catalog,
+    checkout: Path,
+    git_origin: Path,
+    tmp_path: Path,
+    *,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    assert git_origin.is_dir()
     dependency = Ref("shared.stdlib/1.2")
-    chosen = catalog.publish(LocalRecord(dependency))
-    cpu = catalog.publish(
-        LocalRecord(Ref("soc.cpu.rtl.default/1.0"), source=checkout),
-        dependencies=(dependency,),
+    chosen = catalog.publish(FIXTURE_RECIPE, LocalRecord(dependency))
+    path = checkout / "conanfile.py"
+    declaration = f"    requires_packages = ({str(dependency)!r},)\n"
+    git_commit(
+        checkout, {path.name: rtl_recipe(Ref("soc.cpu.rtl.default/1.0"), declaration)}, push=True
     )
+    cpu = catalog.read_recipe(path).publish(catalog)
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     workspace.open(cpu.ref)
-    catalog.publish(LocalRecord(Ref("shared.stdlib/1.3")))
+    catalog.publish(FIXTURE_RECIPE, LocalRecord(Ref("shared.stdlib/1.3")))
     monkeypatch.chdir(workspace.path.parent)
     graph = Graph(catalog, cpu.ref.without_revision())
     assert graph.requirements == (chosen.ref,)
@@ -97,6 +110,7 @@ def test_mixed_graph_batches_only_cached_packages_and_supports_filters(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     parent = catalog.publish(
+        FIXTURE_RECIPE,
         LocalRecord(Ref("soc.parent.rtl.default/1.0"), source=checkout),
         dependencies=(rtl.ref,),
     )
@@ -117,16 +131,22 @@ def test_mixed_graph_batches_only_cached_packages_and_supports_filters(
 
 
 def test_editable_artifact_paths_can_exist_only_after_local_build(
-    catalog: Catalog, checkout: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    catalog: Catalog,
+    checkout: Path,
+    git_origin: Path,
+    tmp_path: Path,
+    *,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    assert git_origin.is_dir()
     artifact = tmp_path / "original.lib"
     artifact.write_text("published library")
-    record = catalog.publish(
-        LocalRecord(
-            Ref("soc.cpu.be.lib-lef/1.0"),
-            source=checkout,
-            files={"timing/cpu.lib": artifact},
-        )
+    ref = Ref("soc.cpu.be.lib-lef/1.0")
+    path = checkout / "conanfile.py"
+    declaration = "    artifacts = {'timing/cpu.lib': 'artifacts/timing/cpu.lib'}\n"
+    git_commit(checkout, {path.name: rtl_recipe(ref, declaration)}, push=True)
+    record = catalog.read_recipe(path).publish(
+        catalog, record=LocalRecord(ref, source=checkout, files={"timing/cpu.lib": artifact})
     )
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     source = workspace.open(record.ref)
@@ -157,7 +177,7 @@ def test_workspace_consumer_can_save_and_reuse_native_lockfile(
 
 
 def test_open_without_repository_source_is_rejected(catalog: Catalog, tmp_path: Path) -> None:
-    record = catalog.publish(LocalRecord(Ref("soc.meta.data.default/1.0")))
+    record = catalog.publish(FIXTURE_RECIPE, LocalRecord(Ref("soc.meta.data.default/1.0")))
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     with pytest.raises(InvalidPackage, match="no repository source"):
         workspace.open(record.ref)
@@ -196,6 +216,7 @@ def test_a_cached_snapshot_does_not_silently_switch_to_new_editables(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     parent = catalog.publish(
+        FIXTURE_RECIPE,
         LocalRecord(Ref("soc.parent.rtl.default/1.0"), source=checkout),
         dependencies=(rtl.ref,),
     )

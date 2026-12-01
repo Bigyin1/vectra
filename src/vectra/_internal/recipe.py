@@ -4,35 +4,17 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import shutil
 from collections.abc import Mapping
 from pathlib import Path
 from typing import cast
 
 import yaml  # type: ignore[import-untyped]
-from jinja2 import Environment, PackageLoader, StrictUndefined
 
 from ..api.errors import CatalogError, InvalidPackage
 from ..api.records import LocalRecord, Record, Ref
-from .references import from_conan_reference, to_conan_reference
+from .references import from_conan_reference
 from .types import NativePackage
-
-_RECIPE_ENV = Environment(
-    loader=PackageLoader("vectra._internal"),
-    autoescape=False,  # noqa: S701 - Python literals use repr escaping.
-    undefined=StrictUndefined,
-    trim_blocks=True,
-    lstrip_blocks=True,
-    keep_trailing_newline=True,
-)
-_RECIPE_ENV.filters["pyrepr"] = repr
-_RECIPE_TEMPLATE = _RECIPE_ENV.get_template("conanfile.py.j2")
-
-
-def _recipe_text(ref: Ref, requirements: tuple[str, ...]) -> str:
-    name, version = to_conan_reference(ref).split("/")
-    return _RECIPE_TEMPLATE.render(name=name, version=version, requirements=requirements)
 
 
 class ConsumerRecipe:
@@ -63,44 +45,21 @@ class LocalRecipe:
 
     def write_for_resolution(self, directory: Path) -> None:
         """Resolve requirements without serializing unfinished local payload or artifacts."""
-        directory.mkdir(parents=True, exist_ok=True)
-        if self.recipe_file is not None:
-            shutil.copyfile(self.recipe_file, directory / "conanfile.py")
-            data = yaml.safe_dump({"requires": list(self.requirements)})
-            (directory / "conandata.yml").write_text(data, encoding="utf-8")
+        if self.recipe_file is None:
+            ConsumerRecipe(self.requirements).write(directory)
             return
-        recipe = _recipe_text(self.record.ref.without_revision(), self.requirements)
-        (directory / "conanfile.py").write_text(recipe)
+        directory.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(self.recipe_file, directory / "conanfile.py")
+        data = {"ref": str(self.record.ref.without_revision()), "requires": list(self.requirements)}
+        (directory / "conandata.yml").write_text(yaml.safe_dump(data), encoding="utf-8")
 
     def write(self, directory: Path) -> None:
+        if self.recipe_file is None:
+            raise InvalidPackage("Publishing requires a conanfile.py")
         self.write_for_resolution(directory)
         (directory / "record.json").write_text(self.record.to_json())
         if self.record.source is not None:
             (directory / "source-path.txt").write_text(str(self.record.source))
-
-    def write_editable(self, directory: Path, *, manifest: str | None = None) -> None:
-        """Write only a Conan recipe; all editable state belongs to Conan."""
-        path = directory / "conanfile.py"
-        if path.exists():
-            return
-        data = {
-            "record": json.loads(self.record.to_json()),
-            "requires": list(self.requirements),
-            "source": os.path.relpath(self.record.source or directory, directory),
-            "files": {
-                name: os.path.relpath(file, directory) for name, file in self.record.files.items()
-            },
-        }
-        template = _RECIPE_ENV.get_template("editable.py.j2")
-        path.write_text(
-            template.render(
-                name=self.record.ref.package_name,
-                version=self.record.ref.version,
-                data=data,
-                manifest=manifest,
-                format=LocalRecord._format,
-            )
-        )
 
     def copy_files(self, directory: Path) -> None:
         """Stage publication files and record their SHA-256 without exporting the bytes."""

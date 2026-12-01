@@ -17,6 +17,7 @@ from vectra.api.errors import CatalogError
 from vectra.api.query import SearchQuery
 from vectra.api.records import LocalRecord, Record, Ref
 from vectra.testing import configured_home
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 class _Profile(Protocol):
@@ -41,7 +42,7 @@ def test_configured_profile_defaults_are_used_without_rewriting(*, catalog: Cata
     assert profiles["build"].settings["build_type"] == "Release"
     root = Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))
     assert Graph(catalog, local_record(root)).records == (local_record(root),)
-    root = catalog.publish(local_record(root))
+    root = catalog.publish(FIXTURE_RECIPE, local_record(root))
     assert before == {path.name: path.read_bytes() for path in (home / "profiles").iterdir()}
     assert config.read_text() == (
         "core:default_profile=project-host\ncore:default_build_profile=project-build\n"
@@ -81,7 +82,7 @@ def test_publish_without_remote_fails_before_preparing_inputs(tmp_path: Path) ->
         catalog._client, "run", side_effect=AssertionError("Unexpected Conan command")
     ):
         with pytest.raises(CatalogError, match="requires a configured registry remote"):
-            catalog.publish(record)
+            catalog.publish(FIXTURE_RECIPE, record)
         with pytest.raises(CatalogError, match="requires a configured registry remote"):
             catalog._client.upload(str(record.ref))
     assert payload.calls == 0

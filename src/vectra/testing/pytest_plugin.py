@@ -7,7 +7,6 @@ from typing import TypedDict
 import pytest
 
 from ..api.catalog import Catalog
-from ..tools.manifest import ManifestFile
 from .sandbox import Sandbox, environment
 from .server import LocalServer
 
@@ -71,14 +70,3 @@ def vectra_server(vectra_environment: Sandbox) -> LocalServer:
 @pytest.fixture
 def vectra_catalog(vectra_environment: Sandbox) -> Catalog:
     return vectra_environment.catalog
-
-
-@pytest.fixture
-def vectra_project(
-    vectra_environment: Sandbox,
-    tmp_path: Path,
-) -> ManifestFile:
-    return vectra_environment.project(
-        vectra_environment.ref("consumer"),
-        path=tmp_path / "manifest.yml",
-    )

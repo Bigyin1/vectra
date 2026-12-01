@@ -11,17 +11,23 @@ from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.query import SearchQuery
 from vectra.api.records import LocalRecord, Ref
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_metadata_access_reads_the_captured_diamond_without_io(catalog: Catalog) -> None:
-    leaf = catalog.publish(LocalRecord(Ref.from_fields("soc", "leaf", "rtl", "default", "1.0")))
+    leaf = catalog.publish(
+        FIXTURE_RECIPE, LocalRecord(Ref.from_fields("soc", "leaf", "rtl", "default", "1.0"))
+    )
     parent = catalog.publish(
+        FIXTURE_RECIPE,
         LocalRecord(Ref.from_fields("soc", "parent", "rtl", "default", "1.0")),
         dependencies=(leaf.ref,),
     )
     local = LocalRecord(Ref.from_fields("soc", "top", "rtl", "default", "1.0"), {"root": True})
     graph = Graph(catalog, local, dependencies=(parent.ref, leaf.ref))
-    newer = catalog.publish(LocalRecord(leaf.ref.without_revision(), {"generation": 2}))
+    newer = catalog.publish(
+        FIXTURE_RECIPE, LocalRecord(leaf.ref.without_revision(), {"generation": 2})
+    )
     with patch.object(
         catalog._client, "run", side_effect=AssertionError("Metadata must not call Conan")
     ):

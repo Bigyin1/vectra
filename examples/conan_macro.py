@@ -29,12 +29,22 @@ def main() -> None:
             ),
             dependencies=(rtl.ref,),
         )
-        project = sandbox.project(Ref("demo.soc/1.0"), dependencies=(rtl.ref,))
-        (project.path.parent / "module.yaml").write_text(
+        project = sandbox.root / "soc"
+        project.mkdir()
+        (project / "conanfile.py").write_text(
+            "from vectra.api.recipes import RtlRecipe\n"
+            "class Soc(RtlRecipe):\n"
+            '    name = "demo.soc"\n'
+            '    version = "1.0"\n'
+            '    requires_packages = ("demo.cpu/1.0",)\n'
+        )
+        (project / "module.yaml").write_text(
             "modules: {soc: {deps: {external: [{name: demo.cpu, imports: [cpu]}]}}}\n"
         )
         reader = sandbox.new_catalog()
-        sources = source_list(reader, project, "soc", exclude_macros=True)
+        sources = source_list(
+            reader, reader.read_recipe(project / "conanfile.py"), "soc", exclude_macros=True
+        )
         for artifact in macro_artifacts(reader, sources, "lib-lef"):
             print(artifact.ref, sorted(artifact.files))
 

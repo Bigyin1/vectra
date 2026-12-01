@@ -14,6 +14,7 @@ from vectra._internal.dependency_graph import Graph
 from vectra.api.catalog import Catalog
 from vectra.api.records import LocalRecord, Record, Ref
 from vectra.testing import LocalServer
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 Shape = Literal["chain", "wide", "shared"]
 Content = Literal["metadata", "files", "scm", "mixed"]
@@ -80,6 +81,7 @@ class Registry:
             for index in range(size):
                 requirements = self._requirements(shape, records)
                 record = self.publisher.publish(
+                    FIXTURE_RECIPE,
                     self._record(namespace, index, content),
                     dependencies=requirements,
                 )

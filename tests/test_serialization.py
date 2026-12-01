@@ -10,6 +10,7 @@ from tests.helpers import content, local_record, release, run
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import JSON, Record
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_registry_roundtrip_preserves_content_and_nested_immutability(*, catalog: Catalog) -> None:
@@ -27,7 +28,9 @@ def test_registry_roundtrip_preserves_content_and_nested_immutability(*, catalog
         },
     )
     execution = Record(run("run").ref, resources)
-    original = tuple(catalog.publish(local_record(record)) for record in (a, execution))
+    original = tuple(
+        catalog.publish(FIXTURE_RECIPE, local_record(record)) for record in (a, execution)
+    )
     records = tuple(catalog.info(record.ref) for record in original)
     assert records == original
     assert tuple(json.dumps(record.payload, allow_nan=False) for record in records) == tuple(
@@ -39,7 +42,7 @@ def test_registry_roundtrip_preserves_content_and_nested_immutability(*, catalog
 
 @pytest.mark.parametrize("payload", ["{", "null", "[]", "{}", '[["metadata", {}]]'])
 def test_invalid_envelopes(payload: str, *, catalog: Catalog) -> None:
-    record = catalog.publish(local_record(release("broken")))
+    record = catalog.publish(FIXTURE_RECIPE, local_record(release("broken")))
     directory = catalog._client.cache_path(str(record.ref))
     (directory / "record.json").write_text(payload)
     with pytest.raises(InvalidPackage):

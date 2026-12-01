@@ -12,6 +12,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.query import SearchQuery
 from vectra.api.records import LocalRecord, Ref
 from vectra.testing import local_server
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 @pytest.fixture
@@ -24,8 +25,8 @@ def test_one_reference_can_be_used_with_distinct_catalogs(
     catalog: Catalog, other_catalog: Catalog
 ) -> None:
     ref = Ref("soc.cpu.rtl.default/1.0")
-    first = catalog.publish(LocalRecord(ref, {"origin": "first"}))
-    second = other_catalog.publish(LocalRecord(ref, {"origin": "second"}))
+    first = catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, {"origin": "first"}))
+    second = other_catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, {"origin": "second"}))
     assert catalog.info(ref).payload == {"origin": "first"}
     assert other_catalog.get(ref).payload == {"origin": "second"}
     assert Graph(catalog, ref).record.ref == first.ref

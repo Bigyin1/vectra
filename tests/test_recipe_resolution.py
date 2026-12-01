@@ -14,13 +14,15 @@ from vectra.api.errors import CatalogError
 from vectra.api.query import SearchQuery
 from vectra.api.records import LocalRecord, Record, Ref
 from vectra.testing import LocalServer
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 @pytest.fixture
 def tree(catalog: Catalog) -> tuple[Record, Record, Record]:
-    left = catalog.publish(LocalRecord(Ref("soc.left.rtl.default/1.0")))
-    right = catalog.publish(LocalRecord(Ref("soc.right.rtl.default/1.0")))
+    left = catalog.publish(FIXTURE_RECIPE, LocalRecord(Ref("soc.left.rtl.default/1.0")))
+    right = catalog.publish(FIXTURE_RECIPE, LocalRecord(Ref("soc.right.rtl.default/1.0")))
     root = catalog.publish(
+        FIXTURE_RECIPE,
         LocalRecord(Ref("soc.root.rtl.default/1.0")),
         dependencies=(left.ref, right.ref),
     )
@@ -91,11 +93,11 @@ def test_revision_filter_on_floating_requirements_uses_latest(
     catalog: Catalog, tmp_path: Path
 ) -> None:
     ref = Ref("soc.leaf.rtl.default/1.0")
-    first = catalog.publish(LocalRecord(ref, {"generation": 1}))
+    first = catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, {"generation": 1}))
     root = LocalRecord(Ref("soc.external.rtl.default/1.0"))
-    LocalRecipe(root, (str(ref),)).write(tmp_path / "recipe")
+    LocalRecipe(root, (str(ref),), recipe_file=FIXTURE_RECIPE).write(tmp_path / "recipe")
     catalog._client.upload(catalog._client.export(tmp_path / "recipe"))
-    second = catalog.publish(LocalRecord(ref, {"generation": 2}))
+    second = catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, {"generation": 2}))
     assert Graph(catalog, root.ref).dependencies(
         filters=SearchQuery(revision=second.ref.revision)
     ) == (second,)
@@ -124,15 +126,15 @@ def test_pinned_external_recipe_refreshes_floating_dependencies(
     catalog: Catalog, conan_server: LocalServer, tmp_path: Path
 ) -> None:
     logical = Ref("soc.leaf.rtl.default/1.0")
-    first = catalog.publish(LocalRecord(logical, {"generation": 1}))
+    first = catalog.publish(FIXTURE_RECIPE, LocalRecord(logical, {"generation": 1}))
     external = LocalRecord(Ref("soc.external.rtl.default/1.0"))
-    LocalRecipe(external, (str(logical),)).write(tmp_path / "recipe")
+    LocalRecipe(external, (str(logical),), recipe_file=FIXTURE_RECIPE).write(tmp_path / "recipe")
     pinned = catalog._client.export(tmp_path / "recipe")
     catalog._client.upload(pinned)
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     ref = Ref(pinned)
     lock = Graph(reader, ref).create_lockfile(tmp_path / "external.lock")
-    second = catalog.publish(LocalRecord(logical, {"generation": 2}))
+    second = catalog.publish(FIXTURE_RECIPE, LocalRecord(logical, {"generation": 2}))
     with patch.object(reader._client, "run", wraps=reader._client.run) as commands:
         assert Graph(reader, ref).requirements == (second.ref,)
         calls = [call.args for call in commands.call_args_list]

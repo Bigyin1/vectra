@@ -16,7 +16,6 @@ def test_default_catalog_is_lazy_and_belongs_to_one_environment(
     first = Sandbox(conan_server, tmp_path / "first")
     second = Sandbox(conan_server, tmp_path / "second")
     with patch.object(conan_server, "configure", wraps=conan_server.configure) as configure:
-        first.project(first.ref("consumer"))
         first.package(first.ref("cpu"), files={"report": "result"})
         first.diagnostics()
         configure.assert_not_called()

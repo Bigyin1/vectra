@@ -9,6 +9,7 @@ import pytest
 
 from vectra.api.catalog import Catalog
 from vectra.api.records import LocalRecord, Record, Ref
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_installed_paths_and_payload_are_detached_and_read_only(tmp_path: Path) -> None:
@@ -46,7 +47,7 @@ def test_external_paths_are_opaque_payload(catalog: Catalog, paths: dict[str, st
         Ref.from_fields("soc", "cpu", "be", "lib-lef", "4.0"),
         payload={"resources": paths},
     )
-    record = catalog.publish(local)
+    record = catalog.publish(FIXTURE_RECIPE, local)
     assert catalog.get(record.ref).payload == {"resources": paths}
     assert not hasattr(local, "nfs")
     assert not hasattr(record, "nfs")

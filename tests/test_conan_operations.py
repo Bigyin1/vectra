@@ -10,6 +10,7 @@ from tests.helpers import local_record
 from vectra._internal.dependency_graph import Graph
 from vectra.api.catalog import Catalog
 from vectra.api.records import Record, Ref
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 @pytest.mark.parametrize("locked", [False, True])
@@ -18,11 +19,12 @@ def test_materialize_uses_published_requirements_without_project_lock(
 ) -> None:
     catalog = Catalog(catalog._client.home)
     rtl = catalog.publish(
-        local_record(Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0")))
+        FIXTURE_RECIPE, local_record(Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0")))
     )
     artifact = tmp_path / "cpu.lib"
     artifact.write_text("library(cpu) {}")
     record = catalog.publish(
+        FIXTURE_RECIPE,
         local_record(
             Record(Ref.from_fields("soc", "cpu", "be", "lib-lef", "4.0")),
             files={"cpu.lib": artifact},

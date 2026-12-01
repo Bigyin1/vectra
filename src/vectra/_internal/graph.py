@@ -76,24 +76,29 @@ class ResolvedConanGraph:
 
     def result(self, root: LocalRecord | Record, dependencies: tuple[Record, ...]) -> GraphData:
         package = self.native.root.conanfile
-        if self.native.root.ref is None or self.native.root.ref.name is None:
-            package = self.package(root.ref)
-        elif str(package.ref) != str(root.ref.without_revision()):
-            raise InvalidPackage("Conan graph root differs from the requested reference")
-        self._validate_package(package)
+        native_ref = self.native.root.ref
+        if native_ref is not None and native_ref.name is not None:
+            if str(package.ref) != str(root.ref.without_revision()):
+                raise InvalidPackage("Conan graph root differs from the requested reference")
+            self._validate_package(package)
+        if isinstance(root, LocalRecord) and any(
+            record.ref.package_name == root.ref.package_name for record in dependencies
+        ):
+            raise InvalidPackage(f"Dependency cycle through the local root {root.ref}")
         records = {str(record.ref.without_revision()): record for record in (root, *dependencies)}
         return (
             tuple(sorted(records.values(), key=lambda record: record.ref)),
-            self._edges(records),
+            self._edges(records, root),
         )
 
-    def _edges(self, records: Mapping[str, LocalRecord | Record]) -> tuple[tuple[Ref, Ref], ...]:
+    def _edges(
+        self, records: Mapping[str, LocalRecord | Record], root: LocalRecord | Record
+    ) -> tuple[tuple[Ref, Ref], ...]:
         edges: set[tuple[Ref, Ref]] = set()
-        packages = self._packages
-        if self.native.root.ref is not None and self.native.root.ref.name is not None:
-            packages = (self.native.root.conanfile, *packages)
-        for package in packages:
-            source = str(package.ref)
+        packages = tuple((str(package.ref), package) for package in self._packages)
+        if isinstance(root, LocalRecord):
+            packages = ((str(root.ref), self.native.root.conanfile), *packages)
+        for source, package in packages:
             for target in package.dependencies.direct_host.values():
                 destination = str(target.ref)
                 if source not in records or destination not in records:

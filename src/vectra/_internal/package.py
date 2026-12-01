@@ -303,7 +303,7 @@ class LocalPackage:
         self.lockfile = lockfile.expanduser().absolute() if lockfile is not None else None
         self.record = self._prepare(record)
         self.dependencies = self._references(dependencies)
-        self._recipe_file = recipe_file
+        self._recipe_file = recipe_file.expanduser().absolute() if recipe_file is not None else None
 
     @cached_property
     def graph(self) -> ResolvedConanGraph:

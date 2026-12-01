@@ -17,6 +17,7 @@ from vectra.api.errors import InvalidPackage
 from vectra.api.query import SearchQuery
 from vectra.api.records import LocalRecord, Record, Ref
 from vectra.testing import LocalServer
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_metadata_operations_leave_artifacts_on_the_server(
@@ -25,12 +26,14 @@ def test_metadata_operations_leave_artifacts_on_the_server(
     artifact = tmp_path / "cpu.lib"
     artifact.write_bytes(b"package data" * 10000)
     leaf = catalog.publish(
+        FIXTURE_RECIPE,
         LocalRecord(
             Ref.from_fields("soc", "cpu", "be", "lib-lef", "1.0"),
             files={"cpu.lib": artifact},
-        )
+        ),
     )
     parent = catalog.publish(
+        FIXTURE_RECIPE,
         LocalRecord(
             Ref.from_fields("soc", "parent", "rtl", "default", "1.0"),
         ),
@@ -72,7 +75,7 @@ def test_exported_metadata_has_digests_and_no_artifact_bytes(
     artifact = tmp_path / "artifact.bin"
     artifact.write_bytes(contents)
     ref = Ref.from_fields("soc", "cpu", "be", "lib-lef", "1.0")
-    first = catalog.publish(LocalRecord(ref, files={"result.bin": artifact}))
+    first = catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, files={"result.bin": artifact}))
     folder = catalog._package(first.ref).recipe().directory
     value = json.loads((folder / "record.json").read_text())
     assert not (folder / "artifacts").exists()
@@ -81,9 +84,12 @@ def test_exported_metadata_has_digests_and_no_artifact_bytes(
     }
     relocated = tmp_path / "another.bin"
     relocated.write_bytes(artifact.read_bytes())
-    assert catalog.publish(LocalRecord(ref, files={"result.bin": relocated})).ref == first.ref
+    assert (
+        catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, files={"result.bin": relocated})).ref
+        == first.ref
+    )
     relocated.write_bytes(b"new contents")
-    second = catalog.publish(LocalRecord(ref, files={"result.bin": relocated}))
+    second = catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, files={"result.bin": relocated}))
     assert first.ref != second.ref
     assert catalog.get(first.ref).files["result.bin"].read_bytes() == artifact.read_bytes()
     assert second.files["result.bin"].read_bytes() == b"new contents"
@@ -93,10 +99,11 @@ def test_source_presence_and_source_readiness_are_distinct(
     catalog: Catalog, checkout: Path
 ) -> None:
     record = catalog.publish(
+        FIXTURE_RECIPE,
         LocalRecord(
             Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"),
             source=checkout,
-        )
+        ),
     )
     metadata = catalog.info(record.ref)
     assert type(metadata) is Record and metadata.has_source
@@ -104,7 +111,9 @@ def test_source_presence_and_source_readiness_are_distinct(
     fetched = catalog.get_with_sources(record.ref)
     assert fetched.has_source and fetched.source is not None
     assert (fetched.source / "cpu.sv").is_file()
-    empty = catalog.publish(LocalRecord(Ref.from_fields("soc", "empty", "be", "lib-lef", "1.0")))
+    empty = catalog.publish(
+        FIXTURE_RECIPE, LocalRecord(Ref.from_fields("soc", "empty", "be", "lib-lef", "1.0"))
+    )
     assert not empty.has_source and empty.source is None
     output = json.loads(json.dumps(fetched.to_dict()))
     assert output["source"] == str(fetched.source)
@@ -116,10 +125,11 @@ def test_missing_package_file_is_not_reported_as_installed(
     artifact = tmp_path / "file"
     artifact.write_text("contents")
     record = catalog.publish(
+        FIXTURE_RECIPE,
         LocalRecord(
             Ref.from_fields("soc", "cpu", "be", "lib-lef", "1.0"),
             files={"file": artifact},
-        )
+        ),
     )
     record.files["file"].unlink()
     assert catalog.info(record.ref).file_names == ("file",)
@@ -175,10 +185,11 @@ def test_incomplete_package_is_rejected_before_upload(
     with patch.object(catalog._client, "upload", wraps=catalog._client.upload) as upload:
         with pytest.raises(InvalidPackage, match="missing a declared file"):
             catalog.publish(
+                FIXTURE_RECIPE,
                 LocalRecord(
                     Ref.from_fields("soc", "cpu", "be", "lib-lef", "1.0"),
                     files={"result": artifact},
-                )
+                ),
             )
         upload.assert_not_called()
     assert catalog.search(SearchQuery()) == ()

@@ -19,10 +19,10 @@ rtl = Ref("soc.cpu.rtl.default/1.0")
 package = catalog.get_with_sources(rtl)
 ```
 
-Проект может объявить свой манифест прямо в `conanfile.py`, унаследовав
-`RtlRecipe` для RTL или `PackageRecipe` для результатов стадий. Такой формат
-использует [пример сквозного flow](examples/stub-flow/README.md). Для проектов с
-`manifest.yml` доступны `ManifestFile` и группы Typer из дополнения `vectra[cli]`.
+Каждая стадия объявляет свой манифест в `conanfile.py`. RTL наследует
+`RtlRecipe`, остальные стадии используют `PackageRecipe`. Полный пример есть
+в [сквозном flow](examples/stub-flow/README.md). Группу команд `workspace`
+можно подключить к CLI своего flow через дополнение `vectra[cli]`.
 
 - [Публичный API и связи классов](docs/interfaces.md).
 - [Примеры: RTL, поиск LIB/LEF и несколько результатов проекта](docs/use-cases.md).

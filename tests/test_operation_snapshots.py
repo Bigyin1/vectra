@@ -10,6 +10,7 @@ from tests.test_models import UserPayload
 from vectra._internal.types import NativeGraph
 from vectra.api.catalog import Catalog
 from vectra.api.records import LocalRecord, Ref
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_publish_snapshots_before_conan_commands(
@@ -32,7 +33,7 @@ def test_publish_snapshots_before_conan_commands(
         return export(directory, lockfile=lockfile)
 
     monkeypatch.setattr(catalog._client, "export_package", change_inputs)
-    stored = catalog.publish(local)
+    stored = catalog.publish(FIXTURE_RECIPE, local)
     assert payload.calls == 1
     assert stored.payload == {"original": True}
     assert stored.files["report"].read_text() == "report"

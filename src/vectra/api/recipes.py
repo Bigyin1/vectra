@@ -78,16 +78,15 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         dependencies: tuple[Ref, ...] | None = None,
     ) -> Record:
         """Publish the recipe with its declared or flow-produced files and requirements."""
-        catalog._client.require_remote()
         authored = self.record
         if record is not None and record.ref != authored.ref:
             raise InvalidPackage(f"Publication must use the recipe coordinates {authored.ref}")
-        return catalog._local_package(
+        return catalog.publish(
+            Path(self.recipe_folder) / "conanfile.py",
             authored if record is None else record,
-            self.references if dependencies is None else dependencies,
-            self.lockfile if self.lockfile.is_file() else None,
-            recipe_file=Path(self.recipe_folder) / "conanfile.py",
-        ).publish()
+            dependencies=self.references if dependencies is None else dependencies,
+            lockfile=self.lockfile if self.lockfile.is_file() else None,
+        )
 
     def _resolve(self, catalog: Catalog) -> Graph:
         return Graph(
@@ -121,7 +120,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
 
     def requirements(self) -> None:
         """Declare the requirements on the working recipe or published snapshot."""
-        references = cast(list[str], (self.conan_data or {})["requires"])
+        references = cast(list[str], (self.conan_data or {}).get("requires", []))
         for reference in references:
             self.requires(reference)
 

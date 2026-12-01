@@ -7,6 +7,7 @@ import pytest
 from dulwich import porcelain
 from dulwich.repo import Repo
 
+from tests.helpers import write_rtl_recipe
 from vectra._internal.dependency_graph import Graph
 from vectra.api.records import LocalRecord, Ref
 from vectra.testing import LocalServer, Sandbox, environment, git_repository, git_upstream
@@ -22,7 +23,8 @@ def test_native_workspace_uses_fixture_sources(
     workspace = sandbox.workspace()
     cpu = sandbox.package(Ref("test.cpu.rtl.default/1.0"), sources={"cpu.sv": "local RTL"})
     assert cpu.source is not None
-    workspace.add(cpu.source, record=cpu)
+    write_rtl_recipe(cpu.source, cpu.ref)
+    workspace.add(cpu.source)
     monkeypatch.chdir(workspace.path.parent)
     graph = Graph(catalog, LocalRecord(Ref("test.top.rtl.default/1.0")), dependencies=(cpu.ref,))
     editable = graph.get_with_sources()[0]
@@ -66,13 +68,16 @@ def test_editable_hierarchy_can_mix_local_and_published_packages(
 ) -> None:
     sandbox = Sandbox(conan_server, tmp_path)
     catalog = sandbox.catalog
-    util = catalog.publish(sandbox.package(Ref("test.util.rtl.default/1.0")))
+    util = sandbox.publish(sandbox.package(Ref("test.util.rtl.default/1.0")))
     cpu = sandbox.package(Ref("test.cpu.rtl.default/1.0"), sources={"cpu.sv": "CPU"})
     top = sandbox.package(Ref("test.top.rtl.default/1.0"), sources={"top.sv": "TOP"})
     workspace = sandbox.workspace()
     assert cpu.source is not None and top.source is not None
-    workspace.add(cpu.source, record=cpu, dependencies=(util.ref,))
-    workspace.add(top.source, record=top, dependencies=(cpu.ref, util.ref))
+    write_rtl_recipe(cpu.source, cpu.ref, f"    requires_packages = ({str(util.ref)!r},)\n")
+    requirements = (str(cpu.ref), str(util.ref))
+    write_rtl_recipe(top.source, top.ref, f"    requires_packages = {requirements!r}\n")
+    workspace.add(cpu.source)
+    workspace.add(top.source)
     monkeypatch.chdir(workspace.path.parent)
     graph = Graph(catalog, top.ref)
     installed = {record.ref.component: record for record in graph.get_with_sources()}

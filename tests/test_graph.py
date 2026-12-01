@@ -11,6 +11,7 @@ from vectra._internal.dependency_graph import Graph
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.records import Record, Ref
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_failed_lock_creation_preserves_previous_scope(catalog: Catalog, tmp_path: Path) -> None:
@@ -32,7 +33,8 @@ def test_lockfile_uses_the_resolved_snapshot_without_more_conan_commands(
     catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     dependency = catalog.publish(
-        local_record(Record(Ref.from_fields("soc", "leaf", "rtl", "default", "1.0")))
+        FIXTURE_RECIPE,
+        local_record(Record(Ref.from_fields("soc", "leaf", "rtl", "default", "1.0"))),
     )
     local = local_record(Record(Ref.from_fields("soc", "top", "rtl", "default", "1.0")))
     graph = Graph(catalog, local, dependencies=(dependency.ref,))

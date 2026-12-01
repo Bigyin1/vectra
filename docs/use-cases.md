@@ -3,16 +3,14 @@
 ## Симуляция и физический линт одного RTL-проекта
 
 Манифест задаёт версии зависимостей. Модульные YAML-файлы задают, какие модули этих
-пакетов нужны для выбранного top и таргетов. Локальный манифест использует свой
-lockfile, если он уже создан.
+пакетов нужны для выбранного top и таргетов. Локальный рецепт использует соседний `conan.lock`, если он уже создан.
 
 ```python
 from vectra.api.catalog import Catalog
 from vectra.api.rtl import macro_artifacts, source_list
-from vectra.tools.manifest import ManifestFile
 
 catalog = Catalog()
-project = ManifestFile("manifest.yml")
+project = catalog.read_recipe("conanfile.py")
 
 sim = source_list(catalog, project, "soc_tb", targets=["SIM"])
 # Передать sim.files, sim.incdirs и sim.defines в симулятор.
@@ -30,8 +28,8 @@ Source list для симуляции включает поведенчески�
 библиотека остаётся, если к ней ведёт ещё один импорт из выбранного модуля.
 
 Чтобы взять опубликованный RTL как корень, передайте его `Ref` вместо `project`.
-Чтобы пересчитать и сохранить выбор ревизий для локального проекта, вызовите
-`project.create_lockfile(catalog)`. Для регистрации рабочей копии зависимости
+Чтобы пересчитать и сохранить выбор ревизий для локального проекта, запустите
+`conan lock create . --lockfile-out=conan.lock` в директории рецепта. Для регистрации рабочей копии зависимости
 используйте [Workspace](interfaces.md#workspace). Следующий вызов `source_list`
 увидит её через текущее окружение Conan.
 
@@ -46,15 +44,15 @@ CI публикует RTL и результирующий пакет макро�
 from pathlib import Path
 
 from vectra.api.records import LocalRecord, Ref
-from vectra.tools.manifest import ManifestFile
 
-rtl_project = ManifestFile("path/to/rtl/manifest.yml")
+rtl_project = catalog.read_recipe("rtl/conanfile.py")
 rtl = rtl_project.publish(catalog)
 lib_lef = LocalRecord(
     Ref("soc.cpu.be.lib-lef/1.0"),
     files={"cpu.lib": Path("out/cpu.lib"), "cpu.lef": Path("out/cpu.lef")},
 )
-result = catalog.publish(lib_lef, dependencies=(rtl.ref,))
+route = catalog.read_recipe("backend/route/conanfile.py")
+result = route.publish(catalog, record=lib_lef, dependencies=(rtl.ref,))
 ```
 
 Если артефакты лежат на NFS, flow может сохранить ссылки в `payload` и прочитать
@@ -66,17 +64,11 @@ result = catalog.publish(lib_lef, dependencies=(rtl.ref,))
 ссылаться на точный выпуск модели, а модель — на пакет с входными данными.
 
 ```python
-model = catalog.publish(
-    LocalRecord(Ref("demo.block.analysis.model/1.0"), files={"model.bin": Path("out/model.bin")}),
-    dependencies=(Ref("demo.block.data.input/1.0"),),
-)
-report = catalog.publish(
-    LocalRecord(
-        Ref("demo.block.analysis.report/1.0"), files={"summary.json": Path("out/summary.json")}
-    ),
-    dependencies=(model.ref,),
-)
+model_recipe = catalog.read_recipe("analysis/model/conanfile.py")
+model = model_recipe.publish(catalog)
+
+report_recipe = catalog.read_recipe("analysis/report/conanfile.py")
+report = report_recipe.publish(catalog, dependencies=(model.ref,))
 ```
 
-Проект может хранить отдельные манифесты для модели и отчёта. У каждого YAML свой
-одноимённый lockfile. Для публикации из YAML можно вызвать `manifest.publish(catalog)`.
+Директории модели и отчёта содержат свои `conanfile.py` и `conan.lock`.

@@ -7,9 +7,11 @@ import pytest
 from dulwich.objects import Commit
 from dulwich.repo import Repo
 
+from tests.helpers import write_rtl_recipe
 from vectra._internal.dependency_graph import Graph
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
+from vectra.api.records import LocalRecord
 from vectra.testing import (
     FixtureFile,
     LocalServer,
@@ -18,6 +20,7 @@ from vectra.testing import (
     git_commit,
     git_repository,
 )
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 pytestmark = pytest.mark.conan_remote
 
@@ -60,8 +63,10 @@ def test_package_sets_accept_previously_published_refs(
     util = env.publish(env.package(env.ref("util")))
     records = {name: env.package(env.ref(name)) for name in ("cpu", "top")}
     result = env.publish_set(records, dependencies={"cpu": (util.ref,), "top": ("cpu",)})
-    project = env.project(env.ref("consumer"), dependencies=(result["top"].ref,))
-    assert {r.ref.component for r in project._resolve(env.new_catalog()).records} == {
+    graph = Graph(
+        env.new_catalog(), LocalRecord(env.ref("consumer")), dependencies=(result["top"].ref,)
+    )
+    assert {r.ref.component for r in graph.records} == {
         "consumer",
         "top",
         "cpu",
@@ -69,7 +74,7 @@ def test_package_sets_accept_previously_published_refs(
     }
 
 
-def test_consumer_deps_edit_lock_and_workspace_next_to_project(
+def test_consumer_recipe_lock_and_workspace_next_to_project(
     conan_server: LocalServer,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -77,18 +82,19 @@ def test_consumer_deps_edit_lock_and_workspace_next_to_project(
     env = Sandbox(conan_server, tmp_path / "fixtures")
     catalog = env.catalog
     cpu = env.package(env.ref("cpu"), sources={"cpu.sv": "RTL"})
-    published = catalog.publish(cpu)
-    project = env.project(env.ref("top"), path=tmp_path / "project/manifest.yml")
-    project.add(published.ref.without_revision())
-    project.save()
+    published = catalog.publish(FIXTURE_RECIPE, cpu)
+    requirements = f"    requires_packages = ({str(published.ref.without_revision())!r},)\n"
+    path = write_rtl_recipe(tmp_path / "project", env.ref("top"), requirements)
+    project = catalog.read_recipe(path)
     assert project._resolve(catalog).get_with_sources()[0].source != cpu.source
-    project.create_lockfile(catalog)
+    project._resolve(catalog).create_lockfile()
     assert project.lockfile.is_file()
     project.lockfile.unlink()
     workspace = env.workspace(directory=tmp_path)
     assert cpu.source is not None
-    workspace.add(cpu.source, record=cpu)
-    monkeypatch.chdir(project.path.parent)
+    write_rtl_recipe(cpu.source, cpu.ref)
+    workspace.add(cpu.source)
+    monkeypatch.chdir(path.parent)
     editable = project._resolve(catalog).get_with_sources()[0]
     assert editable.source == cpu.source and editable.is_editable
 
@@ -114,7 +120,9 @@ def test_local_server_defaults_allow_local_git_sources(
 ) -> None:
     env = Sandbox(conan_server, tmp_path / "fixtures")
     catalog = Catalog(conan_server.configure(tmp_path / "client"))
-    published = catalog.publish(env.package(env.ref("cpu"), sources={"cpu.sv": "RTL"}))
+    published = catalog.publish(
+        FIXTURE_RECIPE, env.package(env.ref("cpu"), sources={"cpu.sv": "RTL"})
+    )
     assert catalog.get_with_sources(published.ref).source is not None
 
 
@@ -156,19 +164,21 @@ def test_single_publication_keeps_lock_choice_and_records_only_successes(
     catalog = env.catalog
     dependency = env.package(env.ref("cpu"))
     first = env.publish(dependency)
-    consumer = env.project(env.ref("top"), dependencies=(dependency.ref,))
-    consumer.record.source = None  # This consumer publishes metadata, not Git sources.
-    lock = consumer.create_lockfile(catalog)
+    consumer = LocalRecord(env.ref("top"))
+    declarations = (dependency.ref,)
+    lock = Graph(catalog, consumer, dependencies=declarations).create_lockfile(
+        tmp_path / "conan.lock"
+    )
     dependency.payload = {"generation": 2}
     second = env.publish(dependency)
     assert first.ref != second.ref
-    locked = env.publish(consumer.record, dependencies=consumer.dependencies, lockfile=lock)
+    locked = env.publish(consumer, dependencies=declarations, lockfile=lock)
     reader = env.new_catalog()
-    assert consumer._resolve(reader).requirements == (first.ref,)
+    assert Graph(reader, consumer, dependencies=declarations, lockfile=lock).requirements == (
+        first.ref,
+    )
     assert Graph(reader, locked.ref).requirements == (second.ref,)
-    assert consumer.publish(catalog).ref == locked.ref
     with pytest.raises(CatalogError):
         env.publish(env.package(env.ref("broken")), dependencies=(env.ref("absent"),))
-    diagnostic = env.diagnostics()
-    assert str(first.ref) in diagnostic and str(second.ref) in diagnostic
-    assert "Published: test.broken." not in diagnostic
+    assert str(first.ref) in env.diagnostics() and str(second.ref) in env.diagnostics()
+    assert "Published: test.broken." not in env.diagnostics()

@@ -69,14 +69,17 @@ class Catalog:
 
     def publish(
         self,
+        recipe_file: Path,
         record: LocalRecord,
         *,
         dependencies: tuple[Ref, ...] = (),
         lockfile: Path | None = None,
     ) -> Record:
-        """Publish a local description with its declared dependencies and optional lockfile."""
+        """Publish an existing recipe with the metadata and files from a local record."""
         self._client.require_remote()
-        return self._local_package(record, dependencies, lockfile).publish()
+        return self._local_package(
+            record, dependencies, lockfile, recipe_file=recipe_file
+        ).publish()
 
     def _package(self, ref: Ref) -> StoredPackage:
         return StoredPackage(self, ref)

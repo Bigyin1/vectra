@@ -4,11 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .._internal.recipe import LocalRecipe
-from .._internal.references import to_conan_reference
 from .catalog import Catalog
 from .errors import InvalidPackage
-from .records import LocalRecord, Ref
+from .records import Ref
 
 
 class Workspace:
@@ -36,24 +34,16 @@ class Workspace:
     def init(self) -> None:
         self._catalog._client.run("workspace", "init", str(self.path.parent))
 
-    def add(
-        self,
-        directory: str | Path,
-        *,
-        record: LocalRecord | None = None,
-        dependencies: tuple[Ref, ...] = (),
-    ) -> None:
-        """Prepare a missing recipe from an optional record, then register the directory."""
+    def add(self, directory: str | Path) -> None:
+        """Register a directory that already contains a Conan recipe."""
         source = Path(directory).expanduser().resolve()
-        if record is not None:
-            LocalRecipe(record, tuple(map(to_conan_reference, dependencies))).write_editable(source)
-        elif dependencies:
-            raise InvalidPackage("Dependencies require a local record")
+        if not (source / "conanfile.py").is_file():
+            raise InvalidPackage(f"Workspace package requires a conanfile.py in {source}")
         self.init()
         self._catalog._client.run("workspace", "add", str(source), workspace=self.path.parent)
 
     def open(self, ref: Ref, *, directory: str | Path | None = None) -> Path:
-        """Obtain the repository through Conan, add one recipe, then register the directory."""
+        """Obtain the repository through Conan and register its existing recipe."""
         source = (
             Path(directory).expanduser().resolve()
             if directory
@@ -63,16 +53,7 @@ class Workspace:
             recipe = self._catalog._package(ref).recipe()
             if not recipe.has_source:
                 raise InvalidPackage("The package has no repository source")
-            declarations = self._catalog._client.recipe_requirements(recipe.directory)
-            requirements = tuple(str(Ref(value)) for value in declarations)
             self._catalog._client.open_sources(recipe.reference, source)
-            record = LocalRecord(
-                recipe.record.ref.without_revision(),
-                recipe.record.payload,
-                source=source,
-                files={name: source / "artifacts" / name for name in recipe.record.file_names},
-            )
-            LocalRecipe(record, requirements).write_editable(source)
         self.add(source)
         return source
 

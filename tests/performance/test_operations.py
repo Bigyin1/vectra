@@ -16,6 +16,7 @@ from tests.performance.support import Registry, Shape, check_files
 from vectra._internal.recipe import StoredRecipe
 from vectra.api.query import SearchQuery
 from vectra.api.records import LocalRecord
+from vectra.testing.catalog import FIXTURE_RECIPE
 
 pytestmark = [pytest.mark.performance, pytest.mark.conan_remote]
 
@@ -52,6 +53,7 @@ def test_lock_keeps_revision_without_preselection(registry: Registry, tmp_path: 
     lock = dataset.resolve(reader).create_lockfile(tmp_path / "project.lock")
     original = dataset.records[-1].ref
     newer = registry.publisher.publish(
+        FIXTURE_RECIPE,
         LocalRecord(original.without_revision(), payload={"new": True}),
         dependencies=(dataset.records[0].ref,),
     )
