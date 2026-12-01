@@ -8,6 +8,8 @@ from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import networkx as nx
+
 from .._internal.dependency_graph import Graph
 from .._internal.rtl import (
     ExternalImport,
@@ -191,7 +193,7 @@ class _SourceLists:
         self.exclude_macros = exclude_macros
         self.macros: dict[Ref, None] = {}
         self.components: dict[Ref, _Component] = {}
-        self.active: dict[tuple[Ref, str], None] = {}
+        self.module_graph: nx.DiGraph[tuple[Ref, str]] = nx.DiGraph()
         self.selected: dict[tuple[Ref, str], _SelectedModule] = {}
 
     def build(self, top: str | None, targets: frozenset[str] | None) -> SourceList:
@@ -200,7 +202,7 @@ class _SourceLists:
         if name is None:
             raise InvalidPackage(f"Select an RTL top module for {ref}")
         self._visit(ref, name, selected)
-        modules = tuple(self.selected.values())
+        modules = self._ordered_modules((ref, name))
         return SourceList(
             pkg_src=_paths(modules, "pkg_src"),
             rtl_src=_paths(modules, "rtl_src"),
@@ -215,6 +217,17 @@ class _SourceLists:
                 )
             ),
         )
+
+    def _ordered_modules(self, root: tuple[Ref, str]) -> tuple[_SelectedModule, ...]:
+        try:
+            cycle = nx.find_cycle(self.module_graph, source=root)
+        except nx.NetworkXNoCycle:
+            order = nx.dfs_postorder_nodes(self.module_graph, source=root)
+            return tuple(self.selected[key] for key in order)
+
+        nodes = (cycle[0][0], *(target for _, target in cycle))
+        chain = " -> ".join(f"{module} ({package})" for package, module in nodes)
+        raise InvalidPackage(f"RTL module dependency cycle: {chain}")
 
     def _component(self, ref: Ref) -> _Component:
         if ref not in self.components:
@@ -233,26 +246,21 @@ class _SourceLists:
 
     def _visit(self, ref: Ref, name: str, targets: frozenset[str]) -> None:
         key = (ref, name)
-        if key in self.active:
-            stack = tuple(self.active)
-            cycle = (*stack[stack.index(key) :], key)
-            chain = " -> ".join(f"{module} ({package})" for package, module in cycle)
-            raise InvalidPackage(f"RTL module dependency cycle: {chain}")
         if key in self.selected:
             if self.selected[key].targets != targets:
                 raise InvalidPackage(
                     f"RTL module {name!r} in {ref} was requested with different targets"
                 )
             return
-        self.active[key] = None
+        self.module_graph.add_node(key)
         component = self._component(ref)
         manifest, module = self._module(ref, name)
+        self.selected[key] = _SelectedModule(component.root, manifest, module, targets)
         for dependency in module.deps.local:
+            self.module_graph.add_edge(key, (ref, dependency))
             self._visit(ref, dependency, targets)
         for external in module.deps.external:
-            self._import(ref, external)
-        del self.active[key]
-        self.selected[key] = _SelectedModule(component.root, manifest, module, targets)
+            self._import(key, external)
 
     def _module(self, ref: Ref, name: str) -> tuple[Path, Module]:
         try:
@@ -260,8 +268,8 @@ class _SourceLists:
         except KeyError as error:
             raise InvalidPackage(f"Unknown RTL module {name!r} in {ref}") from error
 
-    def _import(self, parent: Ref, dependency: ExternalImport) -> None:
-        ref = self._dependency(parent, dependency.name)
+    def _import(self, parent: tuple[Ref, str], dependency: ExternalImport) -> None:
+        ref = self._dependency(parent[0], dependency.name)
         requested = None if dependency.targets is None else frozenset(dependency.targets)
         config = RtlConfiguration.from_payload(self.graph.info(ref).payload)
         if config is not None and config.kind == "hard-macro":
@@ -274,6 +282,7 @@ class _SourceLists:
             if not self._module(ref, name)[1].exported:
                 raise InvalidPackage(f"RTL module {name!r} in {ref} is not exported")
             _, targets = component.select(name, requested)
+            self.module_graph.add_edge(parent, (ref, name))
             self._visit(ref, name, targets)
 
     @staticmethod

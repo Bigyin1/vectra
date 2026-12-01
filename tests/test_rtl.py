@@ -28,7 +28,7 @@ def test_source_order_targets_and_paths_relative_to_each_manifest(tmp_path: Path
     (tmp_path / "modules.yml").write_text(
         """modules:
   top:
-    deps: {local: [helper]}
+    deps: {local: [helper, independent]}
     rtl_src:
       - top.sv
       - regex: 'sim_[a-z]+\\.sv'
@@ -45,10 +45,13 @@ def test_source_order_targets_and_paths_relative_to_each_manifest(tmp_path: Path
     (rtl / "module.yaml").write_text(
         """modules:
   helper:
+    deps: {local: [base]}
     rtl_src: ['helper_[ab].sv']
     pkg_src: [helper_pkg.sv]
     modesl_src: [helper_model.sv]
     incdirs: [../include]
+  base: {rtl_src: [base.sv]}
+  independent: {rtl_src: [independent.sv]}
 """
     )
     inc = tmp_path / "include"
@@ -58,6 +61,8 @@ def test_source_order_targets_and_paths_relative_to_each_manifest(tmp_path: Path
         "top_tb.sv",
         "sim_second.sv",
         "sim_first.sv",
+        "rtl/base.sv",
+        "rtl/independent.sv",
         "rtl/helper_b.sv",
         "rtl/helper_a.sv",
         "rtl/helper_pkg.sv",
@@ -68,8 +73,10 @@ def test_source_order_targets_and_paths_relative_to_each_manifest(tmp_path: Path
     project = catalog.read_recipe(write_rtl_recipe(tmp_path, Ref("ip.dev/1.0")))
     listing = source_list(catalog, project, "top_tb", targets=["SIM"])
     assert tuple(path.name for path in listing.rtl_src) == (
+        "base.sv",
         "helper_a.sv",
         "helper_b.sv",
+        "independent.sv",
         "top.sv",
         "sim_first.sv",
         "sim_second.sv",
