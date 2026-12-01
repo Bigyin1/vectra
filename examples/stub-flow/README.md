@@ -49,7 +49,7 @@ Conan загружает этот файл при разрешении граф�
 | `vectra-stub-dft` | `dft-rtl` | `dft/dft-rtl/conanfile.py` | `dft.sv` |
 | `vectra-stub-be` | `synth` | `backend/synth/conanfile.py` | `netlist.v` |
 | `vectra-stub-dft` | `scan-tcl` | `dft/scan-tcl/conanfile.py` | `scan.tcl` |
-| `vectra-stub-be` | `route` | `backend/route/conanfile.py` | Пакет `<namespace>.<component>.be.result` с GDS, LIB, LEF и `routed.v` |
+| `vectra-stub-be` | `route` | `backend/route/conanfile.py` | Пакет `<namespace>.<component>.be.result` с GDS, LIB, LEF, `routed.v` и `atpg-sim-input.json` |
 | `vectra-stub-dft` | `dft-sim` | `dft/dft-sim/conanfile.py` | `vectors.json` |
 
 У каждой команды свой CLI. В RTL единственная стадия маршрута — `publish`
@@ -98,7 +98,9 @@ vectra-stub-rtl simulate
 
 Результаты можно открыть через типизированные обёртки из
 `vectra_stub_flow.packages`. Например, `BackendResultPackage` предоставляет пути к
-GDS, Liberty, LEF и routed netlist.
+GDS, Liberty, LEF и routed netlist. Стадия `dft-sim` берёт из того же пакета
+`routed.v` и `atpg-sim-input.json`. Второй файл обозначает данные передачи
+из backend для симуляции ATPG-векторов. В примере это JSON-заглушка.
 
 ```python
 from vectra.api.records import Ref

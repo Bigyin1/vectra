@@ -128,7 +128,14 @@ class BackendResultPackage(ToolPackage):
     stage = StageName.ROUTE
     team = stage.team
     artifact_type = stage.artifact_type
-    outputs = ("{component}.gds", "{component}.lib", "{component}.lef", "routed.v")
+    _atpg_simulation_file = "atpg-sim-input.json"
+    outputs = (
+        "{component}.gds",
+        "{component}.lib",
+        "{component}.lef",
+        "routed.v",
+        _atpg_simulation_file,
+    )
 
     @property
     def gds(self) -> Path:
@@ -145,6 +152,11 @@ class BackendResultPackage(ToolPackage):
     @property
     def routed_netlist(self) -> Path:
         return self._file("routed.v")
+
+    @property
+    def atpg_simulation_data(self) -> Path:
+        """Backend handoff data for ATPG vector simulation."""
+        return self._file(self._atpg_simulation_file)
 
 
 class DftSimulationPackage(ToolPackage):

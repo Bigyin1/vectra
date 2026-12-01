@@ -185,7 +185,17 @@ def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
     vectors = json.loads(sim.vectors.read_text())
     assert vectors["rtl_anchor"] == str(refs["rtl"])
     assert vectors["upstream"]["route"]["ref"] == str(route.ref)
-    assert vectors["tool_inputs"] == {"netlist": "routed.v"}
+    atpg_data = route.atpg_simulation_data
+    assert atpg_data.name == "atpg-sim-input.json"
+    assert json.loads(atpg_data.read_text())["output"] == atpg_data.name
+    assert vectors["tool_inputs"] == {
+        "netlist": "routed.v",
+        "atpg_simulation_data": atpg_data.name,
+    }
+    assert (
+        vectors["upstream"]["route"]["files"][atpg_data.name]
+        == hashlib.sha256(atpg_data.read_bytes()).hexdigest()
+    )
 
 
 def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Ref]) -> None:

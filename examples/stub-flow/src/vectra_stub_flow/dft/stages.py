@@ -55,8 +55,14 @@ class DftSimulationStage(StageContext):
     def netlist(self) -> Path:
         return self.upstream_package(BackendResultPackage).routed_netlist
 
+    @property
+    def atpg_simulation_data(self) -> Path:
+        return self.upstream_package(BackendResultPackage).atpg_simulation_data
+
     def run(self, directory: Path) -> dict[str, Path]:
-        return self._write_stub_outputs(directory, netlist=self.netlist)
+        return self._write_stub_outputs(
+            directory, netlist=self.netlist, atpg_simulation_data=self.atpg_simulation_data
+        )
 
 
 STAGES = (DftInsertionStage, ScanTclStage, DftSimulationStage)
