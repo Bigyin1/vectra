@@ -3,7 +3,7 @@
 from functools import cached_property
 from pathlib import Path
 
-from ..packages import DftRtlPackage, LayoutPackage, NetlistPackage, ScanTclPackage
+from ..packages import BackendResultPackage, DftRtlPackage, NetlistPackage, ScanTclPackage
 from ..runtime import MacroInput
 from .context import BackendStage
 
@@ -33,7 +33,7 @@ class RouteStage(BackendStage):
     """Produce layout and a routed netlist from synthesis and scan Tcl."""
 
     parents = (NetlistPackage, ScanTclPackage)
-    result = LayoutPackage
+    result = BackendResultPackage
 
     @cached_property
     def macro_inputs(self) -> tuple[MacroInput, ...]:

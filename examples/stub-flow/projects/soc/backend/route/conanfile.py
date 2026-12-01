@@ -4,7 +4,7 @@ from vectra.api.recipes import PackageRecipe
 
 
 class Recipe(PackageRecipe):
-    name = "demo.soc.be.lib-lef"
+    name = "demo.soc.be.result"
     stage = StageName.ROUTE
     upstream = {
         StageName.SYNTH: StageName.SYNTH.ref("demo", "soc", version="1.0"),

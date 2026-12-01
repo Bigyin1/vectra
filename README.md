@@ -88,7 +88,7 @@ local = source_list(catalog, project)
 published = source_list(catalog, Ref("acme.counter/1.0"))
 
 physical = source_list(catalog, project, exclude_macros=True)
-abstracts = macro_artifacts(catalog, physical, "lib-lef")
+backend_results = macro_artifacts(catalog, physical, "result")
 ```
 
 Для локального проекта можно выбрать модуль и таргеты, например

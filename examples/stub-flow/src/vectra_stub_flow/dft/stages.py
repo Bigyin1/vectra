@@ -6,9 +6,9 @@ from pathlib import Path
 from vectra.api.rtl import RtlPackage, SourceList
 
 from ..packages import (
+    BackendResultPackage,
     DftRtlPackage,
     DftSimulationPackage,
-    LayoutPackage,
     NetlistPackage,
     ScanTclPackage,
 )
@@ -48,12 +48,12 @@ class ScanTclStage(StageContext):
 class DftSimulationStage(StageContext):
     """Simulate DFT vectors on the routed netlist."""
 
-    parents = (LayoutPackage,)
+    parents = (BackendResultPackage,)
     result = DftSimulationPackage
 
     @property
     def netlist(self) -> Path:
-        return self.upstream_package(LayoutPackage).routed_netlist
+        return self.upstream_package(BackendResultPackage).routed_netlist
 
     def run(self, directory: Path) -> dict[str, Path]:
         return self._write_stub_outputs(directory, netlist=self.netlist)

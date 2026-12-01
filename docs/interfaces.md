@@ -11,8 +11,8 @@ namespace.component.team.type/version[#revision]
 
 В короткой форме `team` и `type` равны `None`. В длинной форме они задают
 команду-владельца и тип результата.
-Например, `soc.cpu/1.0` может обозначать RTL, а `soc.cpu.be.lib-lef/1.0` —
-физические абстракции того же выпуска. Значения `team` и `type` определяет flow.
+Например, `soc.cpu/1.0` может обозначать RTL, а `soc.cpu.be.result/1.0` —
+результат физической реализации того же выпуска. Значения `team` и `type` определяет flow.
 `#revision` закрепляет recipe revision Conan (RREV). Lockfile сохраняет выбранные
 версии и RREV для последующих операций.
 
@@ -59,7 +59,7 @@ project = catalog.read_recipe("conanfile.py")
 assert isinstance(project, RtlRecipe)
 for_sim = testbench_sources(catalog, project, "soc_tb", targets=["SIM"])
 for_lint = source_list(catalog, project, "soc", exclude_macros=True)
-for macro in macro_artifacts(catalog, for_lint, "lib-lef"):
+for macro in macro_artifacts(catalog, for_lint, "result"):
     print(macro.ref, macro.files, macro.payload)
 ```
 
@@ -82,7 +82,7 @@ for macro in macro_artifacts(catalog, for_lint, "lib-lef"):
 `macro_artifacts` подбирает артефакт по типу, версии компонента и зависимости
 от того же RTL-пакета. При отсутствии подходящего пакета возвращается `NotFound`,
 при нескольких подходящих пакетах — `Conflict`. Получить можно разные типы,
-например `lib-lef` и `gds`. Файлы запрошенного пакета скачиваются отдельно, а ссылки
+например `netlist` и `result`. Файлы запрошенного пакета скачиваются отдельно, а ссылки
 на внешнее хранилище доступны через `Record.payload`.
 
 Описания модулей, таргетов и внешних импортов см. в [README](../README.md#списки-rtl-исходников).

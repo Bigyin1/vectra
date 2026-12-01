@@ -48,6 +48,7 @@ def test_stage_recipe_declares_enum_inputs(tmp_path: Path) -> None:
     assert recipe.upstream[synth] == Ref("demo.soc.be.netlist/1.0")
     assert recipe.upstream[scan_tcl] == Ref("demo.soc.dft.scan/1.0")
     assert recipe.version == "1.0"
+    assert recipe.record.ref == Ref("demo.soc.be.result/1.0")
     assert json.loads(recipe.record.to_json())["payload"]["stage"] == "route"
 
 
@@ -170,7 +171,7 @@ def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
 
 def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
     packages = import_module("vectra_stub_flow.packages")
-    route = packages.LayoutPackage(reader.get(refs["route"]))
+    route = packages.BackendResultPackage(reader.get(refs["route"]))
     assert route.rtl_ref == refs["rtl"] and route.team is packages.Team.BE
     assert route.routed_netlist.name == "routed.v"
     receipt = json.loads(route.gds.read_text())
@@ -197,14 +198,14 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
     insertion = json.loads(dft.rtl.read_text())
     assert insertion["sources"] == ["util.sv", "soc.sv"]
     assert insertion["tool_inputs"] == {"rtl_sources": ["util.sv", "soc.sv"]}
-    (record,) = macro_artifacts(reader, sources, packages.ArtifactType.LAYOUT.value)
-    cpu_route = packages.LayoutPackage(record)
+    (record,) = macro_artifacts(reader, sources, packages.ArtifactType.BACKEND_RESULT.value)
+    cpu_route = packages.BackendResultPackage(record)
     assert cpu_route.ref == cpu["route"]
     synth = packages.NetlistPackage(reader.get(soc["synth"]))
     synth_inputs = json.loads(synth.netlist.read_text())["macros"]["demo.cpu"]
     assert synth_inputs["ref"] == str(cpu_route.ref)
     assert set(synth_inputs["files"]) == {"cpu.lib", "cpu.lef"}
-    route = json.loads(packages.LayoutPackage(reader.get(soc["route"])).gds.read_text())
+    route = json.loads(packages.BackendResultPackage(reader.get(soc["route"])).gds.read_text())
     assert route["macros"]["demo.cpu"] == {
         "ref": str(cpu_route.ref),
         "files": {
@@ -269,7 +270,7 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
     _check_backend_dependencies(reader, soc)
     for stage in ("synth", "route"):
         lockfile = projects / f"soc/backend/{stage}/conan.lock"
-        assert "demo.cpu.be.lib-lef" not in lockfile.read_text()
+        assert "demo.cpu.be.result" not in lockfile.read_text()
     _check_route_outputs(reader, cpu)
     _check_route_outputs(reader, soc)
 
@@ -304,12 +305,12 @@ def test_typed_package_rejects_another_stage_or_missing_artifact(
 ) -> None:
     assert "be" in stub_clis
     packages = import_module("vectra_stub_flow.packages")
-    ref = Ref("demo.cpu.be.lib-lef/1.0")
+    ref = Ref("demo.cpu.be.result/1.0")
     with pytest.raises(InvalidPackage, match="not a result of stage 'route'"):
-        packages.LayoutPackage(Record(ref, {"stage": "synth"}))
+        packages.BackendResultPackage(Record(ref, {"stage": "synth"}))
 
     record = Record(ref, {"stage": "route", "rtl_anchor": "demo.cpu/1.0"})
-    layout = packages.LayoutPackage(record)
+    layout = packages.BackendResultPackage(record)
     with pytest.raises(InvalidPackage, match=r"does not provide cpu\.gds"):
         _ = layout.gds
 

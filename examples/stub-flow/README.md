@@ -27,7 +27,7 @@ from vectra.api.recipes import PackageRecipe
 
 
 class Recipe(PackageRecipe):
-    name = "demo.soc.be.lib-lef"
+    name = "demo.soc.be.result"
     stage = StageName.ROUTE
     upstream = {
         StageName.SYNTH: StageName.SYNTH.ref("demo", "soc", version="1.0"),
@@ -49,7 +49,7 @@ Conan загружает этот файл при разрешении граф�
 | `vectra-stub-dft` | `dft-rtl` | `dft/dft-rtl/conanfile.py` | `dft.sv` |
 | `vectra-stub-be` | `synth` | `backend/synth/conanfile.py` | `netlist.v` |
 | `vectra-stub-dft` | `scan-tcl` | `dft/scan-tcl/conanfile.py` | `scan.tcl` |
-| `vectra-stub-be` | `route` | `backend/route/conanfile.py` | GDS, LIB, LEF и `routed.v` в одном пакете |
+| `vectra-stub-be` | `route` | `backend/route/conanfile.py` | Пакет `<namespace>.<component>.be.result` с GDS, LIB, LEF и `routed.v` |
 | `vectra-stub-dft` | `dft-sim` | `dft/dft-sim/conanfile.py` | `vectors.json` |
 
 У каждой команды свой CLI. В RTL единственная стадия маршрута — `publish`
@@ -97,17 +97,17 @@ vectra-stub-rtl simulate
 ### Доступ к пакетам из Python
 
 Результаты можно открыть через типизированные обёртки из
-`vectra_stub_flow.packages`. Например, `LayoutPackage` предоставляет пути к
+`vectra_stub_flow.packages`. Например, `BackendResultPackage` предоставляет пути к
 GDS, Liberty, LEF и routed netlist.
 
 ```python
 from vectra.api.records import Ref
 from vectra.api.rtl import RtlPackage
-from vectra_stub_flow.packages import LayoutPackage
+from vectra_stub_flow.packages import BackendResultPackage
 
 rtl = RtlPackage(catalog.info(Ref("demo.soc/1.0")))
-layout = LayoutPackage(catalog.get(Ref("demo.soc.be.lib-lef/1.0")))
-print(rtl.metadata, layout.gds, layout.liberty, layout.lef)
+backend = BackendResultPackage(catalog.get(Ref("demo.soc.be.result/1.0")))
+print(rtl.metadata, backend.gds, backend.liberty, backend.lef)
 ```
 
 Каждая стадия DFT и backend объявлена отдельным классом в `stages.py`.

@@ -16,7 +16,7 @@ sim = source_list(catalog, project, "soc_tb", targets=["SIM"])
 # Передать sim.files, sim.incdirs и sim.defines в симулятор.
 
 lint = source_list(catalog, project, "soc", exclude_macros=True)
-abstracts = macro_artifacts(catalog, lint, "lib-lef")
+abstracts = macro_artifacts(catalog, lint, "result")
 lef_files = [
     path for artifact in abstracts for path in artifact.files.values() if path.suffix == ".lef"
 ]
@@ -35,8 +35,8 @@ Source list для симуляции включает поведенчески�
 
 ## Публикация результата стадии
 
-CI публикует RTL и результирующий пакет макроблока под одной версией. Пример
-публикации LIB/LEF использует точный `Ref` RTL, от которого построен результат.
+CI публикует RTL и результат физической реализации макроблока под одной версией.
+Пример использует точный `Ref` RTL, от которого построен результат.
 Если физическая стадия использует netlist, её пакет может ссылаться на него,
 а пакет netlist — на RTL. Поиск проходит по этой цепочке зависимостей.
 
@@ -47,12 +47,17 @@ from vectra.api.records import LocalRecord, Ref
 
 rtl_project = catalog.read_recipe("rtl/conanfile.py")
 rtl = rtl_project.publish(catalog)
-lib_lef = LocalRecord(
-    Ref("soc.cpu.be.lib-lef/1.0"),
-    files={"cpu.lib": Path("out/cpu.lib"), "cpu.lef": Path("out/cpu.lef")},
+backend_result = LocalRecord(
+    Ref("soc.cpu.be.result/1.0"),
+    files={
+        "cpu.gds": Path("out/cpu.gds"),
+        "cpu.lib": Path("out/cpu.lib"),
+        "cpu.lef": Path("out/cpu.lef"),
+        "routed.v": Path("out/routed.v"),
+    },
 )
 route = catalog.read_recipe("backend/route/conanfile.py")
-result = route.publish(catalog, record=lib_lef, dependencies=(rtl.ref,))
+result = route.publish(catalog, record=backend_result, dependencies=(rtl.ref,))
 ```
 
 Если артефакты лежат на NFS, flow может сохранить ссылки в `payload` и прочитать

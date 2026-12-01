@@ -21,7 +21,7 @@ class ArtifactType(str, Enum):
     DFT_RTL = "output"
     NETLIST = "netlist"
     SCAN_TCL = "scan"
-    LAYOUT = "lib-lef"
+    BACKEND_RESULT = "result"
     VECTORS = "vectors"
 
 
@@ -32,7 +32,7 @@ class StageName(str, Enum):
     DFT_RTL = ("dft-rtl", Team.DFT, ArtifactType.DFT_RTL)
     SYNTH = ("synth", Team.BE, ArtifactType.NETLIST)
     SCAN_TCL = ("scan-tcl", Team.DFT, ArtifactType.SCAN_TCL)
-    ROUTE = ("route", Team.BE, ArtifactType.LAYOUT)
+    ROUTE = ("route", Team.BE, ArtifactType.BACKEND_RESULT)
     DFT_SIM = ("dft-sim", Team.DFT, ArtifactType.VECTORS)
 
     team: Team
@@ -124,7 +124,7 @@ class ScanTclPackage(ToolPackage):
         return self._file("scan.tcl")
 
 
-class LayoutPackage(ToolPackage):
+class BackendResultPackage(ToolPackage):
     stage = StageName.ROUTE
     team = stage.team
     artifact_type = stage.artifact_type
