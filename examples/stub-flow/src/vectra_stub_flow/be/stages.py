@@ -1,8 +1,10 @@
 """Stub stages for synthesis and physical implementation."""
 
+from functools import cached_property
 from pathlib import Path
 
 from ..packages import DftRtlPackage, LayoutPackage, NetlistPackage, ScanTclPackage
+from ..runtime import MacroInput
 from .context import BackendStage
 
 
@@ -11,6 +13,13 @@ class SynthesisStage(BackendStage):
 
     parents = (DftRtlPackage,)
     result = NetlistPackage
+
+    @cached_property
+    def macro_inputs(self) -> tuple[MacroInput, ...]:
+        """Use the Liberty and LEF files of each macro."""
+        return tuple(
+            MacroInput(layout.ref, layout.liberty, layout.lef) for layout in self._macro_layouts()
+        )
 
     @property
     def rtl(self) -> Path:
@@ -25,7 +34,14 @@ class RouteStage(BackendStage):
 
     parents = (NetlistPackage, ScanTclPackage)
     result = LayoutPackage
-    _uses_macro_gds = True
+
+    @cached_property
+    def macro_inputs(self) -> tuple[MacroInput, ...]:
+        """Use the Liberty, LEF and GDS files of each macro."""
+        return tuple(
+            MacroInput(layout.ref, layout.liberty, layout.lef, gds=layout.gds)
+            for layout in self._macro_layouts()
+        )
 
     @property
     def netlist(self) -> Path:
