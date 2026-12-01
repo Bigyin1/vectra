@@ -375,7 +375,8 @@ def test_stage_outputs_bind_file_roles_to_paths_and_keep_nfs_links(
     assert package.atpg_simulation_data.read_bytes() == b"simulation setup"
     assert package.files["gds/result.data"] == package.gds
     assert package.files["atpg-simulation-data/result.data"] == package.atpg_simulation_data
-    assert runtime._input_summary(package)["files"] == tuple(sorted(package.files))
+    summary = runtime.input_summary(package.ref, package.files)
+    assert summary["files"] == tuple(sorted(package.files))
 
 
 @pytest.mark.parametrize(

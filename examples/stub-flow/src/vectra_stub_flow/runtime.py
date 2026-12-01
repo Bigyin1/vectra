@@ -1,10 +1,10 @@
-"""Resolve stage inputs and publish stub tool results under their RTL release."""
+"""Run and publish DFT and backend stages under their upstream RTL release."""
 
 from __future__ import annotations
 
 import json
 from abc import ABC, abstractmethod
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -15,7 +15,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import JSON, LocalRecord, Record, Ref
-from vectra.api.rtl import RtlPackage, SourceList
+from vectra.api.rtl import RtlPackage
 
 from .packages import OutputKind, StageName, ToolPackage
 
@@ -25,23 +25,6 @@ PackageT = TypeVar("PackageT", bound=InputPackage)
 
 def _package_stage(package_type: type[PackageT]) -> StageName:
     return package_type.stage if issubclass(package_type, ToolPackage) else StageName.RTL
-
-
-@dataclass(frozen=True)
-class MacroInput:
-    """Physical files of a resolved hard macro available to a stage."""
-
-    ref: Ref
-    liberty: Path
-    lef: Path
-    gds: Path | None = None
-
-    @property
-    def files(self) -> dict[str, Path]:
-        paths: tuple[Path, ...] = (self.liberty, self.lef)
-        if self.gds is not None:
-            paths = (*paths, self.gds)
-        return {path.name: path for path in paths}
 
 
 @dataclass(frozen=True)
@@ -65,43 +48,29 @@ class StageContext(ABC):
             raise InvalidPackage(f"Stage context does not contain upstream {name.value!r}")
         return package
 
-    @property
-    def rtl_sources(self) -> SourceList | None:
-        """The RTL source list consumed by this stage, when applicable."""
-        return None
-
-    @property
-    def macro_inputs(self) -> tuple[MacroInput, ...] | None:
-        """The physical inputs for stages that use macro layouts."""
-        return None
-
     @abstractmethod
     def run(self, directory: Path) -> dict[OutputKind, Path]:
         """Produce output files and return their roles and paths."""
 
+    def _extra_input_metadata(self) -> dict[str, JSON]:
+        """Describe inputs specific to this stage."""
+        return {}
+
     @cached_property
     def _metadata(self) -> dict[str, JSON]:
-        metadata: dict[str, JSON] = {
+        return {
             "stage": self.result.stage.value,
             "rtl_anchor": str(self.rtl_ref),
             "upstream": {
-                name.value: _input_summary(package) for name, package in self.upstream.items()
+                name.value: input_summary(package.ref, package.files)
+                for name, package in self.upstream.items()
             },
             "stage_dependencies": {
-                package.ref.package_name: _input_summary(package)
+                package.ref.package_name: input_summary(package.ref, package.files)
                 for package in self.stage_dependencies
             },
+            **self._extra_input_metadata(),
         }
-        sources = self.rtl_sources
-        if sources is not None:
-            metadata["sources"] = [path.name for path in sources.files]
-        macros = self.macro_inputs
-        if macros is not None:
-            metadata["macros"] = {
-                f"{macro.ref.namespace}.{macro.ref.component}": _input_summary(macro)
-                for macro in macros
-            }
-        return metadata
 
     def _write_stub_outputs(
         self, outputs: dict[OutputKind, Path], **tool_inputs: Path | tuple[Path, ...]
@@ -147,8 +116,9 @@ def _stage_context(catalog: Catalog, recipe: PackageRecipe, stage: type[StageT])
     return stage(catalog, roots.pop(), packages, own_inputs, recipe.lockfile)
 
 
-def _input_summary(package: InputPackage | Record | MacroInput) -> dict[str, JSON]:
-    return {"ref": str(package.ref), "files": tuple(sorted(package.files))}
+def input_summary(ref: Ref, file_names: Iterable[str]) -> dict[str, JSON]:
+    """Report a package reference and its file names without opening the files."""
+    return {"ref": str(ref), "files": tuple(sorted(file_names))}
 
 
 def _stage_record(

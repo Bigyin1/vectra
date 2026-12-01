@@ -10,8 +10,7 @@ from ..packages import (
     OutputKind,
     ScanTclPackage,
 )
-from ..runtime import MacroInput
-from .context import BackendStage
+from .context import BackendStage, MacroInput
 
 
 class SynthesisStage(BackendStage):
