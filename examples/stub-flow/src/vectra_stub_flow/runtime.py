@@ -32,6 +32,7 @@ class StageContext:
     """Resolved package inputs for one downstream stage invocation."""
 
     _catalog: Catalog
+    stage: StageName
     rtl_ref: Ref
     upstream: Mapping[StageName, InputPackage]
     stage_dependencies: tuple[Record, ...]
@@ -44,18 +45,22 @@ class StageContext:
             raise InvalidPackage(f"Stage context does not contain upstream {name.value!r}")
         return package
 
+    def prepare(self) -> ExtraInputs:
+        """Return additional tool inputs and their exact package references."""
+        return {}, ()
+
 
 ContextT = TypeVar("ContextT", bound=StageContext)
 
 
 @dataclass(frozen=True)
 class Stage(Generic[ContextT]):
-    """Declare the upstream packages, context and preparation for a tool stage."""
+    """Declare the upstream packages, context and execution function for a tool stage."""
 
     result: type[ToolPackage]
     parents: tuple[type[InputPackage], ...]
     context_type: type[ContextT]
-    prepare: Callable[[ContextT], ExtraInputs] | None = None
+    run: Callable[[ContextT, Path, Mapping[str, JSON]], dict[str, Path]]
 
 
 def _stage_context(catalog: Catalog, recipe: PackageRecipe, stage: Stage[ContextT]) -> ContextT:
@@ -78,7 +83,7 @@ def _stage_context(catalog: Catalog, recipe: PackageRecipe, stage: Stage[Context
     if len(roots) != 1:
         raise InvalidPackage("Stage inputs come from different RTL releases")
     own_inputs = tuple(dependencies[Ref(value)] for value in recipe.requires_packages)
-    return stage.context_type(catalog, roots.pop(), packages, own_inputs)
+    return stage.context_type(catalog, stage.result.stage, roots.pop(), packages, own_inputs)
 
 
 def input_summary(
@@ -93,12 +98,9 @@ def input_summary(
     }
 
 
-def _stage_report(
-    catalog: Catalog, recipe: PackageRecipe, stage: Stage[ContextT]
-) -> tuple[Ref, dict[str, JSON], tuple[Ref, ...]]:
-    context = _stage_context(catalog, recipe, stage)
+def _stage_report(context: StageContext) -> tuple[dict[str, JSON], tuple[Ref, ...]]:
     report: dict[str, JSON] = {
-        "stage": stage.result.stage.value,
+        "stage": context.stage.value,
         "rtl_anchor": str(context.rtl_ref),
         "upstream": {
             name.value: input_summary(package) for name, package in context.upstream.items()
@@ -111,14 +113,12 @@ def _stage_report(
     requirements = tuple(
         package.ref for package in (*context.upstream.values(), *context.stage_dependencies)
     )
-    if stage.prepare is not None:
-        extra, refs = stage.prepare(context)
-        report.update(extra)
-        requirements += refs
-    return context.rtl_ref, report, requirements
+    extra, refs = context.prepare()
+    report.update(extra)
+    return report, (*requirements, *refs)
 
 
-def _run_tool_stub(
+def write_stub_outputs(
     directory: Path, outputs: tuple[str, ...], report: Mapping[str, JSON]
 ) -> dict[str, Path]:
     """Write receipts with tool-style filenames so callers can verify every input handoff."""
@@ -129,17 +129,18 @@ def _run_tool_stub(
 
 
 def publish_stage(catalog: Catalog, recipe: PackageRecipe, stage: Stage[ContextT]) -> Record:
-    rtl, report, requirements = _stage_report(catalog, recipe, stage)
-    result = stage.result
-    output = result.stage.ref(rtl.namespace, rtl.component, version=rtl.version)
-    outputs = result.output_names(rtl.component)
+    context = _stage_context(catalog, recipe, stage)
+    report, requirements = _stage_report(context)
+    rtl = context.rtl_ref
+    output = context.stage.ref(rtl.namespace, rtl.component, version=rtl.version)
     with TemporaryDirectory(prefix="vectra-stub-stage-") as temporary:
-        files = _run_tool_stub(Path(temporary), outputs, report)
+        files = stage.run(context, Path(temporary), report)
         record = LocalRecord(output, report, files=files)
         return recipe.publish(catalog, record=record, dependencies=requirements)
 
 
 def lint_stage(catalog: Catalog, recipe: PackageRecipe, stage: Stage[ContextT]) -> dict[str, JSON]:
     """Describe the same inputs that a stage would use for publication."""
-    _, report, _ = _stage_report(catalog, recipe, stage)
+    context = _stage_context(catalog, recipe, stage)
+    report, _ = _stage_report(context)
     return report

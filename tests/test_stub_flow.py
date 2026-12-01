@@ -123,6 +123,8 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
     assert synth_lint["stage_dependencies"] == synth_receipt["stage_dependencies"]
     assert synth_lint["macros"] == synth_receipt["macros"]
     assert synth_receipt["upstream"]["dft-rtl"]["files"]["dft.sv"]
+    assert synth_receipt["tool_inputs"] == {"rtl": "dft.sv"}
+    assert "tool_inputs" not in synth_lint
     assert (
         _call(apps["dft"], home, "lint", projects / "soc/dft/scan-tcl/conanfile.py")["stage"]
         == "scan-tcl"
@@ -171,10 +173,14 @@ def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
     assert receipt["rtl_anchor"] == str(route.rtl_ref)
     assert receipt["upstream"]["synth"]["ref"] == str(refs["synth"])
     assert receipt["upstream"]["scan-tcl"]["ref"] == str(refs["scan-tcl"])
+    assert receipt["tool_inputs"] == {"netlist": "netlist.v", "scan_tcl": "scan.tcl"}
+    scan = packages.ScanTclPackage(reader.get(refs["scan-tcl"]))
+    assert json.loads(scan.scan_tcl.read_text())["tool_inputs"] == {"netlist": "netlist.v"}
     sim = packages.DftSimulationPackage(reader.get(refs["dft-sim"]))
     vectors = json.loads(sim.vectors.read_text())
     assert vectors["rtl_anchor"] == str(refs["rtl"])
     assert vectors["upstream"]["route"]["ref"] == str(route.ref)
+    assert vectors["tool_inputs"] == {"netlist": "routed.v"}
 
 
 def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Ref]) -> None:
@@ -184,7 +190,9 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
     sources = rtl.sources(reader, exclude_macros=True)
     assert tuple(path.name for path in sources.files) == ("util.sv", "soc.sv")
     dft = packages.DftRtlPackage(reader.get(soc["dft-rtl"]))
-    assert json.loads(dft.rtl.read_text())["sources"] == ["util.sv", "soc.sv"]
+    insertion = json.loads(dft.rtl.read_text())
+    assert insertion["sources"] == ["util.sv", "soc.sv"]
+    assert insertion["tool_inputs"] == {"rtl_sources": ["util.sv", "soc.sv"]}
     (record,) = macro_artifacts(reader, sources, packages.ArtifactType.LAYOUT.value)
     cpu_route = packages.LayoutPackage(record)
     assert cpu_route.ref == cpu["route"]
@@ -194,6 +202,16 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
         "cpu.lef",
     }
     route = json.loads(packages.LayoutPackage(reader.get(soc["route"])).gds.read_text())
+    assert route["macros"]["demo.cpu"] == {
+        "ref": str(cpu_route.ref),
+        "files": {
+            path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in (cpu_route.gds, cpu_route.lef, cpu_route.liberty)
+        },
+    }
+
+
+def _check_backend_dependencies(reader: Catalog, refs: dict[str, Ref]) -> None:
     scripts = reader.get(Ref("demo.backend-scripts/1.0"))
     expected_scripts = {
         "demo.backend-scripts": {
@@ -203,15 +221,10 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
             },
         },
     }
-    assert route["stage_dependencies"] == expected_scripts
-    assert json.loads(synth.netlist.read_text())["stage_dependencies"] == expected_scripts
-    assert route["macros"]["demo.cpu"] == {
-        "ref": str(cpu_route.ref),
-        "files": {
-            path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-            for path in (cpu_route.gds, cpu_route.lef, cpu_route.liberty)
-        },
-    }
+    for stage, filename in (("synth", "netlist.v"), ("route", "soc.gds")):
+        record = reader.get(refs[stage])
+        report = json.loads(record.files[filename].read_text())
+        assert report["stage_dependencies"] == expected_scripts
 
 
 @pytest.mark.conan_remote
@@ -248,6 +261,7 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
         _check_rtl_tool_inputs(stub_clis["rtl"], tools_home)
     reader = Catalog(conan_server.configure(tmp_path / "consumer"))
     _check_macro_handoff(reader, cpu, soc)
+    _check_backend_dependencies(reader, soc)
     _check_route_outputs(reader, cpu)
     _check_route_outputs(reader, soc)
 
