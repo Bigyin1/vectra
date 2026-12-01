@@ -5,11 +5,13 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, cast
 
 import typer
 
+from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
+from vectra.api.recipes import PackageRecipe
 
 RecipePath = Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)]
 
@@ -31,3 +33,11 @@ def command_errors() -> Iterator[None]:
     except (CatalogError, OSError, ValueError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(1) from error
+
+
+@contextmanager
+def recipe_command(ctx: typer.Context, path: Path) -> Iterator[tuple[Catalog, PackageRecipe]]:
+    """Load a recipe with the Conan home selected for this command."""
+    with command_errors():
+        catalog = Catalog(cast(Path | None, ctx.obj))
+        yield catalog, catalog.read_recipe(path)

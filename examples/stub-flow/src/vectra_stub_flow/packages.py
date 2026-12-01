@@ -1,4 +1,4 @@
-"""Typed inputs and results for the example flow's published packages."""
+"""Shared package coordinates and the base for typed tool results."""
 
 from __future__ import annotations
 
@@ -26,17 +26,7 @@ class ArtifactType(str, Enum):
 
 
 class OutputKind(str, Enum):
-    """Logical file roles within stage results."""
-
-    DFT_RTL = "dft-rtl"
-    NETLIST = "netlist"
-    SCAN_TCL = "scan-tcl"
-    GDS = "gds"
-    LIBERTY = "liberty"
-    LEF = "lef"
-    ROUTED_NETLIST = "routed-netlist"
-    ATPG_SIMULATION_DATA = "atpg-simulation-data"
-    VECTORS = "vectors"
+    """Base enum for the logical file roles defined by each team."""
 
 
 class StageName(str, Enum):
@@ -105,70 +95,3 @@ class ToolPackage:
             if path is not None:
                 return path
         raise InvalidPackage(f"Package {self.ref} does not provide {kind.value}")
-
-
-class DftRtlPackage(ToolPackage):
-    stage = StageName.DFT_RTL
-    team = stage.team
-    artifact_type = stage.artifact_type
-
-    @property
-    def rtl(self) -> Path:
-        return self._file(OutputKind.DFT_RTL)
-
-
-class NetlistPackage(ToolPackage):
-    stage = StageName.SYNTH
-    team = stage.team
-    artifact_type = stage.artifact_type
-
-    @property
-    def netlist(self) -> Path:
-        return self._file(OutputKind.NETLIST)
-
-
-class ScanTclPackage(ToolPackage):
-    stage = StageName.SCAN_TCL
-    team = stage.team
-    artifact_type = stage.artifact_type
-
-    @property
-    def scan_tcl(self) -> Path:
-        return self._file(OutputKind.SCAN_TCL)
-
-
-class BackendResultPackage(ToolPackage):
-    stage = StageName.ROUTE
-    team = stage.team
-    artifact_type = stage.artifact_type
-
-    @property
-    def gds(self) -> Path:
-        return self._file(OutputKind.GDS)
-
-    @property
-    def liberty(self) -> Path:
-        return self._file(OutputKind.LIBERTY)
-
-    @property
-    def lef(self) -> Path:
-        return self._file(OutputKind.LEF)
-
-    @property
-    def routed_netlist(self) -> Path:
-        return self._file(OutputKind.ROUTED_NETLIST)
-
-    @property
-    def atpg_simulation_data(self) -> Path:
-        """Backend handoff data for ATPG vector simulation."""
-        return self._file(OutputKind.ATPG_SIMULATION_DATA)
-
-
-class DftSimulationPackage(ToolPackage):
-    stage = StageName.DFT_SIM
-    team = stage.team
-    artifact_type = stage.artifact_type
-
-    @property
-    def vectors(self) -> Path:
-        return self._file(OutputKind.VECTORS)

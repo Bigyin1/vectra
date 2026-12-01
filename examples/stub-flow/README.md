@@ -1,7 +1,7 @@
 # Тестовый Vectra flow
 
 `vectra-stub-flow` — отдельно устанавливаемый пакет с CLI для команд RTL, DFT
-и backend. Заглушки на Python записывают в артефакты ссылки на входы и хеши
+и backend. Заглушки на Python записывают в артефакты ссылки на входы и имена
 файлов. Это позволяет проверять передачу данных между стадиями через Conan.
 
 В `projects/` лежат написанные вручную рецепты Conan и RTL-исходники. CPU и SoC — макроблоки.
@@ -52,7 +52,9 @@ Conan загружает этот файл при разрешении граф�
 | `vectra-stub-be` | `route` | `backend/route/conanfile.py` | Пакет `<namespace>.<component>.be.result` с GDS, LIB, LEF, `routed.v` и `atpg-sim-input.json` |
 | `vectra-stub-dft` | `dft-sim` | `dft/dft-sim/conanfile.py` | `vectors.json` |
 
-У каждой команды свой CLI. В RTL единственная стадия маршрута — `publish`
+Команды объявлены в `rtl/cli.py`, `dft/cli.py` и `be/cli.py`.
+`lint` в DFT и BE принимает рецепты стадий своей команды.
+В RTL единственная стадия маршрута — `publish`
 в `rtl/stage.py`. Она публикует RTL-пакет со ссылкой на коммит, который
 используют следующие стадии.
 
@@ -96,8 +98,10 @@ vectra-stub-rtl simulate
 
 ### Доступ к пакетам из Python
 
-Результаты можно открыть через типизированные обёртки из
-`vectra_stub_flow.packages`. Например, `BackendResultPackage` предоставляет пути к
+У каждой команды свои типы пакетов. RTL использует `RtlPackage` из
+`vectra.api.rtl`. Результаты DFT описаны в `vectra_stub_flow.dft.packages`,
+а результаты backend — в `vectra_stub_flow.be.packages`.
+Например, `BackendResultPackage` предоставляет пути к
 GDS, Liberty, LEF и routed netlist. Стадия `dft-sim` берёт из того же пакета
 `routed.v` и `atpg-sim-input.json`. Второй файл обозначает данные передачи
 из backend для симуляции ATPG-векторов. В примере это JSON-заглушка.
@@ -105,7 +109,7 @@ GDS, Liberty, LEF и routed netlist. Стадия `dft-sim` берёт из то
 ```python
 from vectra.api.records import Ref
 from vectra.api.rtl import RtlPackage
-from vectra_stub_flow.packages import BackendResultPackage
+from vectra_stub_flow.be.packages import BackendResultPackage
 
 rtl = RtlPackage(catalog.info(Ref("demo.soc/1.0")))
 backend = BackendResultPackage(catalog.get(Ref("demo.soc.be.result/1.0")))
@@ -121,7 +125,7 @@ print(rtl.metadata, backend.gds, backend.liberty, backend.lef)
 Стадии backend объявляют свои `macro_inputs` напрямую. Синтез указывает LIB и LEF
 макроблока, а физическая реализация добавляет GDS. `MacroInput` хранит эти пути
 и точную ссылку на пакет. `run(directory)` читает входы через свойства стадии и
-возвращает пути с ключами `OutputKind`. Класс выходного пакета задаёт
+возвращает пути с ключами `DftOutput` или `BackendOutput`. Класс выходного пакета задаёт
 `external_outputs` — роли артефактов, которые хранятся по абсолютному пути,
 например на NFS. Пути во всех случаях выбирает стадия. Типизированная обёртка
 находит файл по роли и возвращает `Path` через одно и то же свойство.

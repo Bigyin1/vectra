@@ -170,18 +170,20 @@ def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
 
 
 def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
-    packages = import_module("vectra_stub_flow.packages")
-    route = packages.BackendResultPackage(reader.get(refs["route"]))
-    assert route.rtl_ref == refs["rtl"] and route.team is packages.Team.BE
+    backend = import_module("vectra_stub_flow.be.packages")
+    dft = import_module("vectra_stub_flow.dft.packages")
+    route = backend.BackendResultPackage(reader.get(refs["route"]))
+    assert route.rtl_ref == refs["rtl"]
+    assert route.team is import_module("vectra_stub_flow.packages").Team.BE
     assert route.routed_netlist.name == "routed.v"
     receipt = json.loads(route.gds.read_text())
     assert receipt["rtl_anchor"] == str(route.rtl_ref)
     assert receipt["upstream"]["synth"]["ref"] == str(refs["synth"])
     assert receipt["upstream"]["scan-tcl"]["ref"] == str(refs["scan-tcl"])
     assert receipt["tool_inputs"] == {"netlist": "netlist.v", "scan_tcl": "scan.tcl"}
-    scan = packages.ScanTclPackage(reader.get(refs["scan-tcl"]))
+    scan = dft.ScanTclPackage(reader.get(refs["scan-tcl"]))
     assert json.loads(scan.scan_tcl.read_text())["tool_inputs"] == {"netlist": "netlist.v"}
-    sim = packages.DftSimulationPackage(reader.get(refs["dft-sim"]))
+    sim = dft.DftSimulationPackage(reader.get(refs["dft-sim"]))
     vectors = json.loads(sim.vectors.read_text())
     assert vectors["rtl_anchor"] == str(refs["rtl"])
     assert vectors["upstream"]["route"]["ref"] == str(route.ref)
@@ -196,23 +198,23 @@ def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
 
 
 def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Ref]) -> None:
-    packages = import_module("vectra_stub_flow.packages")
+    backend = import_module("vectra_stub_flow.be.packages")
+    dft = import_module("vectra_stub_flow.dft.packages")
     rtl = RtlPackage(reader.info(soc["rtl"]))
     assert rtl.metadata == RtlMetadata(kind=RtlKind.HARD_MACRO, top="soc", targets=("SYN",))
     sources = rtl.sources(reader, exclude_macros=True)
     assert tuple(path.name for path in sources.files) == ("util.sv", "soc.sv")
-    dft = packages.DftRtlPackage(reader.get(soc["dft-rtl"]))
-    insertion = json.loads(dft.rtl.read_text())
+    insertion = json.loads(dft.DftRtlPackage(reader.get(soc["dft-rtl"])).rtl.read_text())
     assert insertion["sources"] == ["util.sv", "soc.sv"]
     assert insertion["tool_inputs"] == {"rtl_sources": ["util.sv", "soc.sv"]}
-    (record,) = macro_artifacts(reader, sources, packages.ArtifactType.BACKEND_RESULT.value)
-    cpu_route = packages.BackendResultPackage(record)
+    (record,) = macro_artifacts(reader, sources, backend.BackendResultPackage.artifact_type.value)
+    cpu_route = backend.BackendResultPackage(record)
     assert cpu_route.ref == cpu["route"]
-    synth = packages.NetlistPackage(reader.get(soc["synth"]))
+    synth = backend.NetlistPackage(reader.get(soc["synth"]))
     synth_inputs = json.loads(synth.netlist.read_text())["macros"]["demo.cpu"]
     assert synth_inputs["ref"] == str(cpu_route.ref)
     assert set(synth_inputs["files"]) == {"cpu.lib", "cpu.lef"}
-    route = json.loads(packages.BackendResultPackage(reader.get(soc["route"])).gds.read_text())
+    route = json.loads(backend.BackendResultPackage(reader.get(soc["route"])).gds.read_text())
     assert route["macros"]["demo.cpu"] == {
         "ref": str(cpu_route.ref),
         "files": sorted(path.name for path in (cpu_route.gds, cpu_route.lef, cpu_route.liberty)),
@@ -306,20 +308,22 @@ def test_typed_package_rejects_another_stage_or_missing_artifact(
     stub_clis: dict[str, Typer],
 ) -> None:
     assert "be" in stub_clis
-    packages = import_module("vectra_stub_flow.packages")
+    backend = import_module("vectra_stub_flow.be.packages")
     ref = Ref("demo.cpu.be.result/1.0")
     with pytest.raises(InvalidPackage, match="not a result of stage 'route'"):
-        packages.BackendResultPackage(Record(ref, {"stage": "synth"}))
+        backend.BackendResultPackage(Record(ref, {"stage": "synth"}))
 
     record = Record(ref, {"stage": "route", "rtl_anchor": "demo.cpu/1.0"})
-    layout = packages.BackendResultPackage(record)
+    layout = backend.BackendResultPackage(record)
     with pytest.raises(InvalidPackage, match="does not provide gds"):
         _ = layout.gds
 
 
 @pytest.mark.usefixtures("stub_clis")
 def test_scan_tcl_stage_runs_with_typed_netlist_input(tmp_path: Path) -> None:
-    packages = import_module("vectra_stub_flow.packages")
+    stage_name = import_module("vectra_stub_flow.packages").StageName
+    backend = import_module("vectra_stub_flow.be.packages")
+    dft = import_module("vectra_stub_flow.dft.packages")
     stage = import_module("vectra_stub_flow.dft.stages").ScanTclStage
     netlist = tmp_path / "tool" / "chosen-netlist.v"
     netlist.parent.mkdir()
@@ -333,14 +337,14 @@ def test_scan_tcl_stage_runs_with_typed_netlist_input(tmp_path: Path) -> None:
     context = stage(
         Catalog(configured_home(tmp_path / "conan")),
         rtl,
-        {packages.StageName.SYNTH: packages.NetlistPackage(record)},
+        {stage_name.SYNTH: backend.NetlistPackage(record)},
         (),
         tmp_path / "conan.lock",
     )
     assert context.netlist == netlist
     outputs = context.run(tmp_path)
-    assert outputs.keys() == {packages.OutputKind.SCAN_TCL}
-    receipt = json.loads(outputs[packages.OutputKind.SCAN_TCL].read_text())
+    assert outputs.keys() == {dft.DftOutput.SCAN_TCL}
+    receipt = json.loads(outputs[dft.DftOutput.SCAN_TCL].read_text())
     assert receipt["tool_inputs"] == {"netlist": netlist.name}
     assert receipt["rtl_anchor"] == str(rtl)
 
@@ -350,12 +354,12 @@ def test_scan_tcl_stage_runs_with_typed_netlist_input(tmp_path: Path) -> None:
 def test_stage_outputs_bind_file_roles_to_paths_and_keep_nfs_links(
     catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    packages = import_module("vectra_stub_flow.packages")
+    backend = import_module("vectra_stub_flow.be.packages")
     runtime = import_module("vectra_stub_flow.runtime")
     monkeypatch.setattr(
-        packages.BackendResultPackage,
+        backend.BackendResultPackage,
         "external_outputs",
-        frozenset({packages.OutputKind.GDS}),
+        frozenset({backend.BackendOutput.GDS}),
     )
     atpg_data = tmp_path / "tool" / "result.data"
     atpg_data.parent.mkdir()
@@ -364,11 +368,11 @@ def test_stage_outputs_bind_file_roles_to_paths_and_keep_nfs_links(
     local = runtime._stage_record(
         Ref("demo.cpu.be.result/1.0"),
         {"stage": "route", "rtl_anchor": "demo.cpu/1.0"},
-        {packages.OutputKind.GDS: nfs, packages.OutputKind.ATPG_SIMULATION_DATA: atpg_data},
-        package_type=packages.BackendResultPackage,
+        {backend.BackendOutput.GDS: nfs, backend.BackendOutput.ATPG_SIMULATION_DATA: atpg_data},
+        package_type=backend.BackendResultPackage,
     )
     published = catalog.publish(FIXTURE_RECIPE, local)
-    package = packages.BackendResultPackage(catalog.get(published.ref))
+    package = backend.BackendResultPackage(catalog.get(published.ref))
 
     assert package.gds == nfs
     assert package.atpg_simulation_data.name == atpg_data.name

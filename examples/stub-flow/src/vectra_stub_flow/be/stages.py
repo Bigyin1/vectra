@@ -3,14 +3,10 @@
 from functools import cached_property
 from pathlib import Path
 
-from ..packages import (
-    BackendResultPackage,
-    DftRtlPackage,
-    NetlistPackage,
-    OutputKind,
-    ScanTclPackage,
-)
+from ..dft.packages import DftRtlPackage, ScanTclPackage
+from ..packages import OutputKind
 from .context import BackendStage, MacroInput
+from .packages import BackendOutput, BackendResultPackage, NetlistPackage
 
 
 class SynthesisStage(BackendStage):
@@ -31,7 +27,9 @@ class SynthesisStage(BackendStage):
         return self.upstream_package(DftRtlPackage).rtl
 
     def run(self, directory: Path) -> dict[OutputKind, Path]:
-        outputs = {OutputKind.NETLIST: directory / "synthesis" / "netlist.v"}
+        outputs: dict[OutputKind, Path] = {
+            BackendOutput.NETLIST: directory / "synthesis" / "netlist.v"
+        }
         return self._write_stub_outputs(outputs, rtl=self.rtl)
 
 
@@ -59,14 +57,11 @@ class RouteStage(BackendStage):
 
     def run(self, directory: Path) -> dict[OutputKind, Path]:
         component = self.rtl_ref.component
-        outputs = {
-            OutputKind.GDS: directory / f"{component}.gds",
-            OutputKind.LIBERTY: directory / f"{component}.lib",
-            OutputKind.LEF: directory / f"{component}.lef",
-            OutputKind.ROUTED_NETLIST: directory / "routed.v",
-            OutputKind.ATPG_SIMULATION_DATA: directory / "atpg-sim-input.json",
+        outputs: dict[OutputKind, Path] = {
+            BackendOutput.GDS: directory / f"{component}.gds",
+            BackendOutput.LIBERTY: directory / f"{component}.lib",
+            BackendOutput.LEF: directory / f"{component}.lef",
+            BackendOutput.ROUTED_NETLIST: directory / "routed.v",
+            BackendOutput.ATPG_SIMULATION_DATA: directory / "atpg-sim-input.json",
         }
         return self._write_stub_outputs(outputs, netlist=self.netlist, scan_tcl=self.scan_tcl)
-
-
-STAGES = (SynthesisStage, RouteStage)
