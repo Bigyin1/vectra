@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ..api.errors import InvalidPackage
 from ..api.records import LocalRecord, Record, Ref
-from .types import NativeGraph, NativePackage
+from .types import NativeGraph, NativePackage, declared_requirements
 
 GraphData = tuple[tuple[LocalRecord | Record, ...], tuple[tuple[Ref, Ref], ...]]
 
@@ -18,6 +18,10 @@ class ResolvedConanGraph:
 
     def __init__(self, graph: NativeGraph) -> None:
         self.native = graph
+        for node in graph.nodes:
+            # Graph nodes own the recipe; dependency interfaces expose only resolved data.
+            for reference in declared_requirements(node.conanfile):
+                Ref(reference)
         self._packages = tuple(graph.root.conanfile.dependencies.host.topological_sort.values())
         for package in self._packages:
             self._validate_package(package)

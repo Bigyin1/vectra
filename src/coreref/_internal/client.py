@@ -6,7 +6,7 @@ to this adapter and the protocols describing its actual return objects.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Protocol, TypedDict, cast
 
@@ -28,7 +28,7 @@ from conan.internal.graph.graph_error import (  # type: ignore[import-untyped]
 from pydantic import BaseModel, Field, RootModel, ValidationError
 
 from ..api.errors import CatalogError, Conflict, InvalidPackage, NotFound
-from .types import NativeGraph, NativePackage, NativeReference
+from .types import NativeGraph, NativePackage, NativeReference, declared_requirements
 
 
 class _Commands(Protocol):
@@ -77,17 +77,6 @@ class RecipeRevisions(BaseModel):
 
 class RecipeIndex(RootModel[dict[str, dict[str, RecipeRevisions | str]]]):
     pass
-
-
-def _declared_requirements(recipe: NativePackage) -> tuple[str, ...]:
-    # Conan replaces instance.requires during resolution. The class retains the declaration.
-    declared: str | tuple[str, ...] | None = getattr(type(recipe), "requires", None)
-    if isinstance(declared, str):
-        return (declared,)
-    if declared is not None:
-        return tuple(declared)
-    # Older published recipes and manifest-aware editables declare requires via conan_data.
-    return tuple(cast(Iterable[str], (recipe.conan_data or {}).get("requires", ())))
 
 
 class ConanClient:
@@ -267,7 +256,7 @@ class ConanClient:
         )
         graph = cast(NativeGraph, result["graph"])
         if not update and lockfile is None and self.remote and self._floating_requirements(graph):
-            # A pinned recipe can still declare ranges or logical revisions below it.
+            # A pinned recipe can still depend on packages without a pinned revision.
             return self.graph(directory, update=True)
         return graph
 
@@ -275,7 +264,7 @@ class ConanClient:
         return any(
             "#" not in reference
             for node in graph.nodes
-            for reference in _declared_requirements(node.conanfile)
+            for reference in declared_requirements(node.conanfile)
         )
 
     def recipe_requirements(self, directory: Path) -> tuple[str, ...]:
@@ -285,7 +274,7 @@ class ConanClient:
             recipe = api.local.inspect(str(directory / "conanfile.py"), remotes=[], lockfile=None)
         except (ConanException, OSError) as exc:
             raise CatalogError("Could not inspect package requirements") from exc
-        return _declared_requirements(recipe)
+        return declared_requirements(recipe)
 
     def open_sources(self, reference: str, destination: Path) -> None:
         """Use Conan's workspace SCM checkout directly, without installing cache sources."""

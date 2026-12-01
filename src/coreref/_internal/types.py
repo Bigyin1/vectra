@@ -7,7 +7,7 @@ Conan itself currently ships without typing metadata.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Protocol
+from typing import Protocol, cast
 
 
 class NativeReference(Protocol):
@@ -103,3 +103,14 @@ class NativeGraph(Protocol):
     def report_graph_error(self) -> None: ...
 
     def serialize(self) -> dict[str, object]: ...
+
+
+def declared_requirements(recipe: NativePackage) -> tuple[str, ...]:
+    # Conan replaces instance.requires during resolution. The class retains the declaration.
+    declared: str | tuple[str, ...] | None = getattr(type(recipe), "requires", None)
+    if isinstance(declared, str):
+        return (declared,)
+    if declared is not None:
+        return tuple(declared)
+    # Older published recipes and manifest-aware editables declare requires via conan_data.
+    return tuple(cast(Iterable[str], (recipe.conan_data or {}).get("requires", ())))

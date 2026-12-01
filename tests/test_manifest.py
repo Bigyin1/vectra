@@ -65,6 +65,7 @@ def test_yaml_paths_payload_and_explicit_dependency_edits(tmp_path: Path) -> Non
         "ref: soc.top.rtl.default/1.0\nunknown: true",
         "ref: soc.top.rtl.default/1.0\ndependencies: [42]",
         "ref: soc.top.rtl.default/1.0\ndependencies: [broken]",
+        "ref: soc.top.rtl.default/1.0\ndependencies: ['shared.stdlib/[>=1 <2]']",
         "ref: soc.top.rtl.default/1.0\nfiles: [file.bin]",
         "ref: soc.top.rtl.default/1.0\npayload: {when: 2020-01-01}",
         "!!python/object/apply:builtins.print [unsafe]",

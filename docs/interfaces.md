@@ -90,21 +90,13 @@ classDiagram
 
 `query` обязателен; поиск без ограничений — `catalog.search(SearchQuery())`.
 
-## Диапазоны версий
+## Версии зависимостей
 
-`Requirement("shared.stdlib/[>=1.0 <2.0]")` задаёт диапазон Conan для зависимости.
-Его можно передать вместе с `Ref` в `dependencies` методов `Graph`, `Catalog.publish`
-и `Workspace.add`. Диапазон не содержит `#revision`. Корень и операции получения
-конкретного пакета используют `Ref` с версией.
-
-При публикации Conan-рецепт сохраняет каждую прямую зависимость в объявленном виде.
-Это может быть диапазон, версия без revision или точный `Ref` с revision. Например, если CPU и DMA
-объявили `shared.stdlib/[>=1.0 <2.0]`, SoC может выбрать для обоих версию 1.3,
-даже если CPU проверяли с 1.2. Выбор для конкретного запуска хранится в lockfile
-соответствующего проекта. SoC разрешает граф по рецептам пакетов и своему lockfile.
-
-`graph.requirements` содержит уже выбранные прямые `Ref`. Когда для результата синтеза
-важен конкретный LIB/LEF, передайте его `Ref` с revision в зависимости результата.
+Каждая зависимость задаётся через `Ref` с конкретной версией, например `shared.stdlib/1.2`.
+Если CPU требует `shared.stdlib/1.2`, а DMA требует `shared.stdlib/1.3`, Conan сообщит
+о конфликте при сборке общего графа SoC. Рецепт сохраняет объявленные версии.
+`#revision` можно указать, чтобы закрепить конкретный рецепт в самом объявлении.
+Выбранные Conan ревизии доступны в `graph.requirements` и в lockfile проекта.
 
 ## Ревизии
 
@@ -207,8 +199,8 @@ final_graph.create_lockfile(project_lockfile)
 catalog.publish(final_graph)
 ```
 
-Так исходные диапазоны сохранятся, а найденный BE-пакет будет закреплён на точную
-revision. Если нужно закрепить и все ранее выбранные прямые входы, передайте
+Исходные версии сохранятся, а `found_be.ref` закрепит конкретную ревизию BE-пакета.
+Чтобы закрепить все ранее выбранные прямые входы, передайте
 `(*graph.requirements, found_be.ref)`. Для публикации без отдельного Graph также
 доступен `catalog.publish(record, dependencies=requirements)`.
 
@@ -319,12 +311,12 @@ ref: soc.top.rtl.default/1.0
 dependencies:
   - soc.cpu.rtl.default/1.0
   - soc.gpio.rtl.default/2.0#exact-revision
-  - "shared.stdlib/[>=1.0 <2.0]"
+  - shared.stdlib/1.2
   - foundry.techlib-n5/3.2
 ```
 
 Обязателен только `ref` с конкретной версией без собственной revision.
-`dependencies` принимает обычные Ref и диапазоны Conan в квадратных скобках. `files` и `payload` необязательны.
+`dependencies` принимает `Ref` с конкретными версиями. `files` и `payload` необязательны.
 Пути в `files` считаются от директории YAML и сопоставляют имя внутри пакета
 локальному файлу. Поля `source` в YAML нет. `manifest.record.source` по умолчанию указывает на директорию манифеста — корень проекта
 и Git-репозитория. Для обычного RTL-проекта задавать его вручную не требуется.
@@ -348,7 +340,7 @@ SafeLoader: при повторении ключа сохраняется пос
 | API ManifestFile | Результат |
 |---|---|
 | `create(ref, path="manifest.yml")` | Создать файл, отказавшись от перезаписи существующего |
-| `record`, `dependencies` | Одна изменяемая LocalRecord и текущие прямые зависимости (`Ref` или `Requirement`) |
+| `record`, `dependencies` | Одна изменяемая LocalRecord и текущие прямые зависимости (`Ref`) |
 | `add_to_workspace(workspace)` | Подготовить YAML-рецепт и зарегистрировать директорию |
 | `resolve(catalog, *, update=False)` | Разрешить зависимости с текущей рабочей записью и существующим lockfile |
 | `create_lockfile(catalog)` | Заново разрешить текущие объявления без старого lockfile и сохранить выбор |
@@ -356,7 +348,7 @@ SafeLoader: при повторении ключа сохраняется пос
 | `path`, `lockfile` | Пути YAML и одноимённого `.lock`, например model.yaml → model.lock |
 
 `add` заменяет объявление того же имени пакета, включая его версию/revision.
-`remove` сравнивает логические координаты для Ref и полное объявление для диапазона.
+`remove` сравнивает логические координаты `Ref`.
 Если указан `#revision`, он тоже должен совпасть.
 Редактирование через `save` записывает канонический YAML: комментарии и оформление не сохраняются.
 Чтение, resolve и install исходный YAML не меняют. Save напрямую перезаписывает YAML
@@ -369,7 +361,7 @@ SafeLoader: при повторении ключа сохраняется пос
 ```sh
 flow deps init soc.top.rtl.default/1.0
 flow deps add soc.cpu.rtl.default/1.0
-flow deps add 'shared.stdlib/[>=1.0 <2.0]'
+flow deps add shared.stdlib/1.2
 flow deps list
 flow deps lock
 flow deps install

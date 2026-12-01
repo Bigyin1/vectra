@@ -12,7 +12,7 @@ from coreref.api.catalog import Catalog
 from coreref.api.errors import CatalogError, Conflict, InvalidPackage
 from coreref.api.graph import Graph
 from coreref.api.query import SearchQuery
-from coreref.api.records import InstalledRecord, LocalRecord, Ref, Requirement
+from coreref.api.records import InstalledRecord, LocalRecord, Ref
 from coreref.api.workspace import Workspace
 
 pytestmark = pytest.mark.conan_remote
@@ -43,20 +43,21 @@ def test_open_writes_only_recipe_and_preserves_work(
     assert (source / "conanfile.py").stat().st_mtime_ns == stamp
 
 
-def test_open_keeps_declared_version_range_in_editable_recipe(
+def test_open_keeps_declared_exact_version_in_editable_recipe(
     catalog: Catalog, checkout: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    catalog.publish(LocalRecord(Ref("shared.stdlib/1.2")))
+    dependency = Ref("shared.stdlib/1.2")
+    chosen = catalog.publish(LocalRecord(dependency))
     cpu = catalog.publish(
         LocalRecord(Ref("soc.cpu.rtl.default/1.0"), source=checkout),
-        dependencies=(Requirement("shared.stdlib/[>=1 <2]"),),
+        dependencies=(dependency,),
     )
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     workspace.open(cpu.ref)
-    newer = catalog.publish(LocalRecord(Ref("shared.stdlib/1.3")))
+    catalog.publish(LocalRecord(Ref("shared.stdlib/1.3")))
     monkeypatch.chdir(workspace.path.parent)
     graph = Graph(catalog, cpu.ref.without_revision())
-    assert graph.requirements == (newer.ref,)
+    assert graph.requirements == (chosen.ref,)
 
 
 def test_native_discovery_supplies_working_sources_instead_of_cached_sources(

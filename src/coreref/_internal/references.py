@@ -36,23 +36,6 @@ def parse_package_name(name: str) -> list[str]:
     return fields
 
 
-def validate_version_range(version: str) -> None:
-    expression = version[1:-1]
-    if (
-        not (version.startswith("[") and version.endswith("]"))
-        or not expression.strip()
-        or any(character in expression for character in "#/@[]:%\r\n")
-    ):
-        raise InvalidPackage("Expected a Conan version range in brackets without a revision")
-    from conan.errors import ConanException  # type: ignore[import-untyped]
-    from conan.internal.model.version_range import VersionRange  # type: ignore[import-untyped]
-
-    try:
-        VersionRange(expression)
-    except ConanException as error:
-        raise InvalidPackage(f"Invalid Conan version range: {version}") from error
-
-
 def to_conan_reference(ref: Ref) -> str:
     """Encode an exact canonical reference."""
     if not isinstance(ref, Ref):

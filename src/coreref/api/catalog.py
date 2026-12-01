@@ -10,7 +10,7 @@ from .._internal.references import from_conan_reference
 from .errors import InvalidPackage
 from .graph import Graph
 from .query import SearchQuery
-from .records import Dependency, InstalledRecord, LocalRecord, Record, Ref
+from .records import InstalledRecord, LocalRecord, Record, Ref
 
 
 class Catalog:
@@ -61,7 +61,7 @@ class Catalog:
         self,
         record: LocalRecord | Graph,
         *,
-        dependencies: tuple[Dependency, ...] = (),
+        dependencies: tuple[Ref, ...] = (),
         lockfile: Path | None = None,
     ) -> InstalledRecord:
         """Publish a local description or reuse a previously resolved local graph."""
@@ -82,7 +82,7 @@ class Catalog:
     def _local_package(
         self,
         record: LocalRecord,
-        dependencies: tuple[Dependency, ...],
+        dependencies: tuple[Ref, ...],
         lockfile: Path | None,
     ) -> LocalPackage:
         return LocalPackage(self, record, dependencies=dependencies, lockfile=lockfile)

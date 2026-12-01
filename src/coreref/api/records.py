@@ -168,37 +168,6 @@ class Ref:
         return Ref(str(self).partition("#")[0])
 
 
-class Requirement:
-    """An unresolved dependency with a Conan version range."""
-
-    def __init__(self, reference: str) -> None:
-        from .._internal.references import parse_package_name, validate_version_range
-
-        name, _, version = reference.partition("/")
-        parse_package_name(name)
-        validate_version_range(version)
-        self._package_name = name
-        self._version = version
-
-    @property
-    def package_name(self) -> str:
-        return self._package_name
-
-    def __str__(self) -> str:
-        return f"{self.package_name}/{self._version}"
-
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, Requirement):
-            return NotImplemented
-        return str(self) == str(other)
-
-    def __hash__(self) -> int:
-        return hash(str(self))
-
-
-Dependency: TypeAlias = Ref | Requirement
-
-
 @dataclass
 class LocalRecord:
     """Mutable metadata and file paths prepared during one CLI command."""
@@ -338,11 +307,9 @@ class InstalledRecord(Record):
 
 __all__ = [
     "JSON",
-    "Dependency",
     "InstalledRecord",
     "JSONSerializable",
     "LocalRecord",
     "Record",
     "Ref",
-    "Requirement",
 ]

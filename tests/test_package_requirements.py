@@ -1,4 +1,4 @@
-"""Short names and version ranges work through the public package workflows."""
+"""Short names and exact versions work through public package workflows."""
 
 import json
 from pathlib import Path
@@ -6,10 +6,11 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from coreref.api.errors import InvalidPackage
+from coreref._internal.recipe import LocalRecipe
+from coreref.api.errors import Conflict, InvalidPackage
 from coreref.api.graph import Graph
 from coreref.api.query import SearchQuery
-from coreref.api.records import LocalRecord, Record, Ref, Requirement
+from coreref.api.records import LocalRecord, Record, Ref
 from coreref.testing import LocalServer, Sandbox
 from coreref.tools.cli import create_deps_app
 from coreref.tools.manifest import ManifestFile
@@ -33,26 +34,19 @@ def test_short_name_has_no_representation_fields() -> None:
         Ref.from_fields("shared", "std_lib", view="rtl", version="2.0")
 
 
-@pytest.mark.parametrize("version", ["1.0", "[]", "[>]", "[>=1.0]#abc123", "[>=1.0/2.0]"])
-def test_requirement_accepts_only_unpinned_conan_ranges(version: str) -> None:
-    with pytest.raises(InvalidPackage):
-        Requirement(f"shared.stdlib/{version}")
-
-
 @pytest.mark.conan_remote
-def test_project_lock_pins_resolution_and_export_preserves_the_declared_range(
+def test_project_resolves_and_publishes_the_declared_exact_version(
     conan_server: LocalServer, tmp_path: Path
 ) -> None:
     env = Sandbox(conan_server, tmp_path / "sandbox", namespace="shared")
     first = env.publish(env.package(Ref("shared.stdlib/1.0"), files={"rtl.sv": "first"}))
-    env.publish(LocalRecord(Ref("shared.stdlib/3.0")))
-    requirement = Requirement("shared.stdlib/[>=1.0 <3.0]")
+    requirement = first.ref.without_revision()
     project = env.project(env.ref("soc"), dependencies=(requirement,))
     project = ManifestFile(project.path)
     assert project.dependencies == (requirement,)
     lock = project.create_lockfile(env.catalog)
-    newer = env.publish(LocalRecord(Ref("shared.stdlib/2.0")))
-    assert project.resolve(env.catalog, update=True).requirements == (newer.ref,)
+    env.publish(LocalRecord(Ref("shared.stdlib/2.0")))
+    assert project.resolve(env.catalog, update=True).requirements == (first.ref,)
     locked = project.resolve(env.catalog)
     assert locked.lockfile == lock and locked.requirements == (first.ref,)
     assert locked.get()[0].files["rtl.sv"].read_text() == "first"
@@ -61,7 +55,7 @@ def test_project_lock_pins_resolution_and_export_preserves_the_declared_range(
     published = env.publish(project.record, dependencies=project.dependencies, lockfile=lock)
     consumer = env.new_catalog()
     graph = Graph(consumer, published.ref)
-    assert graph.requirements == (newer.ref,)
+    assert graph.requirements == (first.ref,)
     assert (
         graph.get((published.ref,))[0].files["manifest.yml"].read_bytes()
         == project.path.read_bytes()
@@ -71,7 +65,7 @@ def test_project_lock_pins_resolution_and_export_preserves_the_declared_range(
 
 def _publish_locked_block(env: Sandbox, component: str, version: str) -> Ref:
     library = env.publish(LocalRecord(Ref(f"shared.stdlib/{version}")))
-    block = env.project(env.ref(component), dependencies=(Requirement("shared.stdlib/[>=1 <2]"),))
+    block = env.project(env.ref(component), dependencies=(library.ref.without_revision(),))
     block.record.source = None
     block.create_lockfile(env.catalog)
     graph = block.resolve(env.catalog)
@@ -80,7 +74,7 @@ def _publish_locked_block(env: Sandbox, component: str, version: str) -> Ref:
 
 
 @pytest.mark.conan_remote
-def test_soc_resolves_two_published_ranges_with_its_own_lockfile(
+def test_soc_reports_conflicting_exact_versions_from_two_blocks(
     conan_server: LocalServer, tmp_path: Path
 ) -> None:
     env = Sandbox(conan_server, tmp_path)
@@ -88,16 +82,9 @@ def test_soc_resolves_two_published_ranges_with_its_own_lockfile(
     dma = _publish_locked_block(env, "dma", "1.3")
     consumer = env.new_catalog()
     soc = env.project(env.ref("soc"), dependencies=(cpu, dma))
-    soc.create_lockfile(consumer)
-    locked = soc.resolve(consumer)
-    assert locked.dependencies(cpu) == locked.dependencies(dma)
-    assert locked.dependencies(cpu)[0].ref.version == "1.3"
-    assert not consumer.get(cpu).files
-
-    newer = env.publish(LocalRecord(Ref("shared.stdlib/1.4")))
-    updated = soc.resolve(consumer, update=True)
-    assert updated.dependencies(cpu) == updated.dependencies(dma) == (newer,)
-    assert soc.resolve(consumer).dependencies(cpu) == locked.dependencies(cpu)
+    with pytest.raises(Conflict):
+        soc.create_lockfile(consumer)
+    assert not soc.lockfile.exists()
 
 
 @pytest.mark.conan_remote
@@ -114,14 +101,31 @@ def test_published_explicit_pin_keeps_its_revision(
     assert Graph(env.new_catalog(), macro.ref).requirements == (first.ref,)
 
 
-def test_dependency_cli_roundtrips_a_range_without_conan(tmp_path: Path) -> None:
+@pytest.mark.conan_remote
+def test_legacy_recipe_with_a_range_is_rejected_by_core_ref_graph(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    env = Sandbox(conan_server, tmp_path / "sandbox")
+    env.publish(LocalRecord(Ref("shared.stdlib/1.2")))
+    folder = tmp_path / "legacy"
+    LocalRecipe(LocalRecord(env.ref("legacy")), ("shared.stdlib/[>=1 <2]",)).write(folder)
+    native = env.catalog._client.export_package(folder)
+    ref = Ref(native.root.conanfile.ref.repr_notime())
+    with pytest.raises(InvalidPackage, match=r"shared\.stdlib"):
+        Graph(env.catalog, ref)
+
+
+def test_dependency_cli_requires_an_exact_version_without_conan(tmp_path: Path) -> None:
     project = ManifestFile.create(Ref("demo.soc.rtl.default/1.0"), tmp_path / "manifest.yml")
     app = create_deps_app(catalog_factory=lambda: pytest.fail("Unexpected Conan client"))
     runner = CliRunner()
-    value = "pdk.techlib-n5/[>=1.0 <2.0]"
+    ranged = runner.invoke(app, ["add", "pdk.techlib-n5/[>=1.0 <2.0]", "--file", str(project.path)])
+    assert ranged.exit_code == 1, ranged.output
+    assert ManifestFile(project.path).dependencies == ()
+    value = "pdk.techlib-n5/1.0"
     added = runner.invoke(app, ["add", value, "--file", str(project.path)])
     assert added.exit_code == 0, added.output
-    assert ManifestFile(project.path).dependencies == (Requirement(value),)
+    assert ManifestFile(project.path).dependencies == (Ref(value),)
     removed = runner.invoke(app, ["remove", value, "--file", str(project.path)])
     assert removed.exit_code == 0, removed.output
     assert ManifestFile(project.path).dependencies == ()

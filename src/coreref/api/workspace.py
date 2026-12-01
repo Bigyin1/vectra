@@ -5,9 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 
 from .._internal.recipe import LocalRecipe
+from .._internal.references import to_conan_reference
 from .catalog import Catalog
 from .errors import InvalidPackage
-from .records import Dependency, LocalRecord, Ref
+from .records import LocalRecord, Ref
 
 
 class Workspace:
@@ -40,12 +41,12 @@ class Workspace:
         directory: str | Path,
         *,
         record: LocalRecord | None = None,
-        dependencies: tuple[Dependency, ...] = (),
+        dependencies: tuple[Ref, ...] = (),
     ) -> None:
         """Prepare a missing recipe from an optional record, then register the directory."""
         source = Path(directory).expanduser().resolve()
         if record is not None:
-            LocalRecipe(record, tuple(str(ref) for ref in dependencies)).write_editable(source)
+            LocalRecipe(record, tuple(map(to_conan_reference, dependencies))).write_editable(source)
         elif dependencies:
             raise InvalidPackage("Dependencies require a local record")
         self.init()
@@ -62,7 +63,8 @@ class Workspace:
             recipe = self._catalog._package(ref).recipe()
             if not recipe.has_source:
                 raise InvalidPackage("The package has no repository source")
-            requirements = self._catalog._client.recipe_requirements(recipe.directory)
+            declarations = self._catalog._client.recipe_requirements(recipe.directory)
+            requirements = tuple(str(Ref(value)) for value in declarations)
             self._catalog._client.open_sources(recipe.reference, source)
             record = LocalRecord(
                 recipe.record.ref.without_revision(),

@@ -15,7 +15,7 @@ from .._internal.recipe import LocalRecipe
 from .._internal.rtl import RtlConfiguration
 from ..api.errors import Conflict, InvalidPackage, NotFound
 from ..api.graph import Graph
-from ..api.records import JSON, Dependency, LocalRecord, Ref, Requirement
+from ..api.records import JSON, LocalRecord, Ref
 
 if TYPE_CHECKING:
     from ..api.catalog import Catalog
@@ -73,9 +73,9 @@ class ManifestFile:
         )
         if self.record.ref.revision is not None:
             raise InvalidPackage("A local package root must not specify a revision")
-        self._dependencies: list[Dependency] = []
+        self._dependencies: list[Ref] = []
         for value in data.dependencies:
-            ref = self._dependency(value)
+            ref = Ref(value)
             if any(current.package_name == ref.package_name for current in self._dependencies):
                 raise InvalidPackage("Duplicate package in dependencies")
             self.add(ref)
@@ -104,7 +104,7 @@ class ManifestFile:
         return self._file
 
     @property
-    def dependencies(self) -> tuple[Dependency, ...]:
+    def dependencies(self) -> tuple[Ref, ...]:
         return tuple(self._dependencies)
 
     @property
@@ -140,15 +140,9 @@ class ManifestFile:
         """Resolve current declarations afresh, then save their exact revision selection."""
         return self.resolve(catalog, update=True).create_lockfile(self.lockfile)
 
-    @staticmethod
-    def _dependency(value: Dependency | str) -> Dependency:
-        if not isinstance(value, str):
-            return value
-        return Requirement(value) if value.partition("/")[2].startswith("[") else Ref(value)
-
-    def add(self, value: Dependency | str) -> None:
+    def add(self, value: Ref | str) -> None:
         """Add or replace a dependency declaration; changes are saved explicitly."""
-        ref = self._dependency(value)
+        ref = Ref(value) if isinstance(value, str) else value
         if ref.package_name == self.record.ref.package_name:
             raise InvalidPackage("A package cannot depend on itself")
         for index, current in enumerate(self._dependencies):
@@ -157,19 +151,14 @@ class ManifestFile:
                 return
         self._dependencies.append(ref)
 
-    def remove(self, value: Dependency | str) -> None:
-        """Remove a matching range or logical Ref; an explicit revision must match."""
-        ref = self._dependency(value)
-        if isinstance(ref, Requirement):
-            if ref not in self._dependencies:
-                raise NotFound(f"Dependency is not declared: {ref}")
-            self._dependencies.remove(ref)
-            return
+    def remove(self, value: Ref | str) -> None:
+        """Remove a matching reference; an explicit revision must match."""
+        ref = Ref(value) if isinstance(value, str) else value
         selected = next(
             (
                 current
                 for current in self._dependencies
-                if isinstance(current, Ref) and current.without_revision() == ref.without_revision()
+                if current.without_revision() == ref.without_revision()
             ),
             None,
         )
