@@ -13,6 +13,7 @@ import typer
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage
 
+from .packages import StageName
 from .runtime import Stage, lint_stage, publish_stage
 
 RecipePath = Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)]
@@ -37,6 +38,10 @@ def command_errors() -> Iterator[None]:
         raise typer.Exit(1) from error
 
 
+def _stage_value(stage: str | None) -> str | None:
+    return stage.value if isinstance(stage, StageName) else stage
+
+
 def downstream_app(help_text: str, stages: tuple[Stage, ...]) -> typer.Typer:
     app = team_app(help_text)
     by_name = {stage.result.stage.value: stage for stage in stages}
@@ -49,9 +54,10 @@ def downstream_app(help_text: str, stages: tuple[Stage, ...]) -> typer.Typer:
         with command_errors():
             catalog = Catalog(cast(Path | None, ctx.obj))
             recipe = catalog.read_recipe(path)
-            if recipe.stage is None or recipe.stage not in by_name:
-                raise InvalidPackage(f"Stage {recipe.stage!r} is not available in this CLI")
-            report = lint_stage(catalog, recipe, by_name[recipe.stage])
+            name = _stage_value(recipe.stage)
+            if name is None or name not in by_name:
+                raise InvalidPackage(f"Stage {name!r} is not available in this CLI")
+            report = lint_stage(catalog, recipe, by_name[name])
             typer.echo(json.dumps(report))
 
     return app
@@ -65,7 +71,8 @@ def _register(app: typer.Typer, stage: Stage) -> None:
         with command_errors():
             catalog = Catalog(cast(Path | None, ctx.obj))
             recipe = catalog.read_recipe(path)
-            if recipe.stage != name.value:
-                raise InvalidPackage(f"Expected stage {name.value!r}, got {recipe.stage!r}")
+            actual = _stage_value(recipe.stage)
+            if actual != name.value:
+                raise InvalidPackage(f"Expected stage {name.value!r}, got {actual!r}")
             result = publish_stage(catalog, recipe, stage)
             typer.echo(json.dumps(result.to_dict()))

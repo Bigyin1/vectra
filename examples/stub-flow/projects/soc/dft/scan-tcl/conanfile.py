@@ -1,12 +1,11 @@
-from collections.abc import Mapping
-from typing import ClassVar
+from types import MappingProxyType
+
+from vectra_stub_flow.packages import StageName
 
 from vectra.api.recipes import PackageRecipe
 
 
 class Recipe(PackageRecipe):
     name = "demo.soc.dft.scan"
-    stage = "scan-tcl"
-    upstream: ClassVar[Mapping[str, str]] = {
-        "synth": "demo.soc.be.netlist/1.0",
-    }
+    stage = StageName.SCAN_TCL
+    upstream = MappingProxyType({StageName.SYNTH: "demo.soc.be.netlist/1.0"})

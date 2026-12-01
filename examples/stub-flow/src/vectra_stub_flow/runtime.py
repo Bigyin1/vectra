@@ -38,7 +38,9 @@ def _stage_inputs(
     }
     if recipe.upstream.keys() != parents.keys():
         expected = tuple(name.value for name in parents)
-        raise InvalidPackage(f"Stage {recipe.stage!r} requires upstream stages {expected}")
+        raise InvalidPackage(
+            f"Stage {stage.result.stage.value!r} requires upstream stages {expected}"
+        )
     packages = {
         name: parent(catalog.get(Ref(recipe.upstream[name]))) for name, parent in parents.items()
     }
@@ -68,7 +70,7 @@ def _stage_report(
 ) -> tuple[Ref, dict[str, JSON], tuple[Ref, ...]]:
     rtl, inputs = _stage_inputs(catalog, recipe, stage)
     report: dict[str, JSON] = {
-        "stage": recipe.stage,
+        "stage": stage.result.stage.value,
         "rtl_anchor": str(rtl),
         "upstream": {name.value: input_summary(package) for name, package in inputs.items()},
     }

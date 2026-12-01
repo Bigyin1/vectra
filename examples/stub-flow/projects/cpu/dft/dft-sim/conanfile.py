@@ -1,12 +1,11 @@
-from collections.abc import Mapping
-from typing import ClassVar
+from types import MappingProxyType
+
+from vectra_stub_flow.packages import StageName
 
 from vectra.api.recipes import PackageRecipe
 
 
 class Recipe(PackageRecipe):
     name = "demo.cpu.dft.vectors"
-    stage = "dft-sim"
-    upstream: ClassVar[Mapping[str, str]] = {
-        "route": "demo.cpu.be.lib-lef/1.0",
-    }
+    stage = StageName.DFT_SIM
+    upstream = MappingProxyType({StageName.ROUTE: "demo.cpu.be.lib-lef/1.0"})

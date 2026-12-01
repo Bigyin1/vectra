@@ -17,19 +17,22 @@ RTL-проекты наследуют `RtlRecipe` и задают версию �
 
 ```python
 # projects/soc/backend/route/conanfile.py
-from collections.abc import Mapping
-from typing import ClassVar
+from types import MappingProxyType
+
+from vectra_stub_flow.packages import StageName
 
 from vectra.api.recipes import PackageRecipe
 
 
 class Recipe(PackageRecipe):
     name = "demo.soc.be.lib-lef"
-    stage = "route"
-    upstream: ClassVar[Mapping[str, str]] = {
-        "synth": "demo.soc.be.netlist/1.0",
-        "scan-tcl": "demo.soc.dft.scan/1.0",
-    }
+    stage = StageName.ROUTE
+    upstream = MappingProxyType(
+        {
+            StageName.SYNTH: "demo.soc.be.netlist/1.0",
+            StageName.SCAN_TCL: "demo.soc.dft.scan/1.0",
+        }
+    )
 ```
 
 Conan загружает этот файл при разрешении графа. При публикации Vectra экспортирует
@@ -68,9 +71,11 @@ print(rtl.metadata, layout.gds, layout.liberty, layout.lef)
 
 Стадии объявляют входные и выходные типы пакетов. Имена стадий, команд и типов
 артефактов внутри flow заданы через `StageName`, `Team` и `ArtifactType`.
-В декларациях рецептов и метаданных Conan эти значения записываются строками.
+В рецептах поля `stage` и ключи `upstream` используют `StageName`. В JSON
+и именах команд сохраняются строковые значения, например `synth`.
 
-Из корня Vectra пакет можно установить в окружение проекта.
+Установите `vectra-stub-flow` в Python-окружение Conan у издателя и потребителей.
+Conan импортирует `StageName` и при загрузке опубликованного рецепта.
 
 ```sh
 uv sync --frozen

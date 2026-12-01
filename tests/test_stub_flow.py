@@ -33,6 +33,19 @@ def stub_clis(monkeypatch: pytest.MonkeyPatch) -> dict[str, Typer]:
     return apps
 
 
+@pytest.mark.usefixtures("stub_clis")
+def test_stage_recipe_declares_enum_inputs(tmp_path: Path) -> None:
+    stages = import_module("vectra_stub_flow.packages").StageName
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    recipe = catalog.read_recipe(_EXAMPLE / "projects/soc/backend/route/conanfile.py")
+
+    assert recipe.stage is stages.ROUTE
+    synth, scan_tcl = recipe.upstream
+    assert synth is stages.SYNTH
+    assert scan_tcl is stages.SCAN_TCL
+    assert json.loads(recipe.record.to_json())["payload"]["stage"] == "route"
+
+
 def _call(
     app: Typer, home: Path, command: str, recipe_path: Path, *flags: str
 ) -> dict[str, object]:
