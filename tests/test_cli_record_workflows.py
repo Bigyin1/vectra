@@ -7,9 +7,9 @@ from unittest.mock import patch
 
 import pytest
 
+from coreref._internal.dependency_graph import Graph
 from coreref.api.catalog import Catalog
 from coreref.api.errors import Conflict
-from coreref.api.graph import Graph
 from coreref.api.records import LocalRecord, Ref
 from coreref.testing import git_commit
 from coreref.tools.manifest import ManifestFile
@@ -33,7 +33,7 @@ def test_tool_results_are_published_without_resolving_the_graph_again(
     manifest.record.payload = payload
     with patch.object(catalog._client, "run", wraps=catalog._client.run) as commands:
         with patch.object(payload, "to_json", side_effect=AssertionError("Tool has not run")):
-            graph = manifest.resolve(catalog)
+            graph = manifest._resolve(catalog)
         assert graph.record is manifest.record
         assert graph.info(manifest.record.ref) is manifest.record
         assert graph.ordered_records(manifest.record.ref)[-1] is manifest.record
@@ -41,7 +41,7 @@ def test_tool_results_are_published_without_resolving_the_graph_again(
         report.write_text("tool output")
         manifest.record.files["report.txt"] = report
         payload.data = {"result": "completed"}
-        published = catalog.publish(graph)
+        published = graph._publish()
         assert sum(call.args[:2] == ("graph", "info") for call in commands.call_args_list) == 1
         assert sum(call.args[0] == "export-pkg" for call in commands.call_args_list) == 1
     assert payload.calls == 1
@@ -65,7 +65,7 @@ def test_additional_dependency_uses_explicit_resolution_and_keeps_previous_choic
     manifest.record.source = None  # Artifact-only result, without SCM.
     manifest.add(rtl.ref.without_revision())
     manifest.save()
-    graph = manifest.resolve(catalog)
+    graph = manifest._resolve(catalog)
     graph.create_lockfile()
     before = manifest.lockfile.read_bytes()
     catalog.publish(LocalRecord(rtl.ref.without_revision(), {"generation": 2}))
@@ -75,7 +75,7 @@ def test_additional_dependency_uses_explicit_resolution_and_keeps_previous_choic
         if prepared:
             augmented = Graph(catalog, manifest.record, dependencies=requirements)
             augmented.create_lockfile(manifest.lockfile)
-            published = catalog.publish(augmented)
+            published = augmented._publish()
         else:
             published = catalog.publish(manifest.record, dependencies=requirements)
         assert sum(call.args[:2] == ("graph", "info") for call in commands.call_args_list) == 1

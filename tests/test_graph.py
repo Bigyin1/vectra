@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
+from coreref._internal.dependency_graph import Graph
 from coreref.api.catalog import Catalog
 from coreref.api.errors import CatalogError, InvalidPackage
-from coreref.api.graph import Graph
 from coreref.api.query import SearchQuery
 from coreref.api.records import LocalRecord, Record, Ref
 from tests.helpers import local_record
@@ -140,4 +140,4 @@ def test_local_views_share_one_working_record_and_preserve_resolved_coordinates(
     assert graph.networkx is graph.networkx
     local.ref = Ref("soc.other.rtl.default/1.0")
     with pytest.raises(InvalidPackage, match="coordinates changed"):
-        catalog.publish(graph)
+        graph._publish()

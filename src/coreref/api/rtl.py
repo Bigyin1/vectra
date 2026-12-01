@@ -5,9 +5,11 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import networkx as nx
 
+from .._internal.dependency_graph import Graph
 from .._internal.rtl import (
     ExternalImport,
     Module,
@@ -16,9 +18,13 @@ from .._internal.rtl import (
     source_defines,
     source_paths,
 )
-from .errors import InvalidPackage
-from .graph import Graph
-from .records import LocalRecord, Ref
+from .errors import Conflict, InvalidPackage, NotFound
+from .query import SearchQuery
+from .records import LocalRecord, Record, Ref
+
+if TYPE_CHECKING:
+    from ..tools.manifest import ManifestFile
+    from .catalog import Catalog
 
 
 @dataclass(frozen=True)
@@ -30,6 +36,7 @@ class SourceList:
     model_src: tuple[Path, ...]
     incdirs: tuple[Path, ...]
     defines: tuple[str, ...]
+    macros: tuple[Ref, ...] = ()
 
     @property
     def files(self) -> tuple[Path, ...]:
@@ -38,15 +45,51 @@ class SourceList:
 
 
 def source_list(
-    graph: Graph, top: str | None = None, *, targets: Iterable[str] | None = None
+    catalog: Catalog,
+    project: ManifestFile | Ref,
+    top: str | None = None,
+    *,
+    targets: Iterable[str] | None = None,
+    exclude_macros: bool = False,
 ) -> SourceList:
-    """Generate a source list for the root of a resolved local or published graph.
+    """Generate the source list of a local manifest or a published RTL package.
 
-    Read module files from the sources and use the graph's direct component dependencies
-    to resolve external imports. Omitted targets use the root package defaults. A hard
-    macro's published top and targets are fixed for both root and external use.
+    Use the manifest lockfile when available. External imports follow declared component
+    dependencies. With ``exclude_macros``, dependency macro branches stop at their RTL
+    package, and shared modules reached along other paths still contribute their files.
+    ``SourceList.macros`` records the exact macro references reached during generation.
     """
-    return _SourceLists(graph).build(top, None if targets is None else frozenset(targets))
+    graph = Graph(catalog, project) if isinstance(project, Ref) else project._resolve(catalog)
+    selected = None if targets is None else frozenset(targets)
+    return _SourceLists(graph, exclude_macros=exclude_macros).build(top, selected)
+
+
+def macro_artifacts(
+    catalog: Catalog, sources: SourceList, artifact_type: str
+) -> tuple[Record, ...]:
+    """Fetch one artifact package per macro in the source list.
+
+    Match the component, release version, artifact type, and exact RTL reference
+    in the candidate's dependencies. Packaged files are downloaded individually.
+    References to external files, such as NFS paths, are available in the payload.
+    """
+    return tuple(_macro_artifact(catalog, macro, artifact_type) for macro in sources.macros)
+
+
+def _macro_artifact(catalog: Catalog, macro: Ref, artifact_type: str) -> Record:
+    query = SearchQuery.for_component(macro, type=artifact_type, version=macro.version)
+    compatible = []
+    for candidate in catalog.search_refs(query):
+        if candidate == macro:
+            continue
+        graph = Graph(catalog, candidate)
+        if any(record.ref == macro for record in graph.records):
+            compatible.append(graph)
+    if not compatible:
+        raise NotFound(f"No {artifact_type!r} artifact for RTL macro {macro}")
+    if len(compatible) > 1:
+        raise Conflict(f"Multiple {artifact_type!r} artifacts for RTL macro {macro}")
+    return compatible[0].artifact()
 
 
 @dataclass
@@ -72,8 +115,10 @@ class _SelectedModule:
 
 
 class _SourceLists:
-    def __init__(self, graph: Graph) -> None:
+    def __init__(self, graph: Graph, *, exclude_macros: bool) -> None:
         self.graph = graph
+        self.exclude_macros = exclude_macros
+        self.macros: dict[Ref, None] = {}
         self.components: dict[Ref, _Component] = {}
         self.network: nx.DiGraph[tuple[Ref, str]] = nx.DiGraph()
         self.selected: dict[tuple[Ref, str], _SelectedModule] = {}
@@ -98,6 +143,7 @@ class _SourceLists:
             rtl_src=_paths(modules, "rtl_src"),
             model_src=_paths(modules, "model_src"),
             incdirs=_paths(modules, "incdirs"),
+            macros=tuple(self.macros),
             defines=tuple(
                 dict.fromkeys(
                     value
@@ -148,14 +194,27 @@ class _SourceLists:
 
     def _import(self, parent: tuple[Ref, str], dependency: ExternalImport) -> None:
         ref = self._dependency(parent[0], dependency.name)
-        component = self._component(ref)
         requested = None if dependency.targets is None else frozenset(dependency.targets)
+        config = RtlConfiguration.from_payload(self.graph.info(ref).payload)
+        if config is not None and config.kind == "hard-macro":
+            self.macros[ref] = None
+            if self.exclude_macros:
+                self._validate_macro_import(config, dependency, requested)
+                return
+        component = self._component(ref)
         for name in dependency.imports:
             if not self._module(ref, name)[1].exported:
                 raise InvalidPackage(f"RTL module {name!r} in {ref} is not exported")
             _, targets = component.select(name, requested)
             self.network.add_edge(parent, (ref, name))
             self._visit(ref, name, targets)
+
+    @staticmethod
+    def _validate_macro_import(
+        config: RtlConfiguration, dependency: ExternalImport, targets: frozenset[str] | None
+    ) -> None:
+        for name in dependency.imports:
+            config.select(name, targets)
 
     def _dependency(self, parent: Ref, name: str) -> Ref:
         matches = [
@@ -188,4 +247,4 @@ def _matches_component(ref: Ref, name: str) -> bool:
     return ref.view in (None, "rtl") and name in (ref.component, f"{ref.namespace}.{ref.component}")
 
 
-__all__ = ["SourceList", "source_list"]
+__all__ = ["SourceList", "macro_artifacts", "source_list"]

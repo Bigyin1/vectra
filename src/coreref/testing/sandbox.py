@@ -11,8 +11,7 @@ from pathlib import Path
 import networkx as nx
 
 from ..api.catalog import Catalog
-from ..api.graph import Graph
-from ..api.records import InstalledRecord, LocalRecord, Ref
+from ..api.records import LocalRecord, Record, Ref
 from ..api.workspace import Workspace
 from ..tools.manifest import ManifestFile
 from .catalog import _RecordingCatalog
@@ -112,11 +111,11 @@ class Sandbox:
 
     def publish(
         self,
-        record: LocalRecord | Graph,
+        record: LocalRecord,
         *,
         dependencies: tuple[Ref, ...] = (),
         lockfile: Path | None = None,
-    ) -> InstalledRecord:
+    ) -> Record:
         """Publish one fixture or local graph through the shared catalog."""
         return self.catalog.publish(record, dependencies=dependencies, lockfile=lockfile)
 
@@ -125,7 +124,7 @@ class Sandbox:
         records: Mapping[str, LocalRecord],
         *,
         dependencies: Mapping[str, tuple[str | Ref, ...]],
-    ) -> dict[str, InstalledRecord]:
+    ) -> dict[str, Record]:
         """Publish a named package set, ordering dependencies automatically.
 
         Dependency names refer to entries in records. Missing entries and cycles
@@ -144,7 +143,7 @@ class Sandbox:
             order = tuple(nx.topological_sort(graph))
         except nx.NetworkXUnfeasible as error:
             raise ValueError("Fixture package dependencies contain a cycle") from error
-        published: dict[str, InstalledRecord] = {}
+        published: dict[str, Record] = {}
         for name in order:
             refs = tuple(
                 published[dep].ref if isinstance(dep, str) else dep

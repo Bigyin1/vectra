@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
+from coreref._internal.dependency_graph import Graph
 from coreref.api.catalog import Catalog
 from coreref.api.errors import Conflict, InvalidPackage, NotFound
-from coreref.api.graph import Graph
 from coreref.api.query import SearchQuery
 from coreref.api.records import Record, Ref
 from tests.helpers import local_record

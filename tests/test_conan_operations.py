@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from coreref._internal.dependency_graph import Graph
 from coreref.api.catalog import Catalog
-from coreref.api.graph import Graph
 from coreref.api.records import Record, Ref
 from tests.helpers import local_record
 

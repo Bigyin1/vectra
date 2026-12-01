@@ -8,11 +8,11 @@ from pathlib import Path
 
 import pytest
 
+from coreref._internal.dependency_graph import Graph
 from coreref._internal.recipe import LocalRecipe
 from coreref._internal.types import NativeGraph
 from coreref.api.catalog import Catalog
 from coreref.api.errors import CatalogError, Conflict, InvalidPackage
-from coreref.api.graph import Graph
 from coreref.api.records import LocalRecord, Record, Ref
 
 
@@ -64,7 +64,9 @@ def test_sources_and_files_are_fetched_once_without_project_lockfile(
     assert graph.get_with_sources((leaf.ref,))[0] is fetched[1]
     assert graph.get_with_sources(()) == ()
     assert all(
-        not hasattr(record, "source") for record in graph.records if isinstance(record, Record)
+        record.source is None and not record.files
+        for record in graph.records
+        if isinstance(record, Record)
     )
     assert "coreref-batch-" not in capsys.readouterr().err
     assert len(calls) == 1 and calls[0][0] == "install"

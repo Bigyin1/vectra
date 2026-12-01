@@ -14,13 +14,13 @@ from dulwich import porcelain
 from dulwich.refs import Ref as GitRef
 from dulwich.repo import Repo
 
+from coreref._internal.dependency_graph import Graph
 from coreref._internal.recipe import LocalRecipe, StoredRecipe
 from coreref.api.catalog import Catalog
 from coreref.api.errors import (
     CatalogError,
     NotFound,
 )
-from coreref.api.graph import Graph
 from coreref.api.query import SearchQuery
 from coreref.api.records import LocalRecord, Record, Ref
 from coreref.testing import configured_home, local_server

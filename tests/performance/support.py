@@ -10,9 +10,9 @@ from typing import Literal
 
 from dulwich import porcelain
 
+from coreref._internal.dependency_graph import Graph
 from coreref.api.catalog import Catalog
-from coreref.api.graph import Graph
-from coreref.api.records import InstalledRecord, LocalRecord, Ref
+from coreref.api.records import LocalRecord, Record, Ref
 from coreref.testing import LocalServer
 
 Shape = Literal["chain", "wide", "shared"]
@@ -22,7 +22,7 @@ Content = Literal["metadata", "files", "scm", "mixed"]
 @dataclass(frozen=True)
 class Dataset:
     namespace: str
-    records: tuple[InstalledRecord, ...]
+    records: tuple[Record, ...]
     roots: tuple[Ref, ...]
     edges: tuple[tuple[Ref, Ref], ...]
 
@@ -75,7 +75,7 @@ class Registry:
         key = (shape, size, content)
         if key not in self.datasets:
             namespace = f"perf-{shape}-{size}-{content}"
-            records: list[InstalledRecord] = []
+            records: list[Record] = []
             edges: list[tuple[Ref, Ref]] = []
             for index in range(size):
                 requirements = self._requirements(shape, records)
@@ -98,7 +98,7 @@ class Registry:
             files={"result.bin": self.artifact} if kind in {"files", "both"} else {},
         )
 
-    def _requirements(self, shape: Shape, records: list[InstalledRecord]) -> tuple[Ref, ...]:
+    def _requirements(self, shape: Shape, records: list[Record]) -> tuple[Ref, ...]:
         if shape == "chain" and records:
             return (records[-1].ref,)
         if shape == "shared" and len(records) >= 2:
@@ -129,11 +129,11 @@ def graph_setup(
     return setup
 
 
-def fetch(graph: Graph, sources: bool) -> tuple[InstalledRecord, ...]:
+def fetch(graph: Graph, sources: bool) -> tuple[Record, ...]:
     return graph.get_with_sources() if sources else graph.get()
 
 
-def check_files(records: tuple[InstalledRecord, ...], *, sources: bool) -> None:
+def check_files(records: tuple[Record, ...], *, sources: bool) -> None:
     for record in records:
         assert set(record.files) == set(record.file_names)
         assert all(path.read_bytes() == b"artifact\n" * 512 for path in record.files.values())

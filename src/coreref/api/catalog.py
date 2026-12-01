@@ -8,9 +8,8 @@ from .._internal.client import ConanClient
 from .._internal.package import LocalPackage, StoredPackage
 from .._internal.references import from_conan_reference
 from .errors import InvalidPackage
-from .graph import Graph
 from .query import SearchQuery
-from .records import InstalledRecord, LocalRecord, Record, Ref
+from .records import LocalRecord, Record, Ref
 
 
 class Catalog:
@@ -49,31 +48,23 @@ class Catalog:
         """Read recipe metadata without installing package contents."""
         return self._package(ref).info()
 
-    def get(self, ref: Ref) -> InstalledRecord:
+    def get(self, ref: Ref) -> Record:
         """Get package files; an unpinned reference selects the latest recipe revision."""
         return self._package(ref).get()
 
-    def get_with_sources(self, ref: Ref) -> InstalledRecord:
+    def get_with_sources(self, ref: Ref) -> Record:
         """Get package files and the Git checkout when the recipe declares one."""
         return self._package(ref).get_with_sources()
 
     def publish(
         self,
-        record: LocalRecord | Graph,
+        record: LocalRecord,
         *,
         dependencies: tuple[Ref, ...] = (),
         lockfile: Path | None = None,
-    ) -> InstalledRecord:
-        """Publish a local description or reuse a previously resolved local graph."""
+    ) -> Record:
+        """Publish a local description with its declared dependencies and optional lockfile."""
         self._client.require_remote()
-        if isinstance(record, Graph):
-            if dependencies or lockfile is not None:
-                raise InvalidPackage(
-                    "A resolved graph already defines its dependencies and lockfile"
-                )
-            if record.catalog is not self:
-                raise InvalidPackage("Publish the graph through its own catalog")
-            return record._publish()
         return self._local_package(record, dependencies, lockfile).publish()
 
     def _package(self, ref: Ref) -> StoredPackage:

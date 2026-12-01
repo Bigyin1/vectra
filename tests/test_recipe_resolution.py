@@ -7,17 +7,17 @@ from unittest.mock import patch
 
 import pytest
 
+from coreref._internal.dependency_graph import Graph
 from coreref._internal.recipe import LocalRecipe
 from coreref.api.catalog import Catalog
 from coreref.api.errors import CatalogError
-from coreref.api.graph import Graph
 from coreref.api.query import SearchQuery
-from coreref.api.records import InstalledRecord, LocalRecord, Ref
+from coreref.api.records import LocalRecord, Record, Ref
 from coreref.testing import LocalServer
 
 
 @pytest.fixture
-def tree(catalog: Catalog) -> tuple[InstalledRecord, InstalledRecord, InstalledRecord]:
+def tree(catalog: Catalog) -> tuple[Record, Record, Record]:
     left = catalog.publish(LocalRecord(Ref("soc.left.rtl.default/1.0")))
     right = catalog.publish(LocalRecord(Ref("soc.right.rtl.default/1.0")))
     root = catalog.publish(
@@ -28,7 +28,7 @@ def tree(catalog: Catalog) -> tuple[InstalledRecord, InstalledRecord, InstalledR
 
 
 def test_cached_exact_tree_needs_no_network(
-    catalog: Catalog, tree: tuple[InstalledRecord, InstalledRecord, InstalledRecord]
+    catalog: Catalog, tree: tuple[Record, Record, Record]
 ) -> None:
     left, right, root = tree
     with patch("requests.sessions.Session.send", side_effect=AssertionError("Unexpected HTTP")):
@@ -46,7 +46,7 @@ def test_cached_exact_tree_needs_no_network(
 def test_fresh_graph_reads_recipes_from_native_paths(
     conan_server: LocalServer,
     tmp_path: Path,
-    tree: tuple[InstalledRecord, InstalledRecord, InstalledRecord],
+    tree: tuple[Record, Record, Record],
     *,
     published: bool,
 ) -> None:
@@ -69,7 +69,7 @@ def test_fresh_graph_reads_recipes_from_native_paths(
 def test_unpinned_graph_resolves_before_metadata_reads(
     conan_server: LocalServer,
     tmp_path: Path,
-    tree: tuple[InstalledRecord, InstalledRecord, InstalledRecord],
+    tree: tuple[Record, Record, Record],
 ) -> None:
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     ref = Ref(str(tree[-1].ref.without_revision()))

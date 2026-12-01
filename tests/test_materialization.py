@@ -88,7 +88,7 @@ def test_local_metadata_uses_names_and_record_decodes_package_paths(tmp_path: Pa
     LocalRecipe(local).write(tmp_path / "downloaded")
     record = StoredRecipe(tmp_path / "downloaded", reference=str(local.ref)).record
     assert record.file_names == ("timing/cpu.lib",)
-    assert not hasattr(record, "files")
+    assert not record.files and record.source is None
     assert record.payload == local.payload
     assert not record.has_source
 

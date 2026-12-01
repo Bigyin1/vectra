@@ -14,7 +14,7 @@ import yaml  # type: ignore[import-untyped]
 from jinja2 import Environment, PackageLoader, StrictUndefined
 
 from ..api.errors import CatalogError, InvalidPackage
-from ..api.records import InstalledRecord, LocalRecord, Record, Ref
+from ..api.records import LocalRecord, Record, Ref
 from .references import from_conan_reference, to_conan_reference
 from .types import NativePackage
 
@@ -177,7 +177,7 @@ class StoredRecipe:
             raise ValueError("Artifact would escape the package directory")
         return tuple(files)
 
-    def installed(self, package: NativePackage, *, with_sources: bool) -> InstalledRecord:
+    def installed(self, package: NativePackage, *, with_sources: bool) -> Record:
         """Read paths from the native package, keeping editable paths outside the cache."""
         if self.is_editable:
             if package.recipe_folder is None:
@@ -189,8 +189,7 @@ class StoredRecipe:
                 else directory / (package.folders.source or ".")
             ).resolve()
             paths = cast(Mapping[str, str], self.data.get("files", {}))
-            return InstalledRecord(
-                self.record,
+            return self.record._with_contents(
                 source=working_source,
                 is_editable=True,
                 files={
@@ -206,14 +205,20 @@ class StoredRecipe:
             if package.folders.source_folder is None:
                 raise CatalogError("Package source directory is unavailable")
             source = Path(package.folders.source_folder) / "source"
-        return InstalledRecord(self.record, source=source, files=files)
+        return self.record._with_contents(source=source, files=files)
 
     def _installed_files(self, package: NativePackage) -> dict[str, Path]:
         if not self.record.file_names:
             return {}
         if package.package_folder is None:
             raise CatalogError("Package files are unavailable")
-        folder = Path(package.package_folder) / "artifacts"
+        return self._files_in(Path(package.package_folder))
+
+    def artifact(self, package_folder: Path) -> Record:
+        return self.record._with_contents(files=self._files_in(package_folder))
+
+    def _files_in(self, package_folder: Path) -> dict[str, Path]:
+        folder = package_folder / "artifacts"
         files = {name: folder / name for name in self.record.file_names}
         if any(not path.is_file() for path in files.values()):
             raise InvalidPackage("Installed package is missing a declared file")

@@ -7,9 +7,9 @@ from typing import cast
 
 import pytest
 
+from coreref._internal.dependency_graph import Graph
 from coreref.api.catalog import Catalog
 from coreref.api.errors import InvalidPackage, NotFound
-from coreref.api.graph import Graph
 from coreref.api.query import SearchQuery
 from coreref.api.records import JSON, LocalRecord, Record, Ref
 from tests.helpers import graph_json, local_record, release, resolve_published

@@ -3,8 +3,7 @@
 from pathlib import Path
 
 from ..api.catalog import Catalog
-from ..api.graph import Graph
-from ..api.records import InstalledRecord, LocalRecord, Ref
+from ..api.records import LocalRecord, Record, Ref
 
 
 class _RecordingCatalog(Catalog):
@@ -14,11 +13,11 @@ class _RecordingCatalog(Catalog):
 
     def publish(
         self,
-        record: LocalRecord | Graph,
+        record: LocalRecord,
         *,
         dependencies: tuple[Ref, ...] = (),
         lockfile: Path | None = None,
-    ) -> InstalledRecord:
+    ) -> Record:
         installed = super().publish(record, dependencies=dependencies, lockfile=lockfile)
         self._published.append(installed.ref)
         return installed

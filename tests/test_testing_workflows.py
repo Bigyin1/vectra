@@ -7,9 +7,9 @@ import pytest
 from dulwich.objects import Commit
 from dulwich.repo import Repo
 
+from coreref._internal.dependency_graph import Graph
 from coreref.api.catalog import Catalog
 from coreref.api.errors import CatalogError
-from coreref.api.graph import Graph
 from coreref.testing import (
     FixtureFile,
     LocalServer,
@@ -61,7 +61,7 @@ def test_package_sets_accept_previously_published_refs(
     records = {name: env.package(env.ref(name)) for name in ("cpu", "top")}
     result = env.publish_set(records, dependencies={"cpu": (util.ref,), "top": ("cpu",)})
     project = env.project(env.ref("consumer"), dependencies=(result["top"].ref,))
-    assert {r.ref.component for r in project.resolve(env.new_catalog()).records} == {
+    assert {r.ref.component for r in project._resolve(env.new_catalog()).records} == {
         "consumer",
         "top",
         "cpu",
@@ -81,7 +81,7 @@ def test_consumer_deps_edit_lock_and_workspace_next_to_project(
     project = env.project(env.ref("top"), path=tmp_path / "project/manifest.yml")
     project.add(published.ref.without_revision())
     project.save()
-    assert project.resolve(catalog).get_with_sources()[0].source != cpu.source
+    assert project._resolve(catalog).get_with_sources()[0].source != cpu.source
     project.create_lockfile(catalog)
     assert project.lockfile.is_file()
     project.lockfile.unlink()
@@ -89,7 +89,7 @@ def test_consumer_deps_edit_lock_and_workspace_next_to_project(
     assert cpu.source is not None
     workspace.add(cpu.source, record=cpu)
     monkeypatch.chdir(project.path.parent)
-    editable = project.resolve(catalog).get_with_sources()[0]
+    editable = project._resolve(catalog).get_with_sources()[0]
     assert editable.source == cpu.source and editable.is_editable
 
 
@@ -164,9 +164,9 @@ def test_single_publication_keeps_lock_choice_and_records_only_successes(
     assert first.ref != second.ref
     locked = env.publish(consumer.record, dependencies=consumer.dependencies, lockfile=lock)
     reader = env.new_catalog()
-    assert consumer.resolve(reader).requirements == (first.ref,)
+    assert consumer._resolve(reader).requirements == (first.ref,)
     assert Graph(reader, locked.ref).requirements == (second.ref,)
-    assert env.publish(consumer.resolve(catalog)).ref == locked.ref
+    assert consumer.publish(catalog).ref == locked.ref
     with pytest.raises(CatalogError):
         env.publish(env.package(env.ref("broken")), dependencies=(env.ref("absent"),))
     diagnostic = env.diagnostics()

@@ -2,7 +2,6 @@
 
 Экспериментальный Python SDK для каталога аппаратных компонентов на Conan.
 Пакет хранит метаданные, зависимости и файлы; RTL-исходники получает из Git через SCM Conan.
-SDK генерирует рецепты сам: приложение работает с `Ref`, `LocalRecord` и `Graph`.
 
 Требуются Python 3.10+ и настроенный Conan 2.34: профили, remote и доступ к Git.
 Используется стандартный Conan cache. Для установки из этого репозитория:
@@ -13,12 +12,11 @@ uv sync --frozen
 
 ```python
 from coreref.api.catalog import Catalog
-from coreref.api.graph import Graph
 from coreref.api.records import Ref
 
 catalog = Catalog()
 rtl = Ref("soc.cpu.rtl.default/1.0")
-packages = Graph(catalog, rtl).get_with_sources()
+package = catalog.get_with_sources(rtl)
 ```
 
 Готовый формат проекта — необязательный `manifest.yml`. С дополнением `coreref[cli]`
@@ -79,15 +77,23 @@ modules:
 из конфигурации зависимости. Локальные зависимости используют таргеты родительского модуля.
 
 ```python
-from coreref.api.rtl import source_list
+from coreref.api.rtl import macro_artifacts, source_list
 from coreref.tools.manifest import ManifestFile
 
 project = ManifestFile("dependencies.yaml")
-local = source_list(project.resolve(catalog))
-published = source_list(Graph(catalog, Ref("acme.counter/1.0")))
+local = source_list(catalog, project)
+published = source_list(catalog, Ref("acme.counter/1.0"))
+
+physical = source_list(catalog, project, exclude_macros=True)
+abstracts = macro_artifacts(catalog, physical, "lib-lef")
 ```
 
-Для `soft-ip` можно вызвать `source_list(graph, "counter_tb", targets=["SIM"])`.
+Для `soft-ip` можно вызвать `source_list(catalog, project, "counter_tb", targets=["SIM"])`.
 Результат содержит абсолютные пути в порядке зависимостей, отдельно для
 `pkg_src`, `rtl_src`, `model_src` и `incdirs`, а также `defines`. Свойство `files`
 объединяет файлы для компиляции и ставит HDL-пакеты первыми.
+
+`exclude_macros=True` исключает исходники и внутренние зависимости макроблока.
+Общие библиотеки остаются, если другой модуль тоже их импортирует. `macro_artifacts`
+использует макроблоки выбранного списка и проверяет связь артефакта с тем же RTL.
+У полученного `Record` файлы доступны через `files`, а внешние ссылки через `payload`.

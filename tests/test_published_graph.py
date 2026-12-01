@@ -9,9 +9,9 @@ import networkx as nx
 import pytest
 
 from coreref._internal import recipe as recipe_module
+from coreref._internal.dependency_graph import Graph
 from coreref.api.catalog import Catalog
 from coreref.api.errors import InvalidPackage, NotFound
-from coreref.api.graph import Graph
 from coreref.api.records import LocalRecord, Record, Ref
 from coreref.testing import LocalServer
 

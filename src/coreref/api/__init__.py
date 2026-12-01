@@ -1,1 +1,1 @@
-"""Public catalog, project graphs, editable workspaces, records and queries."""
+"""Public catalog, RTL source lists, editable workspaces, records and queries."""

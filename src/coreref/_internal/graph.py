@@ -61,6 +61,14 @@ class ResolvedConanGraph:
             raise InvalidPackage(f"Conan did not provide the recipe directory for {ref}")
         return Path(directory)
 
+    def binary_reference(self, ref: Ref) -> str:
+        """Use Conan's binary selection for a package already in this graph."""
+        for node in self.native.nodes:
+            if node.ref is not None and node.ref.repr_notime() == str(ref) and node.package_id:
+                binary = f"{ref}:{node.package_id}"
+                return f"{binary}#{node.prev}" if node.prev else binary
+        raise InvalidPackage(f"No binary coordinates for {ref}")
+
     def contains(self, ref: Ref) -> bool:
         if ref.revision is not None:
             return str(ref) in self.references

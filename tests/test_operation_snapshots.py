@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
+from coreref._internal.dependency_graph import Graph
 from coreref._internal.types import NativeGraph
 from coreref.api.catalog import Catalog
-from coreref.api.graph import Graph
 from coreref.api.records import JSON, LocalRecord, Ref
 from tests.test_models import UserPayload
 

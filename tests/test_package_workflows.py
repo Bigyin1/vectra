@@ -13,11 +13,11 @@ from dulwich import porcelain
 from dulwich.refs import Ref as GitRef
 from dulwich.repo import Repo
 
+from coreref._internal.dependency_graph import Graph
 from coreref.api.catalog import Catalog
 from coreref.api.errors import CatalogError, Conflict, InvalidPackage
-from coreref.api.graph import Graph
 from coreref.api.query import SearchQuery
-from coreref.api.records import InstalledRecord, LocalRecord, Ref
+from coreref.api.records import LocalRecord, Record, Ref
 from coreref.testing import LocalServer
 
 pytestmark = pytest.mark.conan_remote
@@ -29,10 +29,10 @@ class SourceHistory:
 
     publisher: Catalog
     local: LocalRecord
-    first: InstalledRecord
+    first: Record
     origin: Path
 
-    def advance(self) -> InstalledRecord:
+    def advance(self) -> Record:
         source = self.local.source
         assert source is not None
         (source / "cpu.sv").write_text("module cpu; wire updated; endmodule\n")
@@ -103,7 +103,7 @@ def test_file_then_source_upgrade_survives_new_revision_and_lost_publisher(
         assert ready.source is not None
         assert "updated" not in (ready.source / "cpu.sv").read_text()
         assert ready.files["report"].read_text() == "first"
-        assert files[0].source is None  # The earlier InstalledRecord remains a snapshot too.
+        assert files[0].source is None  # The earlier Record remains a snapshot too.
         assert snapshot.get((history.first.ref,))[0] is ready
         assert snapshot.records == before
         assert sum(call.args[0] == "install" for call in run.call_args_list) == 2

@@ -11,11 +11,11 @@ import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
 from typing_extensions import Self
 
+from .._internal.dependency_graph import Graph
 from .._internal.recipe import LocalRecipe
 from .._internal.rtl import RtlConfiguration
 from ..api.errors import Conflict, InvalidPackage, NotFound
-from ..api.graph import Graph
-from ..api.records import JSON, LocalRecord, Ref
+from ..api.records import JSON, LocalRecord, Record, Ref
 
 if TYPE_CHECKING:
     from ..api.catalog import Catalog
@@ -117,7 +117,7 @@ class ManifestFile:
             raise InvalidPackage("Manifest and lockfile must be different files")
         return lockfile
 
-    def resolve(self, catalog: Catalog, *, update: bool = False) -> Graph:
+    def _resolve(self, catalog: Catalog, *, update: bool = False) -> Graph:
         """Resolve dependencies around the working record; leave YAML and lockfile unchanged."""
         lockfile = self.lockfile
         return Graph(
@@ -125,6 +125,15 @@ class ManifestFile:
             self.record,
             dependencies=self.dependencies,
             lockfile=None if update else lockfile,
+        )
+
+    def publish(self, catalog: Catalog) -> Record:
+        """Publish the working record using the declared dependencies and existing lockfile."""
+        lockfile = self.lockfile
+        return catalog.publish(
+            self.record,
+            dependencies=self.dependencies,
+            lockfile=lockfile if lockfile.exists() else None,
         )
 
     def add_to_workspace(self, workspace: Workspace) -> None:
@@ -138,7 +147,7 @@ class ManifestFile:
 
     def create_lockfile(self, catalog: Catalog) -> Path:
         """Resolve current declarations afresh, then save their exact revision selection."""
-        return self.resolve(catalog, update=True).create_lockfile(self.lockfile)
+        return self._resolve(catalog, update=True).create_lockfile(self.lockfile)
 
     def add(self, value: Ref | str) -> None:
         """Add or replace a dependency declaration; changes are saved explicitly."""

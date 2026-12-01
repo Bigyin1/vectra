@@ -227,6 +227,16 @@ class ConanClient:
             raise NotFound(reference)
         return self.cache_path(reference)
 
+    def download_binary(self, reference: str) -> Path:
+        """Fetch a selected binary without installing its dependencies."""
+        try:
+            return self.cache_path(reference)
+        except NotFound:
+            if self.remote is None:
+                raise
+        self.run("download", reference, "--remote", self.remote)
+        return self.cache_path(reference)
+
     def cache_path(self, reference: str) -> Path:
         result = self.run("cache", "path", reference)
         if not isinstance(result, str):

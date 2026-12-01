@@ -1,15 +1,15 @@
 """Generate RTL source lists from declarations and existing Conan dependencies."""
 
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
 from coreref.api.catalog import Catalog
-from coreref.api.errors import InvalidPackage
-from coreref.api.graph import Graph
-from coreref.api.records import LocalRecord, Ref
-from coreref.api.rtl import source_list
-from coreref.testing import git_repository, git_upstream
+from coreref.api.errors import Conflict, InvalidPackage, NotFound
+from coreref.api.records import Ref
+from coreref.api.rtl import macro_artifacts, source_list
+from coreref.testing import LocalServer, Sandbox, git_repository, git_upstream
 from coreref.testing.configuration import configured_home
 from coreref.tools.manifest import ManifestFile
 
@@ -54,11 +54,9 @@ def test_source_order_targets_and_paths_relative_to_each_manifest(tmp_path: Path
         "rtl/helper_model.sv",
     ):
         (tmp_path / path).touch()
-    graph = Graph(
-        Catalog(configured_home(tmp_path / "conan")),
-        LocalRecord(Ref("ip.dev/1.0"), source=tmp_path),
-    )
-    listing = source_list(graph, "top_tb", targets=["SIM"])
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    project = ManifestFile.create(Ref("ip.dev/1.0"), tmp_path / "dependencies.yaml")
+    listing = source_list(catalog, project, "top_tb", targets=["SIM"])
     assert tuple(path.name for path in listing.rtl_src) == (
         "helper_a.sv",
         "helper_b.sv",
@@ -71,7 +69,7 @@ def test_source_order_targets_and_paths_relative_to_each_manifest(tmp_path: Path
     assert listing.model_src == (rtl / "helper_model.sv",)
     assert listing.incdirs == (inc,)
     assert listing.defines == ("ALWAYS", "IS_SIM")
-    assert source_list(graph, "top").defines == ("ALWAYS",)
+    assert source_list(catalog, project, "top").defines == ("ALWAYS",)
 
 
 @pytest.mark.parametrize(
@@ -87,23 +85,19 @@ def test_source_order_targets_and_paths_relative_to_each_manifest(tmp_path: Path
 )
 def test_invalid_rtl_declarations(tmp_path: Path, declarations: str, error: str) -> None:
     (tmp_path / "module.yaml").write_text(f"modules:\n  {declarations}\n")
-    graph = Graph(
-        Catalog(configured_home(tmp_path / "conan")),
-        LocalRecord(Ref("ip.dev/1.0"), source=tmp_path),
-    )
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    project = ManifestFile.create(Ref("ip.dev/1.0"), tmp_path / "dependencies.yaml")
     with pytest.raises(InvalidPackage, match=error):
-        source_list(graph, "top", targets=["SIM"])
+        source_list(catalog, project, "top", targets=["SIM"])
 
 
 def test_duplicate_module_names_across_files(tmp_path: Path) -> None:
     for name in ("module.yaml", "modules.yml"):
         (tmp_path / name).write_text("modules: {top: {}}\n")
-    graph = Graph(
-        Catalog(configured_home(tmp_path / "conan")),
-        LocalRecord(Ref("ip.dev/1.0"), source=tmp_path),
-    )
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    project = ManifestFile.create(Ref("ip.dev/1.0"), tmp_path / "dependencies.yaml")
     with pytest.raises(InvalidPackage, match="Duplicate RTL module 'top'"):
-        source_list(graph, "top")
+        source_list(catalog, project, "top")
 
 
 def test_rtl_manifest_requires_a_macro_top(tmp_path: Path) -> None:
@@ -145,10 +139,10 @@ def test_published_rtl_source_lists_use_manifest_dependencies(
     )
     git_upstream(macro, tmp_path / "macro.git")
     manifest = ManifestFile(macro / "dependencies.yaml")
-    published = catalog.publish(manifest.resolve(catalog))
+    published = manifest.publish(catalog)
     assert published.has_source
     assert published.payload == {"rtl": {"kind": "hard-macro", "top": "macro", "targets": ("SYN",)}}
-    assert source_list(Graph(catalog, published.ref)).files[0].name == "macro_impl.sv"
+    assert source_list(catalog, published.ref).files[0].name == "macro_impl.sv"
 
     library = git_repository(
         tmp_path / "library",
@@ -168,7 +162,7 @@ def test_published_rtl_source_lists_use_manifest_dependencies(
         },
     )
     git_upstream(library, tmp_path / "library.git")
-    catalog.publish(ManifestFile(library / "dependencies.yaml").resolve(catalog))
+    ManifestFile(library / "dependencies.yaml").publish(catalog)
     consumer = tmp_path / "consumer"
     consumer.mkdir()
     (consumer / "dependencies.yaml").write_text(
@@ -190,8 +184,8 @@ def test_published_rtl_source_lists_use_manifest_dependencies(
     deps: {external: [{name: ip.lib, imports: [internal]}]}
 """)
     (consumer / "soc.sv").touch()
-    graph = ManifestFile(consumer / "dependencies.yaml").resolve(catalog)
-    assert tuple(path.name for path in source_list(graph, "soc").files) == (
+    project = ManifestFile(consumer / "dependencies.yaml")
+    assert tuple(path.name for path in source_list(catalog, project, "soc").files) == (
         "macro_impl.sv",
         "internal.sv",
         "helper_sim.sv",
@@ -199,6 +193,116 @@ def test_published_rtl_source_lists_use_manifest_dependencies(
     )
     for name in ("bad-macro-target", "bad-macro-top"):
         with pytest.raises(InvalidPackage, match="fixes RTL top"):
-            source_list(graph, name)
+            source_list(catalog, project, name)
     with pytest.raises(InvalidPackage, match="not exported"):
-        source_list(graph, "bad-private-import")
+        source_list(catalog, project, "bad-private-import")
+
+
+@pytest.fixture
+def macro_project(conan_server: LocalServer, tmp_path: Path) -> tuple[Sandbox, ManifestFile, Ref]:
+    env = Sandbox(conan_server, tmp_path / "sandbox")
+    shared = env.publish(
+        env.package(
+            Ref("ip.shared/1.0"),
+            sources={
+                "module.yaml": "modules: {shared: {exported: true, rtl_src: [shared.sv]}}\n",
+                "shared.sv": "module shared; endmodule\n",
+            },
+        )
+    )
+    macro = env.package(
+        Ref("ip.macro.rtl.default/1.0"),
+        sources={
+            "module.yaml": """modules:
+  macro:
+    exported: true
+    rtl_src: [macro.sv]
+    defines: [MACRO_DETAIL]
+    deps:
+      local: [private]
+      external: [{name: ip.shared, imports: [shared]}]
+  private:
+    rtl_src: [private.sv]
+""",
+            "macro.sv": "module macro; endmodule\n",
+            "private.sv": "module private; endmodule\n",
+        },
+    )
+    macro.payload = {"rtl": {"kind": "hard-macro", "top": "macro", "targets": []}}
+    release = env.publish(macro, dependencies=(shared.ref,))
+    project = env.project(Ref("ip.soc/1.0"), dependencies=(release.ref, shared.ref))
+    (project.path.parent / "top.sv").touch()
+    (project.path.parent / "module.yaml").write_text("""modules:
+  soc:
+    rtl_src: [top.sv]
+    deps:
+      external:
+        - {name: ip.macro, imports: [macro]}
+        - {name: ip.shared, imports: [shared]}
+  only-macro:
+    deps: {external: [{name: ip.macro, imports: [macro]}]}
+  unrelated: {rtl_src: [top.sv]}
+""")
+    return env, project, release.ref
+
+
+@pytest.mark.conan_remote
+def test_source_list_cuts_macro_branches_and_keeps_shared_modules(
+    macro_project: tuple[Sandbox, ManifestFile, Ref],
+) -> None:
+    env, project, macro = macro_project
+    reader = env.new_catalog()
+    with patch.object(
+        reader._client, "install_project", wraps=reader._client.install_project
+    ) as fetch:
+        abstract = source_list(reader, project, "soc", exclude_macros=True)
+    assert tuple(path.name for path in abstract.files) == ("shared.sv", "top.sv")
+    assert not abstract.defines and abstract.macros == (macro,)
+    assert not any(call.args[1].get(str(macro)) for call in fetch.call_args_list)
+    assert not source_list(reader, project, "only-macro", exclude_macros=True).files
+    assert not source_list(reader, project, "unrelated", exclude_macros=True).macros
+    full = source_list(reader, project, "soc")
+    assert tuple(path.name for path in full.files) == (
+        "private.sv",
+        "shared.sv",
+        "macro.sv",
+        "top.sv",
+    )
+    assert full.defines == ("MACRO_DETAIL",)
+
+
+@pytest.mark.conan_remote
+def test_macro_artifacts_follow_exact_rtl_lineage_and_download_only_selected_binary(
+    macro_project: tuple[Sandbox, ManifestFile, Ref],
+) -> None:
+    env, project, macro = macro_project
+    synth = env.publish(
+        env.package(Ref("ip.macro.be.netlist/1.0"), files={"heavy.v": "netlist"}),
+        dependencies=(macro,),
+    )
+    abstract = env.publish(
+        env.package(Ref("ip.macro.be.lib-lef/1.0"), files={"macro.lib": "lib", "macro.lef": "lef"}),
+        dependencies=(synth.ref,),
+    )
+    env.publish(env.package(Ref("ip.macro.be.lib-lef/2.0"), files={"wrong.lef": "another version"}))
+    other_rtl = env.publish(env.package(macro.without_revision()))
+    env.publish(env.package(Ref("ip.macro.signoff.lib-lef/1.0")), dependencies=(other_rtl.ref,))
+    reader = env.new_catalog()
+    sources = source_list(reader, project, "only-macro", exclude_macros=True)
+    with patch.object(reader._client, "run", wraps=reader._client.run) as commands:
+        (artifact,) = macro_artifacts(reader, sources, "lib-lef")
+    downloads = [
+        call.args[1]
+        for call in commands.call_args_list
+        if call.args[0] == "download" and "--only-recipe" not in call.args
+    ]
+    assert len(downloads) == 1 and downloads[0].startswith(f"{abstract.ref}:")
+    assert artifact.ref == abstract.ref
+    assert artifact.files["macro.lib"].read_text() == "lib"
+    assert artifact.files["macro.lef"].read_text() == "lef"
+    for artifact_type in ("gds", "default"):
+        with pytest.raises(NotFound, match=f"No '{artifact_type}' artifact"):
+            macro_artifacts(reader, sources, artifact_type)
+    env.publish(env.package(Ref("ip.macro.signoff.lib-lef/1.0")), dependencies=(macro,))
+    with pytest.raises(Conflict, match="Multiple 'lib-lef' artifacts"):
+        macro_artifacts(env.new_catalog(), sources, "lib-lef")

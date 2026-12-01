@@ -5,7 +5,6 @@ from unittest.mock import patch
 
 import pytest
 
-from coreref.api.graph import Graph
 from coreref.testing import LocalServer, Sandbox
 
 pytestmark = pytest.mark.conan_remote
@@ -41,10 +40,7 @@ def test_publish_and_workspace_helpers_share_catalog_and_allow_a_cold_reader(
         )
         workspace = env.workspace()
         assert workspace.path.is_file()
-        graph = Graph(
-            env.catalog, env.package(env.ref("top")), dependencies=(published["cpu"].ref,)
-        )
-        top = env.publish(graph)
+        top = env.publish(env.package(env.ref("top")), dependencies=(published["cpu"].ref,))
         assert env.catalog.info(top.ref).ref == top.ref
         assert configure.call_count == 1
         reader = env.new_catalog()

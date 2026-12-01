@@ -150,7 +150,7 @@ class _DepsCommands:
     ) -> None:
         """Fetch the full dependency tree in one batch, keeping the existing lockfile."""
         with _command_errors():
-            graph = ManifestFile(file).resolve(self._catalog_factory())
+            graph = ManifestFile(file)._resolve(self._catalog_factory())
             records = graph.get_with_sources() if sources else graph.get()
             typer.echo(json.dumps([record.to_dict() for record in records], indent=2))
 

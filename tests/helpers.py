@@ -7,9 +7,9 @@ from collections.abc import Mapping
 from enum import Enum
 from pathlib import Path
 
+from coreref._internal.dependency_graph import Graph
 from coreref.api.catalog import Catalog
-from coreref.api.graph import Graph
-from coreref.api.records import JSON, InstalledRecord, LocalRecord, Record, Ref
+from coreref.api.records import JSON, LocalRecord, Record, Ref
 
 
 class ProjectTypeId(str, Enum):
@@ -88,7 +88,5 @@ def local_record(
         record.ref.without_revision(),
         record.payload,
         source,
-        dict(record.files)
-        if files is None and isinstance(record, InstalledRecord)
-        else (files or {}),
+        dict(record.files) if files is None else files,
     )

@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 from ..api.errors import Conflict, InvalidPackage, NotFound
-from ..api.records import InstalledRecord, LocalRecord, Record, Ref
+from ..api.records import LocalRecord, Record, Ref
 from .graph import GraphData, ResolvedConanGraph
 from .recipe import ConsumerRecipe, LocalRecipe, StoredRecipe
 from .references import from_conan_reference, to_conan_reference
@@ -46,10 +46,10 @@ class StoredPackage:
     def info(self) -> Record:
         return self.recipe().record
 
-    def get(self) -> InstalledRecord:
+    def get(self) -> Record:
         return self._get(with_sources=False)
 
-    def get_with_sources(self) -> InstalledRecord:
+    def get_with_sources(self) -> Record:
         return self._get(with_sources=True)
 
     def resolved_graph(self, lockfile: Path | None) -> PackageGraph:
@@ -78,7 +78,7 @@ class StoredPackage:
         self._resolved[self.ref.without_revision()] = record.ref
         return PackageGraph(self._catalog, record, graph, packages={record.ref: self})
 
-    def _get(self, *, with_sources: bool) -> InstalledRecord:
+    def _get(self, *, with_sources: bool) -> Record:
         if self._client.editable(str(self.ref)) is not None:
             working_graph = self.resolved_graph(None)
             return (
@@ -89,7 +89,7 @@ class StoredPackage:
         recipe = self.recipe()
         fetch_source = with_sources and recipe.has_source
         if not recipe.record.file_names and not fetch_source:
-            return InstalledRecord(recipe.record)
+            return recipe.record._with_contents()
         with TemporaryDirectory(prefix="coreref-install-") as temporary:
             graph = ResolvedConanGraph(
                 self._client.install(recipe.reference, Path(temporary), with_sources=fetch_source)
@@ -153,7 +153,7 @@ class PackageGraph:
         self._catalog = catalog
         self._client = self._catalog._client
         self._packages = dict(packages)
-        self._fetched: dict[Ref, InstalledRecord] = {}
+        self._fetched: dict[Ref, Record] = {}
 
         self.result: GraphData = self.graph.result(
             self.record, self._read_records(self.graph.references)
@@ -170,19 +170,29 @@ class PackageGraph:
             raise InvalidPackage("Working package sources point into package storage")
         self._fetched.update((record.ref, record) for record in editables)
 
+    def artifact(self) -> Record:
+        ref = self.record.ref
+        recipe = self._packages[ref].recipe()
+        if recipe.is_editable:
+            return self.get((ref,))[0]
+        if not recipe.record.file_names:
+            return recipe.record._with_contents()
+        directory = self._client.download_binary(self.graph.binary_reference(ref))
+        return recipe.artifact(directory)
+
     def create_lockfile(self, path: str | Path) -> Path:
         output = Path(path).expanduser().resolve()
         output.parent.mkdir(parents=True, exist_ok=True)
         self._client.save_lockfile(self.graph.native, output)
         return output
 
-    def get(self, refs: tuple[Ref, ...]) -> tuple[InstalledRecord, ...]:
+    def get(self, refs: tuple[Ref, ...]) -> tuple[Record, ...]:
         return self._get(refs, with_sources=False)
 
-    def get_with_sources(self, refs: tuple[Ref, ...]) -> tuple[InstalledRecord, ...]:
+    def get_with_sources(self, refs: tuple[Ref, ...]) -> tuple[Record, ...]:
         return self._get(refs, with_sources=True)
 
-    def _get(self, refs: tuple[Ref, ...], *, with_sources: bool) -> tuple[InstalledRecord, ...]:
+    def _get(self, refs: tuple[Ref, ...], *, with_sources: bool) -> tuple[Record, ...]:
         selected = tuple(dict.fromkeys(self.resolve_ref(ref) for ref in refs))
         if any(ref not in self._packages for ref in selected):
             raise InvalidPackage("Only published dependencies of this graph can be fetched")
@@ -197,7 +207,7 @@ class PackageGraph:
                 if recipe.record.file_names or (with_sources and recipe.has_source)
             )
             records = {
-                recipe.record.ref: InstalledRecord(recipe.record)
+                recipe.record.ref: recipe.record._with_contents()
                 for recipe in recipes
                 if not recipe.record.file_names
             }
@@ -226,11 +236,11 @@ class PackageGraph:
         record = self._fetched.get(ref)
         if record is None:
             return True
-        return with_sources and not record.sources_ready
+        return with_sources and record.has_source and record.source is None
 
     def _install(
         self, recipes: tuple[StoredRecipe, ...], *, with_sources: bool
-    ) -> tuple[InstalledRecord, ...]:
+    ) -> tuple[Record, ...]:
         selected = {recipe.record.ref for recipe in recipes if with_sources and recipe.has_source}
         sources = {str(ref): ref in selected for ref in self._packages}
         with TemporaryDirectory(prefix="coreref-batch-") as temporary:
@@ -311,7 +321,7 @@ class LocalPackage:
     def resolved(self) -> PackageGraph:
         return PackageGraph(self._catalog, self.record, self.graph, packages={})
 
-    def publish(self, *, resolved: ResolvedConanGraph | None = None) -> InstalledRecord:
+    def publish(self, *, resolved: ResolvedConanGraph | None = None) -> Record:
         record = self._publication_record()
         if resolved is None and self.dependencies:
             resolved = self.resolved.graph
@@ -364,7 +374,7 @@ class LocalPackage:
                 raise InvalidPackage("Git source path must be a repository directory")
         return replace(self.record, source=source, files=files)
 
-    def _export(self, directory: Path, *, lockfile: Path | None) -> InstalledRecord:
+    def _export(self, directory: Path, *, lockfile: Path | None) -> Record:
         native = self._client.export_package(directory, lockfile=lockfile)
         reference = native.root.ref
         if reference is None:

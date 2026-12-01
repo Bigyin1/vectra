@@ -9,7 +9,7 @@ import pytest
 
 from coreref.api.catalog import Catalog
 from coreref.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
-from coreref.api.records import InstalledRecord, LocalRecord, Ref
+from coreref.api.records import LocalRecord, Record, Ref
 from coreref.api.workspace import Workspace
 from coreref.tools.manifest import ManifestFile
 
@@ -106,14 +106,14 @@ def test_create_preserves_existing_files_and_supports_independent_manifests(tmp_
 
 
 @pytest.fixture
-def scm_package(catalog: Catalog, checkout: Path, git_origin: Path) -> InstalledRecord:
+def scm_package(catalog: Catalog, checkout: Path, git_origin: Path) -> Record:
     assert git_origin.is_dir()
     return catalog.publish(LocalRecord(Ref("soc.cpu.rtl.default/1.0"), source=checkout))
 
 
 @pytest.mark.conan_remote
 def test_full_tree_is_batched_and_lock_refresh_is_explicit(
-    catalog: Catalog, scm_package: InstalledRecord, tmp_path: Path
+    catalog: Catalog, scm_package: Record, tmp_path: Path
 ) -> None:
     artifact = tmp_path / "leaf.bin"
     artifact.write_text("leaf bytes")
@@ -132,7 +132,7 @@ def test_full_tree_is_batched_and_lock_refresh_is_explicit(
     document.create_lockfile(catalog)
     original = document.lockfile.read_bytes()
     catalog.publish(LocalRecord(parent.ref.without_revision(), {"new": True}))
-    graph = document.resolve(catalog)
+    graph = document._resolve(catalog)
     assert graph.info(parent.ref.without_revision()).ref == parent.ref
     with patch.object(catalog._client, "run", wraps=catalog._client.run) as commands:
         installed = graph.get_with_sources()
@@ -146,7 +146,7 @@ def test_full_tree_is_batched_and_lock_refresh_is_explicit(
     assert document.lockfile.read_bytes() == original
     document.create_lockfile(catalog)
     assert document.lockfile.read_bytes() != original
-    assert document.resolve(catalog).info(parent.ref.without_revision()).ref != parent.ref
+    assert document._resolve(catalog).info(parent.ref.without_revision()).ref != parent.ref
 
 
 @pytest.mark.conan_remote
@@ -163,7 +163,7 @@ def test_failed_lock_refresh_preserves_previous_file(catalog: Catalog, tmp_path:
 
 @pytest.mark.conan_remote
 def test_yaml_graph_uses_native_workspace_from_current_directory(
-    catalog: Catalog, scm_package: InstalledRecord, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    catalog: Catalog, scm_package: Record, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     document = ManifestFile.create(
         Ref("soc.top.rtl.default/1.0"), tmp_path / "project/manifest.yml"
@@ -172,7 +172,7 @@ def test_yaml_graph_uses_native_workspace_from_current_directory(
     document.save()
     source = Workspace(catalog, document.path.parent / "conanws.yml").open(scm_package.ref)
     monkeypatch.chdir(document.path.parent)
-    graph = document.resolve(catalog)
+    graph = document._resolve(catalog)
     editable = graph.get_with_sources()[0]
     assert editable.is_editable and editable.source == source
     with patch.object(catalog._client, "run", side_effect=AssertionError("Unexpected install")):
@@ -278,12 +278,12 @@ def test_resolve_preserves_explicit_scm_in_snapshot_and_publication(
     manifest_before = document.path.read_bytes()
     lock_before = document.lockfile.read_bytes()
     document.record.source = checkout
-    graph = document.resolve(catalog, update=update)
+    graph = document._resolve(catalog, update=update)
     local = graph.record
     assert isinstance(local, LocalRecord) and local.source == checkout
     assert document.record is local
     document.record.payload = {"generation": 2}
-    published = catalog.publish(graph)
+    published = graph._publish()
     assert published.has_source and published.payload == {"generation": 2}
     installed = catalog.get_with_sources(published.ref)
     assert installed.source is not None and installed.source != checkout

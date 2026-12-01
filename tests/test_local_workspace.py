@@ -7,9 +7,9 @@ from unittest.mock import patch
 
 import pytest
 
+from coreref._internal.dependency_graph import Graph
 from coreref.api.catalog import Catalog
 from coreref.api.errors import CatalogError, InvalidPackage
-from coreref.api.graph import Graph
 from coreref.api.records import LocalRecord, Ref
 from coreref.api.workspace import Workspace
 from coreref.tools.manifest import ManifestFile

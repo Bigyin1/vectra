@@ -8,24 +8,24 @@ from unittest.mock import patch
 
 import pytest
 
+from coreref._internal.dependency_graph import Graph
 from coreref.api.catalog import Catalog
 from coreref.api.errors import CatalogError, Conflict, InvalidPackage
-from coreref.api.graph import Graph
 from coreref.api.query import SearchQuery
-from coreref.api.records import InstalledRecord, LocalRecord, Ref
+from coreref.api.records import LocalRecord, Record, Ref
 from coreref.api.workspace import Workspace
 
 pytestmark = pytest.mark.conan_remote
 
 
 @pytest.fixture
-def rtl(catalog: Catalog, checkout: Path, git_origin: Path) -> InstalledRecord:
+def rtl(catalog: Catalog, checkout: Path, git_origin: Path) -> Record:
     assert git_origin.is_dir()
     return catalog.publish(LocalRecord(Ref("soc.cpu.rtl.default/1.0"), source=checkout))
 
 
 def test_open_writes_only_recipe_and_preserves_work(
-    catalog: Catalog, rtl: InstalledRecord, tmp_path: Path
+    catalog: Catalog, rtl: Record, tmp_path: Path
 ) -> None:
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     source = workspace.open(rtl.ref)
@@ -61,7 +61,7 @@ def test_open_keeps_declared_exact_version_in_editable_recipe(
 
 
 def test_native_discovery_supplies_working_sources_instead_of_cached_sources(
-    catalog: Catalog, rtl: InstalledRecord, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    catalog: Catalog, rtl: Record, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     cached = catalog.get_with_sources(rtl.ref)
     assert not cached.is_editable and cached.source is not None
@@ -91,7 +91,7 @@ def test_native_discovery_supplies_working_sources_instead_of_cached_sources(
 def test_mixed_graph_batches_only_cached_packages_and_supports_filters(
     *,
     catalog: Catalog,
-    rtl: InstalledRecord,
+    rtl: Record,
     checkout: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -143,7 +143,7 @@ def test_editable_artifact_paths_can_exist_only_after_local_build(
 
 
 def test_workspace_consumer_can_save_and_reuse_native_lockfile(
-    catalog: Catalog, rtl: InstalledRecord, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    catalog: Catalog, rtl: Record, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     source = workspace.open(rtl.ref)
@@ -165,7 +165,7 @@ def test_open_without_repository_source_is_rejected(catalog: Catalog, tmp_path: 
 
 
 def test_failed_clone_exposes_sdk_error_and_preserves_original_cause(
-    catalog: Catalog, rtl: InstalledRecord, git_origin: Path, tmp_path: Path
+    catalog: Catalog, rtl: Record, git_origin: Path, tmp_path: Path
 ) -> None:
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     git_origin.rename(tmp_path / "offline.git")
@@ -190,7 +190,7 @@ def test_malformed_workspace_is_reported_without_backend_text(
 def test_a_cached_snapshot_does_not_silently_switch_to_new_editables(
     *,
     catalog: Catalog,
-    rtl: InstalledRecord,
+    rtl: Record,
     checkout: Path,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -210,7 +210,7 @@ def test_a_cached_snapshot_does_not_silently_switch_to_new_editables(
 
 
 def test_open_does_not_adopt_an_unrelated_existing_directory(
-    catalog: Catalog, rtl: InstalledRecord, tmp_path: Path
+    catalog: Catalog, rtl: Record, tmp_path: Path
 ) -> None:
     source = tmp_path / "existing"
     source.mkdir()

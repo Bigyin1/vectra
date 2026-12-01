@@ -29,7 +29,7 @@ CI проверяет обе группы тестов с общим порог�
 | `tools/cli.py` | Подключаемые группы Typer deps/workspace без отдельной точки входа; необязательная зависимость `[cli]` |
 | `api/catalog.py`, `records.py`, `query.py` | Публикация/поиск, координаты и записи, фильтры |
 | `tools/manifest.py` | Необязательный стандарт YAML, пути и прямые объявления зависимостей |
-| `api/graph.py`, `workspace.py` | Разрешённые зависимости, рабочий LocalRecord и Git-копии |
+| `_internal/dependency_graph.py`, `workspace.py` | Разрешённые зависимости, рабочий LocalRecord и Git-копии |
 | `_internal/package.py` | LocalPackage, StoredPackage и PackageGraph: операции и повторное использование рецептов/установок |
 | `_internal/recipe.py`, `templates/` | Чтение метаданных и Jinja-шаблоны временных рецептов |
 | `_internal/graph.py`, `client.py` | Нативный граф и команды Conan API |
@@ -73,7 +73,7 @@ Ref содержит только координаты; Catalog и Graph пол�
 Graph/Ref не принимают workspace: Conan обнаруживает его из cwd.
 Editable-узлы определяются по нативному статусу; source/файлы читаются из нативного
 рецепта и layout. Локальные artifacts могут отсутствовать; проверка полноты скачанных
-пакетов сохраняется. InstalledRecord.is_editable показывает происхождение записи.
+пакетов сохраняется. Record.is_editable показывает происхождение записи.
 
 ManifestFile — адаптер manifest.yml, не обязательный формат flow. Install читает существующий
 lockfile, отдельный lock разрешает объявления заново. CLI не добавляет зависимости,
@@ -141,7 +141,6 @@ uv run --frozen pytest tests/performance -m performance --benchmark-compare
 cache без публичных remotes. Окружение процесса и пользовательский cache не меняются.
 
 ```python
-from coreref.api.graph import Graph
 from coreref.api.records import LocalRecord, Ref
 from coreref.testing import environment
 
@@ -162,10 +161,7 @@ def test_flow(tmp_path, monkeypatch):
         workspace = sandbox.workspace()
         workspace.add(cpu.source, record=cpu)
         monkeypatch.chdir(workspace.path.parent)
-        graph = Graph(
-            sandbox.catalog, LocalRecord(Ref("soc.top.rtl.default/1.0")), dependencies=(cpu.ref,)
-        )
-        assert graph.get_with_sources()[0].is_editable
+        assert sandbox.catalog.get_with_sources(cpu.ref).is_editable
 ```
 
 `Sandbox.package()` создаёт новый набор входов при каждом вызове: `sources` —
@@ -208,8 +204,8 @@ def test_package_graph(tmp_path):
         published = sandbox.publish_set(records, dependencies=links)
 
         # Чистый клиент скачивает рецепты с Conan server, исходники — из Git origins.
-        graph = Graph(sandbox.new_catalog(), published["top"].ref)
-        assert len(graph.get_with_sources()) == 4
+        reader = sandbox.new_catalog()
+        assert reader.info(published["top"].ref).ref == published["top"].ref
 ```
 
 Ключи `records` — произвольные короткие имена, не Conan Ref. Через них `dependencies`
@@ -244,7 +240,8 @@ with environment(tmp_path / "infra", namespace="soc") as env:
 `package(ref, source=existing_directory)` использует готовые исходники без изменения
 их Git-состояния; `sources={...}` создаёт новые.
 `Sandbox.publish(record, dependencies=(published.ref, ...), lockfile=...)`
-публикует одну запись; готовый локальный Graph также можно передать вместо record. В публикации набора значения
+публикует одну запись.
+В публикации набора значения
 `dependencies` могут смешивать короткие имена и уже опубликованные `Ref`.
 `ref(component, version="1.0", view="rtl", type="default")` использует namespace окружения.
 `project(..., dependencies=(...))` сразу записывает зависимости; параметр `path`
@@ -319,7 +316,7 @@ def test_soc(tmp_path):
             record = project.record
             catalog.publish(record, dependencies=project.dependencies)
         soc = ManifestFile(env.projects / "soc/manifest.yml")
-        assert len(soc.resolve(env.catalog).get_with_sources()) == 2
+        assert all(env.catalog.get_with_sources(ref).source for ref in soc.dependencies)
 ```
 
 `projects` указывает на исходное дерево; `env.projects` — отдельная рабочая копия
@@ -416,12 +413,9 @@ repositories — пустой tuple. `EnvironmentOptions` описывает т�
 from coreref.testing import trace_operations
 
 with trace_operations() as trace:
-    graph.get_with_sources()
+    record = catalog.get_with_sources(cpu.ref)
 assert trace.installs == 1
-
-with trace_operations() as cached:
-    graph.get_with_sources()
-assert cached.commands == ()
+assert record.source is not None
 ```
 
 `commands` содержит снимок аргументов SDK-команд; `installs` — число попыток install,

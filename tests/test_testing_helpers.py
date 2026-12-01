@@ -8,7 +8,7 @@ import pytest
 from dulwich import porcelain
 from dulwich.repo import Repo
 
-from coreref.api.graph import Graph
+from coreref._internal.dependency_graph import Graph
 from coreref.api.records import LocalRecord, Ref
 from coreref.testing import LocalServer, Sandbox, environment, git_repository, git_upstream
 

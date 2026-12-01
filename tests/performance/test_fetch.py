@@ -7,8 +7,8 @@ from functools import partial
 import pytest
 from pytest_benchmark.fixture import BenchmarkFixture
 
-from coreref.api.graph import Graph
-from coreref.api.records import InstalledRecord
+from coreref._internal.dependency_graph import Graph
+from coreref.api.records import Record
 from tests.performance.support import Content, Registry, check_files, fetch, graph_setup
 
 pytestmark = [pytest.mark.performance, pytest.mark.conan_remote]
@@ -37,7 +37,7 @@ def test_full_tree(
     assert all((r.source is not None) == (sources and r.has_source) for r in records)
 
 
-def incremental_fetch(graph: Graph) -> tuple[InstalledRecord, ...]:
+def incremental_fetch(graph: Graph) -> tuple[Record, ...]:
     selected = graph.ordered_refs(graph.requirements[-1])
     first = graph.get_with_sources(selected)
     remaining = tuple(

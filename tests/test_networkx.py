@@ -5,9 +5,9 @@ from __future__ import annotations
 import networkx as nx
 import pytest
 
+from coreref._internal.dependency_graph import Graph
 from coreref.api.catalog import Catalog
 from coreref.api.errors import InvalidPackage
-from coreref.api.graph import Graph
 from tests.helpers import graph_json, local_record, release
 
 

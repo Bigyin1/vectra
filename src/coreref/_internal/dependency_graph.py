@@ -9,14 +9,14 @@ from typing import TYPE_CHECKING
 
 import networkx as nx
 
-from .errors import CatalogError, InvalidPackage
-from .query import SearchQuery
-from .records import InstalledRecord, LocalRecord, Record, Ref
+from ..api.errors import CatalogError, InvalidPackage
+from ..api.query import SearchQuery
+from ..api.records import LocalRecord, Record, Ref
 
 # NetworkX generics are provided by stubs, not its runtime classes.
 if TYPE_CHECKING:
-    from .._internal.package import LocalPackage
-    from .catalog import Catalog
+    from ..api.catalog import Catalog
+    from .package import LocalPackage
 
     _RefGraph = nx.DiGraph[Ref]
 else:
@@ -108,13 +108,18 @@ class Graph:
             neighbors[source].append(target)
         return {ref: tuple(targets) for ref, targets in neighbors.items()}
 
-    def _publish(self) -> InstalledRecord:
+    def _publish(self) -> Record:
         if self._local is None:
             raise InvalidPackage(
                 "Only a local graph can be published; use a LocalRecord for a new package"
             )
         _ = self.record
+        self._catalog._client.require_remote()
         return self._local.publish(resolved=self._package.graph)
+
+    def artifact(self) -> Record:
+        """Fetch only the binary of this resolved published root."""
+        return self._package.artifact()
 
     @property
     def requirements(self) -> tuple[Ref, ...]:
@@ -138,7 +143,7 @@ class Graph:
         refs: tuple[Ref, ...] | None = None,
         *,
         filters: SearchQuery | None = None,
-    ) -> tuple[InstalledRecord, ...]:
+    ) -> tuple[Record, ...]:
         """Fetch selected files, or all registry/editable nodes in dependency-first order."""
         return self._get(refs, filters, with_sources=False)
 
@@ -147,13 +152,13 @@ class Graph:
         refs: tuple[Ref, ...] | None = None,
         *,
         filters: SearchQuery | None = None,
-    ) -> tuple[InstalledRecord, ...]:
+    ) -> tuple[Record, ...]:
         """Fetch files and sources; omitted refs select registry/editable nodes, leaves first."""
         return self._get(refs, filters, with_sources=True)
 
     def _get(
         self, refs: tuple[Ref, ...] | None, filters: SearchQuery | None, *, with_sources: bool
-    ) -> tuple[InstalledRecord, ...]:
+    ) -> tuple[Record, ...]:
         if refs is None:
             refs = tuple(
                 record.ref
@@ -209,6 +214,3 @@ class Graph:
         return tuple(
             nx.lexicographical_topological_sort(graph.subgraph(reachable).reverse(copy=False))
         )
-
-
-__all__ = ["Graph"]

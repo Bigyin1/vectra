@@ -12,6 +12,7 @@ from coreref.api.catalog import Catalog
 def test_public_models_import_independently_of_conan(catalog: Catalog) -> None:
     code = dedent("""
         import sys
+        from importlib.util import find_spec
         from pathlib import Path
 
         from coreref import api
@@ -35,7 +36,10 @@ def test_public_models_import_independently_of_conan(catalog: Catalog) -> None:
         assert str(offline) == "public.offline.rtl.default/v1"
         assert "conan" not in sys.modules
 
-        from coreref.api.graph import Graph
+        from coreref.api.rtl import macro_artifacts, source_list
+        assert callable(source_list) and callable(macro_artifacts)
+        assert find_spec("coreref.api.graph") is None
+        assert not hasattr(records, "InstalledRecord")
         assert "conan" not in sys.modules
 
         from coreref.api import catalog
@@ -52,10 +56,6 @@ def test_public_models_import_independently_of_conan(catalog: Catalog) -> None:
         assert stored.ref == record.ref
         assert stored.payload["views"] == ("rtl", "timing")
         assert instance.search(query.SearchQuery()) == (stored,)
-        assert Graph(instance, record.ref).dependencies() == ()
-        resolved = Graph(instance, local)
-        assert isinstance(resolved.records[0], records.LocalRecord)
-        assert resolved.record is local
         assert local.payload is manifest
         assert local.payload == {"views": ["rtl", "timing"]}
         try:

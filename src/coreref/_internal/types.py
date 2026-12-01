@@ -92,6 +92,12 @@ class NativeNode(Protocol):
     @property
     def conanfile(self) -> NativePackage: ...
 
+    @property
+    def package_id(self) -> str | None: ...
+
+    @property
+    def prev(self) -> str | None: ...
+
 
 class NativeGraph(Protocol):
     @property

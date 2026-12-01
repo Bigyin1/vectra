@@ -27,7 +27,7 @@ def test_soc_cpu_stdlib_from_ordinary_directories(tmp_path: Path) -> None:
             published[name] = publisher.publish(record, dependencies=project.dependencies)
         reader = env.new_catalog()
         soc = ManifestFile(env.projects / "soc/manifest.yml")
-        graph = soc.resolve(reader)
+        graph = soc._resolve(reader)
         records = {record.ref.component: record for record in graph.get_with_sources()}
         assert set(records) == {"cpu", "stdlib"}
         assert records["cpu"].source is not None
@@ -60,7 +60,7 @@ def test_project_copy_preserves_custom_manifest_and_can_be_editable(
     for name in ("stdlib", "cpu"):
         ManifestFile(projects / name / "manifest.yml").add_to_workspace(workspace)
     monkeypatch.chdir(projects / "soc")
-    records = ManifestFile(projects / "soc/manifest.yml").resolve(catalog).get_with_sources()
+    records = ManifestFile(projects / "soc/manifest.yml")._resolve(catalog).get_with_sources()
     assert all(record.is_editable for record in records)
     assert {record.source for record in records} == {projects / "stdlib", projects / "cpu"}
     assert not (projects / "stdlib/.git").exists()
@@ -171,7 +171,7 @@ def test_inline_packages_and_projects_can_extend_a_directory_fixture(tmp_path: P
         )
         published = catalog.publish(generated, dependencies=(dependency.ref,))
         consumer = env.project(env.ref("inline-soc"), dependencies=(published.ref,))
-        installed = consumer.resolve(env.new_catalog()).get_with_sources()
+        installed = consumer._resolve(env.new_catalog()).get_with_sources()
         assert {record.ref.component for record in installed} == {"generated", "stdlib"}
         result = next(record for record in installed if record.ref == published.ref)
         assert result.files["report.txt"].read_text() == "inline result"

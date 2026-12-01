@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from copy import copy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import ClassVar, Protocol, TypeAlias, runtime_checkable
@@ -194,7 +195,7 @@ class LocalRecord:
 
 
 class Record:
-    """Immutable package metadata, without paths to installed contents."""
+    """Package metadata and, when fetched, its local files and source checkout."""
 
     def __init__(
         self,
@@ -210,6 +211,9 @@ class Record:
         self._payload: JSON = deepfreeze(json.loads(json.dumps(payload, allow_nan=False)))
         self._file_names = tuple(sorted(file_names))
         self._has_source = has_source
+        self._files: Mapping[str, Path] | None = None
+        self._source: Path | None = None
+        self._is_editable = False
 
     @property
     def ref(self) -> Ref:
@@ -243,71 +247,57 @@ class Record:
     def __hash__(self) -> int:
         return hash((self.ref, self.payload, self.file_names, self.has_source))
 
-    def to_dict(self) -> dict[str, JSON]:
-        """Expose metadata for inspection or CLI output."""
-        return {
-            "ref": self.ref.to_dict(),
-            "payload": self.payload,
-            "file_names": self.file_names,
-            "has_source": self.has_source,
-        }
-
-
-class InstalledRecord(Record):
-    """Package metadata with all packaged files available and optional fetched sources."""
-
-    def __init__(
-        self,
-        record: Record,
-        *,
-        files: Mapping[str, Path] | None = None,
-        source: Path | None = None,
-        is_editable: bool = False,
-    ) -> None:
-        # Metadata is already detached and immutable; reuse it without serializing again.
-        self._ref = record.ref
-        self._payload = record.payload
-        self._file_names = record.file_names
-        self._has_source = record.has_source
-        self._files = frozendict(files or {})
-        self._source = source
-        self._is_editable = is_editable
-        if set(self.file_names) != set(self.files):
-            raise ValueError("Installed files must match the declared file names")
-        if source is not None and not self.has_source:
-            raise ValueError("The package declares no SCM source")
-
     @property
     def source(self) -> Path | None:
+        """The available checkout, including a working directory selected by Conan."""
         return self._source
 
     @property
     def files(self) -> Mapping[str, Path]:
-        return self._files
+        """Local paths to fetched package contents, keyed by their published names."""
+        return self._files if self._files is not None else frozendict()
 
     @property
     def is_editable(self) -> bool:
         """Whether Conan selected a working directory instead of a cached package."""
         return self._is_editable
 
-    @property
-    def sources_ready(self) -> bool:
-        """Whether sources are available or the package declares none."""
-        return not self.has_source or self.source is not None
+    def _with_contents(
+        self,
+        *,
+        files: Mapping[str, Path] | None = None,
+        source: Path | None = None,
+        is_editable: bool = False,
+    ) -> Record:
+        paths = frozendict(files or {})
+        if set(self.file_names) != set(paths):
+            raise ValueError("Installed files must match the declared file names")
+        if source is not None and not self.has_source:
+            raise ValueError("The package declares no SCM source")
+        record = copy(self)
+        record._files = paths
+        record._source = source
+        record._is_editable = is_editable
+        return record
 
     def to_dict(self) -> dict[str, JSON]:
-        """Include paths only in installed inspection snapshots."""
-        value = super().to_dict()
-        value["files"] = {name: str(path) for name, path in self.files.items()}
-        value["is_editable"] = self.is_editable
+        """Include local paths when contents have been fetched."""
+        result: dict[str, JSON] = {
+            "ref": self.ref.to_dict(),
+            "payload": self.payload,
+            "file_names": self.file_names,
+            "has_source": self.has_source,
+        }
+        if self._files is not None:
+            result["files"] = {name: str(path) for name, path in self._files.items()}
+            result["is_editable"] = self.is_editable
         if self.source is not None:
-            value["source"] = str(self.source)
-        return value
+            result["source"] = str(self.source)
+        return result
 
 
 __all__ = [
     "JSON",
-    "InstalledRecord",
     "JSONSerializable",
     "LocalRecord",
     "Record",

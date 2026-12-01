@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
+from coreref._internal.dependency_graph import Graph
 from coreref.api.catalog import Catalog
-from coreref.api.graph import Graph
 from coreref.api.records import LocalRecord, Ref
 
 pytestmark = pytest.mark.conan_remote
@@ -32,4 +32,4 @@ def test_publish_and_lockfile_stay_in_original_project_after_chdir(
     assert graph.lockfile == first / "deps.lock"
     assert graph.create_lockfile() == first / "deps.lock"
     assert not (second / "deps.lock").exists()
-    assert catalog.publish(graph).files["result"].read_text() == "first artifact"
+    assert graph._publish().files["result"].read_text() == "first artifact"

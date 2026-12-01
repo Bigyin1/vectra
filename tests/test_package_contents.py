@@ -9,12 +9,12 @@ from unittest.mock import patch
 
 import pytest
 
+from coreref._internal.dependency_graph import Graph
 from coreref._internal.types import NativeGraph
 from coreref.api.catalog import Catalog
 from coreref.api.errors import InvalidPackage
-from coreref.api.graph import Graph
 from coreref.api.query import SearchQuery
-from coreref.api.records import InstalledRecord, LocalRecord, Record, Ref
+from coreref.api.records import LocalRecord, Record, Ref
 from coreref.testing import LocalServer
 from tests.test_models import UserPayload
 
@@ -41,7 +41,7 @@ def test_metadata_operations_leave_artifacts_on_the_server(
     with patch.object(reader._client, "run", wraps=reader._client.run) as commands:
         metadata = reader.info(ref)
         assert type(metadata) is Record and metadata.file_names == ("cpu.lib",)
-        assert not hasattr(metadata, "files") and not hasattr(metadata, "source")
+        assert not metadata.files and metadata.source is None
         assert reader.search(SearchQuery()) == tuple(
             sorted((leaf, parent), key=lambda item: item.ref)
         )
@@ -55,7 +55,6 @@ def test_metadata_operations_leave_artifacts_on_the_server(
         assert not any(path.is_dir() for path in reader._client.home.rglob("artifacts"))
         assert not any(call.args[0] == "install" for call in commands.call_args_list)
         ready = graph.get((ref,))[0]
-        assert isinstance(ready, InstalledRecord)
         assert ready.files["cpu.lib"].read_bytes() == artifact.read_bytes()
         assert graph.get((ref,))[0] is ready
         assert sum(call.args[0] == "install" for call in commands.call_args_list) == 1
@@ -101,12 +100,12 @@ def test_source_presence_and_source_readiness_are_distinct(
     )
     metadata = catalog.info(record.ref)
     assert type(metadata) is Record and metadata.has_source
-    assert record.has_source and record.source is None and not record.sources_ready
+    assert record.has_source and record.source is None
     fetched = catalog.get_with_sources(record.ref)
-    assert fetched.has_source and fetched.source is not None and fetched.sources_ready
+    assert fetched.has_source and fetched.source is not None
     assert (fetched.source / "cpu.sv").is_file()
     empty = catalog.publish(LocalRecord(Ref.from_fields("soc", "empty", "be", "lib-lef", "1.0")))
-    assert not empty.has_source and empty.source is None and empty.sources_ready
+    assert not empty.has_source and empty.source is None
     output = json.loads(json.dumps(fetched.to_dict()))
     assert output["source"] == str(fetched.source)
 
@@ -133,7 +132,7 @@ def test_missing_package_file_is_not_reported_as_installed(
 )
 def test_metadata_and_installed_fields_are_read_only(attribute: str) -> None:
     metadata = Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"), {"value": [1]})
-    ready = InstalledRecord(metadata)
+    ready = metadata._with_contents()
     if attribute in ("ref", "payload", "file_names", "has_source"):
         with pytest.raises(AttributeError):
             setattr(metadata, attribute, None)
@@ -145,15 +144,15 @@ def test_metadata_and_installed_fields_are_read_only(attribute: str) -> None:
 def test_installed_record_requires_the_declared_contents() -> None:
     ref = Ref.from_fields("soc", "cpu", "be", "lib-lef", "1.0")
     with pytest.raises(ValueError, match="declared file names"):
-        InstalledRecord(Record(ref, file_names=("missing",)))
+        Record(ref, file_names=("missing",))._with_contents()
     with pytest.raises(ValueError, match="no SCM source"):
-        InstalledRecord(Record(ref), source=Path("/source"))
+        Record(ref)._with_contents(source=Path("/source"))
 
 
 def test_installation_reuses_the_immutable_payload() -> None:
     payload = UserPayload({"nested": [1, 2]})
     metadata = Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"), payload)
-    ready = InstalledRecord(metadata)
+    ready = metadata._with_contents()
     assert payload.calls == 1
     assert ready.payload is metadata.payload
 

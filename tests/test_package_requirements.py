@@ -6,9 +6,9 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from coreref._internal.dependency_graph import Graph
 from coreref._internal.recipe import LocalRecipe
 from coreref.api.errors import Conflict, InvalidPackage
-from coreref.api.graph import Graph
 from coreref.api.query import SearchQuery
 from coreref.api.records import LocalRecord, Record, Ref
 from coreref.testing import LocalServer, Sandbox
@@ -46,8 +46,8 @@ def test_project_resolves_and_publishes_the_declared_exact_version(
     assert project.dependencies == (requirement,)
     lock = project.create_lockfile(env.catalog)
     env.publish(LocalRecord(Ref("shared.stdlib/2.0")))
-    assert project.resolve(env.catalog, update=True).requirements == (first.ref,)
-    locked = project.resolve(env.catalog)
+    assert project._resolve(env.catalog, update=True).requirements == (first.ref,)
+    locked = project._resolve(env.catalog)
     assert locked.lockfile == lock and locked.requirements == (first.ref,)
     assert locked.get()[0].files["rtl.sv"].read_text() == "first"
     project.record.source = None
@@ -68,9 +68,9 @@ def _publish_locked_block(env: Sandbox, component: str, version: str) -> Ref:
     block = env.project(env.ref(component), dependencies=(library.ref.without_revision(),))
     block.record.source = None
     block.create_lockfile(env.catalog)
-    graph = block.resolve(env.catalog)
+    graph = block._resolve(env.catalog)
     assert graph.requirements == (library.ref,)
-    return env.publish(graph).ref
+    return graph._publish().ref
 
 
 @pytest.mark.conan_remote

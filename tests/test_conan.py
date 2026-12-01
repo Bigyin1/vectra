@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from coreref._internal.dependency_graph import Graph
 from coreref._internal.recipe import LocalRecipe
 from coreref._internal.references import (
     from_conan_reference,
@@ -16,7 +17,6 @@ from coreref._internal.references import (
 )
 from coreref.api.catalog import Catalog
 from coreref.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
-from coreref.api.graph import Graph
 from coreref.api.query import SearchQuery
 from coreref.api.records import Record, Ref
 from coreref.testing import configured_home

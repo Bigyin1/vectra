@@ -1,48 +1,42 @@
-"""Run with ``uv run python -m examples.conan_macro``; uses an owned local server."""
-
-from __future__ import annotations
+"""Run with ``uv run python -m examples.conan_macro`` using a local Conan server."""
 
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from coreref.api.catalog import Catalog
-from coreref.api.graph import Graph
-from coreref.api.query import SearchQuery
-from coreref.api.records import LocalRecord, Ref
-from coreref.testing import local_server
+from coreref.api.records import Ref
+from coreref.api.rtl import macro_artifacts, source_list
+from coreref.testing import environment
 
 
 def main() -> None:
     with (
-        TemporaryDirectory(prefix="coreref-example-") as directory,
-        local_server(Path(directory) / "server") as server,
+        TemporaryDirectory(prefix="coreref-example-") as temporary,
+        environment(Path(temporary)) as sandbox,
     ):
-        catalog = Catalog(server.configure(Path(directory) / "cache"))
-        rtl = catalog.publish(LocalRecord(Ref.from_fields("soc1", "cpu", "rtl", "default", "2.3")))
-        intermediate = catalog.publish(
-            LocalRecord(Ref.from_fields("tools", "dft-run", "dft", "default", "3.0")),
+        cpu = sandbox.package(
+            Ref("demo.cpu/1.0"),
+            sources={
+                "module.yaml": "modules: {cpu: {exported: true, rtl_src: [cpu.sv]}}\n",
+                "cpu.sv": "module cpu; endmodule\n",
+            },
+        )
+        cpu.payload = {"rtl": {"kind": "hard-macro", "top": "cpu"}}
+        rtl = sandbox.publish(cpu)
+        sandbox.publish(
+            sandbox.package(
+                Ref("demo.cpu.be.lib-lef/1.0"),
+                files={"cpu.lib": "library(cpu) {}\n", "cpu.lef": "MACRO cpu\nEND cpu\n"},
+            ),
             dependencies=(rtl.ref,),
         )
-        inputs = Path(directory) / "inputs"
-        inputs.mkdir()
-        lib, lef = inputs / "cpu.lib", inputs / "cpu.lef"
-        lib.write_text("library(cpu) {}\n")
-        lef.write_text("MACRO cpu\nEND cpu\n")
-        catalog.publish(
-            LocalRecord(
-                Ref.from_fields("soc1", "cpu", "be", "lib-lef", "4.0"),
-                {"corner": "tt"},
-                files={"cpu.lib": lib, "cpu.lef": lef},
-            ),
-            dependencies=(intermediate.ref,),
+        project = sandbox.project(Ref("demo.soc/1.0"), dependencies=(rtl.ref,))
+        (project.path.parent / "module.yaml").write_text(
+            "modules: {soc: {deps: {external: [{name: demo.cpu, imports: [cpu]}]}}}\n"
         )
-        for result in catalog.search(SearchQuery.for_component(rtl.ref, view="be", type="lib-lef")):
-            print(result.ref)
-            print(result.to_dict())
-            graph = Graph(catalog, result.ref)
-            installed = graph.get((graph.record.ref,))[0]
-            print(f"{len(graph.records)} nodes, {graph.networkx.number_of_edges()} edges")
-            print(installed.files["cpu.lib"].read_text().strip())
+        reader = sandbox.new_catalog()
+        sources = source_list(reader, project, "soc", exclude_macros=True)
+        for artifact in macro_artifacts(reader, sources, "lib-lef"):
+            print(artifact.ref, sorted(artifact.files))
 
 
 if __name__ == "__main__":

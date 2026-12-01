@@ -10,10 +10,10 @@ import pytest
 import yaml  # type: ignore[import-untyped]
 from dulwich.repo import Repo
 
+from coreref._internal.dependency_graph import Graph
 from coreref._internal.recipe import LocalRecipe, StoredRecipe
 from coreref.api.catalog import Catalog
 from coreref.api.errors import CatalogError, InvalidPackage, NotFound
-from coreref.api.graph import Graph
 from coreref.api.query import SearchQuery
 from coreref.api.records import LocalRecord, Record, Ref
 from tests.helpers import local_record, resolve_published

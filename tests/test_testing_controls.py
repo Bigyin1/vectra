@@ -5,8 +5,8 @@ from unittest.mock import patch
 
 import pytest
 
+from coreref._internal.dependency_graph import Graph
 from coreref.api.errors import CatalogError
-from coreref.api.graph import Graph
 from coreref.api.query import SearchQuery
 from coreref.testing import LocalServer, Sandbox, local_server, trace_operations
 
