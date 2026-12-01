@@ -10,6 +10,7 @@ from ..packages import (
     DftRtlPackage,
     DftSimulationPackage,
     NetlistPackage,
+    OutputKind,
     ScanTclPackage,
 )
 from ..runtime import StageContext
@@ -27,8 +28,9 @@ class DftInsertionStage(StageContext):
         rtl = self.upstream_package(RtlPackage)
         return rtl.sources(self._catalog, exclude_macros=True, lockfile=self.lockfile)
 
-    def run(self, directory: Path) -> dict[str, Path]:
-        return self._write_stub_outputs(directory, rtl_sources=self.rtl_sources.files)
+    def run(self, directory: Path) -> dict[OutputKind, Path]:
+        outputs = {OutputKind.DFT_RTL: directory / "dft.sv"}
+        return self._write_stub_outputs(outputs, rtl_sources=self.rtl_sources.files)
 
 
 class ScanTclStage(StageContext):
@@ -41,8 +43,9 @@ class ScanTclStage(StageContext):
     def netlist(self) -> Path:
         return self.upstream_package(NetlistPackage).netlist
 
-    def run(self, directory: Path) -> dict[str, Path]:
-        return self._write_stub_outputs(directory, netlist=self.netlist)
+    def run(self, directory: Path) -> dict[OutputKind, Path]:
+        outputs = {OutputKind.SCAN_TCL: directory / "scan.tcl"}
+        return self._write_stub_outputs(outputs, netlist=self.netlist)
 
 
 class DftSimulationStage(StageContext):
@@ -59,9 +62,10 @@ class DftSimulationStage(StageContext):
     def atpg_simulation_data(self) -> Path:
         return self.upstream_package(BackendResultPackage).atpg_simulation_data
 
-    def run(self, directory: Path) -> dict[str, Path]:
+    def run(self, directory: Path) -> dict[OutputKind, Path]:
+        outputs = {OutputKind.VECTORS: directory / "vectors.json"}
         return self._write_stub_outputs(
-            directory, netlist=self.netlist, atpg_simulation_data=self.atpg_simulation_data
+            outputs, netlist=self.netlist, atpg_simulation_data=self.atpg_simulation_data
         )
 
 

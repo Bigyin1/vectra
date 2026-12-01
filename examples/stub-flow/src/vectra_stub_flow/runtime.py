@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
@@ -18,7 +17,7 @@ from vectra.api.recipes import PackageRecipe
 from vectra.api.records import JSON, LocalRecord, Record, Ref
 from vectra.api.rtl import RtlPackage, SourceList
 
-from .packages import StageName, ToolPackage
+from .packages import OutputKind, StageName, ToolPackage
 
 InputPackage: TypeAlias = RtlPackage | ToolPackage
 PackageT = TypeVar("PackageT", bound=InputPackage)
@@ -77,8 +76,8 @@ class StageContext(ABC):
         return None
 
     @abstractmethod
-    def run(self, directory: Path) -> dict[str, Path]:
-        """Use the stage's inputs and return output names with their paths."""
+    def run(self, directory: Path) -> dict[OutputKind, Path]:
+        """Produce output files and return their roles and paths."""
 
     @cached_property
     def _metadata(self) -> dict[str, JSON]:
@@ -105,21 +104,21 @@ class StageContext(ABC):
         return metadata
 
     def _write_stub_outputs(
-        self, directory: Path, **tool_inputs: Path | tuple[Path, ...]
-    ) -> dict[str, Path]:
-        """Write a JSON receipt for each declared stub output."""
+        self, outputs: dict[OutputKind, Path], **tool_inputs: Path | tuple[Path, ...]
+    ) -> dict[OutputKind, Path]:
+        """Write a JSON receipt to each path chosen by the stub stage."""
         inputs = {
             name: value.name if isinstance(value, Path) else [path.name for path in value]
             for name, value in tool_inputs.items()
         }
         receipt = {**self._metadata, "tool_inputs": inputs}
-        outputs = self.result.output_names(self.rtl_ref.component)
-        files = {name: directory / name for name in outputs}
-        for name, path in files.items():
+        for path in outputs.values():
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(
-                json.dumps({**receipt, "output": name}, sort_keys=True), encoding="utf-8"
+                json.dumps({**receipt, "output": path.name}, sort_keys=True),
+                encoding="utf-8",
             )
-        return files
+        return outputs
 
 
 StageT = TypeVar("StageT", bound=StageContext)
@@ -149,13 +148,29 @@ def _stage_context(catalog: Catalog, recipe: PackageRecipe, stage: type[StageT])
 
 
 def _input_summary(package: InputPackage | Record | MacroInput) -> dict[str, JSON]:
-    return {
-        "ref": str(package.ref),
-        "files": {
-            name: hashlib.sha256(path.read_bytes()).hexdigest()
-            for name, path in package.files.items()
-        },
+    return {"ref": str(package.ref), "files": tuple(sorted(package.files))}
+
+
+def _stage_record(
+    ref: Ref,
+    metadata: dict[str, JSON],
+    outputs: dict[OutputKind, Path],
+    *,
+    package_type: type[ToolPackage],
+) -> LocalRecord:
+    """Bind each output role to its published file name."""
+    qualify = len({path.name for path in outputs.values()}) != len(outputs)
+    roles = {
+        kind.value: f"{kind.value}/{path.name}" if qualify else path.name
+        for kind, path in outputs.items()
     }
+    files = {roles[kind.value]: path for kind, path in outputs.items()}
+    external_names = frozenset(
+        roles[kind.value] for kind in package_type.external_outputs if kind in outputs
+    )
+    return LocalRecord(
+        ref, {**metadata, "outputs": roles}, files=files, external_names=external_names
+    )
 
 
 def publish_stage(catalog: Catalog, recipe: PackageRecipe, stage: type[StageContext]) -> Record:
@@ -167,8 +182,13 @@ def publish_stage(catalog: Catalog, recipe: PackageRecipe, stage: type[StageCont
     rtl = context.rtl_ref
     output = context.result.stage.ref(rtl.namespace, rtl.component, version=rtl.version)
     with TemporaryDirectory(prefix="vectra-stub-stage-") as temporary:
-        files = context.run(Path(temporary))
-        record = LocalRecord(output, metadata, files=files)
+        directory = Path(temporary)
+        outputs = context.run(directory)
+        record = _stage_record(output, metadata, outputs, package_type=context.result)
+        if any(record.files[name].is_relative_to(directory) for name in record.external_names):
+            raise InvalidPackage(
+                "External outputs must be stored outside the stage's temporary directory"
+            )
         return recipe.publish(catalog, record=record, dependencies=requirements)
 
 

@@ -37,7 +37,7 @@ class Publication:
         self.record = record
         self.requirements = tuple(sorted(requirements))
         self._digests = {}
-        for name, path in record.files.items():
+        for name, path in record._packaged_files.items():
             artifact = Path(name)
             if artifact.is_absolute() or ".." in artifact.parts or not artifact.parts:
                 raise InvalidPackage("Artifact would escape the package directory")
@@ -52,7 +52,7 @@ class Publication:
 
     def copy_files(self, directory: Path) -> None:
         directory = directory.resolve()
-        for name, path in self.record.files.items():
+        for name, path in self.record._packaged_files.items():
             destination = directory / name
             if not destination.resolve().is_relative_to(directory):
                 raise InvalidPackage("Artifact would escape the package directory")
@@ -143,6 +143,7 @@ class StoredRecipe:
             value["payload"],
             file_names=self._read_file_names(value.get("files", [])),
             has_source=has_source,
+            _external_files=self._read_external_files(value.get("external_files", {})),
         )
 
     def _read_file_names(self, names: object) -> tuple[str, ...]:
@@ -153,6 +154,17 @@ class StoredRecipe:
         if any(not path.resolve().is_relative_to(folder.resolve()) for path in files.values()):
             raise ValueError("Artifact would escape the package directory")
         return tuple(files)
+
+    @staticmethod
+    def _read_external_files(value: object) -> dict[str, Path]:
+        if not isinstance(value, dict):
+            raise ValueError("External files must be a mapping")
+        files = {}
+        for name, path in value.items():
+            if not isinstance(name, str) or not isinstance(path, str):
+                raise ValueError("External file names and paths must be strings")
+            files[name] = Path(path)
+        return files
 
     def installed(self, package: NativePackage, *, with_sources: bool) -> Record:
         """Read paths from the native package, keeping editable paths outside the cache."""
@@ -173,7 +185,7 @@ class StoredRecipe:
                     name: (
                         directory / Path(paths.get(name, f"artifacts/{name}")).expanduser()
                     ).resolve()
-                    for name in self.record.file_names
+                    for name in self.record._packaged_names
                 },
             )
         files = self._installed_files(package)
@@ -185,7 +197,7 @@ class StoredRecipe:
         return self.record._with_contents(source=source, files=files)
 
     def _installed_files(self, package: NativePackage) -> dict[str, Path]:
-        if not self.record.file_names:
+        if not self.record._packaged_names:
             return {}
         if package.package_folder is None:
             raise CatalogError("Package files are unavailable")
@@ -196,7 +208,7 @@ class StoredRecipe:
 
     def _files_in(self, package_folder: Path) -> dict[str, Path]:
         folder = package_folder / "artifacts"
-        files = {name: folder / name for name in self.record.file_names}
+        files = {name: folder / name for name in self.record._packaged_names}
         if any(not path.is_file() for path in files.values()):
             raise InvalidPackage("Installed package is missing a declared file")
         return files

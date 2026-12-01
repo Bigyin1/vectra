@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from copy import copy
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import ClassVar, Protocol, TypeAlias, runtime_checkable
 
 from frozendict import deepfreeze, frozendict
+
+from .errors import InvalidPackage
 
 JSON: TypeAlias = (
     bool | int | float | str | Mapping[str, "JSON"] | list["JSON"] | tuple["JSON", ...] | None
@@ -31,7 +33,6 @@ class Ref:
 
     def __init__(self, reference: str) -> None:
         from .._internal.references import parse_package_name, to_conan_reference
-        from .errors import InvalidPackage
 
         try:
             logical, _, revision = reference.partition("#")
@@ -60,7 +61,6 @@ class Ref:
         revision: str | None = None,
     ) -> Ref:
         """Construct from separate coordinates using the same canonical text parser."""
-        from .errors import InvalidPackage
 
         if version is None:
             raise InvalidPackage("A reference requires a version")
@@ -169,6 +169,17 @@ class Ref:
         return Ref(str(self).partition("#")[0])
 
 
+def _validate_external_files(files: Mapping[str, Path], embedded: Iterable[str]) -> None:
+    if files.keys() & embedded:
+        raise InvalidPackage("An artifact name cannot be both packaged and external")
+    for name, path in files.items():
+        artifact = Path(name)
+        if artifact.is_absolute() or not artifact.parts or ".." in artifact.parts:
+            raise InvalidPackage(f"Invalid external artifact name: {name!r}")
+        if not isinstance(path, Path) or not path.is_absolute():
+            raise InvalidPackage(f"External artifact {name!r} requires an absolute path")
+
+
 @dataclass
 class LocalRecord:
     """Mutable metadata and file paths prepared during one CLI command."""
@@ -178,9 +189,19 @@ class LocalRecord:
     payload: JSON | JSONSerializable = None
     source: Path | None = None
     files: dict[str, Path] = field(default_factory=dict)
+    external_names: frozenset[str] = frozenset()
+
+    @property
+    def _packaged_files(self) -> dict[str, Path]:
+        return {name: path for name, path in self.files.items() if name not in self.external_names}
 
     def to_json(self) -> str:
-        """Prepare portable package metadata, excluding local source and artifact paths."""
+        """Serialize package metadata and paths to external artifacts."""
+        if self.external_names - self.files.keys():
+            raise InvalidPackage("External artifact names refer to undeclared files")
+        packaged = self._packaged_files
+        external = {name: self.files[name] for name in self.external_names}
+        _validate_external_files(external, packaged)
         payload = self.payload
         if isinstance(payload, JSONSerializable):
             payload = json.loads(payload.to_json())
@@ -189,8 +210,10 @@ class LocalRecord:
             "ref": self.ref.without_revision().to_dict(),
             "payload": payload,
         }
-        if self.files:
-            value["files"] = tuple(sorted(self.files))
+        if packaged:
+            value["files"] = tuple(sorted(packaged))
+        if external:
+            value["external_files"] = {name: str(path) for name, path in external.items()}
         return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
@@ -204,12 +227,16 @@ class Record:
         *,
         file_names: tuple[str, ...] = (),
         has_source: bool = False,
+        _external_files: Mapping[str, Path] | None = None,
     ) -> None:
         if isinstance(payload, JSONSerializable):
             payload = json.loads(payload.to_json())
         self._ref = ref
         self._payload: JSON = deepfreeze(json.loads(json.dumps(payload, allow_nan=False)))
-        self._file_names = tuple(sorted(file_names))
+        self._packaged_names = tuple(sorted(file_names))
+        self._external_files: Mapping[str, Path] = frozendict(_external_files or {})
+        _validate_external_files(self._external_files, self._packaged_names)
+        self._file_names = tuple(sorted((*self._packaged_names, *self._external_files)))
         self._has_source = has_source
         self._files: Mapping[str, Path] | None = None
         self._source: Path | None = None
@@ -237,15 +264,18 @@ class Record:
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Record):
             return NotImplemented
-        return (self.ref, self.payload, self.file_names, self.has_source) == (
+        return (self.ref, self.payload, self.file_names, self.has_source, self._external_files) == (
             other.ref,
             other.payload,
             other.file_names,
             other.has_source,
+            other._external_files,
         )
 
     def __hash__(self) -> int:
-        return hash((self.ref, self.payload, self.file_names, self.has_source))
+        return hash(
+            (self.ref, self.payload, self.file_names, self.has_source, self._external_files)
+        )
 
     @property
     def source(self) -> Path | None:
@@ -254,7 +284,7 @@ class Record:
 
     @property
     def files(self) -> Mapping[str, Path]:
-        """Local paths to fetched package contents, keyed by their published names."""
+        """Available paths to package artifacts, keyed by their published names."""
         return self._files if self._files is not None else frozendict()
 
     @property
@@ -269,13 +299,13 @@ class Record:
         source: Path | None = None,
         is_editable: bool = False,
     ) -> Record:
-        paths = frozendict(files or {})
-        if set(self.file_names) != set(paths):
+        paths = files or {}
+        if set(self._packaged_names) != paths.keys():
             raise ValueError("Installed files must match the declared file names")
         if source is not None and not self.has_source:
             raise ValueError("The package declares no SCM source")
         record = copy(self)
-        record._files = paths
+        record._files = frozendict({**paths, **self._external_files})
         record._source = source
         record._is_editable = is_editable
         return record

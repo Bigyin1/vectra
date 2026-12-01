@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from importlib import import_module
 from pathlib import Path
@@ -19,6 +18,7 @@ from vectra.api.query import SearchQuery
 from vectra.api.records import Record, Ref
 from vectra.api.rtl import RtlKind, RtlMetadata, RtlPackage, macro_artifacts
 from vectra.testing import LocalServer, Sandbox
+from vectra.testing.catalog import FIXTURE_RECIPE
 from vectra.testing.configuration import configured_home
 
 _EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "stub-flow"
@@ -127,7 +127,7 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
     assert synth_lint["upstream"] == synth_receipt["upstream"]
     assert synth_lint["stage_dependencies"] == synth_receipt["stage_dependencies"]
     assert synth_lint["macros"] == synth_receipt["macros"]
-    assert synth_receipt["upstream"]["dft-rtl"]["files"]["dft.sv"]
+    assert "dft.sv" in synth_receipt["upstream"]["dft-rtl"]["files"]
     assert synth_receipt["tool_inputs"] == {"rtl": "dft.sv"}
     assert "tool_inputs" not in synth_lint
     assert (
@@ -192,10 +192,7 @@ def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
         "netlist": "routed.v",
         "atpg_simulation_data": atpg_data.name,
     }
-    assert (
-        vectors["upstream"]["route"]["files"][atpg_data.name]
-        == hashlib.sha256(atpg_data.read_bytes()).hexdigest()
-    )
+    assert atpg_data.name in vectors["upstream"]["route"]["files"]
 
 
 def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Ref]) -> None:
@@ -218,10 +215,7 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
     route = json.loads(packages.BackendResultPackage(reader.get(soc["route"])).gds.read_text())
     assert route["macros"]["demo.cpu"] == {
         "ref": str(cpu_route.ref),
-        "files": {
-            path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-            for path in (cpu_route.gds, cpu_route.lef, cpu_route.liberty)
-        },
+        "files": sorted(path.name for path in (cpu_route.gds, cpu_route.lef, cpu_route.liberty)),
     }
 
 
@@ -230,9 +224,7 @@ def _check_backend_dependencies(reader: Catalog, refs: dict[str, Ref]) -> None:
     expected_scripts = {
         "demo.backend-scripts": {
             "ref": str(scripts.ref),
-            "files": {
-                "common.tcl": hashlib.sha256(scripts.files["common.tcl"].read_bytes()).hexdigest()
-            },
+            "files": ["common.tcl"],
         },
     }
     for stage, filename in (("synth", "netlist.v"), ("route", "soc.gds")):
@@ -321,7 +313,7 @@ def test_typed_package_rejects_another_stage_or_missing_artifact(
 
     record = Record(ref, {"stage": "route", "rtl_anchor": "demo.cpu/1.0"})
     layout = packages.BackendResultPackage(record)
-    with pytest.raises(InvalidPackage, match=r"does not provide cpu\.gds"):
+    with pytest.raises(InvalidPackage, match="does not provide gds"):
         _ = layout.gds
 
 
@@ -329,12 +321,13 @@ def test_typed_package_rejects_another_stage_or_missing_artifact(
 def test_scan_tcl_stage_runs_with_typed_netlist_input(tmp_path: Path) -> None:
     packages = import_module("vectra_stub_flow.packages")
     stage = import_module("vectra_stub_flow.dft.stages").ScanTclStage
-    netlist = tmp_path / "netlist.v"
+    netlist = tmp_path / "tool" / "chosen-netlist.v"
+    netlist.parent.mkdir()
     netlist.write_text("module cpu; endmodule\n")
     rtl = Ref("demo.cpu/1.0")
     record = Record(
         Ref("demo.cpu.be.netlist/1.0"),
-        {"stage": "synth", "rtl_anchor": str(rtl)},
+        {"stage": "synth", "rtl_anchor": str(rtl), "outputs": {"netlist": netlist.name}},
         file_names=(netlist.name,),
     )._with_contents(files={netlist.name: netlist})
     context = stage(
@@ -345,10 +338,44 @@ def test_scan_tcl_stage_runs_with_typed_netlist_input(tmp_path: Path) -> None:
         tmp_path / "conan.lock",
     )
     assert context.netlist == netlist
-    (output,) = context.run(tmp_path).values()
-    receipt = json.loads(output.read_text())
+    outputs = context.run(tmp_path)
+    assert outputs.keys() == {packages.OutputKind.SCAN_TCL}
+    receipt = json.loads(outputs[packages.OutputKind.SCAN_TCL].read_text())
     assert receipt["tool_inputs"] == {"netlist": netlist.name}
     assert receipt["rtl_anchor"] == str(rtl)
+
+
+@pytest.mark.conan_remote
+@pytest.mark.usefixtures("stub_clis")
+def test_stage_outputs_bind_file_roles_to_paths_and_keep_nfs_links(
+    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    packages = import_module("vectra_stub_flow.packages")
+    runtime = import_module("vectra_stub_flow.runtime")
+    monkeypatch.setattr(
+        packages.BackendResultPackage,
+        "external_outputs",
+        frozenset({packages.OutputKind.GDS}),
+    )
+    atpg_data = tmp_path / "tool" / "result.data"
+    atpg_data.parent.mkdir()
+    atpg_data.write_bytes(b"simulation setup")
+    nfs = tmp_path / "nfs" / "result.data"
+    local = runtime._stage_record(
+        Ref("demo.cpu.be.result/1.0"),
+        {"stage": "route", "rtl_anchor": "demo.cpu/1.0"},
+        {packages.OutputKind.GDS: nfs, packages.OutputKind.ATPG_SIMULATION_DATA: atpg_data},
+        package_type=packages.BackendResultPackage,
+    )
+    published = catalog.publish(FIXTURE_RECIPE, local)
+    package = packages.BackendResultPackage(catalog.get(published.ref))
+
+    assert package.gds == nfs
+    assert package.atpg_simulation_data.name == atpg_data.name
+    assert package.atpg_simulation_data.read_bytes() == b"simulation setup"
+    assert package.files["gds/result.data"] == package.gds
+    assert package.files["atpg-simulation-data/result.data"] == package.atpg_simulation_data
+    assert runtime._input_summary(package)["files"] == tuple(sorted(package.files))
 
 
 @pytest.mark.parametrize(

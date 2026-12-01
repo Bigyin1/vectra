@@ -68,7 +68,7 @@ class StoredPackage:
             return self.resolved_graph(None).fetch((self.ref,), with_sources=with_sources)[0]
         recipe = self.recipe()
         fetch_source = with_sources and recipe.has_source
-        if not recipe.record.file_names and not fetch_source:
+        if not recipe.record._packaged_names and not fetch_source:
             return recipe.record._with_contents()
         graph = ResolvedConanGraph(
             self._client.install((recipe.reference,), {recipe.reference: fetch_source})
@@ -118,7 +118,7 @@ class PackageGraph:
         recipe = self._recipes[ref]
         if recipe.is_editable:
             return self._fetched[ref]
-        if not recipe.record.file_names:
+        if not recipe.record._packaged_names:
             return recipe.record._with_contents()
         directory = self._client.download_binary(self.graph.binary_reference(ref))
         return recipe.artifact(directory)
@@ -138,7 +138,7 @@ class PackageGraph:
             if not self._needs_fetch(ref, with_sources=with_sources):
                 continue
             recipe = self._recipes[ref]
-            if recipe.record.file_names or (with_sources and recipe.has_source):
+            if recipe.record._packaged_names or (with_sources and recipe.has_source):
                 required.append(recipe)
             else:
                 ready[ref] = recipe.record._with_contents()
@@ -270,13 +270,13 @@ class LocalPackage:
             raise InvalidPackage("A local package root must not specify a revision")
         if record.source is not None:
             record.source = record.source.expanduser().absolute()
-        for name, path in record.files.items():
+        for name, path in record._packaged_files.items():
             record.files[name] = path.expanduser().absolute()
         return record
 
     def _publication_record(self) -> LocalRecord:
         files: dict[str, Path] = {}
-        for name, path in self.record.files.items():
+        for name, path in self.record._packaged_files.items():
             local = self._local_path(path)
             if not local.is_file():
                 raise InvalidPackage(f"Artifact is not a regular file: {path}")
@@ -288,7 +288,7 @@ class LocalPackage:
             source = self._local_path(source)
             if not source.is_dir():
                 raise InvalidPackage("Git source path must be a repository directory")
-        return replace(self.record, source=source, files=files)
+        return replace(self.record, source=source, files={**self.record.files, **files})
 
     def _export(self, path: Path, output: Path, *, lockfile: Path | None) -> Record:
         native = self._client.export_package(path, lockfile=lockfile, output=output)

@@ -25,6 +25,20 @@ class ArtifactType(str, Enum):
     VECTORS = "vectors"
 
 
+class OutputKind(str, Enum):
+    """Logical file roles within stage results."""
+
+    DFT_RTL = "dft-rtl"
+    NETLIST = "netlist"
+    SCAN_TCL = "scan-tcl"
+    GDS = "gds"
+    LIBERTY = "liberty"
+    LEF = "lef"
+    ROUTED_NETLIST = "routed-netlist"
+    ATPG_SIMULATION_DATA = "atpg-simulation-data"
+    VECTORS = "vectors"
+
+
 class StageName(str, Enum):
     """Stage identifiers with the corresponding Conan package coordinates."""
 
@@ -60,7 +74,7 @@ class ToolPackage:
     stage: ClassVar[StageName]
     team: ClassVar[Team]
     artifact_type: ClassVar[ArtifactType | None]
-    outputs: ClassVar[tuple[str, ...]]
+    external_outputs: ClassVar[frozenset[OutputKind]] = frozenset()
 
     def __init__(self, record: Record) -> None:
         payload = record.payload
@@ -71,6 +85,10 @@ class ToolPackage:
             raise InvalidPackage(f"{record.ref} is missing the RTL reference")
         self._record = record
         self.rtl_ref = Ref(anchor)
+        outputs = payload.get("outputs", {})
+        if not isinstance(outputs, Mapping):
+            raise InvalidPackage(f"{record.ref} has invalid output metadata")
+        self._outputs = outputs
 
     @property
     def ref(self) -> Ref:
@@ -80,91 +98,77 @@ class ToolPackage:
     def files(self) -> Mapping[str, Path]:
         return self._record.files
 
-    def _file(self, name: str) -> Path:
-        try:
-            return self.files[name]
-        except KeyError as error:
-            raise InvalidPackage(f"Package {self.ref} does not provide {name}") from error
-
-    @classmethod
-    def output_names(cls, component: str) -> tuple[str, ...]:
-        return tuple(name.format(component=component) for name in cls.outputs)
+    def _file(self, kind: OutputKind) -> Path:
+        name = self._outputs.get(kind.value)
+        if isinstance(name, str):
+            path = self.files.get(name)
+            if path is not None:
+                return path
+        raise InvalidPackage(f"Package {self.ref} does not provide {kind.value}")
 
 
 class DftRtlPackage(ToolPackage):
     stage = StageName.DFT_RTL
     team = stage.team
     artifact_type = stage.artifact_type
-    outputs = ("dft.sv",)
 
     @property
     def rtl(self) -> Path:
-        return self._file("dft.sv")
+        return self._file(OutputKind.DFT_RTL)
 
 
 class NetlistPackage(ToolPackage):
     stage = StageName.SYNTH
     team = stage.team
     artifact_type = stage.artifact_type
-    outputs = ("netlist.v",)
 
     @property
     def netlist(self) -> Path:
-        return self._file("netlist.v")
+        return self._file(OutputKind.NETLIST)
 
 
 class ScanTclPackage(ToolPackage):
     stage = StageName.SCAN_TCL
     team = stage.team
     artifact_type = stage.artifact_type
-    outputs = ("scan.tcl",)
 
     @property
     def scan_tcl(self) -> Path:
-        return self._file("scan.tcl")
+        return self._file(OutputKind.SCAN_TCL)
 
 
 class BackendResultPackage(ToolPackage):
     stage = StageName.ROUTE
     team = stage.team
     artifact_type = stage.artifact_type
-    _atpg_simulation_file = "atpg-sim-input.json"
-    outputs = (
-        "{component}.gds",
-        "{component}.lib",
-        "{component}.lef",
-        "routed.v",
-        _atpg_simulation_file,
-    )
 
     @property
     def gds(self) -> Path:
-        return self._file(f"{self.ref.component}.gds")
+        return self._file(OutputKind.GDS)
 
     @property
     def liberty(self) -> Path:
-        return self._file(f"{self.ref.component}.lib")
+        return self._file(OutputKind.LIBERTY)
 
     @property
     def lef(self) -> Path:
-        return self._file(f"{self.ref.component}.lef")
+        return self._file(OutputKind.LEF)
 
     @property
     def routed_netlist(self) -> Path:
-        return self._file("routed.v")
+        return self._file(OutputKind.ROUTED_NETLIST)
 
     @property
     def atpg_simulation_data(self) -> Path:
         """Backend handoff data for ATPG vector simulation."""
-        return self._file(self._atpg_simulation_file)
+        return self._file(OutputKind.ATPG_SIMULATION_DATA)
 
 
 class DftSimulationPackage(ToolPackage):
     stage = StageName.DFT_SIM
     team = stage.team
     artifact_type = stage.artifact_type
-    outputs = ("vectors.json",)
 
     @property
     def vectors(self) -> Path:
-        return self._file("vectors.json")
+        return self._file(OutputKind.VECTORS)

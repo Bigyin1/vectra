@@ -60,8 +60,9 @@ route = catalog.read_recipe("backend/route/conanfile.py")
 result = route.publish(catalog, record=backend_result, dependencies=(rtl.ref,))
 ```
 
-Если артефакты лежат на NFS, flow может сохранить ссылки в `payload` и прочитать
-их через `result.payload`. Упакованные файлы доступны через `result.files`.
+Для GDS на NFS передайте его абсолютный путь в `files["cpu.gds"]` при
+создании `LocalRecord` и отметьте `external_names=frozenset({"cpu.gds"})`.
+Потребитель в обоих случаях получает путь через `result.files["cpu.gds"]`.
 
 ## Несколько результатов в одном проекте
 
