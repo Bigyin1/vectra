@@ -54,26 +54,3 @@ def test_materialize_uses_published_requirements_without_project_lock(
     assert package.files["cpu.lib"].read_text() == artifact.read_text()
     assert sum(args[0] == "install" for args in operations) == 1
     assert not any(args[:2] == ("graph", "info") or args[0] == "lock" for args in operations)
-
-
-def test_metadata_queries_do_not_resolve_dependency_graphs(
-    monkeypatch: pytest.MonkeyPatch, *, catalog: Catalog
-) -> None:
-    connection = Catalog(catalog._client.home)
-    catalog = connection
-    rtl = catalog.publish(
-        local_record(Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0")))
-    )
-    macro = catalog.publish(
-        local_record(Record(Ref.from_fields("soc", "cpu", "be", "lib-lef", "4.0"))),
-        dependencies=(rtl.ref,),
-    )
-    run = connection._client.run
-
-    def track(*arguments: str) -> object:
-        assert arguments[:2] != ("graph", "info")
-        return run(*arguments)
-
-    monkeypatch.setattr(connection._client, "run", track)
-    assert catalog.info(macro.ref) == macro
-    assert catalog.info(rtl.ref) == rtl

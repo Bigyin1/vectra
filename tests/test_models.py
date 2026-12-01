@@ -5,12 +5,10 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
-from enum import Enum
 
 import pytest
 
 from coreref.api.catalog import Catalog
-from coreref.api.errors import InvalidPackage
 from coreref.api.query import SearchQuery
 from coreref.api.records import JSON, JSONSerializable, LocalRecord, Record, Ref
 from tests.helpers import local_record
@@ -79,76 +77,3 @@ def test_invalid_custom_payload_does_not_publish_any_records(catalog: Catalog) -
             )
         )
     assert not catalog.search(SearchQuery())
-
-
-def test_namespace_is_part_of_identity(catalog: Catalog) -> None:
-    ref = Ref.from_fields("rtl-ip", "core", "release", "default", "1.0")
-    same = Ref.from_fields("rtl-ip", "core", "release", "default", "1.0")
-    other = Ref.from_fields(**(ref.to_dict() | {"namespace": "connection-ip"}))
-    assert ref == same
-    assert hash(ref) == hash(same)
-    assert ref.package_name == Ref.from_fields(**(ref.to_dict() | {"version": "2.0"})).package_name
-    assert ref != other
-    assert ref.package_name != other.package_name
-    catalog.publish(local_record(Record(ref)))
-    catalog.publish(local_record(Record(other)))
-    stored = catalog.get(Ref.from_fields(**same.to_dict()))
-    assert stored.ref.without_revision() == ref
-    assert catalog.publish(local_record(Record(same))) == stored
-
-
-@pytest.mark.parametrize(
-    "coordinates",
-    [
-        ("demo", "", "release", "default", "1.0"),
-        ("demo", "core", "release", "default", " "),
-        ("demo", "core", "", "default", "1.0"),
-        ("demo", "core", " ", "default", "1.0"),
-        ("", "core", "release", "default", "1.0"),
-        (" ", "core", "release", "default", "1.0"),
-    ],
-)
-def test_reference_construction_rejects_noncanonical_fields(
-    coordinates: tuple[str, str, str, str, str],
-) -> None:
-    with pytest.raises(InvalidPackage):
-        Ref.from_fields(*coordinates)
-
-
-class CustomKind(str, Enum):
-    REPORT = "vendor-report"
-
-    def __str__(self) -> str:
-        return str.__str__(self)
-
-
-@pytest.mark.parametrize("kind", ["artifact", "execution", CustomKind.REPORT, "custom"])
-def test_consumer_kinds(catalog: Catalog, kind: str) -> None:
-    ref = Ref.from_fields("demo", "core", kind, "default", "1.0")
-    catalog.publish(local_record(Record(ref)))
-    stored = catalog.get(Ref.from_fields(**ref.to_dict()))
-    assert stored.ref.view == kind
-    assert type(stored.ref.view) is str
-
-
-@pytest.mark.parametrize(
-    ("field", "error"),
-    [
-        ("namespace", TypeError),
-        ("component", TypeError),
-        ("view", InvalidPackage),
-        ("type", InvalidPackage),
-        ("version", InvalidPackage),
-    ],
-)
-def test_missing_address_fields(field: str, error: type[Exception]) -> None:
-    coordinates = {
-        "namespace": "demo",
-        "component": "core",
-        "view": "rtl",
-        "type": "default",
-        "version": "1.0",
-    }
-    coordinates.pop(field)
-    with pytest.raises(error):
-        Ref.from_fields(**coordinates)

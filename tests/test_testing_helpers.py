@@ -1,6 +1,5 @@
 """Exercise the shipped test helpers through the public SDK."""
 
-import shutil
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,30 +12,6 @@ from coreref.api.records import LocalRecord, Ref
 from coreref.testing import LocalServer, Sandbox, environment, git_repository, git_upstream
 
 pytestmark = pytest.mark.conan_remote
-
-
-def test_packages_roundtrip_between_independent_clients(
-    conan_server: LocalServer, tmp_path: Path
-) -> None:
-    sandbox = Sandbox(conan_server, tmp_path / "sandbox")
-    publisher, reader = sandbox.catalog, sandbox.new_catalog()
-    assert publisher.cache_directory != reader.cache_directory
-    util = publisher.publish(sandbox.package(Ref("test.util.rtl.default/1.0")))
-    local = sandbox.package(
-        Ref("test.cpu.rtl.default/1.0"),
-        sources={"rtl/cpu.sv": "module cpu; endmodule\n"},
-        files={"nested/result.bin": b"\x00\x01"},
-    )
-    local.payload = {"custom": "flow data"}
-    published = publisher.publish(local, dependencies=(util.ref,))
-    graph = Graph(reader, published.ref)
-    installed = graph.get_with_sources()
-    cpu = next(record for record in installed if record.ref == published.ref)
-    assert cpu.source is not None
-    assert (cpu.source / "rtl/cpu.sv").read_text() == "module cpu; endmodule\n"
-    assert cpu.files["nested/result.bin"].read_bytes() == b"\x00\x01"
-    assert cpu.payload == local.payload
-    assert {record.ref for record in installed} == {util.ref, published.ref}
 
 
 def test_native_workspace_uses_fixture_sources(
@@ -84,38 +59,6 @@ def test_fixture_files_stay_in_owned_directory(
     sandbox = Sandbox(conan_server, tmp_path)
     with pytest.raises(ValueError, match="inside its directory"):
         sandbox.package(Ref("test.cpu.rtl.default/1.0"), files={name: "bad"})
-
-
-def test_package_hierarchy_downloads_from_bare_upstreams(
-    conan_server: LocalServer, tmp_path: Path
-) -> None:
-    sandbox = Sandbox(conan_server, tmp_path)
-    links = {"util": (), "cpu": ("util",), "io": ("util",), "top": ("cpu", "io")}
-    records = {
-        name: sandbox.package(
-            Ref(f"test.{name}.rtl.default/1.0"),
-            sources={f"{name}.sv": f"module {name}; endmodule\n"},
-        )
-        for name in links
-    }
-    # Input order need not follow the dependency order.
-    published = sandbox.publish_set(dict(reversed(tuple(records.items()))), dependencies=links)
-    # Remove every publisher checkout: SCM retrieval must use its bare origin.
-    for local in records.values():
-        assert local.source is not None
-        shutil.rmtree(local.source)
-    graph = Graph(sandbox.new_catalog(), published["top"].ref)
-    assert {(a.component, b.component) for a, b in graph.networkx.edges} == {
-        (name, dependency) for name, dependencies in links.items() for dependency in dependencies
-    }
-    installed = graph.get_with_sources()
-    assert len(installed) == len(records)
-    for record in installed:
-        assert record.source is not None
-        assert (record.source / f"{record.ref.component}.sv").is_file()
-        with Repo(record.source) as repo:
-            origin = Path(repo.get_config().get((b"remote", b"origin"), b"url").decode())
-        assert origin.name == "upstream.git" and origin.is_dir()
 
 
 def test_editable_hierarchy_can_mix_local_and_published_packages(

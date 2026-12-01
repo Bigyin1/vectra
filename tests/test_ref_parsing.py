@@ -70,3 +70,8 @@ def test_from_fields_does_not_reinterpret_embedded_separators(fields: dict[str, 
     }
     with pytest.raises(InvalidPackage):
         Ref.from_fields(**(coordinates | fields))
+
+
+def test_from_fields_requires_an_exact_version() -> None:
+    with pytest.raises(InvalidPackage, match="requires a version"):
+        Ref.from_fields("soc", "cpu")

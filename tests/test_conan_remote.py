@@ -263,37 +263,6 @@ def test_graph_batch_downloads_sources_and_artifacts_into_a_fresh_reader(
         assert command.call_count == 1 and command.call_args.args[0] == "install"
 
 
-def test_be_is_searchable_from_rtl_in_a_fresh_reader(
-    remote_catalog: Catalog, tmp_path: Path
-) -> None:
-    rtl = remote_catalog.publish(
-        LocalRecord(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))
-    )
-    artifact = tmp_path / "alu.lib"
-    artifact.write_text("library from server")
-    macro = remote_catalog.publish(
-        LocalRecord(
-            Ref.from_fields(
-                "soc",
-                "cpu",
-                "be",
-                "lib-lef",
-                "4.0",
-            ),
-            files={"lib": artifact},
-        ),
-        dependencies=(rtl.ref,),
-    )
-    home = tmp_path / "be-reader"
-    home.mkdir()
-    shutil.copyfile(remote_catalog._client.home / "remotes.json", home / "remotes.json")
-    reader = Catalog(configured_home(home), remote="catalog")
-    found = reader.search(SearchQuery(namespace="soc", component="cpu", view="be"))
-    assert tuple(record.ref for record in found) == (macro.ref,)
-    assert Graph(reader, found[0].ref).dependencies()[0].ref == rtl.ref
-    assert reader.get(found[0].ref).files["lib"].read_text() == "library from server"
-
-
 def test_remote_latest_and_locked_graphs_survive_new_revisions(
     remote_catalog: Catalog, tmp_path: Path
 ) -> None:

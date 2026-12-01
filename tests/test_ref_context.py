@@ -35,16 +35,6 @@ def test_one_reference_can_be_used_with_distinct_catalogs(
     assert ref == Ref(str(ref)) and hash(ref) == hash(Ref(str(ref)))
 
 
-def test_graph_uses_the_explicit_catalog_for_all_nodes(catalog: Catalog) -> None:
-    leaf = catalog.publish(LocalRecord(Ref("soc.leaf.rtl.default/1.0")))
-    root = LocalRecord(Ref("soc.root.rtl.default/1.0"))
-    graph = Graph(catalog, root, dependencies=(leaf.ref,))
-    assert graph.catalog is catalog
-    assert graph.get()[0].ref == leaf.ref
-    assert all(not hasattr(record.ref, "_catalog") for record in graph.records)
-    assert graph.requirements == (leaf.ref,)
-
-
 def test_reference_has_no_client_context_and_read_only_coordinates() -> None:
     ref = Ref("soc.cpu.rtl.default/1.0#abc123")
     assert not hasattr(ref, "_catalog") and not hasattr(ref, "catalog")

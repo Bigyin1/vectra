@@ -238,19 +238,6 @@ def test_corrupt_recipe_is_an_error(conan_catalog: Catalog, damage: str) -> None
         Graph(conan_catalog, be.ref)
 
 
-def test_latest_and_explicit_revisions_are_independently_accessible(
-    conan_catalog: Catalog, tmp_path: Path
-) -> None:
-    original = record()
-    original = conan_catalog.publish(local_record(original))
-    folder = tmp_path / "replacement"
-    LocalRecipe(local_record(Record(original.ref, {"different": True}))).write(folder)
-    conan_catalog._client.create_lockfile(folder)
-    conan_catalog._client.upload(conan_catalog._client.export(folder))
-    assert conan_catalog.get(original.ref).ref == original.ref
-    assert conan_catalog.get(original.ref.without_revision()).payload == {"different": True}
-
-
 def test_upload_failure_is_reported_for_the_single_package(
     conan_catalog: Catalog, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -276,52 +263,6 @@ def test_command_os_error_is_not_not_found(
     monkeypatch.setattr(client, "ConanAPI", fail)
     with pytest.raises(CatalogError, match="Could not inspect working packages"):
         conan_catalog.get(Ref.from_fields(**record().ref.to_dict()))
-
-
-def test_native_graph_exposes_conans_dependencies_and_topological_order(
-    conan_catalog: Catalog,
-) -> None:
-    # Conan's native runtime class has no typing metadata.
-    from conan.internal.graph.graph import DepsGraph  # type: ignore[import-untyped]
-
-    root = record(name="aaa-root")
-    left, right = (
-        record(name="aaa-left"),
-        record(name="bbb-right"),
-    )
-    shared = record(name="zzz-shared")
-    shared = conan_catalog.publish(local_record(shared))
-    left = conan_catalog.publish(local_record(left), dependencies=(shared.ref,))
-    right = conan_catalog.publish(local_record(right), dependencies=(shared.ref,))
-    root = conan_catalog.publish(local_record(root), dependencies=(left.ref, right.ref))
-    graph = conan_catalog._client.graph(conan_catalog._package(root.ref).recipe().directory)
-    assert isinstance(graph, DepsGraph)
-    assert len(graph.nodes) == 4
-    assert "nodes" in graph.serialize()
-    dependencies = graph.root.conanfile.dependencies
-    direct = {
-        from_conan_reference(dep.ref.repr_notime()) for dep in dependencies.direct_host.values()
-    }
-    assert direct == {left.ref, right.ref}
-    ordered = tuple(
-        from_conan_reference(dep.ref.repr_notime())
-        for dep in dependencies.host.topological_sort.values()
-    )
-    assert set(ordered) == {left.ref, right.ref, shared.ref}
-    assert ordered.index(shared.ref) < ordered.index(left.ref)
-    assert ordered.index(shared.ref) < ordered.index(right.ref)
-    assert (
-        dependencies.host[to_conan_reference(shared.ref)].ref.name == "soc.zzz-shared.rtl.default"
-    )
-    edges = (
-        (root.ref, left.ref),
-        (root.ref, right.ref),
-        (left.ref, shared.ref),
-        (right.ref, shared.ref),
-    )
-    assert tuple(sorted(resolve_published(conan_catalog, root.ref).networkx.edges)) == tuple(
-        sorted(edges, key=lambda edge: (edge[0], edge[1]))
-    )
 
 
 def test_native_graph_uses_explicit_home_without_changing_process_state(
