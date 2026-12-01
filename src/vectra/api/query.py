@@ -17,7 +17,7 @@ class SearchQuery:
 
     namespace: str | None = None
     component: str | None = None
-    view: str | None = None
+    team: str | None = None
     type: str | None = None
     version: str | None = None
     revision: str | None = None
@@ -27,7 +27,7 @@ class SearchQuery:
         cls,
         ref: Ref,
         *,
-        view: str | None = None,
+        team: str | None = None,
         type: str | None = None,
         version: str | None = None,
         revision: str | None = None,
@@ -36,7 +36,7 @@ class SearchQuery:
         return cls(
             namespace=ref.namespace,
             component=ref.component,
-            view=view,
+            team=team,
             type=type,
             version=version,
             revision=revision,
@@ -57,8 +57,8 @@ class SearchQuery:
     def _name_pattern(self) -> str:
         namespace = self.namespace or "*"
         component = self.component or "*"
-        if self.view is not None or self.type is not None:
-            return f"{namespace}.{component}.{self.view or '*'}.{self.type or '*'}"
+        if self.team is not None or self.type is not None:
+            return f"{namespace}.{component}.{self.team or '*'}.{self.type or '*'}"
         # A single pattern covers both name lengths. Exact fields are checked after listing.
         return f"{namespace}.{component}*" if self.component else f"{namespace}.*"
 
@@ -67,7 +67,7 @@ class SearchQuery:
         values = {
             "namespace": self.namespace,
             "component": self.component,
-            "view": self.view,
+            "team": self.team,
             "type": self.type,
             "version": self.version,
             "revision": self.revision,

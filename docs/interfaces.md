@@ -6,12 +6,13 @@
 
 ```text
 namespace.component/version[#revision]
-namespace.component.view.type/version[#revision]
+namespace.component.team.type/version[#revision]
 ```
 
-В короткой форме `view` и `type` равны `None`. В длинной форме они задаются вместе.
+В короткой форме `team` и `type` равны `None`. В длинной форме они задают
+команду-владельца и тип результата.
 Например, `soc.cpu/1.0` может обозначать RTL, а `soc.cpu.be.lib-lef/1.0` —
-физические абстракции того же выпуска. Значения `view` и `type` определяет flow.
+физические абстракции того же выпуска. Значения `team` и `type` определяет flow.
 `#revision` закрепляет recipe revision Conan (RREV). Lockfile сохраняет выбранные
 версии и RREV для последующих операций.
 
@@ -21,13 +22,13 @@ namespace.component.view.type/version[#revision]
 | `catalog.info(ref)` | Метаданные пакета без установки файлов |
 | `catalog.get(ref)` | Метаданные и файлы пакета |
 | `catalog.get_with_sources(ref)` | Метаданные, файлы и SCM-исходники |
-| `catalog.publish(record, *, dependencies=(), lockfile=None)` | Публикация одного `LocalRecord`. возвращает `Record` с точным `Ref` |
+| `catalog.publish(record, *, dependencies=(), lockfile=None)` | Публикация одного `LocalRecord`. Возвращает `Record` с точным `Ref` |
 | `catalog.search(query, *, all_revisions=False)` | Метаданные пакетов, соответствующих фильтру |
 | `catalog.search_refs(query, *, all_revisions=False)` | Ссылки по тому же фильтру без загрузки рецептов |
 
-`SearchQuery` фильтрует по точным значениям `namespace`, `component`, `view`, `type`,
+`SearchQuery` фильтрует по точным значениям `namespace`, `component`, `team`, `type`,
 `version` и `revision`. `None` пропускает поле. `SearchQuery.for_component(ref, ...)`
-берёт `namespace` и `component` из `ref`. остальные поля можно задать отдельно.
+берёт `namespace` и `component` из `ref`. Остальные поля можно задать отдельно.
 Запрос без совпадений возвращает пустой результат. Создание `Ref` и `SearchQuery`
 не обращается к кэшу или реестру.
 
@@ -39,7 +40,7 @@ namespace.component.view.type/version[#revision]
 
 `LocalRecord(ref, payload=None, source=None, files={...})` — вход для публикации.
 `source` задаёт корень Git, а `files` сопоставляет публикуемые имена локальным файлам.
-CoreRef сохраняет SCM-координаты в Conan и упаковывает объявленные файлы. JSON `payload`
+Vectra сохраняет SCM-координаты в Conan и упаковывает объявленные файлы. JSON `payload`
 может содержать дополнительные метаданные, например ссылки на NFS.
 
 `Record` — результат `info`, `get`, `get_with_sources` и `publish`. Метаданные
@@ -51,8 +52,8 @@ CoreRef сохраняет SCM-координаты в Conan и упаковыв
 ## RTL source list и артефакты макроблоков
 
 ```python
-from coreref.api.rtl import macro_artifacts, source_list
-from coreref.tools.manifest import ManifestFile
+from vectra.api.rtl import macro_artifacts, source_list
+from vectra.tools.manifest import ManifestFile
 
 project = ManifestFile("manifest.yml")
 for_sim = source_list(catalog, project, "soc_tb", targets=["SIM"])
@@ -61,7 +62,12 @@ for macro in macro_artifacts(catalog, for_lint, "lib-lef"):
     print(macro.ref, macro.files, macro.payload)
 ```
 
-Вместо манифеста можно передать `Ref` опубликованного RTL. У `SourceList` есть
+Для опубликованного RTL используйте `RtlPackage(catalog.info(ref))` из `vectra.api.rtl`.
+Через `metadata` доступны тип пакета, верхний модуль и таргеты. Метод
+`rtl.sources(catalog, module, targets=..., exclude_macros=True)` разрешает список
+для точной ревизии пакета. Эту же ревизию можно передать в `source_list` напрямую.
+
+У `SourceList` есть
 `pkg_src`, `rtl_src`, `model_src`, `incdirs`, `defines`, объединённый список `files`
 и ссылки `macros` на точные выпуски зависимостей. При `exclude_macros=True` SDK
 останавливает обход на границе каждого макроблока. Модули из общих библиотек
@@ -89,7 +95,7 @@ payload:
 ```
 
 Обязателен `ref` с конкретной версией. Пути в `files` считаются от каталога YAML.
-Из этой же директории CoreRef по умолчанию берёт Git-исходники. Для артефакта без SCM
+Из этой же директории Vectra по умолчанию берёт Git-исходники. Для артефакта без SCM
 flow может установить `project.record.source = None`. Секция `rtl` задаёт метаданные
 soft IP или hard macro и входит в `payload.rtl` публикуемого пакета.
 
@@ -127,11 +133,11 @@ Conan обнаруживает workspace по текущей директори�
 
 ## Команды для CLI flow
 
-Установите `coreref[cli]` и подключите готовые группы Typer.
+Установите `vectra[cli]` и подключите готовые группы Typer.
 
 ```python
 import typer
-from coreref.tools.cli import create_deps_app, create_workspace_app
+from vectra.tools.cli import create_deps_app, create_workspace_app
 
 app = typer.Typer()
 app.add_typer(create_deps_app(), name="deps")

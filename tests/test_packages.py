@@ -10,13 +10,13 @@ import pytest
 import yaml  # type: ignore[import-untyped]
 from dulwich.repo import Repo
 
-from coreref._internal.dependency_graph import Graph
-from coreref._internal.recipe import LocalRecipe, StoredRecipe
-from coreref.api.catalog import Catalog
-from coreref.api.errors import CatalogError, InvalidPackage, NotFound
-from coreref.api.query import SearchQuery
-from coreref.api.records import LocalRecord, Record, Ref
 from tests.helpers import local_record, resolve_published
+from vectra._internal.dependency_graph import Graph
+from vectra._internal.recipe import LocalRecipe, StoredRecipe
+from vectra.api.catalog import Catalog
+from vectra.api.errors import CatalogError, InvalidPackage, NotFound
+from vectra.api.query import SearchQuery
+from vectra.api.records import LocalRecord, Record, Ref
 
 
 @pytest.fixture
@@ -205,7 +205,7 @@ def test_recipe_declares_requires_and_conandata_tracks_scm(
     data = yaml.safe_load((recipe.directory / "conandata.yml").read_text())
     assert record["format"] == 7
     assert set(record) == {"format", "ref", "payload"}
-    assert not (recipe.directory / "coreref.json").exists()
+    assert not (recipe.directory / "vectra.json").exists()
     assert set(data) == {"scm"}
     assert catalog._client.recipe_requirements(recipe.directory) == (str(dependency.ref),)
     assert data["scm"]["commit"] == _commit(checkout)

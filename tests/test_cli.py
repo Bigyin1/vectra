@@ -10,11 +10,11 @@ import pytest
 import typer
 from typer.testing import CliRunner
 
-from coreref.api.catalog import Catalog
-from coreref.api.errors import CatalogError
-from coreref.api.records import LocalRecord, Ref
-from coreref.api.workspace import Workspace
-from coreref.tools.cli import create_deps_app, create_workspace_app
+from vectra.api.catalog import Catalog
+from vectra.api.errors import CatalogError
+from vectra.api.records import LocalRecord, Ref
+from vectra.api.workspace import Workspace
+from vectra.tools.cli import create_deps_app, create_workspace_app
 
 runner = CliRunner()
 

@@ -8,12 +8,12 @@ from unittest.mock import patch
 import networkx as nx
 import pytest
 
-from coreref._internal import recipe as recipe_module
-from coreref._internal.dependency_graph import Graph
-from coreref.api.catalog import Catalog
-from coreref.api.errors import InvalidPackage, NotFound
-from coreref.api.records import LocalRecord, Record, Ref
-from coreref.testing import LocalServer
+from vectra._internal import recipe as recipe_module
+from vectra._internal.dependency_graph import Graph
+from vectra.api.catalog import Catalog
+from vectra.api.errors import InvalidPackage, NotFound
+from vectra.api.records import LocalRecord, Record, Ref
+from vectra.testing import LocalServer
 
 
 def test_published_graph_has_an_exact_root_without_a_consumer_node(catalog: Catalog) -> None:

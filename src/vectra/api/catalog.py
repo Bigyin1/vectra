@@ -38,7 +38,7 @@ class Catalog:
                 try:
                     ref = from_conan_reference(f"{reference}#{revision}")
                 except InvalidPackage:
-                    # A search can include Conan names outside the CoreRef grammar.
+                    # A search can include Conan names outside the Vectra grammar.
                     continue
                 if query.matches_ref(ref):
                     refs.append(ref)

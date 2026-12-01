@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 from pytest_benchmark.fixture import BenchmarkFixture
 
-from coreref._internal.dependency_graph import Graph
 from tests.performance.support import Dataset, Registry, Shape
+from vectra._internal.dependency_graph import Graph
 
 pytestmark = [pytest.mark.performance, pytest.mark.conan_remote]
 _CALL = methodcaller("__call__")

@@ -7,13 +7,13 @@ from unittest.mock import patch
 
 import pytest
 
-from coreref._internal.dependency_graph import Graph
-from coreref._internal.recipe import LocalRecipe
-from coreref.api.catalog import Catalog
-from coreref.api.errors import CatalogError
-from coreref.api.query import SearchQuery
-from coreref.api.records import LocalRecord, Record, Ref
-from coreref.testing import LocalServer
+from vectra._internal.dependency_graph import Graph
+from vectra._internal.recipe import LocalRecipe
+from vectra.api.catalog import Catalog
+from vectra.api.errors import CatalogError
+from vectra.api.query import SearchQuery
+from vectra.api.records import LocalRecord, Record, Ref
+from vectra.testing import LocalServer
 
 
 @pytest.fixture

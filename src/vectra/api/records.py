@@ -26,7 +26,7 @@ class JSONSerializable(Protocol):
 class Ref:
     """Package coordinates independent of any client, cache or registry."""
 
-    _view: str | None
+    _team: str | None
     _type: str | None
 
     def __init__(self, reference: str) -> None:
@@ -38,14 +38,14 @@ class Ref:
             name, self._version = logical.split("/")
             fields = parse_package_name(name)
             self._namespace, self._component, *representation = fields
-            self._view, self._type = representation or (None, None)
+            self._team, self._type = representation or (None, None)
             self._package_name = name
             self._revision = revision or None
             if to_conan_reference(self) != reference:
                 raise ValueError("Noncanonical coordinates")
         except (ValueError, InvalidPackage) as error:
             raise InvalidPackage(
-                f"Expected namespace.component[.view.type]/version[#revision], got {reference!r}"
+                f"Expected namespace.component[.team.type]/version[#revision], got {reference!r}"
             ) from error
 
     @classmethod
@@ -53,7 +53,7 @@ class Ref:
         cls,
         namespace: str,
         component: str,
-        view: str | None = None,
+        team: str | None = None,
         type: str | None = None,
         version: str | None = None,
         *,
@@ -64,16 +64,16 @@ class Ref:
 
         if version is None:
             raise InvalidPackage("A reference requires a version")
-        if (view is None) != (type is None):
-            raise InvalidPackage("Specify both view and type or omit both")
+        if (team is None) != (type is None):
+            raise InvalidPackage("Specify both team and type or omit both")
         name = f"{namespace}.{component}"
-        if view is not None:
-            name = f"{name}.{view}.{type}"
+        if team is not None:
+            name = f"{name}.{team}.{type}"
         reference = f"{name}/{version}"
         if revision is not None:
             reference = f"{reference}#{revision}"
         ref = cls(reference)
-        if ref._identity != (namespace, component, view, type, version, revision):
+        if ref._identity != (namespace, component, team, type, version, revision):
             raise InvalidPackage("Reference separators must not occur within coordinate fields")
         return ref
 
@@ -86,8 +86,8 @@ class Ref:
         return self._component
 
     @property
-    def view(self) -> str | None:
-        return self._view
+    def team(self) -> str | None:
+        return self._team
 
     @property
     def type(self) -> str | None:
@@ -106,7 +106,7 @@ class Ref:
         return (
             self.namespace,
             self.component,
-            self.view,
+            self.team,
             self.type,
             self.version,
             self.revision,
@@ -138,14 +138,14 @@ class Ref:
         return (
             self.namespace,
             self.component,
-            self.view or "",
+            self.team or "",
             self.type or "",
             self.version,
             self.revision or "",
         ) < (
             other.namespace,
             other.component,
-            other.view or "",
+            other.team or "",
             other.type or "",
             other.version,
             other.revision or "",
@@ -158,8 +158,8 @@ class Ref:
             "component": self.component,
             "version": self.version,
         }
-        if self.view is not None and self.type is not None:
-            coordinates.update(view=self.view, type=self.type)
+        if self.team is not None and self.type is not None:
+            coordinates.update(team=self.team, type=self.type)
         if self.revision is not None:
             coordinates["revision"] = self.revision
         return coordinates

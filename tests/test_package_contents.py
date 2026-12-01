@@ -9,14 +9,14 @@ from unittest.mock import patch
 
 import pytest
 
-from coreref._internal.dependency_graph import Graph
-from coreref._internal.types import NativeGraph
-from coreref.api.catalog import Catalog
-from coreref.api.errors import InvalidPackage
-from coreref.api.query import SearchQuery
-from coreref.api.records import LocalRecord, Record, Ref
-from coreref.testing import LocalServer
 from tests.test_models import UserPayload
+from vectra._internal.dependency_graph import Graph
+from vectra._internal.types import NativeGraph
+from vectra.api.catalog import Catalog
+from vectra.api.errors import InvalidPackage
+from vectra.api.query import SearchQuery
+from vectra.api.records import LocalRecord, Record, Ref
+from vectra.testing import LocalServer
 
 
 def test_metadata_operations_leave_artifacts_on_the_server(

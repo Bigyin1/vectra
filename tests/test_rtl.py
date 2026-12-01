@@ -5,13 +5,22 @@ from unittest.mock import patch
 
 import pytest
 
-from coreref.api.catalog import Catalog
-from coreref.api.errors import Conflict, InvalidPackage, NotFound
-from coreref.api.records import Ref
-from coreref.api.rtl import macro_artifacts, source_list
-from coreref.testing import LocalServer, Sandbox, git_repository, git_upstream
-from coreref.testing.configuration import configured_home
-from coreref.tools.manifest import ManifestFile
+from vectra.api.catalog import Catalog
+from vectra.api.errors import Conflict, InvalidPackage, NotFound
+from vectra.api.records import Record, Ref
+from vectra.api.rtl import RtlKind, RtlMetadata, RtlPackage, macro_artifacts, source_list
+from vectra.testing import LocalServer, Sandbox, git_repository, git_upstream
+from vectra.testing.configuration import configured_home
+from vectra.tools.manifest import ManifestFile
+
+
+@pytest.mark.parametrize(
+    ("ref", "has_source"),
+    [("ip.cpu/1.0", False), ("ip.cpu.dft.output/1.0", True)],
+)
+def test_rtl_package_rejects_non_rtl_records(ref: str, has_source: bool) -> None:
+    with pytest.raises(InvalidPackage, match="is not an RTL source package"):
+        RtlPackage(Record(Ref(ref), has_source=has_source))
 
 
 def test_source_order_targets_and_paths_relative_to_each_manifest(tmp_path: Path) -> None:
@@ -142,7 +151,12 @@ def test_published_rtl_source_lists_use_manifest_dependencies(
     published = manifest.publish(catalog)
     assert published.has_source
     assert published.payload == {"rtl": {"kind": "hard-macro", "top": "macro", "targets": ("SYN",)}}
-    assert source_list(catalog, published.ref).files[0].name == "macro_impl.sv"
+    rtl = RtlPackage(catalog.info(published.ref))
+    assert rtl.ref == published.ref
+    assert rtl.source is None
+    assert rtl.metadata == RtlMetadata(RtlKind.HARD_MACRO, "macro", ("SYN",))
+    assert rtl.sources(catalog).files[0].name == "macro_impl.sv"
+    assert RtlPackage(catalog.get_with_sources(published.ref)).source is not None
 
     library = git_repository(
         tmp_path / "library",

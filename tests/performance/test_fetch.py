@@ -7,9 +7,9 @@ from functools import partial
 import pytest
 from pytest_benchmark.fixture import BenchmarkFixture
 
-from coreref._internal.dependency_graph import Graph
-from coreref.api.records import Record
 from tests.performance.support import Content, Registry, check_files, fetch, graph_setup
+from vectra._internal.dependency_graph import Graph
+from vectra.api.records import Record
 
 pytestmark = [pytest.mark.performance, pytest.mark.conan_remote]
 

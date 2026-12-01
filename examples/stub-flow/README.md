@@ -1,6 +1,6 @@
-# Тестовый CoreRef flow
+# Тестовый Vectra flow
 
-`coreref-stub-flow` — отдельно устанавливаемый пакет с CLI для команд RTL, DFT
+`vectra-stub-flow` — отдельно устанавливаемый пакет с CLI для команд RTL, DFT
 и backend. Заглушки на Python записывают в артефакты ссылки на входы и хеши
 файлов. Это позволяет проверять передачу данных между стадиями через Conan.
 
@@ -16,12 +16,12 @@
 
 | CLI | Команда | Путь относительно проекта CPU или SoC | Результат |
 |---|---|---|---|
-| `coreref-stub-rtl` | `publish` | `rtl/manifest.yml` | SCM и метаданные RTL |
-| `coreref-stub-dft` | `dft-rtl` | `dft/dft-rtl/manifest.yml` | `dft.sv` |
-| `coreref-stub-be` | `synth` | `backend/synth/manifest.yml` | `netlist.v` |
-| `coreref-stub-dft` | `scan-tcl` | `dft/scan-tcl/manifest.yml` | `scan.tcl` |
-| `coreref-stub-be` | `route` | `backend/route/manifest.yml` | GDS, LIB, LEF и `routed.v` в одном пакете |
-| `coreref-stub-dft` | `dft-sim` | `dft/dft-sim/manifest.yml` | `vectors.json` |
+| `vectra-stub-rtl` | `publish` | `rtl/manifest.yml` | SCM и метаданные RTL |
+| `vectra-stub-dft` | `dft-rtl` | `dft/dft-rtl/manifest.yml` | `dft.sv` |
+| `vectra-stub-be` | `synth` | `backend/synth/manifest.yml` | `netlist.v` |
+| `vectra-stub-dft` | `scan-tcl` | `dft/scan-tcl/manifest.yml` | `scan.tcl` |
+| `vectra-stub-be` | `route` | `backend/route/manifest.yml` | GDS, LIB, LEF и `routed.v` в одном пакете |
+| `vectra-stub-dft` | `dft-sim` | `dft/dft-sim/manifest.yml` | `vectors.json` |
 
 У каждой команды свои `cli.py` и `stages.py` в одноимённом Python-подпакете.
 Общий код разрешает входы через Conan и публикует результаты. `lint` принимает
@@ -30,14 +30,32 @@
 выбрать конкретный модуль через `lint --module util`. Линт выводит JSON.
 Публикацию выполняют команды стадий.
 
-Из корня CoreRef пакет можно установить в окружение проекта.
+В Python результаты можно открыть через типизированные обёртки из
+`vectra_stub_flow.packages`. Например, `LayoutPackage` предоставляет пути к
+GDS, Liberty, LEF и routed netlist.
+
+```python
+from vectra.api.records import Ref
+from vectra.api.rtl import RtlPackage
+from vectra_stub_flow.packages import LayoutPackage
+
+rtl = RtlPackage(catalog.info(Ref("demo.soc/1.0")))
+layout = LayoutPackage(catalog.get(Ref("demo.soc.be.lib-lef/1.0")))
+print(rtl.metadata, layout.gds, layout.liberty, layout.lef)
+```
+
+Стадии объявляют входные и выходные типы пакетов. Имена стадий, команд и типов
+артефактов внутри flow заданы через `StageName`, `Team` и `ArtifactType`.
+В YAML и Conan эти значения записываются строками.
+
+Из корня Vectra пакет можно установить в окружение проекта.
 
 ```sh
 uv sync --frozen
 uv pip install --no-deps -e examples/stub-flow
-.venv/bin/coreref-stub-rtl --help
-.venv/bin/coreref-stub-dft --help
-.venv/bin/coreref-stub-be --help
+.venv/bin/vectra-stub-rtl --help
+.venv/bin/vectra-stub-dft --help
+.venv/bin/vectra-stub-be --help
 ```
 
 Сквозной тест поднимает локальный Conan-сервер, создаёт Git upstream из готовых
@@ -54,8 +72,8 @@ RTL каталог его манифеста должен быть Git checkout 
 входы с тем же манифестом.
 
 ```sh
-.venv/bin/coreref-stub-be --conan-home path/to/conan-home route \
+.venv/bin/vectra-stub-be --conan-home path/to/conan-home route \
     examples/stub-flow/projects/soc/backend/route/manifest.yml
-.venv/bin/coreref-stub-be --conan-home path/to/conan-home lint \
+.venv/bin/vectra-stub-be --conan-home path/to/conan-home lint \
     examples/stub-flow/projects/soc/backend/route/manifest.yml
 ```

@@ -19,7 +19,7 @@ from .references import from_conan_reference, to_conan_reference
 from .types import NativePackage
 
 _RECIPE_ENV = Environment(
-    loader=PackageLoader("coreref._internal"),
+    loader=PackageLoader("vectra._internal"),
     autoescape=False,  # noqa: S701 - Python literals use repr escaping.
     undefined=StrictUndefined,
     trim_blocks=True,
@@ -158,6 +158,10 @@ class StoredRecipe:
         if any(name in value for name in ("source", "source_path", "scm")):
             raise ValueError("Git source must be stored in Conan SCM metadata")
         coordinates = value["ref"]
+        if isinstance(coordinates, dict) and "view" in coordinates and "team" not in coordinates:
+            # Published recipes may still use the former key for the same coordinate.
+            coordinates = dict(coordinates)
+            coordinates["team"] = coordinates.pop("view")
         ref = Ref(coordinates) if isinstance(coordinates, str) else Ref.from_fields(**coordinates)
         if ref != expected.without_revision():
             raise ValueError("Record coordinates disagree with the recipe")

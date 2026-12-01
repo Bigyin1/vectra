@@ -1,4 +1,4 @@
-# CoreRef
+# Vectra
 
 Экспериментальный Python SDK для каталога аппаратных компонентов на Conan.
 Пакет хранит метаданные, зависимости и файлы; RTL-исходники получает из Git через SCM Conan.
@@ -11,15 +11,15 @@ uv sync --frozen
 ```
 
 ```python
-from coreref.api.catalog import Catalog
-from coreref.api.records import Ref
+from vectra.api.catalog import Catalog
+from vectra.api.records import Ref
 
 catalog = Catalog()
 rtl = Ref("soc.cpu.rtl.default/1.0")
 package = catalog.get_with_sources(rtl)
 ```
 
-Готовый формат проекта — необязательный `manifest.yml`. С дополнением `coreref[cli]`
+Готовый формат проекта — необязательный `manifest.yml`. С дополнением `vectra[cli]`
 доступны группы Typer `deps` и `workspace` для включения в CLI своего flow. Собственные форматы также поддерживаются.
 
 - [Публичный API и связи классов](docs/interfaces.md).
@@ -77,8 +77,8 @@ modules:
 из конфигурации зависимости. Локальные зависимости используют таргеты родительского модуля.
 
 ```python
-from coreref.api.rtl import macro_artifacts, source_list
-from coreref.tools.manifest import ManifestFile
+from vectra.api.rtl import macro_artifacts, source_list
+from vectra.tools.manifest import ManifestFile
 
 project = ManifestFile("manifest.yml")
 local = source_list(catalog, project)

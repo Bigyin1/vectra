@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from coreref.api.catalog import Catalog
-from coreref.testing import LocalServer, Sandbox, configured_home
+from vectra.api.catalog import Catalog
+from vectra.testing import LocalServer, Sandbox, configured_home
 
 pytestmark = pytest.mark.conan_remote
 

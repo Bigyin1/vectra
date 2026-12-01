@@ -1,7 +1,7 @@
 """Owned local Conan server for development examples and integration tests.
 
 All server state and credentials belong to the caller-provided directory.
-Install ``coreref[testing]`` to provide the server executable.
+Install ``vectra[testing]`` to provide the server executable.
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ class LocalServer:
             raise ValueError("Only a server created by local_server() can be started")
         executable = Path(sys.executable).parent / "conan_server"
         if not executable.is_file():
-            raise RuntimeError("Install coreref[testing] to run a local Conan server")
+            raise RuntimeError("Install vectra[testing] to run a local Conan server")
         with self.log_path.open("w+") as log:
             self._process = subprocess.Popen(  # noqa: S603 - owned executable/configuration
                 [str(executable), "--server_dir", str(self.root)],

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -42,6 +43,78 @@ class SourceList:
     def files(self) -> tuple[Path, ...]:
         """All files in compilation order, starting with HDL packages."""
         return tuple(dict.fromkeys((*self.pkg_src, *self.rtl_src, *self.model_src)))
+
+
+class RtlKind(str, Enum):
+    """Kinds of RTL packages declared in a project manifest."""
+
+    SOFT_IP = "soft-ip"
+    HARD_MACRO = "hard-macro"
+
+
+@dataclass(frozen=True)
+class RtlMetadata:
+    """RTL package kind, default top module, and ordered default targets.
+
+    A hard macro fixes the top and targets to match its physical artifacts.
+    A soft IP package allows the caller to choose them for each source list.
+    """
+
+    kind: RtlKind
+    top: str | None = None
+    targets: tuple[str, ...] = ()
+
+
+class RtlPackage:
+    """Typed access to a published or editable RTL source package.
+
+    Construct from a package record returned by the catalog. Metadata and the exact
+    reference are available without fetching files or checking out the repository.
+    """
+
+    def __init__(self, record: Record) -> None:
+        if record.ref.team not in (None, "rtl") or not record.has_source:
+            raise InvalidPackage(f"{record.ref} is not an RTL source package")
+        self._record = record
+        config = RtlConfiguration.from_payload(record.payload)
+        self._metadata = (
+            RtlMetadata(RtlKind(config.kind), config.top, tuple(config.targets))
+            if config is not None
+            else None
+        )
+
+    @property
+    def ref(self) -> Ref:
+        """The RTL package coordinates, including the resolved revision."""
+        return self._record.ref
+
+    @property
+    def metadata(self) -> RtlMetadata | None:
+        """The RTL configuration declared in the manifest, if present."""
+        return self._metadata
+
+    @property
+    def source(self) -> Path | None:
+        """Path to the checkout if the supplied record already has one."""
+        return self._record.source
+
+    @property
+    def files(self) -> Mapping[str, Path]:
+        """Local artifact paths when the supplied record includes fetched files."""
+        return self._record.files
+
+    def sources(
+        self,
+        catalog: Catalog,
+        module: str | None = None,
+        *,
+        targets: Iterable[str] | None = None,
+        exclude_macros: bool = False,
+    ) -> SourceList:
+        """Resolve the source list of this release using its published dependencies."""
+        return source_list(
+            catalog, self.ref, module, targets=targets, exclude_macros=exclude_macros
+        )
 
 
 def source_list(
@@ -244,7 +317,7 @@ def _paths(modules: tuple[_SelectedModule, ...], group: str) -> tuple[Path, ...]
 
 
 def _matches_component(ref: Ref, name: str) -> bool:
-    return ref.view in (None, "rtl") and name in (ref.component, f"{ref.namespace}.{ref.component}")
+    return ref.team in (None, "rtl") and name in (ref.component, f"{ref.namespace}.{ref.component}")
 
 
-__all__ = ["SourceList", "macro_artifacts", "source_list"]
+__all__ = ["RtlKind", "RtlMetadata", "RtlPackage", "SourceList", "macro_artifacts", "source_list"]

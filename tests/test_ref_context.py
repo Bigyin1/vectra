@@ -7,11 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from coreref._internal.dependency_graph import Graph
-from coreref.api.catalog import Catalog
-from coreref.api.query import SearchQuery
-from coreref.api.records import LocalRecord, Ref
-from coreref.testing import local_server
+from vectra._internal.dependency_graph import Graph
+from vectra.api.catalog import Catalog
+from vectra.api.query import SearchQuery
+from vectra.api.records import LocalRecord, Ref
+from vectra.testing import local_server
 
 
 @pytest.fixture

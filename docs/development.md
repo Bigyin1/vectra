@@ -18,7 +18,7 @@ NetworkX выбирается resolver по поддерживаемой вер�
 
 Тесты используют отдельные Conan home и собственные серверы со случайными портами
 и учётными данными. Пользовательские cache, remotes и credentials не меняются.
-Переиспользуемые хелперы поставляются в `coreref.testing` (extra `[testing]`);
+Переиспользуемые хелперы поставляются в `vectra.testing` (extra `[testing]`);
 SDK предполагает готовую конфигурацию Conan. Docker не требуется.
 CI проверяет обе группы тестов с общим порогом покрытия 95%.
 
@@ -65,7 +65,7 @@ Workspace не импортирует tools и не читает манифес�
 готовит рецепт, читающий выбранный YAML; соответствующий CLI также находится в tools.
 Состояние workspace хранит Conan; дополнительных метаданных в checkout SDK не создаёт.
 Ref содержит только координаты; Catalog и Graph получают контекст операций явно.
-Имя содержит два сегмента `namespace.component` или четыре с `view.type`.
+Имя содержит два сегмента `namespace.component` или четыре с `team.type`.
 Зависимости задаются через `Ref` с конкретными версиями. При публикации рецепт
 сохраняет эти объявления. Выбранные RREV доступны в Graph и проектном lockfile.
 Зависимости читают через Graph; техническое
@@ -108,7 +108,7 @@ ManifestFile.add_to_workspace(workspace) — надстройка для ста�
 Подготовка сервера, публикация fixtures, настройка клиентов и прогрев выполняются
 вне измеряемого участка. Операции Conan измеряются три раза, по одному вызову;
 повторные быстрые операции со снимком используют калибровку pytest-benchmark.
-Отчёт содержит все отсчёты, характеристики машины/Python, версии Conan/CoreRef/NetworkX
+Отчёт содержит все отсчёты, характеристики машины/Python, версии Conan/Vectra/NetworkX
 и параметры сценариев. Сравнивать результаты следует на одинаковом окружении;
 локальный Conan server не моделирует задержки удалённой сети, Nexus или Artifactory.
 
@@ -131,7 +131,7 @@ uv run --frozen pytest tests/performance -m performance --benchmark-compare
 
 ## Хелперы для тестирования зависимых flow
 
-Установите `coreref[testing]`. Основной вход — `with environment(root) as sandbox`:
+Установите `vectra[testing]`. Основной вход — `with environment(root) as sandbox`:
 он сам запускает сервер и объединяет создание Conan-клиентов, Git-репозиториев,
 пакетов и workspace под одной директорией. Модуль не зависит от pytest; директории и время жизни
 ресурсов задаёт вызывающий код. `local_server()` запускает собственный Conan server
@@ -141,8 +141,8 @@ uv run --frozen pytest tests/performance -m performance --benchmark-compare
 cache без публичных remotes. Окружение процесса и пользовательский cache не меняются.
 
 ```python
-from coreref.api.records import LocalRecord, Ref
-from coreref.testing import environment
+from vectra.api.records import LocalRecord, Ref
+from vectra.testing import environment
 
 
 def test_flow(tmp_path, monkeypatch):
@@ -243,7 +243,7 @@ with environment(tmp_path / "infra", namespace="soc") as env:
 публикует одну запись.
 В публикации набора значения
 `dependencies` могут смешивать короткие имена и уже опубликованные `Ref`.
-`ref(component, version="1.0", view="rtl", type="default")` использует namespace окружения.
+`ref(component, version="1.0", team="rtl", type="default")` использует namespace окружения.
 `project(..., dependencies=(...))` сразу записывает зависимости; параметр `path`
 позволяет выбрать собственное имя YAML и расположение проекта.
 
@@ -261,19 +261,19 @@ Git-хелперы поддерживают `FixtureFile(content, mode=0o755)` �
 В `conftest.py` зависимого проекта достаточно указать:
 
 ```python
-pytest_plugins = ["coreref.testing.pytest_plugin"]
+pytest_plugins = ["vectra.testing.pytest_plugin"]
 ```
 
-Плагин предоставляет function-scoped фикстуры `coreref_environment`, `coreref_server`,
-`coreref_catalog`, `coreref_project` (последний создаёт `tmp_path/manifest.yml`). Они используют
-один сервер и один `env.catalog` на тест; `coreref_catalog is coreref_environment.catalog`.
+Плагин предоставляет function-scoped фикстуры `vectra_environment`, `vectra_server`,
+`vectra_catalog`, `vectra_project` (последний создаёт `tmp_path/manifest.yml`). Они используют
+один сервер и один `env.catalog` на тест; `vectra_catalog is vectra_environment.catalog`.
 Сервер автоматически освобождается после ошибки. Создание манифеста через
-`coreref_project` само по себе не настраивает Conan-клиент.
-Окружение настраивается через обычную фикстуру `coreref_options` в `conftest.py`.
-По умолчанию она возвращает пустой словарь. CoreRef не регистрирует и не обрабатывает
+`vectra_project` само по себе не настраивает Conan-клиент.
+Окружение настраивается через обычную фикстуру `vectra_options` в `conftest.py`.
+По умолчанию она возвращает пустой словарь. Vectra не регистрирует и не обрабатывает
 собственных маркеров; группировку тестов определяет сам flow.
 Плагин подключается явно и не меняет cwd; Conan workspace обнаруживается относительно
-директории, выбранной тестом через `monkeypatch.chdir()`. Установка `coreref[testing]`
+директории, выбранной тестом через `monkeypatch.chdir()`. Установка `vectra[testing]`
 включает pytest; сам `environment()` по-прежнему можно использовать без плагина.
 
 ### Обычные проекты рядом с тестом
@@ -302,8 +302,8 @@ tests/
 
 ```python
 from pathlib import Path
-from coreref.testing import environment
-from coreref.tools.manifest import ManifestFile
+from vectra.testing import environment
+from vectra.tools.manifest import ManifestFile
 
 
 def test_soc(tmp_path):
@@ -330,7 +330,7 @@ Git-метаданные исходных репозиториев не пере
 и автоматически не публикует пакеты.
 
 В pytest можно воспользоваться тем же методом на готовой фикстуре:
-`coreref_environment.load_projects(source, repositories=("stdlib", "cpu"))`.
+`vectra_environment.load_projects(source, repositories=("stdlib", "cpu"))`.
 Workspace создаётся над рабочими проектами через
 `env.workspace(directory=env.projects)`. Команды flow запускаются из
 `env.projects / "soc"`, чтобы Conan обнаруживал этот workspace.
@@ -367,7 +367,7 @@ URL, credentials и опубликованных пакетов. `stop()` и `st
 `env.diagnostics()` возвращает пути рабочих проектов, созданных Conan home,
 текущего server log и список успешно опубликованных через эти клиенты Ref.
 Он не обращается к Conan или сети и не включает password или содержимое конфигурации.
-Pytest-плагин автоматически добавляет секцию `CoreRef environment` при ошибках
+Pytest-плагин автоматически добавляет секцию `Vectra environment` при ошибках
 setup, выполнения теста и teardown, если окружение уже было создано. Директории
 остаются под управлением pytest/tmp_path; эти хелперы не включают отдельную очистку
 или архивирование диагностических файлов.
@@ -380,11 +380,11 @@ setup, выполнения теста и teardown, если окружение 
 from pathlib import Path
 
 import pytest
-from coreref.testing.pytest_plugin import EnvironmentOptions
+from vectra.testing.pytest_plugin import EnvironmentOptions
 
 
 @pytest.fixture
-def coreref_options() -> EnvironmentOptions:
+def vectra_options() -> EnvironmentOptions:
     return {
         "projects": Path("tests/test_projects"),
         "repositories": ("cpu", "stdlib"),
@@ -403,14 +403,14 @@ pytest (`config.rootpath`, конфигурация или `--rootdir`). Это 
 repositories — пустой tuple. `EnvironmentOptions` описывает тип обычного словаря,
 отдельного объекта конфигурации создавать не нужно. Плагин не меняет возвращённый
 словарь, поэтому настройки можно также предоставлять через session-scoped фикстуру.
-Для отдельных сценариев используйте обычную параметризацию `coreref_options` через
+Для отдельных сценариев используйте обычную параметризацию `vectra_options` через
 `@pytest.fixture(params=...)` или переопределите её в модуле тестов. Collection-хуки
 для настройки окружения не нужны.
 
 ### Счётчики операций
 
 ```python
-from coreref.testing import trace_operations
+from vectra.testing import trace_operations
 
 with trace_operations() as trace:
     record = catalog.get_with_sources(cpu.ref)

@@ -7,11 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from coreref._internal.dependency_graph import Graph
-from coreref.api.catalog import Catalog
-from coreref.api.errors import CatalogError, InvalidPackage
-from coreref.api.records import LocalRecord, Record, Ref
 from tests.helpers import local_record
+from vectra._internal.dependency_graph import Graph
+from vectra.api.catalog import Catalog
+from vectra.api.errors import CatalogError, InvalidPackage
+from vectra.api.records import LocalRecord, Record, Ref
 
 
 def test_project_lock_pins_publication_and_installation(

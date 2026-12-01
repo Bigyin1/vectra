@@ -7,9 +7,9 @@ from collections.abc import Mapping
 from enum import Enum
 from pathlib import Path
 
-from coreref._internal.dependency_graph import Graph
-from coreref.api.catalog import Catalog
-from coreref.api.records import JSON, LocalRecord, Record, Ref
+from vectra._internal.dependency_graph import Graph
+from vectra.api.catalog import Catalog
+from vectra.api.records import JSON, LocalRecord, Record, Ref
 
 
 class ProjectTypeId(str, Enum):

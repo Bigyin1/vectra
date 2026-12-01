@@ -10,10 +10,10 @@ from typing import Literal
 
 from dulwich import porcelain
 
-from coreref._internal.dependency_graph import Graph
-from coreref.api.catalog import Catalog
-from coreref.api.records import LocalRecord, Record, Ref
-from coreref.testing import LocalServer
+from vectra._internal.dependency_graph import Graph
+from vectra.api.catalog import Catalog
+from vectra.api.records import LocalRecord, Record, Ref
+from vectra.testing import LocalServer
 
 Shape = Literal["chain", "wide", "shared"]
 Content = Literal["metadata", "files", "scm", "mixed"]

@@ -7,9 +7,9 @@
 lockfile, если он уже создан.
 
 ```python
-from coreref.api.catalog import Catalog
-from coreref.api.rtl import macro_artifacts, source_list
-from coreref.tools.manifest import ManifestFile
+from vectra.api.catalog import Catalog
+from vectra.api.rtl import macro_artifacts, source_list
+from vectra.tools.manifest import ManifestFile
 
 catalog = Catalog()
 project = ManifestFile("manifest.yml")
@@ -45,8 +45,8 @@ CI публикует RTL и результирующий пакет макро�
 ```python
 from pathlib import Path
 
-from coreref.api.records import LocalRecord, Ref
-from coreref.tools.manifest import ManifestFile
+from vectra.api.records import LocalRecord, Ref
+from vectra.tools.manifest import ManifestFile
 
 rtl_project = ManifestFile("path/to/rtl/manifest.yml")
 rtl = rtl_project.publish(catalog)

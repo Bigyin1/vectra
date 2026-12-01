@@ -8,8 +8,8 @@ from typing import cast
 
 import typer
 
-from coreref.api.catalog import Catalog
-from coreref.tools.manifest import ManifestFile
+from vectra.api.catalog import Catalog
+from vectra.tools.manifest import ManifestFile
 
 from .._cli import Manifest, command_errors, team_app
 from . import stages

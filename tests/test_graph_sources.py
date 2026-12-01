@@ -8,12 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from coreref._internal.dependency_graph import Graph
-from coreref._internal.recipe import LocalRecipe
-from coreref._internal.types import NativeGraph
-from coreref.api.catalog import Catalog
-from coreref.api.errors import CatalogError, Conflict, InvalidPackage
-from coreref.api.records import LocalRecord, Record, Ref
+from vectra._internal.dependency_graph import Graph
+from vectra._internal.recipe import LocalRecipe
+from vectra._internal.types import NativeGraph
+from vectra.api.catalog import Catalog
+from vectra.api.errors import CatalogError, Conflict, InvalidPackage
+from vectra.api.records import LocalRecord, Record, Ref
 
 
 def test_sources_and_files_are_fetched_once_without_project_lockfile(
@@ -68,7 +68,7 @@ def test_sources_and_files_are_fetched_once_without_project_lockfile(
         for record in graph.records
         if isinstance(record, Record)
     )
-    assert "coreref-batch-" not in capsys.readouterr().err
+    assert "vectra-batch-" not in capsys.readouterr().err
     assert len(calls) == 1 and calls[0][0] == "install"
     assert not Path(calls[0][calls[0].index("--lockfile") + 1]).exists()
 

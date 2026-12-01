@@ -1,4 +1,4 @@
-"""Small fixture builders shared by CoreRef and downstream flow tests."""
+"""Small fixture builders shared by Vectra and downstream flow tests."""
 
 from __future__ import annotations
 
@@ -103,11 +103,11 @@ class Sandbox:
         component: str,
         version: str = "1.0",
         *,
-        view: str = "rtl",
+        team: str = "rtl",
         type: str = "default",
     ) -> Ref:
         """Build fixture coordinates in this sandbox's namespace."""
-        return Ref.from_fields(self.namespace, component, view, type, version)
+        return Ref.from_fields(self.namespace, component, team, type, version)
 
     def publish(
         self,

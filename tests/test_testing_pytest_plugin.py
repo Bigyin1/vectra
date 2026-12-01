@@ -9,21 +9,21 @@ pytestmark = pytest.mark.conan_remote
 
 
 def test_downstream_plugin_fixtures_and_editable_project(pytester: pytest.Pytester) -> None:
-    pytester.makeconftest('pytest_plugins = ["coreref.testing.pytest_plugin"]')
+    pytester.makeconftest('pytest_plugins = ["vectra.testing.pytest_plugin"]')
     pytester.makepyfile("""
-def test_flow(coreref_environment, coreref_catalog, coreref_project, coreref_server, monkeypatch):
-    env = coreref_environment
-    assert coreref_server is env.server
-    assert coreref_catalog is env.catalog
+def test_flow(vectra_environment, vectra_catalog, vectra_project, vectra_server, monkeypatch):
+    env = vectra_environment
+    assert vectra_server is env.server
+    assert vectra_catalog is env.catalog
     cpu = env.package(env.ref("cpu"), sources={"cpu.sv": "RTL"})
     published = env.publish(cpu)
-    coreref_project.add(published.ref.without_revision())
-    coreref_project.save()
-    assert coreref_project._resolve(coreref_catalog).get_with_sources()[0].source is not None
-    workspace = env.workspace(directory=coreref_project.path.parent)
+    vectra_project.add(published.ref.without_revision())
+    vectra_project.save()
+    assert vectra_project._resolve(vectra_catalog).get_with_sources()[0].source is not None
+    workspace = env.workspace(directory=vectra_project.path.parent)
     workspace.add(cpu.source, record=cpu)
-    monkeypatch.chdir(coreref_project.path.parent)
-    assert coreref_project._resolve(coreref_catalog).get_with_sources()[0].is_editable
+    monkeypatch.chdir(vectra_project.path.parent)
+    assert vectra_project._resolve(vectra_catalog).get_with_sources()[0].is_editable
     assert len(list(env.root.glob("client-*"))) == 1
 """)
     result = pytester.runpytest_inprocess("-q", "--strict-markers")
@@ -38,12 +38,12 @@ def test_options_fixture_configures_projects_and_parametrized_tests(
     pytester.makeconftest("""
 from pathlib import Path
 import pytest
-from coreref.testing.pytest_plugin import EnvironmentOptions
+from vectra.testing.pytest_plugin import EnvironmentOptions
 
-pytest_plugins = ["coreref.testing.pytest_plugin"]
+pytest_plugins = ["vectra.testing.pytest_plugin"]
 
 @pytest.fixture
-def coreref_options() -> EnvironmentOptions:
+def vectra_options() -> EnvironmentOptions:
     return {
         "projects": Path("suite/test_projects"), "repositories": ("stdlib",),
         "namespace": "demo", "timeout": 0.2,
@@ -55,8 +55,8 @@ def coreref_options() -> EnvironmentOptions:
 import pytest
 
 @pytest.mark.parametrize("case", ["one", "two"])
-def test_projects(case, coreref_environment, coreref_catalog):
-    env = coreref_environment
+def test_projects(case, vectra_environment, vectra_catalog):
+    env = vectra_environment
     assert env.timeout == 0.2
     assert str(env.ref("cpu")) == "demo.cpu.rtl.default/1.0"
     assert (env.projects / "stdlib/.git").exists()
@@ -70,18 +70,18 @@ def test_projects(case, coreref_environment, coreref_catalog):
 
 
 def test_failed_test_report_contains_paths_and_published_refs(pytester: pytest.Pytester) -> None:
-    pytester.makeconftest('pytest_plugins = ["coreref.testing.pytest_plugin"]')
+    pytester.makeconftest('pytest_plugins = ["vectra.testing.pytest_plugin"]')
     pytester.makepyfile("""
-def test_failure(coreref_environment, coreref_catalog):
-    env = coreref_environment
-    coreref_catalog.publish(env.package(env.ref("cpu")))
+def test_failure(vectra_environment, vectra_catalog):
+    env = vectra_environment
+    vectra_catalog.publish(env.package(env.ref("cpu")))
     assert False, "intended failure"
 """)
     result = pytester.runpytest_inprocess("-q")
     result.assert_outcomes(failed=1)
     result.stdout.fnmatch_lines(
         [
-            "*CoreRef environment*",
+            "*Vectra environment*",
             "Root: *",
             "Projects: *",
             "Server URL: *",
@@ -97,28 +97,28 @@ def test_setup_failure_still_reports_the_created_environment(pytester: pytest.Py
 from pathlib import Path
 import pytest
 
-pytest_plugins = ["coreref.testing.pytest_plugin"]
+pytest_plugins = ["vectra.testing.pytest_plugin"]
 
 @pytest.fixture
-def coreref_options():
+def vectra_options():
     return {"projects": Path("missing")}
 """)
     pytester.makepyfile("""
-def test_failure(coreref_environment):
+def test_failure(vectra_environment):
     pass
 """)
     result = pytester.runpytest_inprocess("-q")
     result.assert_outcomes(errors=1)
-    result.stdout.fnmatch_lines(["*CoreRef environment*", "Root: *", "Server log: *server.log"])
+    result.stdout.fnmatch_lines(["*Vectra environment*", "Root: *", "Server log: *server.log"])
 
 
 def test_teardown_failure_reports_environment_after_cleanup(pytester: pytest.Pytester) -> None:
     pytester.makeconftest("""
 import pytest
-pytest_plugins = ["coreref.testing.pytest_plugin"]
+pytest_plugins = ["vectra.testing.pytest_plugin"]
 
 @pytest.fixture
-def bad_teardown(coreref_environment):
+def bad_teardown(vectra_environment):
     yield
     raise RuntimeError("intended teardown failure")
 """)
@@ -128,7 +128,7 @@ def test_ok(bad_teardown):
 """)
     result = pytester.runpytest_inprocess("-q")
     result.assert_outcomes(passed=1, errors=1)
-    result.stdout.fnmatch_lines(["*CoreRef environment*", "Root: *", "Server log: *server.log"])
+    result.stdout.fnmatch_lines(["*Vectra environment*", "Root: *", "Server log: *server.log"])
 
 
 @pytest.mark.parametrize(
@@ -144,14 +144,14 @@ def test_invalid_options_fail_during_setup(
 ) -> None:
     pytester.makeconftest(f"""
 import pytest
-pytest_plugins = ["coreref.testing.pytest_plugin"]
+pytest_plugins = ["vectra.testing.pytest_plugin"]
 
 @pytest.fixture
-def coreref_options():
+def vectra_options():
     return {options}
 """)
     pytester.makepyfile("""
-def test_failure(coreref_environment):
+def test_failure(vectra_environment):
     pass
 """)
     result = pytester.runpytest_inprocess("-q")
@@ -166,10 +166,10 @@ def test_parametrized_options_fixture_selects_different_project_trees(
 from pathlib import Path
 import pytest
 
-pytest_plugins = ["coreref.testing.pytest_plugin"]
+pytest_plugins = ["vectra.testing.pytest_plugin"]
 
 @pytest.fixture(params=["one", "two"])
-def coreref_options(request):
+def vectra_options(request):
     return {"projects": Path(request.param), "namespace": request.param}
 """)
     for name in ("one", "two"):
@@ -177,8 +177,8 @@ def coreref_options(request):
         directory.mkdir()
         (directory / "name.txt").write_text(name)
     pytester.makepyfile("""
-def test_tree(coreref_environment):
-    env = coreref_environment
+def test_tree(vectra_environment):
+    env = vectra_environment
     assert (env.projects / "name.txt").read_text() == env.namespace
 """)
     result = pytester.runpytest_inprocess("-q", "--strict-markers")
@@ -192,10 +192,10 @@ def test_root_relative_projects_and_session_options_are_shared_by_nested_tests(
 from pathlib import Path
 import pytest
 
-pytest_plugins = ["coreref.testing.pytest_plugin"]
+pytest_plugins = ["vectra.testing.pytest_plugin"]
 
 @pytest.fixture(scope="session")
-def coreref_options():
+def vectra_options():
     return {"projects": Path("test_projects")}
 """)
     pytester.makeini("[pytest]")
@@ -209,9 +209,9 @@ def coreref_options():
         (suite / f"test_{suite.name}.py").write_text("""
 from pathlib import Path
 
-def test_shared_tree(coreref_environment, coreref_options):
-    assert coreref_options == {"projects": Path("test_projects")}
-    copied = coreref_environment.projects / "name.txt"
+def test_shared_tree(vectra_environment, vectra_options):
+    assert vectra_options == {"projects": Path("test_projects")}
+    copied = vectra_environment.projects / "name.txt"
     assert copied.read_text() == "shared fixture"
     copied.write_text("local edit")
 """)
@@ -223,7 +223,7 @@ def test_shared_tree(coreref_environment, coreref_options):
 def test_absolute_project_path_can_be_configured_by_a_module_fixture(
     pytester: pytest.Pytester,
 ) -> None:
-    pytester.makeconftest('pytest_plugins = ["coreref.testing.pytest_plugin"]')
+    pytester.makeconftest('pytest_plugins = ["vectra.testing.pytest_plugin"]')
     source = pytester.path / "shared"
     source.mkdir()
     (source / "name.txt").write_text("absolute fixture")
@@ -232,23 +232,23 @@ import pytest
 from pathlib import Path
 
 @pytest.fixture
-def coreref_options():
+def vectra_options():
     return {{"projects": Path({str(source)!r})}}
 
-def test_absolute(coreref_environment):
-    assert (coreref_environment.projects / "name.txt").read_text() == "absolute fixture"
+def test_absolute(vectra_environment):
+    assert (vectra_environment.projects / "name.txt").read_text() == "absolute fixture"
 """)
     result = pytester.runpytest_inprocess("-q", "--strict-markers")
     result.assert_outcomes(passed=1)
 
 
 def test_project_fixture_does_not_create_an_unused_catalog(pytester: pytest.Pytester) -> None:
-    pytester.makeconftest('pytest_plugins = ["coreref.testing.pytest_plugin"]')
+    pytester.makeconftest('pytest_plugins = ["vectra.testing.pytest_plugin"]')
     pytester.makepyfile("""
-def test_project(coreref_project, coreref_environment):
-    assert coreref_project.path.is_file()
-    assert coreref_project.record.source == coreref_project.path.parent
-    assert list(coreref_environment.root.glob("client-*")) == []
+def test_project(vectra_project, vectra_environment):
+    assert vectra_project.path.is_file()
+    assert vectra_project.record.source == vectra_project.path.parent
+    assert list(vectra_environment.root.glob("client-*")) == []
 """)
     result = pytester.runpytest_inprocess("-q", "--strict-markers")
     result.assert_outcomes(passed=1)
@@ -257,10 +257,10 @@ def test_project(coreref_project, coreref_environment):
 def test_user_markers_only_select_tests(pytester: pytest.Pytester) -> None:
     pytester.makeconftest("""
 import pytest
-pytest_plugins = ["coreref.testing.pytest_plugin"]
+pytest_plugins = ["vectra.testing.pytest_plugin"]
 
 @pytest.fixture
-def coreref_options():
+def vectra_options():
     return {"namespace": "configured", "timeout": 0.2}
 """)
     pytester.makeini("[pytest]\nmarkers = flow: downstream test group")
@@ -268,11 +268,11 @@ def coreref_options():
 import pytest
 
 @pytest.mark.flow(namespace="ignored")
-def test_flow(coreref_environment):
-    assert coreref_environment.namespace == "configured"
-    assert coreref_environment.timeout == 0.2
+def test_flow(vectra_environment):
+    assert vectra_environment.namespace == "configured"
+    assert vectra_environment.timeout == 0.2
 
-def test_unmarked(coreref_environment):
+def test_unmarked(vectra_environment):
     raise AssertionError("An unmarked test must be deselected by -m flow")
 """)
     result = pytester.runpytest_inprocess("-q", "--strict-markers", "-m", "flow")
@@ -280,14 +280,14 @@ def test_unmarked(coreref_environment):
 
 
 def test_default_options_need_no_markers_or_catalog(pytester: pytest.Pytester) -> None:
-    pytester.makeconftest('pytest_plugins = ["coreref.testing.pytest_plugin"]')
+    pytester.makeconftest('pytest_plugins = ["vectra.testing.pytest_plugin"]')
     pytester.makepyfile("""
-def test_defaults(coreref_environment, coreref_options, request):
-    env = coreref_environment
-    assert coreref_options == {}
+def test_defaults(vectra_environment, vectra_options, request):
+    env = vectra_environment
+    assert vectra_options == {}
     assert env.namespace == "test"
     assert env.timeout == 5
-    assert request.node.get_closest_marker("coreref") is None
+    assert request.node.get_closest_marker("vectra") is None
     assert list(env.root.glob("client-*")) == []
 """)
     result = pytester.runpytest_inprocess("-q", "--strict-markers")

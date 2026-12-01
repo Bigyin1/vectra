@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from coreref._internal.dependency_graph import Graph
-from coreref.api.catalog import Catalog
-from coreref.api.records import LocalRecord, Ref
+from vectra._internal.dependency_graph import Graph
+from vectra.api.catalog import Catalog
+from vectra.api.records import LocalRecord, Ref
 
 pytestmark = pytest.mark.conan_remote
 

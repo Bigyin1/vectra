@@ -6,14 +6,14 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from coreref._internal.dependency_graph import Graph
-from coreref._internal.recipe import LocalRecipe
-from coreref.api.errors import Conflict, InvalidPackage
-from coreref.api.query import SearchQuery
-from coreref.api.records import LocalRecord, Record, Ref
-from coreref.testing import LocalServer, Sandbox
-from coreref.tools.cli import create_deps_app
-from coreref.tools.manifest import ManifestFile
+from vectra._internal.dependency_graph import Graph
+from vectra._internal.recipe import LocalRecipe
+from vectra.api.errors import Conflict, InvalidPackage
+from vectra.api.query import SearchQuery
+from vectra.api.records import LocalRecord, Record, Ref
+from vectra.testing import LocalServer, Sandbox
+from vectra.tools.cli import create_deps_app
+from vectra.tools.manifest import ManifestFile
 
 
 def test_short_name_has_no_representation_fields() -> None:
@@ -25,13 +25,13 @@ def test_short_name_has_no_representation_fields() -> None:
         "revision": "abc123",
     }
     assert str(ref) == "shared.std_lib/2.0#abc123"
-    assert ref.view is None and ref.type is None
+    assert ref.team is None and ref.type is None
     assert ref.to_dict() == coordinates
     assert Ref.from_fields(**coordinates) == ref
     assert Record(ref).to_dict()["ref"] == coordinates
     assert json.loads(LocalRecord(ref).to_json())["ref"] == ref.without_revision().to_dict()
-    with pytest.raises(InvalidPackage, match="both view and type"):
-        Ref.from_fields("shared", "std_lib", view="rtl", version="2.0")
+    with pytest.raises(InvalidPackage, match="both team and type"):
+        Ref.from_fields("shared", "std_lib", team="rtl", version="2.0")
 
 
 @pytest.mark.conan_remote

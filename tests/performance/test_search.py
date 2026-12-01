@@ -9,10 +9,10 @@ from operator import methodcaller
 import pytest
 from pytest_benchmark.fixture import BenchmarkFixture
 
-from coreref.api.query import SearchQuery
-from coreref.api.records import Record, Ref
-from coreref.testing import local_server
 from tests.performance.support import Dataset, Registry
+from vectra.api.query import SearchQuery
+from vectra.api.records import Record, Ref
+from vectra.testing import local_server
 
 pytestmark = [pytest.mark.performance, pytest.mark.conan_remote]
 _CALL = methodcaller("__call__")
@@ -55,7 +55,7 @@ def test_search(
     registry, dataset = search_registry
     size = len(dataset.records)
     query = SearchQuery(
-        namespace=dataset.namespace, component="node000" if narrow else None, view="rtl"
+        namespace=dataset.namespace, component="node000" if narrow else None, team="rtl"
     )
     benchmark.extra_info.update(
         packages=size, matches=1 if narrow else size, metadata=metadata, cache="cold"

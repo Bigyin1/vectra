@@ -54,7 +54,7 @@ class StoredPackage:
 
     def resolved_graph(self, lockfile: Path | None) -> PackageGraph:
         """Resolve the stored root itself, retaining its exact revision and metadata."""
-        with TemporaryDirectory(prefix="coreref-resolve-") as temporary:
+        with TemporaryDirectory(prefix="vectra-resolve-") as temporary:
             directory = Path(temporary)
             ConsumerRecipe((str(self.ref),)).write(directory)
             native = self._client.graph(
@@ -90,7 +90,7 @@ class StoredPackage:
         fetch_source = with_sources and recipe.has_source
         if not recipe.record.file_names and not fetch_source:
             return recipe.record._with_contents()
-        with TemporaryDirectory(prefix="coreref-install-") as temporary:
+        with TemporaryDirectory(prefix="vectra-install-") as temporary:
             graph = ResolvedConanGraph(
                 self._client.install(recipe.reference, Path(temporary), with_sources=fetch_source)
             )
@@ -243,7 +243,7 @@ class PackageGraph:
     ) -> tuple[Record, ...]:
         selected = {recipe.record.ref for recipe in recipes if with_sources and recipe.has_source}
         sources = {str(ref): ref in selected for ref in self._packages}
-        with TemporaryDirectory(prefix="coreref-batch-") as temporary:
+        with TemporaryDirectory(prefix="vectra-batch-") as temporary:
             directory = Path(temporary)
             ConsumerRecipe(tuple(recipe.reference for recipe in recipes)).write(directory)
             self._client.save_lockfile(self.graph.native, directory / "conan.lock")
@@ -306,7 +306,7 @@ class LocalPackage:
     @cached_property
     def graph(self) -> ResolvedConanGraph:
         recipe = LocalRecipe(self.record, tuple(str(ref) for ref in self.dependencies))
-        with TemporaryDirectory(prefix="coreref-resolve-") as temporary:
+        with TemporaryDirectory(prefix="vectra-resolve-") as temporary:
             directory = Path(temporary)
             recipe.write_for_resolution(directory)
             update = (
@@ -326,7 +326,7 @@ class LocalPackage:
         if resolved is None and self.dependencies:
             resolved = self.resolved.graph
         recipe = LocalRecipe(record, tuple(str(dep) for dep in self.dependencies))
-        with TemporaryDirectory(prefix="coreref-publish-") as temporary:
+        with TemporaryDirectory(prefix="vectra-publish-") as temporary:
             directory = Path(temporary)
             recipe.write(directory)
             recipe.copy_files(directory)

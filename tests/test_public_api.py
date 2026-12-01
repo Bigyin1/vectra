@@ -6,7 +6,7 @@ import subprocess
 import sys
 from textwrap import dedent
 
-from coreref.api.catalog import Catalog
+from vectra.api.catalog import Catalog
 
 
 def test_public_models_import_independently_of_conan(catalog: Catalog) -> None:
@@ -15,19 +15,19 @@ def test_public_models_import_independently_of_conan(catalog: Catalog) -> None:
         from importlib.util import find_spec
         from pathlib import Path
 
-        from coreref import api
+        from vectra import api
 
         assert "pydantic" not in sys.modules
         assert "networkx" not in sys.modules
         assert "conan" not in sys.modules
 
-        from coreref.api import errors
+        from vectra.api import errors
 
-        assert "coreref.api.records" not in sys.modules
+        assert "vectra.api.records" not in sys.modules
         assert "pydantic" not in sys.modules
         assert "conan" not in sys.modules
 
-        from coreref.api import records
+        from vectra.api import records
 
         assert "networkx" not in sys.modules
         assert "pydantic" not in sys.modules
@@ -36,14 +36,14 @@ def test_public_models_import_independently_of_conan(catalog: Catalog) -> None:
         assert str(offline) == "public.offline.rtl.default/v1"
         assert "conan" not in sys.modules
 
-        from coreref.api.rtl import macro_artifacts, source_list
+        from vectra.api.rtl import macro_artifacts, source_list
         assert callable(source_list) and callable(macro_artifacts)
-        assert find_spec("coreref.api.graph") is None
+        assert find_spec("vectra.api.graph") is None
         assert not hasattr(records, "InstalledRecord")
         assert "conan" not in sys.modules
 
-        from coreref.api import catalog
-        from coreref.api import query
+        from vectra.api import catalog
+        from vectra.api import query
 
         manifest: dict[str, records.JSON] = {"views": ["rtl", "timing"]}
         instance = catalog.Catalog(Path(sys.argv[1]))

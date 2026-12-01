@@ -3,14 +3,14 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from coreref.api.records import Ref
-from coreref.api.rtl import macro_artifacts, source_list
-from coreref.testing import environment
+from vectra.api.records import Ref
+from vectra.api.rtl import macro_artifacts, source_list
+from vectra.testing import environment
 
 
 def main() -> None:
     with (
-        TemporaryDirectory(prefix="coreref-example-") as temporary,
+        TemporaryDirectory(prefix="vectra-example-") as temporary,
         environment(Path(temporary)) as sandbox,
     ):
         cpu = sandbox.package(

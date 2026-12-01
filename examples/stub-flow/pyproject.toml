@@ -3,13 +3,13 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "coreref-stub-flow"
+name = "vectra-stub-flow"
 version = "0.1.0"
-description = "End-to-end CoreRef hardware flow with Python tool stubs"
+description = "End-to-end Vectra hardware flow with Python tool stubs"
 requires-python = ">=3.10"
-dependencies = ["coreref[cli]>=0.1.0", "pydantic>=2.14,<3", "pyyaml>=6,<7", "typer>=0.24,<1"]
+dependencies = ["vectra[cli]>=0.1.0", "pydantic>=2.14,<3", "pyyaml>=6,<7", "typer>=0.24,<1"]
 
 [project.scripts]
-coreref-stub-rtl = "coreref_stub_flow.rtl.cli:app"
-coreref-stub-dft = "coreref_stub_flow.dft.cli:app"
-coreref-stub-be = "coreref_stub_flow.be.cli:app"
+vectra-stub-rtl = "vectra_stub_flow.rtl.cli:app"
+vectra-stub-dft = "vectra_stub_flow.dft.cli:app"
+vectra-stub-be = "vectra_stub_flow.be.cli:app"

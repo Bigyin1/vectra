@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from coreref._internal.types import NativeGraph
-from coreref.api.catalog import Catalog
-from coreref.api.records import LocalRecord, Ref
 from tests.test_models import UserPayload
+from vectra._internal.types import NativeGraph
+from vectra.api.catalog import Catalog
+from vectra.api.records import LocalRecord, Ref
 
 
 def test_publish_snapshots_before_conan_commands(

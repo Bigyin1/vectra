@@ -8,12 +8,12 @@ from unittest.mock import patch
 
 import pytest
 
-from coreref._internal.dependency_graph import Graph
-from coreref.api.catalog import Catalog
-from coreref.api.errors import CatalogError, Conflict, InvalidPackage
-from coreref.api.query import SearchQuery
-from coreref.api.records import LocalRecord, Record, Ref
-from coreref.api.workspace import Workspace
+from vectra._internal.dependency_graph import Graph
+from vectra.api.catalog import Catalog
+from vectra.api.errors import CatalogError, Conflict, InvalidPackage
+from vectra.api.query import SearchQuery
+from vectra.api.records import LocalRecord, Record, Ref
+from vectra.api.workspace import Workspace
 
 pytestmark = pytest.mark.conan_remote
 
@@ -34,7 +34,7 @@ def test_open_writes_only_recipe_and_preserves_work(
     assert not (source / "record.json").exists()
     assert not (source / "conandata.yml").exists()
     text = (source / "conanfile.py").read_text()
-    assert "coreref_local" not in text and "coreref_revision" not in text
+    assert "vectra_local" not in text and "vectra_revision" not in text
     (source / "cpu.sv").write_text("local edits")
     stamp = (source / "conanfile.py").stat().st_mtime_ns
     with patch.object(catalog._client, "open_sources", side_effect=AssertionError("Clone")):

@@ -11,12 +11,13 @@ import pytest
 from typer import Typer
 from typer.testing import CliRunner
 
-from coreref.api.catalog import Catalog
-from coreref.api.query import SearchQuery
-from coreref.api.records import Ref
-from coreref.api.rtl import macro_artifacts, source_list
-from coreref.testing import LocalServer, Sandbox
-from coreref.tools.manifest import ManifestFile
+from vectra.api.catalog import Catalog
+from vectra.api.errors import InvalidPackage
+from vectra.api.query import SearchQuery
+from vectra.api.records import Record, Ref
+from vectra.api.rtl import RtlKind, RtlMetadata, RtlPackage, macro_artifacts
+from vectra.testing import LocalServer, Sandbox
+from vectra.tools.manifest import ManifestFile
 
 _EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "stub-flow"
 
@@ -26,7 +27,7 @@ def stub_clis(monkeypatch: pytest.MonkeyPatch) -> dict[str, Typer]:
     monkeypatch.syspath_prepend(str(_EXAMPLE / "src"))
     apps = {}
     for team in ("rtl", "dft", "be"):
-        app = import_module(f"coreref_stub_flow.{team}.cli").app
+        app = import_module(f"vectra_stub_flow.{team}.cli").app
         assert isinstance(app, Typer)
         apps[team] = app
     return apps
@@ -98,37 +99,42 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
 
 
 def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
-    route = reader.get(refs["route"])
-    gds_file = f"{route.ref.component}.gds"
-    receipt = json.loads(route.files[gds_file].read_text())
-    assert receipt["rtl_anchor"] == str(refs["rtl"])
+    packages = import_module("vectra_stub_flow.packages")
+    route = packages.LayoutPackage(reader.get(refs["route"]))
+    assert route.rtl_ref == refs["rtl"] and route.team is packages.Team.BE
+    assert route.routed_netlist.name == "routed.v"
+    receipt = json.loads(route.gds.read_text())
+    assert receipt["rtl_anchor"] == str(route.rtl_ref)
     assert receipt["upstream"]["synth"]["ref"] == str(refs["synth"])
     assert receipt["upstream"]["scan-tcl"]["ref"] == str(refs["scan-tcl"])
-    sim = reader.get(refs["dft-sim"])
-    vectors = json.loads(sim.files["vectors.json"].read_text())
+    sim = packages.DftSimulationPackage(reader.get(refs["dft-sim"]))
+    vectors = json.loads(sim.vectors.read_text())
     assert vectors["rtl_anchor"] == str(refs["rtl"])
     assert vectors["upstream"]["route"]["ref"] == str(route.ref)
 
 
 def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Ref]) -> None:
-    assert reader.info(soc["rtl"]).payload == {
-        "stage": "rtl",
-        "rtl": {"kind": "hard-macro", "top": "soc", "targets": ("SYN",)},
-    }
-    sources = source_list(reader, soc["rtl"], exclude_macros=True)
+    packages = import_module("vectra_stub_flow.packages")
+    rtl = RtlPackage(reader.info(soc["rtl"]))
+    assert rtl.metadata == RtlMetadata(kind=RtlKind.HARD_MACRO, top="soc", targets=("SYN",))
+    sources = rtl.sources(reader, exclude_macros=True)
     assert tuple(path.name for path in sources.files) == ("util.sv", "soc.sv")
-    dft = reader.get(soc["dft-rtl"])
-    assert json.loads(dft.files["dft.sv"].read_text())["sources"] == ["util.sv", "soc.sv"]
-    (cpu_route,) = macro_artifacts(reader, sources, "lib-lef")
+    dft = packages.DftRtlPackage(reader.get(soc["dft-rtl"]))
+    assert json.loads(dft.rtl.read_text())["sources"] == ["util.sv", "soc.sv"]
+    (record,) = macro_artifacts(reader, sources, packages.ArtifactType.LAYOUT.value)
+    cpu_route = packages.LayoutPackage(record)
     assert cpu_route.ref == cpu["route"]
-    synth = json.loads(reader.get(soc["synth"]).files["netlist.v"].read_text())
-    assert set(synth["macros"]["demo.cpu"]["files"]) == {"cpu.lib", "cpu.lef"}
-    route = json.loads(reader.get(soc["route"]).files["soc.gds"].read_text())
+    synth = packages.NetlistPackage(reader.get(soc["synth"]))
+    assert set(json.loads(synth.netlist.read_text())["macros"]["demo.cpu"]["files"]) == {
+        "cpu.lib",
+        "cpu.lef",
+    }
+    route = json.loads(packages.LayoutPackage(reader.get(soc["route"])).gds.read_text())
     assert route["macros"]["demo.cpu"] == {
         "ref": str(cpu_route.ref),
         "files": {
-            name: hashlib.sha256(cpu_route.files[name].read_bytes()).hexdigest()
-            for name in ("cpu.gds", "cpu.lef", "cpu.lib")
+            path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in (cpu_route.gds, cpu_route.lef, cpu_route.liberty)
         },
     }
 
@@ -182,6 +188,21 @@ def test_team_cli_rejects_other_teams_commands_and_lint_manifests(
     lint = runner.invoke(stub_clis["dft"], ["lint", str(route)])
     assert lint.exit_code == 1
     assert "Stage 'route' is not available in this CLI" in lint.stderr
+
+
+def test_typed_package_rejects_another_stage_or_missing_artifact(
+    stub_clis: dict[str, Typer],
+) -> None:
+    assert "be" in stub_clis
+    packages = import_module("vectra_stub_flow.packages")
+    ref = Ref("demo.cpu.be.lib-lef/1.0")
+    with pytest.raises(InvalidPackage, match="not a result of stage 'route'"):
+        packages.LayoutPackage(Record(ref, {"stage": "synth"}))
+
+    record = Record(ref, {"stage": "route", "rtl_anchor": "demo.cpu/1.0"})
+    layout = packages.LayoutPackage(record)
+    with pytest.raises(InvalidPackage, match=r"does not provide cpu\.gds"):
+        _ = layout.gds
 
 
 def test_rtl_manifest_preserves_declared_stage_on_save(tmp_path: Path) -> None:

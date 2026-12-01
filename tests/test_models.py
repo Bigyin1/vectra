@@ -8,10 +8,10 @@ from dataclasses import dataclass
 
 import pytest
 
-from coreref.api.catalog import Catalog
-from coreref.api.query import SearchQuery
-from coreref.api.records import JSON, JSONSerializable, LocalRecord, Record, Ref
 from tests.helpers import local_record
+from vectra.api.catalog import Catalog
+from vectra.api.query import SearchQuery
+from vectra.api.records import JSON, JSONSerializable, LocalRecord, Record, Ref
 
 
 @dataclass

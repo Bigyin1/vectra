@@ -6,11 +6,11 @@ from unittest.mock import patch
 
 import pytest
 
-from coreref._internal.dependency_graph import Graph
-from coreref.api.catalog import Catalog
-from coreref.api.errors import InvalidPackage
-from coreref.api.query import SearchQuery
-from coreref.api.records import LocalRecord, Ref
+from vectra._internal.dependency_graph import Graph
+from vectra.api.catalog import Catalog
+from vectra.api.errors import InvalidPackage
+from vectra.api.query import SearchQuery
+from vectra.api.records import LocalRecord, Ref
 
 
 def test_metadata_access_reads_the_captured_diamond_without_io(catalog: Catalog) -> None:
@@ -31,7 +31,7 @@ def test_metadata_access_reads_the_captured_diamond_without_io(catalog: Catalog)
         assert graph.dependencies() == (leaf, parent)
         assert graph.dependencies(local.ref, filters=SearchQuery(component="parent")) == (parent,)
         assert graph.dependencies(leaf.ref) == ()
-        assert graph.dependencies(filters=SearchQuery(view="be")) == ()
+        assert graph.dependencies(filters=SearchQuery(team="be")) == ()
         for operation in (graph.info, graph.dependencies):
             with pytest.raises(InvalidPackage, match="Revision"):
                 operation(newer.ref)

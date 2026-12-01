@@ -8,8 +8,8 @@ from typing import Literal
 import pytest
 from pytest_benchmark.fixture import BenchmarkFixture
 
-from coreref._internal.dependency_graph import Graph
 from tests.performance.support import Registry
+from vectra._internal.dependency_graph import Graph
 
 pytestmark = [pytest.mark.performance, pytest.mark.conan_remote]
 Operation = Literal["networkx", "order", "pruned", "metadata"]

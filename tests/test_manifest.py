@@ -7,11 +7,11 @@ from unittest.mock import patch
 
 import pytest
 
-from coreref.api.catalog import Catalog
-from coreref.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
-from coreref.api.records import LocalRecord, Record, Ref
-from coreref.api.workspace import Workspace
-from coreref.tools.manifest import ManifestFile
+from vectra.api.catalog import Catalog
+from vectra.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
+from vectra.api.records import LocalRecord, Record, Ref
+from vectra.api.workspace import Workspace
+from vectra.tools.manifest import ManifestFile
 
 
 @pytest.fixture
@@ -236,13 +236,13 @@ def test_source_is_not_a_manifest_field(tmp_path: Path, source: str) -> None:
         ManifestFile(path)
 
 
-@pytest.mark.parametrize("view", ["rtl", "be"])
+@pytest.mark.parametrize("team", ["rtl", "be"])
 def test_manifest_defaults_to_project_sources_with_an_explicit_scm_opt_out(
     tmp_path: Path,
-    view: str,
+    team: str,
 ) -> None:
     manifest = ManifestFile.create(
-        Ref(f"soc.cpu.{view}.default/1.0"), tmp_path / view / "manifest.yml"
+        Ref(f"soc.cpu.{team}.default/1.0"), tmp_path / team / "manifest.yml"
     )
     record = manifest.record
     assert record.source == manifest.path.parent
@@ -298,7 +298,7 @@ def test_manifest_editing_and_record_creation_need_no_catalog(
     home = tmp_path / "unused-conan-home"
     monkeypatch.setenv("CONAN_HOME", str(home))
     with (
-        patch("coreref._internal.client.ConanAPI", side_effect=AssertionError("Conan initialized")),
+        patch("vectra._internal.client.ConanAPI", side_effect=AssertionError("Conan initialized")),
         patch("requests.sessions.Session.send", side_effect=AssertionError("Network")),
     ):
         manifest = ManifestFile.create(Ref("soc.top.rtl.default/1.0"), tmp_path / "manifest.yml")

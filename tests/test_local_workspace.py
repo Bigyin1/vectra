@@ -7,12 +7,12 @@ from unittest.mock import patch
 
 import pytest
 
-from coreref._internal.dependency_graph import Graph
-from coreref.api.catalog import Catalog
-from coreref.api.errors import CatalogError, InvalidPackage
-from coreref.api.records import LocalRecord, Ref
-from coreref.api.workspace import Workspace
-from coreref.tools.manifest import ManifestFile
+from vectra._internal.dependency_graph import Graph
+from vectra.api.catalog import Catalog
+from vectra.api.errors import CatalogError, InvalidPackage
+from vectra.api.records import LocalRecord, Ref
+from vectra.api.workspace import Workspace
+from vectra.tools.manifest import ManifestFile
 
 pytestmark = pytest.mark.conan_remote
 

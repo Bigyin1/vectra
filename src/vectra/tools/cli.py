@@ -1,4 +1,4 @@
-"""Reusable Typer commands; requires the coreref[cli] optional dependency."""
+"""Reusable Typer commands; requires the vectra[cli] optional dependency."""
 
 from __future__ import annotations
 

@@ -12,10 +12,10 @@ import pytest
 from conan.tools.scm import Git  # type: ignore[import-untyped]
 from requests.sessions import Session
 
-from coreref._internal.recipe import StoredRecipe
-from coreref.api.query import SearchQuery
-from coreref.api.records import LocalRecord
 from tests.performance.support import Registry, Shape, check_files
+from vectra._internal.recipe import StoredRecipe
+from vectra.api.query import SearchQuery
+from vectra.api.records import LocalRecord
 
 pytestmark = [pytest.mark.performance, pytest.mark.conan_remote]
 
@@ -121,7 +121,7 @@ def test_full_install_budget(registry: Registry, *, sources: bool) -> None:
 def test_search_refs_reads_no_recipes(registry: Registry) -> None:
     dataset = registry.dataset("wide", 100)
     reader = registry.reader()
-    query = SearchQuery(namespace=dataset.namespace, view="rtl")
+    query = SearchQuery(namespace=dataset.namespace, team="rtl")
     with (
         patch.object(reader._client, "run", wraps=reader._client.run) as commands,
         recipe_reads() as reads,

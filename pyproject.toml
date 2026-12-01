@@ -3,7 +3,7 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "coreref"
+name = "vectra"
 version = "0.1.0"
 description = "Hardware component representations and dependencies on Conan"
 readme = "README.md"
@@ -39,7 +39,7 @@ dev = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/coreref"]
+packages = ["src/vectra"]
 
 [tool.ruff]
 required-version = ">=0.17.2,<0.18"
@@ -94,5 +94,5 @@ addopts = "-ra -m 'not performance'"
 
 [tool.ruff.lint.flake8-bugbear]
 extend-immutable-calls = [
-    "coreref.api.query.SearchQuery",
+    "vectra.api.query.SearchQuery",
 ]

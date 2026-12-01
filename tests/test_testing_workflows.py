@@ -7,10 +7,10 @@ import pytest
 from dulwich.objects import Commit
 from dulwich.repo import Repo
 
-from coreref._internal.dependency_graph import Graph
-from coreref.api.catalog import Catalog
-from coreref.api.errors import CatalogError
-from coreref.testing import (
+from vectra._internal.dependency_graph import Graph
+from vectra.api.catalog import Catalog
+from vectra.api.errors import CatalogError
+from vectra.testing import (
     FixtureFile,
     LocalServer,
     Sandbox,
@@ -141,7 +141,7 @@ def test_fixture_ref_coordinates_and_invalid_source_options(
 ) -> None:
     env = Sandbox(conan_server, tmp_path, namespace="soc")
     assert (
-        str(env.ref("cpu_core", "2.0", view="be", type="lib-lef")) == "soc.cpu_core.be.lib-lef/2.0"
+        str(env.ref("cpu_core", "2.0", team="be", type="lib-lef")) == "soc.cpu_core.be.lib-lef/2.0"
     )
     with pytest.raises(ValueError, match="existing directory"):
         env.package(env.ref("cpu"), source=tmp_path, sources={})

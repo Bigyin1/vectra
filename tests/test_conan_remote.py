@@ -14,17 +14,17 @@ from dulwich import porcelain
 from dulwich.refs import Ref as GitRef
 from dulwich.repo import Repo
 
-from coreref._internal.dependency_graph import Graph
-from coreref._internal.recipe import LocalRecipe, StoredRecipe
-from coreref.api.catalog import Catalog
-from coreref.api.errors import (
+from tests.helpers import local_record, resolve_published
+from vectra._internal.dependency_graph import Graph
+from vectra._internal.recipe import LocalRecipe, StoredRecipe
+from vectra.api.catalog import Catalog
+from vectra.api.errors import (
     CatalogError,
     NotFound,
 )
-from coreref.api.query import SearchQuery
-from coreref.api.records import LocalRecord, Record, Ref
-from coreref.testing import configured_home, local_server
-from tests.helpers import local_record, resolve_published
+from vectra.api.query import SearchQuery
+from vectra.api.records import LocalRecord, Record, Ref
+from vectra.testing import configured_home, local_server
 
 pytestmark = pytest.mark.conan_remote
 
@@ -73,7 +73,7 @@ def test_remote_round_trip_external_ci_and_cache_independence(
     assert resolve_published(reader, be.ref) == original_graph
     remote_catalog._client.run("remote", "update", "catalog", "--url", "http://127.0.0.1:1")
     with pytest.raises(CatalogError):
-        remote_catalog.search(SearchQuery.for_component(rtl.ref, view="be", type="lib-lef"))
+        remote_catalog.search(SearchQuery.for_component(rtl.ref, team="be", type="lib-lef"))
 
 
 def test_cached_package_is_not_published_until_remote_upload_succeeds(

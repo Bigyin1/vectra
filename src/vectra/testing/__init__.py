@@ -1,4 +1,4 @@
-"""Optional integration-test helpers; install with ``coreref[testing]``.
+"""Optional integration-test helpers; install with ``vectra[testing]``.
 
 Directories and lifetimes belong to the caller (for example pytest's tmp_path).
 Importing this module never starts a server or changes ambient Conan settings.

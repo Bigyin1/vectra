@@ -6,10 +6,10 @@ import json
 
 import pytest
 
-from coreref.api.catalog import Catalog
-from coreref.api.errors import InvalidPackage
-from coreref.api.records import JSON, Record
 from tests.helpers import content, local_record, release, run
+from vectra.api.catalog import Catalog
+from vectra.api.errors import InvalidPackage
+from vectra.api.records import JSON, Record
 
 
 def test_registry_roundtrip_preserves_content_and_nested_immutability(*, catalog: Catalog) -> None:

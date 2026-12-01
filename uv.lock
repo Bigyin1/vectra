@@ -326,80 +326,6 @@ wheels = [
 ]
 
 [[package]]
-name = "coreref"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "conan" },
-    { name = "edify", version = "0.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "edify", version = "1.1.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
-    { name = "frozendict" },
-    { name = "jinja2" },
-    { name = "networkx", version = "3.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
-    { name = "networkx", version = "3.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "pydantic" },
-    { name = "pyyaml" },
-    { name = "simpleeval" },
-    { name = "typing-extensions" },
-]
-
-[package.optional-dependencies]
-cli = [
-    { name = "typer" },
-]
-testing = [
-    { name = "conan-server" },
-    { name = "dulwich" },
-    { name = "pytest" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "conan-server" },
-    { name = "dulwich" },
-    { name = "mypy" },
-    { name = "pytest" },
-    { name = "pytest-benchmark" },
-    { name = "pytest-cov" },
-    { name = "ruff" },
-    { name = "typer" },
-    { name = "types-networkx" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "conan", specifier = ">=2.34,<2.35" },
-    { name = "conan-server", marker = "extra == 'testing'", specifier = ">=2.34,<2.35" },
-    { name = "dulwich", marker = "extra == 'testing'", specifier = ">=1.2.18,<2" },
-    { name = "edify", marker = "python_full_version < '3.11'", specifier = ">=0.3,<1" },
-    { name = "edify", marker = "python_full_version >= '3.11'", specifier = ">=1.1.2,<2" },
-    { name = "frozendict", specifier = ">=2.4.7,<3" },
-    { name = "jinja2", specifier = ">=3.1.6,<4" },
-    { name = "networkx", specifier = ">=3.4,<4" },
-    { name = "pydantic", specifier = ">=2.14,<3" },
-    { name = "pytest", marker = "extra == 'testing'", specifier = ">=8.4,<10" },
-    { name = "pyyaml", specifier = ">=6,<7" },
-    { name = "simpleeval", specifier = ">=1.0.8,<2" },
-    { name = "typer", marker = "extra == 'cli'", specifier = ">=0.24,<1" },
-    { name = "typing-extensions", specifier = ">=4.12,<5" },
-]
-provides-extras = ["cli", "testing"]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "conan-server", specifier = ">=2.34,<2.35" },
-    { name = "dulwich", specifier = ">=1.2.18,<2" },
-    { name = "mypy", specifier = ">=1.18" },
-    { name = "pytest", specifier = ">=8.4" },
-    { name = "pytest-benchmark", specifier = ">=5.3,<6" },
-    { name = "pytest-cov", specifier = ">=6" },
-    { name = "ruff", specifier = ">=0.14" },
-    { name = "typer", specifier = ">=0.24,<1" },
-    { name = "types-networkx" },
-]
-
-[[package]]
 name = "coverage"
 version = "7.16.2"
 source = { registry = "https://pypi.org/simple" }
@@ -1824,4 +1750,78 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/e3/05/b17359e1cefb4f909b5e40b1b90a496d987258916dbbf88e842c729f510e/urllib3-2.8.0.tar.gz", hash = "sha256:63bf2ead4c879426ebf22ef2a781eeb4aa3b4ae798a0435506f8687fd5bb9b63", size = 458972, upload-time = "2026-09-15T19:29:36.253Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/92/9d/c4e665119135114480843e7ab388fa94d8480650450e6f8e26b70d323a4c/urllib3-2.8.0-py3-none-any.whl", hash = "sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3", size = 135717, upload-time = "2026-09-15T19:29:34.577Z" },
+]
+
+[[package]]
+name = "vectra"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "conan" },
+    { name = "edify", version = "0.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "edify", version = "1.1.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "frozendict" },
+    { name = "jinja2" },
+    { name = "networkx", version = "3.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
+    { name = "networkx", version = "3.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "pydantic" },
+    { name = "pyyaml" },
+    { name = "simpleeval" },
+    { name = "typing-extensions" },
+]
+
+[package.optional-dependencies]
+cli = [
+    { name = "typer" },
+]
+testing = [
+    { name = "conan-server" },
+    { name = "dulwich" },
+    { name = "pytest" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "conan-server" },
+    { name = "dulwich" },
+    { name = "mypy" },
+    { name = "pytest" },
+    { name = "pytest-benchmark" },
+    { name = "pytest-cov" },
+    { name = "ruff" },
+    { name = "typer" },
+    { name = "types-networkx" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "conan", specifier = ">=2.34,<2.35" },
+    { name = "conan-server", marker = "extra == 'testing'", specifier = ">=2.34,<2.35" },
+    { name = "dulwich", marker = "extra == 'testing'", specifier = ">=1.2.18,<2" },
+    { name = "edify", marker = "python_full_version < '3.11'", specifier = ">=0.3,<1" },
+    { name = "edify", marker = "python_full_version >= '3.11'", specifier = ">=1.1.2,<2" },
+    { name = "frozendict", specifier = ">=2.4.7,<3" },
+    { name = "jinja2", specifier = ">=3.1.6,<4" },
+    { name = "networkx", specifier = ">=3.4,<4" },
+    { name = "pydantic", specifier = ">=2.14,<3" },
+    { name = "pytest", marker = "extra == 'testing'", specifier = ">=8.4,<10" },
+    { name = "pyyaml", specifier = ">=6,<7" },
+    { name = "simpleeval", specifier = ">=1.0.8,<2" },
+    { name = "typer", marker = "extra == 'cli'", specifier = ">=0.24,<1" },
+    { name = "typing-extensions", specifier = ">=4.12,<5" },
+]
+provides-extras = ["cli", "testing"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "conan-server", specifier = ">=2.34,<2.35" },
+    { name = "dulwich", specifier = ">=1.2.18,<2" },
+    { name = "mypy", specifier = ">=1.18" },
+    { name = "pytest", specifier = ">=8.4" },
+    { name = "pytest-benchmark", specifier = ">=5.3,<6" },
+    { name = "pytest-cov", specifier = ">=6" },
+    { name = "ruff", specifier = ">=0.14" },
+    { name = "typer", specifier = ">=0.24,<1" },
+    { name = "types-networkx" },
 ]

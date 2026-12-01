@@ -6,12 +6,12 @@ from typing import cast
 
 import pytest
 
-from coreref._internal.dependency_graph import Graph
-from coreref.api.catalog import Catalog
-from coreref.api.errors import InvalidPackage, NotFound
-from coreref.api.query import SearchQuery
-from coreref.api.records import LocalRecord, Record, Ref
 from tests.helpers import local_record, release, resolve_published
+from vectra._internal.dependency_graph import Graph
+from vectra.api.catalog import Catalog
+from vectra.api.errors import InvalidPackage, NotFound
+from vectra.api.query import SearchQuery
+from vectra.api.records import LocalRecord, Record, Ref
 
 
 def test_get_returns_published_records_and_reports_missing(catalog: Catalog) -> None:

@@ -7,9 +7,9 @@ import pytest
 from dulwich import porcelain
 from dulwich.repo import Repo
 
-from coreref._internal.dependency_graph import Graph
-from coreref.api.records import LocalRecord, Ref
-from coreref.testing import LocalServer, Sandbox, environment, git_repository, git_upstream
+from vectra._internal.dependency_graph import Graph
+from vectra.api.records import LocalRecord, Ref
+from vectra.testing import LocalServer, Sandbox, environment, git_repository, git_upstream
 
 pytestmark = pytest.mark.conan_remote
 

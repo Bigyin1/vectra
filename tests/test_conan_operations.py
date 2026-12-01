@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from coreref._internal.dependency_graph import Graph
-from coreref.api.catalog import Catalog
-from coreref.api.records import Record, Ref
 from tests.helpers import local_record
+from vectra._internal.dependency_graph import Graph
+from vectra.api.catalog import Catalog
+from vectra.api.records import Record, Ref
 
 
 @pytest.mark.parametrize("locked", [False, True])

@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from coreref.testing import LocalServer, Sandbox
+from vectra.testing import LocalServer, Sandbox
 
 pytestmark = pytest.mark.conan_remote
 

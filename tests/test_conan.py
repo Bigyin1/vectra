@@ -9,18 +9,18 @@ from pathlib import Path
 
 import pytest
 
-from coreref._internal.dependency_graph import Graph
-from coreref._internal.recipe import LocalRecipe
-from coreref._internal.references import (
+from tests.helpers import local_record, resolve_published
+from vectra._internal.dependency_graph import Graph
+from vectra._internal.recipe import LocalRecipe
+from vectra._internal.references import (
     from_conan_reference,
     to_conan_reference,
 )
-from coreref.api.catalog import Catalog
-from coreref.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
-from coreref.api.query import SearchQuery
-from coreref.api.records import Record, Ref
-from coreref.testing import configured_home
-from tests.helpers import local_record, resolve_published
+from vectra.api.catalog import Catalog
+from vectra.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
+from vectra.api.query import SearchQuery
+from vectra.api.records import Record, Ref
+from vectra.testing import configured_home
 
 pytestmark = pytest.mark.conan
 
@@ -39,7 +39,7 @@ def record(
     )
 
 
-@pytest.mark.parametrize("field", ["namespace", "component", "view", "type", "version"])
+@pytest.mark.parametrize("field", ["namespace", "component", "team", "type", "version"])
 @pytest.mark.parametrize("value", ["with.dot", "with/slash", "Upper", "", "*", "a b"])
 def test_conan_coordinates_reject_lossy_conversion(field: str, value: str) -> None:
     if field == "version" and value == "with.dot":
@@ -119,9 +119,9 @@ def test_conan_round_trip_search_and_project_lockfile(
     assert stored.payload == {"files": ("cpu.rtl",)}
     assert catalog.get(Ref.from_fields(**be.ref.to_dict())).ref == be.ref
     for query in (
-        SearchQuery(view="rtl"),
+        SearchQuery(team="rtl"),
         SearchQuery(version="1.0"),
-        SearchQuery(component="cpu", view="rtl", namespace="soc"),
+        SearchQuery(component="cpu", team="rtl", namespace="soc"),
     ):
         assert catalog.search(query) == (stored,)
     with pytest.raises(InvalidPackage):
@@ -134,7 +134,7 @@ def test_conan_round_trip_search_and_project_lockfile(
     assert len(expected.networkx) == 2
     assert Graph(catalog, Ref.from_fields(**be.ref.to_dict())).dependencies()[0] == stored
     assert not Graph(catalog, Ref.from_fields(**be.ref.to_dict())).dependencies(
-        filters=SearchQuery(view="missing")
+        filters=SearchQuery(team="missing")
     )
     folder = conan_catalog._package(be.ref).recipe().directory
     assert not (folder / "conan.lock").exists()
@@ -255,7 +255,7 @@ def test_upload_failure_is_reported_for_the_single_package(
 def test_command_os_error_is_not_not_found(
     conan_catalog: Catalog, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from coreref._internal import client
+    from vectra._internal import client
 
     def fail(*_args: object, **_kwargs: object) -> object:
         raise OSError("API initialization failed")
@@ -305,7 +305,7 @@ def test_native_api_failure_is_a_catalog_error(
 ) -> None:
     from conan.errors import ConanException  # type: ignore[import-untyped]
 
-    from coreref._internal import client
+    from vectra._internal import client
 
     root = record()
     root = conan_catalog.publish(local_record(root))
