@@ -25,7 +25,7 @@ from .records import LocalRecord, Record, Ref
 
 if TYPE_CHECKING:
     from .catalog import Catalog
-    from .recipes import PackageRecipe
+    from .recipes import PackageRecipe, RtlRecipe
 
 
 @dataclass(frozen=True)
@@ -56,8 +56,8 @@ class RtlKind(str, Enum):
 class RtlMetadata:
     """RTL package kind, default top module, and ordered default targets.
 
-    A hard macro fixes the top and targets to match its physical artifacts.
-    A soft IP package allows the caller to choose them for each source list.
+    A published hard macro fixes the top and targets to match its physical artifacts.
+    A local recipe or a soft IP package allows callers to choose them per source list.
     """
 
     kind: RtlKind
@@ -131,10 +131,36 @@ def source_list(
     dependencies. With ``exclude_macros``, dependency macro branches stop at their RTL
     package, and shared modules reached along other paths still contribute their files.
     ``SourceList.macros`` records the exact macro references reached during generation.
+    The local root accepts module and target overrides. Imported hard macros and
+    hard macros addressed by a package reference use their fixed configuration.
     """
     graph = Graph(catalog, project) if isinstance(project, Ref) else project._resolve(catalog)
     selected = None if targets is None else frozenset(targets)
     return _SourceLists(graph, exclude_macros=exclude_macros).build(top, selected)
+
+
+def testbench_sources(
+    catalog: Catalog,
+    project: RtlRecipe,
+    module: str | None = None,
+    *,
+    targets: Iterable[str] | None = None,
+) -> dict[str, SourceList]:
+    """Resolve one or all local modules marked ``testbench: true``.
+
+    Omitting the module selects all testbenches in name order. Each gets an
+    independent source list using the same resolved Conan dependencies.
+    """
+    resolver = _SourceLists(project._resolve(catalog), exclude_macros=False)
+    names = resolver.testbenches()
+    if module is not None:
+        if module not in names:
+            raise InvalidPackage(f"Unknown testbench module {module!r} in {project.name}")
+        names = (module,)
+    if not names:
+        raise InvalidPackage(f"No testbench modules declared in {project.name}")
+    selected = None if targets is None else frozenset(targets)
+    return {name: resolver.build(name, selected) for name in names}
 
 
 def macro_artifacts(
@@ -172,11 +198,11 @@ class _Component:
     modules: dict[str, tuple[Path, Module]]
 
     def select(
-        self, top: str | None, targets: frozenset[str] | None
+        self, top: str | None, targets: frozenset[str] | None, *, local: bool = False
     ) -> tuple[str | None, frozenset[str]]:
         if self.configuration is None:
             return top, targets or frozenset()
-        return self.configuration.select(top, targets)
+        return self.configuration.select(top, targets, local=local)
 
 
 @dataclass(frozen=True)
@@ -196,9 +222,19 @@ class _SourceLists:
         self.module_graph: nx.DiGraph[tuple[Ref, str]] = nx.DiGraph()
         self.selected: dict[tuple[Ref, str], _SelectedModule] = {}
 
+    def testbenches(self) -> tuple[str, ...]:
+        modules = self._component(self.graph.record.ref).modules
+        return tuple(sorted(name for name, (_, module) in modules.items() if module.testbench))
+
     def build(self, top: str | None, targets: frozenset[str] | None) -> SourceList:
-        ref = self.graph.record.ref
-        name, selected = self._component(ref).select(top, targets)
+        self.module_graph.clear()
+        self.selected.clear()
+        self.macros.clear()
+        root = self.graph.record
+        ref = root.ref
+        name, selected = self._component(ref).select(
+            top, targets, local=isinstance(root, LocalRecord)
+        )
         if name is None:
             raise InvalidPackage(f"Select an RTL top module for {ref}")
         self._visit(ref, name, selected)
@@ -323,4 +359,12 @@ def _matches_component(ref: Ref, name: str) -> bool:
     return ref.team in (None, "rtl") and name in (ref.component, f"{ref.namespace}.{ref.component}")
 
 
-__all__ = ["RtlKind", "RtlMetadata", "RtlPackage", "SourceList", "macro_artifacts", "source_list"]
+__all__ = [
+    "RtlKind",
+    "RtlMetadata",
+    "RtlPackage",
+    "SourceList",
+    "macro_artifacts",
+    "source_list",
+    "testbench_sources",
+]

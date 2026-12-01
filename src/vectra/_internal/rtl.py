@@ -57,11 +57,15 @@ class RtlConfiguration(_YamlModel):
             raise InvalidPackage(f"Invalid RTL package configuration: {error}") from error
 
     def select(
-        self, top: str | None, targets: frozenset[str] | None
+        self, top: str | None, targets: frozenset[str] | None, *, local: bool = False
     ) -> tuple[str | None, frozenset[str]]:
         name = self.top if top is None else top
         selected = frozenset(self.targets) if targets is None else targets
-        if self.kind == "hard-macro" and (name, selected) != (self.top, frozenset(self.targets)):
+        if (
+            not local
+            and self.kind == "hard-macro"
+            and (name, selected) != (self.top, frozenset(self.targets))
+        ):
             raise InvalidPackage(
                 f"Hard macro fixes RTL top {self.top!r} and targets {self.targets}"
             )

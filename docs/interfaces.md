@@ -52,10 +52,12 @@ Vectra сохраняет SCM-координаты в Conan и упаковыв�
 ## RTL source list и артефакты макроблоков
 
 ```python
-from vectra.api.rtl import macro_artifacts, source_list
+from vectra.api.recipes import RtlRecipe
+from vectra.api.rtl import macro_artifacts, source_list, testbench_sources
 
 project = catalog.read_recipe("conanfile.py")
-for_sim = source_list(catalog, project, "soc_tb", targets=["SIM"])
+assert isinstance(project, RtlRecipe)
+for_sim = testbench_sources(catalog, project, "soc_tb", targets=["SIM"])
 for_lint = source_list(catalog, project, "soc", exclude_macros=True)
 for macro in macro_artifacts(catalog, for_lint, "lib-lef"):
     print(macro.ref, macro.files, macro.payload)
@@ -65,6 +67,11 @@ for macro in macro_artifacts(catalog, for_lint, "lib-lef"):
 Через `metadata` доступны тип пакета, верхний модуль и таргеты. Метод
 `rtl.sources(catalog, module, targets=..., exclude_macros=True)` разрешает список
 для точной ревизии пакета. Эту же ревизию можно передать в `source_list` напрямую.
+Локальный рецепт разрешает выбрать модуль и таргеты для линта и симуляции.
+У опубликованных и импортируемых макроблоков используются их фиксированные
+модуль и таргеты. `testbench_sources` принимает локальный RTL-рецепт и
+возвращает отдельный список исходников для каждого выбранного модуля
+с `testbench: true`. Без имени модуля выбираются все testbench проекта.
 
 У `SourceList` есть
 `pkg_src`, `rtl_src`, `model_src`, `incdirs`, `defines`, объединённый список `files`

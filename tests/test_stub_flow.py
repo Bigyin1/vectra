@@ -99,8 +99,19 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
         "cpu.sv",
         "soc.sv",
     ]
-    physical = _call(apps["rtl"], home, "lint", rtl_recipe_path, "--physical")
+    physical = _call(
+        apps["rtl"],
+        home,
+        "lint",
+        rtl_recipe_path,
+        "--physical",
+        "--module",
+        "soc",
+        "--target",
+        "TRACE",
+    )
     assert physical["sources"] == ["util.sv", "soc.sv"]
+    assert physical["defines"] == ["SOC_TRACE"]
     macro_files = physical["macro_files"]
     assert isinstance(macro_files, list)
     assert set(macro_files) == {"cpu.lef", "cpu.lib"}
@@ -114,6 +125,33 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
         == "scan-tcl"
     )
     assert reader.search_refs(SearchQuery(), all_revisions=True) == before_lint
+
+
+def _check_rtl_tool_inputs(app: Typer, home: Path, recipe: Path) -> None:
+    lint = _call(
+        app, home, "lint", recipe, "--module", "soc", "--target", "SIM", "--target", "TRACE"
+    )
+    assert lint["sources"] == ["util.sv", "cpu.sv", "soc.sv"]
+    assert lint["defines"] == ["SOC_SIM", "SOC_TRACE"]
+    assert _call(app, home, "lint", recipe)["defines"] == ["SOC_SYN"]
+
+    one = _call(app, home, "simulate", recipe, "--module", "soc_trace_tb", "--target", "TRACE")
+    assert one["testbenches"] == {
+        "soc_trace_tb": {
+            "sources": ["util.sv", "cpu.sv", "soc.sv", "soc_trace_tb.sv"],
+            "defines": ["SOC_TRACE"],
+            "incdirs": [],
+        },
+    }
+    all_benches = _call(app, home, "simulate", recipe)["testbenches"]
+    assert all_benches == {
+        name: {
+            "sources": ["util.sv", "cpu.sv", "soc.sv", f"{name}.sv"],
+            "defines": ["SOC_SIM"],
+            "incdirs": [],
+        }
+        for name in ("soc_tb", "soc_trace_tb")
+    }
 
 
 def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
@@ -182,7 +220,9 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
     )
     cpu = _publish_route(stub_clis, conan_server, sandbox, "cpu")
     soc = _publish_route(stub_clis, conan_server, sandbox, "soc")
-    _check_lint(stub_clis, conan_server.configure(tmp_path / "lint"), projects, soc["synth"])
+    tools_home = conan_server.configure(tmp_path / "rtl-tools")
+    _check_lint(stub_clis, tools_home, projects, soc["synth"])
+    _check_rtl_tool_inputs(stub_clis["rtl"], tools_home, projects / "soc/rtl/conanfile.py")
     reader = Catalog(conan_server.configure(tmp_path / "consumer"))
     _check_macro_handoff(reader, cpu, soc)
     _check_route_outputs(reader, cpu)
@@ -227,3 +267,22 @@ def test_typed_package_rejects_another_stage_or_missing_artifact(
     layout = packages.LayoutPackage(record)
     with pytest.raises(InvalidPackage, match=r"does not provide cpu\.gds"):
         _ = layout.gds
+
+
+@pytest.mark.parametrize(
+    ("flags", "message"),
+    [
+        ([], "No testbench modules declared"),
+        (["--module", "util"], "Unknown testbench module 'util'"),
+    ],
+)
+def test_rtl_simulation_requires_a_declared_testbench(
+    stub_clis: dict[str, Typer], tmp_path: Path, flags: list[str], message: str
+) -> None:
+    home = str(configured_home(tmp_path / "conan"))
+    recipe = _EXAMPLE / "projects/stdlib/rtl/conanfile.py"
+    args = ["--conan-home", home, "simulate", str(recipe), *flags]
+    result = CliRunner().invoke(stub_clis["rtl"], args)
+
+    assert result.exit_code == 1
+    assert message in result.stderr

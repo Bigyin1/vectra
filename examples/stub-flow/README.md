@@ -46,10 +46,24 @@ Conan загружает этот файл при разрешении граф�
 
 У каждой команды свои `cli.py` и `stages.py` в одноимённом Python-подпакете.
 Общий код разрешает входы через Conan и публикует результаты. `lint` принимает
-рецепт стадии своей команды. Для RTL-проектов
-`lint --physical` использует LIB/LEF макроблоков вместо их RTL. Для stdlib можно
-выбрать конкретный модуль через `lint --module util`. Линт выводит JSON.
-Публикацию выполняют команды стадий.
+рецепт стадии своей команды. В RTL CLI `lint --module` выбирает модуль,
+`--target` можно повторять, а `--physical` подставляет LIB/LEF зависимых
+макроблоков. Без `--target` линт использует таргеты рецепта.
+
+`simulate --module` выбирает один модуль с `testbench: true`, а без
+`--module` запускает отдельную проверку для каждого такого модуля проекта.
+По умолчанию используется таргет `SIM`. Обе команды в этом примере
+вызывают заглушки и выводят в JSON исходники, include-пути и defines,
+которые получили бы инструменты.
+
+```sh
+soc=examples/stub-flow/projects/soc/rtl/conanfile.py
+.venv/bin/vectra-stub-rtl lint "$soc" --module soc --target SIM --target TRACE
+.venv/bin/vectra-stub-rtl lint "$soc" --module soc --target TRACE --physical
+.venv/bin/vectra-stub-rtl simulate "$soc" --module soc_tb
+.venv/bin/vectra-stub-rtl simulate "$soc"
+```
+
 
 В Python результаты можно открыть через типизированные обёртки из
 `vectra_stub_flow.packages`. Например, `LayoutPackage` предоставляет пути к

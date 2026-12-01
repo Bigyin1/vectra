@@ -91,7 +91,9 @@ physical = source_list(catalog, project, exclude_macros=True)
 abstracts = macro_artifacts(catalog, physical, "lib-lef")
 ```
 
-Для `soft-ip` можно вызвать `source_list(catalog, project, "counter_tb", targets=["SIM"])`.
+Для локального проекта можно выбрать модуль и таргеты, например
+`source_list(catalog, project, "counter_tb", targets=["SIM"])`. Для выбора одного
+или всех модулей с `testbench: true` используйте `testbench_sources`.
 Результат содержит абсолютные пути в порядке зависимостей, отдельно для
 `pkg_src`, `rtl_src`, `model_src` и `incdirs`, а также `defines`. Свойство `files`
 объединяет файлы для компиляции и ставит HDL-пакеты первыми.

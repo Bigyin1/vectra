@@ -162,6 +162,8 @@ def test_published_rtl_source_lists_use_recipe_dependencies(
     assert rtl.source is None
     assert rtl.metadata == RtlMetadata(RtlKind.HARD_MACRO, "macro", ("SYN",))
     assert rtl.sources(catalog).files[0].name == "macro_impl.sv"
+    with pytest.raises(InvalidPackage, match="Hard macro fixes RTL top"):
+        rtl.sources(catalog, targets=["SIM"])
     assert RtlPackage(catalog.get_with_sources(published.ref)).source is not None
 
     library = git_repository(
