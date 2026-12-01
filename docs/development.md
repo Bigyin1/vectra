@@ -124,290 +124,72 @@ uv run --frozen pytest tests/performance -m performance --benchmark-compare
 
 ## Хелперы для тестирования зависимых flow
 
-Установите `vectra[testing]`. Основной вход — `with environment(root) as sandbox`:
-он сам запускает сервер и объединяет создание Conan-клиентов, Git-репозиториев,
-пакетов и workspace под одной директорией. Модуль не зависит от pytest; директории и время жизни
-ресурсов задаёт вызывающий код. `local_server()` запускает собственный Conan server
-и останавливает его при выходе, в том числе после ошибки. Логи и данные остаются
-в переданной директории. `server.configure(home, local_sources=True)` готовит
-изолированный Conan home с профилем и авторизацией; `configured_home(home)` —
-cache без публичных remotes. Окружение процесса и пользовательский cache не меняются.
+Установите `vectra[testing]`. Контекст `environment(root)` запускает локальный
+Conan server и возвращает `Sandbox`. У окружения есть рабочее дерево проектов
+и один общий Conan-клиент `sandbox.catalog`. `sandbox.new_catalog()` создаёт
+клиент с отдельным кэшем на том же сервере. После выхода из контекста сервер
+останавливается, а файлы и лог остаются в заданной директории.
 
-```python
-from vectra.api.records import LocalRecord, Ref
-from vectra.testing import environment
+### Готовые каталоги проектов
 
-
-def test_flow(tmp_path, monkeypatch):
-    with environment(tmp_path) as sandbox:
-        cpu = sandbox.package(
-            Ref("soc.cpu.rtl.default/1.0"),
-            sources={"cpu.sv": "module cpu; endmodule\n"},
-            files={"config.json": "{}"},
-        )
-        # Sandbox публикует запись через подготовленный клиент.
-        cpu.payload = {"flow": "example"}
-        published = sandbox.publish(cpu)
-        reader = sandbox.new_catalog()  # Независимый cache, тот же сервер.
-        assert reader.get_with_sources(published.ref).files["config.json"].exists()
-
-        workspace = sandbox.workspace()
-        workspace.add(cpu.source, record=cpu)
-        monkeypatch.chdir(workspace.path.parent)
-        assert sandbox.catalog.get_with_sources(cpu.ref).is_editable
-```
-
-`Sandbox.package()` создаёт новый набор входов при каждом вызове: `sources` —
-Git-checkout с коммитом и отдельным bare upstream (`origin`), `files` — упаковываемые файлы; значения —
-строки или bytes. Сложные графы собираются обычными `publish(dependencies=...)`.
-Для собственных фикстур доступны `git_repository(directory, files)` и
-`git_upstream(checkout, directory)`: второй создаёт bare origin для готового checkout.
-Изменения можно коммитить и отправлять туда обычным Git или Dulwich.
-Workspace использует стандартное обнаружение Conan по текущей директории;
-хелперы не переключают её автоматически. Эти средства предназначены для локальных
-тестов, а не для настройки рабочего Conan-клиента или производственного реестра.
-
-### Набор связанных пакетов
-
-`environment()` создаёт `Sandbox`, который объединяет сервер, Git-upstreams и один
-общий каталог с изолированным cache. Дополнительные клиенты создаются явно.
-Иерархию задают обычные зависимости SDK; workspace нужен для локальной разработки
-выбранных узлов, а не для хранения опубликованного графа.
-
-```mermaid
-graph TD
-    top --> cpu
-    top --> io
-    cpu --> util
-    io --> util
-```
-
-```python
-def test_package_graph(tmp_path):
-    with environment(tmp_path) as sandbox:
-        links = {"util": (), "cpu": ("util",), "io": ("util",), "top": ("cpu", "io")}
-        records = {
-            name: sandbox.package(
-                Ref(f"soc.{name}.rtl.default/1.0"),
-                sources={f"{name}.sv": f"module {name}; endmodule\n"},
-            )
-            for name in links
-        }
-        # Порядок публикации вычисляется автоматически по связям.
-        published = sandbox.publish_set(records, dependencies=links)
-
-        # Чистый клиент скачивает рецепты с Conan server, исходники — из Git origins.
-        reader = sandbox.new_catalog()
-        assert reader.info(published["top"].ref).ref == published["top"].ref
-```
-
-Ключи `records` — произвольные короткие имена, не Conan Ref. Через них `dependencies`
-задаёт связи. У записей могут быть любые Ref, payload, исходники и файлы.
-`Sandbox.publish_set()` проверяет неизвестные имена и циклы до первой публикации,
-затем возвращает опубликованные записи по тем же именам. Порядок входных записей
-не важен. При ошибке самого Conan уже опубликованные пакеты остаются на сервере.
-
-Git-upstreams — локальные bare-репозитории на файловой системе, без отдельного
-Git-сервиса. Рабочие checkout можно удалить после публикации: получение исходников
-по-прежнему работает из upstream. Для проверки editable-сценариев можно добавить
-несколько checkout с собственными рецептами в один `Sandbox.workspace()`.
-Зависимости объявляются в рецептах, остальные узлы будут получены с Conan server.
-
-### Consumer-проекты и инкрементальные сценарии
-
-```python
-with environment(tmp_path / "infra") as env:
-    projects = env.load_projects(fixtures, repositories=("cpu",))
-    catalog = env.catalog
-    cpu = catalog.read_recipe(projects / "cpu/conanfile.py")
-    published = cpu.publish(catalog)
-
-    workspace = env.workspace(directory=projects)
-    workspace.add(projects / "cpu")
-```
-
-`package(ref, source=existing_directory)` использует готовые исходники без изменения
-их Git-состояния; `sources={...}` создаёт новые.
-`Sandbox.publish(record, dependencies=(published.ref, ...), lockfile=...)`
-публикует одну запись.
-В публикации набора значения
-`dependencies` могут смешивать короткие имена и уже опубликованные `Ref`.
-`ref(component, version="1.0", team="rtl", type="default")` использует namespace окружения.
-
-Git-хелперы поддерживают `FixtureFile(content, mode=0o755)` для исполняемых файлов.
-`git_repository(directory, files)` принимает существующую директорию без Git;
-`reuse=True` добавляет коммит в уже существующий репозиторий, сохраняя историю.
-`git_commit(directory, files, message="Update", author="Flow <flow@example.invalid>", push=True)`
-создаёт следующий коммит и отправляет его в origin. Reset не выполняется.
-Тестовый профиль определяется через Conan `profiles.detect()`; существующий профиль
-сохраняется. `LocalServer.configure()` по умолчанию разрешает локальные Git URL;
-для явного запрета передайте `local_sources=False` в новом cache.
-
-### Подключение к pytest
-
-В `conftest.py` зависимого проекта достаточно указать:
-
-```python
-pytest_plugins = ["vectra.testing.pytest_plugin"]
-```
-
-Плагин предоставляет function-scoped фикстуры `vectra_environment`, `vectra_server`,
-и `vectra_catalog`. Они используют
-один сервер и один `env.catalog` на тест; `vectra_catalog is vectra_environment.catalog`.
-Сервер автоматически освобождается после ошибки.
-Окружение настраивается через обычную фикстуру `vectra_options` в `conftest.py`.
-По умолчанию она возвращает пустой словарь. Vectra не регистрирует и не обрабатывает
-собственных маркеров; группировку тестов определяет сам flow.
-Плагин подключается явно и не меняет cwd; Conan workspace обнаруживается относительно
-директории, выбранной тестом через `monkeypatch.chdir()`. Установка `vectra[testing]`
-включает pytest; сам `environment()` по-прежнему можно использовать без плагина.
-
-### Обычные проекты рядом с тестом
-
-Для больших сценариев можно хранить проекты обычными директориями вместо словарей
-с содержимым файлов внутри теста. Пример в этом репозитории:
-
-```text
-tests/
-├── test_testing_projects.py
-└── test_projects/
-    ├── soc/                    # Локальный consumer: soc → cpu → stdlib
-    │   ├── conanfile.py
-    │   └── rtl/soc.sv
-    ├── cpu/
-    │   ├── conanfile.py
-    │   ├── rtl/cpu.sv
-    │   └── scripts/run.sh
-    ├── stdlib/
-    │   ├── conanfile.py
-    │   └── rtl/stdlib.sv
-    └── physical/               # Проект со своим JSON-форматом и файлами без SCM
-        ├── project.json
-        └── artifacts/cpu.lib
-```
-
-```python
-from pathlib import Path
-from vectra.testing import environment
-
-
-def test_soc(tmp_path):
-    source = Path(__file__).with_name("test_projects")
-    with environment(tmp_path, projects=source, repositories=("stdlib", "cpu")) as env:
-        catalog = env.catalog
-        # Flow сам читает манифесты и выполняет нужные команды.
-        for name in ("stdlib", "cpu"):
-            recipe = catalog.read_recipe(env.projects / name / "conanfile.py")
-            recipe.publish(catalog)
-        soc = catalog.read_recipe(env.projects / "soc/conanfile.py")
-        assert all(catalog.get_with_sources(ref).source for ref in soc.references)
-```
-
-`projects` указывает на исходное дерево; `env.projects` — отдельная рабочая копия
-с теми же именами директорий. Выбранные `repositories` получают новый Git-коммит
-из существующих файлов и отдельный bare origin. Остальные директории остаются
-обычными проектами без Git. Копирование сохраняет executable-биты и внутренние symlinks; абсолютные внутренние
-ссылки перенаправляются в рабочую копию, внешние ссылки отклоняются до копирования;
-Git-метаданные исходных репозиториев не переносятся, `.gitignore` учитывается при
-создании коммита. Исходное дерево не изменяется, существующая рабочая копия не
-перезаписывается. Хелпер копирует рецепты вместе с проектами. Пакеты публикует код теста.
-
-В pytest можно воспользоваться тем же методом на готовой фикстуре:
-`vectra_environment.load_projects(source, repositories=("stdlib", "cpu"))`.
-Workspace создаётся над рабочими проектами через
-`env.workspace(directory=env.projects)`. Команды flow запускаются из
-`env.projects / "soc"`, чтобы Conan обнаруживал этот workspace.
-Для коммита уже изменённых на диске файлов доступен `git_commit(checkout, push=True)`;
-он учитывает `.gitignore`, не требует повторять содержимое файлов в Python.
-
-Inline-создание через `env.package(..., sources={...}, files={...})` и `env.project()`
-также доступно. Оба способа можно смешивать в одном окружении: загрузить базовые
-проекты из директории, создать дополнительный пакет в коде и связать их обычными Ref.
-
-`env.catalog` лениво создаётся один раз на окружение и повторно используется при
-чтении свойства, в `env.publish(record)`, `env.publish_set(records, dependencies=...)`
-и `env.workspace()`. Профиль, remote и авторизация этого клиента настраиваются один раз.
-Создание пакетов и манифестов не требует клиента. Смена конфигурации или workspace
-по-прежнему подхватывается Conan при выполнении команд; нативный Conan API между
-командами не кэшируется.
-
-`env.new_catalog()` явно создаёт отдельный клиент с новым пустым cache, например для
-проверки скачивания с сервера. Он не заменяет `env.catalog`. Для операций с таким
-клиентом используйте его методы напрямую, например `reader.publish(record)`.
-`env.publish(record, dependencies=(...))` поддерживает инкрементальные публикации;
-для готового локального графа — `env.publish(graph)`. Общий и дополнительные каталоги
-сохраняют успешные публикации для диагностики; ошибки в этот список не попадают.
-
-### Недоступность сервера и диагностика
-
-`env.server.stop()`, `start()` и `restart()` управляют тем же сервером с сохранением
-URL, credentials и опубликованных пакетов. `stop()` и `start()` идемпотентны;
-контекст окружения завершает запущенный процесс и после ошибки теста.
-Для быстрой проверки отказов задайте `environment(..., timeout=0.2)` или
-`env.new_catalog(timeout=0.2)`. По умолчанию тестовые клиенты используют timeout 5 секунд;
-это timeout HTTP-запроса, а не ограничение длительности всей операции.
-
-`env.diagnostics()` возвращает пути рабочих проектов, созданных Conan home,
-текущего server log и список успешно опубликованных через эти клиенты Ref.
-Он не обращается к Conan или сети и не включает password или содержимое конфигурации.
-Pytest-плагин автоматически добавляет секцию `Vectra environment` при ошибках
-setup, выполнения теста и teardown, если окружение уже было создано. Директории
-остаются под управлением pytest/tmp_path; эти хелперы не включают отдельную очистку
-или архивирование диагностических файлов.
-
-### Настройки pytest-окружения
-
-Переопределите фикстуру в общем `conftest.py`:
+Передайте исходное дерево и перечислите директории, для которых нужны отдельные
+Git-репозитории с bare origin. Хелпер копирует исходники и рецепты. Тест сам
+выбирает, какие рецепты и в каком порядке публиковать.
 
 ```python
 from pathlib import Path
 
 import pytest
-from vectra.testing.pytest_plugin import EnvironmentOptions
+
+from vectra.testing import Sandbox, environment
 
 
 @pytest.fixture
-def vectra_options() -> EnvironmentOptions:
-    return {
-        "projects": Path("tests/test_projects"),
-        "repositories": ("cpu", "stdlib"),
-        "namespace": "soc",
-        "timeout": 0.2,
-    }
+def sandbox(tmp_path):
+    fixtures = Path(__file__).parent / "test_projects"
+    with environment(tmp_path, projects=fixtures, repositories=("cpu", "stdlib")) as env:
+        yield env
+
+
+def test_cpu(sandbox: Sandbox):
+    catalog = sandbox.catalog
+    stdlib = catalog.read_recipe(sandbox.projects / "stdlib/conanfile.py")
+    stdlib.publish(catalog)
+    cpu = catalog.read_recipe(sandbox.projects / "cpu/conanfile.py")
+    published = cpu.publish(catalog)
+    assert sandbox.new_catalog().get_with_sources(published.ref).source is not None
 ```
 
-`projects` — путь к дереву исходных проектов; относительные пути считаются от корня
-pytest (`config.rootpath`, конфигурация или `--rootdir`). Это одна база для тестов из
-разных поддиректорий. Абсолютные пути также поддерживаются. Без `projects` рабочее
-дерево не копируется. `repositories` перечисляет проекты, которым нужны Git-upstreams;
-этот параметр требует `projects`.
+Можно также передать дерево позже через `sandbox.load_projects()`.
+Для editable-сценариев создайте `sandbox.workspace(directory=sandbox.projects)`
+и добавьте нужную рабочую копию через `workspace.add(checkout)`.
+Запускайте команды из этой директории или её потомка, чтобы Conan нашёл
+`conanws.yml`.
 
-Все поля необязательны: namespace по умолчанию `test`, timeout — 5 секунд,
-repositories — пустой tuple. `EnvironmentOptions` описывает тип обычного словаря,
-отдельного объекта конфигурации создавать не нужно. Плагин не меняет возвращённый
-словарь, поэтому настройки можно также предоставлять через session-scoped фикстуру.
-Для отдельных сценариев используйте обычную параметризацию `vectra_options` через
-`@pytest.fixture(params=...)` или переопределите её в модуле тестов. Collection-хуки
-для настройки окружения не нужны.
-
-### Счётчики операций
+### Пакеты, заданные в тесте
 
 ```python
-from vectra.testing import trace_operations
+from vectra.testing import environment
 
-with trace_operations() as trace:
-    record = catalog.get_with_sources(cpu.ref)
-assert trace.installs == 1
-assert record.source is not None
+
+def test_chain(tmp_path):
+    with environment(tmp_path) as sandbox:
+        util = sandbox.publish(sandbox.package(sandbox.ref("util"), files={"util.txt": "data"}))
+        cpu = sandbox.publish(
+            sandbox.package(sandbox.ref("cpu"), sources={"cpu.sv": "module cpu; endmodule\n"}),
+            dependencies=(util.ref,),
+        )
+        assert sandbox.new_catalog().get_with_sources(cpu.ref).source is not None
 ```
 
-`commands` содержит снимок аргументов SDK-команд; `installs` — число попыток install,
-`recipe_reads` — чтений метаданных рецептов, `source_clones` — попыток Conan Git clone.
-`recipe_downloads` и `package_downloads` считают успешные GET архивов
-`conan_export.tgz` и `conan_package.tgz` соответственно. Это сетевые архивы,
-а не число команд download: разрешение графа тоже может скачивать рецепты.
+`sandbox.package()` принимает готовый checkout через `source` или создаёт
+его из `sources`. Через `files` можно задать файлы бинарного пакета.
+`FixtureFile(content, mode=0o755)` задаёт исполняемый файл. `git_commit(checkout, push=True)`
+публикует изменения в локальный bare origin.
 
-Инструментация действует на весь Python-процесс и все каталоги внутри контекста.
-Контексты не должны пересекаться или использоваться с параллельными операциями;
-это средство функциональных проверок, не измерения времени. Счётчики сохраняются
-после выхода, включая исключение, а перехваченные методы восстанавливаются.
+При необходимости сервер можно поднять отдельно через `local_server(root)`.
+`server.configure(home)` готовит Conan home с авторизацией и разрешает локальные
+Git URL. `configured_home(home)` готовит отдельный кэш без публичных remotes.
+`server.stop()` и `server.restart()` помогают проверить отказ и восстановление
+сервера с той же базой пакетов. Ошибки запуска можно исследовать в
+`server.log_path`.

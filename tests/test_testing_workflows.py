@@ -11,6 +11,7 @@ from tests.helpers import write_rtl_recipe
 from vectra._internal.dependency_graph import Graph
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
+from vectra.api.query import SearchQuery
 from vectra.api.records import LocalRecord
 from vectra.testing import (
     FixtureFile,
@@ -55,17 +56,15 @@ def test_existing_source_incremental_publish_and_executable_update(
         assert commit.author == b"Flow <flow@example.invalid>"
 
 
-def test_package_sets_accept_previously_published_refs(
+def test_incremental_publications_accept_previously_published_refs(
     conan_server: LocalServer,
     tmp_path: Path,
 ) -> None:
     env = Sandbox(conan_server, tmp_path)
     util = env.publish(env.package(env.ref("util")))
-    records = {name: env.package(env.ref(name)) for name in ("cpu", "top")}
-    result = env.publish_set(records, dependencies={"cpu": (util.ref,), "top": ("cpu",)})
-    graph = Graph(
-        env.new_catalog(), LocalRecord(env.ref("consumer")), dependencies=(result["top"].ref,)
-    )
+    cpu = env.publish(env.package(env.ref("cpu")), dependencies=(util.ref,))
+    top = env.publish(env.package(env.ref("top")), dependencies=(cpu.ref,))
+    graph = Graph(env.new_catalog(), LocalRecord(env.ref("consumer")), dependencies=(top.ref,))
     assert {r.ref.component for r in graph.records} == {
         "consumer",
         "top",
@@ -157,7 +156,7 @@ def test_fixture_ref_coordinates_and_invalid_source_options(
         env.package(env.ref("cpu"), source=tmp_path / "missing")
 
 
-def test_single_publication_keeps_lock_choice_and_records_only_successes(
+def test_single_publication_keeps_lock_choice_and_skips_failed_upload(
     conan_server: LocalServer, tmp_path: Path
 ) -> None:
     env = Sandbox(conan_server, tmp_path / "fixtures")
@@ -180,5 +179,4 @@ def test_single_publication_keeps_lock_choice_and_records_only_successes(
     assert Graph(reader, locked.ref).requirements == (second.ref,)
     with pytest.raises(CatalogError):
         env.publish(env.package(env.ref("broken")), dependencies=(env.ref("absent"),))
-    assert str(first.ref) in env.diagnostics() and str(second.ref) in env.diagnostics()
-    assert "Published: test.broken." not in env.diagnostics()
+    assert reader.search_refs(SearchQuery(component="broken")) == ()

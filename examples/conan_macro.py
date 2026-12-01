@@ -20,7 +20,7 @@ def main() -> None:
                 "cpu.sv": "module cpu; endmodule\n",
             },
         )
-        cpu.payload = {"rtl": {"kind": "hard-macro", "top": "cpu"}}
+        cpu.payload = {"rtl": {"kind": "hard-macro", "top": "cpu", "targets": []}}
         rtl = sandbox.publish(cpu)
         sandbox.publish(
             sandbox.package(

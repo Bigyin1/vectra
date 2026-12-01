@@ -13,9 +13,9 @@ from urllib.parse import urlsplit
 from conan.tools.scm import Git  # type: ignore[import-untyped]
 from requests import PreparedRequest, Response, Session
 
-from .._internal.client import ConanClient
-from .._internal.recipe import StoredRecipe
-from .._internal.types import NativePackage
+from vectra._internal.client import ConanClient
+from vectra._internal.recipe import StoredRecipe
+from vectra._internal.types import NativePackage
 
 
 @dataclass

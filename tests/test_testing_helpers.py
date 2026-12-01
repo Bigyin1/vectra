@@ -1,7 +1,6 @@
 """Exercise the shipped test helpers through the public SDK."""
 
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 from dulwich import porcelain
@@ -107,44 +106,14 @@ def test_bare_upstream_supports_later_pushes_and_preserves_existing_directory(
         assert source.head() == remote.head()
 
 
-@pytest.mark.parametrize(
-    "dependencies",
-    [
-        {"cpu": ("missing",)},
-        {"missing": ()},
-        {"cpu": ("cpu",)},
-        {"cpu": ("top",), "top": ("cpu",)},
-    ],
-)
-def test_package_set_rejects_invalid_links_before_publication(
-    conan_server: LocalServer,
-    tmp_path: Path,
-    dependencies: dict[str, tuple[str, ...]],
-) -> None:
-    sandbox = Sandbox(conan_server, tmp_path)
-    records = {
-        name: sandbox.package(Ref(f"test.{name}.rtl.default/1.0")) for name in ("cpu", "top")
-    }
-    with patch.object(conan_server, "configure") as configure:
-        with pytest.raises(ValueError, match=r"Unknown fixture packages|contain a cycle"):
-            sandbox.publish_set(records, dependencies=dependencies)
-        configure.assert_not_called()
-
-
-def test_package_set_can_be_empty(conan_server: LocalServer, tmp_path: Path) -> None:
-    sandbox = Sandbox(conan_server, tmp_path)
-    assert sandbox.publish_set({}, dependencies={}) == {}
-    assert list(sandbox.root.glob("client-*")) == []
-
-
 def test_environment_owns_server_clients_and_git_origins(tmp_path: Path) -> None:
     with environment(tmp_path) as sandbox:
-        records = {
-            name: sandbox.package(Ref(f"test.{name}.rtl.default/1.0"), sources={f"{name}.sv": name})
-            for name in ("cpu", "top")
-        }
-        published = sandbox.publish_set(records, dependencies={"top": ("cpu",)})
-        graph = Graph(sandbox.new_catalog(), published["top"].ref)
+        cpu = sandbox.publish(sandbox.package(sandbox.ref("cpu"), sources={"cpu.sv": "cpu"}))
+        top = sandbox.publish(
+            sandbox.package(sandbox.ref("top"), sources={"top.sv": "top"}),
+            dependencies=(cpu.ref,),
+        )
+        graph = Graph(sandbox.new_catalog(), top.ref)
         assert len(graph.get_with_sources()) == 2
         assert sandbox.server.url.startswith("http://127.0.0.1:")
     assert (tmp_path / "server/server.log").is_file()

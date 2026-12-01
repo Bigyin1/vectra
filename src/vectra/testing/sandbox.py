@@ -5,14 +5,13 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from functools import cached_property
-from graphlib import CycleError, TopologicalSorter
 from itertools import count
 from pathlib import Path
 
 from ..api.catalog import Catalog
 from ..api.records import LocalRecord, Record, Ref
 from ..api.workspace import Workspace
-from .catalog import FIXTURE_RECIPE, _RecordingCatalog
+from .catalog import FIXTURE_RECIPE
 from .git import FixtureFile, git_repository, git_upstream, write_files
 from .projects import copy_projects
 from .server import LocalServer, local_server
@@ -39,8 +38,6 @@ class Sandbox:
         self.projects = self.root / "projects"
         self._sequence = count()
         self.timeout = timeout
-        self._homes: list[Path] = []
-        self._published: list[Ref] = []
 
     @cached_property
     def catalog(self) -> Catalog:
@@ -50,24 +47,9 @@ class Sandbox:
     def new_catalog(self, *, timeout: float | None = None) -> Catalog:
         """Return a fresh isolated client authenticated against the shared server."""
         home = self.root / f"client-{next(self._sequence)}"
-        self._homes.append(home)
-        return _RecordingCatalog(
-            self.server.configure(home),
-            self._published,
-            timeout=self.timeout if timeout is None else timeout,
+        return Catalog(
+            self.server.configure(home), timeout=self.timeout if timeout is None else timeout
         )
-
-    def diagnostics(self) -> str:
-        """Describe owned paths and successful publications, without Conan or network I/O."""
-        lines = [
-            f"Root: {self.root}",
-            f"Projects: {self.projects}",
-            f"Server URL: {self.server.url}",
-            f"Server log: {self.server.log_path}",
-        ]
-        lines.extend(f"Conan home: {home}" for home in self._homes)
-        lines.extend(f"Published: {ref}" for ref in dict.fromkeys(self._published))
-        return "\n".join(lines)
 
     def package(
         self,
@@ -118,39 +100,6 @@ class Sandbox:
         return self.catalog.publish(
             FIXTURE_RECIPE, record, dependencies=dependencies, lockfile=lockfile
         )
-
-    def publish_set(
-        self,
-        records: Mapping[str, LocalRecord],
-        *,
-        dependencies: Mapping[str, tuple[str | Ref, ...]],
-    ) -> dict[str, Record]:
-        """Publish a named package set, ordering dependencies automatically.
-
-        Dependency names refer to entries in records. Missing entries and cycles
-        are rejected before publication. Conan errors can leave earlier packages
-        published; this helper does not provide a transaction or rollback.
-        """
-        links = {
-            name: tuple(dep for dep in requirements if isinstance(dep, str))
-            for name, requirements in dependencies.items()
-        }
-        unknown = (links.keys() | {dep for refs in links.values() for dep in refs}) - records.keys()
-        if unknown:
-            raise ValueError(f"Unknown fixture packages: {', '.join(sorted(unknown))}")
-        sorter = TopologicalSorter({name: links.get(name, ()) for name in records})
-        try:
-            order = tuple(sorter.static_order())
-        except CycleError as error:
-            raise ValueError("Fixture package dependencies contain a cycle") from error
-        published: dict[str, Record] = {}
-        for name in order:
-            refs = tuple(
-                published[dep].ref if isinstance(dep, str) else dep
-                for dep in dependencies.get(name, ())
-            )
-            published[name] = self.publish(records[name], dependencies=refs)
-        return published
 
     def load_projects(self, source: Path, *, repositories: tuple[str, ...] = ()) -> Path:
         """Copy an ordinary project tree and prepare selected Git checkouts/origins.
