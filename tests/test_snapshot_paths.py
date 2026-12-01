@@ -33,4 +33,5 @@ def test_publish_and_lockfile_stay_in_original_project_after_chdir(
     assert graph.lockfile == first / "deps.lock"
     assert graph.create_lockfile() == first / "deps.lock"
     assert not (second / "deps.lock").exists()
-    assert graph._publish().files["result"].read_text() == "first artifact"
+    published = catalog.publish(FIXTURE_RECIPE, record, lockfile=graph.lockfile)
+    assert published.files["result"].read_text() == "first artifact"

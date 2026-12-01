@@ -17,16 +17,11 @@ from .references import from_conan_reference
 from .types import NativePackage
 
 
-class ConsumerRecipe:
-    """An anonymous consumer for resolving or fetching published references."""
-
-    def __init__(self, requirements: tuple[str, ...]) -> None:
-        self.requirements = tuple(sorted(set(requirements)))
-
-    def write(self, directory: Path) -> None:
-        directory.mkdir(parents=True, exist_ok=True)
-        content = "[requires]\n" + "\n".join(self.requirements) + "\n"
-        (directory / "conanfile.txt").write_text(content)
+def write_consumer(directory: Path, requirements: tuple[str, ...]) -> None:
+    """Write an anonymous Conan consumer for the given requirements."""
+    directory.mkdir(parents=True, exist_ok=True)
+    content = "[requires]\n" + "\n".join(sorted(set(requirements))) + "\n"
+    (directory / "conanfile.txt").write_text(content)
 
 
 class LocalRecipe:
@@ -46,7 +41,7 @@ class LocalRecipe:
     def write_for_resolution(self, directory: Path) -> None:
         """Resolve requirements without serializing unfinished local payload or artifacts."""
         if self.recipe_file is None:
-            ConsumerRecipe(self.requirements).write(directory)
+            write_consumer(directory, self.requirements)
             return
         directory.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(self.recipe_file, directory / "conanfile.py")

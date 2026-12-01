@@ -16,7 +16,6 @@ from ..api.records import LocalRecord, Record, Ref
 # NetworkX generics are provided by stubs, not its runtime classes.
 if TYPE_CHECKING:
     from ..api.catalog import Catalog
-    from .package import LocalPackage
 
     _RefGraph = nx.DiGraph[Ref]
 else:
@@ -42,24 +41,17 @@ class Graph:
         lockfile = lockfile.expanduser().absolute() if lockfile is not None else None
         seed = lockfile if lockfile is not None and lockfile.exists() else None
         self._catalog = catalog
-        self._local: LocalPackage | None = None
         if isinstance(record, Ref):
             if dependencies:
                 raise InvalidPackage("Published graph requirements come from its recipe")
             self._package = catalog._package(record).resolved_graph(seed)
         else:
-            self._local = catalog._local_package(
-                record, dependencies, seed, recipe_file=recipe_file
-            )
-            self._package = self._local.resolved
+            local = catalog._local_package(record, dependencies, seed, recipe_file=recipe_file)
+            self._package = local.resolved
         self._lockfile = lockfile
         self._records, self._dependencies = self._package.result
         self._root_ref = self._package.record.ref
         self._index = {record.ref: record for record in self._records}
-        self._package.resolve_ref(self._root_ref)
-        self._requirements = tuple(
-            target for source, target in self._dependencies if source == self._package.record.ref
-        )
         self._orders: dict[tuple[Ref, tuple[Ref, ...]], tuple[Ref, ...]] = {}
 
     @property
@@ -95,30 +87,15 @@ class Graph:
     ) -> tuple[Record, ...]:
         """Read dependencies without I/O; transitive results exclude the root, leaves first."""
         selected = self.record.ref if ref is None else self._package.resolve_ref(ref)
-        query = SearchQuery() if filters is None else filters
         records = []
-        targets = self.ordered_refs(selected)[:-1] if transitive else self._neighbors[selected]
+        targets = (
+            self.ordered_refs(selected)[:-1] if transitive else self.networkx.successors(selected)
+        )
         for target in targets:
             record = self._index[target]
-            if isinstance(record, Record) and query.matches(record):
+            if isinstance(record, Record) and (filters is None or filters.matches(record)):
                 records.append(record)
         return tuple(records)
-
-    @cached_property
-    def _neighbors(self) -> dict[Ref, tuple[Ref, ...]]:
-        neighbors: dict[Ref, list[Ref]] = {record.ref: [] for record in self._records}
-        for source, target in self._dependencies:
-            neighbors[source].append(target)
-        return {ref: tuple(targets) for ref, targets in neighbors.items()}
-
-    def _publish(self) -> Record:
-        if self._local is None:
-            raise InvalidPackage(
-                "Only a local graph can be published; use a LocalRecord for a new package"
-            )
-        _ = self.record
-        self._catalog._client.require_remote()
-        return self._local.publish(resolved=self._package.graph)
 
     def artifact(self) -> Record:
         """Fetch only the binary of this resolved published root."""
@@ -126,7 +103,7 @@ class Graph:
 
     @property
     def requirements(self) -> tuple[Ref, ...]:
-        return self._requirements
+        return tuple(self._networkx.successors(self._root_ref))
 
     @property
     def lockfile(self) -> Path | None:
@@ -170,7 +147,7 @@ class Graph:
             )
         if filters is not None:
             refs = tuple(ref for ref in refs if filters.matches(self.info(ref)))
-        return self._package.get_with_sources(refs) if with_sources else self._package.get(refs)
+        return self._package.fetch(refs, with_sources=with_sources)
 
     @property
     def networkx(self) -> _RefGraph:
@@ -203,8 +180,6 @@ class Graph:
         return tuple(self.info(ref) for ref in self.ordered_refs(root, stop_at=stop_at))
 
     def _order(self, root: Ref, stop_at: tuple[Ref, ...]) -> tuple[Ref, ...]:
-        if root not in self.networkx:
-            raise InvalidPackage("Unknown dependency graph root")
         stops = frozenset(stop_at)
         if root in stops or not stops.issubset(self.networkx):
             raise InvalidPackage("Stop references must be dependencies of the root")

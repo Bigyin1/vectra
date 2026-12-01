@@ -37,9 +37,6 @@ class ResolvedConanGraph:
             for package in self.native.root.conanfile.dependencies.direct_host.values()
         )
 
-    def package_ref(self, ref: Ref) -> Ref:
-        return Ref(self.package(ref).ref.repr_notime())
-
     def package(self, ref: Ref) -> NativePackage:
         package = self.native.root.conanfile.dependencies.host[str(ref.without_revision())]
         if ref.revision is not None and package.ref.repr_notime() != str(ref):
@@ -68,11 +65,6 @@ class ResolvedConanGraph:
                 binary = f"{ref}:{node.package_id}"
                 return f"{binary}#{node.prev}" if node.prev else binary
         raise InvalidPackage(f"No binary coordinates for {ref}")
-
-    def contains(self, ref: Ref) -> bool:
-        if ref.revision is not None:
-            return str(ref) in self.references
-        return any(reference.split("#", 1)[0] == str(ref) for reference in self.references)
 
     def result(self, root: LocalRecord | Record, dependencies: tuple[Record, ...]) -> GraphData:
         package = self.native.root.conanfile

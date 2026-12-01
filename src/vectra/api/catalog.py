@@ -47,7 +47,7 @@ class Catalog:
 
     def info(self, ref: Ref) -> Record:
         """Read recipe metadata without installing package contents."""
-        return self._package(ref).info()
+        return self._package(ref).recipe().record
 
     def get(self, ref: Ref) -> Record:
         """Get package files; an unpinned reference selects the latest recipe revision."""
@@ -55,7 +55,7 @@ class Catalog:
 
     def get_with_sources(self, ref: Ref) -> Record:
         """Get package files and the Git checkout when the recipe declares one."""
-        return self._package(ref).get_with_sources()
+        return self._package(ref).get(with_sources=True)
 
     def read_recipe(self, path: str | Path = "conanfile.py") -> PackageRecipe:
         """Load a checked-in Vectra recipe through Conan's local inspector."""
