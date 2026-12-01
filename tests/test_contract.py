@@ -71,9 +71,7 @@ def test_dependencies_must_already_exist(catalog: Catalog) -> None:
     first = catalog.publish(FIXTURE_RECIPE, local_record(first), dependencies=(second.ref,))
     with pytest.raises(InvalidPackage, match="contains a cycle"):
         catalog.publish(FIXTURE_RECIPE, local_record(second), dependencies=(first.ref,))
-    assert tuple(sorted(resolve_published(catalog, first.ref).networkx.edges)) == (
-        (first.ref, second.ref),
-    )
+    assert tuple(sorted(resolve_published(catalog, first.ref).edges)) == ((first.ref, second.ref),)
 
 
 def test_diamond_has_one_record_per_ref_and_exact_edges(catalog: Catalog) -> None:
@@ -95,7 +93,7 @@ def test_diamond_has_one_record_per_ref_and_exact_edges(catalog: Catalog) -> Non
         right.ref,
         shared.ref,
     }
-    assert tuple(sorted(graph.networkx.edges)) == tuple(sorted(edges))
+    assert tuple(sorted(graph.edges)) == tuple(sorted(edges))
     assert Graph(catalog, Ref.from_fields(**root.ref.to_dict())).dependencies() == (
         left,
         right,

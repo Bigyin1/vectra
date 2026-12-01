@@ -7,19 +7,12 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import networkx as nx
-
 from ..api.errors import CatalogError, InvalidPackage
 from ..api.query import SearchQuery
 from ..api.records import LocalRecord, Record, Ref
 
-# NetworkX generics are provided by stubs, not its runtime classes.
 if TYPE_CHECKING:
     from ..api.catalog import Catalog
-
-    _RefGraph = nx.DiGraph[Ref]
-else:
-    _RefGraph = nx.DiGraph
 
 
 @dataclass(init=False)
@@ -86,11 +79,10 @@ class Graph:
         filters: SearchQuery | None = None,
     ) -> tuple[Record, ...]:
         """Read dependencies without I/O; transitive results exclude the root, leaves first."""
-        selected = self.record.ref if ref is None else self._package.resolve_ref(ref)
+        root = self.record.ref
+        selected = root if ref is None else self._package.resolve_ref(ref)
         records = []
-        targets = (
-            self.ordered_refs(selected)[:-1] if transitive else self.networkx.successors(selected)
-        )
+        targets = self.ordered_refs(selected)[:-1] if transitive else self._neighbors[selected]
         for target in targets:
             record = self._index[target]
             if isinstance(record, Record) and (filters is None or filters.matches(record)):
@@ -103,7 +95,7 @@ class Graph:
 
     @property
     def requirements(self) -> tuple[Ref, ...]:
-        return tuple(self._networkx.successors(self._root_ref))
+        return tuple(self._neighbors[self._root_ref])
 
     @property
     def lockfile(self) -> Path | None:
@@ -150,22 +142,21 @@ class Graph:
         return self._package.fetch(refs, with_sources=with_sources)
 
     @property
-    def networkx(self) -> _RefGraph:
-        """Expose the cached read-only topology; use .copy() for a working graph."""
+    def edges(self) -> tuple[tuple[Ref, Ref], ...]:
+        """Direct dependency links selected by Conan."""
         _ = self.record
-        return self._networkx
+        return self._dependencies
 
     @cached_property
-    def _networkx(self) -> _RefGraph:
-        """Build topology once; use .copy() when a mutable working graph is needed."""
-        graph: nx.DiGraph[Ref] = nx.DiGraph()
-        graph.add_nodes_from(self._index)
-        graph.add_edges_from(self._dependencies)
-        nx.freeze(graph)
-        return graph
+    def _neighbors(self) -> dict[Ref, list[Ref]]:
+        neighbors: dict[Ref, list[Ref]] = {ref: [] for ref in self._index}
+        for source, target in self._dependencies:
+            neighbors[source].append(target)
+        return neighbors
 
     def ordered_refs(self, root: Ref, *, stop_at: tuple[Ref, ...] = ()) -> tuple[Ref, ...]:
-        """Order reachable dependencies first, treating stop_at references as leaves."""
+        """Filter Conan's topological order, treating stop_at references as leaves."""
+        _ = self.record
         root = self._package.resolve_ref(root)
         stops = tuple(self._package.resolve_ref(ref) for ref in stop_at)
         key = (root, tuple(sorted(set(stops))))
@@ -180,15 +171,18 @@ class Graph:
         return tuple(self.info(ref) for ref in self.ordered_refs(root, stop_at=stop_at))
 
     def _order(self, root: Ref, stop_at: tuple[Ref, ...]) -> tuple[Ref, ...]:
-        stops = frozenset(stop_at)
-        if root in stops or not stops.issubset(self.networkx):
+        stops = set(stop_at)
+        if root in stops:
             raise InvalidPackage("Stop references must be dependencies of the root")
-        graph = nx.subgraph_view(
-            self.networkx, filter_edge=lambda source, _target: source not in stops
-        )
-        reachable = {root, *nx.descendants(graph, root)}
+        reachable: set[Ref] = set()
+        pending = [root]
+        while pending:
+            ref = pending.pop()
+            if ref in reachable:
+                continue
+            reachable.add(ref)
+            if ref not in stops:
+                pending.extend(self._neighbors[ref])
         if not stops.issubset(reachable):
             raise InvalidPackage("A stop reference is hidden or unreachable from the root")
-        return tuple(
-            nx.lexicographical_topological_sort(graph.subgraph(reachable).reverse(copy=False))
-        )
+        return tuple(ref for ref in self._package.topological_refs if ref in reachable)

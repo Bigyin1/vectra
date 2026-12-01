@@ -132,8 +132,8 @@ def test_conan_round_trip_search_and_project_lockfile(
     with pytest.raises(InvalidPackage):
         SearchQuery(component="")
     expected = resolve_published(catalog, be.ref)
-    assert tuple(sorted(expected.networkx.edges)) == ((be.ref, rtl.ref),)
-    assert len(expected.networkx) == 2
+    assert tuple(sorted(expected.edges)) == ((be.ref, rtl.ref),)
+    assert len(expected.records) == 2
     assert Graph(catalog, Ref.from_fields(**be.ref.to_dict())).dependencies()[0] == stored
     assert not Graph(catalog, Ref.from_fields(**be.ref.to_dict())).dependencies(
         filters=SearchQuery(team="missing")
@@ -216,7 +216,7 @@ def test_external_ci_recipe_is_readable(conan_catalog: Catalog, tmp_path: Path) 
     cli.upload(cli.export(build))
     assert conan_catalog.get(Ref.from_fields(**be.ref.to_dict())).ref.without_revision() == be.ref
     graph = Graph(conan_catalog, be.ref)
-    assert tuple(sorted(graph.networkx.edges)) == ((graph.record.ref, rtl.ref),)
+    assert tuple(sorted(graph.edges)) == ((graph.record.ref, rtl.ref),)
 
 
 @pytest.mark.parametrize("damage", ["missing", "bad-data", "bad-marker", "bad-coordinates"])

@@ -47,9 +47,7 @@ def test_publish_dependencies_and_stored_files(packages: Catalog, tmp_path: Path
     assert record.source is None
     assert packages.get(record.ref) == record
     assert Graph(packages, record.ref).dependencies() == (rtl,)
-    assert tuple(sorted(resolve_published(packages, record.ref).networkx.edges)) == (
-        (record.ref, rtl.ref),
-    )
+    assert tuple(sorted(resolve_published(packages, record.ref).edges)) == ((record.ref, rtl.ref),)
     artifact.unlink()
     content = packages.get(record.ref).files["timing/cpu.lib"]
     assert content.read_bytes() == b"library(cpu) {}\n\x00"

@@ -38,7 +38,7 @@ def test_lockfile_uses_the_resolved_snapshot_without_more_conan_commands(
     )
     local = local_record(Record(Ref.from_fields("soc", "top", "rtl", "default", "1.0")))
     graph = Graph(catalog, local, dependencies=(dependency.ref,))
-    records, topology = graph.records, graph.networkx
+    records, topology = graph.records, graph.edges
 
     def reject(*_arguments: str) -> object:
         raise AssertionError("Saving a resolved graph must not issue more Conan commands")
@@ -47,5 +47,5 @@ def test_lockfile_uses_the_resolved_snapshot_without_more_conan_commands(
         patch.setattr(catalog._client, "run", reject)
         lockfile = graph.create_lockfile(tmp_path / "conan.lock")
         assert graph.create_lockfile() == lockfile
-    assert graph.records == records and graph.networkx is topology
+    assert graph.records == records and graph.edges is topology
     assert Graph(catalog, local, dependencies=(dependency.ref,), lockfile=lockfile) == graph

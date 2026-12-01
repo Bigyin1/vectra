@@ -173,7 +173,7 @@ def test_workspace_consumer_can_save_and_reuse_native_lockfile(
     lock = graph.create_lockfile(tmp_path / "project.lock")
     locked = Graph(catalog, local, dependencies=(rtl.ref.without_revision(),), lockfile=lock)
     assert locked.get_with_sources()[0].source == source
-    assert tuple(sorted(locked.networkx.edges)) == tuple(sorted(graph.networkx.edges))
+    assert tuple(sorted(locked.edges)) == tuple(sorted(graph.edges))
 
 
 def test_open_without_repository_source_is_rejected(catalog: Catalog, tmp_path: Path) -> None:

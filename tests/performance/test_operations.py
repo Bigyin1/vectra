@@ -143,7 +143,7 @@ def test_snapshot_queries_do_not_perform_io(registry: Registry) -> None:
         patch.object(Session, "send", side_effect=AssertionError("Network I/O")),
         patch.object(StoredRecipe, "__init__", side_effect=AssertionError("Recipe I/O")),
     ):
-        assert graph.networkx is graph.networkx
+        assert graph.edges is graph.edges
         order = graph.ordered_refs(graph.record.ref)
         assert graph.ordered_refs(graph.record.ref) is order
         stops = (graph.requirements[-1],)

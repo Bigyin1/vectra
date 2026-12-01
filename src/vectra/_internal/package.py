@@ -110,6 +110,13 @@ class PackageGraph:
         ):
             raise InvalidPackage("Working package sources point into package storage")
 
+    @cached_property
+    def topological_refs(self) -> tuple[Ref, ...]:
+        """Keep Conan's dependency order and append the unpublished root."""
+        if isinstance(self.record, LocalRecord):
+            return (*self._recipes, self.record.ref)
+        return tuple(self._recipes)
+
     def artifact(self) -> Record:
         ref = self.record.ref
         recipe = self._recipes[ref]

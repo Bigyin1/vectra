@@ -87,4 +87,4 @@ def test_publish_without_remote_fails_before_preparing_inputs(tmp_path: Path) ->
             catalog._client.upload(str(record.ref))
     assert payload.calls == 0
     assert catalog.search(SearchQuery()) == ()
-    assert tuple(sorted(Graph(catalog, record).networkx.edges)) == ()
+    assert tuple(sorted(Graph(catalog, record).edges)) == ()

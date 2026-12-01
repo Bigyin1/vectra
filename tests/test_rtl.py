@@ -86,6 +86,10 @@ def test_source_order_targets_and_paths_relative_to_each_manifest(tmp_path: Path
     ("declarations", "error"),
     [
         ("top: {deps: {local: [top]}}", "RTL module dependency cycle"),
+        (
+            "top: {deps: {local: [helper]}}\n  helper: {deps: {local: [top]}}",
+            r"RTL module dependency cycle: top .* -> helper .* -> top",
+        ),
         ("top: {deps: {local: [missing]}}", "Unknown RTL module 'missing'"),
         ("top: {rtl_src: [{path: bad.sv, when: 'SIM or fn()'}]}", "Invalid target condition"),
         ("top: {rtl_src: [../escape.sv]}", "escapes the source tree"),

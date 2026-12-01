@@ -42,7 +42,7 @@ def test_project_lock_pins_publication_and_installation(
     assert tuple(record.files) == ("cpu.lib",)
     recipe = catalog._package(project.record.ref).recipe().directory
     assert not (recipe / "conan.lock").exists()
-    assert tuple(sorted(project.networkx.edges)) == ((project.record.ref, dependency.ref),)
+    assert tuple(sorted(project.edges)) == ((project.record.ref, dependency.ref),)
     installed = catalog.get(record.ref)
     assert installed.files["cpu.lib"].read_text() == artifact.read_text()
     assert "conan.lock" not in installed.files

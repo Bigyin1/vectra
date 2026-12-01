@@ -69,7 +69,7 @@ def graph_json(result: Graph) -> str:
         ],
         "dependencies": [
             {"source": source.to_dict(), "target": target.to_dict()}
-            for source, target in sorted(result.networkx.edges)
+            for source, target in sorted(result.edges)
         ],
     }
     return json.dumps(value, sort_keys=True, separators=(",", ":"))

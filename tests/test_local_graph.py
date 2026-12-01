@@ -35,12 +35,21 @@ def test_unpublished_consumer_resolves_shared_dependencies(local_catalog: Catalo
     root = Record(record("top").ref, {"local": ["working-tree"]})
     graph = Graph(local_catalog, local_record(root), dependencies=(left.ref, right.ref))
     assert {item.ref for item in graph.records} == {root.ref, leaf.ref, left.ref, right.ref}
-    assert set(graph.networkx.edges) == {
+    assert set(graph.edges) == {
         (root.ref, left.ref),
         (root.ref, right.ref),
         (left.ref, leaf.ref),
         (right.ref, leaf.ref),
     }
+    native_order = tuple(map(Ref, graph._package.graph.references))
+    assert graph.ordered_refs(root.ref) == (*native_order, root.ref)
+    assert graph.ordered_refs(root.ref, stop_at=(left.ref,)) == (*native_order, root.ref)
+    assert graph.ordered_refs(root.ref, stop_at=(left.ref, right.ref)) == (
+        *(ref for ref in native_order if ref != leaf.ref),
+        root.ref,
+    )
+    with pytest.raises(InvalidPackage, match="unreachable"):
+        graph.ordered_refs(left.ref, stop_at=(right.ref,))
     stored_root = next(item for item in graph.records if item.ref == root.ref)
     assert stored_root.payload == {"local": ("working-tree",)}
     with pytest.raises(NotFound):
@@ -52,7 +61,7 @@ def test_local_consumer_with_no_dependencies(local_catalog: Catalog) -> None:
     root = record("top")
     graph = Graph(local_catalog, local_record(root))
     assert graph.records == (local_record(root),)
-    assert tuple(sorted(graph.networkx.edges)) == ()
+    assert tuple(sorted(graph.edges)) == ()
     assert local_catalog.search(SearchQuery()) == ()
 
 
@@ -65,7 +74,7 @@ def test_local_data_overrides_published_root(local_catalog: Catalog) -> None:
     local = Record(root.ref, {"local": True})
     graph = Graph(catalog, local_record(local), dependencies=(current.ref,))
     assert graph.records == (current, local_record(local))
-    assert tuple(sorted(graph.networkx.edges)) == ((root.ref.without_revision(), current.ref),)
+    assert tuple(sorted(graph.edges)) == ((root.ref.without_revision(), current.ref),)
     assert catalog.get(Ref.from_fields(**root.ref.to_dict())) == root
     assert Graph(catalog, Ref.from_fields(**root.ref.to_dict())).dependencies() == (old,)
 

@@ -41,7 +41,7 @@ class Dataset:
             record.ref for record in self.records
         }
         expected = {*self.edges, *((graph.record.ref, ref) for ref in self.roots)}
-        assert set(graph.networkx.edges) == expected
+        assert set(graph.edges) == expected
 
 
 class Registry:

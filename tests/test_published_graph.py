@@ -5,7 +5,6 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
-import networkx as nx
 import pytest
 
 from vectra._internal.dependency_graph import Graph
@@ -29,12 +28,10 @@ def test_published_graph_has_an_exact_root_without_a_consumer_node(catalog: Cata
     assert graph.record == root
     assert type(graph.record) is Record
     assert graph.requirements == (leaf.ref,)
-    assert tuple(sorted(graph.networkx.edges)) == ((root.ref, leaf.ref),)
+    assert tuple(sorted(graph.edges)) == ((root.ref, leaf.ref),)
     assert graph.ordered_refs(root.ref.without_revision()) == (leaf.ref, root.ref)
     assert graph.ordered_records(root.ref) == (leaf, root)
-    assert graph.networkx is graph.networkx
-    with pytest.raises(nx.NetworkXError):
-        graph.networkx.remove_node(root.ref)
+    assert graph.edges is graph.edges
     with patch.object(catalog._client, "run", side_effect=AssertionError("Unexpected Conan I/O")):
         assert graph.get((root.ref.without_revision(), leaf.ref)) == (root, leaf)
         assert graph.get_with_sources((root.ref,))[0] is graph.get((root.ref,))[0]
