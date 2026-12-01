@@ -66,6 +66,8 @@ max-branches = 8
 max-statements = 40
 
 [tool.ruff.lint.per-file-ignores]
+# The recipe classes declare dependencies as dictionaries that Vectra only reads.
+"examples/stub-flow/projects/**/conanfile.py" = ["RUF012"]
 "tests/**" = ["S101", "PLR2004"]
 
 [tool.mypy]
