@@ -1,9 +1,6 @@
 """Stub stages for synthesis and physical implementation."""
 
-from collections.abc import Mapping
 from pathlib import Path
-
-from vectra.api.records import JSON
 
 from ..packages import DftRtlPackage, LayoutPackage, NetlistPackage, ScanTclPackage
 from .context import BackendStage
@@ -15,12 +12,12 @@ class SynthesisStage(BackendStage):
     parents = (DftRtlPackage,)
     result = NetlistPackage
 
-    def prepare(self) -> dict[str, JSON]:
-        return self.macro_inputs(with_gds=False)
+    @property
+    def rtl(self) -> Path:
+        return self.upstream_package(DftRtlPackage).rtl
 
-    def run(self, directory: Path, report: Mapping[str, JSON]) -> dict[str, Path]:
-        rtl = self.upstream_package(DftRtlPackage).rtl
-        return self._write_stub_outputs(directory, {**report, "tool_inputs": {"rtl": rtl.name}})
+    def run(self, directory: Path) -> dict[str, Path]:
+        return self._write_stub_outputs(directory, rtl=self.rtl)
 
 
 class RouteStage(BackendStage):
@@ -28,17 +25,18 @@ class RouteStage(BackendStage):
 
     parents = (NetlistPackage, ScanTclPackage)
     result = LayoutPackage
+    _uses_macro_gds = True
 
-    def prepare(self) -> dict[str, JSON]:
-        return self.macro_inputs(with_gds=True)
+    @property
+    def netlist(self) -> Path:
+        return self.upstream_package(NetlistPackage).netlist
 
-    def run(self, directory: Path, report: Mapping[str, JSON]) -> dict[str, Path]:
-        netlist = self.upstream_package(NetlistPackage).netlist
-        scan_tcl = self.upstream_package(ScanTclPackage).scan_tcl
-        return self._write_stub_outputs(
-            directory,
-            {**report, "tool_inputs": {"netlist": netlist.name, "scan_tcl": scan_tcl.name}},
-        )
+    @property
+    def scan_tcl(self) -> Path:
+        return self.upstream_package(ScanTclPackage).scan_tcl
+
+    def run(self, directory: Path) -> dict[str, Path]:
+        return self._write_stub_outputs(directory, netlist=self.netlist, scan_tcl=self.scan_tcl)
 
 
 STAGES = (SynthesisStage, RouteStage)

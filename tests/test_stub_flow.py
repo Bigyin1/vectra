@@ -314,6 +314,32 @@ def test_typed_package_rejects_another_stage_or_missing_artifact(
         _ = layout.gds
 
 
+@pytest.mark.usefixtures("stub_clis")
+def test_scan_tcl_stage_runs_with_typed_netlist_input(tmp_path: Path) -> None:
+    packages = import_module("vectra_stub_flow.packages")
+    stage = import_module("vectra_stub_flow.dft.stages").ScanTclStage
+    netlist = tmp_path / "netlist.v"
+    netlist.write_text("module cpu; endmodule\n")
+    rtl = Ref("demo.cpu/1.0")
+    record = Record(
+        Ref("demo.cpu.be.netlist/1.0"),
+        {"stage": "synth", "rtl_anchor": str(rtl)},
+        file_names=(netlist.name,),
+    )._with_contents(files={netlist.name: netlist})
+    context = stage(
+        Catalog(configured_home(tmp_path / "conan")),
+        rtl,
+        {packages.StageName.SYNTH: packages.NetlistPackage(record)},
+        (),
+        tmp_path / "conan.lock",
+    )
+    assert context.netlist == netlist
+    (output,) = context.run(tmp_path).values()
+    receipt = json.loads(output.read_text())
+    assert receipt["tool_inputs"] == {"netlist": netlist.name}
+    assert receipt["rtl_anchor"] == str(rtl)
+
+
 @pytest.mark.parametrize(
     ("flags", "message"),
     [

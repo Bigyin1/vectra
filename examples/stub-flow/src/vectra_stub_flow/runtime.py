@@ -7,6 +7,7 @@ import json
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import ClassVar, TypeAlias, TypeVar
@@ -15,7 +16,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import JSON, LocalRecord, Record, Ref
-from vectra.api.rtl import RtlPackage
+from vectra.api.rtl import RtlPackage, SourceList
 
 from .packages import StageName, ToolPackage
 
@@ -25,6 +26,23 @@ PackageT = TypeVar("PackageT", bound=InputPackage)
 
 def _package_stage(package_type: type[PackageT]) -> StageName:
     return package_type.stage if issubclass(package_type, ToolPackage) else StageName.RTL
+
+
+@dataclass(frozen=True)
+class MacroInput:
+    """Physical files of a resolved hard macro available to a stage."""
+
+    ref: Ref
+    liberty: Path
+    lef: Path
+    gds: Path | None = None
+
+    @property
+    def files(self) -> dict[str, Path]:
+        paths: tuple[Path, ...] = (self.liberty, self.lef)
+        if self.gds is not None:
+            paths = (*paths, self.gds)
+        return {path.name: path for path in paths}
 
 
 @dataclass(frozen=True)
@@ -48,28 +66,66 @@ class StageContext(ABC):
             raise InvalidPackage(f"Stage context does not contain upstream {name.value!r}")
         return package
 
-    def prepare(self) -> dict[str, JSON]:
-        """Describe additional tool inputs."""
-        return {}
+    @property
+    def rtl_sources(self) -> SourceList | None:
+        """The RTL source list consumed by this stage, when applicable."""
+        return None
+
+    @property
+    def macro_inputs(self) -> tuple[MacroInput, ...] | None:
+        """The physical inputs for stages that use macro layouts."""
+        return None
 
     @abstractmethod
-    def run(self, directory: Path, report: Mapping[str, JSON]) -> dict[str, Path]:
-        """Run this stage and return each output name and its local path."""
+    def run(self, directory: Path) -> dict[str, Path]:
+        """Use the stage's inputs and return output names with their paths."""
 
-    def _write_stub_outputs(self, directory: Path, report: Mapping[str, JSON]) -> dict[str, Path]:
-        """Write a receipt for each declared output of this stub stage."""
+    @cached_property
+    def _metadata(self) -> dict[str, JSON]:
+        metadata: dict[str, JSON] = {
+            "stage": self.result.stage.value,
+            "rtl_anchor": str(self.rtl_ref),
+            "upstream": {
+                name.value: _input_summary(package) for name, package in self.upstream.items()
+            },
+            "stage_dependencies": {
+                package.ref.package_name: _input_summary(package)
+                for package in self.stage_dependencies
+            },
+        }
+        sources = self.rtl_sources
+        if sources is not None:
+            metadata["sources"] = [path.name for path in sources.files]
+        macros = self.macro_inputs
+        if macros is not None:
+            metadata["macros"] = {
+                f"{macro.ref.namespace}.{macro.ref.component}": _input_summary(macro)
+                for macro in macros
+            }
+        return metadata
+
+    def _write_stub_outputs(
+        self, directory: Path, **tool_inputs: Path | tuple[Path, ...]
+    ) -> dict[str, Path]:
+        """Write a JSON receipt for each declared stub output."""
+        inputs = {
+            name: value.name if isinstance(value, Path) else [path.name for path in value]
+            for name, value in tool_inputs.items()
+        }
+        receipt = {**self._metadata, "tool_inputs": inputs}
         outputs = self.result.output_names(self.rtl_ref.component)
         files = {name: directory / name for name in outputs}
         for name, path in files.items():
             path.write_text(
-                json.dumps({**report, "output": name}, sort_keys=True), encoding="utf-8"
+                json.dumps({**receipt, "output": name}, sort_keys=True), encoding="utf-8"
             )
         return files
 
 
-def _stage_context(
-    catalog: Catalog, recipe: PackageRecipe, stage: type[StageContext]
-) -> StageContext:
+StageT = TypeVar("StageT", bound=StageContext)
+
+
+def _stage_context(catalog: Catalog, recipe: PackageRecipe, stage: type[StageT]) -> StageT:
     parents = {_package_stage(parent): parent for parent in stage.parents}
     if recipe.upstream.keys() != parents.keys():
         expected = tuple(name.value for name in parents)
@@ -92,44 +148,27 @@ def _stage_context(
     return stage(catalog, roots.pop(), packages, own_inputs, recipe.lockfile)
 
 
-def input_summary(
-    package: InputPackage | Record, files: Mapping[str, Path] | None = None
-) -> dict[str, JSON]:
-    paths = package.files if files is None else files
+def _input_summary(package: InputPackage | Record | MacroInput) -> dict[str, JSON]:
     return {
         "ref": str(package.ref),
         "files": {
-            name: hashlib.sha256(path.read_bytes()).hexdigest() for name, path in paths.items()
+            name: hashlib.sha256(path.read_bytes()).hexdigest()
+            for name, path in package.files.items()
         },
-    }
-
-
-def _stage_report(context: StageContext) -> dict[str, JSON]:
-    return {
-        "stage": context.result.stage.value,
-        "rtl_anchor": str(context.rtl_ref),
-        "upstream": {
-            name.value: input_summary(package) for name, package in context.upstream.items()
-        },
-        "stage_dependencies": {
-            package.ref.package_name: input_summary(package)
-            for package in context.stage_dependencies
-        },
-        **context.prepare(),
     }
 
 
 def publish_stage(catalog: Catalog, recipe: PackageRecipe, stage: type[StageContext]) -> Record:
     context = _stage_context(catalog, recipe, stage)
-    report = _stage_report(context)
+    metadata = context._metadata
     requirements = tuple(
         package.ref for package in (*context.upstream.values(), *context.stage_dependencies)
     )
     rtl = context.rtl_ref
     output = context.result.stage.ref(rtl.namespace, rtl.component, version=rtl.version)
     with TemporaryDirectory(prefix="vectra-stub-stage-") as temporary:
-        files = context.run(Path(temporary), report)
-        record = LocalRecord(output, report, files=files)
+        files = context.run(Path(temporary))
+        record = LocalRecord(output, metadata, files=files)
         return recipe.publish(catalog, record=record, dependencies=requirements)
 
 
@@ -137,4 +176,4 @@ def lint_stage(
     catalog: Catalog, recipe: PackageRecipe, stage: type[StageContext]
 ) -> dict[str, JSON]:
     """Describe the same inputs that a stage would use for publication."""
-    return _stage_report(_stage_context(catalog, recipe, stage))
+    return _stage_context(catalog, recipe, stage)._metadata

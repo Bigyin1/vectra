@@ -1,10 +1,8 @@
 """Stub stages for DFT insertion, scan Tcl generation and vector simulation."""
 
-from collections.abc import Mapping
 from functools import cached_property
 from pathlib import Path
 
-from vectra.api.records import JSON
 from vectra.api.rtl import RtlPackage, SourceList
 
 from ..packages import (
@@ -29,14 +27,8 @@ class DftInsertionStage(StageContext):
         rtl = self.upstream_package(RtlPackage)
         return rtl.sources(self._catalog, exclude_macros=True, lockfile=self.lockfile)
 
-    def prepare(self) -> dict[str, JSON]:
-        return {"sources": [path.name for path in self.rtl_sources.files]}
-
-    def run(self, directory: Path, report: Mapping[str, JSON]) -> dict[str, Path]:
-        sources = tuple(path.name for path in self.rtl_sources.files)
-        return self._write_stub_outputs(
-            directory, {**report, "tool_inputs": {"rtl_sources": sources}}
-        )
+    def run(self, directory: Path) -> dict[str, Path]:
+        return self._write_stub_outputs(directory, rtl_sources=self.rtl_sources.files)
 
 
 class ScanTclStage(StageContext):
@@ -45,11 +37,12 @@ class ScanTclStage(StageContext):
     parents = (NetlistPackage,)
     result = ScanTclPackage
 
-    def run(self, directory: Path, report: Mapping[str, JSON]) -> dict[str, Path]:
-        netlist = self.upstream_package(NetlistPackage).netlist
-        return self._write_stub_outputs(
-            directory, {**report, "tool_inputs": {"netlist": netlist.name}}
-        )
+    @property
+    def netlist(self) -> Path:
+        return self.upstream_package(NetlistPackage).netlist
+
+    def run(self, directory: Path) -> dict[str, Path]:
+        return self._write_stub_outputs(directory, netlist=self.netlist)
 
 
 class DftSimulationStage(StageContext):
@@ -58,11 +51,12 @@ class DftSimulationStage(StageContext):
     parents = (LayoutPackage,)
     result = DftSimulationPackage
 
-    def run(self, directory: Path, report: Mapping[str, JSON]) -> dict[str, Path]:
-        netlist = self.upstream_package(LayoutPackage).routed_netlist
-        return self._write_stub_outputs(
-            directory, {**report, "tool_inputs": {"netlist": netlist.name}}
-        )
+    @property
+    def netlist(self) -> Path:
+        return self.upstream_package(LayoutPackage).routed_netlist
+
+    def run(self, directory: Path) -> dict[str, Path]:
+        return self._write_stub_outputs(directory, netlist=self.netlist)
 
 
 STAGES = (DftInsertionStage, ScanTclStage, DftSimulationStage)

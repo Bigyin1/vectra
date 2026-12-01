@@ -57,8 +57,8 @@ def downstream_app(help_text: str, stages: tuple[type[StageContext], ...]) -> ty
             name = _stage_value(recipe.stage)
             if name is None or name not in by_name:
                 raise InvalidPackage(f"Stage {name!r} is not available in this CLI")
-            report = lint_stage(catalog, recipe, by_name[name])
-            typer.echo(json.dumps(report))
+            metadata = lint_stage(catalog, recipe, by_name[name])
+            typer.echo(json.dumps(metadata))
 
     return app
 
