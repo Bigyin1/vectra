@@ -22,14 +22,6 @@ _ROOT_RECIPE = Path("conanfile.py")
 
 
 @app.command()
-def lock(ctx: typer.Context, path: RecipePath = _ROOT_RECIPE) -> None:
-    """Create or refresh this RTL project's conan.lock."""
-    with command_errors():
-        lockfile = _rtl_context(ctx, path).create_lockfile()
-        typer.echo(json.dumps({"lockfile": str(lockfile)}))
-
-
-@app.command()
 def publish(ctx: typer.Context, path: RecipePath = _ROOT_RECIPE) -> None:
     """Check and publish an RTL recipe and its SCM checkout."""
     with command_errors():

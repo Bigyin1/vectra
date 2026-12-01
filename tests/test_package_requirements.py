@@ -43,7 +43,7 @@ def test_project_resolves_and_publishes_the_declared_exact_version(
     lock = flow.create_lockfile(tmp_path / "conan.lock")
     env.publish(LocalRecord(Ref("shared.stdlib/2.0")))
     locked = Graph(env.catalog, record, dependencies=(requirement,), lockfile=lock)
-    assert locked.lockfile == lock and locked.requirements == (first.ref,)
+    assert locked.requirements == (first.ref,)
     assert locked.get()[0].files["rtl.sv"].read_text() == "first"
     published = env.publish(record, dependencies=(requirement,), lockfile=lock)
     consumer = env.new_catalog()

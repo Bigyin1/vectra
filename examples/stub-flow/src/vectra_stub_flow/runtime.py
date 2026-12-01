@@ -20,7 +20,6 @@ from vectra.api.rtl import RtlPackage
 from .packages import StageName, ToolPackage
 
 InputPackage: TypeAlias = RtlPackage | ToolPackage
-ExtraInputs: TypeAlias = tuple[dict[str, JSON], tuple[Ref, ...]]
 PackageT = TypeVar("PackageT", bound=InputPackage)
 
 
@@ -39,7 +38,7 @@ class StageContext(ABC):
     rtl_ref: Ref
     upstream: Mapping[StageName, InputPackage]
     stage_dependencies: tuple[Record, ...]
-    lockfile: Path | None
+    lockfile: Path
 
     def upstream_package(self, package_type: type[PackageT]) -> PackageT:
         """Return the upstream package as the requested typed wrapper."""
@@ -49,9 +48,9 @@ class StageContext(ABC):
             raise InvalidPackage(f"Stage context does not contain upstream {name.value!r}")
         return package
 
-    def prepare(self) -> ExtraInputs:
-        """Return additional tool inputs and their exact package references."""
-        return {}, ()
+    def prepare(self) -> dict[str, JSON]:
+        """Describe additional tool inputs."""
+        return {}
 
     @abstractmethod
     def run(self, directory: Path, report: Mapping[str, JSON]) -> dict[str, Path]:
@@ -69,7 +68,7 @@ class StageContext(ABC):
 
 
 def _stage_context(
-    catalog: Catalog, recipe: PackageRecipe, stage: type[StageContext], *, locked: bool = True
+    catalog: Catalog, recipe: PackageRecipe, stage: type[StageContext]
 ) -> StageContext:
     parents = {_package_stage(parent): parent for parent in stage.parents}
     if recipe.upstream.keys() != parents.keys():
@@ -77,7 +76,7 @@ def _stage_context(
         raise InvalidPackage(
             f"Stage {stage.result.stage.value!r} requires upstream stages {expected}"
         )
-    dependencies = recipe.dependency_packages(catalog, locked=locked)
+    dependencies = recipe.dependency_packages(catalog)
     packages: dict[StageName, InputPackage] = {}
     for name, parent in parents.items():
         value = recipe.upstream[name]
@@ -90,7 +89,7 @@ def _stage_context(
     if len(roots) != 1:
         raise InvalidPackage("Stage inputs come from different RTL releases")
     own_inputs = tuple(dependencies[Ref(value)] for value in recipe.requires_packages)
-    return stage(catalog, roots.pop(), packages, own_inputs, recipe.lockfile if locked else None)
+    return stage(catalog, roots.pop(), packages, own_inputs, recipe.lockfile)
 
 
 def input_summary(
@@ -105,8 +104,8 @@ def input_summary(
     }
 
 
-def _stage_report(context: StageContext) -> tuple[dict[str, JSON], tuple[Ref, ...]]:
-    report: dict[str, JSON] = {
+def _stage_report(context: StageContext) -> dict[str, JSON]:
+    return {
         "stage": context.result.stage.value,
         "rtl_anchor": str(context.rtl_ref),
         "upstream": {
@@ -116,25 +115,16 @@ def _stage_report(context: StageContext) -> tuple[dict[str, JSON], tuple[Ref, ..
             package.ref.package_name: input_summary(package)
             for package in context.stage_dependencies
         },
+        **context.prepare(),
     }
-    requirements = tuple(
-        package.ref for package in (*context.upstream.values(), *context.stage_dependencies)
-    )
-    extra, refs = context.prepare()
-    report.update(extra)
-    return report, (*requirements, *refs)
-
-
-def lock_stage(catalog: Catalog, recipe: PackageRecipe, stage: type[StageContext]) -> Path:
-    """Resolve the inputs a stage will use and write its project lockfile."""
-    context = _stage_context(catalog, recipe, stage, locked=False)
-    _, requirements = _stage_report(context)
-    return recipe.create_lockfile(catalog, dependencies=requirements)
 
 
 def publish_stage(catalog: Catalog, recipe: PackageRecipe, stage: type[StageContext]) -> Record:
     context = _stage_context(catalog, recipe, stage)
-    report, requirements = _stage_report(context)
+    report = _stage_report(context)
+    requirements = tuple(
+        package.ref for package in (*context.upstream.values(), *context.stage_dependencies)
+    )
     rtl = context.rtl_ref
     output = context.result.stage.ref(rtl.namespace, rtl.component, version=rtl.version)
     with TemporaryDirectory(prefix="vectra-stub-stage-") as temporary:
@@ -147,6 +137,4 @@ def lint_stage(
     catalog: Catalog, recipe: PackageRecipe, stage: type[StageContext]
 ) -> dict[str, JSON]:
     """Describe the same inputs that a stage would use for publication."""
-    context = _stage_context(catalog, recipe, stage)
-    report, _ = _stage_report(context)
-    return report
+    return _stage_report(_stage_context(catalog, recipe, stage))

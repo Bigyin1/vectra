@@ -135,6 +135,8 @@ class ConanClient:
 
     def _command_error(self, arguments: tuple[str, ...], error: Exception) -> CatalogError:
         message = str(error)
+        if message.startswith("Lockfile doesn't exist:"):
+            return InvalidPackage(message)
         if "not in lockfile" in message:
             return InvalidPackage("Recipe dependency is absent from its lockfile")
         if "not found" in message.lower():
@@ -315,26 +317,18 @@ class ConanClient:
             raise CatalogError("Could not read the workspace") from error
         return {ref.repr_notime(): Path(entry["path"]).parent for ref, entry in packages.items()}
 
-    def create_lockfile(self, directory: Path, *, seed: Path | None = None) -> None:
+    def create_lockfile(self, directory: Path) -> None:
         self.run(
             "lock",
             "create",
             str(directory / "conanfile.py"),
             "--lockfile",
-            str(seed) if seed else "",
+            "",
+            *(("--update",) if self.remote else ()),
             "--lockfile-out",
             str(directory / "conan.lock"),
             *self.source_args,
         )
-
-    def locked_references(self, path: Path) -> tuple[str, ...]:
-        """Read the exact host requirements from a Conan lockfile."""
-        try:
-            lockfile = LockfileAPI.get_lockfile(lockfile=str(path))
-            refs = lockfile._requires.refs()
-            return tuple(ref.repr_notime() for ref in refs)
-        except (ConanException, OSError) as error:
-            raise CatalogError(f"Could not read dependency lockfile {path}") from error
 
     def save_lockfile(self, graph: NativeGraph, output: Path) -> None:
         """Let Conan create an opaque lockfile from an already resolved graph."""

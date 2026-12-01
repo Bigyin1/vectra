@@ -47,7 +47,6 @@ def test_project_lock_pins_publication_and_installation(
     assert installed.files["cpu.lib"].read_text() == artifact.read_text()
     assert "conan.lock" not in installed.files
     assert lockfile.read_bytes() == original_lock
-    assert project.create_lockfile() == lockfile
     Graph(catalog, record.ref).create_lockfile(tmp_path / "stored.lock")
     assert Graph(catalog, record.ref, lockfile=tmp_path / "stored.lock").records
 
@@ -99,23 +98,21 @@ def test_empty_project_lockfile(tmp_path: Path, *, catalog: Catalog) -> None:
     assert project.records == (local_record(root),)
     consumer = Record(Ref.from_fields("soc", "consumer", "rtl", "default", "1.0"))
     Graph(catalog, local_record(consumer), dependencies=(root.ref,)).create_lockfile(lockfile)
-    project.create_lockfile()
+    project.create_lockfile(lockfile)
     assert lockfile.read_bytes() == empty_lock
 
 
 @pytest.mark.parametrize("published", [False, True])
-def test_missing_lockfile_is_optional_but_its_output_path_is_retained(
-    catalog: Catalog, tmp_path: Path, published: bool
-) -> None:
+def test_explicit_lockfile_must_exist(catalog: Catalog, tmp_path: Path, published: bool) -> None:
     dependency = LocalRecord(Ref("soc.cpu.rtl.default/1.0"))
     first = catalog.publish(FIXTURE_RECIPE, dependency)
     root = dependency.ref if published else LocalRecord(Ref("soc.top.rtl.default/1.0"))
     requirements = () if published else (dependency.ref,)
     path = tmp_path / "new-project/project.lock"
-    graph = Graph(catalog, root, dependencies=requirements, lockfile=path)
-    assert graph.lockfile == path and not path.exists()
-    assert graph.info(dependency.ref).ref == first.ref
-    assert graph.create_lockfile() == path
+    with pytest.raises(InvalidPackage, match="Lockfile doesn't exist"):
+        Graph(catalog, root, dependencies=requirements, lockfile=path)
+    assert not path.exists()
+    Graph(catalog, root, dependencies=requirements).create_lockfile(path)
     dependency.payload = {"generation": 2}
     second = catalog.publish(FIXTURE_RECIPE, dependency)
     assert second.ref != first.ref

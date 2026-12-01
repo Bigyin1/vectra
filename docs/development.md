@@ -146,7 +146,8 @@ from pathlib import Path
 
 import pytest
 
-from vectra.testing import Sandbox, environment, git_commit
+from tests.helpers import locked_recipe
+from vectra.testing import Sandbox, environment
 
 
 @pytest.fixture
@@ -159,13 +160,13 @@ def sandbox(tmp_path):
 def test_cpu(sandbox: Sandbox):
     catalog = sandbox.catalog
     for component in ("stdlib", "cpu"):
-        root = sandbox.projects / component
-        recipe = catalog.read_recipe(root / "conanfile.py")
-        lockfile = recipe.create_lockfile(catalog)
-        git_commit(root, {lockfile.name: lockfile.read_bytes()}, push=True)
-        published = recipe.publish(catalog)
+        path = sandbox.projects / component / "conanfile.py"
+        published = locked_recipe(catalog, path, commit=True).publish(catalog)
     assert sandbox.new_catalog().get_with_sources(published.ref).source is not None
 ```
+
+Локальный helper `locked_recipe` запускает `conan lock create` для каталога
+рецепта и при `commit=True` добавляет lockfile в Git-коммит фикстуры.
 
 Можно также передать дерево позже через `sandbox.load_projects()`.
 Для editable-сценариев создайте `sandbox.workspace(directory=sandbox.projects)`

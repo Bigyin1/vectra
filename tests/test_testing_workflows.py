@@ -85,7 +85,7 @@ def test_consumer_recipe_lock_and_workspace_next_to_project(
     requirements = f"    requires_packages = ({str(published.ref.without_revision())!r},)\n"
     path = write_rtl_recipe(tmp_path / "project", env.ref("top"), requirements)
     project = catalog.read_recipe(path)
-    project.create_lockfile(catalog)
+    catalog._client.create_lockfile(path.parent)
     assert project._resolve(catalog).get_with_sources()[0].source != cpu.source
     assert project.lockfile.is_file()
     workspace = env.workspace(directory=tmp_path)

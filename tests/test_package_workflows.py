@@ -114,8 +114,7 @@ def test_file_then_source_upgrade_survives_new_revision_and_lost_publisher(
     assert latest.ref == second.ref and latest.source is not None
     assert "updated" in (latest.source / "cpu.sv").read_text()
     assert latest.files["report"].read_text() == "second"
-    snapshot.create_lockfile()
-    assert snapshot.lockfile == lock
+    snapshot.create_lockfile(lock)
     assert Graph(snapshot.catalog, ready.ref, lockfile=lock).record.ref == history.first.ref
 
 

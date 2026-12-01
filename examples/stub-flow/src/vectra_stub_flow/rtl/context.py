@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from pathlib import Path
 
 from vectra.api.catalog import Catalog
 from vectra.api.recipes import RtlRecipe
@@ -48,10 +47,6 @@ class RtlContext:
         """Fetch typed layout packages for the macros in a resolved source list."""
         records = macro_artifacts(self._catalog, sources, ArtifactType.LAYOUT.value)
         return tuple(LayoutPackage(record) for record in records)
-
-    def create_lockfile(self) -> Path:
-        """Create or refresh this RTL project's conan.lock."""
-        return self._recipe.create_lockfile(self._catalog)
 
     def publish(self) -> Record:
         """Publish the checkout as the RTL package declared by the recipe."""

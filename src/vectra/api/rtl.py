@@ -112,42 +112,28 @@ class RtlPackage:
         exclude_macros: bool = False,
         lockfile: Path | None = None,
     ) -> SourceList:
-        """Resolve the source list of this release using its published dependencies."""
-        return source_list(
-            catalog,
-            self.ref,
-            module,
-            targets=targets,
-            exclude_macros=exclude_macros,
-            lockfile=lockfile,
-        )
+        """Resolve this release's source list, optionally using the consumer's lockfile."""
+        graph = Graph(catalog, self.ref, lockfile=lockfile)
+        selected = None if targets is None else frozenset(targets)
+        return _SourceLists(graph, exclude_macros=exclude_macros).build(module, selected)
 
 
-def source_list(  # noqa: PLR0913 - independent source selection options
+def source_list(
     catalog: Catalog,
     project: PackageRecipe | Ref,
     top: str | None = None,
     *,
     targets: Iterable[str] | None = None,
     exclude_macros: bool = False,
-    lockfile: Path | None = None,
 ) -> SourceList:
     """Generate the source list of a local recipe or published RTL package.
 
-    Working recipes require their checked-in lockfile. For a published reference,
-    pass the consumer lockfile to retain its dependency selection. External imports
-    follow declared component dependencies. With ``exclude_macros``, dependency macro
-    branches stop at their RTL package, and shared modules reached along other paths
-    still contribute their files.
-    ``SourceList.macros`` records the exact macro references reached during generation.
-    The local root accepts module and target overrides. Imported hard macros and
-    hard macros addressed by a package reference use their fixed configuration.
+    Working recipes require their checked-in lockfile. With ``exclude_macros``,
+    macro branches stop at their RTL package; shared modules reachable along other
+    paths still contribute files. ``SourceList.macros`` gives their exact references.
+    Published hard macros fix their top module and targets.
     """
-    graph = (
-        Graph(catalog, project, lockfile=lockfile)
-        if isinstance(project, Ref)
-        else project._resolve(catalog)
-    )
+    graph = Graph(catalog, project) if isinstance(project, Ref) else project._resolve(catalog)
     selected = None if targets is None else frozenset(targets)
     return _SourceLists(graph, exclude_macros=exclude_macros).build(top, selected)
 
@@ -177,43 +163,24 @@ def testbench_sources(
 
 
 def macro_artifacts(
-    catalog: Catalog, sources: SourceList, artifact_type: str, *, lockfile: Path | None = None
+    catalog: Catalog, sources: SourceList, artifact_type: str
 ) -> tuple[Record, ...]:
     """Fetch one artifact package per macro in the source list.
 
     Match the component, release version, artifact type, and exact RTL reference
     in the candidate's dependencies. Packaged files are downloaded individually.
     References to external files, such as NFS paths, are available in the payload.
-    With a consumer lockfile, select only artifacts already captured in it.
     """
-    if not sources.macros:
-        return ()
-    locked = (
-        tuple(map(Ref, catalog._client.locked_references(lockfile))) if lockfile is not None else ()
-    )
-    return tuple(
-        _macro_artifact(catalog, macro, artifact_type, locked, lockfile=lockfile)
-        for macro in sources.macros
-    )
+    return tuple(_macro_artifact(catalog, macro, artifact_type) for macro in sources.macros)
 
 
-def _macro_artifact(
-    catalog: Catalog,
-    macro: Ref,
-    artifact_type: str,
-    locked: tuple[Ref, ...],
-    *,
-    lockfile: Path | None,
-) -> Record:
+def _macro_artifact(catalog: Catalog, macro: Ref, artifact_type: str) -> Record:
     query = SearchQuery.for_component(macro, type=artifact_type, version=macro.version)
-    candidates = (
-        catalog.search_refs(query) if lockfile is None else tuple(filter(query.matches_ref, locked))
-    )
     compatible = []
-    for candidate in candidates:
+    for candidate in catalog.search_refs(query):
         if candidate == macro:
             continue
-        graph = Graph(catalog, candidate, lockfile=lockfile)
+        graph = Graph(catalog, candidate)
         if any(record.ref == macro for record in graph.records):
             compatible.append(graph)
     if not compatible:

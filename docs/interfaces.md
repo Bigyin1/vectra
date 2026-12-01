@@ -106,10 +106,9 @@ for macro in macro_artifacts(catalog, for_lint, "lib-lef"):
 `recipe.dependency_packages(catalog)` получает файлы прямых зависимостей
 по их объявленным ссылкам. Обе группы разрешаются одним графом Conan.
 Для разрешения, загрузки зависимостей и публикации нужен `conan.lock` рядом
-с `conanfile.py`. Создайте или обновите его явно через
-`recipe.create_lockfile(catalog)` и закоммитьте в репозиторий проекта.
-Для зависимостей, которые flow выбирает при настройке стадии, передайте полный
-набор прямых ссылок через `create_lockfile(catalog, dependencies=...)`.
+с `conanfile.py`. Из каталога рецепта запустите
+`conan lock create . --lockfile="" --lockfile-out=conan.lock --update`
+и закоммитьте файл в репозиторий проекта.
 При работе в workspace Conan использует рецепт рабочей копии. Опубликованный
 `conanfile.py` наследуется от Vectra, поэтому Vectra должна быть установлена в
 Python-окружении Conan на машинах издателя и потребителей. Если рецепт

@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from functools import cached_property
 from pathlib import Path
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 from ..api.errors import Conflict, InvalidPackage, NotFound
@@ -190,13 +190,10 @@ class PackageGraph:
             return ResolvedConanGraph(
                 self._client.install(requires, sources, lockfile=self._lockfile)
             )
-        with NamedTemporaryFile(prefix="vectra-", suffix=".lock", delete=False) as temporary:
-            lockfile = Path(temporary.name)
-        try:
+        with TemporaryDirectory(prefix="vectra-lock-") as directory:
+            lockfile = Path(directory) / "conan.lock"
             self._client.save_lockfile(self.graph.native, lockfile)
             return ResolvedConanGraph(self._client.install(requires, sources, lockfile=lockfile))
-        finally:
-            lockfile.unlink(missing_ok=True)
 
     def _check_install(self, installed: ResolvedConanGraph, recipes: list[StoredRecipe]) -> None:
         references = set(installed.references)

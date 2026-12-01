@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, cast
@@ -12,11 +12,9 @@ import typer
 
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage
-from vectra.api.recipes import PackageRecipe
-from vectra.api.records import JSON
 
 from .packages import StageName
-from .runtime import StageContext, lint_stage, lock_stage, publish_stage
+from .runtime import StageContext, lint_stage, publish_stage
 
 RecipePath = Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)]
 
@@ -50,27 +48,17 @@ def downstream_app(help_text: str, stages: tuple[type[StageContext], ...]) -> ty
     for stage in stages:
         _register(app, stage)
 
-    def register_check(
-        name: str,
-        help_text: str,
-        action: Callable[[Catalog, PackageRecipe, type[StageContext]], dict[str, JSON]],
-    ) -> None:
-        @app.command(name, help=help_text)
-        def run(ctx: typer.Context, path: RecipePath) -> None:
-            with command_errors():
-                catalog = Catalog(cast(Path | None, ctx.obj))
-                recipe = catalog.read_recipe(path)
-                stage = _stage_value(recipe.stage)
-                if stage is None or stage not in by_name:
-                    raise InvalidPackage(f"Stage {stage!r} is not available in this CLI")
-                typer.echo(json.dumps(action(catalog, recipe, by_name[stage])))
-
-    register_check("lint", "Check the inputs of a stage owned by this CLI.", lint_stage)
-    register_check(
-        "lock",
-        "Create or refresh this stage's conan.lock.",
-        lambda catalog, recipe, stage: {"lockfile": str(lock_stage(catalog, recipe, stage))},
-    )
+    @app.command("lint")
+    def lint(ctx: typer.Context, path: RecipePath) -> None:
+        """Check the inputs of a stage owned by this CLI."""
+        with command_errors():
+            catalog = Catalog(cast(Path | None, ctx.obj))
+            recipe = catalog.read_recipe(path)
+            name = _stage_value(recipe.stage)
+            if name is None or name not in by_name:
+                raise InvalidPackage(f"Stage {name!r} is not available in this CLI")
+            report = lint_stage(catalog, recipe, by_name[name])
+            typer.echo(json.dumps(report))
 
     return app
 

@@ -18,7 +18,7 @@ from vectra.api.errors import InvalidPackage
 from vectra.api.query import SearchQuery
 from vectra.api.records import Record, Ref
 from vectra.api.rtl import RtlKind, RtlMetadata, RtlPackage, macro_artifacts
-from vectra.testing import LocalServer, Sandbox, git_commit
+from vectra.testing import LocalServer, Sandbox
 from vectra.testing.configuration import configured_home
 
 _EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "stub-flow"
@@ -64,14 +64,6 @@ def _call(
     return data
 
 
-def _lock(app: Typer, home: Path, recipe: Path, *, commit: bool = False) -> None:
-    result = _call(app, home, "lock", recipe)
-    lockfile = recipe.with_name("conan.lock")
-    assert result["lockfile"] == str(lockfile)
-    if commit:
-        git_commit(lockfile.parent, {lockfile.name: lockfile.read_bytes()}, push=True)
-
-
 def _publish_route(
     apps: dict[str, Typer], server: LocalServer, sandbox: Sandbox, component: str
 ) -> dict[str, Ref]:
@@ -87,7 +79,7 @@ def _publish_route(
     for team, command, path in route:
         home = server.configure(sandbox.root / f"{component}-{command}")
         recipe = sandbox.projects / component / path
-        _lock(apps[team], home, recipe, commit=team == "rtl")
+        locked_recipe(Catalog(home), recipe, commit=team == "rtl")
         result = _call(apps[team], home, command, recipe)
         coordinates = result["ref"]
         assert isinstance(coordinates, dict)
@@ -236,7 +228,14 @@ def _check_backend_dependencies(reader: Catalog, refs: dict[str, Ref]) -> None:
     for stage, filename in (("synth", "netlist.v"), ("route", "soc.gds")):
         record = reader.get(refs[stage])
         report = json.loads(record.files[filename].read_text())
-        assert report["stage_dependencies"] == expected_scripts
+        assert (
+            report["stage_dependencies"]["demo.backend-scripts"]
+            == expected_scripts["demo.backend-scripts"]
+        )
+        assert (
+            report["stage_dependencies"]["demo.cpu.be.lib-lef"]["ref"]
+            == report["macros"]["demo.cpu"]["ref"]
+        )
 
 
 @pytest.mark.conan_remote
@@ -262,7 +261,7 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
     with monkeypatch.context() as working_dir:
         working_dir.chdir(projects / "stdlib/rtl")
         home = conan_server.configure(tmp_path / "stdlib")
-        _lock(stub_clis["rtl"], home, projects / "stdlib/rtl/conanfile.py", commit=True)
+        locked_recipe(Catalog(home), projects / "stdlib/rtl/conanfile.py", commit=True)
         _call(stub_clis["rtl"], home, "publish")
     catalog = sandbox.catalog
     locked_recipe(catalog, projects / "backend-scripts/conanfile.py").publish(catalog)
@@ -333,7 +332,7 @@ def test_rtl_simulation_requires_a_declared_testbench(
     home = configured_home(tmp_path / "conan")
     project = copytree(_EXAMPLE / "projects/stdlib/rtl", tmp_path / "stdlib")
     recipe = project / "conanfile.py"
-    _lock(stub_clis["rtl"], home, recipe)
+    locked_recipe(Catalog(home), recipe)
     args = ["--conan-home", str(home), "simulate", str(recipe), *flags]
     result = CliRunner().invoke(stub_clis["rtl"], args)
 

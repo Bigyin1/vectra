@@ -14,7 +14,7 @@ from ..packages import (
     NetlistPackage,
     ScanTclPackage,
 )
-from ..runtime import ExtraInputs, StageContext
+from ..runtime import StageContext
 
 
 class DftInsertionStage(StageContext):
@@ -29,8 +29,8 @@ class DftInsertionStage(StageContext):
         rtl = self.upstream_package(RtlPackage)
         return rtl.sources(self._catalog, exclude_macros=True, lockfile=self.lockfile)
 
-    def prepare(self) -> ExtraInputs:
-        return {"sources": [path.name for path in self.rtl_sources.files]}, ()
+    def prepare(self) -> dict[str, JSON]:
+        return {"sources": [path.name for path in self.rtl_sources.files]}
 
     def run(self, directory: Path, report: Mapping[str, JSON]) -> dict[str, Path]:
         sources = tuple(path.name for path in self.rtl_sources.files)

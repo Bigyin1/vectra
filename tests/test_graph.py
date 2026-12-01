@@ -22,11 +22,12 @@ def test_failed_lock_creation_preserves_previous_scope(catalog: Catalog, tmp_pat
         local_record(Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))),
     )
     original = graph.create_lockfile(parent / "conan.lock")
+    contents = original.read_bytes()
     blocked = tmp_path / "blocked"
     blocked.mkdir()
     with pytest.raises(CatalogError):
         graph.create_lockfile(blocked)
-    assert graph.lockfile == original
+    assert original.read_bytes() == contents
 
 
 def test_lockfile_uses_the_resolved_snapshot_without_more_conan_commands(
@@ -46,6 +47,5 @@ def test_lockfile_uses_the_resolved_snapshot_without_more_conan_commands(
     with monkeypatch.context() as patch:
         patch.setattr(catalog._client, "run", reject)
         lockfile = graph.create_lockfile(tmp_path / "conan.lock")
-        assert graph.create_lockfile() == lockfile
     assert graph.records == records and graph.edges is topology
     assert Graph(catalog, local, dependencies=(dependency.ref,), lockfile=lockfile) == graph

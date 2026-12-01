@@ -6,7 +6,6 @@ from pathlib import Path
 from vectra.api.records import JSON
 
 from ..packages import DftRtlPackage, LayoutPackage, NetlistPackage, ScanTclPackage
-from ..runtime import ExtraInputs
 from .context import BackendStage
 
 
@@ -16,7 +15,7 @@ class SynthesisStage(BackendStage):
     parents = (DftRtlPackage,)
     result = NetlistPackage
 
-    def prepare(self) -> ExtraInputs:
+    def prepare(self) -> dict[str, JSON]:
         return self.macro_inputs(with_gds=False)
 
     def run(self, directory: Path, report: Mapping[str, JSON]) -> dict[str, Path]:
@@ -30,7 +29,7 @@ class RouteStage(BackendStage):
     parents = (NetlistPackage, ScanTclPackage)
     result = LayoutPackage
 
-    def prepare(self) -> ExtraInputs:
+    def prepare(self) -> dict[str, JSON]:
         return self.macro_inputs(with_gds=True)
 
     def run(self, directory: Path, report: Mapping[str, JSON]) -> dict[str, Path]:

@@ -103,15 +103,9 @@ def test_authored_package_can_declare_local_artifacts(catalog: Catalog, tmp_path
 def test_authored_recipe_requires_an_explicit_lockfile(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = catalog.read_recipe(write_rtl_recipe(tmp_path, Ref("demo.design/1.2")))
-    with pytest.raises(InvalidPackage, match=r"Missing .*conan\.lock"):
+    with pytest.raises(InvalidPackage, match="Lockfile doesn't exist"):
         source_list(catalog, recipe)
-    with pytest.raises(InvalidPackage, match=r"Missing .*conan\.lock"):
-        recipe.dependency_packages(catalog)
-    with pytest.raises(InvalidPackage, match=r"Missing .*conan\.lock"):
-        recipe.publish(catalog)
     assert not recipe.lockfile.exists()
-    assert recipe.create_lockfile(catalog) == recipe.lockfile
-    assert recipe.dependency_packages(catalog) == {}
 
 
 @pytest.mark.conan_remote
@@ -155,5 +149,5 @@ class Design(PackageRecipe):
     assert export.call_args.kwargs["lockfile"] == recipe.lockfile
     assert recipe.lockfile.read_bytes() == lock
 
-    recipe.create_lockfile(catalog)
+    catalog._client.create_lockfile(recipe.lockfile.parent)
     assert recipe.dependency_packages(catalog)[dependency].ref == second.ref

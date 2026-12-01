@@ -116,7 +116,8 @@ def write_rtl_recipe(directory: Path, ref: Ref, fields: str = "") -> Path:
 def locked_recipe(catalog: Catalog, path: Path, *, commit: bool = False) -> PackageRecipe:
     """Prepare a fixture project's lockfile and optionally commit it to its bare origin."""
     recipe = catalog.read_recipe(path)
-    lockfile = recipe.create_lockfile(catalog)
+    lockfile = recipe.lockfile
+    catalog._client.create_lockfile(lockfile.parent)
     if commit:
         git_commit(lockfile.parent, {lockfile.name: lockfile.read_bytes()}, push=True)
     return recipe

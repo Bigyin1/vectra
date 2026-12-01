@@ -7,7 +7,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..api.errors import CatalogError, InvalidPackage
+from ..api.errors import InvalidPackage
 from ..api.query import SearchQuery
 from ..api.records import LocalRecord, Record, Ref
 
@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 @dataclass(init=False)
 class Graph:
-    """Resolve a package; use an existing lockfile and retain a missing path for later saving."""
+    """Resolve a package with Conan and optionally use an existing lockfile."""
 
     _records: tuple[LocalRecord | Record, ...]
     _dependencies: tuple[tuple[Ref, Ref], ...]
@@ -32,16 +32,14 @@ class Graph:
         recipe_file: Path | None = None,
     ) -> None:
         lockfile = lockfile.expanduser().absolute() if lockfile is not None else None
-        seed = lockfile if lockfile is not None and lockfile.exists() else None
         self._catalog = catalog
         if isinstance(record, Ref):
             if dependencies:
                 raise InvalidPackage("Published graph requirements come from its recipe")
-            self._package = catalog._package(record).resolved_graph(seed)
+            self._package = catalog._package(record).resolved_graph(lockfile)
         else:
-            local = catalog._local_package(record, dependencies, seed, recipe_file=recipe_file)
+            local = catalog._local_package(record, dependencies, lockfile, recipe_file=recipe_file)
             self._package = local.resolved
-        self._lockfile = lockfile
         self._records, self._dependencies = self._package.result
         self._root_ref = self._package.record.ref
         self._index = {record.ref: record for record in self._records}
@@ -97,18 +95,9 @@ class Graph:
     def requirements(self) -> tuple[Ref, ...]:
         return tuple(self._neighbors[self._root_ref])
 
-    @property
-    def lockfile(self) -> Path | None:
-        return self._lockfile
-
-    def create_lockfile(self, path: str | Path | None = None) -> Path:
-        """Save the resolved graph through Conan; remember the path only after success."""
-        output = path if path is not None else self.lockfile
-        if output is None:
-            raise CatalogError("Provide a lockfile path in Graph or create_lockfile")
-        _ = self.record
-        self._lockfile = self._package.create_lockfile(output)
-        return self._lockfile
+    def create_lockfile(self, path: str | Path) -> Path:
+        """Save the resolved graph through Conan."""
+        return self._package.create_lockfile(path)
 
     def get(
         self,
