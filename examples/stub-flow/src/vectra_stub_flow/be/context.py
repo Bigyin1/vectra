@@ -14,8 +14,12 @@ class BackendStage(StageContext):
 
     def macro_layouts(self) -> tuple[LayoutPackage, ...]:
         """Resolve the layouts of the hard macros reached from the release top."""
-        sources = source_list(self._catalog, self.rtl_ref, exclude_macros=True)
-        records = macro_artifacts(self._catalog, sources, ArtifactType.LAYOUT.value)
+        sources = source_list(
+            self._catalog, self.rtl_ref, exclude_macros=True, lockfile=self.lockfile
+        )
+        records = macro_artifacts(
+            self._catalog, sources, ArtifactType.LAYOUT.value, lockfile=self.lockfile
+        )
         return tuple(LayoutPackage(record) for record in records)
 
     def macro_inputs(self, *, with_gds: bool) -> ExtraInputs:

@@ -39,7 +39,10 @@ Conan закреплён на 2.34.x: доступ к его внутренни�
 Рецепт Conan объявляет прямые требования, SCM-координаты сохраняются в `conandata.yml`.
 Conan читает рабочий `conanfile.py` напрямую либо получает ссылки через `--requires`.
 При публикации метаданные записываются в экспорт Conan, а исходные пути к файлам
-передаются хуку `package()`. Временные файлы нужны для lockfile и генераторов Conan.
+передаются хуку `package()`. Для установки и публикации рабочих рецептов Conan
+берёт `conan.lock` из проекта. Временный lockfile нужен для установки из графа,
+у которого нет рабочего проекта. Служебные файлы `export-pkg` идут в отдельную
+временную директорию.
 
 ## Правила изменений
 
@@ -76,8 +79,8 @@ Editable-узлы определяются по нативному статус�
 рецепта и layout. Локальные artifacts могут отсутствовать; проверка полноты скачанных
 пакетов сохраняется. Record.is_editable показывает происхождение записи.
 
-Рецепт использует соседний `conan.lock` при разрешении графа. Conan сохраняет выбор
-точных версий и ревизий. Готовая CLI-группа для workspace находится в `tools/cli.py`.
+Рецепт требует соседний `conan.lock`. При явном обновлении lockfile Conan
+сохраняет выбор точных версий и ревизий. Готовая CLI-группа для workspace находится в `tools/cli.py`.
 
 ## Производительность SDK
 
@@ -143,7 +146,7 @@ from pathlib import Path
 
 import pytest
 
-from vectra.testing import Sandbox, environment
+from vectra.testing import Sandbox, environment, git_commit
 
 
 @pytest.fixture
@@ -155,10 +158,12 @@ def sandbox(tmp_path):
 
 def test_cpu(sandbox: Sandbox):
     catalog = sandbox.catalog
-    stdlib = catalog.read_recipe(sandbox.projects / "stdlib/conanfile.py")
-    stdlib.publish(catalog)
-    cpu = catalog.read_recipe(sandbox.projects / "cpu/conanfile.py")
-    published = cpu.publish(catalog)
+    for component in ("stdlib", "cpu"):
+        root = sandbox.projects / component
+        recipe = catalog.read_recipe(root / "conanfile.py")
+        lockfile = recipe.create_lockfile(catalog)
+        git_commit(root, {lockfile.name: lockfile.read_bytes()}, push=True)
+        published = recipe.publish(catalog)
     assert sandbox.new_catalog().get_with_sources(published.ref).source is not None
 ```
 

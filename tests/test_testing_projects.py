@@ -8,6 +8,7 @@ import pytest
 from dulwich.objects import Commit, Tree
 from dulwich.repo import Repo
 
+from tests.helpers import locked_recipe
 from vectra._internal.dependency_graph import Graph
 from vectra.api.records import LocalRecord, Ref
 from vectra.testing import LocalServer, Sandbox, environment, git_repository
@@ -22,10 +23,10 @@ def test_soc_cpu_stdlib_from_ordinary_directories(tmp_path: Path) -> None:
         publisher = env.catalog
         published = {}
         for name in ("stdlib", "cpu"):
-            project = publisher.read_recipe(env.projects / name / "conanfile.py")
+            project = locked_recipe(publisher, env.projects / name / "conanfile.py", commit=True)
             published[name] = project.publish(publisher)
         reader = env.new_catalog()
-        soc = reader.read_recipe(env.projects / "soc/conanfile.py")
+        soc = locked_recipe(reader, env.projects / "soc/conanfile.py")
         graph = soc._resolve(reader)
         records = {record.ref.component: record for record in graph.get_with_sources()}
         assert set(records) == {"cpu", "stdlib"}
@@ -60,7 +61,7 @@ def test_project_copy_preserves_custom_manifest_and_can_be_editable(
         workspace.add(projects / name)
     monkeypatch.chdir(projects / "soc")
     records = (
-        catalog.read_recipe(projects / "soc/conanfile.py")._resolve(catalog).get_with_sources()
+        locked_recipe(catalog, projects / "soc/conanfile.py")._resolve(catalog).get_with_sources()
     )
     assert all(record.is_editable for record in records)
     assert {record.source for record in records} == {projects / "stdlib", projects / "cpu"}
@@ -161,7 +162,7 @@ def test_absolute_repository_symlink_cannot_initialize_the_source_directory(
 def test_inline_packages_and_projects_can_extend_a_directory_fixture(tmp_path: Path) -> None:
     with environment(tmp_path, projects=PROJECTS, repositories=("stdlib",)) as env:
         catalog = env.catalog
-        stdlib = catalog.read_recipe(env.projects / "stdlib/conanfile.py")
+        stdlib = locked_recipe(catalog, env.projects / "stdlib/conanfile.py", commit=True)
         dependency = stdlib.publish(catalog)
         generated = env.package(
             env.ref("generated"),

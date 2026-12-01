@@ -5,13 +5,15 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.helpers import locked_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
-from vectra.api.records import Ref
+from vectra.api.records import LocalRecord, Ref
 from vectra.api.rtl import RtlPackage, source_list
 from vectra.api.workspace import Workspace
 from vectra.testing import git_repository, git_upstream
+from vectra.testing.catalog import FIXTURE_RECIPE
 from vectra.testing.configuration import configured_home
 
 _RTL = """\
@@ -39,7 +41,7 @@ def test_authored_rtl_recipe_is_exported_verbatim_and_reused_as_editable(
         },
     )
     git_upstream(project, tmp_path / "upstream.git")
-    recipe = catalog.read_recipe(project / "conanfile.py")
+    recipe = locked_recipe(catalog, project / "conanfile.py", commit=True)
     assert isinstance(recipe, RtlRecipe)
     with patch.object(catalog._client, "run", wraps=catalog._client.run) as commands:
         assert source_list(catalog, recipe).files == (project / "design.sv",)
@@ -60,6 +62,7 @@ def test_authored_rtl_recipe_is_exported_verbatim_and_reused_as_editable(
     workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
     checkout = workspace.open(record.ref)
     assert (checkout / "conanfile.py").read_text() == _RTL
+    assert (checkout / "conan.lock").read_bytes() == recipe.lockfile.read_bytes()
     assert workspace.members == {Ref("demo.design/1.2"): checkout}
     monkeypatch.chdir(workspace.path.parent)
     editable = catalog.get(record.ref.without_revision())
@@ -90,8 +93,67 @@ def test_authored_package_can_declare_local_artifacts(catalog: Catalog, tmp_path
     output.parent.mkdir()
     output.write_text("module design; endmodule\n")
 
-    published = catalog.read_recipe(path).publish(catalog)
+    published = locked_recipe(catalog, path).publish(catalog)
     assert published.payload == {"stage": "synth", "tool": "example"}
     assert not published.has_source
     packaged = catalog.get(published.ref)
     assert packaged.files["generated/netlist.v"].read_bytes() == output.read_bytes()
+
+
+def test_authored_recipe_requires_an_explicit_lockfile(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    recipe = catalog.read_recipe(write_rtl_recipe(tmp_path, Ref("demo.design/1.2")))
+    with pytest.raises(InvalidPackage, match=r"Missing .*conan\.lock"):
+        source_list(catalog, recipe)
+    with pytest.raises(InvalidPackage, match=r"Missing .*conan\.lock"):
+        recipe.dependency_packages(catalog)
+    with pytest.raises(InvalidPackage, match=r"Missing .*conan\.lock"):
+        recipe.publish(catalog)
+    assert not recipe.lockfile.exists()
+    assert recipe.create_lockfile(catalog) == recipe.lockfile
+    assert recipe.dependency_packages(catalog) == {}
+
+
+@pytest.mark.conan_remote
+def test_authored_recipe_reuses_lockfile_for_install_and_publication(
+    catalog: Catalog, tmp_path: Path
+) -> None:
+    dependency = Ref("demo.support/1.0")
+    artifact = tmp_path / "script.tcl"
+    artifact.write_text("original")
+    first = catalog.publish(
+        FIXTURE_RECIPE, LocalRecord(dependency, files={artifact.name: artifact})
+    )
+    path = tmp_path / "conanfile.py"
+    path.write_text("""from vectra.api.recipes import PackageRecipe
+
+class Design(PackageRecipe):
+    name = "demo.design"
+    version = "1.2"
+    requires_packages = ("demo.support/1.0",)
+""")
+    recipe = locked_recipe(catalog, path)
+    lock = recipe.lockfile.read_bytes()
+    artifact.write_text("update")
+    second = catalog.publish(
+        FIXTURE_RECIPE, LocalRecord(dependency, files={artifact.name: artifact})
+    )
+    assert second.ref != first.ref
+
+    with (
+        patch.object(catalog._client, "save_lockfile", side_effect=AssertionError("Lock write")),
+        patch.object(catalog._client, "install", wraps=catalog._client.install) as install,
+        patch.object(
+            catalog._client, "export_package", wraps=catalog._client.export_package
+        ) as export,
+    ):
+        installed = recipe.dependency_packages(catalog)[dependency]
+        recipe.publish(catalog)
+    assert installed.ref == first.ref
+    assert installed.files[artifact.name].read_text() == "original"
+    assert install.call_args.kwargs["lockfile"] == recipe.lockfile
+    assert export.call_args.kwargs["lockfile"] == recipe.lockfile
+    assert recipe.lockfile.read_bytes() == lock
+
+    recipe.create_lockfile(catalog)
+    assert recipe.dependency_packages(catalog)[dependency].ref == second.ref

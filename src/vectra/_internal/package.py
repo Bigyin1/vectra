@@ -62,7 +62,7 @@ class StoredPackage:
             self._client.graph(requires=(str(self.ref),), lockfile=lockfile, update=update)
         )
         root = from_conan_reference(graph.direct_references[0])
-        return PackageGraph(self._catalog, root, graph)
+        return PackageGraph(self._catalog, root, graph, lockfile=lockfile)
 
     def get(self, *, with_sources: bool = False) -> Record:
         if self._client.editable(str(self.ref)) is not None:
@@ -82,9 +82,15 @@ class PackageGraph:
     """A resolved root and its shared recipe and installation cache."""
 
     def __init__(
-        self, catalog: Catalog, root: LocalRecord | Ref, graph: ResolvedConanGraph
+        self,
+        catalog: Catalog,
+        root: LocalRecord | Ref,
+        graph: ResolvedConanGraph,
+        *,
+        lockfile: Path | None,
     ) -> None:
         self.graph = graph
+        self._lockfile = lockfile
         self._client = catalog._client
         self._recipes = _graph_recipes(graph)
         self.record = self._recipes[root].record if isinstance(root, Ref) else root
@@ -166,16 +172,8 @@ class PackageGraph:
     def _install(self, recipes: list[StoredRecipe], with_sources: bool) -> tuple[Record, ...]:
         selected = {recipe.record.ref for recipe in recipes if with_sources and recipe.has_source}
         sources = {str(ref): ref in selected for ref in self._recipes}
-        with NamedTemporaryFile(prefix="vectra-", suffix=".lock", delete=False) as temporary:
-            lockfile = Path(temporary.name)
-        try:
-            self._client.save_lockfile(self.graph.native, lockfile)
-            requires = tuple(recipe.reference for recipe in recipes)
-            installed = ResolvedConanGraph(
-                self._client.install(requires, sources, lockfile=lockfile)
-            )
-        finally:
-            lockfile.unlink(missing_ok=True)
+        requires = tuple(recipe.reference for recipe in recipes)
+        installed = self._install_locked(requires, sources)
         self._check_install(installed, recipes)
         return tuple(
             recipe.installed(
@@ -184,6 +182,21 @@ class PackageGraph:
             )
             for recipe in recipes
         )
+
+    def _install_locked(
+        self, requires: tuple[str, ...], sources: dict[str, bool]
+    ) -> ResolvedConanGraph:
+        if self._lockfile is not None:
+            return ResolvedConanGraph(
+                self._client.install(requires, sources, lockfile=self._lockfile)
+            )
+        with NamedTemporaryFile(prefix="vectra-", suffix=".lock", delete=False) as temporary:
+            lockfile = Path(temporary.name)
+        try:
+            self._client.save_lockfile(self.graph.native, lockfile)
+            return ResolvedConanGraph(self._client.install(requires, sources, lockfile=lockfile))
+        finally:
+            lockfile.unlink(missing_ok=True)
 
     def _check_install(self, installed: ResolvedConanGraph, recipes: list[StoredRecipe]) -> None:
         references = set(installed.references)
@@ -230,7 +243,7 @@ class LocalPackage:
 
     @cached_property
     def resolved(self) -> PackageGraph:
-        return PackageGraph(self._catalog, self.record, self.graph)
+        return PackageGraph(self._catalog, self.record, self.graph, lockfile=self.lockfile)
 
     def publish(self) -> Record:
         if self._recipe_file is None:
@@ -243,7 +256,7 @@ class LocalPackage:
         ):
             output = Path(temporary)
             lockfile = self.lockfile
-            if self.dependencies:
+            if lockfile is None and self.dependencies:
                 lockfile = output / "conan.lock"
                 self._client.save_lockfile(self.resolved.graph.native, lockfile)
             return self._export(self._recipe_file, output, lockfile=lockfile)

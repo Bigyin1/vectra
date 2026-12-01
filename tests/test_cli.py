@@ -8,7 +8,7 @@ import pytest
 import typer
 from typer.testing import CliRunner
 
-from tests.helpers import rtl_recipe, write_rtl_recipe
+from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.records import Ref
@@ -50,7 +50,7 @@ def test_cli_workspace_lifecycle_preserves_working_copy(
     assert git_origin.is_dir()
     path = checkout / "conanfile.py"
     git_commit(checkout, {path.name: rtl_recipe(Ref("soc.cpu.rtl.default/1.0"))}, push=True)
-    record = catalog.read_recipe(path).publish(catalog)
+    record = locked_recipe(catalog, path, commit=True).publish(catalog)
     app = typer.Typer()
     app.add_typer(create_workspace_app(catalog_factory=lambda: catalog), name="workspace")
     project = tmp_path / "project with spaces"

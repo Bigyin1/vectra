@@ -27,7 +27,7 @@ class DftInsertionStage(StageContext):
     def rtl_sources(self) -> SourceList:
         """Resolve sources from the direct RTL input to insertion."""
         rtl = self.upstream_package(RtlPackage)
-        return rtl.sources(self._catalog, exclude_macros=True)
+        return rtl.sources(self._catalog, exclude_macros=True, lockfile=self.lockfile)
 
     def prepare(self) -> ExtraInputs:
         return {"sources": [path.name for path in self.rtl_sources.files]}, ()

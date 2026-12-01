@@ -327,6 +327,15 @@ class ConanClient:
             *self.source_args,
         )
 
+    def locked_references(self, path: Path) -> tuple[str, ...]:
+        """Read the exact host requirements from a Conan lockfile."""
+        try:
+            lockfile = LockfileAPI.get_lockfile(lockfile=str(path))
+            refs = lockfile._requires.refs()
+            return tuple(ref.repr_notime() for ref in refs)
+        except (ConanException, OSError) as error:
+            raise CatalogError(f"Could not read dependency lockfile {path}") from error
+
     def save_lockfile(self, graph: NativeGraph, output: Path) -> None:
         """Let Conan create an opaque lockfile from an already resolved graph."""
         level = ConanOutput.get_output_level()

@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.helpers import rtl_recipe
+from tests.helpers import locked_recipe, rtl_recipe
 from vectra._internal.dependency_graph import Graph
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, Conflict, InvalidPackage
@@ -26,7 +26,7 @@ def rtl(catalog: Catalog, checkout: Path, git_origin: Path) -> Record:
     assert git_origin.is_dir()
     path = checkout / "conanfile.py"
     git_commit(checkout, {path.name: rtl_recipe(Ref("soc.cpu.rtl.default/1.0"))}, push=True)
-    return catalog.read_recipe(path).publish(catalog)
+    return locked_recipe(catalog, path, commit=True).publish(catalog)
 
 
 def test_open_reuses_repository_recipe_and_preserves_work(
@@ -64,7 +64,7 @@ def test_open_keeps_declared_exact_version_in_editable_recipe(
     git_commit(
         checkout, {path.name: rtl_recipe(Ref("soc.cpu.rtl.default/1.0"), declaration)}, push=True
     )
-    cpu = catalog.read_recipe(path).publish(catalog)
+    cpu = locked_recipe(catalog, path, commit=True).publish(catalog)
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     workspace.open(cpu.ref)
     catalog.publish(FIXTURE_RECIPE, LocalRecord(Ref("shared.stdlib/1.3")))
@@ -145,7 +145,7 @@ def test_editable_artifact_paths_can_exist_only_after_local_build(
     path = checkout / "conanfile.py"
     declaration = "    artifacts = {'timing/cpu.lib': 'artifacts/timing/cpu.lib'}\n"
     git_commit(checkout, {path.name: rtl_recipe(ref, declaration)}, push=True)
-    record = catalog.read_recipe(path).publish(
+    record = locked_recipe(catalog, path, commit=True).publish(
         catalog, record=LocalRecord(ref, source=checkout, files={"timing/cpu.lib": artifact})
     )
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")

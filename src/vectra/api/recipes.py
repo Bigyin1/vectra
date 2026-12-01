@@ -29,7 +29,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
     ``requires_packages``. A downstream recipe can declare inputs in ``upstream``
     as exact reference strings or ``Ref`` values and inherit its version from
     the first input. Vectra exports the recipe with the metadata and files
-    supplied at publication.
+    supplied at publication. Keep the adjacent ``conan.lock`` in Git.
     """
 
     stage: ClassVar[str | None] = None
@@ -70,21 +70,45 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             for value in (*self.upstream.values(), *self.requires_packages)
         )
 
-    def dependency_packages(self, catalog: Catalog) -> dict[Ref, Record]:
+    def dependency_packages(self, catalog: Catalog, *, locked: bool = True) -> dict[Ref, Record]:
         """Get direct inputs in one Conan resolution, using the recipe's lockfile.
 
         Each key is the reference as declared in the recipe. Each record holds
         the installed package files and the resolved reference with its revision.
+        Pass ``locked=False`` only to discover flow inputs for lockfile creation.
         """
         refs = self.references
         if not refs:
+            if locked:
+                self._require_lockfile()
             return {}
-        return dict(zip(refs, self._resolve(catalog).get(refs), strict=True))
+        return dict(zip(refs, self._resolve(catalog, locked=locked).get(refs), strict=True))
 
     @property
     def lockfile(self) -> Path:
         """The Conan lockfile alongside the recipe."""
         return Path(self.recipe_folder) / "conan.lock"
+
+    def _require_lockfile(self) -> Path:
+        """Return the working project's lockfile or report how to create it."""
+        path = self.lockfile
+        if not path.is_file():
+            raise InvalidPackage(f"Missing {path}. Create it explicitly before running this recipe")
+        return path
+
+    def create_lockfile(
+        self, catalog: Catalog, *, dependencies: tuple[Ref, ...] | None = None
+    ) -> Path:
+        """Explicitly create or refresh the lockfile alongside the recipe.
+
+        By default Conan resolves the authored recipe. Flows can supply their
+        complete set of requirements when a stage discovers additional inputs.
+        """
+        if dependencies is None:
+            graph = self._resolve(catalog, locked=False)
+        else:
+            graph = Graph(catalog, self.record, dependencies=dependencies)
+        return graph.create_lockfile(self.lockfile)
 
     def publish(
         self,
@@ -101,15 +125,15 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             Path(self.recipe_folder) / "conanfile.py",
             authored if record is None else record,
             dependencies=self.references if dependencies is None else dependencies,
-            lockfile=self.lockfile if self.lockfile.is_file() else None,
+            lockfile=self._require_lockfile(),
         )
 
-    def _resolve(self, catalog: Catalog) -> Graph:
+    def _resolve(self, catalog: Catalog, *, locked: bool = True) -> Graph:
         return Graph(
             catalog,
             self.record,
             dependencies=self.references,
-            lockfile=self.lockfile,
+            lockfile=self._require_lockfile() if locked else None,
             recipe_file=Path(self.recipe_folder) / "conanfile.py",
         )
 

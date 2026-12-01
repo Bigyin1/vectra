@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.helpers import rtl_recipe, write_rtl_recipe
+from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
 from vectra.api.recipes import PackageRecipe
@@ -70,7 +70,7 @@ def test_source_order_targets_and_paths_relative_to_each_manifest(tmp_path: Path
     ):
         (tmp_path / path).touch()
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    project = catalog.read_recipe(write_rtl_recipe(tmp_path, Ref("ip.dev/1.0")))
+    project = locked_recipe(catalog, write_rtl_recipe(tmp_path, Ref("ip.dev/1.0")))
     listing = source_list(catalog, project, "top_tb", targets=["SIM"])
     assert tuple(path.name for path in listing.rtl_src) == (
         "base.sv",
@@ -107,7 +107,7 @@ def test_source_order_targets_and_paths_relative_to_each_manifest(tmp_path: Path
 def test_invalid_rtl_declarations(tmp_path: Path, declarations: str, error: str) -> None:
     (tmp_path / "module.yaml").write_text(f"modules:\n  {declarations}\n")
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    project = catalog.read_recipe(write_rtl_recipe(tmp_path, Ref("ip.dev/1.0")))
+    project = locked_recipe(catalog, write_rtl_recipe(tmp_path, Ref("ip.dev/1.0")))
     with pytest.raises(InvalidPackage, match=error):
         source_list(catalog, project, "top", targets=["SIM"])
 
@@ -116,7 +116,7 @@ def test_duplicate_module_names_across_files(tmp_path: Path) -> None:
     for name in ("module.yaml", "modules.yml"):
         (tmp_path / name).write_text("modules: {top: {}}\n")
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    project = catalog.read_recipe(write_rtl_recipe(tmp_path, Ref("ip.dev/1.0")))
+    project = locked_recipe(catalog, write_rtl_recipe(tmp_path, Ref("ip.dev/1.0")))
     with pytest.raises(InvalidPackage, match="Duplicate RTL module 'top'"):
         source_list(catalog, project, "top")
 
@@ -151,7 +151,7 @@ def test_published_rtl_source_lists_use_recipe_dependencies(
         },
     )
     git_upstream(macro, tmp_path / "macro.git")
-    published = catalog.read_recipe(macro / "conanfile.py").publish(catalog)
+    published = locked_recipe(catalog, macro / "conanfile.py", commit=True).publish(catalog)
     assert published.has_source
     assert published.payload == {
         "stage": "rtl",
@@ -184,7 +184,7 @@ def test_published_rtl_source_lists_use_recipe_dependencies(
         },
     )
     git_upstream(library, tmp_path / "library.git")
-    catalog.read_recipe(library / "conanfile.py").publish(catalog)
+    locked_recipe(catalog, library / "conanfile.py", commit=True).publish(catalog)
     consumer = tmp_path / "consumer"
     consumer.mkdir()
     path = write_rtl_recipe(
@@ -207,7 +207,7 @@ def test_published_rtl_source_lists_use_recipe_dependencies(
     deps: {external: [{name: ip.lib, imports: [internal]}]}
 """)
     (consumer / "soc.sv").touch()
-    project = catalog.read_recipe(path)
+    project = locked_recipe(catalog, path)
     assert tuple(path.name for path in source_list(catalog, project, "soc").files) == (
         "macro_impl.sv",
         "internal.sv",
@@ -270,7 +270,7 @@ def macro_project(conan_server: LocalServer, tmp_path: Path) -> tuple[Sandbox, P
     deps: {external: [{name: ip.macro, imports: [macro]}]}
   unrelated: {rtl_src: [top.sv]}
 """)
-    return env, env.catalog.read_recipe(path), release.ref
+    return env, locked_recipe(env.catalog, path), release.ref
 
 
 @pytest.mark.conan_remote

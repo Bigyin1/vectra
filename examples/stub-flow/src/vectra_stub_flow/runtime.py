@@ -39,6 +39,7 @@ class StageContext(ABC):
     rtl_ref: Ref
     upstream: Mapping[StageName, InputPackage]
     stage_dependencies: tuple[Record, ...]
+    lockfile: Path | None
 
     def upstream_package(self, package_type: type[PackageT]) -> PackageT:
         """Return the upstream package as the requested typed wrapper."""
@@ -68,7 +69,7 @@ class StageContext(ABC):
 
 
 def _stage_context(
-    catalog: Catalog, recipe: PackageRecipe, stage: type[StageContext]
+    catalog: Catalog, recipe: PackageRecipe, stage: type[StageContext], *, locked: bool = True
 ) -> StageContext:
     parents = {_package_stage(parent): parent for parent in stage.parents}
     if recipe.upstream.keys() != parents.keys():
@@ -76,7 +77,7 @@ def _stage_context(
         raise InvalidPackage(
             f"Stage {stage.result.stage.value!r} requires upstream stages {expected}"
         )
-    dependencies = recipe.dependency_packages(catalog)
+    dependencies = recipe.dependency_packages(catalog, locked=locked)
     packages: dict[StageName, InputPackage] = {}
     for name, parent in parents.items():
         value = recipe.upstream[name]
@@ -89,7 +90,7 @@ def _stage_context(
     if len(roots) != 1:
         raise InvalidPackage("Stage inputs come from different RTL releases")
     own_inputs = tuple(dependencies[Ref(value)] for value in recipe.requires_packages)
-    return stage(catalog, roots.pop(), packages, own_inputs)
+    return stage(catalog, roots.pop(), packages, own_inputs, recipe.lockfile if locked else None)
 
 
 def input_summary(
@@ -122,6 +123,13 @@ def _stage_report(context: StageContext) -> tuple[dict[str, JSON], tuple[Ref, ..
     extra, refs = context.prepare()
     report.update(extra)
     return report, (*requirements, *refs)
+
+
+def lock_stage(catalog: Catalog, recipe: PackageRecipe, stage: type[StageContext]) -> Path:
+    """Resolve the inputs a stage will use and write its project lockfile."""
+    context = _stage_context(catalog, recipe, stage, locked=False)
+    _, requirements = _stage_report(context)
+    return recipe.create_lockfile(catalog, dependencies=requirements)
 
 
 def publish_stage(catalog: Catalog, recipe: PackageRecipe, stage: type[StageContext]) -> Record:

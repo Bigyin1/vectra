@@ -9,7 +9,9 @@ from pathlib import Path
 
 from vectra._internal.dependency_graph import Graph
 from vectra.api.catalog import Catalog
+from vectra.api.recipes import PackageRecipe
 from vectra.api.records import JSON, LocalRecord, Record, Ref
+from vectra.testing import git_commit
 
 
 class ProjectTypeId(str, Enum):
@@ -109,3 +111,12 @@ def write_rtl_recipe(directory: Path, ref: Ref, fields: str = "") -> Path:
     path = directory / "conanfile.py"
     path.write_text(rtl_recipe(ref, fields))
     return path
+
+
+def locked_recipe(catalog: Catalog, path: Path, *, commit: bool = False) -> PackageRecipe:
+    """Prepare a fixture project's lockfile and optionally commit it to its bare origin."""
+    recipe = catalog.read_recipe(path)
+    lockfile = recipe.create_lockfile(catalog)
+    if commit:
+        git_commit(lockfile.parent, {lockfile.name: lockfile.read_bytes()}, push=True)
+    return recipe
