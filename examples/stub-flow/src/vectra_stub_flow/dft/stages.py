@@ -1,10 +1,11 @@
-"""Stub implementations of the DFT stages."""
+"""Stub stages for DFT insertion, scan Tcl generation and vector simulation."""
 
 from collections.abc import Mapping
+from functools import cached_property
 from pathlib import Path
 
 from vectra.api.records import JSON
-from vectra.api.rtl import RtlPackage
+from vectra.api.rtl import RtlPackage, SourceList
 
 from ..packages import (
     DftRtlPackage,
@@ -13,46 +14,55 @@ from ..packages import (
     NetlistPackage,
     ScanTclPackage,
 )
-from ..runtime import Stage, write_stub_outputs
-from .context import DftContext
+from ..runtime import ExtraInputs, StageContext
 
 
-def insert_dft(context: DftContext, directory: Path, report: Mapping[str, JSON]) -> dict[str, Path]:
-    """Write stub DFT-ready RTL from the source list prepared by the context."""
-    sources = tuple(path.name for path in context.rtl_sources.files)
-    return write_stub_outputs(
-        directory,
-        DftRtlPackage.output_names(context.rtl_ref.component),
-        {**report, "tool_inputs": {"rtl_sources": sources}},
-    )
+class DftInsertionStage(StageContext):
+    """Prepare RTL for synthesis with DFT inserted."""
+
+    parents = (RtlPackage,)
+    result = DftRtlPackage
+
+    @cached_property
+    def rtl_sources(self) -> SourceList:
+        """Resolve sources from the direct RTL input to insertion."""
+        rtl = self.upstream_package(RtlPackage)
+        return rtl.sources(self._catalog, exclude_macros=True)
+
+    def prepare(self) -> ExtraInputs:
+        return {"sources": [path.name for path in self.rtl_sources.files]}, ()
+
+    def run(self, directory: Path, report: Mapping[str, JSON]) -> dict[str, Path]:
+        sources = tuple(path.name for path in self.rtl_sources.files)
+        return self._write_stub_outputs(
+            directory, {**report, "tool_inputs": {"rtl_sources": sources}}
+        )
 
 
-def generate_scan_tcl(
-    context: DftContext, directory: Path, report: Mapping[str, JSON]
-) -> dict[str, Path]:
-    """Consume the synthesized netlist and write stub scan Tcl."""
-    netlist = context.upstream_package(NetlistPackage).netlist
-    return write_stub_outputs(
-        directory,
-        ScanTclPackage.output_names(context.rtl_ref.component),
-        {**report, "tool_inputs": {"netlist": netlist.name}},
-    )
+class ScanTclStage(StageContext):
+    """Generate scan Tcl from the synthesized netlist."""
+
+    parents = (NetlistPackage,)
+    result = ScanTclPackage
+
+    def run(self, directory: Path, report: Mapping[str, JSON]) -> dict[str, Path]:
+        netlist = self.upstream_package(NetlistPackage).netlist
+        return self._write_stub_outputs(
+            directory, {**report, "tool_inputs": {"netlist": netlist.name}}
+        )
 
 
-def simulate_vectors(
-    context: DftContext, directory: Path, report: Mapping[str, JSON]
-) -> dict[str, Path]:
-    """Consume the routed netlist and write stub vector results."""
-    netlist = context.upstream_package(LayoutPackage).routed_netlist
-    return write_stub_outputs(
-        directory,
-        DftSimulationPackage.output_names(context.rtl_ref.component),
-        {**report, "tool_inputs": {"netlist": netlist.name}},
-    )
+class DftSimulationStage(StageContext):
+    """Simulate DFT vectors on the routed netlist."""
+
+    parents = (LayoutPackage,)
+    result = DftSimulationPackage
+
+    def run(self, directory: Path, report: Mapping[str, JSON]) -> dict[str, Path]:
+        netlist = self.upstream_package(LayoutPackage).routed_netlist
+        return self._write_stub_outputs(
+            directory, {**report, "tool_inputs": {"netlist": netlist.name}}
+        )
 
 
-STAGES = (
-    Stage(DftRtlPackage, (RtlPackage,), context_type=DftContext, run=insert_dft),
-    Stage(ScanTclPackage, (NetlistPackage,), context_type=DftContext, run=generate_scan_tcl),
-    Stage(DftSimulationPackage, (LayoutPackage,), context_type=DftContext, run=simulate_vectors),
-)
+STAGES = (DftInsertionStage, ScanTclStage, DftSimulationStage)

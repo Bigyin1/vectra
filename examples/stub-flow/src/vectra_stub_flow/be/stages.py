@@ -1,4 +1,4 @@
-"""Stub implementations of synthesis and physical implementation."""
+"""Stub stages for synthesis and physical implementation."""
 
 from collections.abc import Mapping
 from pathlib import Path
@@ -6,34 +6,40 @@ from pathlib import Path
 from vectra.api.records import JSON
 
 from ..packages import DftRtlPackage, LayoutPackage, NetlistPackage, ScanTclPackage
-from ..runtime import Stage, write_stub_outputs
-from .context import BackendContext
+from ..runtime import ExtraInputs
+from .context import BackendStage
 
 
-def synthesize(
-    context: BackendContext, directory: Path, report: Mapping[str, JSON]
-) -> dict[str, Path]:
-    """Consume DFT-ready RTL and write a stub netlist."""
-    rtl = context.upstream_package(DftRtlPackage).rtl
-    return write_stub_outputs(
-        directory,
-        NetlistPackage.output_names(context.rtl_ref.component),
-        {**report, "tool_inputs": {"rtl": rtl.name}},
-    )
+class SynthesisStage(BackendStage):
+    """Synthesize DFT-ready RTL into a netlist."""
+
+    parents = (DftRtlPackage,)
+    result = NetlistPackage
+
+    def prepare(self) -> ExtraInputs:
+        return self.macro_inputs(with_gds=False)
+
+    def run(self, directory: Path, report: Mapping[str, JSON]) -> dict[str, Path]:
+        rtl = self.upstream_package(DftRtlPackage).rtl
+        return self._write_stub_outputs(directory, {**report, "tool_inputs": {"rtl": rtl.name}})
 
 
-def route(context: BackendContext, directory: Path, report: Mapping[str, JSON]) -> dict[str, Path]:
-    """Consume the synthesized netlist and scan Tcl and write layout outputs."""
-    netlist = context.upstream_package(NetlistPackage).netlist
-    scan_tcl = context.upstream_package(ScanTclPackage).scan_tcl
-    return write_stub_outputs(
-        directory,
-        LayoutPackage.output_names(context.rtl_ref.component),
-        {**report, "tool_inputs": {"netlist": netlist.name, "scan_tcl": scan_tcl.name}},
-    )
+class RouteStage(BackendStage):
+    """Produce layout and a routed netlist from synthesis and scan Tcl."""
+
+    parents = (NetlistPackage, ScanTclPackage)
+    result = LayoutPackage
+
+    def prepare(self) -> ExtraInputs:
+        return self.macro_inputs(with_gds=True)
+
+    def run(self, directory: Path, report: Mapping[str, JSON]) -> dict[str, Path]:
+        netlist = self.upstream_package(NetlistPackage).netlist
+        scan_tcl = self.upstream_package(ScanTclPackage).scan_tcl
+        return self._write_stub_outputs(
+            directory,
+            {**report, "tool_inputs": {"netlist": netlist.name, "scan_tcl": scan_tcl.name}},
+        )
 
 
-STAGES = (
-    Stage(NetlistPackage, (DftRtlPackage,), context_type=BackendContext, run=synthesize),
-    Stage(LayoutPackage, (NetlistPackage, ScanTclPackage), context_type=BackendContext, run=route),
-)
+STAGES = (SynthesisStage, RouteStage)

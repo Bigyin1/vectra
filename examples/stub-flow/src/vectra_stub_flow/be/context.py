@@ -5,11 +5,11 @@ from __future__ import annotations
 from vectra.api.records import JSON
 from vectra.api.rtl import macro_artifacts, source_list
 
-from ..packages import ArtifactType, LayoutPackage, StageName
+from ..packages import ArtifactType, LayoutPackage
 from ..runtime import ExtraInputs, StageContext, input_summary
 
 
-class BackendContext(StageContext):
+class BackendStage(StageContext):
     """Provide backend inputs derived from the exact upstream RTL release."""
 
     def macro_layouts(self) -> tuple[LayoutPackage, ...]:
@@ -28,7 +28,3 @@ class BackendContext(StageContext):
             component = f"{layout.ref.namespace}.{layout.ref.component}"
             inputs[component] = input_summary(layout, {path.name: path for path in files})
         return {"macros": inputs}, tuple(layout.ref for layout in layouts)
-
-    def prepare(self) -> ExtraInputs:
-        """Select LIB/LEF for synthesis and include GDS for physical implementation."""
-        return self.macro_inputs(with_gds=self.stage is StageName.ROUTE)
