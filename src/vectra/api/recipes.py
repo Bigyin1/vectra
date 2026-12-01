@@ -70,6 +70,17 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             for value in (*self.upstream.values(), *self.requires_packages)
         )
 
+    def dependency_packages(self, catalog: Catalog) -> dict[Ref, Record]:
+        """Get direct inputs in one Conan resolution, using the recipe's lockfile.
+
+        Each key is the reference as declared in the recipe. Each record holds
+        the installed package files and the resolved reference with its revision.
+        """
+        refs = self.references
+        if not refs:
+            return {}
+        return dict(zip(refs, self._resolve(catalog).get(refs), strict=True))
+
     @property
     def lockfile(self) -> Path:
         """The Conan lockfile alongside the recipe."""

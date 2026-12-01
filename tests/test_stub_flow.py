@@ -120,6 +120,7 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
     synth_lint = _call(apps["be"], home, "lint", projects / "soc/backend/synth/conanfile.py")
     synth_receipt = json.loads(reader.get(synth).files["netlist.v"].read_text())
     assert synth_lint["upstream"] == synth_receipt["upstream"]
+    assert synth_lint["stage_dependencies"] == synth_receipt["stage_dependencies"]
     assert synth_lint["macros"] == synth_receipt["macros"]
     assert synth_receipt["upstream"]["dft-rtl"]["files"]["dft.sv"]
     assert (
@@ -186,6 +187,17 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
         "cpu.lef",
     }
     route = json.loads(packages.LayoutPackage(reader.get(soc["route"])).gds.read_text())
+    scripts = reader.get(Ref("demo.backend-scripts/1.0"))
+    expected_scripts = {
+        "demo.backend-scripts": {
+            "ref": str(scripts.ref),
+            "files": {
+                "common.tcl": hashlib.sha256(scripts.files["common.tcl"].read_bytes()).hexdigest()
+            },
+        },
+    }
+    assert route["stage_dependencies"] == expected_scripts
+    assert json.loads(synth.netlist.read_text())["stage_dependencies"] == expected_scripts
     assert route["macros"]["demo.cpu"] == {
         "ref": str(cpu_route.ref),
         "files": {
@@ -218,6 +230,8 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
     with monkeypatch.context() as working_dir:
         working_dir.chdir(projects / "stdlib/rtl")
         _call(stub_clis["rtl"], conan_server.configure(tmp_path / "stdlib"), "publish")
+    catalog = sandbox.catalog
+    catalog.read_recipe(projects / "backend-scripts/conanfile.py").publish(catalog)
     cpu = _publish_route(stub_clis, conan_server, sandbox, "cpu")
     soc = _publish_route(stub_clis, conan_server, sandbox, "soc")
     tools_home = conan_server.configure(tmp_path / "rtl-tools")

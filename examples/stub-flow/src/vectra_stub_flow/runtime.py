@@ -31,7 +31,7 @@ class Stage:
 
 def _stage_inputs(
     catalog: Catalog, recipe: PackageRecipe, stage: Stage
-) -> tuple[Ref, dict[StageName, InputPackage]]:
+) -> tuple[Ref, dict[StageName, InputPackage], tuple[Record, ...]]:
     parents = {
         parent.stage if issubclass(parent, ToolPackage) else StageName.RTL: parent
         for parent in stage.parents
@@ -41,22 +41,24 @@ def _stage_inputs(
         raise InvalidPackage(
             f"Stage {stage.result.stage.value!r} requires upstream stages {expected}"
         )
+    dependencies = recipe.dependency_packages(catalog)
     packages: dict[StageName, InputPackage] = {}
     for name, parent in parents.items():
         value = recipe.upstream[name]
         ref = value if isinstance(value, Ref) else Ref(value)
-        packages[name] = parent(catalog.get(ref))
+        packages[name] = parent(dependencies[ref])
     roots = {
         package.ref if isinstance(package, RtlPackage) else package.rtl_ref
         for package in packages.values()
     }
     if len(roots) != 1:
         raise InvalidPackage("Stage inputs come from different RTL releases")
-    return roots.pop(), packages
+    own_inputs = tuple(dependencies[Ref(value)] for value in recipe.requires_packages)
+    return roots.pop(), packages, own_inputs
 
 
 def input_summary(
-    package: InputPackage, files: Mapping[str, Path] | None = None
+    package: InputPackage | Record, files: Mapping[str, Path] | None = None
 ) -> dict[str, JSON]:
     paths = package.files if files is None else files
     return {
@@ -70,13 +72,16 @@ def input_summary(
 def _stage_report(
     catalog: Catalog, recipe: PackageRecipe, stage: Stage
 ) -> tuple[Ref, dict[str, JSON], tuple[Ref, ...]]:
-    rtl, inputs = _stage_inputs(catalog, recipe, stage)
+    rtl, inputs, own_inputs = _stage_inputs(catalog, recipe, stage)
     report: dict[str, JSON] = {
         "stage": stage.result.stage.value,
         "rtl_anchor": str(rtl),
         "upstream": {name.value: input_summary(package) for name, package in inputs.items()},
+        "stage_dependencies": {
+            package.ref.package_name: input_summary(package) for package in own_inputs
+        },
     }
-    requirements = tuple(record.ref for record in inputs.values())
+    requirements = tuple(package.ref for package in (*inputs.values(), *own_inputs))
     if stage.prepare is not None:
         extra, refs = stage.prepare(catalog, rtl)
         report.update(extra)
@@ -98,12 +103,11 @@ def publish_stage(catalog: Catalog, recipe: PackageRecipe, stage: Stage) -> Reco
     rtl, report, requirements = _stage_report(catalog, recipe, stage)
     result = stage.result
     output = result.stage.ref(rtl.namespace, rtl.component, version=rtl.version)
-    dependencies = (*requirements, *map(Ref, recipe.requires_packages))
     outputs = result.output_names(rtl.component)
     with TemporaryDirectory(prefix="vectra-stub-stage-") as temporary:
         files = _run_tool_stub(Path(temporary), outputs, report)
         record = LocalRecord(output, report, files=files)
-        return recipe.publish(catalog, record=record, dependencies=dependencies)
+        return recipe.publish(catalog, record=record, dependencies=requirements)
 
 
 def lint_stage(catalog: Catalog, recipe: PackageRecipe, stage: Stage) -> dict[str, JSON]:

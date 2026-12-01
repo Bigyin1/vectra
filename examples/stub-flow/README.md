@@ -14,8 +14,10 @@
 `projects/soc/rtl` — корень RTL-репозитория SoC. RTL-рецепты наследуют
 `RtlRecipe` и задают версию выпуска. Downstream-стадии
 наследуют `PackageRecipe`. Поле `upstream` связывает имена входных стадий с их
-пакетами, а `requires_packages` добавляет собственные зависимости. Flow проверяет,
-что все входы относятся к одному выпуску RTL и выходной пакет использует его версию.
+пакетами. Входы из `upstream` принадлежат одному выпуску RTL и задают
+версию выходного пакета. `requires_packages` перечисляет собственные
+зависимости стадии с их версиями. Например, синтез и физическая реализация
+SoC используют один пакет общих Tcl-скриптов `demo.backend-scripts/1.0`.
 
 ```python
 # projects/soc/backend/route/conanfile.py
@@ -31,11 +33,15 @@ class Recipe(PackageRecipe):
         StageName.SYNTH: StageName.SYNTH.ref("demo", "soc", version="1.0"),
         StageName.SCAN_TCL: StageName.SCAN_TCL.ref("demo", "soc", version="1.0"),
     }
+    requires_packages = ("demo.backend-scripts/1.0",)
 ```
 
 Conan загружает этот файл при разрешении графа. При публикации Vectra экспортирует
 сам рецепт, метаданные выхода и выбранные ссылки на зависимости. Tcl и EDA-тулы
-в этом примере заменены заглушками, которые запускает CLI стадии.
+в этом примере заменены заглушками, которые запускает CLI стадии. Файлы
+собственных зависимостей отражаются в `stage_dependencies` в отчёте стадии.
+Для ручного запуска сначала опубликуйте `projects/backend-scripts/conanfile.py`
+через `catalog.read_recipe(path).publish(catalog)`.
 
 | CLI | Команда | Путь относительно проекта CPU или SoC | Результат |
 |---|---|---|---|
