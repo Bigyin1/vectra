@@ -22,11 +22,14 @@ _EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "stub-flow"
 
 
 @pytest.fixture
-def stub_cli(monkeypatch: pytest.MonkeyPatch) -> Typer:
+def stub_clis(monkeypatch: pytest.MonkeyPatch) -> dict[str, Typer]:
     monkeypatch.syspath_prepend(str(_EXAMPLE / "src"))
-    app = import_module("coreref_stub_flow.cli").app
-    assert isinstance(app, Typer)
-    return app
+    apps = {}
+    for team in ("rtl", "dft", "be"):
+        app = import_module(f"coreref_stub_flow.{team}.cli").app
+        assert isinstance(app, Typer)
+        apps[team] = app
+    return apps
 
 
 def _call(app: Typer, home: Path, command: str, manifest: Path, *flags: str) -> dict[str, object]:
@@ -39,29 +42,29 @@ def _call(app: Typer, home: Path, command: str, manifest: Path, *flags: str) -> 
 
 
 def _publish_route(
-    app: Typer, server: LocalServer, sandbox: Sandbox, component: str
+    apps: dict[str, Typer], server: LocalServer, sandbox: Sandbox, component: str
 ) -> dict[str, Ref]:
     publications = {}
     route = (
-        ("rtl", "rtl/manifest.yml"),
-        ("dft-rtl", "dft/dft-rtl/manifest.yml"),
-        ("synth", "backend/synth/manifest.yml"),
-        ("scan-tcl", "dft/scan-tcl/manifest.yml"),
-        ("route", "backend/route/manifest.yml"),
-        ("dft-sim", "dft/dft-sim/manifest.yml"),
+        ("rtl", "publish", "rtl/manifest.yml"),
+        ("dft", "dft-rtl", "dft/dft-rtl/manifest.yml"),
+        ("be", "synth", "backend/synth/manifest.yml"),
+        ("dft", "scan-tcl", "dft/scan-tcl/manifest.yml"),
+        ("be", "route", "backend/route/manifest.yml"),
+        ("dft", "dft-sim", "dft/dft-sim/manifest.yml"),
     )
-    for command, path in route:
+    for team, command, path in route:
         home = server.configure(sandbox.root / f"{component}-{command}")
-        result = _call(app, home, command, sandbox.projects / component / path)
+        result = _call(apps[team], home, command, sandbox.projects / component / path)
         coordinates = result["ref"]
         assert isinstance(coordinates, dict)
         ref = Ref.from_fields(**coordinates)
         assert ref.component == component and ref.version == "1.0" and ref.revision
-        publications[command] = ref
+        publications[team if team == "rtl" else command] = ref
     return publications
 
 
-def _check_lint(app: Typer, home: Path, projects: Path, synth: Ref) -> None:
+def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) -> None:
     reader = Catalog(home)
     rtl_manifest = projects / "soc/rtl/manifest.yml"
     before_lint = reader.search_refs(SearchQuery(), all_revisions=True)
@@ -69,20 +72,28 @@ def _check_lint(app: Typer, home: Path, projects: Path, synth: Ref) -> None:
         "stage": "rtl",
         "rtl": {"kind": "soft-ip", "targets": ()},
     }
-    assert _call(app, home, "lint", projects / "stdlib/rtl/manifest.yml", "--module", "util")[
-        "sources"
-    ] == ["util.sv"]
-    assert _call(app, home, "lint", rtl_manifest)["sources"] == ["util.sv", "cpu.sv", "soc.sv"]
-    physical = _call(app, home, "lint", rtl_manifest, "--physical")
+    assert _call(
+        apps["rtl"], home, "lint", projects / "stdlib/rtl/manifest.yml", "--module", "util"
+    )["sources"] == ["util.sv"]
+    assert _call(apps["rtl"], home, "lint", rtl_manifest)["sources"] == [
+        "util.sv",
+        "cpu.sv",
+        "soc.sv",
+    ]
+    physical = _call(apps["rtl"], home, "lint", rtl_manifest, "--physical")
     assert physical["sources"] == ["util.sv", "soc.sv"]
     macro_files = physical["macro_files"]
     assert isinstance(macro_files, list)
     assert set(macro_files) == {"cpu.lef", "cpu.lib"}
-    synth_lint = _call(app, home, "lint", projects / "soc/backend/synth/manifest.yml")
+    synth_lint = _call(apps["be"], home, "lint", projects / "soc/backend/synth/manifest.yml")
     synth_receipt = json.loads(reader.get(synth).files["netlist.v"].read_text())
     assert synth_lint["upstream"] == synth_receipt["upstream"]
     assert synth_lint["macros"] == synth_receipt["macros"]
     assert synth_receipt["upstream"]["dft-rtl"]["files"]["dft.sv"]
+    assert (
+        _call(apps["dft"], home, "lint", projects / "soc/dft/scan-tcl/manifest.yml")["stage"]
+        == "scan-tcl"
+    )
     assert reader.search_refs(SearchQuery(), all_revisions=True) == before_lint
 
 
@@ -124,7 +135,7 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
 
 @pytest.mark.conan_remote
 def test_stub_route_commands_and_lint_reuse_stage_manifests(
-    stub_cli: Typer, conan_server: LocalServer, tmp_path: Path
+    stub_clis: dict[str, Typer], conan_server: LocalServer, tmp_path: Path
 ) -> None:
     sandbox = Sandbox(conan_server, tmp_path / "sandbox")
     projects = sandbox.load_projects(
@@ -140,25 +151,37 @@ def test_stub_route_commands_and_lint_reuse_stage_manifests(
         ),
     )
     _call(
-        stub_cli,
+        stub_clis["rtl"],
         conan_server.configure(tmp_path / "stdlib"),
-        "rtl",
+        "publish",
         projects / "stdlib/rtl/manifest.yml",
     )
-    cpu = _publish_route(stub_cli, conan_server, sandbox, "cpu")
-    soc = _publish_route(stub_cli, conan_server, sandbox, "soc")
-    _check_lint(stub_cli, conan_server.configure(tmp_path / "lint"), projects, soc["synth"])
+    cpu = _publish_route(stub_clis, conan_server, sandbox, "cpu")
+    soc = _publish_route(stub_clis, conan_server, sandbox, "soc")
+    _check_lint(stub_clis, conan_server.configure(tmp_path / "lint"), projects, soc["synth"])
     reader = Catalog(conan_server.configure(tmp_path / "consumer"))
     _check_macro_handoff(reader, cpu, soc)
     _check_route_outputs(reader, cpu)
     _check_route_outputs(reader, soc)
 
 
-def test_stage_command_validates_the_manifest_stage(stub_cli: Typer) -> None:
+def test_stage_command_validates_the_manifest_stage(stub_clis: dict[str, Typer]) -> None:
     manifest = _EXAMPLE / "projects" / "cpu" / "backend" / "synth" / "manifest.yml"
-    result = CliRunner().invoke(stub_cli, ["scan-tcl", str(manifest)])
+    result = CliRunner().invoke(stub_clis["dft"], ["scan-tcl", str(manifest)])
     assert result.exit_code == 1
     assert "Expected stage 'scan-tcl', got 'synth'" in result.stderr
+
+
+def test_team_cli_rejects_other_teams_commands_and_lint_manifests(
+    stub_clis: dict[str, Typer],
+) -> None:
+    runner = CliRunner()
+    route = _EXAMPLE / "projects" / "soc" / "backend" / "route" / "manifest.yml"
+    command = runner.invoke(stub_clis["dft"], ["route", str(route)])
+    assert command.exit_code == 2
+    lint = runner.invoke(stub_clis["dft"], ["lint", str(route)])
+    assert lint.exit_code == 1
+    assert "Stage 'route' is not available in this CLI" in lint.stderr
 
 
 def test_rtl_manifest_preserves_declared_stage_on_save(tmp_path: Path) -> None:

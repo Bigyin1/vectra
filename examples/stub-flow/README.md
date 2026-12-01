@@ -1,7 +1,7 @@
 # Тестовый CoreRef flow
 
-`coreref-stub-flow` — отдельно устанавливаемый пакет с CLI для распределённых
-макроблоков. Заглушки на Python записывают в артефакты ссылки на входы и хеши
+`coreref-stub-flow` — отдельно устанавливаемый пакет с CLI для команд RTL, DFT
+и backend. Заглушки на Python записывают в артефакты ссылки на входы и хеши
 файлов. Это позволяет проверять передачу данных между стадиями через Conan.
 
 В `projects/` лежат готовые манифесты и RTL-исходники. CPU и SoC — макроблоки.
@@ -14,16 +14,18 @@
 `upstream` связывает имена входных стадий с их пакетами, а необязательное
 `dependencies` добавляет собственные зависимости. Версию выходного пакета задаёт RTL.
 
-| Команда | Путь относительно проекта CPU или SoC | Результат |
-|---|---|---|
-| `rtl` | `rtl/manifest.yml` | SCM и метаданные RTL |
-| `dft-rtl` | `dft/dft-rtl/manifest.yml` | `dft.sv` |
-| `synth` | `backend/synth/manifest.yml` | `netlist.v` |
-| `scan-tcl` | `dft/scan-tcl/manifest.yml` | `scan.tcl` |
-| `route` | `backend/route/manifest.yml` | GDS, LIB, LEF и `routed.v` в одном пакете |
-| `dft-sim` | `dft/dft-sim/manifest.yml` | `vectors.json` |
+| CLI | Команда | Путь относительно проекта CPU или SoC | Результат |
+|---|---|---|---|
+| `coreref-stub-rtl` | `publish` | `rtl/manifest.yml` | SCM и метаданные RTL |
+| `coreref-stub-dft` | `dft-rtl` | `dft/dft-rtl/manifest.yml` | `dft.sv` |
+| `coreref-stub-be` | `synth` | `backend/synth/manifest.yml` | `netlist.v` |
+| `coreref-stub-dft` | `scan-tcl` | `dft/scan-tcl/manifest.yml` | `scan.tcl` |
+| `coreref-stub-be` | `route` | `backend/route/manifest.yml` | GDS, LIB, LEF и `routed.v` в одном пакете |
+| `coreref-stub-dft` | `dft-sim` | `dft/dft-sim/manifest.yml` | `vectors.json` |
 
-`lint` проверяет входы по манифесту выбранной стадии. Для RTL-манифеста
+У каждой команды свои `cli.py` и `stages.py` в одноимённом Python-подпакете.
+Общий код разрешает входы через Conan и публикует результаты. `lint` принимает
+манифест стадии своей команды. Для RTL-манифеста
 `lint --physical` использует LIB/LEF макроблоков вместо их RTL. Для stdlib можно
 выбрать конкретный модуль через `lint --module util`. Линт выводит JSON.
 Публикацию выполняют команды стадий.
@@ -33,7 +35,9 @@
 ```sh
 uv sync --frozen
 uv pip install --no-deps -e examples/stub-flow
-.venv/bin/coreref-stub-flow --help
+.venv/bin/coreref-stub-rtl --help
+.venv/bin/coreref-stub-dft --help
+.venv/bin/coreref-stub-be --help
 ```
 
 Сквозной тест поднимает локальный Conan-сервер, создаёт Git upstream из готовых
@@ -50,8 +54,8 @@ RTL каталог его манифеста должен быть Git checkout 
 входы с тем же манифестом.
 
 ```sh
-.venv/bin/coreref-stub-flow --conan-home path/to/conan-home route \
+.venv/bin/coreref-stub-be --conan-home path/to/conan-home route \
     examples/stub-flow/projects/soc/backend/route/manifest.yml
-.venv/bin/coreref-stub-flow --conan-home path/to/conan-home lint \
+.venv/bin/coreref-stub-be --conan-home path/to/conan-home lint \
     examples/stub-flow/projects/soc/backend/route/manifest.yml
 ```

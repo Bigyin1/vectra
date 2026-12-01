@@ -10,4 +10,6 @@ requires-python = ">=3.10"
 dependencies = ["coreref[cli]>=0.1.0", "pydantic>=2.14,<3", "pyyaml>=6,<7", "typer>=0.24,<1"]
 
 [project.scripts]
-coreref-stub-flow = "coreref_stub_flow.cli:app"
+coreref-stub-rtl = "coreref_stub_flow.rtl.cli:app"
+coreref-stub-dft = "coreref_stub_flow.dft.cli:app"
+coreref-stub-be = "coreref_stub_flow.be.cli:app"
