@@ -26,8 +26,8 @@ class Recipe(PackageRecipe):
     name = "demo.soc.be.lib-lef"
     stage = StageName.ROUTE
     upstream = {
-        StageName.SYNTH: "demo.soc.be.netlist/1.0",
-        StageName.SCAN_TCL: "demo.soc.dft.scan/1.0",
+        StageName.SYNTH: StageName.SYNTH.ref("demo", "soc", version="1.0"),
+        StageName.SCAN_TCL: StageName.SCAN_TCL.ref("demo", "soc", version="1.0"),
     }
 ```
 
@@ -68,7 +68,8 @@ print(rtl.metadata, layout.gds, layout.liberty, layout.lef)
 Стадии объявляют входные и выходные типы пакетов. Имена стадий, команд и типов
 артефактов внутри flow заданы через `StageName`, `Team` и `ArtifactType`.
 В рецептах поля `stage` и ключи `upstream` используют `StageName`. В JSON
-и именах команд сохраняются строковые значения, например `synth`.
+и именах команд сохраняются строковые значения, например `synth`. Метод
+`StageName.ref()` выводит имя пакета стадии по компоненту и версии.
 
 Установите `vectra-stub-flow` в Python-окружение Conan у издателя и потребителей.
 Conan импортирует `StageName` и при загрузке опубликованного рецепта.

@@ -6,4 +6,4 @@ from vectra.api.recipes import PackageRecipe
 class Recipe(PackageRecipe):
     name = "demo.soc.be.netlist"
     stage = StageName.SYNTH
-    upstream = {StageName.DFT_RTL: "demo.soc.dft.output/1.0"}
+    upstream = {StageName.DFT_RTL: StageName.DFT_RTL.ref("demo", "soc", version="1.0")}

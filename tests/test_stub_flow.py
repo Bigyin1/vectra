@@ -43,6 +43,9 @@ def test_stage_recipe_declares_enum_inputs(tmp_path: Path) -> None:
     synth, scan_tcl = recipe.upstream
     assert synth is stages.SYNTH
     assert scan_tcl is stages.SCAN_TCL
+    assert recipe.upstream[synth] == Ref("demo.soc.be.netlist/1.0")
+    assert recipe.upstream[scan_tcl] == Ref("demo.soc.dft.scan/1.0")
+    assert recipe.version == "1.0"
     assert json.loads(recipe.record.to_json())["payload"]["stage"] == "route"
 
 

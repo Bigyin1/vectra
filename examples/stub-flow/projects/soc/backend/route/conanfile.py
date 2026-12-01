@@ -7,6 +7,6 @@ class Recipe(PackageRecipe):
     name = "demo.soc.be.lib-lef"
     stage = StageName.ROUTE
     upstream = {
-        StageName.SYNTH: "demo.soc.be.netlist/1.0",
-        StageName.SCAN_TCL: "demo.soc.dft.scan/1.0",
+        StageName.SYNTH: StageName.SYNTH.ref("demo", "soc", version="1.0"),
+        StageName.SCAN_TCL: StageName.SCAN_TCL.ref("demo", "soc", version="1.0"),
     }

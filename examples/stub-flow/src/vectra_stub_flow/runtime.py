@@ -41,9 +41,11 @@ def _stage_inputs(
         raise InvalidPackage(
             f"Stage {stage.result.stage.value!r} requires upstream stages {expected}"
         )
-    packages = {
-        name: parent(catalog.get(Ref(recipe.upstream[name]))) for name, parent in parents.items()
-    }
+    packages: dict[StageName, InputPackage] = {}
+    for name, parent in parents.items():
+        value = recipe.upstream[name]
+        ref = value if isinstance(value, Ref) else Ref(value)
+        packages[name] = parent(catalog.get(ref))
     roots = {
         package.ref if isinstance(package, RtlPackage) else package.rtl_ref
         for package in packages.values()
@@ -95,9 +97,7 @@ def _run_tool_stub(
 def publish_stage(catalog: Catalog, recipe: PackageRecipe, stage: Stage) -> Record:
     rtl, report, requirements = _stage_report(catalog, recipe, stage)
     result = stage.result
-    output = Ref.from_fields(
-        rtl.namespace, rtl.component, result.team.value, result.artifact_type.value, rtl.version
-    )
+    output = result.stage.ref(rtl.namespace, rtl.component, version=rtl.version)
     dependencies = (*requirements, *map(Ref, recipe.requires_packages))
     outputs = result.output_names(rtl.component)
     with TemporaryDirectory(prefix="vectra-stub-stage-") as temporary:

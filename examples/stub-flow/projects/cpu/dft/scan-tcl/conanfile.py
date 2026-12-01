@@ -6,4 +6,4 @@ from vectra.api.recipes import PackageRecipe
 class Recipe(PackageRecipe):
     name = "demo.cpu.dft.scan"
     stage = StageName.SCAN_TCL
-    upstream = {StageName.SYNTH: "demo.cpu.be.netlist/1.0"}
+    upstream = {StageName.SYNTH: StageName.SYNTH.ref("demo", "cpu", version="1.0")}

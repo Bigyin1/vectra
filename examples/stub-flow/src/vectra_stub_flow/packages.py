@@ -17,15 +17,6 @@ class Team(str, Enum):
     BE = "be"
 
 
-class StageName(str, Enum):
-    RTL = "rtl"
-    DFT_RTL = "dft-rtl"
-    SYNTH = "synth"
-    SCAN_TCL = "scan-tcl"
-    ROUTE = "route"
-    DFT_SIM = "dft-sim"
-
-
 class ArtifactType(str, Enum):
     DFT_RTL = "output"
     NETLIST = "netlist"
@@ -34,12 +25,41 @@ class ArtifactType(str, Enum):
     VECTORS = "vectors"
 
 
+class StageName(str, Enum):
+    """Stage identifiers with the corresponding Conan package coordinates."""
+
+    RTL = ("rtl", Team.RTL, None)
+    DFT_RTL = ("dft-rtl", Team.DFT, ArtifactType.DFT_RTL)
+    SYNTH = ("synth", Team.BE, ArtifactType.NETLIST)
+    SCAN_TCL = ("scan-tcl", Team.DFT, ArtifactType.SCAN_TCL)
+    ROUTE = ("route", Team.BE, ArtifactType.LAYOUT)
+    DFT_SIM = ("dft-sim", Team.DFT, ArtifactType.VECTORS)
+
+    team: Team
+    artifact_type: ArtifactType | None
+
+    def __new__(cls, name: str, team: Team, artifact_type: ArtifactType | None) -> StageName:
+        member = str.__new__(cls, name)
+        member._value_ = name
+        member.team = team
+        member.artifact_type = artifact_type
+        return member
+
+    def ref(self, namespace: str, component: str, *, version: str) -> Ref:
+        """Reference this stage's package for the specified component release."""
+        if self.artifact_type is None:
+            return Ref.from_fields(namespace, component, version=version)
+        return Ref.from_fields(
+            namespace, component, self.team.value, self.artifact_type.value, version
+        )
+
+
 class ToolPackage:
     """A tool stage result with typed access to its published files."""
 
     stage: ClassVar[StageName]
     team: ClassVar[Team]
-    artifact_type: ClassVar[ArtifactType]
+    artifact_type: ClassVar[ArtifactType | None]
     outputs: ClassVar[tuple[str, ...]]
 
     def __init__(self, record: Record) -> None:
@@ -73,8 +93,8 @@ class ToolPackage:
 
 class DftRtlPackage(ToolPackage):
     stage = StageName.DFT_RTL
-    team = Team.DFT
-    artifact_type = ArtifactType.DFT_RTL
+    team = stage.team
+    artifact_type = stage.artifact_type
     outputs = ("dft.sv",)
 
     @property
@@ -84,8 +104,8 @@ class DftRtlPackage(ToolPackage):
 
 class NetlistPackage(ToolPackage):
     stage = StageName.SYNTH
-    team = Team.BE
-    artifact_type = ArtifactType.NETLIST
+    team = stage.team
+    artifact_type = stage.artifact_type
     outputs = ("netlist.v",)
 
     @property
@@ -95,8 +115,8 @@ class NetlistPackage(ToolPackage):
 
 class ScanTclPackage(ToolPackage):
     stage = StageName.SCAN_TCL
-    team = Team.DFT
-    artifact_type = ArtifactType.SCAN_TCL
+    team = stage.team
+    artifact_type = stage.artifact_type
     outputs = ("scan.tcl",)
 
     @property
@@ -106,8 +126,8 @@ class ScanTclPackage(ToolPackage):
 
 class LayoutPackage(ToolPackage):
     stage = StageName.ROUTE
-    team = Team.BE
-    artifact_type = ArtifactType.LAYOUT
+    team = stage.team
+    artifact_type = stage.artifact_type
     outputs = ("{component}.gds", "{component}.lib", "{component}.lef", "routed.v")
 
     @property
@@ -129,8 +149,8 @@ class LayoutPackage(ToolPackage):
 
 class DftSimulationPackage(ToolPackage):
     stage = StageName.DFT_SIM
-    team = Team.DFT
-    artifact_type = ArtifactType.VECTORS
+    team = stage.team
+    artifact_type = stage.artifact_type
     outputs = ("vectors.json",)
 
     @property

@@ -26,13 +26,14 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
     """Declare one Vectra package in a checked-in ``conanfile.py``.
 
     Set Conan's ``name`` and ``version`` and declare exact version requirements in
-    ``requires_packages``. A downstream recipe can label its route inputs with
-    ``upstream`` and inherit its version from the first input. Vectra exports
-    this recipe with the metadata and files supplied at publication.
+    ``requires_packages``. A downstream recipe can declare inputs in ``upstream``
+    as exact reference strings or ``Ref`` values and inherit its version from
+    the first input. Vectra exports the recipe with the metadata and files
+    supplied at publication.
     """
 
     stage: ClassVar[str | None] = None
-    upstream: ClassVar[Mapping[str, str]] = {}
+    upstream: ClassVar[Mapping[str, Ref | str]] = {}
     requires_packages: ClassVar[tuple[str, ...]] = ()
     artifacts: ClassVar[Mapping[str, str]] = {}
     payload: ClassVar[JSON] = None
@@ -45,7 +46,8 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
     def set_version(self) -> None:
         """Conan hook for sharing the upstream release version."""
         if self.version is None and self.upstream:
-            self.version = Ref(next(iter(self.upstream.values()))).version
+            first = next(iter(self.upstream.values()))
+            self.version = (first if isinstance(first, Ref) else Ref(first)).version
 
     @property
     def record(self) -> LocalRecord:
@@ -63,7 +65,10 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
     @property
     def references(self) -> tuple[Ref, ...]:
         """Direct dependencies declared in the recipe."""
-        return tuple(Ref(value) for value in (*self.upstream.values(), *self.requires_packages))
+        return tuple(
+            value if isinstance(value, Ref) else Ref(value)
+            for value in (*self.upstream.values(), *self.requires_packages)
+        )
 
     @property
     def lockfile(self) -> Path:

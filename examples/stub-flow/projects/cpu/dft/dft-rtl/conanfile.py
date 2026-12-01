@@ -6,4 +6,4 @@ from vectra.api.recipes import PackageRecipe
 class Recipe(PackageRecipe):
     name = "demo.cpu.dft.output"
     stage = StageName.DFT_RTL
-    upstream = {StageName.RTL: "demo.cpu/1.0"}
+    upstream = {StageName.RTL: StageName.RTL.ref("demo", "cpu", version="1.0")}
