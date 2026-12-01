@@ -11,10 +11,13 @@ class EditableRecord(ConanFile):
         from pathlib import Path
         import yaml
         data = yaml.safe_load((Path(self.recipe_folder) / {{ manifest | pyrepr }}).read_text())
+        payload = data.get("payload")
+        if data.get("rtl") is not None:
+            payload = {**(payload or {}), "rtl": data["rtl"]}
         self.conan_data = {
             "requires": data.get("dependencies", []),
             "record": {"format": {{ format }}, "ref": data["ref"],
-                       "payload": data.get("payload"), "files": list(data.get("files", {}))},
+                       "payload": payload, "files": list(data.get("files", {}))},
             "source": ".",
             "files": data.get("files", {}),
         }

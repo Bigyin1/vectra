@@ -12,6 +12,7 @@ dependencies = [
  "conan>=2.34,<2.35",
  "jinja2>=3.1.6,<4",
  "pyyaml>=6,<7",
+ "simpleeval>=1.0.8,<2",
  "pydantic>=2.14,<3",
  "networkx>=3.4,<4",
  "frozendict>=2.4.7,<3",

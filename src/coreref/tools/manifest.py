@@ -8,9 +8,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 import yaml  # type: ignore[import-untyped]
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, ValidationError, model_validator
+from typing_extensions import Self
 
 from .._internal.recipe import LocalRecipe
+from .._internal.rtl import RtlConfiguration
 from ..api.errors import Conflict, InvalidPackage, NotFound
 from ..api.graph import Graph
 from ..api.records import JSON, Dependency, LocalRecord, Ref, Requirement
@@ -28,6 +30,23 @@ class _YamlManifest(BaseModel):
     dependencies: list[str] = Field(default_factory=list)
     files: dict[str, str] = Field(default_factory=dict)
     payload: JsonValue = None
+    rtl: RtlConfiguration | None = None
+
+    @model_validator(mode="after")
+    def validate_rtl_payload(self) -> Self:
+        if (
+            self.rtl is not None
+            and self.payload is not None
+            and (not isinstance(self.payload, dict) or "rtl" in self.payload)
+        ):
+            raise ValueError("An RTL manifest requires an object payload and reserves payload.rtl")
+        return self
+
+    def package_payload(self) -> JSON:
+        if self.rtl is None:
+            return cast(JSON, self.payload)
+        payload = cast(dict[str, JSON], self.payload or {})
+        return {**payload, "rtl": self.rtl.model_dump(exclude_none=True)}
 
 
 class ManifestFile:
@@ -42,9 +61,10 @@ class ManifestFile:
         except (yaml.YAMLError, ValidationError) as error:
             raise InvalidPackage(f"Invalid manifest {self.path}: {error}") from error
         _ = self.lockfile
+        self._rtl = data.rtl
         self.record = LocalRecord(
             Ref(data.ref),
-            cast(JSON, data.payload),
+            data.package_payload(),
             source=self.path.parent,
             files={
                 name: (self.path.parent / Path(value).expanduser()).resolve()
@@ -161,6 +181,10 @@ class ManifestFile:
 
     def save(self) -> None:
         """Save working metadata and dependencies; SCM stays a flow policy outside YAML."""
+        payload = json.loads(self.record.to_json())["payload"]
+        if self._rtl is not None and isinstance(payload, dict):
+            payload.pop("rtl", None)
+            payload = payload or None
         data = _YamlManifest(
             ref=str(self.record.ref),
             dependencies=list(map(str, self.dependencies)),
@@ -168,7 +192,8 @@ class ManifestFile:
                 name: os.path.relpath(path.expanduser().absolute(), self.path.parent)
                 for name, path in self.record.files.items()
             },
-            payload=json.loads(self.record.to_json())["payload"],
+            payload=payload,
+            rtl=self._rtl,
         )
         content = yaml.safe_dump(data.model_dump(exclude_none=True), sort_keys=False)
         self.path.write_text(content, encoding="utf-8")
