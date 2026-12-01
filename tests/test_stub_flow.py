@@ -42,6 +42,7 @@ def _publish_route(app: Typer, server: LocalServer, sandbox: Sandbox) -> dict[st
     route = (
         ("rtl", "stdlib/rtl/dependencies.yaml"),
         ("rtl", "cpu/rtl/dependencies.yaml"),
+        ("rtl", "soc/rtl/dependencies.yaml"),
         ("dft-rtl", "cpu/dft/dft-rtl.yaml"),
         ("synth", "cpu/backend/synth.yaml"),
         ("scan-tcl", "cpu/dft/scan-tcl.yaml"),
@@ -55,7 +56,8 @@ def _publish_route(app: Typer, server: LocalServer, sandbox: Sandbox) -> dict[st
         assert isinstance(coordinates, dict)
         ref = Ref.from_fields(**coordinates)
         assert ref.version == "1.0" and ref.revision
-        publications[command] = ref
+        key = ref.component if command == "rtl" else command
+        publications[key] = ref
     return publications
 
 
@@ -76,16 +78,22 @@ def _check_lint(app: Typer, home: Path, projects: Path, synth: Ref) -> None:
     assert reader.search_refs(SearchQuery(), all_revisions=True) == before_lint
 
 
-def _check_gds_and_sim(reader: Catalog, project: ManifestFile, refs: dict[str, Ref]) -> None:
-    sources = source_list(reader, project, exclude_macros=True)
+def _check_gds_and_sim(reader: Catalog, refs: dict[str, Ref]) -> None:
+    soc = reader.info(refs["soc"])
+    assert soc.payload == {
+        "stage": "rtl",
+        "rtl": {"kind": "hard-macro", "top": "soc", "targets": ("SYN",)},
+    }
+    sources = source_list(reader, soc.ref, exclude_macros=True)
+    assert tuple(path.name for path in sources.files) == ("util.sv", "soc.sv")
     (route,) = macro_artifacts(reader, sources, "lib-lef")
     assert route.ref == refs["route"]
     receipt = json.loads(route.files["cpu.gds"].read_text())
-    assert receipt["rtl_anchor"] == str(refs["rtl"])
+    assert receipt["rtl_anchor"] == str(refs["cpu"])
     assert receipt["upstream"]["synth"]["ref"] == str(refs["synth"])
     assert receipt["upstream"]["scan-tcl"]["ref"] == str(refs["scan-tcl"])
     sim = reader.get(refs["dft-sim"])
-    assert json.loads(sim.files["vectors.json"].read_text())["rtl_anchor"] == str(refs["rtl"])
+    assert json.loads(sim.files["vectors.json"].read_text())["rtl_anchor"] == str(refs["cpu"])
 
 
 @pytest.mark.conan_remote
@@ -94,12 +102,13 @@ def test_stub_route_commands_and_lint_reuse_stage_manifests(
 ) -> None:
     sandbox = Sandbox(conan_server, tmp_path / "sandbox")
     projects = sandbox.load_projects(
-        _EXAMPLE / "projects", repositories=("stdlib/rtl", "cpu/rtl", "cpu/dft", "cpu/backend")
+        _EXAMPLE / "projects",
+        repositories=("stdlib/rtl", "cpu/rtl", "cpu/dft", "cpu/backend", "soc/rtl"),
     )
     refs = _publish_route(stub_cli, conan_server, sandbox)
     _check_lint(stub_cli, conan_server.configure(tmp_path / "lint"), projects, refs["synth"])
     reader = Catalog(conan_server.configure(tmp_path / "consumer"))
-    _check_gds_and_sim(reader, ManifestFile(projects / "soc/rtl/dependencies.yaml"), refs)
+    _check_gds_and_sim(reader, refs)
 
 
 def test_stage_command_validates_the_manifest_stage(stub_cli: Typer) -> None:

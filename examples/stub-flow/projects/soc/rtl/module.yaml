@@ -1,5 +1,6 @@
 modules:
   soc:
+    exported: true
     rtl_src: [soc.sv]
     deps:
       external:
