@@ -201,10 +201,9 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
     cpu_route = packages.LayoutPackage(record)
     assert cpu_route.ref == cpu["route"]
     synth = packages.NetlistPackage(reader.get(soc["synth"]))
-    assert set(json.loads(synth.netlist.read_text())["macros"]["demo.cpu"]["files"]) == {
-        "cpu.lib",
-        "cpu.lef",
-    }
+    synth_inputs = json.loads(synth.netlist.read_text())["macros"]["demo.cpu"]
+    assert synth_inputs["ref"] == str(cpu_route.ref)
+    assert set(synth_inputs["files"]) == {"cpu.lib", "cpu.lef"}
     route = json.loads(packages.LayoutPackage(reader.get(soc["route"])).gds.read_text())
     assert route["macros"]["demo.cpu"] == {
         "ref": str(cpu_route.ref),
@@ -228,14 +227,7 @@ def _check_backend_dependencies(reader: Catalog, refs: dict[str, Ref]) -> None:
     for stage, filename in (("synth", "netlist.v"), ("route", "soc.gds")):
         record = reader.get(refs[stage])
         report = json.loads(record.files[filename].read_text())
-        assert (
-            report["stage_dependencies"]["demo.backend-scripts"]
-            == expected_scripts["demo.backend-scripts"]
-        )
-        assert (
-            report["stage_dependencies"]["demo.cpu.be.lib-lef"]["ref"]
-            == report["macros"]["demo.cpu"]["ref"]
-        )
+        assert report["stage_dependencies"] == expected_scripts
 
 
 @pytest.mark.conan_remote
@@ -275,6 +267,9 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
     reader = Catalog(conan_server.configure(tmp_path / "consumer"))
     _check_macro_handoff(reader, cpu, soc)
     _check_backend_dependencies(reader, soc)
+    for stage in ("synth", "route"):
+        lockfile = projects / f"soc/backend/{stage}/conan.lock"
+        assert "demo.cpu.be.lib-lef" not in lockfile.read_text()
     _check_route_outputs(reader, cpu)
     _check_route_outputs(reader, soc)
 

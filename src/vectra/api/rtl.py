@@ -168,7 +168,8 @@ def macro_artifacts(
     """Fetch one artifact package per macro in the source list.
 
     Match the component, release version, artifact type, and exact RTL reference
-    in the candidate's dependencies. Packaged files are downloaded individually.
+    in the candidate's dependencies, including older artifact revisions.
+    Packaged files are downloaded individually.
     References to external files, such as NFS paths, are available in the payload.
     """
     return tuple(_macro_artifact(catalog, macro, artifact_type) for macro in sources.macros)
@@ -177,7 +178,7 @@ def macro_artifacts(
 def _macro_artifact(catalog: Catalog, macro: Ref, artifact_type: str) -> Record:
     query = SearchQuery.for_component(macro, type=artifact_type, version=macro.version)
     compatible = []
-    for candidate in catalog.search_refs(query):
+    for candidate in catalog.search_refs(query, all_revisions=True):
         if candidate == macro:
             continue
         graph = Graph(catalog, candidate)

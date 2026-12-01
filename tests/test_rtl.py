@@ -311,7 +311,7 @@ def test_macro_artifacts_follow_exact_rtl_lineage_and_download_only_selected_bin
     )
     env.publish(env.package(Ref("ip.macro.be.lib-lef/2.0"), files={"wrong.lef": "another version"}))
     other_rtl = env.publish(env.package(macro.without_revision()))
-    env.publish(env.package(Ref("ip.macro.signoff.lib-lef/1.0")), dependencies=(other_rtl.ref,))
+    env.publish(env.package(abstract.ref.without_revision()), dependencies=(other_rtl.ref,))
     reader = env.new_catalog()
     sources = source_list(reader, project, "only-macro", exclude_macros=True)
     with patch.object(reader._client, "run", wraps=reader._client.run) as commands:
