@@ -10,7 +10,9 @@
 Общая библиотека stdlib — soft IP. Её модули объявлены в `modules.yml`, а потребитель
 выбирает нужный модуль при импорте.
 
-RTL-проекты наследуют `RtlRecipe` и задают версию выпуска. Downstream-стадии
+У каждого RTL-репозитория `conanfile.py` лежит в корне. В этом примере
+`projects/soc/rtl` — корень RTL-репозитория SoC. RTL-рецепты наследуют
+`RtlRecipe` и задают версию выпуска. Downstream-стадии
 наследуют `PackageRecipe`. Поле `upstream` связывает имена входных стадий с их
 пакетами, а `requires_packages` добавляет собственные зависимости. Flow проверяет,
 что все входы относятся к одному выпуску RTL и выходной пакет использует его версию.
@@ -54,14 +56,16 @@ Conan загружает этот файл при разрешении граф�
 `--module` запускает отдельную проверку для каждого такого модуля проекта.
 По умолчанию используется таргет `SIM`. Обе команды в этом примере
 вызывают заглушки и выводят в JSON исходники, include-пути и defines,
-которые получили бы инструменты.
+которые получили бы инструменты. Команды RTL `publish`, `lint` и
+`simulate` по умолчанию читают `conanfile.py` из текущей директории.
+Из активированного окружения их можно вызвать прямо в корне RTL-репозитория.
 
 ```sh
-soc=examples/stub-flow/projects/soc/rtl/conanfile.py
-.venv/bin/vectra-stub-rtl lint "$soc" --module soc --target SIM --target TRACE
-.venv/bin/vectra-stub-rtl lint "$soc" --module soc --target TRACE --physical
-.venv/bin/vectra-stub-rtl simulate "$soc" --module soc_tb
-.venv/bin/vectra-stub-rtl simulate "$soc"
+cd examples/stub-flow/projects/soc/rtl
+vectra-stub-rtl lint --module soc --target SIM --target TRACE
+vectra-stub-rtl lint --module soc --target TRACE --physical
+vectra-stub-rtl simulate --module soc_tb
+vectra-stub-rtl simulate
 ```
 
 

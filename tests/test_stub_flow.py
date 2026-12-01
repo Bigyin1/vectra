@@ -50,10 +50,12 @@ def test_stage_recipe_declares_enum_inputs(tmp_path: Path) -> None:
 
 
 def _call(
-    app: Typer, home: Path, command: str, recipe_path: Path, *flags: str
+    app: Typer, home: Path, command: str, recipe_path: Path | None = None, *flags: str
 ) -> dict[str, object]:
-    args = ["--conan-home", str(home), command, str(recipe_path), *flags]
-    result = CliRunner().invoke(app, args)
+    args = ["--conan-home", str(home), command]
+    if recipe_path is not None:
+        args.append(str(recipe_path))
+    result = CliRunner().invoke(app, [*args, *flags])
     assert result.exit_code == 0, (result.output, result.exception)
     data = json.loads(result.stdout)
     assert isinstance(data, dict)
@@ -127,15 +129,13 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
     assert reader.search_refs(SearchQuery(), all_revisions=True) == before_lint
 
 
-def _check_rtl_tool_inputs(app: Typer, home: Path, recipe: Path) -> None:
-    lint = _call(
-        app, home, "lint", recipe, "--module", "soc", "--target", "SIM", "--target", "TRACE"
-    )
+def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
+    lint = _call(app, home, "lint", None, "--module", "soc", "--target", "SIM", "--target", "TRACE")
     assert lint["sources"] == ["util.sv", "cpu.sv", "soc.sv"]
     assert lint["defines"] == ["SOC_SIM", "SOC_TRACE"]
-    assert _call(app, home, "lint", recipe)["defines"] == ["SOC_SYN"]
+    assert _call(app, home, "lint")["defines"] == ["SOC_SYN"]
 
-    one = _call(app, home, "simulate", recipe, "--module", "soc_trace_tb", "--target", "TRACE")
+    one = _call(app, home, "simulate", None, "--module", "soc_trace_tb", "--target", "TRACE")
     assert one["testbenches"] == {
         "soc_trace_tb": {
             "sources": ["util.sv", "cpu.sv", "soc.sv", "soc_trace_tb.sv"],
@@ -143,7 +143,7 @@ def _check_rtl_tool_inputs(app: Typer, home: Path, recipe: Path) -> None:
             "incdirs": [],
         },
     }
-    all_benches = _call(app, home, "simulate", recipe)["testbenches"]
+    all_benches = _call(app, home, "simulate")["testbenches"]
     assert all_benches == {
         name: {
             "sources": ["util.sv", "cpu.sv", "soc.sv", f"{name}.sv"],
@@ -197,7 +197,10 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
 
 @pytest.mark.conan_remote
 def test_stub_route_commands_and_lint_reuse_stage_recipes(
-    stub_clis: dict[str, Typer], conan_server: LocalServer, tmp_path: Path
+    stub_clis: dict[str, Typer],
+    conan_server: LocalServer,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     sandbox = Sandbox(conan_server, tmp_path / "sandbox")
     projects = sandbox.load_projects(
@@ -212,17 +215,16 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
             "soc/backend",
         ),
     )
-    _call(
-        stub_clis["rtl"],
-        conan_server.configure(tmp_path / "stdlib"),
-        "publish",
-        projects / "stdlib/rtl/conanfile.py",
-    )
+    with monkeypatch.context() as working_dir:
+        working_dir.chdir(projects / "stdlib/rtl")
+        _call(stub_clis["rtl"], conan_server.configure(tmp_path / "stdlib"), "publish")
     cpu = _publish_route(stub_clis, conan_server, sandbox, "cpu")
     soc = _publish_route(stub_clis, conan_server, sandbox, "soc")
     tools_home = conan_server.configure(tmp_path / "rtl-tools")
     _check_lint(stub_clis, tools_home, projects, soc["synth"])
-    _check_rtl_tool_inputs(stub_clis["rtl"], tools_home, projects / "soc/rtl/conanfile.py")
+    with monkeypatch.context() as working_dir:
+        working_dir.chdir(projects / "soc/rtl")
+        _check_rtl_tool_inputs(stub_clis["rtl"], tools_home)
     reader = Catalog(conan_server.configure(tmp_path / "consumer"))
     _check_macro_handoff(reader, cpu, soc)
     _check_route_outputs(reader, cpu)

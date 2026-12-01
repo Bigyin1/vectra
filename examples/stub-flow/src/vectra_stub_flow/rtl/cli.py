@@ -15,10 +15,11 @@ from . import stages
 
 app = team_app("Publish RTL, lint modules and simulate testbenches.")
 Targets = Annotated[list[str] | None, typer.Option("--target", help="Target. Repeat to combine.")]
+_ROOT_RECIPE = Path("conanfile.py")
 
 
 @app.command()
-def publish(ctx: typer.Context, path: RecipePath) -> None:
+def publish(ctx: typer.Context, path: RecipePath = _ROOT_RECIPE) -> None:
     """Check and publish an RTL recipe and its SCM checkout."""
     with command_errors():
         catalog = Catalog(cast(Path | None, ctx.obj))
@@ -29,7 +30,7 @@ def publish(ctx: typer.Context, path: RecipePath) -> None:
 @app.command()
 def lint(
     ctx: typer.Context,
-    path: RecipePath,
+    path: RecipePath = _ROOT_RECIPE,
     *,
     physical: bool = False,
     module: str | None = None,
@@ -50,7 +51,11 @@ def lint(
 
 @app.command()
 def simulate(
-    ctx: typer.Context, path: RecipePath, *, module: str | None = None, targets: Targets = None
+    ctx: typer.Context,
+    path: RecipePath = _ROOT_RECIPE,
+    *,
+    module: str | None = None,
+    targets: Targets = None,
 ) -> None:
     """Simulate one testbench or all declared testbenches. The default target is SIM."""
     with command_errors():
