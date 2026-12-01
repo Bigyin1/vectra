@@ -1,0 +1,3 @@
+stage: synth
+upstream:
+  dft-rtl: demo.cpu.dft.output/1.0

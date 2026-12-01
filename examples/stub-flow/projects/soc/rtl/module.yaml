@@ -1,0 +1,7 @@
+modules:
+  soc:
+    rtl_src: [soc.sv]
+    deps:
+      external:
+        - {name: demo.cpu, imports: [cpu]}
+        - {name: demo.stdlib, imports: [util]}

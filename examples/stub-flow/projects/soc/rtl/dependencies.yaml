@@ -1,0 +1,4 @@
+ref: demo.soc/1.0
+stage: rtl
+rtl: {kind: soft-ip, top: soc}
+dependencies: [demo.cpu/1.0, demo.stdlib/1.0]

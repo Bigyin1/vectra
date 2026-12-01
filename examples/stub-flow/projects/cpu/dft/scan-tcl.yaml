@@ -1,0 +1,3 @@
+stage: scan-tcl
+upstream:
+  synth: demo.cpu.be.netlist/1.0

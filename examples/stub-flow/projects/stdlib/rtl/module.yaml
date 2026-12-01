@@ -1,0 +1,4 @@
+modules:
+  util:
+    exported: true
+    rtl_src: [util.sv]

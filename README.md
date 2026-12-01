@@ -97,3 +97,8 @@ abstracts = macro_artifacts(catalog, physical, "lib-lef")
 Общие библиотеки остаются, если другой модуль тоже их импортирует. `macro_artifacts`
 использует макроблоки выбранного списка и проверяет связь артефакта с тем же RTL.
 У полученного `Record` файлы доступны через `files`, а внешние ссылки через `payload`.
+
+## Сквозной тестовый flow
+
+[Отдельный Python-пакет с CLI стадий](examples/stub-flow/README.md) проводит CPU
+через RTL, DFT и backend до GDS с заглушками EDA-инструментов и локальным Conan.

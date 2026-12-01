@@ -27,6 +27,7 @@ class _YamlManifest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
     ref: str
+    stage: str | None = Field(default=None, min_length=1)
     dependencies: list[str] = Field(default_factory=list)
     files: dict[str, str] = Field(default_factory=dict)
     payload: JsonValue = None
@@ -61,6 +62,7 @@ class ManifestFile:
         except (yaml.YAMLError, ValidationError) as error:
             raise InvalidPackage(f"Invalid manifest {self.path}: {error}") from error
         _ = self.lockfile
+        self.stage = data.stage
         self._rtl = data.rtl
         self.record = LocalRecord(
             Ref(data.ref),
@@ -185,6 +187,7 @@ class ManifestFile:
             payload = payload or None
         data = _YamlManifest(
             ref=str(self.record.ref),
+            stage=self.stage,
             dependencies=list(map(str, self.dependencies)),
             files={
                 name: os.path.relpath(path.expanduser().absolute(), self.path.parent)

@@ -1,0 +1,4 @@
+ref: demo.cpu/1.0
+stage: rtl
+rtl: {kind: hard-macro, top: cpu, targets: [SYN]}
+dependencies: [demo.stdlib/1.0]
