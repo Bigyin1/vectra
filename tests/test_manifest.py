@@ -320,3 +320,10 @@ def test_manifest_editing_and_record_creation_need_no_catalog(
         restored.save()
         assert ManifestFile(restored.path).dependencies == ()
     assert not home.exists()
+
+
+def test_manifest_preserves_declared_stage_on_save(tmp_path: Path) -> None:
+    path = tmp_path / "manifest.yml"
+    path.write_text("ref: demo.cpu/1.0\nstage: rtl\n")
+    ManifestFile(path).save()
+    assert ManifestFile(path).stage == "rtl"

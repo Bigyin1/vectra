@@ -257,7 +257,7 @@ class ConanClient:
                 "info",
                 "--conf:host",
                 "*:tools.build:download_source=False",
-                str(directory / "conanfile.py"),
+                str(directory),
                 "--lockfile",
                 str(lockfile) if lockfile is not None else "",
                 *(("--update",) if update else ()),
@@ -277,14 +277,17 @@ class ConanClient:
             for reference in declared_requirements(node.conanfile)
         )
 
-    def recipe_requirements(self, directory: Path) -> tuple[str, ...]:
-        """Read editable declarations from a cached recipe without resolving its graph."""
+    def inspect_recipe(self, path: Path) -> NativePackage:
+        """Load a Conan recipe without resolving its dependencies."""
         try:
             api = ConanAPI(cache_folder=str(self.home))
-            recipe = api.local.inspect(str(directory / "conanfile.py"), remotes=[], lockfile=None)
+            return cast(NativePackage, api.local.inspect(str(path), remotes=[], lockfile=None))
         except (ConanException, OSError) as exc:
-            raise CatalogError("Could not inspect package requirements") from exc
-        return declared_requirements(recipe)
+            raise CatalogError(f"Could not inspect Conan recipe {path}: {exc}") from exc
+
+    def recipe_requirements(self, directory: Path) -> tuple[str, ...]:
+        """Read editable declarations from a cached recipe without resolving its graph."""
+        return declared_requirements(self.inspect_recipe(directory / "conanfile.py"))
 
     def open_sources(self, reference: str, destination: Path) -> None:
         """Use Conan's workspace SCM checkout directly, without installing cache sources."""

@@ -1,3 +1,0 @@
-ref: demo.stdlib/1.0
-stage: rtl
-rtl: {kind: soft-ip}

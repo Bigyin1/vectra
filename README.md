@@ -19,8 +19,10 @@ rtl = Ref("soc.cpu.rtl.default/1.0")
 package = catalog.get_with_sources(rtl)
 ```
 
-Готовый формат проекта — необязательный `manifest.yml`. С дополнением `vectra[cli]`
-доступны группы Typer `deps` и `workspace` для включения в CLI своего flow. Собственные форматы также поддерживаются.
+Проект может объявить свой манифест прямо в `conanfile.py`, унаследовав
+`RtlRecipe` для RTL или `PackageRecipe` для результатов стадий. Такой формат
+использует [пример сквозного flow](examples/stub-flow/README.md). Для проектов с
+`manifest.yml` доступны `ManifestFile` и группы Typer из дополнения `vectra[cli]`.
 
 - [Публичный API и связи классов](docs/interfaces.md).
 - [Примеры: RTL, поиск LIB/LEF и несколько результатов проекта](docs/use-cases.md).
@@ -28,20 +30,22 @@ package = catalog.get_with_sources(rtl)
 
 ## Списки RTL-исходников
 
-Манифест проекта объявляет пакеты и их точные версии. Для проекта с
-RTL можно указать его конфигурацию в секции `rtl`.
+Рецепт объявляет точные версии зависимостей и конфигурацию RTL.
 
-```yaml
-# manifest.yml
-ref: acme.counter/1.0
-rtl:
-  kind: hard-macro
-  top: counter
-  targets: [SYNTH]
-dependencies: [acme.stdlib/1.0]
+```python
+# conanfile.py
+from vectra.api.recipes import RtlRecipe
+from vectra.api.rtl import RtlKind, RtlMetadata
+
+
+class Counter(RtlRecipe):
+    name = "acme.counter"
+    version = "1.0"
+    requires_packages = ("acme.stdlib/1.0",)
+    rtl = RtlMetadata(RtlKind.HARD_MACRO, top="counter", targets=("SYNTH",))
 ```
 
-Пакет сохраняет секцию как `payload.rtl`. У `hard-macro` top и набор таргетов
+Пакет сохраняет конфигурацию как `payload.rtl`. У `hard-macro` top и набор таргетов
 фиксированы для этого выпуска. Для `soft-ip` поле `top` необязательно, а `targets`
 задаёт значения по умолчанию, которые можно переопределить.
 
@@ -78,9 +82,8 @@ modules:
 
 ```python
 from vectra.api.rtl import macro_artifacts, source_list
-from vectra.tools.manifest import ManifestFile
 
-project = ManifestFile("manifest.yml")
+project = catalog.read_recipe("conanfile.py")
 local = source_list(catalog, project)
 published = source_list(catalog, Ref("acme.counter/1.0"))
 

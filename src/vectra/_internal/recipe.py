@@ -43,20 +43,32 @@ class ConsumerRecipe:
 
     def write(self, directory: Path) -> None:
         directory.mkdir(parents=True, exist_ok=True)
-        template = _RECIPE_ENV.get_template("consumer.py.j2")
-        (directory / "conanfile.py").write_text(template.render(requirements=self.requirements))
+        content = "[requires]\n" + "\n".join(self.requirements) + "\n"
+        (directory / "conanfile.txt").write_text(content)
 
 
 class LocalRecipe:
     """A local package description ready to be written into a staging directory."""
 
-    def __init__(self, record: LocalRecord, requirements: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self,
+        record: LocalRecord,
+        requirements: tuple[str, ...] = (),
+        *,
+        recipe_file: Path | None = None,
+    ) -> None:
         self.record = record
         self.requirements = tuple(sorted(set(requirements)))
+        self.recipe_file = recipe_file
 
     def write_for_resolution(self, directory: Path) -> None:
         """Resolve requirements without serializing unfinished local payload or artifacts."""
         directory.mkdir(parents=True, exist_ok=True)
+        if self.recipe_file is not None:
+            shutil.copyfile(self.recipe_file, directory / "conanfile.py")
+            data = yaml.safe_dump({"requires": list(self.requirements)})
+            (directory / "conandata.yml").write_text(data, encoding="utf-8")
+            return
         recipe = _recipe_text(self.record.ref.without_revision(), self.requirements)
         (directory / "conanfile.py").write_text(recipe)
 

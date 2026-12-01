@@ -8,20 +8,17 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Annotated, TypeAlias
-
-import yaml  # type: ignore[import-untyped]
-from pydantic import BaseModel, ConfigDict, Field
+from typing import TypeAlias
 
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
+from vectra.api.recipes import PackageRecipe
 from vectra.api.records import JSON, LocalRecord, Record, Ref
 from vectra.api.rtl import RtlPackage
 
 from .packages import StageName, ToolPackage
 
 InputPackage: TypeAlias = RtlPackage | ToolPackage
-YamlStageName: TypeAlias = Annotated[StageName, Field(strict=False)]
 ExtraInputs: TypeAlias = tuple[dict[str, JSON], tuple[Ref, ...]]
 
 
@@ -32,31 +29,18 @@ class Stage:
     prepare: Callable[[Catalog, Ref], ExtraInputs] | None = None
 
 
-class StageManifest(BaseModel):
-    """Downstream stages get output coordinates from the RTL selected by their inputs."""
-
-    model_config = ConfigDict(extra="forbid", strict=True)
-    stage: YamlStageName
-    upstream: dict[YamlStageName, str]
-    dependencies: list[str] = Field(default_factory=list)
-
-    @classmethod
-    def read(cls, path: Path) -> StageManifest:
-        return cls.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
-
-
 def _stage_inputs(
-    catalog: Catalog, manifest: StageManifest, stage: Stage
+    catalog: Catalog, recipe: PackageRecipe, stage: Stage
 ) -> tuple[Ref, dict[StageName, InputPackage]]:
     parents = {
         parent.stage if issubclass(parent, ToolPackage) else StageName.RTL: parent
         for parent in stage.parents
     }
-    if manifest.upstream.keys() != parents.keys():
+    if recipe.upstream.keys() != parents.keys():
         expected = tuple(name.value for name in parents)
-        raise InvalidPackage(f"Stage {manifest.stage.value!r} requires upstream stages {expected}")
+        raise InvalidPackage(f"Stage {recipe.stage!r} requires upstream stages {expected}")
     packages = {
-        name: parent(catalog.get(Ref(manifest.upstream[name]))) for name, parent in parents.items()
+        name: parent(catalog.get(Ref(recipe.upstream[name]))) for name, parent in parents.items()
     }
     roots = {
         package.ref if isinstance(package, RtlPackage) else package.rtl_ref
@@ -80,11 +64,11 @@ def input_summary(
 
 
 def _stage_report(
-    catalog: Catalog, manifest: StageManifest, stage: Stage
+    catalog: Catalog, recipe: PackageRecipe, stage: Stage
 ) -> tuple[Ref, dict[str, JSON], tuple[Ref, ...]]:
-    rtl, inputs = _stage_inputs(catalog, manifest, stage)
+    rtl, inputs = _stage_inputs(catalog, recipe, stage)
     report: dict[str, JSON] = {
-        "stage": manifest.stage.value,
+        "stage": recipe.stage,
         "rtl_anchor": str(rtl),
         "upstream": {name.value: input_summary(package) for name, package in inputs.items()},
     }
@@ -106,20 +90,21 @@ def _run_tool_stub(
     return files
 
 
-def publish_stage(catalog: Catalog, manifest: StageManifest, stage: Stage) -> Record:
-    rtl, report, requirements = _stage_report(catalog, manifest, stage)
+def publish_stage(catalog: Catalog, recipe: PackageRecipe, stage: Stage) -> Record:
+    rtl, report, requirements = _stage_report(catalog, recipe, stage)
     result = stage.result
     output = Ref.from_fields(
         rtl.namespace, rtl.component, result.team.value, result.artifact_type.value, rtl.version
     )
-    dependencies = (*requirements, *map(Ref, manifest.dependencies))
+    dependencies = (*requirements, *map(Ref, recipe.requires_packages))
     outputs = result.output_names(rtl.component)
     with TemporaryDirectory(prefix="vectra-stub-stage-") as temporary:
         files = _run_tool_stub(Path(temporary), outputs, report)
-        return catalog.publish(LocalRecord(output, report, files=files), dependencies=dependencies)
+        record = LocalRecord(output, report, files=files)
+        return recipe.publish(catalog, record=record, dependencies=dependencies)
 
 
-def lint_stage(catalog: Catalog, manifest: StageManifest, stage: Stage) -> dict[str, JSON]:
+def lint_stage(catalog: Catalog, recipe: PackageRecipe, stage: Stage) -> dict[str, JSON]:
     """Describe the same inputs that a stage would use for publication."""
-    _, report, _ = _stage_report(catalog, manifest, stage)
+    _, report, _ = _stage_report(catalog, recipe, stage)
     return report

@@ -1,0 +1,179 @@
+"""Conan recipe bases for projects that declare their Vectra manifest in Python."""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Mapping
+from pathlib import Path
+from typing import TYPE_CHECKING, ClassVar, cast
+
+from conan import ConanFile  # type: ignore[import-untyped]
+from conan.tools.files import copy  # type: ignore[import-untyped]
+from conan.tools.scm import Git  # type: ignore[import-untyped]
+
+from .._internal.dependency_graph import Graph
+from .._internal.rtl import RtlConfiguration
+from .errors import InvalidPackage
+from .records import JSON, LocalRecord, Record, Ref
+from .rtl import RtlMetadata
+
+if TYPE_CHECKING:
+    from .catalog import Catalog
+
+
+class PackageRecipe(ConanFile):  # type: ignore[misc]
+    """Declare one Vectra package in a checked-in ``conanfile.py``.
+
+    Set Conan's ``name`` and ``version`` and declare exact version requirements in
+    ``requires_packages``. A downstream recipe can label its route inputs with
+    ``upstream`` and inherit its version from the first input. Vectra exports
+    this recipe with the metadata and files supplied at publication.
+    """
+
+    stage: ClassVar[str | None] = None
+    upstream: ClassVar[Mapping[str, str]] = {}
+    requires_packages: ClassVar[tuple[str, ...]] = ()
+    artifacts: ClassVar[Mapping[str, str]] = {}
+    payload: ClassVar[JSON] = None
+    track_sources: ClassVar[bool] = False
+    exports = "record.json"
+
+    version: str | None
+    conan_data: dict[str, object] | None
+
+    def set_version(self) -> None:
+        """Conan hook for sharing the upstream release version."""
+        if self.version is None and self.upstream:
+            self.version = Ref(next(iter(self.upstream.values()))).version
+
+    @property
+    def record(self) -> LocalRecord:
+        """Describe local artifacts and the SCM checkout declared by this recipe."""
+        if not self.name or not self.version:
+            raise InvalidPackage("Set a package name and version or declare an upstream release")
+        directory = Path(self.recipe_folder)
+        return LocalRecord(
+            Ref(f"{self.name}/{self.version}"),
+            self._package_payload(),
+            source=directory if self.track_sources else None,
+            files={name: directory / path for name, path in self.artifacts.items()},
+        )
+
+    @property
+    def references(self) -> tuple[Ref, ...]:
+        """Direct dependencies declared in the recipe."""
+        return tuple(Ref(value) for value in (*self.upstream.values(), *self.requires_packages))
+
+    @property
+    def lockfile(self) -> Path:
+        """The Conan lockfile alongside the recipe."""
+        return Path(self.recipe_folder) / "conan.lock"
+
+    def publish(
+        self,
+        catalog: Catalog,
+        *,
+        record: LocalRecord | None = None,
+        dependencies: tuple[Ref, ...] | None = None,
+    ) -> Record:
+        """Publish the recipe with its declared or flow-produced files and requirements."""
+        catalog._client.require_remote()
+        authored = self.record
+        if record is not None and record.ref != authored.ref:
+            raise InvalidPackage(f"Publication must use the recipe coordinates {authored.ref}")
+        return catalog._local_package(
+            authored if record is None else record,
+            self.references if dependencies is None else dependencies,
+            self.lockfile if self.lockfile.is_file() else None,
+            recipe_file=Path(self.recipe_folder) / "conanfile.py",
+        ).publish()
+
+    def _resolve(self, catalog: Catalog) -> Graph:
+        return Graph(
+            catalog,
+            self.record,
+            dependencies=self.references,
+            lockfile=self.lockfile,
+            recipe_file=Path(self.recipe_folder) / "conanfile.py",
+        )
+
+    def _package_payload(self) -> JSON:
+        if self.stage is None:
+            return self.payload
+        if self.payload is not None and not isinstance(self.payload, Mapping):
+            raise InvalidPackage("A stage recipe needs an object payload")
+        return {**(self.payload or {}), "stage": self.stage}
+
+    def init(self) -> None:
+        """Expose metadata and local paths for an editable Conan project."""
+        data = self.conan_data or {}
+        if "requires" in data:
+            return
+        self.set_version()
+        record = self.record
+        self.conan_data = {
+            **data,
+            "requires": [str(ref) for ref in self.references],
+            "record": json.loads(record.to_json()),
+            "files": dict(self.artifacts),
+        }
+
+    def requirements(self) -> None:
+        """Declare the requirements on the working recipe or published snapshot."""
+        references = cast(list[str], (self.conan_data or {})["requires"])
+        for reference in references:
+            self.requires(reference)
+
+    def layout(self) -> None:
+        """Expose project sources through Conan's editable layout."""
+        self.folders.source = "."
+        self.cpp.source.srcdirs = ["."]
+
+    def export(self) -> None:
+        """Capture Git coordinates without exporting the working directory path."""
+        directory = Path(self.recipe_folder)
+        if not (directory / "record.json").is_file():
+            raise InvalidPackage("Use PackageRecipe.publish() to export a Vectra package")
+        marker = directory / "source-path.txt"
+        if marker.is_file():
+            Git(self, marker.read_text()).coordinates_to_conandata(repository=True)
+
+    def source(self) -> None:
+        """Retrieve the published Git checkout when Conan requests sources."""
+        if (self.conan_data or {}).get("scm"):
+            Git(self, "source").checkout_from_conandata_coordinates()
+
+    def package_id(self) -> None:
+        """The recipe revision identifies this already-built set of artifacts."""
+        self.info.requires.clear()
+
+    def package(self) -> None:
+        """Copy the staged artifacts into the binary package."""
+        copy(
+            self,
+            "*",
+            src=os.path.join(self.source_folder, "artifacts"),
+            dst=os.path.join(self.package_folder, "artifacts"),
+        )
+
+
+class RtlRecipe(PackageRecipe):
+    """Publish a Git-backed RTL project with optional typed RTL metadata."""
+
+    stage = "rtl"
+    track_sources = True
+    rtl: ClassVar[RtlMetadata | None] = None
+
+    def _package_payload(self) -> JSON:
+        payload = super()._package_payload()
+        if self.rtl is None:
+            return payload
+        rtl: dict[str, JSON] = {"kind": self.rtl.kind.value, "targets": list(self.rtl.targets)}
+        if self.rtl.top is not None:
+            rtl["top"] = self.rtl.top
+        RtlConfiguration.from_payload({"rtl": rtl})
+        return {**cast(Mapping[str, JSON], payload), "rtl": rtl}
+
+
+__all__ = ["PackageRecipe", "RtlRecipe"]

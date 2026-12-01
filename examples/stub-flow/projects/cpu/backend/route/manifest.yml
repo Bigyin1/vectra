@@ -1,4 +1,0 @@
-stage: route
-upstream:
-  synth: demo.cpu.be.netlist/1.0
-  scan-tcl: demo.cpu.dft.scan/1.0

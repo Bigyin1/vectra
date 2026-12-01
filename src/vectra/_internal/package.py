@@ -296,16 +296,20 @@ class LocalPackage:
         *,
         dependencies: tuple[Ref, ...],
         lockfile: Path | None,
+        recipe_file: Path | None = None,
     ) -> None:
         self._catalog = catalog
         self._client = catalog._client
         self.lockfile = lockfile.expanduser().absolute() if lockfile is not None else None
         self.record = self._prepare(record)
         self.dependencies = self._references(dependencies)
+        self._recipe_file = recipe_file
 
     @cached_property
     def graph(self) -> ResolvedConanGraph:
-        recipe = LocalRecipe(self.record, tuple(str(ref) for ref in self.dependencies))
+        recipe = LocalRecipe(
+            self.record, tuple(map(str, self.dependencies)), recipe_file=self._recipe_file
+        )
         with TemporaryDirectory(prefix="vectra-resolve-") as temporary:
             directory = Path(temporary)
             recipe.write_for_resolution(directory)
@@ -325,7 +329,9 @@ class LocalPackage:
         record = self._publication_record()
         if resolved is None and self.dependencies:
             resolved = self.resolved.graph
-        recipe = LocalRecipe(record, tuple(str(dep) for dep in self.dependencies))
+        recipe = LocalRecipe(
+            record, tuple(map(str, self.dependencies)), recipe_file=self._recipe_file
+        )
         with TemporaryDirectory(prefix="vectra-publish-") as temporary:
             directory = Path(temporary)
             recipe.write(directory)

@@ -9,6 +9,7 @@ from .._internal.package import LocalPackage, StoredPackage
 from .._internal.references import from_conan_reference
 from .errors import InvalidPackage
 from .query import SearchQuery
+from .recipes import PackageRecipe
 from .records import LocalRecord, Record, Ref
 
 
@@ -56,6 +57,16 @@ class Catalog:
         """Get package files and the Git checkout when the recipe declares one."""
         return self._package(ref).get_with_sources()
 
+    def read_recipe(self, path: str | Path = "conanfile.py") -> PackageRecipe:
+        """Load a checked-in Vectra recipe through Conan's local inspector."""
+        file = Path(path).expanduser().resolve()
+        if file.name != "conanfile.py":
+            raise InvalidPackage("A Vectra recipe must be named conanfile.py")
+        recipe = self._client.inspect_recipe(file)
+        if not isinstance(recipe, PackageRecipe):
+            raise InvalidPackage(f"{file} must inherit from PackageRecipe")
+        return recipe
+
     def publish(
         self,
         record: LocalRecord,
@@ -75,8 +86,12 @@ class Catalog:
         record: LocalRecord,
         dependencies: tuple[Ref, ...],
         lockfile: Path | None,
+        *,
+        recipe_file: Path | None = None,
     ) -> LocalPackage:
-        return LocalPackage(self, record, dependencies=dependencies, lockfile=lockfile)
+        return LocalPackage(
+            self, record, dependencies=dependencies, lockfile=lockfile, recipe_file=recipe_file
+        )
 
 
 __all__ = ["Catalog"]

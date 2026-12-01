@@ -7,7 +7,7 @@ name = "vectra-stub-flow"
 version = "0.1.0"
 description = "End-to-end Vectra hardware flow with Python tool stubs"
 requires-python = ">=3.10"
-dependencies = ["vectra[cli]>=0.1.0", "pydantic>=2.14,<3", "pyyaml>=6,<7", "typer>=0.24,<1"]
+dependencies = ["vectra[cli]>=0.1.0", "typer>=0.24,<1"]
 
 [project.scripts]
 vectra-stub-rtl = "vectra_stub_flow.rtl.cli:app"

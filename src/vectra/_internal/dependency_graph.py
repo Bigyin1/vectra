@@ -37,6 +37,7 @@ class Graph:
         *,
         dependencies: tuple[Ref, ...] = (),
         lockfile: Path | None = None,
+        recipe_file: Path | None = None,
     ) -> None:
         lockfile = lockfile.expanduser().absolute() if lockfile is not None else None
         seed = lockfile if lockfile is not None and lockfile.exists() else None
@@ -47,7 +48,9 @@ class Graph:
                 raise InvalidPackage("Published graph requirements come from its recipe")
             self._package = catalog._package(record).resolved_graph(seed)
         else:
-            self._local = catalog._local_package(record, dependencies, seed)
+            self._local = catalog._local_package(
+                record, dependencies, seed, recipe_file=recipe_file
+            )
             self._package = self._local.resolved
         self._lockfile = lockfile
         self._records, self._dependencies = self._package.result

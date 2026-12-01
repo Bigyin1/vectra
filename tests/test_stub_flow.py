@@ -17,7 +17,7 @@ from vectra.api.query import SearchQuery
 from vectra.api.records import Record, Ref
 from vectra.api.rtl import RtlKind, RtlMetadata, RtlPackage, macro_artifacts
 from vectra.testing import LocalServer, Sandbox
-from vectra.tools.manifest import ManifestFile
+from vectra.testing.configuration import configured_home
 
 _EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "stub-flow"
 
@@ -33,8 +33,10 @@ def stub_clis(monkeypatch: pytest.MonkeyPatch) -> dict[str, Typer]:
     return apps
 
 
-def _call(app: Typer, home: Path, command: str, manifest: Path, *flags: str) -> dict[str, object]:
-    args = ["--conan-home", str(home), command, str(manifest), *flags]
+def _call(
+    app: Typer, home: Path, command: str, recipe_path: Path, *flags: str
+) -> dict[str, object]:
+    args = ["--conan-home", str(home), command, str(recipe_path), *flags]
     result = CliRunner().invoke(app, args)
     assert result.exit_code == 0, (result.output, result.exception)
     data = json.loads(result.stdout)
@@ -47,12 +49,12 @@ def _publish_route(
 ) -> dict[str, Ref]:
     publications = {}
     route = (
-        ("rtl", "publish", "rtl/manifest.yml"),
-        ("dft", "dft-rtl", "dft/dft-rtl/manifest.yml"),
-        ("be", "synth", "backend/synth/manifest.yml"),
-        ("dft", "scan-tcl", "dft/scan-tcl/manifest.yml"),
-        ("be", "route", "backend/route/manifest.yml"),
-        ("dft", "dft-sim", "dft/dft-sim/manifest.yml"),
+        ("rtl", "publish", "rtl/conanfile.py"),
+        ("dft", "dft-rtl", "dft/dft-rtl/conanfile.py"),
+        ("be", "synth", "backend/synth/conanfile.py"),
+        ("dft", "scan-tcl", "dft/scan-tcl/conanfile.py"),
+        ("be", "route", "backend/route/conanfile.py"),
+        ("dft", "dft-sim", "dft/dft-sim/conanfile.py"),
     )
     for team, command, path in route:
         home = server.configure(sandbox.root / f"{component}-{command}")
@@ -67,32 +69,32 @@ def _publish_route(
 
 def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) -> None:
     reader = Catalog(home)
-    rtl_manifest = projects / "soc/rtl/manifest.yml"
+    rtl_recipe_path = projects / "soc/rtl/conanfile.py"
     before_lint = reader.search_refs(SearchQuery(), all_revisions=True)
     assert reader.info(Ref("demo.stdlib/1.0")).payload == {
         "stage": "rtl",
         "rtl": {"kind": "soft-ip", "targets": ()},
     }
     assert _call(
-        apps["rtl"], home, "lint", projects / "stdlib/rtl/manifest.yml", "--module", "util"
+        apps["rtl"], home, "lint", projects / "stdlib/rtl/conanfile.py", "--module", "util"
     )["sources"] == ["util.sv"]
-    assert _call(apps["rtl"], home, "lint", rtl_manifest)["sources"] == [
+    assert _call(apps["rtl"], home, "lint", rtl_recipe_path)["sources"] == [
         "util.sv",
         "cpu.sv",
         "soc.sv",
     ]
-    physical = _call(apps["rtl"], home, "lint", rtl_manifest, "--physical")
+    physical = _call(apps["rtl"], home, "lint", rtl_recipe_path, "--physical")
     assert physical["sources"] == ["util.sv", "soc.sv"]
     macro_files = physical["macro_files"]
     assert isinstance(macro_files, list)
     assert set(macro_files) == {"cpu.lef", "cpu.lib"}
-    synth_lint = _call(apps["be"], home, "lint", projects / "soc/backend/synth/manifest.yml")
+    synth_lint = _call(apps["be"], home, "lint", projects / "soc/backend/synth/conanfile.py")
     synth_receipt = json.loads(reader.get(synth).files["netlist.v"].read_text())
     assert synth_lint["upstream"] == synth_receipt["upstream"]
     assert synth_lint["macros"] == synth_receipt["macros"]
     assert synth_receipt["upstream"]["dft-rtl"]["files"]["dft.sv"]
     assert (
-        _call(apps["dft"], home, "lint", projects / "soc/dft/scan-tcl/manifest.yml")["stage"]
+        _call(apps["dft"], home, "lint", projects / "soc/dft/scan-tcl/conanfile.py")["stage"]
         == "scan-tcl"
     )
     assert reader.search_refs(SearchQuery(), all_revisions=True) == before_lint
@@ -140,7 +142,7 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
 
 
 @pytest.mark.conan_remote
-def test_stub_route_commands_and_lint_reuse_stage_manifests(
+def test_stub_route_commands_and_lint_reuse_stage_recipes(
     stub_clis: dict[str, Typer], conan_server: LocalServer, tmp_path: Path
 ) -> None:
     sandbox = Sandbox(conan_server, tmp_path / "sandbox")
@@ -160,7 +162,7 @@ def test_stub_route_commands_and_lint_reuse_stage_manifests(
         stub_clis["rtl"],
         conan_server.configure(tmp_path / "stdlib"),
         "publish",
-        projects / "stdlib/rtl/manifest.yml",
+        projects / "stdlib/rtl/conanfile.py",
     )
     cpu = _publish_route(stub_clis, conan_server, sandbox, "cpu")
     soc = _publish_route(stub_clis, conan_server, sandbox, "soc")
@@ -171,21 +173,27 @@ def test_stub_route_commands_and_lint_reuse_stage_manifests(
     _check_route_outputs(reader, soc)
 
 
-def test_stage_command_validates_the_manifest_stage(stub_clis: dict[str, Typer]) -> None:
-    manifest = _EXAMPLE / "projects" / "cpu" / "backend" / "synth" / "manifest.yml"
-    result = CliRunner().invoke(stub_clis["dft"], ["scan-tcl", str(manifest)])
+def test_stage_command_validates_the_recipe_stage(
+    stub_clis: dict[str, Typer], tmp_path: Path
+) -> None:
+    home = str(configured_home(tmp_path / "conan"))
+    recipe_path = _EXAMPLE / "projects" / "cpu" / "backend" / "synth" / "conanfile.py"
+    result = CliRunner().invoke(
+        stub_clis["dft"], ["--conan-home", home, "scan-tcl", str(recipe_path)]
+    )
     assert result.exit_code == 1
     assert "Expected stage 'scan-tcl', got 'synth'" in result.stderr
 
 
-def test_team_cli_rejects_other_teams_commands_and_lint_manifests(
-    stub_clis: dict[str, Typer],
+def test_team_cli_rejects_other_teams_commands_and_lint_recipes(
+    stub_clis: dict[str, Typer], tmp_path: Path
 ) -> None:
+    home = str(configured_home(tmp_path / "conan"))
     runner = CliRunner()
-    route = _EXAMPLE / "projects" / "soc" / "backend" / "route" / "manifest.yml"
+    route = _EXAMPLE / "projects" / "soc" / "backend" / "route" / "conanfile.py"
     command = runner.invoke(stub_clis["dft"], ["route", str(route)])
     assert command.exit_code == 2
-    lint = runner.invoke(stub_clis["dft"], ["lint", str(route)])
+    lint = runner.invoke(stub_clis["dft"], ["--conan-home", home, "lint", str(route)])
     assert lint.exit_code == 1
     assert "Stage 'route' is not available in this CLI" in lint.stderr
 
@@ -203,10 +211,3 @@ def test_typed_package_rejects_another_stage_or_missing_artifact(
     layout = packages.LayoutPackage(record)
     with pytest.raises(InvalidPackage, match=r"does not provide cpu\.gds"):
         _ = layout.gds
-
-
-def test_rtl_manifest_preserves_declared_stage_on_save(tmp_path: Path) -> None:
-    path = tmp_path / "manifest.yml"
-    path.write_text("ref: demo.cpu/1.0\nstage: rtl\n")
-    ManifestFile(path).save()
-    assert ManifestFile(path).stage == "rtl"
