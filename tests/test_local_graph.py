@@ -130,7 +130,8 @@ def test_conan_resolves_one_consumer_without_exporting(
     )
     graphs = [args for args in operations if args[:2] == ("graph", "info")]
     assert len(graphs) == 1
-    assert not Path(graphs[0][2]).exists()  # Temporary consumer is removed.
+    assert graphs[0].count("--requires") == 2
+    assert all(str(item.ref) in graphs[0] for item in dependencies)
     assert not {args[0] for args in operations} & {"export", "export-pkg", "upload"}
     with pytest.raises(NotFound):
         catalog.get(Ref.from_fields(**record("top").ref.to_dict()))

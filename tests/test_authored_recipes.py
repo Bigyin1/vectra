@@ -1,6 +1,7 @@
 """Publish and register the same handwritten recipe through Conan."""
 
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -40,8 +41,15 @@ def test_authored_rtl_recipe_is_exported_verbatim_and_reused_as_editable(
     git_upstream(project, tmp_path / "upstream.git")
     recipe = catalog.read_recipe(project / "conanfile.py")
     assert isinstance(recipe, RtlRecipe)
-    assert source_list(catalog, recipe).files == (project / "design.sv",)
-    record = recipe.publish(catalog)
+    with patch.object(catalog._client, "run", wraps=catalog._client.run) as commands:
+        assert source_list(catalog, recipe).files == (project / "design.sv",)
+        record = recipe.publish(catalog)
+    assert [
+        call.args[4] for call in commands.call_args_list if call.args[:2] == ("graph", "info")
+    ] == [str(project / "conanfile.py")]
+    assert [call.args[1] for call in commands.call_args_list if call.args[0] == "export-pkg"] == [
+        str(project / "conanfile.py")
+    ]
     assert record.has_source and record.ref.revision is not None
     exported = catalog._package(record.ref).recipe().directory
     assert (exported / "conanfile.py").read_text() == _RTL

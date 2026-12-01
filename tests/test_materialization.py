@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from vectra._internal.recipe import LocalRecipe, StoredRecipe
+from tests.native_recipes import LocalRecipe
+from vectra._internal.recipe import StoredRecipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.query import SearchQuery
@@ -88,7 +89,7 @@ def test_local_metadata_uses_names_and_record_decodes_package_paths(tmp_path: Pa
     assert "working-tree" not in metadata
     assert "output.lib" not in metadata
     local.source = None
-    LocalRecipe(local, recipe_file=FIXTURE_RECIPE).write(tmp_path / "downloaded")
+    LocalRecipe(local).write(tmp_path / "downloaded")
     record = StoredRecipe(tmp_path / "downloaded", reference=str(local.ref)).record
     assert record.file_names == ("timing/cpu.lib",)
     assert not record.files and record.source is None
@@ -99,7 +100,7 @@ def test_local_metadata_uses_names_and_record_decodes_package_paths(tmp_path: Pa
 def test_published_coordinates_with_legacy_view_are_read_as_team(tmp_path: Path) -> None:
     ref = Ref("soc.cpu.be.lib-lef/1.0")
     record = LocalRecord(ref)
-    LocalRecipe(record, recipe_file=FIXTURE_RECIPE).write(tmp_path)
+    LocalRecipe(record).write(tmp_path)
     metadata = tmp_path / "record.json"
     value = json.loads(metadata.read_text())
     value["ref"]["view"] = value["ref"].pop("team")
@@ -121,7 +122,7 @@ def test_package_source_metadata_belongs_to_conan(tmp_path: Path, field: str) ->
     local = LocalRecord(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))
     value = json.loads(local.to_json())
     value[field] = "unexpected"
-    LocalRecipe(local, recipe_file=FIXTURE_RECIPE).write(tmp_path)
+    LocalRecipe(local).write(tmp_path)
     (tmp_path / "record.json").write_text(json.dumps(value))
     with pytest.raises(InvalidPackage, match="Conan SCM"):
         StoredRecipe(tmp_path, reference=str(local.ref))

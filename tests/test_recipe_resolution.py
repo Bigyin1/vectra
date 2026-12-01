@@ -7,8 +7,8 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.native_recipes import LocalRecipe
 from vectra._internal.dependency_graph import Graph
-from vectra._internal.recipe import LocalRecipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.query import SearchQuery
@@ -95,7 +95,7 @@ def test_revision_filter_on_floating_requirements_uses_latest(
     ref = Ref("soc.leaf.rtl.default/1.0")
     first = catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, {"generation": 1}))
     root = LocalRecord(Ref("soc.external.rtl.default/1.0"))
-    LocalRecipe(root, (str(ref),), recipe_file=FIXTURE_RECIPE).write(tmp_path / "recipe")
+    LocalRecipe(root, (str(ref),)).write(tmp_path / "recipe")
     catalog._client.upload(catalog._client.export(tmp_path / "recipe"))
     second = catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, {"generation": 2}))
     assert Graph(catalog, root.ref).dependencies(
@@ -128,7 +128,7 @@ def test_pinned_external_recipe_refreshes_floating_dependencies(
     logical = Ref("soc.leaf.rtl.default/1.0")
     first = catalog.publish(FIXTURE_RECIPE, LocalRecord(logical, {"generation": 1}))
     external = LocalRecord(Ref("soc.external.rtl.default/1.0"))
-    LocalRecipe(external, (str(logical),), recipe_file=FIXTURE_RECIPE).write(tmp_path / "recipe")
+    LocalRecipe(external, (str(logical),)).write(tmp_path / "recipe")
     pinned = catalog._client.export(tmp_path / "recipe")
     catalog._client.upload(pinned)
     reader = Catalog(conan_server.configure(tmp_path / "reader"))

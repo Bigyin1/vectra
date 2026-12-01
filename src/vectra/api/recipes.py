@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 import json
-import os
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, cast
 
 from conan import ConanFile  # type: ignore[import-untyped]
-from conan.tools.files import copy  # type: ignore[import-untyped]
+from conan.tools.files import update_conandata  # type: ignore[import-untyped]
 from conan.tools.scm import Git  # type: ignore[import-untyped]
 
 from .._internal.dependency_graph import Graph
+from .._internal.recipe import publication_for
 from .._internal.rtl import RtlConfiguration
 from .errors import InvalidPackage
 from .records import JSON, LocalRecord, Record, Ref
@@ -38,8 +38,8 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
     artifacts: ClassVar[Mapping[str, str]] = {}
     payload: ClassVar[JSON] = None
     track_sources: ClassVar[bool] = False
-    exports = "record.json"
 
+    name: str | None
     version: str | None
     conan_data: dict[str, object] | None
 
@@ -123,6 +123,14 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
     def init(self) -> None:
         """Expose metadata and local paths for an editable Conan project."""
         data = self.conan_data or {}
+        publication = publication_for(Path(self.recipe_folder))
+        if publication is not None:
+            if self.name is None:
+                self.name = publication.record.ref.package_name
+            if self.version is None:
+                self.version = publication.record.ref.version
+            self.conan_data = {**data, "requires": list(publication.requirements)}
+            return
         if "requires" in data:
             return
         self.set_version()
@@ -146,13 +154,17 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         self.cpp.source.srcdirs = ["."]
 
     def export(self) -> None:
-        """Capture Git coordinates without exporting the working directory path."""
-        directory = Path(self.recipe_folder)
-        if not (directory / "record.json").is_file():
+        """Write publication metadata directly into Conan's recipe export."""
+        publication = publication_for(Path(self.recipe_folder))
+        if publication is None:
             raise InvalidPackage("Use PackageRecipe.publish() to export a Vectra package")
-        marker = directory / "source-path.txt"
-        if marker.is_file():
-            Git(self, marker.read_text()).coordinates_to_conandata(repository=True)
+        publication.write_record(Path(self.export_folder))
+        update_conandata(
+            self,
+            {"ref": str(publication.record.ref), "requires": list(publication.requirements)},
+        )
+        if publication.record.source is not None:
+            Git(self, str(publication.record.source)).coordinates_to_conandata(repository=True)
 
     def source(self) -> None:
         """Retrieve the published Git checkout when Conan requests sources."""
@@ -164,13 +176,11 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         self.info.requires.clear()
 
     def package(self) -> None:
-        """Copy the staged artifacts into the binary package."""
-        copy(
-            self,
-            "*",
-            src=os.path.join(self.source_folder, "artifacts"),
-            dst=os.path.join(self.package_folder, "artifacts"),
-        )
+        """Copy the selected output files from their original locations."""
+        publication = publication_for(Path(self.recipe_folder))
+        if publication is None:
+            raise InvalidPackage("Use PackageRecipe.publish() to export a Vectra package")
+        publication.copy_files(Path(self.package_folder) / "artifacts")
 
 
 class RtlRecipe(PackageRecipe):

@@ -279,9 +279,7 @@ def test_source_list_cuts_macro_branches_and_keeps_shared_modules(
 ) -> None:
     env, project, macro = macro_project
     reader = env.new_catalog()
-    with patch.object(
-        reader._client, "install_project", wraps=reader._client.install_project
-    ) as fetch:
+    with patch.object(reader._client, "install", wraps=reader._client.install) as fetch:
         abstract = source_list(reader, project, "soc", exclude_macros=True)
     assert tuple(path.name for path in abstract.files) == ("shared.sv", "top.sv")
     assert not abstract.defines and abstract.macros == (macro,)

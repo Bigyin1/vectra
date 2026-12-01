@@ -79,6 +79,10 @@ class RecipeIndex(RootModel[dict[str, dict[str, RecipeRevisions | str]]]):
     pass
 
 
+def _require_args(references: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(argument for reference in references for argument in ("--requires", reference))
+
+
 class ConanClient:
     def __init__(self, home: Path | None, remote: str | None, timeout: float) -> None:
         if home is not None:
@@ -245,11 +249,15 @@ class ConanClient:
 
     def graph(
         self,
-        directory: Path,
+        path: Path | None = None,
         *,
+        requires: tuple[str, ...] = (),
         lockfile: Path | None = None,
         update: bool = False,
     ) -> NativeGraph:
+        consumer = (str(path),) if path is not None else _require_args(requires)
+        if not consumer:
+            consumer = (str(Path(__file__).with_name("empty_consumer.txt")),)
         result = cast(
             Mapping[str, object],
             self.run(
@@ -257,7 +265,7 @@ class ConanClient:
                 "info",
                 "--conf:host",
                 "*:tools.build:download_source=False",
-                str(directory),
+                *consumer,
                 "--lockfile",
                 str(lockfile) if lockfile is not None else "",
                 *(("--update",) if update else ()),
@@ -267,7 +275,7 @@ class ConanClient:
         graph = cast(NativeGraph, result["graph"])
         if not update and lockfile is None and self.remote and self._floating_requirements(graph):
             # A pinned recipe can still depend on packages without a pinned revision.
-            return self.graph(directory, update=True)
+            return self.graph(path, requires=requires, update=True)
         return graph
 
     def _floating_requirements(self, graph: NativeGraph) -> bool:
@@ -335,12 +343,15 @@ class ConanClient:
         result = cast(Mapping[str, object], self.run("export", str(directory), "--no-remote"))
         return cast(NativeReference, result["reference"]).repr_notime()
 
-    def export_package(self, directory: Path, *, lockfile: Path | None = None) -> NativeGraph:
+    def export_package(
+        self, path: Path, *, lockfile: Path | None = None, output: Path | None = None
+    ) -> NativeGraph:
         result = cast(
             Mapping[str, object],
             self.run(
                 "export-pkg",
-                str(directory),
+                str(path),
+                *(("--output-folder", str(output)) if output is not None else ()),
                 "--test-folder=",
                 "--skip-binaries",
                 "--lockfile",
@@ -350,30 +361,14 @@ class ConanClient:
         )
         return cast(NativeGraph, result["graph"])
 
-    def install(self, reference: str, output: Path, *, with_sources: bool = False) -> NativeGraph:
-        source_args: tuple[str, ...] = ()
-        if with_sources:
-            logical = reference.split("#", 1)[0]
-            source_args = ("--conf:host", f"{logical}:tools.build:download_source=True")
-        result = cast(
-            Mapping[str, object],
-            self.run(
-                "install",
-                "--requires",
-                reference,
-                "--lockfile",
-                "",
-                "--build=never",
-                *source_args,
-                "--output-folder",
-                str(output),
-                *self.source_args,
-            ),
-        )
-        return cast(NativeGraph, result["graph"])
-
-    def install_project(self, directory: Path, sources: Mapping[str, bool]) -> NativeGraph:
-        """Install one pinned consumer graph, enabling SCM only for selected packages."""
+    def install(
+        self,
+        requires: tuple[str, ...],
+        sources: Mapping[str, bool],
+        *,
+        lockfile: Path | None = None,
+    ) -> NativeGraph:
+        """Install selected references without generating consumer files."""
         source_args = tuple(
             argument
             for reference, enabled in sources.items()
@@ -383,15 +378,14 @@ class ConanClient:
             Mapping[str, object],
             self.run(
                 "install",
-                str(directory),
+                *_require_args(requires),
                 "--lockfile",
-                str(directory / "conan.lock"),
+                str(lockfile) if lockfile is not None else "",
                 "--build=never",
                 "--conf:host",
                 "*:tools.build:download_source=False",
                 *source_args,
-                "--output-folder",
-                str(directory / "out"),
+                "--envs-generation=false",
                 *self.source_args,
             ),
         )

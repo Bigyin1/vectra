@@ -5,13 +5,12 @@ from pathlib import Path
 
 import pytest
 
+from tests.native_recipes import LocalRecipe
 from vectra._internal.dependency_graph import Graph
-from vectra._internal.recipe import LocalRecipe
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.query import SearchQuery
 from vectra.api.records import LocalRecord, Record, Ref
 from vectra.testing import LocalServer, Sandbox
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_short_name_has_no_representation_fields() -> None:
@@ -94,9 +93,7 @@ def test_legacy_recipe_with_a_range_is_rejected_by_core_ref_graph(
     env = Sandbox(conan_server, tmp_path / "sandbox")
     env.publish(LocalRecord(Ref("shared.stdlib/1.2")))
     folder = tmp_path / "legacy"
-    LocalRecipe(
-        LocalRecord(env.ref("legacy")), ("shared.stdlib/[>=1 <2]",), recipe_file=FIXTURE_RECIPE
-    ).write(folder)
+    LocalRecipe(LocalRecord(env.ref("legacy")), ("shared.stdlib/[>=1 <2]",)).write(folder)
     native = env.catalog._client.export_package(folder)
     ref = Ref(native.root.conanfile.ref.repr_notime())
     with pytest.raises(InvalidPackage, match=r"shared\.stdlib"):

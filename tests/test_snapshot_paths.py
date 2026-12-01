@@ -25,7 +25,7 @@ def test_publish_and_lockfile_stay_in_original_project_after_chdir(
     monkeypatch.chdir(first)
     record = LocalRecord(Ref("test.cpu.be.report/1.0"), files={"result": Path("result")})
     Graph(catalog, record).create_lockfile("deps.lock")
-    graph = Graph(catalog, record, lockfile=Path("deps.lock"), recipe_file=FIXTURE_RECIPE)
+    graph = Graph(catalog, record, lockfile=Path("deps.lock"))
     monkeypatch.chdir(second)
     snapshot = graph.record
     assert isinstance(snapshot, LocalRecord)

@@ -1,4 +1,4 @@
-"""Fixed recipe for record-based fixtures. The fixture data lives in conandata.yml."""
+"""Fixed recipe for record-based fixtures."""
 
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import Ref
@@ -11,3 +11,5 @@ class FixtureRecipe(PackageRecipe):
             ref = Ref(reference)
             self.name = ref.package_name
             self.version = ref.version
+        else:
+            super().init()

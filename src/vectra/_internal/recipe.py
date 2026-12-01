@@ -5,76 +5,80 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import cast
 
 import yaml  # type: ignore[import-untyped]
 
-from ..api.errors import CatalogError, InvalidPackage
+from ..api.errors import CatalogError, Conflict, InvalidPackage
 from ..api.records import LocalRecord, Record, Ref
 from .references import from_conan_reference
 from .types import NativePackage
 
 
-def write_consumer(directory: Path, requirements: tuple[str, ...]) -> None:
-    """Write an anonymous Conan consumer for the given requirements."""
-    directory.mkdir(parents=True, exist_ok=True)
-    content = "[requires]\n" + "\n".join(sorted(set(requirements))) + "\n"
-    (directory / "conanfile.txt").write_text(content)
+def _digest(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as artifact:
+        for chunk in iter(lambda: artifact.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
-class LocalRecipe:
-    """A local package description ready to be written into a staging directory."""
+class Publication:
+    """Snapshot metadata and file digests for the hooks of one authored recipe."""
 
     def __init__(
-        self,
-        record: LocalRecord,
-        requirements: tuple[str, ...] = (),
-        *,
-        recipe_file: Path | None = None,
+        self, recipe_file: Path, record: LocalRecord, requirements: tuple[str, ...]
     ) -> None:
-        self.record = record
-        self.requirements = tuple(sorted(set(requirements)))
         self.recipe_file = recipe_file
+        self.record = record
+        self.requirements = tuple(sorted(requirements))
+        self._digests = {}
+        for name, path in record.files.items():
+            artifact = Path(name)
+            if artifact.is_absolute() or ".." in artifact.parts or not artifact.parts:
+                raise InvalidPackage("Artifact would escape the package directory")
+            self._digests[name] = _digest(path)
+        value = json.loads(record.to_json())
+        if self._digests:
+            value["file_digests"] = self._digests
+        self._record_json = json.dumps(value, sort_keys=True, separators=(",", ":"))
 
-    def write_for_resolution(self, directory: Path) -> None:
-        """Resolve requirements without serializing unfinished local payload or artifacts."""
-        if self.recipe_file is None:
-            write_consumer(directory, self.requirements)
-            return
-        directory.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(self.recipe_file, directory / "conanfile.py")
-        data = {"ref": str(self.record.ref.without_revision()), "requires": list(self.requirements)}
-        (directory / "conandata.yml").write_text(yaml.safe_dump(data), encoding="utf-8")
-
-    def write(self, directory: Path) -> None:
-        if self.recipe_file is None:
-            raise InvalidPackage("Publishing requires a conanfile.py")
-        self.write_for_resolution(directory)
-        (directory / "record.json").write_text(self.record.to_json())
-        if self.record.source is not None:
-            (directory / "source-path.txt").write_text(str(self.record.source))
+    def write_record(self, directory: Path) -> None:
+        (directory / "record.json").write_text(self._record_json)
 
     def copy_files(self, directory: Path) -> None:
-        """Stage publication files and record their SHA-256 without exporting the bytes."""
-        digests = {}
+        directory = directory.resolve()
         for name, path in self.record.files.items():
-            destination = directory / "artifacts" / name
-            if not destination.resolve().is_relative_to((directory / "artifacts").resolve()):
+            destination = directory / name
+            if not destination.resolve().is_relative_to(directory):
                 raise InvalidPackage("Artifact would escape the package directory")
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, destination)
-            digest = hashlib.sha256()
-            with destination.open("rb") as artifact:
-                for chunk in iter(lambda: artifact.read(1024 * 1024), b""):
-                    digest.update(chunk)
-            digests[name] = digest.hexdigest()
-        if digests:
-            metadata = directory / "record.json"
-            value = json.loads(metadata.read_text())
-            value["file_digests"] = digests
-            metadata.write_text(json.dumps(value, sort_keys=True, separators=(",", ":")))
+            if _digest(destination) != self._digests[name]:
+                raise Conflict(f"Artifact changed during publication: {path}")
+
+
+_PUBLICATION: ContextVar[Publication | None] = ContextVar("vectra_publication", default=None)
+
+
+def publication_for(recipe_folder: Path) -> Publication | None:
+    publication = _PUBLICATION.get()
+    if publication is not None and publication.recipe_file.parent == recipe_folder.resolve():
+        return publication
+    return None
+
+
+@contextmanager
+def publishing(publication: Publication) -> Iterator[None]:
+    token = _PUBLICATION.set(publication)
+    try:
+        yield
+    finally:
+        _PUBLICATION.reset(token)
 
 
 class StoredRecipe:

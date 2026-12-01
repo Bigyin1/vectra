@@ -15,8 +15,9 @@ from dulwich.refs import Ref as GitRef
 from dulwich.repo import Repo
 
 from tests.helpers import local_record, resolve_published
+from tests.native_recipes import LocalRecipe
 from vectra._internal.dependency_graph import Graph
-from vectra._internal.recipe import LocalRecipe, StoredRecipe
+from vectra._internal.recipe import StoredRecipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import (
     CatalogError,
@@ -64,7 +65,7 @@ def test_remote_round_trip_external_ci_and_cache_independence(
     assert resolve_published(reader, be.ref) == original_graph
     new_rtl = Record(Ref.from_fields("soc", "cpu", "rtl", "default", "2.0"))
     external = tmp_path / "ci"
-    LocalRecipe(local_record(new_rtl), recipe_file=FIXTURE_RECIPE).write(external)
+    LocalRecipe(local_record(new_rtl)).write(external)
     remote_catalog._client.create_lockfile(external)
     pinned = remote_catalog._client.export(external)
     remote_catalog._client.upload(pinned)
@@ -171,9 +172,7 @@ def test_local_revision_does_not_override_remote_dependency(
     rtl = remote_catalog.publish(FIXTURE_RECIPE, local_record(rtl))
     # A conflicting local-only revision must never enter published requirements.
     rogue = tmp_path / "local-only-revision"
-    LocalRecipe(
-        local_record(Record(rtl.ref, {"local-only": True})), recipe_file=FIXTURE_RECIPE
-    ).write(rogue)
+    LocalRecipe(local_record(Record(rtl.ref, {"local-only": True}))).write(rogue)
     remote_catalog._client.create_lockfile(rogue)
     remote_catalog._client.export(rogue)
     another_be = Record(Ref.from_fields("soc", "cpu", "be", "lib-lef", "5.0"))

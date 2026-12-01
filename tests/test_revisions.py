@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.native_recipes import LocalRecipe
 from vectra._internal.dependency_graph import Graph
-from vectra._internal.recipe import LocalRecipe
 from vectra._internal.references import from_conan_reference, to_conan_reference
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage, NotFound
@@ -128,7 +128,6 @@ def test_external_unpinned_requirements_resolve_independently(
     LocalRecipe(
         root,
         tuple(str(record.ref.without_revision()) for record in leaves),
-        recipe_file=FIXTURE_RECIPE,
     ).write(tmp_path)
     catalog._client.upload(catalog._client.export(tmp_path))
     assert Graph(catalog, root.ref).dependencies() == leaves

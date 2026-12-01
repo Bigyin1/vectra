@@ -5,13 +5,13 @@ from __future__ import annotations
 from dataclasses import replace
 from functools import cached_property
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import TYPE_CHECKING
 
 from ..api.errors import Conflict, InvalidPackage, NotFound
 from ..api.records import LocalRecord, Record, Ref
 from .graph import GraphData, ResolvedConanGraph
-from .recipe import LocalRecipe, StoredRecipe, write_consumer
+from .recipe import Publication, StoredRecipe, publishing
 from .references import from_conan_reference, to_conan_reference
 
 if TYPE_CHECKING:
@@ -57,15 +57,10 @@ class StoredPackage:
 
     def resolved_graph(self, lockfile: Path | None) -> PackageGraph:
         """Resolve the root and dependencies using Conan's exact revision selection."""
-        with TemporaryDirectory(prefix="vectra-resolve-") as temporary:
-            directory = Path(temporary)
-            write_consumer(directory, (str(self.ref),))
-            update = (
-                self.ref.revision is None and lockfile is None and self._client.remote is not None
-            )
-            graph = ResolvedConanGraph(
-                self._client.graph(directory, lockfile=lockfile, update=update)
-            )
+        update = self.ref.revision is None and lockfile is None and self._client.remote is not None
+        graph = ResolvedConanGraph(
+            self._client.graph(requires=(str(self.ref),), lockfile=lockfile, update=update)
+        )
         root = from_conan_reference(graph.direct_references[0])
         return PackageGraph(self._catalog, root, graph)
 
@@ -76,14 +71,11 @@ class StoredPackage:
         fetch_source = with_sources and recipe.has_source
         if not recipe.record.file_names and not fetch_source:
             return recipe.record._with_contents()
-        with TemporaryDirectory(prefix="vectra-install-") as temporary:
-            graph = ResolvedConanGraph(
-                self._client.install(recipe.reference, Path(temporary), with_sources=fetch_source)
-            )
-            package = graph.package(self.ref)
-            ref = from_conan_reference(package.ref.repr_notime())
-            selected = _graph_recipes(graph, known=recipe)[ref]
-            return selected.installed(package, with_sources=fetch_source)
+        graph = ResolvedConanGraph(
+            self._client.install((recipe.reference,), {recipe.reference: fetch_source})
+        )
+        selected = _graph_recipes(graph, known=recipe)[recipe.record.ref]
+        return selected.installed(graph.package(recipe.record.ref), with_sources=fetch_source)
 
 
 class PackageGraph:
@@ -174,19 +166,24 @@ class PackageGraph:
     def _install(self, recipes: list[StoredRecipe], with_sources: bool) -> tuple[Record, ...]:
         selected = {recipe.record.ref for recipe in recipes if with_sources and recipe.has_source}
         sources = {str(ref): ref in selected for ref in self._recipes}
-        with TemporaryDirectory(prefix="vectra-batch-") as temporary:
-            directory = Path(temporary)
-            write_consumer(directory, tuple(recipe.reference for recipe in recipes))
-            self._client.save_lockfile(self.graph.native, directory / "conan.lock")
-            installed = ResolvedConanGraph(self._client.install_project(directory, sources))
-            self._check_install(installed, recipes)
-            return tuple(
-                recipe.installed(
-                    installed.package(recipe.record.ref),
-                    with_sources=with_sources and recipe.has_source,
-                )
-                for recipe in recipes
+        with NamedTemporaryFile(prefix="vectra-", suffix=".lock", delete=False) as temporary:
+            lockfile = Path(temporary.name)
+        try:
+            self._client.save_lockfile(self.graph.native, lockfile)
+            requires = tuple(recipe.reference for recipe in recipes)
+            installed = ResolvedConanGraph(
+                self._client.install(requires, sources, lockfile=lockfile)
             )
+        finally:
+            lockfile.unlink(missing_ok=True)
+        self._check_install(installed, recipes)
+        return tuple(
+            recipe.installed(
+                installed.package(recipe.record.ref),
+                with_sources=with_sources and recipe.has_source,
+            )
+            for recipe in recipes
+        )
 
     def _check_install(self, installed: ResolvedConanGraph, recipes: list[StoredRecipe]) -> None:
         references = set(installed.references)
@@ -215,43 +212,41 @@ class LocalPackage:
         self.lockfile = lockfile.expanduser().absolute() if lockfile is not None else None
         self.record = self._prepare(record)
         self.dependencies = self._references(dependencies)
-        self._recipe_file = recipe_file.expanduser().absolute() if recipe_file is not None else None
+        self._recipe_file = recipe_file.expanduser().resolve() if recipe_file is not None else None
 
     @cached_property
     def graph(self) -> ResolvedConanGraph:
-        recipe = LocalRecipe(
-            self.record, tuple(map(str, self.dependencies)), recipe_file=self._recipe_file
+        update = (
+            self.lockfile is None
+            and self._client.remote is not None
+            and any(dep.revision is None for dep in self.dependencies)
         )
-        with TemporaryDirectory(prefix="vectra-resolve-") as temporary:
-            directory = Path(temporary)
-            recipe.write_for_resolution(directory)
-            update = (
-                self.lockfile is None
-                and self._client.remote is not None
-                and any(dep.revision is None for dep in self.dependencies)
+        requires = () if self._recipe_file is not None else tuple(map(str, self.dependencies))
+        return ResolvedConanGraph(
+            self._client.graph(
+                self._recipe_file, requires=requires, lockfile=self.lockfile, update=update
             )
-            native = self._client.graph(directory, lockfile=self.lockfile, update=update)
-            return ResolvedConanGraph(native)
+        )
 
     @cached_property
     def resolved(self) -> PackageGraph:
         return PackageGraph(self._catalog, self.record, self.graph)
 
     def publish(self) -> Record:
+        if self._recipe_file is None:
+            raise InvalidPackage("Publishing requires a conanfile.py")
         record = self._publication_record()
-        resolved = self.resolved.graph if self.dependencies else None
-        recipe = LocalRecipe(
-            record, tuple(map(str, self.dependencies)), recipe_file=self._recipe_file
-        )
-        with TemporaryDirectory(prefix="vectra-publish-") as temporary:
-            directory = Path(temporary)
-            recipe.write(directory)
-            recipe.copy_files(directory)
+        publication = Publication(self._recipe_file, record, tuple(map(str, self.dependencies)))
+        with (
+            publishing(publication),
+            TemporaryDirectory(prefix="vectra-publish-") as temporary,
+        ):
+            output = Path(temporary)
             lockfile = self.lockfile
-            if resolved is not None:
-                lockfile = directory / "conan.lock"
-                self._client.save_lockfile(resolved.native, lockfile)
-            return self._export(directory, lockfile=lockfile)
+            if self.dependencies:
+                lockfile = output / "conan.lock"
+                self._client.save_lockfile(self.resolved.graph.native, lockfile)
+            return self._export(self._recipe_file, output, lockfile=lockfile)
 
     def _prepare(self, record: LocalRecord) -> LocalRecord:
         if not isinstance(record, LocalRecord):
@@ -291,8 +286,8 @@ class LocalPackage:
                 raise InvalidPackage("Git source path must be a repository directory")
         return replace(self.record, source=source, files=files)
 
-    def _export(self, directory: Path, *, lockfile: Path | None) -> Record:
-        native = self._client.export_package(directory, lockfile=lockfile)
+    def _export(self, path: Path, output: Path, *, lockfile: Path | None) -> Record:
+        native = self._client.export_package(path, lockfile=lockfile, output=output)
         reference = native.root.ref
         if reference is None:
             raise InvalidPackage("Conan did not return the exported recipe reference")

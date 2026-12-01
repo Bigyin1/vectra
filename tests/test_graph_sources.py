@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.native_recipes import LocalRecipe
 from vectra._internal.dependency_graph import Graph
-from vectra._internal.recipe import LocalRecipe
 from vectra._internal.types import NativeGraph
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, Conflict, InvalidPackage
@@ -71,8 +71,9 @@ def test_sources_and_files_are_fetched_once_without_project_lockfile(
         for record in graph.records
         if isinstance(record, Record)
     )
-    assert "vectra-batch-" not in capsys.readouterr().err
+    assert "vectra-" not in capsys.readouterr().err
     assert len(calls) == 1 and calls[0][0] == "install"
+    assert calls[0].count("--requires") == 2 and "--output-folder" not in calls[0]
     assert not Path(calls[0][calls[0].index("--lockfile") + 1]).exists()
 
 
@@ -115,11 +116,13 @@ def test_failed_batch_can_be_retried(
         dependencies=(dependency.ref,),
     )
 
-    def fail(_directory: Path, _sources: Mapping[str, bool]) -> NativeGraph:
+    def fail(
+        _requires: tuple[str, ...], _sources: Mapping[str, bool], **_kwargs: Path
+    ) -> NativeGraph:
         raise CatalogError("temporary failure")
 
     with monkeypatch.context() as patch:
-        patch.setattr(catalog._client, "install_project", fail)
+        patch.setattr(catalog._client, "install", fail)
         with pytest.raises(CatalogError, match="temporary failure"):
             graph.get_with_sources((dependency.ref,))
     assert graph.get_with_sources((dependency.ref,))[0].source is not None
@@ -139,10 +142,12 @@ def test_install_must_match_the_resolved_references(
     graph = Graph(catalog, root, dependencies=(requested.ref,))
     wrong = Graph(catalog, root, dependencies=(unexpected.ref,))
 
-    def changed(_directory: Path, _sources: Mapping[str, bool]) -> NativeGraph:
+    def changed(
+        _requires: tuple[str, ...], _sources: Mapping[str, bool], **_kwargs: Path
+    ) -> NativeGraph:
         return wrong._package.graph.native
 
-    monkeypatch.setattr(catalog._client, "install_project", changed)
+    monkeypatch.setattr(catalog._client, "install", changed)
     with pytest.raises(Conflict, match="resolved graph"):
         graph.get_with_sources((requested.ref,))
 
@@ -154,9 +159,7 @@ def test_unpinned_external_requirement_stays_at_resolved_revision(
         FIXTURE_RECIPE, LocalRecord(Ref.from_fields("soc", "leaf", "rtl", "default", "1.0"))
     )
     parent = Ref.from_fields("soc", "parent", "rtl", "default", "1.0")
-    LocalRecipe(
-        LocalRecord(parent, source=checkout), (str(leaf.ref),), recipe_file=FIXTURE_RECIPE
-    ).write(tmp_path / "external")
+    LocalRecipe(LocalRecord(parent, source=checkout), (str(leaf.ref),)).write(tmp_path / "external")
     native = catalog._client.export_package(tmp_path / "external")
     assert native.root.ref is not None
     catalog._client.upload(native.root.ref.repr_notime())
@@ -165,9 +168,7 @@ def test_unpinned_external_requirement_stays_at_resolved_revision(
         LocalRecord(Ref.from_fields("soc", "top", "rtl", "default", "1.0")),
         dependencies=(parent,),
     )
-    LocalRecipe(LocalRecord(leaf.ref, {"new": "revision"}), recipe_file=FIXTURE_RECIPE).write(
-        tmp_path / "new-leaf"
-    )
+    LocalRecipe(LocalRecord(leaf.ref, {"new": "revision"})).write(tmp_path / "new-leaf")
     catalog._client.upload(catalog._client.export(tmp_path / "new-leaf"))
     assert graph.get_with_sources((parent,))[0].source is not None
     assert catalog.get(leaf.ref).ref == leaf.ref
@@ -215,9 +216,7 @@ def test_metadata_only_record_is_not_installed_with_source_packages(
     catalog: Catalog, checkout: Path, tmp_path: Path
 ) -> None:
     metadata = Ref.from_fields("soc", "meta", "run", "default", "1.0")
-    LocalRecipe(LocalRecord(metadata, {"meta": True}), recipe_file=FIXTURE_RECIPE).write(
-        tmp_path / "recipe-only"
-    )
+    LocalRecipe(LocalRecord(metadata, {"meta": True})).write(tmp_path / "recipe-only")
     catalog._client.upload(catalog._client.export(tmp_path / "recipe-only"))
     dependency = catalog.publish(
         FIXTURE_RECIPE,

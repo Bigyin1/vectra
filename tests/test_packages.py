@@ -11,8 +11,9 @@ import yaml  # type: ignore[import-untyped]
 from dulwich.repo import Repo
 
 from tests.helpers import local_record, resolve_published
+from tests.native_recipes import LocalRecipe
 from vectra._internal.dependency_graph import Graph
-from vectra._internal.recipe import LocalRecipe, StoredRecipe
+from vectra._internal.recipe import StoredRecipe
 from vectra._internal.types import declared_requirements
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage, NotFound
@@ -225,7 +226,7 @@ def test_recipe_declares_requires_and_conandata_tracks_scm(
 
 def test_native_conandata_requirements_can_be_inspected(catalog: Catalog, tmp_path: Path) -> None:
     record = LocalRecord(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))
-    LocalRecipe(record, recipe_file=FIXTURE_RECIPE).write(tmp_path)
+    LocalRecipe(record).write(tmp_path)
     (tmp_path / "conanfile.py").write_text(
         "from conan import ConanFile\nclass Package(ConanFile):\n"
         "    def requirements(self):\n"
@@ -248,7 +249,7 @@ def test_absent_or_empty_scm_does_not_request_sources(
     tmp_path: Path, scm: dict[str, object] | None
 ) -> None:
     record = LocalRecord(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))
-    LocalRecipe(record, recipe_file=FIXTURE_RECIPE).write(tmp_path)
+    LocalRecipe(record).write(tmp_path)
     (tmp_path / "conandata.yml").write_text(yaml.safe_dump({"scm": scm}))
     assert not StoredRecipe(tmp_path, reference=str(record.ref)).has_source
 
@@ -270,7 +271,7 @@ def test_conan_reports_missing_scm_coordinates_when_sources_are_requested(
 
 def test_conan_reports_invalid_requires_during_resolution(catalog: Catalog, tmp_path: Path) -> None:
     record = LocalRecord(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))
-    LocalRecipe(record, ("not-a-reference",), recipe_file=FIXTURE_RECIPE).write(tmp_path)
+    LocalRecipe(record, ("not-a-reference",)).write(tmp_path)
     assert StoredRecipe(tmp_path, reference=str(record.ref)).record.ref == record.ref
     with pytest.raises(CatalogError, match="require"):
         catalog._client.graph(tmp_path)
@@ -284,8 +285,8 @@ def test_exported_recipe_omits_publisher_paths_and_has_stable_revision(
     ref = Ref.from_fields("soc", "cpu", "rtl", "default", "1.0")
     first = tmp_path / "first-recipe"
     second = tmp_path / "second-recipe"
-    LocalRecipe(LocalRecord(ref, source=checkout), recipe_file=FIXTURE_RECIPE).write(first)
-    LocalRecipe(LocalRecord(ref, source=relocated), recipe_file=FIXTURE_RECIPE).write(second)
+    LocalRecipe(LocalRecord(ref, source=checkout)).write(first)
+    LocalRecipe(LocalRecord(ref, source=relocated)).write(second)
     assert str(relocated) not in (second / "conanfile.py").read_text()
     assert (second / "source-path.txt").read_text() == str(relocated)
     assert (

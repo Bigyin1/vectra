@@ -54,5 +54,6 @@ def test_materialize_uses_published_requirements_without_project_lock(
     monkeypatch.setattr(catalog._client, "run", track)
     package = catalog.get(record.ref)
     assert package.files["cpu.lib"].read_text() == artifact.read_text()
+    assert {path.name for path in caller.iterdir()} == {"conan.lock"}
     assert sum(args[0] == "install" for args in operations) == 1
     assert not any(args[:2] == ("graph", "info") or args[0] == "lock" for args in operations)

@@ -10,8 +10,8 @@ from pathlib import Path
 import pytest
 
 from tests.helpers import local_record, resolve_published
+from tests.native_recipes import LocalRecipe
 from vectra._internal.dependency_graph import Graph
-from vectra._internal.recipe import LocalRecipe
 from vectra._internal.references import (
     from_conan_reference,
     to_conan_reference,
@@ -200,9 +200,7 @@ def test_external_ci_recipe_is_readable(conan_catalog: Catalog, tmp_path: Path) 
     )
     rtl = conan_catalog.publish(FIXTURE_RECIPE, local_record(rtl))
     build = tmp_path / "external-ci"
-    LocalRecipe(local_record(be), (to_conan_reference(rtl.ref),), recipe_file=FIXTURE_RECIPE).write(
-        build
-    )
+    LocalRecipe(local_record(be), (to_conan_reference(rtl.ref),)).write(build)
     cli = conan_catalog._client
     cli.run(
         "lock",
