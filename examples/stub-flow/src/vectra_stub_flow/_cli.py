@@ -14,7 +14,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage
 
 from .packages import StageName
-from .runtime import Stage, lint_stage, publish_stage
+from .runtime import ContextT, Stage, lint_stage, publish_stage
 
 RecipePath = Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)]
 
@@ -42,7 +42,7 @@ def _stage_value(stage: str | None) -> str | None:
     return stage.value if isinstance(stage, StageName) else stage
 
 
-def downstream_app(help_text: str, stages: tuple[Stage, ...]) -> typer.Typer:
+def downstream_app(help_text: str, stages: tuple[Stage[ContextT], ...]) -> typer.Typer:
     app = team_app(help_text)
     by_name = {stage.result.stage.value: stage for stage in stages}
     for stage in stages:
@@ -63,7 +63,7 @@ def downstream_app(help_text: str, stages: tuple[Stage, ...]) -> typer.Typer:
     return app
 
 
-def _register(app: typer.Typer, stage: Stage) -> None:
+def _register(app: typer.Typer, stage: Stage[ContextT]) -> None:
     name = stage.result.stage
 
     @app.command(name.value, help=f"Run and publish {name.value}.")

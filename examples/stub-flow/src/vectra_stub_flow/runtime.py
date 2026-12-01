@@ -8,7 +8,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TypeAlias
+from typing import Generic, TypeAlias, TypeVar
 
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
@@ -20,22 +20,46 @@ from .packages import StageName, ToolPackage
 
 InputPackage: TypeAlias = RtlPackage | ToolPackage
 ExtraInputs: TypeAlias = tuple[dict[str, JSON], tuple[Ref, ...]]
+PackageT = TypeVar("PackageT", bound=InputPackage)
+
+
+def _package_stage(package_type: type[PackageT]) -> StageName:
+    return package_type.stage if issubclass(package_type, ToolPackage) else StageName.RTL
 
 
 @dataclass(frozen=True)
-class Stage:
+class StageContext:
+    """Resolved package inputs for one downstream stage invocation."""
+
+    _catalog: Catalog
+    rtl_ref: Ref
+    upstream: Mapping[StageName, InputPackage]
+    stage_dependencies: tuple[Record, ...]
+
+    def upstream_package(self, package_type: type[PackageT]) -> PackageT:
+        """Return the upstream package as the requested typed wrapper."""
+        name = _package_stage(package_type)
+        package = self.upstream.get(name)
+        if not isinstance(package, package_type):
+            raise InvalidPackage(f"Stage context does not contain upstream {name.value!r}")
+        return package
+
+
+ContextT = TypeVar("ContextT", bound=StageContext)
+
+
+@dataclass(frozen=True)
+class Stage(Generic[ContextT]):
+    """Declare the upstream packages, context and preparation for a tool stage."""
+
     result: type[ToolPackage]
     parents: tuple[type[InputPackage], ...]
-    prepare: Callable[[Catalog, Ref], ExtraInputs] | None = None
+    context_type: type[ContextT]
+    prepare: Callable[[ContextT], ExtraInputs] | None = None
 
 
-def _stage_inputs(
-    catalog: Catalog, recipe: PackageRecipe, stage: Stage
-) -> tuple[Ref, dict[StageName, InputPackage], tuple[Record, ...]]:
-    parents = {
-        parent.stage if issubclass(parent, ToolPackage) else StageName.RTL: parent
-        for parent in stage.parents
-    }
+def _stage_context(catalog: Catalog, recipe: PackageRecipe, stage: Stage[ContextT]) -> ContextT:
+    parents = {_package_stage(parent): parent for parent in stage.parents}
     if recipe.upstream.keys() != parents.keys():
         expected = tuple(name.value for name in parents)
         raise InvalidPackage(
@@ -54,7 +78,7 @@ def _stage_inputs(
     if len(roots) != 1:
         raise InvalidPackage("Stage inputs come from different RTL releases")
     own_inputs = tuple(dependencies[Ref(value)] for value in recipe.requires_packages)
-    return roots.pop(), packages, own_inputs
+    return stage.context_type(catalog, roots.pop(), packages, own_inputs)
 
 
 def input_summary(
@@ -70,23 +94,28 @@ def input_summary(
 
 
 def _stage_report(
-    catalog: Catalog, recipe: PackageRecipe, stage: Stage
+    catalog: Catalog, recipe: PackageRecipe, stage: Stage[ContextT]
 ) -> tuple[Ref, dict[str, JSON], tuple[Ref, ...]]:
-    rtl, inputs, own_inputs = _stage_inputs(catalog, recipe, stage)
+    context = _stage_context(catalog, recipe, stage)
     report: dict[str, JSON] = {
         "stage": stage.result.stage.value,
-        "rtl_anchor": str(rtl),
-        "upstream": {name.value: input_summary(package) for name, package in inputs.items()},
+        "rtl_anchor": str(context.rtl_ref),
+        "upstream": {
+            name.value: input_summary(package) for name, package in context.upstream.items()
+        },
         "stage_dependencies": {
-            package.ref.package_name: input_summary(package) for package in own_inputs
+            package.ref.package_name: input_summary(package)
+            for package in context.stage_dependencies
         },
     }
-    requirements = tuple(package.ref for package in (*inputs.values(), *own_inputs))
+    requirements = tuple(
+        package.ref for package in (*context.upstream.values(), *context.stage_dependencies)
+    )
     if stage.prepare is not None:
-        extra, refs = stage.prepare(catalog, rtl)
+        extra, refs = stage.prepare(context)
         report.update(extra)
         requirements += refs
-    return rtl, report, requirements
+    return context.rtl_ref, report, requirements
 
 
 def _run_tool_stub(
@@ -99,7 +128,7 @@ def _run_tool_stub(
     return files
 
 
-def publish_stage(catalog: Catalog, recipe: PackageRecipe, stage: Stage) -> Record:
+def publish_stage(catalog: Catalog, recipe: PackageRecipe, stage: Stage[ContextT]) -> Record:
     rtl, report, requirements = _stage_report(catalog, recipe, stage)
     result = stage.result
     output = result.stage.ref(rtl.namespace, rtl.component, version=rtl.version)
@@ -110,7 +139,7 @@ def publish_stage(catalog: Catalog, recipe: PackageRecipe, stage: Stage) -> Reco
         return recipe.publish(catalog, record=record, dependencies=requirements)
 
 
-def lint_stage(catalog: Catalog, recipe: PackageRecipe, stage: Stage) -> dict[str, JSON]:
+def lint_stage(catalog: Catalog, recipe: PackageRecipe, stage: Stage[ContextT]) -> dict[str, JSON]:
     """Describe the same inputs that a stage would use for publication."""
     _, report, _ = _stage_report(catalog, recipe, stage)
     return report

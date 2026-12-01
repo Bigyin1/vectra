@@ -100,7 +100,15 @@ layout = LayoutPackage(catalog.get(Ref("demo.soc.be.lib-lef/1.0")))
 print(rtl.metadata, layout.gds, layout.liberty, layout.lef)
 ```
 
-Стадии объявляют входные и выходные типы пакетов. Имена стадий, команд и типов
+Стадии DFT и backend объявляют входные и выходные типы пакетов и класс
+контекста. Контекст содержит точную ссылку на выпуск RTL, типизированные
+входы `upstream` и собственные зависимости стадии. Например, из
+`context.upstream_package(ScanTclPackage)` можно получить путь к scan Tcl.
+`DftContext` строит список RTL для вставки DFT, а `BackendContext` подбирает
+макроблоки и предоставляет LIB/LEF для синтеза и LIB/LEF/GDS для
+физической реализации.
+
+Имена стадий, команд и типов
 артефактов внутри flow заданы через `StageName`, `Team` и `ArtifactType`.
 В рецептах поля `stage` и ключи `upstream` используют `StageName`. В JSON
 и именах команд сохраняются строковые значения, например `synth`. Метод

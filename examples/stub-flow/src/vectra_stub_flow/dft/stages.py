@@ -1,8 +1,6 @@
-"""DFT stage definitions and source preparation."""
+"""DFT stage declarations."""
 
-from vectra.api.catalog import Catalog
-from vectra.api.records import Ref
-from vectra.api.rtl import RtlPackage, source_list
+from vectra.api.rtl import RtlPackage
 
 from ..packages import (
     DftRtlPackage,
@@ -11,16 +9,16 @@ from ..packages import (
     NetlistPackage,
     ScanTclPackage,
 )
-from ..runtime import ExtraInputs, Stage
-
-
-def _dft_sources(catalog: Catalog, rtl: Ref) -> ExtraInputs:
-    sources = source_list(catalog, rtl, exclude_macros=True)
-    return {"sources": [path.name for path in sources.files]}, ()
-
+from ..runtime import Stage
+from .context import DftContext
 
 STAGES = (
-    Stage(DftRtlPackage, (RtlPackage,), _dft_sources),
-    Stage(ScanTclPackage, (NetlistPackage,)),
-    Stage(DftSimulationPackage, (LayoutPackage,)),
+    Stage(
+        DftRtlPackage,
+        (RtlPackage,),
+        context_type=DftContext,
+        prepare=DftContext.insertion_inputs,
+    ),
+    Stage(ScanTclPackage, (NetlistPackage,), context_type=DftContext),
+    Stage(DftSimulationPackage, (LayoutPackage,), context_type=DftContext),
 )
