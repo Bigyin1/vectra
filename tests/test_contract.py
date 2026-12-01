@@ -98,12 +98,6 @@ def test_diamond_has_one_record_per_ref_and_exact_edges(catalog: Catalog) -> Non
         left,
         right,
     )
-    assert Graph(catalog, Ref.from_fields(**root.ref.to_dict())).dependencies(
-        filters=SearchQuery(component="left")
-    ) == (left,)
-    assert not Graph(catalog, Ref.from_fields(**root.ref.to_dict())).dependencies(
-        filters=SearchQuery(component="absent")
-    )
     assert resolve_published(catalog, shared.ref).records == (shared,)
 
 

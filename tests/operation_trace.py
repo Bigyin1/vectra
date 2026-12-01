@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from http import HTTPStatus
@@ -15,7 +15,6 @@ from requests import PreparedRequest, Response, Session
 
 from vectra._internal.client import ConanClient
 from vectra._internal.recipe import StoredRecipe
-from vectra._internal.types import NativePackage
 
 
 @dataclass
@@ -78,10 +77,13 @@ def trace_operations() -> Iterator[OperationTrace]:
         directory: Path,
         *,
         reference: str,
-        native: NativePackage | None = None,
+        conan_data: Mapping[str, object] | None = None,
+        is_editable: bool = False,
     ) -> None:
         trace._recipes.append(reference)
-        originals[1](recipe, directory, reference=reference, native=native)
+        originals[1](
+            recipe, directory, reference=reference, conan_data=conan_data, is_editable=is_editable
+        )
 
     def send(session: Session, request: PreparedRequest, **kwargs: object) -> Response:
         response = originals[2](session, request, **kwargs)

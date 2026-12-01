@@ -14,12 +14,10 @@ class NativeReference(Protocol):
     @property
     def name(self) -> str: ...
 
-    @property
-    def version(self) -> object: ...
+    def repr_notime(self) -> str: ...
 
-    @property
-    def revision(self) -> str | None: ...
 
+class NativeBinaryReference(Protocol):
     def repr_notime(self) -> str: ...
 
 
@@ -61,6 +59,9 @@ class NativePackage(Protocol):
     def ref(self) -> NativeReference: ...
 
     @property
+    def pref(self) -> NativeBinaryReference: ...
+
+    @property
     def recipe_folder(self) -> str | None: ...
 
     @property
@@ -92,12 +93,6 @@ class NativeNode(Protocol):
     @property
     def conanfile(self) -> NativePackage: ...
 
-    @property
-    def package_id(self) -> str | None: ...
-
-    @property
-    def prev(self) -> str | None: ...
-
 
 class NativeGraph(Protocol):
     @property
@@ -107,8 +102,6 @@ class NativeGraph(Protocol):
     def nodes(self) -> Sequence[NativeNode]: ...
 
     def report_graph_error(self) -> None: ...
-
-    def serialize(self) -> dict[str, object]: ...
 
 
 def declared_requirements(recipe: NativePackage) -> tuple[str, ...]:

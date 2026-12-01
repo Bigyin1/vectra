@@ -12,7 +12,6 @@ from tests.helpers import locked_recipe, rtl_recipe
 from vectra._internal.dependency_graph import Graph
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, Conflict, InvalidPackage
-from vectra.api.query import SearchQuery
 from vectra.api.records import LocalRecord, Record, Ref
 from vectra.api.workspace import Workspace
 from vectra.testing import git_commit
@@ -101,7 +100,7 @@ def test_native_discovery_supplies_working_sources_instead_of_cached_sources(
     assert catalog.get(rtl.ref).is_editable
 
 
-def test_mixed_graph_batches_only_cached_packages_and_supports_filters(
+def test_mixed_graph_batches_cached_and_editable_packages(
     *,
     catalog: Catalog,
     rtl: Record,
@@ -119,7 +118,7 @@ def test_mixed_graph_batches_only_cached_packages_and_supports_filters(
     monkeypatch.chdir(workspace.path.parent)
     graph = Graph(catalog, parent.ref)
     with patch.object(catalog._client, "run", wraps=catalog._client.run) as commands:
-        selected = graph.get_with_sources(filters=SearchQuery(component="cpu"))
+        selected = graph.get_with_sources((rtl.ref.without_revision(),))
         assert len(selected) == 1 and selected[0].source == source
         assert selected[0].is_editable
         assert not commands.call_args_list
@@ -226,7 +225,7 @@ def test_a_cached_snapshot_does_not_silently_switch_to_new_editables(
     monkeypatch.chdir(workspace.path.parent)
     with pytest.raises(Conflict, match="Workspace changed"):
         snapshot.get_with_sources()
-    ready = Graph(catalog, parent.ref).get_with_sources(filters=SearchQuery(component="cpu"))
+    ready = Graph(catalog, parent.ref).get_with_sources((rtl.ref.without_revision(),))
     assert ready[0].is_editable and ready[0].source == source
 
 

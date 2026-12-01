@@ -38,14 +38,12 @@ def test_full_tree(
 
 
 def incremental_fetch(graph: Graph) -> tuple[Record, ...]:
-    selected = graph.ordered_refs(graph.requirements[-1])
+    root = graph.requirements[-1]
+    selected = (*(record.ref for record in graph.dependencies(root)), root)
     first = graph.get_with_sources(selected)
-    remaining = tuple(
-        ref for ref in graph.ordered_refs(graph.record.ref)[:-1] if ref not in selected
-    )
-    rest = graph.get_with_sources(remaining)
+    all_records = graph.get_with_sources()
     assert graph.get_with_sources(selected) == first
-    return first + rest
+    return all_records
 
 
 @pytest.mark.parametrize("state", ["cold", "disk"])

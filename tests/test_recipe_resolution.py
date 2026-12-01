@@ -11,7 +11,6 @@ from tests.native_recipes import LocalRecipe
 from vectra._internal.dependency_graph import Graph
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
-from vectra.api.query import SearchQuery
 from vectra.api.records import LocalRecord, Record, Ref
 from vectra.testing import LocalServer
 from vectra.testing.catalog import FIXTURE_RECIPE
@@ -89,28 +88,14 @@ def test_unpinned_graph_resolves_before_metadata_reads(
         assert "--update" not in commands.call_args.args
 
 
-def test_revision_filter_on_floating_requirements_uses_latest(
-    catalog: Catalog, tmp_path: Path
-) -> None:
+def test_floating_requirements_use_latest_revision(catalog: Catalog, tmp_path: Path) -> None:
     ref = Ref("soc.leaf.rtl.default/1.0")
-    first = catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, {"generation": 1}))
+    catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, {"generation": 1}))
     root = LocalRecord(Ref("soc.external.rtl.default/1.0"))
     LocalRecipe(root, (str(ref),)).write(tmp_path / "recipe")
     catalog._client.upload(catalog._client.export(tmp_path / "recipe"))
     second = catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, {"generation": 2}))
-    assert Graph(catalog, root.ref).dependencies(
-        filters=SearchQuery(revision=second.ref.revision)
-    ) == (second,)
-    assert (
-        Graph(catalog, root.ref).dependencies(filters=SearchQuery(revision=first.ref.revision))
-        == ()
-    )
-    assert (
-        Graph(catalog, root.ref).dependencies(
-            filters=SearchQuery(component="other", revision=first.ref.revision)
-        )
-        == ()
-    )
+    assert Graph(catalog, root.ref).dependencies() == (second,)
 
 
 def test_cache_errors_do_not_trigger_remote_fallback(catalog: Catalog) -> None:

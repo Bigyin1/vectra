@@ -128,9 +128,7 @@ class ConanClient:
             raise Conflict("Dependency requirements conflict") from exc
         except GraphLoopError as exc:
             raise InvalidPackage("Dependency graph contains a cycle") from exc
-        except ConanException as exc:
-            raise self._command_error(arguments, exc) from exc
-        except OSError as exc:
+        except (ConanException, OSError) as exc:
             raise self._command_error(arguments, exc) from exc
 
     def _command_error(self, arguments: tuple[str, ...], error: Exception) -> CatalogError:
@@ -139,6 +137,8 @@ class ConanClient:
             return InvalidPackage(message)
         if "not in lockfile" in message:
             return InvalidPackage("Recipe dependency is absent from its lockfile")
+        if "Duplicated requirement:" in message:
+            return InvalidPackage("Duplicate dependency")
         if "not found" in message.lower():
             return NotFound("A required package is unavailable")
         operation = {
@@ -157,7 +157,6 @@ class ConanClient:
 
     def _api(self, workspace: Path | None = None) -> _API:
         conan = ConanAPI(cache_folder=str(self.home))
-        Cli(conan).add_commands()
         if workspace is not None:
             # Conan 2.34 discovers workspaces only from cwd; bind an explicit path here.
             conan.workspace._folder = str(workspace)
@@ -166,6 +165,7 @@ class ConanClient:
 
     def _execute(self, arguments: tuple[str, ...], *, workspace: Path | None = None) -> object:
         conan = self._api(workspace)
+        Cli(conan).add_commands()
         try:
             result = conan.command.run(
                 [
@@ -200,9 +200,6 @@ class ConanClient:
     def index(self, pattern: str) -> dict[str, RecipeRevisions]:
         source = ("--remote", self.remote) if self.remote else ()
         result = cast(Mapping[str, object], self.run("list", pattern, *source))
-        return self._entries(result)
-
-    def _entries(self, result: Mapping[str, object]) -> dict[str, RecipeRevisions]:
         try:
             groups = RecipeIndex.model_validate(result["results"]).root
         except (ValidationError, KeyError) as exc:
@@ -218,29 +215,19 @@ class ConanClient:
 
     def download_recipe(self, reference: str) -> Path:
         """Use the cached exact revision, downloading only when it is absent."""
-        try:
-            return self.cache_path(reference)
-        except NotFound:
-            if self.remote is None:
-                raise
-        result = cast(
-            Mapping[str, object],
-            self.run("download", reference, "--only-recipe", "--remote", self.remote),
-        )
-        entries = self._entries(result)
-        logical, _, revision = reference.partition("#")
-        if logical not in entries or revision not in entries[logical].revisions:
-            raise NotFound(reference)
-        return self.cache_path(reference)
+        return self._download(reference, "--only-recipe")
 
     def download_binary(self, reference: str) -> Path:
         """Fetch a selected binary without installing its dependencies."""
+        return self._download(reference)
+
+    def _download(self, reference: str, *options: str) -> Path:
         try:
             return self.cache_path(reference)
         except NotFound:
             if self.remote is None:
                 raise
-        self.run("download", reference, "--remote", self.remote)
+        self.run("download", reference, *options, "--remote", self.remote)
         return self.cache_path(reference)
 
     def cache_path(self, reference: str) -> Path:

@@ -151,3 +151,23 @@ class Design(PackageRecipe):
 
     catalog._client.create_lockfile(recipe.lockfile.parent)
     assert recipe.dependency_packages(catalog)[dependency].ref == second.ref
+
+
+@pytest.mark.conan_remote
+def test_get_files_uses_only_the_requested_package_metadata(
+    catalog: Catalog, tmp_path: Path
+) -> None:
+    leaf = catalog.publish(FIXTURE_RECIPE, LocalRecord(Ref("demo.leaf/1.0")))
+    output = tmp_path / "report.txt"
+    output.write_text("result")
+    root = catalog.publish(
+        FIXTURE_RECIPE,
+        LocalRecord(Ref("demo.root/1.0"), files={output.name: output}),
+        dependencies=(leaf.ref,),
+    )
+    leaf_metadata = catalog._client.cache_path(str(leaf.ref)) / "record.json"
+    leaf_metadata.write_text("{}")
+
+    assert catalog.get(root.ref).files[output.name].read_text() == "result"
+    with pytest.raises(InvalidPackage, match="Unsupported record format"):
+        catalog.info(leaf.ref)

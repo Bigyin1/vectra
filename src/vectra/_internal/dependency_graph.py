@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..api.errors import InvalidPackage
-from ..api.query import SearchQuery
 from ..api.records import LocalRecord, Record, Ref
 
 if TYPE_CHECKING:
@@ -43,7 +42,6 @@ class Graph:
         self._records, self._dependencies = self._package.result
         self._root_ref = self._package.record.ref
         self._index = {record.ref: record for record in self._records}
-        self._orders: dict[tuple[Ref, tuple[Ref, ...]], tuple[Ref, ...]] = {}
 
     @property
     def catalog(self) -> Catalog:
@@ -69,21 +67,14 @@ class Graph:
         _ = self.record
         return self._index[ref]
 
-    def dependencies(
-        self,
-        ref: Ref | None = None,
-        *,
-        transitive: bool = False,
-        filters: SearchQuery | None = None,
-    ) -> tuple[Record, ...]:
-        """Read dependencies without I/O; transitive results exclude the root, leaves first."""
+    def dependencies(self, ref: Ref | None = None) -> tuple[Record, ...]:
+        """Read direct dependencies of a node without fetching package contents."""
         root = self.record.ref
         selected = root if ref is None else self._package.resolve_ref(ref)
         records = []
-        targets = self.ordered_refs(selected)[:-1] if transitive else self._neighbors[selected]
-        for target in targets:
+        for target in self._neighbors[selected]:
             record = self._index[target]
-            if isinstance(record, Record) and (filters is None or filters.matches(record)):
+            if isinstance(record, Record):
                 records.append(record)
         return tuple(records)
 
@@ -99,36 +90,18 @@ class Graph:
         """Save the resolved graph through Conan."""
         return self._package.create_lockfile(path)
 
-    def get(
-        self,
-        refs: tuple[Ref, ...] | None = None,
-        *,
-        filters: SearchQuery | None = None,
-    ) -> tuple[Record, ...]:
-        """Fetch selected files, or all registry/editable nodes in dependency-first order."""
-        return self._get(refs, filters, with_sources=False)
+    def get(self, refs: tuple[Ref, ...] | None = None) -> tuple[Record, ...]:
+        """Fetch files for the given references or all resolved packages in Conan order."""
+        return self._get(refs, with_sources=False)
 
-    def get_with_sources(
-        self,
-        refs: tuple[Ref, ...] | None = None,
-        *,
-        filters: SearchQuery | None = None,
-    ) -> tuple[Record, ...]:
-        """Fetch files and sources; omitted refs select registry/editable nodes, leaves first."""
-        return self._get(refs, filters, with_sources=True)
+    def get_with_sources(self, refs: tuple[Ref, ...] | None = None) -> tuple[Record, ...]:
+        """Fetch files and sources for the given references or all resolved packages."""
+        return self._get(refs, with_sources=True)
 
-    def _get(
-        self, refs: tuple[Ref, ...] | None, filters: SearchQuery | None, *, with_sources: bool
-    ) -> tuple[Record, ...]:
-        if refs is None:
-            refs = tuple(
-                record.ref
-                for record in self.ordered_records(self._root_ref)
-                if isinstance(record, Record)
-            )
-        if filters is not None:
-            refs = tuple(ref for ref in refs if filters.matches(self.info(ref)))
-        return self._package.fetch(refs, with_sources=with_sources)
+    def _get(self, refs: tuple[Ref, ...] | None, *, with_sources: bool) -> tuple[Record, ...]:
+        _ = self.record
+        selected = self._package.topological_refs if refs is None else refs
+        return self._package.fetch(selected, with_sources=with_sources)
 
     @property
     def edges(self) -> tuple[tuple[Ref, Ref], ...]:
@@ -142,36 +115,3 @@ class Graph:
         for source, target in self._dependencies:
             neighbors[source].append(target)
         return neighbors
-
-    def ordered_refs(self, root: Ref, *, stop_at: tuple[Ref, ...] = ()) -> tuple[Ref, ...]:
-        """Filter Conan's topological order, treating stop_at references as leaves."""
-        _ = self.record
-        root = self._package.resolve_ref(root)
-        stops = tuple(self._package.resolve_ref(ref) for ref in stop_at)
-        key = (root, tuple(sorted(set(stops))))
-        if key not in self._orders:
-            self._orders[key] = self._order(root, key[1])
-        return self._orders[key]
-
-    def ordered_records(
-        self, root: Ref, *, stop_at: tuple[Ref, ...] = ()
-    ) -> tuple[LocalRecord | Record, ...]:
-        """Return records in the same dependency-first order as ordered_refs."""
-        return tuple(self.info(ref) for ref in self.ordered_refs(root, stop_at=stop_at))
-
-    def _order(self, root: Ref, stop_at: tuple[Ref, ...]) -> tuple[Ref, ...]:
-        stops = set(stop_at)
-        if root in stops:
-            raise InvalidPackage("Stop references must be dependencies of the root")
-        reachable: set[Ref] = set()
-        pending = [root]
-        while pending:
-            ref = pending.pop()
-            if ref in reachable:
-                continue
-            reachable.add(ref)
-            if ref not in stops:
-                pending.extend(self._neighbors[ref])
-        if not stops.issubset(reachable):
-            raise InvalidPackage("A stop reference is hidden or unreachable from the root")
-        return tuple(ref for ref in self._package.topological_refs if ref in reachable)

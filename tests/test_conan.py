@@ -135,9 +135,6 @@ def test_conan_round_trip_search_and_project_lockfile(
     assert tuple(sorted(expected.edges)) == ((be.ref, rtl.ref),)
     assert len(expected.records) == 2
     assert Graph(catalog, Ref.from_fields(**be.ref.to_dict())).dependencies()[0] == stored
-    assert not Graph(catalog, Ref.from_fields(**be.ref.to_dict())).dependencies(
-        filters=SearchQuery(team="missing")
-    )
     folder = conan_catalog._package(be.ref).recipe().directory
     assert not (folder / "conan.lock").exists()
     lockfile = Graph(

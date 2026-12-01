@@ -53,5 +53,5 @@ def test_default_retrieval_batches_the_tree_and_preserves_snapshot(
 def test_empty_local_graph_defaults_do_not_run_conan(catalog: Catalog) -> None:
     graph = Graph(catalog, LocalRecord(Ref("soc.empty.rtl.default/1.0")))
     with patch.object(catalog._client, "run", side_effect=AssertionError("Unexpected I/O")):
-        assert graph.dependencies(transitive=True) == ()
+        assert graph.dependencies() == ()
         assert graph.get() == graph.get_with_sources() == ()

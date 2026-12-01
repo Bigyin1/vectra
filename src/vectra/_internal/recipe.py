@@ -89,15 +89,18 @@ class StoredRecipe:
         directory: Path,
         *,
         reference: str,
-        native: NativePackage | None = None,
+        conan_data: Mapping[str, object] | None = None,
+        is_editable: bool = False,
     ) -> None:
         self.reference = reference
         expected = from_conan_reference(reference)
         self.directory = directory
         try:
-            self.is_editable = native is not None
-            data = (native.conan_data or {}) if native is not None else self._read_data()
-            self.data = data
+            self.is_editable = is_editable
+            data = self._read_data() if conan_data is None else conan_data
+            if not isinstance(data, Mapping):
+                raise ValueError("Conan data must be a YAML mapping")
+            self.data: Mapping[str, object] = data
             self.record = self._read_record(
                 expected, has_source=bool(data.get("scm")) or self.is_editable
             )
@@ -198,11 +201,8 @@ class StoredRecipe:
             raise InvalidPackage("Installed package is missing a declared file")
         return files
 
-    def _read_data(self) -> Mapping[str, object]:
+    def _read_data(self) -> object:
         try:
-            data = yaml.safe_load((self.directory / "conandata.yml").read_text())
+            return yaml.safe_load((self.directory / "conandata.yml").read_text())
         except FileNotFoundError:
             return {}
-        if not isinstance(data, Mapping):
-            raise ValueError("Conan data must be a YAML mapping")
-        return cast(Mapping[str, object], data)

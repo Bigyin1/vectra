@@ -42,14 +42,7 @@ def test_unpublished_consumer_resolves_shared_dependencies(local_catalog: Catalo
         (right.ref, leaf.ref),
     }
     native_order = tuple(map(Ref, graph._package.graph.references))
-    assert graph.ordered_refs(root.ref) == (*native_order, root.ref)
-    assert graph.ordered_refs(root.ref, stop_at=(left.ref,)) == (*native_order, root.ref)
-    assert graph.ordered_refs(root.ref, stop_at=(left.ref, right.ref)) == (
-        *(ref for ref in native_order if ref != leaf.ref),
-        root.ref,
-    )
-    with pytest.raises(InvalidPackage, match="unreachable"):
-        graph.ordered_refs(left.ref, stop_at=(right.ref,))
+    assert tuple(record.ref for record in graph.get()) == native_order
     stored_root = next(item for item in graph.records if item.ref == root.ref)
     assert stored_root.payload == {"local": ("working-tree",)}
     with pytest.raises(NotFound):

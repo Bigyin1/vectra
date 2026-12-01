@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from functools import cached_property
-from pathlib import Path
 
 from ..api.errors import InvalidPackage
 from ..api.records import LocalRecord, Record, Ref
@@ -51,20 +50,9 @@ class ResolvedConanGraph:
             if node.recipe == "Editable"
         )
 
-    def recipe_directory(self, ref: Ref) -> Path:
-        """Return the recipe folder already loaded for this exact graph node."""
-        directory = self.package(ref).recipe_folder
-        if directory is None:
-            raise InvalidPackage(f"Conan did not provide the recipe directory for {ref}")
-        return Path(directory)
-
     def binary_reference(self, ref: Ref) -> str:
         """Use Conan's binary selection for a package already in this graph."""
-        for node in self.native.nodes:
-            if node.ref is not None and node.ref.repr_notime() == str(ref) and node.package_id:
-                binary = f"{ref}:{node.package_id}"
-                return f"{binary}#{node.prev}" if node.prev else binary
-        raise InvalidPackage(f"No binary coordinates for {ref}")
+        return self.package(ref).pref.repr_notime()
 
     def result(self, root: LocalRecord | Record, dependencies: tuple[Record, ...]) -> GraphData:
         package = self.native.root.conanfile
@@ -73,7 +61,7 @@ class ResolvedConanGraph:
             if str(package.ref) != str(root.ref.without_revision()):
                 raise InvalidPackage("Conan graph root differs from the requested reference")
             self._validate_package(package)
-        if isinstance(root, LocalRecord) and any(
+        elif isinstance(root, LocalRecord) and any(
             record.ref.package_name == root.ref.package_name for record in dependencies
         ):
             raise InvalidPackage(f"Dependency cycle through the local root {root.ref}")

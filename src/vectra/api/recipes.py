@@ -102,7 +102,6 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         return Graph(
             catalog,
             self.record,
-            dependencies=self.references,
             lockfile=self.lockfile,
             recipe_file=Path(self.recipe_folder) / "conanfile.py",
         )

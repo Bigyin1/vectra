@@ -9,7 +9,6 @@ import pytest
 from vectra._internal.dependency_graph import Graph
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
-from vectra.api.query import SearchQuery
 from vectra.api.records import LocalRecord, Ref
 from vectra.testing.catalog import FIXTURE_RECIPE
 
@@ -35,9 +34,7 @@ def test_metadata_access_reads_the_captured_diamond_without_io(catalog: Catalog)
         assert graph.info(leaf.ref).payload is None
         assert graph.dependencies(parent.ref.without_revision()) == (leaf,)
         assert graph.dependencies() == (leaf, parent)
-        assert graph.dependencies(local.ref, filters=SearchQuery(component="parent")) == (parent,)
         assert graph.dependencies(leaf.ref) == ()
-        assert graph.dependencies(filters=SearchQuery(team="be")) == ()
         for operation in (graph.info, graph.dependencies):
             with pytest.raises(InvalidPackage, match="Revision"):
                 operation(newer.ref)

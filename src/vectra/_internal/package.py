@@ -12,28 +12,26 @@ from ..api.errors import Conflict, InvalidPackage, NotFound
 from ..api.records import LocalRecord, Record, Ref
 from .graph import GraphData, ResolvedConanGraph
 from .recipe import Publication, StoredRecipe, publishing
-from .references import from_conan_reference, to_conan_reference
+from .references import from_conan_reference
 
 if TYPE_CHECKING:
     from ..api.catalog import Catalog
 
 
-def _graph_recipes(
-    graph: ResolvedConanGraph, known: StoredRecipe | None = None
-) -> dict[Ref, StoredRecipe]:
-    """Read each resolved recipe once, reusing an existing read of the same revision."""
+def _graph_recipes(graph: ResolvedConanGraph) -> dict[Ref, StoredRecipe]:
+    """Read each resolved recipe's Vectra record in Conan dependency order."""
     recipes = {}
     for reference in dict.fromkeys(graph.references):
         ref = from_conan_reference(reference)
-        editable = reference in graph.editable_references
-        if known is not None and known.record.ref == ref and not editable:
-            recipes[ref] = known
-        else:
-            recipes[ref] = StoredRecipe(
-                graph.recipe_directory(ref),
-                reference=reference,
-                native=graph.package(ref) if editable else None,
-            )
+        package = graph.package(ref)
+        if package.recipe_folder is None:
+            raise InvalidPackage(f"Conan did not provide the recipe directory for {ref}")
+        recipes[ref] = StoredRecipe(
+            Path(package.recipe_folder),
+            reference=reference,
+            conan_data=package.conan_data or {},
+            is_editable=reference in graph.editable_references,
+        )
     return recipes
 
 
@@ -41,7 +39,8 @@ class StoredPackage:
     """Look up one package in the Conan registry or active workspace."""
 
     def __init__(self, catalog: Catalog, ref: Ref) -> None:
-        to_conan_reference(ref)
+        if not isinstance(ref, Ref):
+            raise InvalidPackage("This operation requires a Ref with an exact version")
         self.ref = ref
         self._catalog = catalog
         self._client = catalog._client
@@ -74,8 +73,9 @@ class StoredPackage:
         graph = ResolvedConanGraph(
             self._client.install((recipe.reference,), {recipe.reference: fetch_source})
         )
-        selected = _graph_recipes(graph, known=recipe)[recipe.record.ref]
-        return selected.installed(graph.package(recipe.record.ref), with_sources=fetch_source)
+        if recipe.reference in graph.editable_references:
+            raise Conflict("Workspace changed; resolve the project again")
+        return recipe.installed(graph.package(recipe.record.ref), with_sources=fetch_source)
 
 
 class PackageGraph:
@@ -110,9 +110,7 @@ class PackageGraph:
 
     @cached_property
     def topological_refs(self) -> tuple[Ref, ...]:
-        """Keep Conan's dependency order and append the unpublished root."""
-        if isinstance(self.record, LocalRecord):
-            return (*self._recipes, self.record.ref)
+        """Keep Conan's dependency order for fetchable packages."""
         return tuple(self._recipes)
 
     def artifact(self) -> Record:
@@ -127,7 +125,6 @@ class PackageGraph:
 
     def create_lockfile(self, path: str | Path) -> Path:
         output = Path(path).expanduser().resolve()
-        output.parent.mkdir(parents=True, exist_ok=True)
         self._client.save_lockfile(self.graph.native, output)
         return output
 
@@ -221,8 +218,14 @@ class LocalPackage:
         self._client = catalog._client
         self.lockfile = lockfile.expanduser().absolute() if lockfile is not None else None
         self.record = self._prepare(record)
-        self.dependencies = self._references(dependencies)
         self._recipe_file = recipe_file.expanduser().resolve() if recipe_file is not None else None
+        if any(not isinstance(dep, Ref) for dep in dependencies):
+            raise InvalidPackage("Dependencies must be Ref values")
+        if self._recipe_file is None and any(
+            dep.without_revision() == record.ref for dep in dependencies
+        ):
+            raise InvalidPackage("A package cannot depend on itself")
+        self.dependencies = tuple(dependencies)
 
     @cached_property
     def graph(self) -> ResolvedConanGraph:
@@ -261,7 +264,8 @@ class LocalPackage:
     def _prepare(self, record: LocalRecord) -> LocalRecord:
         if not isinstance(record, LocalRecord):
             raise InvalidPackage("Expected one LocalRecord")
-        to_conan_reference(record.ref)
+        if not isinstance(record.ref, Ref):
+            raise InvalidPackage("This operation requires a Ref with an exact version")
         if record.ref.revision is not None:
             raise InvalidPackage("A local package root must not specify a revision")
         if record.source is not None:
@@ -269,16 +273,6 @@ class LocalPackage:
         for name, path in record.files.items():
             record.files[name] = path.expanduser().absolute()
         return record
-
-    def _references(self, dependencies: tuple[Ref, ...]) -> tuple[Ref, ...]:
-        if any(not isinstance(dep, Ref) for dep in dependencies):
-            raise InvalidPackage("Dependencies must be Ref values")
-        logical = {dep.without_revision() for dep in dependencies}
-        if len(logical) != len(dependencies):
-            raise InvalidPackage("Duplicate dependency")
-        if self.record.ref in logical:
-            raise InvalidPackage("A package cannot depend on itself")
-        return tuple(dependencies)
 
     def _publication_record(self) -> LocalRecord:
         files: dict[str, Path] = {}

@@ -12,17 +12,13 @@ from tests.performance.support import Registry
 from vectra._internal.dependency_graph import Graph
 
 pytestmark = [pytest.mark.performance, pytest.mark.conan_remote]
-Operation = Literal["edges", "order", "pruned", "metadata"]
+Operation = Literal["edges", "metadata"]
 
 
 def snapshot_operation(graph: Graph, operation: Operation) -> object:
     if operation == "edges":
         return graph.edges
-    if operation == "order":
-        return graph.ordered_refs(graph.record.ref)
-    if operation == "pruned":
-        return graph.ordered_refs(graph.record.ref, stop_at=(graph.requirements[-1],))
-    return graph.dependencies(transitive=True)
+    return graph.dependencies()
 
 
 def first_setup(
@@ -40,7 +36,7 @@ def first_setup(
 
 
 @pytest.mark.parametrize("size", [8, 32])
-@pytest.mark.parametrize("operation", ["edges", "order", "pruned", "metadata"])
+@pytest.mark.parametrize("operation", ["edges", "metadata"])
 def test_first_snapshot_access(
     benchmark: BenchmarkFixture,
     registry: Registry,
@@ -57,7 +53,7 @@ def test_first_snapshot_access(
 
 @pytest.mark.benchmark(min_time=0.0001, max_time=0.2)
 @pytest.mark.parametrize("size", [8, 32])
-@pytest.mark.parametrize("operation", ["edges", "order", "pruned", "metadata"])
+@pytest.mark.parametrize("operation", ["edges", "metadata"])
 def test_repeated_snapshot_access(
     benchmark: BenchmarkFixture,
     registry: Registry,
