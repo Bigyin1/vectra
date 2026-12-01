@@ -32,7 +32,7 @@ package = catalog.get_with_sources(rtl)
 RTL можно указать его конфигурацию в секции `rtl`.
 
 ```yaml
-# dependencies.yaml
+# manifest.yml
 ref: acme.counter/1.0
 rtl:
   kind: hard-macro
@@ -80,7 +80,7 @@ modules:
 from coreref.api.rtl import macro_artifacts, source_list
 from coreref.tools.manifest import ManifestFile
 
-project = ManifestFile("dependencies.yaml")
+project = ManifestFile("manifest.yml")
 local = source_list(catalog, project)
 published = source_list(catalog, Ref("acme.counter/1.0"))
 

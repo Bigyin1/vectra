@@ -12,7 +12,7 @@ from coreref.api.rtl import macro_artifacts, source_list
 from coreref.tools.manifest import ManifestFile
 
 catalog = Catalog()
-project = ManifestFile("dependencies.yaml")
+project = ManifestFile("manifest.yml")
 
 sim = source_list(catalog, project, "soc_tb", targets=["SIM"])
 # Передать sim.files, sim.incdirs и sim.defines в симулятор.
@@ -48,7 +48,7 @@ from pathlib import Path
 from coreref.api.records import LocalRecord, Ref
 from coreref.tools.manifest import ManifestFile
 
-rtl_project = ManifestFile("path/to/rtl/dependencies.yaml")
+rtl_project = ManifestFile("path/to/rtl/manifest.yml")
 rtl = rtl_project.publish(catalog)
 lib_lef = LocalRecord(
     Ref("soc.cpu.be.lib-lef/1.0"),

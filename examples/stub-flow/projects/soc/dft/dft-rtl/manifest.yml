@@ -1,0 +1,3 @@
+stage: dft-rtl
+upstream:
+  rtl: demo.soc/1.0

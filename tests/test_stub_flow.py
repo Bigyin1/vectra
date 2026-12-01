@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from importlib import import_module
 from pathlib import Path
@@ -37,63 +38,88 @@ def _call(app: Typer, home: Path, command: str, manifest: Path, *flags: str) -> 
     return data
 
 
-def _publish_route(app: Typer, server: LocalServer, sandbox: Sandbox) -> dict[str, Ref]:
+def _publish_route(
+    app: Typer, server: LocalServer, sandbox: Sandbox, component: str
+) -> dict[str, Ref]:
     publications = {}
     route = (
-        ("rtl", "stdlib/rtl/dependencies.yaml"),
-        ("rtl", "cpu/rtl/dependencies.yaml"),
-        ("rtl", "soc/rtl/dependencies.yaml"),
-        ("dft-rtl", "cpu/dft/dft-rtl.yaml"),
-        ("synth", "cpu/backend/synth.yaml"),
-        ("scan-tcl", "cpu/dft/scan-tcl.yaml"),
-        ("route", "cpu/backend/route.yaml"),
-        ("dft-sim", "cpu/dft/dft-sim.yaml"),
+        ("rtl", "rtl/manifest.yml"),
+        ("dft-rtl", "dft/dft-rtl/manifest.yml"),
+        ("synth", "backend/synth/manifest.yml"),
+        ("scan-tcl", "dft/scan-tcl/manifest.yml"),
+        ("route", "backend/route/manifest.yml"),
+        ("dft-sim", "dft/dft-sim/manifest.yml"),
     )
-    for index, (command, path) in enumerate(route):
-        home = server.configure(sandbox.root / f"stage-{index}")
-        result = _call(app, home, command, sandbox.projects / path)
+    for command, path in route:
+        home = server.configure(sandbox.root / f"{component}-{command}")
+        result = _call(app, home, command, sandbox.projects / component / path)
         coordinates = result["ref"]
         assert isinstance(coordinates, dict)
         ref = Ref.from_fields(**coordinates)
-        assert ref.version == "1.0" and ref.revision
-        key = ref.component if command == "rtl" else command
-        publications[key] = ref
+        assert ref.component == component and ref.version == "1.0" and ref.revision
+        publications[command] = ref
     return publications
 
 
 def _check_lint(app: Typer, home: Path, projects: Path, synth: Ref) -> None:
     reader = Catalog(home)
-    rtl_manifest = projects / "soc/rtl/dependencies.yaml"
+    rtl_manifest = projects / "soc/rtl/manifest.yml"
     before_lint = reader.search_refs(SearchQuery(), all_revisions=True)
+    assert reader.info(Ref("demo.stdlib/1.0")).payload == {
+        "stage": "rtl",
+        "rtl": {"kind": "soft-ip", "targets": ()},
+    }
+    assert _call(app, home, "lint", projects / "stdlib/rtl/manifest.yml", "--module", "util")[
+        "sources"
+    ] == ["util.sv"]
     assert _call(app, home, "lint", rtl_manifest)["sources"] == ["util.sv", "cpu.sv", "soc.sv"]
     physical = _call(app, home, "lint", rtl_manifest, "--physical")
     assert physical["sources"] == ["util.sv", "soc.sv"]
     macro_files = physical["macro_files"]
     assert isinstance(macro_files, list)
     assert set(macro_files) == {"cpu.lef", "cpu.lib"}
-    synth_lint = _call(app, home, "lint", projects / "cpu/backend/synth.yaml")
+    synth_lint = _call(app, home, "lint", projects / "soc/backend/synth/manifest.yml")
     synth_receipt = json.loads(reader.get(synth).files["netlist.v"].read_text())
     assert synth_lint["upstream"] == synth_receipt["upstream"]
+    assert synth_lint["macros"] == synth_receipt["macros"]
     assert synth_receipt["upstream"]["dft-rtl"]["files"]["dft.sv"]
     assert reader.search_refs(SearchQuery(), all_revisions=True) == before_lint
 
 
-def _check_gds_and_sim(reader: Catalog, refs: dict[str, Ref]) -> None:
-    soc = reader.info(refs["soc"])
-    assert soc.payload == {
-        "stage": "rtl",
-        "rtl": {"kind": "hard-macro", "top": "soc", "targets": ("SYN",)},
-    }
-    sources = source_list(reader, soc.ref, exclude_macros=True)
-    assert tuple(path.name for path in sources.files) == ("util.sv", "soc.sv")
-    (route,) = macro_artifacts(reader, sources, "lib-lef")
-    assert route.ref == refs["route"]
-    receipt = json.loads(route.files["cpu.gds"].read_text())
-    assert receipt["rtl_anchor"] == str(refs["cpu"])
+def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
+    route = reader.get(refs["route"])
+    gds_file = f"{route.ref.component}.gds"
+    receipt = json.loads(route.files[gds_file].read_text())
+    assert receipt["rtl_anchor"] == str(refs["rtl"])
     assert receipt["upstream"]["synth"]["ref"] == str(refs["synth"])
     assert receipt["upstream"]["scan-tcl"]["ref"] == str(refs["scan-tcl"])
     sim = reader.get(refs["dft-sim"])
-    assert json.loads(sim.files["vectors.json"].read_text())["rtl_anchor"] == str(refs["cpu"])
+    vectors = json.loads(sim.files["vectors.json"].read_text())
+    assert vectors["rtl_anchor"] == str(refs["rtl"])
+    assert vectors["upstream"]["route"]["ref"] == str(route.ref)
+
+
+def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Ref]) -> None:
+    assert reader.info(soc["rtl"]).payload == {
+        "stage": "rtl",
+        "rtl": {"kind": "hard-macro", "top": "soc", "targets": ("SYN",)},
+    }
+    sources = source_list(reader, soc["rtl"], exclude_macros=True)
+    assert tuple(path.name for path in sources.files) == ("util.sv", "soc.sv")
+    dft = reader.get(soc["dft-rtl"])
+    assert json.loads(dft.files["dft.sv"].read_text())["sources"] == ["util.sv", "soc.sv"]
+    (cpu_route,) = macro_artifacts(reader, sources, "lib-lef")
+    assert cpu_route.ref == cpu["route"]
+    synth = json.loads(reader.get(soc["synth"]).files["netlist.v"].read_text())
+    assert set(synth["macros"]["demo.cpu"]["files"]) == {"cpu.lib", "cpu.lef"}
+    route = json.loads(reader.get(soc["route"]).files["soc.gds"].read_text())
+    assert route["macros"]["demo.cpu"] == {
+        "ref": str(cpu_route.ref),
+        "files": {
+            name: hashlib.sha256(cpu_route.files[name].read_bytes()).hexdigest()
+            for name in ("cpu.gds", "cpu.lef", "cpu.lib")
+        },
+    }
 
 
 @pytest.mark.conan_remote
@@ -103,23 +129,40 @@ def test_stub_route_commands_and_lint_reuse_stage_manifests(
     sandbox = Sandbox(conan_server, tmp_path / "sandbox")
     projects = sandbox.load_projects(
         _EXAMPLE / "projects",
-        repositories=("stdlib/rtl", "cpu/rtl", "cpu/dft", "cpu/backend", "soc/rtl"),
+        repositories=(
+            "stdlib/rtl",
+            "cpu/rtl",
+            "cpu/dft",
+            "cpu/backend",
+            "soc/rtl",
+            "soc/dft",
+            "soc/backend",
+        ),
     )
-    refs = _publish_route(stub_cli, conan_server, sandbox)
-    _check_lint(stub_cli, conan_server.configure(tmp_path / "lint"), projects, refs["synth"])
+    _call(
+        stub_cli,
+        conan_server.configure(tmp_path / "stdlib"),
+        "rtl",
+        projects / "stdlib/rtl/manifest.yml",
+    )
+    cpu = _publish_route(stub_cli, conan_server, sandbox, "cpu")
+    soc = _publish_route(stub_cli, conan_server, sandbox, "soc")
+    _check_lint(stub_cli, conan_server.configure(tmp_path / "lint"), projects, soc["synth"])
     reader = Catalog(conan_server.configure(tmp_path / "consumer"))
-    _check_gds_and_sim(reader, refs)
+    _check_macro_handoff(reader, cpu, soc)
+    _check_route_outputs(reader, cpu)
+    _check_route_outputs(reader, soc)
 
 
 def test_stage_command_validates_the_manifest_stage(stub_cli: Typer) -> None:
-    manifest = _EXAMPLE / "projects" / "cpu" / "backend" / "synth.yaml"
+    manifest = _EXAMPLE / "projects" / "cpu" / "backend" / "synth" / "manifest.yml"
     result = CliRunner().invoke(stub_cli, ["scan-tcl", str(manifest)])
     assert result.exit_code == 1
     assert "Expected stage 'scan-tcl', got 'synth'" in result.stderr
 
 
 def test_rtl_manifest_preserves_declared_stage_on_save(tmp_path: Path) -> None:
-    path = tmp_path / "dependencies.yaml"
+    path = tmp_path / "manifest.yml"
     path.write_text("ref: demo.cpu/1.0\nstage: rtl\n")
     ManifestFile(path).save()
     assert ManifestFile(path).stage == "rtl"

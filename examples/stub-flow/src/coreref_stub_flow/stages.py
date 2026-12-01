@@ -32,7 +32,10 @@ STAGES = {
     "synth": Stage(("dft-rtl",), "be", "netlist", ("netlist.v",)),
     "scan-tcl": Stage(("synth",), "dft", "scan", ("scan.tcl",)),
     "route": Stage(
-        ("synth", "scan-tcl"), "be", "lib-lef", ("cpu.gds", "cpu.lib", "cpu.lef", "routed.v")
+        ("synth", "scan-tcl"),
+        "be",
+        "lib-lef",
+        ("{component}.gds", "{component}.lib", "{component}.lef", "routed.v"),
     ),
     "dft-sim": Stage(("route",), "dft", "vectors", ("vectors.json",)),
 }
@@ -54,10 +57,12 @@ def read_manifest(path: Path) -> object:
 def publish_rtl(catalog: Catalog, project: ManifestFile) -> Record:
     if project.stage != "rtl":
         raise InvalidPackage(f"Expected stage 'rtl', got {project.stage!r}")
-    source_list(catalog, project)
     payload = project.record.payload
     if payload is not None and not isinstance(payload, Mapping):
         raise InvalidPackage("An RTL stage needs an object payload")
+    rtl = payload.get("rtl") if isinstance(payload, Mapping) else None
+    if isinstance(rtl, Mapping) and rtl.get("top") is not None:
+        source_list(catalog, project)
     project.record.payload = {**(payload or {}), "stage": "rtl"}
     return project.publish(catalog)
 
@@ -86,17 +91,43 @@ def _stage_inputs(
     return roots.pop(), packages
 
 
-def _input_summary(packages: Mapping[str, Record]) -> dict[str, JSON]:
+def _input_summary(
+    packages: Mapping[str, Record], *, suffixes: tuple[str, ...] = ()
+) -> dict[str, JSON]:
     return {
         name: {
             "ref": str(package.ref),
             "files": {
                 key: hashlib.sha256(path.read_bytes()).hexdigest()
                 for key, path in package.files.items()
+                if not suffixes or Path(key).suffix in suffixes
             },
         }
         for name, package in packages.items()
     }
+
+
+def _stage_report(
+    catalog: Catalog, stage: str, rtl: Ref, inputs: Mapping[str, Record]
+) -> tuple[dict[str, JSON], tuple[Ref, ...]]:
+    report: dict[str, JSON] = {
+        "stage": stage,
+        "rtl_anchor": str(rtl),
+        "upstream": _input_summary(inputs),
+    }
+    macros: dict[str, Record] = {}
+    if stage in ("dft-rtl", "synth", "route"):
+        sources = source_list(catalog, rtl, exclude_macros=True)
+        if stage == "dft-rtl":
+            report["sources"] = [path.name for path in sources.files]
+        else:
+            macros = {
+                f"{artifact.ref.namespace}.{artifact.ref.component}": artifact
+                for artifact in macro_artifacts(catalog, sources, "lib-lef")
+            }
+            suffixes = (".lib", ".lef", ".gds") if stage == "route" else (".lib", ".lef")
+            report["macros"] = _input_summary(macros, suffixes=suffixes)
+    return report, tuple(record.ref for record in (*inputs.values(), *macros.values()))
 
 
 def _run_tool_stub(
@@ -115,39 +146,43 @@ def publish_stage(catalog: Catalog, manifest: StageManifest) -> Record:
     output = Ref.from_fields(
         rtl.namespace, rtl.component, stage.view, stage.artifact_type, rtl.version
     )
-    report: dict[str, JSON] = {
-        "stage": manifest.stage,
-        "rtl_anchor": str(rtl),
-        "upstream": _input_summary(inputs),
-    }
-    if manifest.stage == "dft-rtl":
-        report["sources"] = [path.name for path in source_list(catalog, rtl).files]
-    dependencies = (*[package.ref for package in inputs.values()], *map(Ref, manifest.dependencies))
+    report, requirements = _stage_report(catalog, manifest.stage, rtl, inputs)
+    dependencies = (*requirements, *map(Ref, manifest.dependencies))
+    outputs = tuple(name.format(component=rtl.component) for name in stage.outputs)
     with TemporaryDirectory(prefix="coreref-stub-stage-") as temporary:
-        files = _run_tool_stub(Path(temporary), stage.outputs, report)
+        files = _run_tool_stub(Path(temporary), outputs, report)
         return catalog.publish(LocalRecord(output, report, files=files), dependencies=dependencies)
 
 
-def lint(catalog: Catalog, path: Path, *, physical: bool) -> dict[str, JSON]:
+def _lint_rtl(
+    catalog: Catalog, project: ManifestFile, module: str | None, *, physical: bool
+) -> dict[str, JSON]:
+    sources = source_list(catalog, project, module, exclude_macros=physical)
+    artifacts = macro_artifacts(catalog, sources, "lib-lef") if physical else ()
+    return {
+        "stage": "rtl",
+        "sources": [file.name for file in sources.files],
+        "macro_files": [
+            name
+            for artifact in artifacts
+            for name in artifact.files
+            if Path(name).suffix in {".lib", ".lef"}
+        ],
+    }
+
+
+def lint(
+    catalog: Catalog, path: Path, *, module: str | None = None, physical: bool
+) -> dict[str, JSON]:
     """Use a stage's existing input declaration for a read-only lint command."""
     data = read_manifest(path)
     if isinstance(data, Mapping) and data.get("stage") == "rtl":
-        sources = source_list(catalog, ManifestFile(path), exclude_macros=physical)
-        artifacts = macro_artifacts(catalog, sources, "lib-lef") if physical else ()
-        return {
-            "stage": "rtl",
-            "sources": [file.name for file in sources.files],
-            "macro_files": [
-                name
-                for artifact in artifacts
-                for name in artifact.files
-                if Path(name).suffix in {".lib", ".lef"}
-            ],
-        }
+        return _lint_rtl(catalog, ManifestFile(path), module, physical=physical)
     manifest = StageManifest.model_validate(data)
-    if physical:
-        raise InvalidPackage("Physical lint expects an RTL manifest")
+    if physical or module is not None:
+        raise InvalidPackage("Physical lint and module selection expect an RTL manifest")
     if manifest.stage not in STAGES:
         raise InvalidPackage(f"Unknown stage {manifest.stage!r}")
     rtl, packages = _stage_inputs(catalog, manifest, STAGES[manifest.stage])
-    return {"stage": manifest.stage, "rtl_anchor": str(rtl), "upstream": _input_summary(packages)}
+    report, _ = _stage_report(catalog, manifest.stage, rtl, packages)
+    return report

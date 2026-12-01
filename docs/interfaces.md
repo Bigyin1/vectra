@@ -54,7 +54,7 @@ CoreRef сохраняет SCM-координаты в Conan и упаковыв
 from coreref.api.rtl import macro_artifacts, source_list
 from coreref.tools.manifest import ManifestFile
 
-project = ManifestFile("dependencies.yaml")
+project = ManifestFile("manifest.yml")
 for_sim = source_list(catalog, project, "soc_tb", targets=["SIM"])
 for_lint = source_list(catalog, project, "soc", exclude_macros=True)
 for macro in macro_artifacts(catalog, for_lint, "lib-lef"):

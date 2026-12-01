@@ -60,10 +60,14 @@ for name in STAGES:
 
 
 @app.command("lint")
-def lint_command(ctx: typer.Context, manifest: Manifest, physical: bool = False) -> None:
+def lint_command(
+    ctx: typer.Context, manifest: Manifest, physical: bool = False, module: str | None = None
+) -> None:
     """Check inputs using an existing stage manifest."""
     with _command_errors():
-        report = lint(Catalog(cast(Path | None, ctx.obj)), manifest, physical=physical)
+        report = lint(
+            Catalog(cast(Path | None, ctx.obj)), manifest, module=module, physical=physical
+        )
         typer.echo(json.dumps(report))
 
 
