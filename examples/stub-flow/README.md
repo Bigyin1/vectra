@@ -45,24 +45,29 @@ Conan загружает этот файл при разрешении граф�
 
 | CLI | Команда | Путь относительно проекта CPU или SoC | Результат |
 |---|---|---|---|
-| `vectra-stub-rtl` | `publish` | `rtl/conanfile.py` | SCM и метаданные RTL |
+| `vectra-stub-rtl` | `publish` | `rtl/conanfile.py` | RTL-пакет со ссылкой на Git-коммит и метаданными |
 | `vectra-stub-dft` | `dft-rtl` | `dft/dft-rtl/conanfile.py` | `dft.sv` |
 | `vectra-stub-be` | `synth` | `backend/synth/conanfile.py` | `netlist.v` |
 | `vectra-stub-dft` | `scan-tcl` | `dft/scan-tcl/conanfile.py` | `scan.tcl` |
 | `vectra-stub-be` | `route` | `backend/route/conanfile.py` | GDS, LIB, LEF и `routed.v` в одном пакете |
 | `vectra-stub-dft` | `dft-sim` | `dft/dft-sim/conanfile.py` | `vectors.json` |
 
-У каждой команды свои `cli.py` и `stages.py` в одноимённом Python-подпакете.
-Общий код разрешает входы через Conan и публикует результаты. `lint` принимает
-рецепт стадии своей команды. В RTL CLI `lint --module` выбирает модуль,
+У каждой команды свой CLI. В RTL единственная стадия маршрута — `publish`
+в `rtl/stage.py`. Она публикует RTL-пакет со ссылкой на коммит, который
+используют следующие стадии.
+
+### Проверки разработчика RTL
+
+Линт и симуляция реализованы в `rtl/checks.py`. Это отдельные команды для
+разработчика. Их результат — локальный отчёт. В RTL CLI `lint --module` выбирает модуль,
 `--target` можно повторять, а `--physical` подставляет LIB/LEF зависимых
 макроблоков. Без `--target` линт использует таргеты рецепта.
 
 `simulate --module` выбирает один модуль с `testbench: true`, а без
 `--module` запускает отдельную проверку для каждого такого модуля проекта.
 По умолчанию используется таргет `SIM`. Обе команды в этом примере
-вызывают заглушки и выводят в JSON исходники, include-пути и defines,
-которые получили бы инструменты. Команды RTL `publish`, `lint` и
+вызывают заглушки и выводят в JSON имя проверки в `check`, исходники,
+include-пути и defines, которые получили бы инструменты. Команды RTL `publish`, `lint` и
 `simulate` по умолчанию читают `conanfile.py` из текущей директории.
 Из активированного окружения их можно вызвать прямо в корне RTL-репозитория.
 
@@ -74,8 +79,9 @@ vectra-stub-rtl simulate --module soc_tb
 vectra-stub-rtl simulate
 ```
 
+### Доступ к пакетам из Python
 
-В Python результаты можно открыть через типизированные обёртки из
+Результаты можно открыть через типизированные обёртки из
 `vectra_stub_flow.packages`. Например, `LayoutPackage` предоставляет пути к
 GDS, Liberty, LEF и routed netlist.
 

@@ -9,11 +9,13 @@ from typing import Annotated, cast
 import typer
 
 from vectra.api.catalog import Catalog
+from vectra.api.errors import InvalidPackage
+from vectra.api.recipes import RtlRecipe
 
 from .._cli import RecipePath, command_errors, team_app
-from . import stages
+from . import checks, stage
 
-app = team_app("Publish RTL, lint modules and simulate testbenches.")
+app = team_app("Publish the RTL package or run developer checks.")
 Targets = Annotated[list[str] | None, typer.Option("--target", help="Target. Repeat to combine.")]
 _ROOT_RECIPE = Path("conanfile.py")
 
@@ -23,7 +25,7 @@ def publish(ctx: typer.Context, path: RecipePath = _ROOT_RECIPE) -> None:
     """Check and publish an RTL recipe and its SCM checkout."""
     with command_errors():
         catalog = Catalog(cast(Path | None, ctx.obj))
-        result = stages.publish(catalog, stages.read_rtl(catalog, path))
+        result = stage.publish(catalog, _read_rtl(catalog, path))
         typer.echo(json.dumps(result.to_dict()))
 
 
@@ -39,9 +41,9 @@ def lint(
     """Lint a module or the recipe top with optional macro abstracts."""
     with command_errors():
         catalog = Catalog(cast(Path | None, ctx.obj))
-        report = stages.lint(
+        report = checks.lint(
             catalog,
-            stages.read_rtl(catalog, path),
+            _read_rtl(catalog, path),
             module=module,
             physical=physical,
             targets=targets or None,
@@ -60,10 +62,17 @@ def simulate(
     """Simulate one testbench or all declared testbenches. The default target is SIM."""
     with command_errors():
         catalog = Catalog(cast(Path | None, ctx.obj))
-        report = stages.simulate(
+        report = checks.simulate(
             catalog,
-            stages.read_rtl(catalog, path),
+            _read_rtl(catalog, path),
             module=module,
             targets=targets or ("SIM",),
         )
         typer.echo(json.dumps(report))
+
+
+def _read_rtl(catalog: Catalog, path: Path) -> RtlRecipe:
+    recipe = catalog.read_recipe(path)
+    if not isinstance(recipe, RtlRecipe):
+        raise InvalidPackage(f"{path} must inherit from RtlRecipe")
+    return recipe

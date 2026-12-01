@@ -1,1 +1,1 @@
-"""RTL publication and lint commands."""
+"""RTL publication and developer checks."""

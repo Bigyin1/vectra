@@ -131,12 +131,18 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
 
 
 def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
+    catalog = Catalog(home)
+    published = catalog.search_refs(SearchQuery(), all_revisions=True)
     lint = _call(app, home, "lint", None, "--module", "soc", "--target", "SIM", "--target", "TRACE")
+    assert lint["check"] == "lint"
+    assert "stage" not in lint
     assert lint["sources"] == ["util.sv", "cpu.sv", "soc.sv"]
     assert lint["defines"] == ["SOC_SIM", "SOC_TRACE"]
     assert _call(app, home, "lint")["defines"] == ["SOC_SYN"]
 
     one = _call(app, home, "simulate", None, "--module", "soc_trace_tb", "--target", "TRACE")
+    assert one["check"] == "simulate"
+    assert "stage" not in one
     assert one["testbenches"] == {
         "soc_trace_tb": {
             "sources": ["util.sv", "cpu.sv", "soc.sv", "soc_trace_tb.sv"],
@@ -153,6 +159,7 @@ def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
         }
         for name in ("soc_tb", "soc_trace_tb")
     }
+    assert catalog.search_refs(SearchQuery(), all_revisions=True) == published
 
 
 def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
