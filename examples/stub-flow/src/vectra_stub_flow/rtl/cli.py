@@ -14,6 +14,7 @@ from vectra.api.recipes import RtlRecipe
 
 from .._cli import RecipePath, command_errors, team_app
 from . import checks, stage
+from .context import RtlContext
 
 app = team_app("Publish the RTL package or run developer checks.")
 Targets = Annotated[list[str] | None, typer.Option("--target", help="Target. Repeat to combine.")]
@@ -24,8 +25,7 @@ _ROOT_RECIPE = Path("conanfile.py")
 def publish(ctx: typer.Context, path: RecipePath = _ROOT_RECIPE) -> None:
     """Check and publish an RTL recipe and its SCM checkout."""
     with command_errors():
-        catalog = Catalog(cast(Path | None, ctx.obj))
-        result = stage.publish(catalog, _read_rtl(catalog, path))
+        result = stage.publish(_rtl_context(ctx, path))
         typer.echo(json.dumps(result.to_dict()))
 
 
@@ -40,10 +40,8 @@ def lint(
 ) -> None:
     """Lint a module or the recipe top with optional macro abstracts."""
     with command_errors():
-        catalog = Catalog(cast(Path | None, ctx.obj))
         report = checks.lint(
-            catalog,
-            _read_rtl(catalog, path),
+            _rtl_context(ctx, path),
             module=module,
             physical=physical,
             targets=targets or None,
@@ -61,18 +59,17 @@ def simulate(
 ) -> None:
     """Simulate one testbench or all declared testbenches. The default target is SIM."""
     with command_errors():
-        catalog = Catalog(cast(Path | None, ctx.obj))
         report = checks.simulate(
-            catalog,
-            _read_rtl(catalog, path),
+            _rtl_context(ctx, path),
             module=module,
             targets=targets or ("SIM",),
         )
         typer.echo(json.dumps(report))
 
 
-def _read_rtl(catalog: Catalog, path: Path) -> RtlRecipe:
+def _rtl_context(ctx: typer.Context, path: Path) -> RtlContext:
+    catalog = Catalog(cast(Path | None, ctx.obj))
     recipe = catalog.read_recipe(path)
     if not isinstance(recipe, RtlRecipe):
         raise InvalidPackage(f"{path} must inherit from RtlRecipe")
-    return recipe
+    return RtlContext(catalog, recipe)

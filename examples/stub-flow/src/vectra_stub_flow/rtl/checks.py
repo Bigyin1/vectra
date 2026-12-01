@@ -4,26 +4,22 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from vectra.api.catalog import Catalog
-from vectra.api.recipes import RtlRecipe
 from vectra.api.records import JSON
-from vectra.api.rtl import SourceList, macro_artifacts, source_list, testbench_sources
+from vectra.api.rtl import SourceList
 
-from ..packages import ArtifactType, LayoutPackage
+from .context import RtlContext
 
 
 def lint(
-    catalog: Catalog,
-    project: RtlRecipe,
+    context: RtlContext,
     *,
     module: str | None,
     physical: bool,
     targets: Iterable[str] | None = None,
 ) -> dict[str, JSON]:
     """Report source files and optional macro abstracts for the lint stub."""
-    sources = source_list(catalog, project, module, targets=targets, exclude_macros=physical)
-    records = macro_artifacts(catalog, sources, ArtifactType.LAYOUT.value) if physical else ()
-    layouts = tuple(LayoutPackage(record) for record in records)
+    sources = context.sources(module, targets=targets, exclude_macros=physical)
+    layouts = context.macro_layouts(sources) if physical else ()
     return {
         "check": "lint",
         **_source_report(sources),
@@ -31,11 +27,9 @@ def lint(
     }
 
 
-def simulate(
-    catalog: Catalog, project: RtlRecipe, *, module: str | None, targets: Iterable[str]
-) -> dict[str, JSON]:
+def simulate(context: RtlContext, *, module: str | None, targets: Iterable[str]) -> dict[str, JSON]:
     """Report the compilation inputs for each selected testbench invocation."""
-    benches = testbench_sources(catalog, project, module, targets=targets)
+    benches = context.testbench_sources(module, targets=targets)
     return {
         "check": "simulate",
         "testbenches": {name: _source_report(sources) for name, sources in benches.items()},
