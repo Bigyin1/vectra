@@ -1,23 +1,25 @@
-# Экспериментальный stub-flow
+# Experimental stub flow
 
-`vectra-stub-flow` — отдельный Python-пакет с CLI для RTL, DFT и BE. В примере
-CPU и SoC имеют по репозиторию на команду. Каждый маршрут выпускает пакеты от
-одного RTL-релиза. Заглушки записывают вместо результатов EDA-инструментов
-отчёты с точными входными ссылками и именами файлов.
+`vectra-stub-flow` is a Python package with separate RTL, DFT, and backend
+CLIs. The CPU and SoC examples each have one repository per team. The stages
+publish packages tied to the same primary RTL release. The tool stubs write
+reports that record the exact input references and the files passed to them.
+[Flow design](flow-design.md)
 
-## Маршрут одного компонента
+## A component's package chain
 
-Узлы показывают команды и их опубликованные результаты. BE получает netlist
-и scan Tcl отдельно. Последняя стадия DFT использует routed netlist и данные
-для симуляции ATPG из BE-пакета.
+The nodes show stage commands and their published results. Physical
+implementation consumes both the synthesis netlist and the scan Tcl script.
+DFT simulation uses the routed netlist and the ATPG simulation data from the
+backend result.
 
 ```mermaid
 flowchart TD
-    rtl["RTL · publish<br/>Пакет со ссылкой на Git-коммит"]
+    rtl["RTL · publish<br/>Package with a Git commit"]
     dft_rtl["DFT · dft-rtl<br/>dft.sv"]
     synth["BE · synth<br/>netlist.v"]
     scan["DFT · scan-tcl<br/>scan.tcl"]
-    route["BE · route<br/>GDS, Liberty, LEF<br/>routed.v и данные ATPG"]
+    route["BE · route<br/>GDS, Liberty, LEF<br/>routed.v and ATPG data"]
     sim["DFT · dft-sim<br/>vectors.json"]
 
     rtl --> dft_rtl --> synth --> scan --> route --> sim
@@ -31,59 +33,61 @@ flowchart TD
     class synth,route beStage
 ```
 
-## Из чего собран SoC
+## SoC dependencies
 
-SoC объявляет CPU, `stdlib`, `irq-router`, техлибу и SRAM двух размерностей
-в RTL-рецепте. У каждой SRAM свой главный пакет с RTL-моделью, LIB, LEF и GDS.
-Выпуск памяти закрепляет точную ревизию техлибы. Тестбенч `soc_tb` импортирует
-модели ячеек `stdcells` через модульный YAML.
+The SoC RTL recipe declares a CPU, the `stdlib` and `irq-router` soft IP
+packages, a technology library, and two SRAM configurations. Each SRAM has a
+primary package with its RTL model, Liberty, LEF, and GDS. A memory release
+pins the exact technology library revision used to compile it. The `soc_tb`
+testbench imports the `stdcells` models through its module YAML.
 
 ```mermaid
 flowchart LR
-    stdlib["stdlib<br/>soft IP"]
-    irq["irq-router<br/>soft IP"]
-    cpu_rtl["CPU<br/>главный RTL-пакет"]
-    cpu_be["CPU<br/>BE-результат"]
-    tech["Техлиба<br/>RTL, LIB, LEF, GDS"]
-    memory["SRAM 256×32 и 512×64<br/>два главных пакета"]
-    soc_rtl["SoC<br/>главный RTL-пакет"]
+    stdlib["stdlib<br/>Soft IP"]
+    irq["irq-router<br/>Soft IP"]
+    cpu_rtl["CPU<br/>Primary RTL package"]
+    cpu_be["CPU<br/>Backend result"]
+    tech["Technology library<br/>RTL, Liberty, LEF, GDS"]
+    memory["SRAM 256×32 and 512×64<br/>Two primary packages"]
+    soc_rtl["SoC<br/>Primary RTL package"]
     soc_be["SoC<br/>synth / route"]
-    lint["RTL SoC<br/>lint --physical"]
-    scripts["Общие Tcl-скрипты"]
+    lint["SoC RTL<br/>lint --physical"]
+    scripts["Shared Tcl scripts"]
 
     stdlib --> cpu_rtl
     stdlib --> soc_rtl
     irq --> soc_rtl
     cpu_rtl --> soc_rtl
-    cpu_rtl -->|Стадии CPU| cpu_be
-    tech -->|Точная ревизия| memory
-    tech -->|Общая зависимость SoC| soc_rtl
-    memory -->|RTL-модели| soc_rtl
-    soc_rtl -->|Через upstream| soc_be
+    cpu_rtl -->|CPU stages| cpu_be
+    tech -->|Exact revision| memory
+    tech -->|Shared dependency| soc_rtl
+    memory -->|RTL models| soc_rtl
+    soc_rtl -->|Through upstream| soc_be
     soc_rtl --> lint
-    scripts -->|Приватная зависимость| soc_be
-    cpu_be -.->|LIB и LEF| lint
-    memory -.->|LIB и LEF| lint
-    cpu_be -.->|Физические файлы| soc_be
-    memory -.->|Физические файлы| soc_be
+    scripts -->|Stage dependency| soc_be
+    cpu_be -.->|Liberty and LEF| lint
+    memory -.->|Liberty and LEF| lint
+    cpu_be -.->|Physical views| soc_be
+    memory -.->|Physical views| soc_be
 ```
 
-Синтез и трассировка находят техлибу по точной ревизии RTL, полученной через
-`upstream`. Обе стадии используют Liberty и LEF, а `route` также получает GDS.
-Общие Tcl-скрипты объявлены в рецептах `synth` и `route` как собственный вход.
+Synthesis and routing find the technology library through the exact RTL
+revision selected by `upstream`. Both use Liberty and LEF. Routing also uses
+GDS. Each backend recipe declares the shared Tcl package as its own input.
 
-Пунктир показывает выбор физического представления через `macro_artifacts()`.
-Для CPU результат ищется от точной ревизии его главного пакета. Для SRAM
-`result` возвращает сам пакет памяти. Физический линт запускается из RTL CLI.
-В сквозном тесте файлы этих пакетов хранятся в Conan. Тот же flow может получить
-внешние пути через `Record.files`. [Подключение NFS](use-cases.md#подключить-техлибу-и-готовую-память)
+Dashed arrows show physical views selected through `macro_artifacts()`. The CPU
+backend result is selected by the exact revision of the CPU primary package.
+For SRAM, `result` selects the memory package itself. The RTL CLI runs
+physical lint. The end-to-end test puts the files in Conan packages, and flows
+can access files on shared storage through the same `Record.files` interface.
+[Publishing artifacts on shared storage](flow-design.md#publishing-and-local-development)
 
-## Рецепты техлибы и SRAM
+## Technology and SRAM recipes
 
-Пакет `vectra_stub_flow.component_recipes` предоставляет
-`TechnologyLibraryRecipe` для техлибы и `CompiledMemoryRecipe` для готовой SRAM.
-В `rtl_models` перечислите файлы моделей относительно `rtl/`. Оба рецепта
-включают в пакет `rtl/modules.yml`, а для SRAM `top` фиксирует имя модуля.
+`vectra_stub_flow.component_recipes` provides `TechnologyLibraryRecipe` and
+`CompiledMemoryRecipe`. List the model files relative to `rtl/` in
+`rtl_models`. Both recipes package `rtl/modules.yml`. For SRAM, `top` fixes
+the model's top-level module.
 
 ```python
 from vectra_stub_flow.component_recipes import CompiledMemoryRecipe
@@ -97,18 +101,17 @@ class Recipe(CompiledMemoryRecipe):
     requires_packages = ("demo.techlib.tech.library/1.0",)
 ```
 
-Физические файлы по умолчанию лежат рядом с `conanfile.py` и называются
-`<component>.lib`, `<component>.lef` и `<component>.gds`. Для других путей
-добавьте в класс `views = PhysicalViews(...)` из того же модуля и задайте
-поля `liberty`, `lef` и `gds` относительно каталога рецепта. Имена файлов
-в пакете сохраняются, чтобы потребители могли читать их по тем же ключам.
-[Рецепт техлибы](../examples/stub-flow/projects/techlib/conanfile.py) · [Рецепт SRAM](../examples/stub-flow/projects/sram-256x32/conanfile.py)
+By default, the physical files are named `<component>.lib`, `<component>.lef`,
+and `<component>.gds` and live next to `conanfile.py`. Use
+`views = PhysicalViews(...)` to set `liberty`, `lef`, and `gds` to other paths
+relative to the recipe. Consumers access the files under the standard package
+names. [Technology recipe](../examples/stub-flow/projects/techlib/conanfile.py) · [SRAM recipe](../examples/stub-flow/projects/sram-256x32/conanfile.py)
 
-## Получить техлибу и SRAM в стадии
+## Using technology and SRAM packages in a stage
 
-Обёртки stub-flow дают доступ к моделям и физическим представлениям по их
-назначению. Здесь `rtl` — `RtlPackage` из точного выпуска, выбранного через
-`upstream` стадии.
+The stub-flow wrappers provide access to RTL models and physical views. Here,
+`rtl` is the `RtlPackage` for the exact release selected through the stage's
+`upstream` inputs.
 
 ```python
 from vectra_stub_flow.packages import CompiledMemoryPackage, TechnologyLibrary
@@ -121,30 +124,37 @@ for library in libraries:
     models = library.sources(catalog, "stdcells")
 ```
 
-У пакетов памяти доступны те же свойства. `memory.sources(catalog)` возвращает
-список исходников для top из его рецепта.
+Memory packages provide the same properties. `memory.sources(catalog)` returns
+the source list for the top declared in its recipe.
 
-## Запустить
+## Running the example
 
-Из корня Vectra запустите сквозной тест. Он создаёт отдельные Git-репозитории
-из каталогов проектов, запускает локальный Conan Server и проверяет публикацию,
-получение пакетов, линт и симуляционные списки.
+Run the end-to-end test from the Vectra repository root. It creates separate
+Git repositories from the example projects, starts a local Conan server, and
+checks publication, package retrieval, linting, and simulation source lists.
 
 ```sh
 uv sync --frozen
 uv run --frozen pytest tests/test_stub_flow.py
 ```
 
-Для ручного запуска установите CLI в окружение Conan.
+To run the stages manually, install the CLI in the Conan Python environment.
 
 ```sh
 uv pip install --no-deps -e examples/stub-flow
 source .venv/bin/activate
 ```
 
-Укажите Conan home с настроенным remote. Используйте `conan.lock` рядом с
-каждым рецептом. Сначала опубликуйте техлибу. Lockfile каждой SRAM должен
-фиксировать ревизию опубликованной техлибы. Команды запускаются из корня Vectra.
+Use a Conan home with a configured remote. Prepare a `conan.lock` next to each
+recipe once its inputs are available. Create or refresh the lockfile from the
+recipe directory and commit the selected lockfile with the recipe.
+
+```sh
+conan lock create . --lockfile="" --lockfile-out=conan.lock --update
+```
+
+Publish the technology library first, then prepare the SRAM lockfiles so they
+pin its published revision. Run these commands from the Vectra repository root.
 
 ```sh
 projects=examples/stub-flow/projects
@@ -153,40 +163,39 @@ vectra-stub-rtl --conan-home path/to/conan-home publish "$projects/sram-256x32/c
 vectra-stub-rtl --conan-home path/to/conan-home publish "$projects/sram-512x64/conanfile.py"
 ```
 
-CLI вызывает `PackageRecipe.publish()`. Он упаковывает готовые `rtl/modules.yml`,
-RTL-модели, Liberty, LEF и GDS, перечисленные рецептом.
+The CLI calls `PackageRecipe.publish()` to package the prepared
+`rtl/modules.yml`, RTL models, Liberty, LEF, and GDS files.
 
-Для `stdlib`, `irq-router` и RTL-пакетов CPU и SoC нужен Git checkout с доступным
-upstream. Опубликуйте `stdlib` и `irq-router` той же командой, выполните маршрут
-CPU, затем маршрут SoC. Перед стадиями SoC также опубликуйте общий Tcl-пакет через
-`catalog.read_recipe(path).publish(catalog)`. У CPU и SoC рецепты лежат в `rtl/`,
-`dft/<стадия>/` и `backend/<стадия>/`.
+Use a Git checkout with a reachable upstream to publish `stdlib`,
+`irq-router`, and the CPU and SoC RTL packages. Publish the soft IP packages
+with the same CLI, run the CPU route, then run the SoC route. Before the
+backend stages of SoC, publish the shared Tcl package with
+`catalog.read_recipe(path).publish(catalog)`. The CPU and SoC recipes live in
+`rtl/`, `dft/<stage>/`, and `backend/<stage>/`.
 
-| CLI | Команды |
+| CLI | Commands |
 |---|---|
 | `vectra-stub-rtl` | `publish`, `lint`, `simulate` |
 | `vectra-stub-dft` | `dft-rtl`, `scan-tcl`, `dft-sim`, `lint` |
 | `vectra-stub-be` | `synth`, `route`, `lint` |
 | `vectra-stub-workspace` | `open`, `add`, `list`, `remove`, `init` |
 
-С настроенным Conan home команда
-`vectra-stub-workspace open demo.soc.be.netlist/1.0` получает checkout backend
-и регистрирует каталог `synth/`. Публикация стадий DFT и BE сохраняет в SCM
-точный Git-коммит и путь к рецепту. Выпуск должен исходить из сохранённого
-и доступного в Git коммита.
+With the Conan home configured,
+`vectra-stub-workspace open demo.soc.be.netlist/1.0` opens the backend
+checkout and registers `synth/`. DFT and backend publication record the exact
+Git commit and recipe directory. Publish from a committed revision that
+consumers can retrieve from Git.
 
-После публикации BE-пакета CPU запустите физический линт SoC из корня Vectra.
-Эта команда читает рецепт SoC из RTL-репозитория.
+After publishing the CPU backend result, run physical lint for the SoC from
+the Vectra repository root. The command reads the SoC RTL recipe.
 
 ```sh
 vectra-stub-rtl --conan-home path/to/conan-home lint \
     examples/stub-flow/projects/soc/rtl/conanfile.py --physical --module soc
 ```
 
-Команды `lint` в DFT и BE проверяют входы рецепта своей стадии.
-
-Реализации инструментов и типы результатов принадлежат конкретному flow.
-В этом примере DFT и BE используют собственные классы стадий и обёртки пакетов.
-Каждая стадия возвращает роли и пути к выходным файлам, а общий runtime
-публикует их с точными ссылками на разрешённые входы.
-[Код flow](../examples/stub-flow/src/vectra_stub_flow) · [Рецепты проектов](../examples/stub-flow/projects)
+The DFT and backend `lint` commands inspect the inputs of the selected
+stage. Each tool stub receives inputs from its stage context and returns
+paths keyed by output role. The shared runtime publishes those files with
+exact references to their resolved inputs.
+[Flow implementation](../examples/stub-flow/src/vectra_stub_flow) · [Project recipes](../examples/stub-flow/projects)

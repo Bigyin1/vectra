@@ -1,32 +1,31 @@
-# Разработка
+# Development and verification
 
-Этот раздел описывает проверки самой библиотеки и интеграционные тесты flow.
-Детали адаптера Conan 2.35.x находятся в `src/vectra/_internal`.
-[Руководство для автора flow](use-cases.md) · [Пример stub-flow](stub-flow.md)
+The Conan 2.35 adapter lives in `src/vectra/_internal`.
+[Flow design](flow-design.md) · [Experimental stub flow](stub-flow.md)
 
-## Проверки
+## Local checks
 
-Для разработки нужны Python 3.10+ и uv. `make install` устанавливает окружение
-из `uv.lock`.
+Use Python 3.10 or later and uv. `make install` installs the environment from
+`uv.lock`.
 
-| Команда | Что делает |
+| Command | What it does |
 |---|---|
-| `make check` | Запускает Ruff и mypy |
-| `make unit` | Запускает тесты без Conan server |
-| `make integration` | Проверяет публикацию и получение пакетов через локальный Conan server |
-| `make performance` | Измеряет накладные расходы SDK и проверяет число операций Conan |
-| `make build` | Собирает wheel и sdist |
-| `make modules-schema` | Обновляет JSON Schema для файлов модулей |
+| `make check` | Runs Ruff and mypy |
+| `make unit` | Runs tests that do not require a Conan server |
+| `make integration` | Tests package publication and retrieval through a local Conan server |
+| `make performance` | Measures SDK overhead and checks Conan operation counts |
+| `make build` | Builds the wheel and source distribution |
+| `make modules-schema` | Regenerates the JSON Schema for module files |
 
-Тесты используют отдельные Conan home и временные серверы на локальных портах.
-CI проверяет обе группы тестов с общим порогом покрытия 95%.
-Замеры выполняются отдельным job и сохраняются в `.benchmarks/results.json`.
+Tests use separate Conan homes and temporary servers on local ports. CI runs
+the unit and integration suites with a combined coverage threshold of 95%.
+A separate job writes benchmark results to `.benchmarks/results.json`.
 
-## Интеграционный тест своего flow
+## Integration tests for your flow
 
-Установите `vectra[testing]`. Контекст `environment(tmp_path)` запускает локальный
-сервер и останавливает его после теста. `sandbox.new_catalog()` создаёт клиента
-с отдельным кэшем, чтобы проверить получение опубликованного результата.
+Install `vectra[testing]`. The `environment(tmp_path)` context starts a local
+Conan server and stops it when the test ends. Use `sandbox.new_catalog()` to
+retrieve a published result from a client with a separate cache.
 
 ```python
 from pathlib import Path
@@ -45,6 +44,6 @@ def test_published_artifact(tmp_path: Path) -> None:
         assert downloaded.files["cpu.gds"].read_bytes() == b"layout"
 ```
 
-Для теста с рабочими рецептами передайте дерево проектов в `projects`, а в
-`repositories` перечислите относительные пути к Git-репозиториям. Готовый маршрут
-с несколькими репозиториями проверяется в [tests/test_stub_flow.py](../tests/test_stub_flow.py).
+To exercise checked-in recipes, pass the project tree as `projects` and list
+the relative paths to Git repositories in `repositories`.
+[Multi-repository integration test](../tests/test_stub_flow.py)
