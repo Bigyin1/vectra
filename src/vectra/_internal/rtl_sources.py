@@ -18,7 +18,9 @@ from .rtl import (
     ExternalImport,
     Module,
     RtlConfiguration,
+    is_packaged_rtl,
     load_modules,
+    packaged_rtl_root,
     source_defines,
     source_paths,
 )
@@ -65,6 +67,13 @@ def resolve_macro_artifacts(
 
 
 def _macro_artifact(catalog: Catalog, macro: Ref, artifact_type: str) -> Record:
+    if catalog.info(macro).component_kind is not None:
+        return catalog.get_result(macro, artifact_type)
+
+    return _legacy_macro_artifact(catalog, macro, artifact_type)
+
+
+def _legacy_macro_artifact(catalog: Catalog, macro: Ref, artifact_type: str) -> Record:
     query = SearchQuery.for_component(macro, type=artifact_type, version=macro.version)
     compatible = []
     for candidate in catalog.search_refs(query, all_revisions=True):
@@ -158,16 +167,20 @@ class _SourceLists:
         if ref not in self.components:
             record = self.graph.info(ref)
             config = RtlConfiguration.from_payload(record.payload)
-            installed = (
-                record
-                if isinstance(record, LocalRecord)
-                else self.graph.get_with_sources((ref,))[0]
-            )
-            if installed.source is None:
-                raise InvalidPackage(f"RTL component has no source checkout: {ref}")
-            root = installed.source.resolve()
+            root = self._source_root(ref, record).resolve()
             self.components[ref] = _Component(root, config, load_modules(root))
         return self.components[ref]
+
+    def _source_root(self, ref: Ref, record: LocalRecord | Record) -> Path:
+        if is_packaged_rtl(record):
+            installed = record if isinstance(record, LocalRecord) else self.graph.get((ref,))[0]
+            return packaged_rtl_root(installed)
+        with_sources = (
+            record if isinstance(record, LocalRecord) else self.graph.get_with_sources((ref,))[0]
+        )
+        if with_sources.source is None:
+            raise InvalidPackage(f"RTL component has no source checkout: {ref}")
+        return with_sources.source
 
     def _visit(self, ref: Ref, name: str, targets: frozenset[str]) -> None:
         key = (ref, name)
@@ -199,7 +212,7 @@ class _SourceLists:
         ref = self._dependency(parent[0], dependency.name)
         requested = None if dependency.targets is None else frozenset(dependency.targets)
         config = RtlConfiguration.from_payload(self.graph.info(ref).payload)
-        if config is not None and config.kind == "hard-macro":
+        if config is not None and config.is_macro:
             self.macros[ref] = None
             if self.exclude_macros:
                 self._validate_macro_import(config, dependency, requested)
@@ -223,7 +236,7 @@ class _SourceLists:
         matches = [
             record.ref
             for record in self.graph.dependencies(parent)
-            if _matches_component(record.ref, name)
+            if _matches_component(record, name)
         ]
         if len(matches) != 1:
             raise InvalidPackage(
@@ -246,5 +259,8 @@ def _paths(modules: tuple[_SelectedModule, ...], group: str) -> tuple[Path, ...]
     return tuple(paths)
 
 
-def _matches_component(ref: Ref, name: str) -> bool:
-    return ref.team in (None, "rtl") and name in (ref.component, f"{ref.namespace}.{ref.component}")
+def _matches_component(record: Record, name: str) -> bool:
+    ref = record.ref
+    return name in (ref.component, f"{ref.namespace}.{ref.component}") and (
+        ref.team in (None, "rtl") or is_packaged_rtl(record)
+    )

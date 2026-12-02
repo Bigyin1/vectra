@@ -43,17 +43,24 @@ class Workspace:
         self._catalog._client.run("workspace", "add", str(source), workspace=self.path.parent)
 
     def open(self, ref: Ref, *, directory: str | Path | None = None) -> Path:
-        """Obtain the repository through Conan and register its existing recipe."""
-        source = (
+        """Open the published Git checkout and register the recipe within it."""
+        recipe = self._catalog._package(ref).recipe()
+        repository = recipe.repository
+        checkout = (
             Path(directory).expanduser().resolve()
-            if directory
-            else (self.path.parent.parent / f"{ref.package_name}-{ref.version}")
+            if directory is not None
+            else self.path.parent.parent / repository.checkout_name
         )
-        if not (source / "conanfile.py").exists():
-            recipe = self._catalog._package(ref).recipe()
-            if not recipe.has_source:
-                raise InvalidPackage("The package has no repository source")
-            self._catalog._client.open_sources(recipe.reference, source)
+        if checkout.exists():
+            self._catalog._client.check_checkout(
+                checkout, repository, recipe.directory / "conanfile.py"
+            )
+        else:
+            self._catalog._client.open_sources(recipe.reference, checkout)
+        source = repository.recipe_directory(checkout)
+        expected = ref.without_revision()
+        if self._catalog.read_recipe(source / "conanfile.py").record.ref != expected:
+            raise InvalidPackage(f"Workspace recipe at {source} does not match {expected}")
         self.add(source)
         return source
 

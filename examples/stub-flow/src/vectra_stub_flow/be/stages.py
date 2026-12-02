@@ -30,7 +30,15 @@ class SynthesisStage(BackendStage):
         outputs: dict[OutputKind, Path] = {
             BackendOutput.NETLIST: directory / "synthesis" / "netlist.v"
         }
-        return self._write_stub_outputs(outputs, rtl=self.rtl)
+        macros = self.macro_inputs
+        return self._write_stub_outputs(
+            outputs,
+            rtl=self.rtl,
+            macro_liberty=tuple(macro.liberty for macro in macros),
+            macro_lef=tuple(macro.lef for macro in macros),
+            backend_scripts=self.backend_scripts,
+            **self._technology_inputs(),
+        )
 
 
 class RouteStage(BackendStage):
@@ -64,4 +72,14 @@ class RouteStage(BackendStage):
             BackendOutput.ROUTED_NETLIST: directory / "routed.v",
             BackendOutput.ATPG_SIMULATION_DATA: directory / "atpg-sim-input.json",
         }
-        return self._write_stub_outputs(outputs, netlist=self.netlist, scan_tcl=self.scan_tcl)
+        macros = self.macro_inputs
+        return self._write_stub_outputs(
+            outputs,
+            netlist=self.netlist,
+            scan_tcl=self.scan_tcl,
+            macro_liberty=tuple(macro.liberty for macro in macros),
+            macro_lef=tuple(macro.lef for macro in macros),
+            macro_gds=tuple(macro.gds for macro in macros if macro.gds is not None),
+            backend_scripts=self.backend_scripts,
+            **self._technology_inputs(include_gds=True),
+        )

@@ -113,14 +113,16 @@ class PackageGraph:
         """Keep Conan's dependency order for fetchable packages."""
         return tuple(self._recipes)
 
-    def artifact(self) -> Record:
-        ref = self.record.ref
-        recipe = self._recipes[ref]
+    def artifact(self, ref: Ref | None = None, *, allow_editable: bool = True) -> Record:
+        selected = self.record.ref if ref is None else self.resolve_ref(ref)
+        recipe = self._recipes[selected]
         if recipe.is_editable:
-            return self._fetched[ref]
+            if not allow_editable:
+                raise Conflict(f"Published result {selected} is overridden by an editable package")
+            return self._fetched[selected]
         if not recipe.record._packaged_names:
             return recipe.record._with_contents()
-        directory = self._client.download_binary(self.graph.binary_reference(ref))
+        directory = self._client.download_binary(self.graph.binary_reference(selected))
         return recipe.artifact(directory)
 
     def create_lockfile(self, path: str | Path) -> Path:

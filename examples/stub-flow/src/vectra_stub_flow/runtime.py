@@ -23,6 +23,12 @@ InputPackage: TypeAlias = RtlPackage | ToolPackage
 PackageT = TypeVar("PackageT", bound=InputPackage)
 
 
+class StageRecipe(PackageRecipe):
+    """Publish a stage result with the coordinates of its checked-in recipe."""
+
+    track_sources = True
+
+
 def _package_stage(package_type: type[PackageT]) -> StageName:
     return package_type.stage if issubclass(package_type, ToolPackage) else StageName.RTL
 
@@ -53,7 +59,7 @@ class StageContext(ABC):
         """Produce output files and return their roles and paths."""
 
     def _extra_input_metadata(self) -> dict[str, JSON]:
-        """Describe inputs specific to this stage."""
+        """Add stage-specific fields to the lint and publication reports."""
         return {}
 
     @cached_property
@@ -73,13 +79,15 @@ class StageContext(ABC):
         }
 
     def _write_stub_outputs(
-        self, outputs: dict[OutputKind, Path], **tool_inputs: Path | tuple[Path, ...]
+        self, outputs: dict[OutputKind, Path], **tool_inputs: Path | tuple[Path | str, ...]
     ) -> dict[OutputKind, Path]:
         """Write a JSON receipt to each path chosen by the stub stage."""
-        inputs = {
-            name: value.name if isinstance(value, Path) else [path.name for path in value]
-            for name, value in tool_inputs.items()
-        }
+        inputs: dict[str, JSON] = {}
+        for name, value in tool_inputs.items():
+            if isinstance(value, Path):
+                inputs[name] = value.name
+            else:
+                inputs[name] = [item.name if isinstance(item, Path) else item for item in value]
         receipt = {**self._metadata, "tool_inputs": inputs}
         for path in outputs.values():
             path.parent.mkdir(parents=True, exist_ok=True)

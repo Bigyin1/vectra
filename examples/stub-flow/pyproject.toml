@@ -13,3 +13,4 @@ dependencies = ["vectra[cli]>=0.1.0", "typer>=0.24,<1"]
 vectra-stub-rtl = "vectra_stub_flow.rtl.cli:app"
 vectra-stub-dft = "vectra_stub_flow.dft.cli:app"
 vectra-stub-be = "vectra_stub_flow.be.cli:app"
+vectra-stub-workspace = "vectra_stub_flow._cli:workspace_app"

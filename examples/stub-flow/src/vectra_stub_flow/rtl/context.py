@@ -10,7 +10,7 @@ from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Record
 from vectra.api.rtl import RtlMetadata, SourceList, macro_artifacts, source_list, testbench_sources
 
-from ..be.packages import BackendResultPackage
+from ..be.packages import MacroLayout, macro_layout
 from ..packages import ArtifactType
 
 
@@ -44,11 +44,11 @@ class RtlContext:
         """Resolve separate source lists for one or all declared testbenches."""
         return testbench_sources(self._catalog, self._recipe, module, targets=targets)
 
-    def macro_layouts(self, sources: SourceList) -> tuple[BackendResultPackage, ...]:
+    def macro_layouts(self, sources: SourceList) -> tuple[MacroLayout, ...]:
         """Fetch typed layout packages for the macros in a resolved source list."""
         records = macro_artifacts(self._catalog, sources, ArtifactType.BACKEND_RESULT.value)
-        return tuple(BackendResultPackage(record) for record in records)
+        return tuple(macro_layout(record) for record in records)
 
     def publish(self) -> Record:
-        """Publish the checkout as the RTL package declared by the recipe."""
+        """Publish the primary package with its selected dependencies."""
         return self._recipe.publish(self._catalog)

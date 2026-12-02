@@ -16,7 +16,8 @@ from ..api.workspace import Workspace
 
 ProjectDir = Annotated[Path, typer.Option(help="Project containing conanws.yml.")]
 SourceDirectory = Annotated[
-    Path | None, typer.Option(help="Repository destination; defaults beside the project.")
+    Path | None,
+    typer.Option(help="Git checkout root. The package supplies the recipe subdirectory."),
 ]
 
 

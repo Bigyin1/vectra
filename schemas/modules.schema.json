@@ -193,7 +193,7 @@
       "additionalProperties": false,
       "properties": {
         "path": {
-          "description": "File path or glob relative to this module file.",
+          "description": "Absolute or module-relative path or glob.",
           "minLength": 1,
           "title": "Path",
           "type": "string"

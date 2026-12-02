@@ -16,14 +16,14 @@ from .._cli import RecipePath, command_errors, team_app
 from . import checks, stage
 from .context import RtlContext
 
-app = team_app("Publish the RTL package or run developer checks.")
+app = team_app("Publish RTL, a technology library or compiled memory, or run developer checks.")
 Targets = Annotated[list[str] | None, typer.Option("--target", help="Target. Repeat to combine.")]
 _ROOT_RECIPE = Path("conanfile.py")
 
 
 @app.command()
 def publish(ctx: typer.Context, path: RecipePath = _ROOT_RECIPE) -> None:
-    """Check and publish an RTL recipe and its SCM checkout."""
+    """Publish the RTL, technology library or compiled memory recipe."""
     with command_errors():
         result = stage.publish(_rtl_context(ctx, path))
         typer.echo(json.dumps(result.to_dict()))

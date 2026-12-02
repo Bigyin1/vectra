@@ -7,7 +7,7 @@ from pathlib import Path
 from .._internal.client import ConanClient
 from .._internal.package import LocalPackage, StoredPackage
 from .._internal.references import from_conan_reference
-from .errors import InvalidPackage
+from .errors import Conflict, InvalidPackage, NotFound
 from .query import SearchQuery
 from .recipes import PackageRecipe
 from .records import LocalRecord, Record, Ref
@@ -57,6 +57,21 @@ class Catalog:
         """Get package files and the Git checkout when the recipe declares one."""
         return self._package(ref).get(with_sources=True)
 
+    def get_result(self, primary_ref: Ref, result_type: str) -> Record:
+        """Fetch the unique result of this exact primary release and result type."""
+        if not isinstance(primary_ref, Ref) or primary_ref.revision is None:
+            raise InvalidPackage("Result lookup requires an exact primary package reference")
+        primary = self.info(primary_ref)
+        if primary.primary_ref != primary_ref:
+            raise InvalidPackage(f"{primary_ref} is not a primary package")
+
+        matches = self._result_refs(primary_ref, result_type)
+        if not matches:
+            raise NotFound(f"No {result_type!r} result for {primary_ref}")
+        if len(matches) > 1:
+            raise Conflict(f"Multiple {result_type!r} results for {primary_ref}")
+        return self._package(matches[0]).resolved_graph(None).artifact(allow_editable=False)
+
     def read_recipe(self, path: str | Path = "conanfile.py") -> PackageRecipe:
         """Load a checked-in Vectra recipe through Conan's local inspector."""
         file = Path(path).expanduser().resolve()
@@ -80,6 +95,16 @@ class Catalog:
         return self._local_package(
             record, dependencies, lockfile, recipe_file=recipe_file
         ).publish()
+
+    def _result_refs(self, primary: Ref, result_type: str) -> list[Ref]:
+        query = SearchQuery.for_component(primary, type=result_type, version=primary.version)
+        matches = [primary] if primary.type == result_type else []
+        matches.extend(
+            candidate
+            for candidate in self.search_refs(query, all_revisions=True)
+            if candidate != primary and self.info(candidate).primary_ref == primary
+        )
+        return matches
 
     def _package(self, ref: Ref) -> StoredPackage:
         return StoredPackage(self, ref)

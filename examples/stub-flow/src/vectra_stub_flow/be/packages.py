@@ -1,8 +1,11 @@
 """Published results of synthesis and physical implementation."""
 
 from pathlib import Path
+from typing import TypeAlias
 
-from ..packages import OutputKind, StageName, ToolPackage
+from vectra.api.records import ComponentKind, Record
+
+from ..packages import CompiledMemoryPackage, OutputKind, StageName, ToolPackage
 
 
 class BackendOutput(OutputKind):
@@ -51,3 +54,13 @@ class BackendResultPackage(ToolPackage):
     def atpg_simulation_data(self) -> Path:
         """Backend handoff data for ATPG vector simulation."""
         return self._file(BackendOutput.ATPG_SIMULATION_DATA)
+
+
+MacroLayout: TypeAlias = BackendResultPackage | CompiledMemoryPackage
+
+
+def macro_layout(record: Record) -> MacroLayout:
+    """Access a macro's physical files from its resolved result package."""
+    if record.component_kind is ComponentKind.COMPILED_MEMORY:
+        return CompiledMemoryPackage(record)
+    return BackendResultPackage(record)

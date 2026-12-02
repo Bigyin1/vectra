@@ -78,9 +78,9 @@ class Graph:
                 records.append(record)
         return tuple(records)
 
-    def artifact(self) -> Record:
-        """Fetch only the binary of this resolved published root."""
-        return self._package.artifact()
+    def artifact(self, ref: Ref | None = None) -> Record:
+        """Fetch only the selected artifact, or the root's if omitted."""
+        return self._package.artifact(ref)
 
     @property
     def requirements(self) -> tuple[Ref, ...]:

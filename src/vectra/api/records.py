@@ -6,6 +6,7 @@ import json
 from collections.abc import Iterable, Mapping
 from copy import copy
 from dataclasses import dataclass, field
+from enum import Enum
 from pathlib import Path
 from typing import ClassVar, Protocol, TypeAlias, runtime_checkable
 
@@ -23,6 +24,15 @@ class JSONSerializable(Protocol):
     """A consumer-owned payload that can serialize itself to a JSON document."""
 
     def to_json(self) -> str: ...
+
+
+class ComponentKind(str, Enum):
+    """Kinds of primary hardware component packages."""
+
+    SOFT_IP = "soft-ip"
+    HARD_MACRO = "hard-macro"
+    TECHLIB = "techlib"
+    COMPILED_MEMORY = "compiled-memory"
 
 
 class Ref:
@@ -169,6 +179,28 @@ class Ref:
         return Ref(str(self).partition("#")[0])
 
 
+def _validate_lineage(
+    ref: Ref, component_kind: ComponentKind | None, primary_ref: Ref | None
+) -> None:
+    if component_kind is not None and not isinstance(component_kind, ComponentKind):
+        raise InvalidPackage("Expected a ComponentKind")
+    if primary_ref is None:
+        return
+    if component_kind is None:
+        raise InvalidPackage("A result requires a component kind")
+    if not isinstance(primary_ref, Ref) or primary_ref.revision is None:
+        raise InvalidPackage("A result requires an exact primary package reference")
+    if (
+        ref.type is None
+        or ref.package_name == primary_ref.package_name
+        or (ref.namespace, ref.component, ref.version)
+        != (primary_ref.namespace, primary_ref.component, primary_ref.version)
+    ):
+        raise InvalidPackage(
+            f"Result {ref} requires distinct typed coordinates within primary release {primary_ref}"
+        )
+
+
 def _validate_external_files(files: Mapping[str, Path], embedded: Iterable[str]) -> None:
     if files.keys() & embedded:
         raise InvalidPackage("An artifact name cannot be both packaged and external")
@@ -190,10 +222,21 @@ class LocalRecord:
     source: Path | None = None
     files: dict[str, Path] = field(default_factory=dict)
     external_names: frozenset[str] = frozenset()
+    component_kind: ComponentKind | None = None
+    primary_ref: Ref | None = None
 
     @property
     def _packaged_files(self) -> dict[str, Path]:
         return {name: path for name, path in self.files.items() if name not in self.external_names}
+
+    def _lineage_metadata(self) -> dict[str, JSON]:
+        _validate_lineage(self.ref, self.component_kind, self.primary_ref)
+        metadata: dict[str, JSON] = {}
+        if self.component_kind is not None:
+            metadata["component_kind"] = self.component_kind.value
+        if self.primary_ref is not None:
+            metadata["primary_ref"] = str(self.primary_ref)
+        return metadata
 
     def to_json(self) -> str:
         """Serialize package metadata and paths to external artifacts."""
@@ -209,6 +252,7 @@ class LocalRecord:
             "format": self._format,
             "ref": self.ref.without_revision().to_dict(),
             "payload": payload,
+            **self._lineage_metadata(),
         }
         if packaged:
             value["files"] = tuple(sorted(packaged))
@@ -220,15 +264,21 @@ class LocalRecord:
 class Record:
     """Package metadata and, when fetched, its local files and source checkout."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - Explicit keyword-only record metadata.
         self,
         ref: Ref,
         payload: JSON | JSONSerializable = None,
         *,
         file_names: tuple[str, ...] = (),
         has_source: bool = False,
+        component_kind: ComponentKind | None = None,
+        primary_ref: Ref | None = None,
         _external_files: Mapping[str, Path] | None = None,
+        _is_editable: bool = False,
     ) -> None:
+        _validate_lineage(ref, component_kind, primary_ref)
+        self._component_kind = component_kind
+        self._primary_ref = primary_ref
         if isinstance(payload, JSONSerializable):
             payload = json.loads(payload.to_json())
         self._ref = ref
@@ -240,7 +290,7 @@ class Record:
         self._has_source = has_source
         self._files: Mapping[str, Path] | None = None
         self._source: Path | None = None
-        self._is_editable = False
+        self._is_editable = _is_editable
 
     @property
     def ref(self) -> Ref:
@@ -249,6 +299,18 @@ class Record:
     @property
     def payload(self) -> JSON:
         return self._payload
+
+    @property
+    def component_kind(self) -> ComponentKind | None:
+        """Kind of the component that owns this package, when declared."""
+        return self._component_kind
+
+    @property
+    def primary_ref(self) -> Ref | None:
+        """Primary package reference, with an exact revision for a published result."""
+        if self._primary_ref is not None:
+            return self._primary_ref
+        return self.ref if self.component_kind is not None else None
 
     @property
     def file_names(self) -> tuple[str, ...]:
@@ -261,21 +323,28 @@ class Record:
     def __repr__(self) -> str:
         return f"{type(self).__name__}(ref={self.ref!r})"
 
+    def _identity(
+        self,
+    ) -> tuple[
+        Ref, JSON, tuple[str, ...], bool, Mapping[str, Path], ComponentKind | None, Ref | None
+    ]:
+        return (
+            self.ref,
+            self.payload,
+            self.file_names,
+            self.has_source,
+            self._external_files,
+            self.component_kind,
+            self.primary_ref,
+        )
+
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Record):
             return NotImplemented
-        return (self.ref, self.payload, self.file_names, self.has_source, self._external_files) == (
-            other.ref,
-            other.payload,
-            other.file_names,
-            other.has_source,
-            other._external_files,
-        )
+        return self._identity() == other._identity()
 
     def __hash__(self) -> int:
-        return hash(
-            (self.ref, self.payload, self.file_names, self.has_source, self._external_files)
-        )
+        return hash(self._identity())
 
     @property
     def source(self) -> Path | None:
@@ -318,6 +387,10 @@ class Record:
             "file_names": self.file_names,
             "has_source": self.has_source,
         }
+        if self.component_kind is not None:
+            result["component_kind"] = self.component_kind.value
+        if self.primary_ref is not None:
+            result["primary_ref"] = self.primary_ref.to_dict()
         if self._files is not None:
             result["files"] = {name: str(path) for name, path in self._files.items()}
             result["is_editable"] = self.is_editable
@@ -328,6 +401,7 @@ class Record:
 
 __all__ = [
     "JSON",
+    "ComponentKind",
     "JSONSerializable",
     "LocalRecord",
     "Record",

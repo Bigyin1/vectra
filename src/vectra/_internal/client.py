@@ -25,9 +25,11 @@ from conan.internal.graph.graph_error import (  # type: ignore[import-untyped]
     GraphLoopError,
     GraphMissingError,
 )
+from conan.tools.scm import Git  # type: ignore[import-untyped]
 from pydantic import BaseModel, Field, RootModel, ValidationError
 
 from ..api.errors import CatalogError, Conflict, InvalidPackage, NotFound
+from .recipe import Repository
 from .types import NativeGraph, NativePackage, NativeReference, declared_requirements
 
 
@@ -51,6 +53,8 @@ class _WorkspaceEntry(TypedDict):
 class _Workspace(Protocol):
     _folder: str | None
     _ws: object
+
+    def enable(self, value: bool) -> None: ...
 
     def packages(self) -> dict[NativeReference, _WorkspaceEntry] | None: ...
 
@@ -288,6 +292,7 @@ class ConanClient:
             conan = self._api()
             remotes = conan.remotes.list(self.remote) if self.remote is not None else []
             destination.parent.mkdir(parents=True, exist_ok=True)
+            conan.workspace.enable(False)
             conan.workspace.open(
                 reference,
                 remotes,
@@ -296,6 +301,22 @@ class ConanClient:
             )
         except (ConanException, OSError) as error:
             raise CatalogError(f"Could not obtain repository sources for {reference}") from error
+
+    def check_checkout(self, directory: Path, repository: Repository, recipe_file: Path) -> None:
+        """Verify an existing checkout while allowing local file edits."""
+        try:
+            git = Git(self.inspect_recipe(recipe_file), str(directory))
+            if (
+                Path(git.get_repo_root()).resolve() == directory
+                and git.get_remote_url() == repository.url
+                and git.get_commit(repository=True) == repository.commit
+            ):
+                return
+        except (CatalogError, ConanException, OSError) as exc:
+            raise CatalogError(f"Could not obtain repository sources in {directory}") from exc
+        raise Conflict(
+            f"Could not obtain repository sources: Git remote or commit differs in {directory}"
+        )
 
     def workspace_members(self, directory: Path) -> dict[str, Path]:
         try:

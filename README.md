@@ -1,45 +1,56 @@
 # Vectra
 
-Vectra связывает RTL, DFT и BE одного аппаратного компонента, даже когда команды
-работают в разных Git-репозиториях. Версию компонента задаёт RTL-пакет.
-Следующие стадии наследуют эту версию и публикуют свои результаты с точными
-ссылками на входы. Например, `demo.cpu/1.0` задаёт выпуск RTL, а
-`demo.cpu.be.result/1.0` содержит GDS, Liberty и LEF для этого выпуска.
+Vectra is a Python library for building hardware flows. It resolves stage inputs
+at the required revisions, assembles RTL source lists for EDA tools, and
+publishes stage outputs for downstream teams.
 
-Conan разрешает зависимости, фиксирует ревизии в lockfile и доставляет пакеты.
-Python flow запускает инструменты, выбирает представления зависимых компонентов
-и передаёт готовые результаты на публикацию в CI. RTL-пакет указывает на Git-коммит.
-Файлы стадий могут храниться внутри Conan-пакета или на NFS.
+The RTL package sets the component version and points to a Git commit.
+DFT and backend teams can work in separate repositories and publish packages
+under the same version. Conan fetches packages and resolves dependencies from
+lockfiles. Your flow defines the stages, runs the EDA tools, and selects the
+artifacts to pass downstream.
 
-## Начало работы
+Declare shared dependencies in the component's primary package. Downstream
+stages inherit them through `upstream` and declare their own inputs in their
+recipes. Technology libraries and compiled memory configurations have their own
+primary packages. Import their RTL models through `modules.yml`. Physical views
+can be stored on NFS.
 
-Нужны Python 3.10+, uv и профиль Conan 2.35. Для публикации настройте Conan remote.
-Установите зависимости в корне Vectra.
+```mermaid
+flowchart LR
+    soft["Soft IP"]
+    memory["Compiled SRAM"]
+    tech["Technology library"]
+    scripts["Private Tcl scripts"]
 
-```sh
-uv sync --frozen
+    subgraph component["Example component · 1.0"]
+        rtl["Primary RTL package"] --> dft["DFT-ready RTL"]
+        dft --> netlist["Netlist"] --> physical["Backend result · GDS"]
+    end
+
+    soft --> rtl
+    memory --> rtl
+    tech --> rtl
+    scripts --> netlist
 ```
 
-## Списки RTL-исходников
+## Build your own flow
 
-`conanfile.py` объявляет версии внешних компонентов, а `modules.yaml` — какие
-модули и файлы нужны выбранному top и таргетам. Следующий код запускается из
-RTL-проекта с готовым `conan.lock`.
+1. Define the RTL component in `conanfile.py`. Use `modules.yml` to declare
+   modules, source order, and targets for simulation, synthesis, and linting.
+2. Declare the outputs of previous stages in `upstream` and add stage-specific
+   dependencies such as shared Tcl scripts.
+3. Resolve inputs with Vectra in your Python CLI and pass them to the tools.
+   For physical linting from the RTL CLI, use the same component graph to
+   collect RTL source files alongside Liberty and LEF views.
+4. Publish completed stage outputs from CI. Downstream teams retrieve them
+   using their declared dependencies and the checked-in `conan.lock`.
 
-```python
-from vectra.api.catalog import Catalog
-from vectra.api.rtl import source_list
+Working from this repository requires Python 3.10 or later, uv, and a configured
+profile for Conan 2.35. Run `uv sync --frozen` to install the dependencies and
+configure a Conan remote for publishing.
 
-catalog = Catalog()
-project = catalog.read_recipe()
-sources = source_list(catalog, project, "soc_tb", targets=["SIM"])
-```
-
-Передайте `sources.files`, `sources.incdirs` и `sources.defines` инструменту.
-Для физического линта `exclude_macros=True` исключает RTL макроблоков, а
-`macro_artifacts()` подбирает их физические представления по точной RTL-ревизии.
-
-- [Формат модулей, таргеты и публикация результата](docs/use-cases.md)
-- [Публичный API](docs/interfaces.md)
-- [Сквозной пример CPU и SoC с CLI для RTL, DFT и BE](examples/stub-flow/README.md)
-- [Разработка и проверки](docs/development.md)
+- [Flow authoring guide](docs/use-cases.md)
+- [API reference](docs/interfaces.md)
+- [Experimental stub flow with diagrams](docs/stub-flow.md)
+- [Vectra development and verification](docs/development.md)

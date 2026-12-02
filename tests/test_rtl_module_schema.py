@@ -28,7 +28,15 @@ def test_editor_schema_matches_module_validation_model() -> None:
 
 @pytest.mark.parametrize(
     "name",
-    ["cpu/rtl/module.yaml", "soc/rtl/module.yaml", "stdlib/rtl/modules.yml"],
+    [
+        "cpu/rtl/module.yaml",
+        "irq-router/rtl/modules.yml",
+        "soc/rtl/module.yaml",
+        "sram-256x32/rtl/modules.yml",
+        "sram-512x64/rtl/modules.yml",
+        "stdlib/rtl/modules.yml",
+        "techlib/rtl/modules.yml",
+    ],
 )
 def test_example_module_file_references_editor_schema(name: str) -> None:
     path = _ROOT / "examples/stub-flow/projects" / name
