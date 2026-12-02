@@ -102,11 +102,12 @@ mark its published name in `external_names`. Both storage modes expose a path
 through `Record.files`. Publish external files under release-specific paths so
 a previously published reference continues to identify the same artifact.
 
-For local development, a Conan workspace can substitute a registered working
-recipe. `Workspace.open(ref)` uses the published Git URL, commit, and nested
-recipe path to register the right directory. Published packages from the same
-repository and commit can share one checkout. CI publication uses released
-inputs from the registry.
+To work on a dependency in editable mode, use `open <package-ref>` in your
+flow's workspace CLI. The command uses the published Git URL and commit to
+check out the repository, then registers the recipe's directory. Packages
+from the same repository and commit can share one checkout. CI publication
+uses released inputs from the registry.
+[Workspace CLI example](stub-flow.md#running-the-example)
 
 The example flow shows the package recipes, Python stage implementations, and
 commands for RTL, DFT, and backend teams. [Experimental stub flow](stub-flow.md)
