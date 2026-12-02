@@ -190,6 +190,7 @@ def test_external_import_targets_apply_to_its_local_dependencies(
     assert sources.defines == defines
 
 
+@pytest.mark.parametrize("exclude_macros", [False, True])
 @pytest.mark.parametrize(
     ("targets", "compatible"),
     [
@@ -198,7 +199,10 @@ def test_external_import_targets_apply_to_its_local_dependencies(
     ],
 )
 def test_same_external_module_must_use_one_target_set_across_branches(
-    target_library_project: tuple[Catalog, PackageRecipe, Path], targets: str, compatible: bool
+    target_library_project: tuple[Catalog, PackageRecipe, Path],
+    targets: str,
+    compatible: bool,
+    exclude_macros: bool,
 ) -> None:
     catalog, project, manifest = target_library_project
     manifest.write_text(f"""modules:
@@ -208,12 +212,13 @@ def test_same_external_module_must_use_one_target_set_across_branches(
 """)
 
     if compatible:
-        sources = source_list(catalog, project, "top")
+        sources = source_list(catalog, project, "top", exclude_macros=exclude_macros)
         assert tuple(path.name for path in sources.files) == ("model.sv", "lib.sv")
         assert sources.defines == ("LIB_SIM", "LIB_TRACE")
     else:
-        with pytest.raises(InvalidPackage, match="was requested with different targets"):
-            source_list(catalog, project, "top")
+        with pytest.raises(InvalidPackage, match="was requested with different targets") as error:
+            source_list(catalog, project, "top", exclude_macros=exclude_macros)
+        assert "['SIM', 'TRACE'] and ['TRACE']" in str(error.value)
 
 
 def test_qualified_imports_disambiguate_components_with_the_same_name(

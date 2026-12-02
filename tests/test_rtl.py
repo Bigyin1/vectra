@@ -215,8 +215,9 @@ def test_published_rtl_source_lists_use_recipe_dependencies(
         "soc.sv",
     )
     for name in ("bad-macro-target", "bad-macro-top"):
-        with pytest.raises(InvalidPackage, match="fixes RTL top"):
-            source_list(catalog, project, name)
+        for exclude_macros in (False, True):
+            with pytest.raises(InvalidPackage, match="fixes RTL top"):
+                source_list(catalog, project, name, exclude_macros=exclude_macros)
     with pytest.raises(InvalidPackage, match="not exported"):
         source_list(catalog, project, "bad-private-import")
 

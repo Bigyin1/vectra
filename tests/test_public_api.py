@@ -38,6 +38,9 @@ def test_public_models_import_independently_of_conan(catalog: Catalog) -> None:
         assert "conan" not in sys.modules
 
         from vectra.api.rtl import macro_artifacts, source_list
+
+        assert "networkx" not in sys.modules
+        assert "pydantic" not in sys.modules
         assert callable(source_list) and callable(macro_artifacts)
         assert find_spec("vectra.api.graph") is None
         assert not hasattr(records, "InstalledRecord")
