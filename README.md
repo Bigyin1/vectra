@@ -51,5 +51,6 @@ profile for Conan 2.35. Run `uv sync --frozen` to install the dependencies and
 configure a Conan remote for publishing.
 
 - [Organizing a flow with Vectra](docs/flow-design.md)
+- [The modules.yml format](docs/modules-yml.md)
 - [Experimental stub flow with diagrams](docs/stub-flow.md)
 - [Vectra development and verification](docs/development.md)
