@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 
-from vectra.api.records import JSON, ComponentKind, Ref
+from vectra.api.records import JSON, Ref
 from vectra.api.rtl import RtlPackage, macro_artifacts
 
 from ..packages import ArtifactType, TechnologyLibrary
@@ -62,10 +62,7 @@ class BackendStage(StageContext):
 
     def _technology_inputs(self, *, include_gds: bool = False) -> dict[str, tuple[Path, ...]]:
         """Select the technology views needed by this tool."""
-        records = self._rtl.dependencies(
-            self._catalog, kind=ComponentKind.TECHLIB, lockfile=self.lockfile
-        )
-        libraries = tuple(TechnologyLibrary(record) for record in records)
+        libraries = TechnologyLibrary.for_rtl(self._catalog, self._rtl, lockfile=self.lockfile)
         if not libraries:
             return {}
         inputs = {

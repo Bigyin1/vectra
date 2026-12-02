@@ -78,6 +78,52 @@ flowchart LR
 В сквозном тесте файлы этих пакетов хранятся в Conan. Тот же flow может получить
 внешние пути через `Record.files`. [Подключение NFS](use-cases.md#подключить-техлибу-и-готовую-память)
 
+## Рецепты техлибы и SRAM
+
+Пакет `vectra_stub_flow.component_recipes` предоставляет
+`TechnologyLibraryRecipe` для техлибы и `CompiledMemoryRecipe` для готовой SRAM.
+В `rtl_models` перечислите файлы моделей относительно `rtl/`. Оба рецепта
+включают в пакет `rtl/modules.yml`, а для SRAM `top` фиксирует имя модуля.
+
+```python
+from vectra_stub_flow.component_recipes import CompiledMemoryRecipe
+
+
+class Recipe(CompiledMemoryRecipe):
+    name = "demo.sram-256x32.mem.result"
+    version = "1.0"
+    top = "sram_256x32"
+    rtl_models = ("sram_256x32.sv",)
+    requires_packages = ("demo.techlib.tech.library/1.0",)
+```
+
+Физические файлы по умолчанию лежат рядом с `conanfile.py` и называются
+`<component>.lib`, `<component>.lef` и `<component>.gds`. Для других путей
+добавьте в класс `views = PhysicalViews(...)` из того же модуля и задайте
+поля `liberty`, `lef` и `gds` относительно каталога рецепта. Имена файлов
+в пакете сохраняются, чтобы потребители могли читать их по тем же ключам.
+[Рецепт техлибы](../examples/stub-flow/projects/techlib/conanfile.py) · [Рецепт SRAM](../examples/stub-flow/projects/sram-256x32/conanfile.py)
+
+## Получить техлибу и SRAM в стадии
+
+Обёртки stub-flow дают доступ к моделям и физическим представлениям по их
+назначению. Здесь `rtl` — `RtlPackage` из точного выпуска, выбранного через
+`upstream` стадии.
+
+```python
+from vectra_stub_flow.packages import CompiledMemoryPackage, TechnologyLibrary
+
+libraries = TechnologyLibrary.for_rtl(catalog, rtl, lockfile=recipe.lockfile)
+memories = CompiledMemoryPackage.for_rtl(catalog, rtl, lockfile=recipe.lockfile)
+
+for library in libraries:
+    liberty, lef, gds = library.liberty, library.lef, library.gds
+    models = library.sources(catalog, "stdcells")
+```
+
+У пакетов памяти доступны те же свойства. `memory.sources(catalog)` возвращает
+список исходников для top из его рецепта.
+
 ## Запустить
 
 Из корня Vectra запустите сквозной тест. Он создаёт отдельные Git-репозитории

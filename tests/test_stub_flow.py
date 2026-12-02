@@ -271,16 +271,28 @@ def _check_backend_dependencies(reader: Catalog, refs: dict[str, Ref]) -> None:
             ]
 
 
-def _check_component_lock(reader: Catalog, projects: Path) -> None:
+def _check_component_lock(reader: Catalog, projects: Path, rtl_ref: Ref) -> None:
+    packages = import_module("vectra_stub_flow.packages")
     lockfile = json.loads((projects / "soc/rtl/conan.lock").read_text())
     locked = {Ref(reference.partition("%")[0]) for reference in lockfile["requires"]}
-    technology = reader.info(_TECHLIB)
-    assert technology.ref in locked and technology.component_kind is ComponentKind.TECHLIB
-    for component in _SRAM_NAMES:
-        memory = reader.info(Ref(f"demo.{component}.mem.result/1.0"))
+    rtl = RtlPackage(reader.info(rtl_ref))
+    (technology,) = packages.TechnologyLibrary.for_rtl(reader, rtl)
+    assert technology.ref == reader.info(_TECHLIB).ref
+    assert technology.ref in locked
+    assert technology.liberty.name == "techlib.lib"
+    assert tuple(path.name for path in technology.sources(reader, "stdcells").files) == (
+        "stdcells.sv",
+    )
+
+    memories = packages.CompiledMemoryPackage.for_rtl(reader, rtl)
+    assert {memory.ref.component for memory in memories} == set(_SRAM_NAMES)
+    for memory in memories:
         assert memory.ref in locked
-        assert memory.primary_ref == memory.ref
-        assert memory.component_kind is ComponentKind.COMPILED_MEMORY
+        assert reader.info(memory.ref).primary_ref == memory.ref
+        top = memory.ref.component.replace("-", "_")
+        assert memory.metadata == RtlMetadata(ComponentKind.COMPILED_MEMORY, top=top)
+        assert tuple(path.name for path in memory.sources(reader).files) == (f"{top}.sv",)
+        assert memory.gds.name == f"{memory.ref.component}.gds"
 
 
 @pytest.mark.conan_remote
@@ -321,12 +333,58 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
     reader = Catalog(conan_server.configure(tmp_path / "consumer"))
     _check_macro_handoff(reader, cpu, soc)
     _check_backend_dependencies(reader, soc)
-    _check_component_lock(reader, projects)
+    _check_component_lock(reader, projects, soc["rtl"])
     for stage in ("synth", "route"):
         lockfile = projects / f"soc/backend/{stage}/conan.lock"
         assert "demo.cpu.be.result" not in lockfile.read_text()
     _check_route_outputs(reader, cpu)
     _check_route_outputs(reader, soc)
+
+
+@pytest.mark.conan_remote
+@pytest.mark.usefixtures("stub_clis")
+def test_technology_recipe_packages_custom_physical_view_paths(
+    catalog: Catalog, conan_server: LocalServer, tmp_path: Path
+) -> None:
+    recipe_path = tmp_path / "conanfile.py"
+    recipe_path.write_text("""
+from vectra_stub_flow.component_recipes import PhysicalViews, TechnologyLibraryRecipe
+
+
+class Recipe(TechnologyLibraryRecipe):
+    name = "demo.custom-library.tech.library"
+    version = "1.0"
+    rtl_models = ("cells.sv",)
+    views = PhysicalViews(
+        liberty="collateral/timing.lib",
+        lef="collateral/abstract.lef",
+        gds="collateral/layout.gds",
+    )
+""")
+    rtl = tmp_path / "rtl"
+    rtl.mkdir()
+    (rtl / "cells.sv").write_text("module cells; endmodule\n")
+    (rtl / "modules.yml").write_text("modules: {cells: {rtl_src: [cells.sv]}}\n")
+    collateral = tmp_path / "collateral"
+    collateral.mkdir()
+    for name in ("timing.lib", "abstract.lef", "layout.gds"):
+        (collateral / name).write_text(name)
+
+    published = locked_recipe(catalog, recipe_path).publish(catalog)
+    reader = Catalog(conan_server.configure(tmp_path / "reader"))
+    record = reader.get(published.ref)
+    assert record.files.keys() == {
+        "rtl/modules.yml",
+        "rtl/cells.sv",
+        "custom-library.lib",
+        "custom-library.lef",
+        "custom-library.gds",
+    }
+    library = import_module("vectra_stub_flow.packages").TechnologyLibrary(record)
+    assert library.sources(reader, "cells").files == (record.files["rtl/cells.sv"],)
+    assert library.liberty.read_text() == "timing.lib"
+    assert library.lef.read_text() == "abstract.lef"
+    assert library.gds.read_text() == "layout.gds"
 
 
 def test_stage_command_validates_the_recipe_stage(
