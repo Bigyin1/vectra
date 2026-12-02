@@ -1,35 +1,38 @@
 # Vectra
 
-Vectra — Python-библиотека для построения аппаратных flow. Она помогает получить
-входы стадии с нужными ревизиями, собрать список RTL-исходников для инструмента и
-опубликовать результат для следующей команды.
+Vectra is a Python library for building hardware flows. It resolves stage inputs
+at the required revisions, assembles RTL source lists for EDA tools, and
+publishes stage outputs for downstream teams.
 
-Версию компонента задаёт RTL-пакет, который указывает на Git-коммит. DFT и BE
-могут работать в отдельных репозиториях и выпускать пакеты под той же версией.
-Conan доставляет пакеты и разрешает зависимости по lockfile. Ваш flow определяет
-стадии, запускает EDA-инструменты и выбирает, какие артефакты передать дальше.
-Общие зависимости объявляет главный пакет компонента. Стадии получают их через
-`upstream` и объявляют в своих рецептах собственные входы.
-Техлибы и готовые конфигурации памяти имеют свои главные пакеты. Их RTL-модели
-импортируются через `modules.yml`, а физические представления могут храниться на NFS.
+The RTL package sets the component version and points to a Git commit.
+DFT and backend teams can work in separate repositories and publish packages
+under the same version. Conan fetches packages and resolves dependencies from
+lockfiles. Your flow defines the stages, runs the EDA tools, and selects the
+artifacts to pass downstream.
 
-## Как построить свой flow
+Declare shared dependencies in the component's primary package. Downstream
+stages inherit them through `upstream` and declare their own inputs in their
+recipes. Technology libraries and compiled memory configurations have their own
+primary packages. Import their RTL models through `modules.yml`. Physical views
+can be stored on NFS.
 
-1. Опишите RTL-компонент в `conanfile.py`. В `modules.yml` задайте модули,
-   порядок исходников и варианты для симуляции, синтеза и линта.
-2. Объявите результаты предыдущих стадий в `upstream` и добавьте собственные
-   зависимости стадии, например общие Tcl-скрипты.
-3. В командах своего Python CLI получайте входы через Vectra и передавайте их
-   инструментам. Для физического линта в RTL CLI можно получить исходники
-   и LIB/LEF из одного графа компонентов.
-4. В CI публикуйте готовые результаты стадий. Следующая команда получит их по
-   объявленным зависимостям и сохранённому `conan.lock`.
+## Build your own flow
 
-Для работы из этого репозитория нужны Python 3.10+, uv и профиль Conan 2.35.
-Установите зависимости командой `uv sync --frozen` и настройте Conan remote
-для публикации.
+1. Define the RTL component in `conanfile.py`. Use `modules.yml` to declare
+   modules, source order, and targets for simulation, synthesis, and linting.
+2. Declare the outputs of previous stages in `upstream` and add stage-specific
+   dependencies such as shared Tcl scripts.
+3. Resolve inputs with Vectra in your Python CLI and pass them to the tools.
+   For physical linting from the RTL CLI, use the same component graph to
+   collect RTL source files alongside Liberty and LEF views.
+4. Publish completed stage outputs from CI. Downstream teams retrieve them
+   using their declared dependencies and the checked-in `conan.lock`.
 
-- [Руководство для автора flow](docs/use-cases.md)
-- [Справочник API](docs/interfaces.md)
-- [Экспериментальный stub-flow со схемами](docs/stub-flow.md)
-- [Разработка и проверки Vectra](docs/development.md)
+Working from this repository requires Python 3.10 or later, uv, and a configured
+profile for Conan 2.35. Run `uv sync --frozen` to install the dependencies and
+configure a Conan remote for publishing.
+
+- [Flow authoring guide](docs/use-cases.md)
+- [API reference](docs/interfaces.md)
+- [Experimental stub flow with diagrams](docs/stub-flow.md)
+- [Vectra development and verification](docs/development.md)
