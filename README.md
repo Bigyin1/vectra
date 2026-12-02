@@ -16,6 +16,24 @@ recipes. Technology libraries and compiled memory configurations have their own
 primary packages. Import their RTL models through `modules.yml`. Physical views
 can be stored on NFS.
 
+```mermaid
+flowchart LR
+    soft["Soft IP"]
+    memory["Compiled SRAM"]
+    tech["Technology library"]
+    scripts["Private Tcl scripts"]
+
+    subgraph component["Example component · 1.0"]
+        rtl["Primary RTL package"] --> dft["DFT-ready RTL"]
+        dft --> netlist["Netlist"] --> physical["Backend result · GDS"]
+    end
+
+    soft --> rtl
+    memory --> rtl
+    tech --> rtl
+    scripts --> netlist
+```
+
 ## Build your own flow
 
 1. Define the RTL component in `conanfile.py`. Use `modules.yml` to declare
