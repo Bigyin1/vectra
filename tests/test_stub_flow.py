@@ -94,16 +94,26 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
     reader = Catalog(home)
     rtl_recipe_path = projects / "soc/rtl/conanfile.py"
     before_lint = reader.search_refs(SearchQuery(), all_revisions=True)
-    assert reader.info(Ref("demo.stdlib/1.0")).payload == {
-        "stage": "rtl",
-        "rtl": {"kind": "soft-ip", "targets": ()},
-    }
+    for component in ("stdlib", "irq-router"):
+        assert reader.info(Ref(f"demo.{component}/1.0")).payload == {
+            "stage": "rtl",
+            "rtl": {"kind": "soft-ip", "targets": ()},
+        }
     assert _call(
         apps["rtl"], home, "lint", projects / "stdlib/rtl/conanfile.py", "--module", "util"
     )["sources"] == ["util.sv"]
+    assert _call(
+        apps["rtl"],
+        home,
+        "lint",
+        projects / "irq-router/rtl/conanfile.py",
+        "--module",
+        "irq_router",
+    )["sources"] == ["irq_router.sv"]
     assert _call(apps["rtl"], home, "lint", rtl_recipe_path)["sources"] == [
         "util.sv",
         "cpu.sv",
+        "irq_router.sv",
         "soc.sv",
     ]
     physical = _call(
@@ -117,7 +127,7 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
         "--target",
         "TRACE",
     )
-    assert physical["sources"] == ["util.sv", "soc.sv"]
+    assert physical["sources"] == ["util.sv", "irq_router.sv", "soc.sv"]
     assert physical["defines"] == ["SOC_TRACE"]
     macro_files = physical["macro_files"]
     assert isinstance(macro_files, list)
@@ -143,7 +153,8 @@ def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
     lint = _call(app, home, "lint", None, "--module", "soc", "--target", "SIM", "--target", "TRACE")
     assert lint["check"] == "lint"
     assert "stage" not in lint
-    assert lint["sources"] == ["util.sv", "cpu.sv", "soc.sv"]
+    sources = ["util.sv", "cpu.sv", "irq_router.sv", "soc.sv"]
+    assert lint["sources"] == sources
     assert lint["defines"] == ["SOC_SIM", "SOC_TRACE"]
     assert _call(app, home, "lint")["defines"] == ["SOC_SYN"]
 
@@ -152,7 +163,7 @@ def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
     assert "stage" not in one
     assert one["testbenches"] == {
         "soc_trace_tb": {
-            "sources": ["util.sv", "cpu.sv", "soc.sv", "soc_trace_tb.sv"],
+            "sources": [*sources, "soc_trace_tb.sv"],
             "defines": ["SOC_TRACE"],
             "incdirs": [],
         },
@@ -160,7 +171,7 @@ def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
     all_benches = _call(app, home, "simulate")["testbenches"]
     assert all_benches == {
         name: {
-            "sources": ["util.sv", "cpu.sv", "soc.sv", f"{name}.sv"],
+            "sources": [*sources, f"{name}.sv"],
             "defines": ["SOC_SIM"],
             "incdirs": [],
         }
@@ -203,10 +214,11 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
     rtl = RtlPackage(reader.info(soc["rtl"]))
     assert rtl.metadata == RtlMetadata(kind=RtlKind.HARD_MACRO, top="soc", targets=("SYN",))
     sources = rtl.sources(reader, exclude_macros=True)
-    assert tuple(path.name for path in sources.files) == ("util.sv", "soc.sv")
+    assert tuple(path.name for path in sources.files) == ("util.sv", "irq_router.sv", "soc.sv")
+    assert sources.macros == (cpu["rtl"],)
     insertion = json.loads(dft.DftRtlPackage(reader.get(soc["dft-rtl"])).rtl.read_text())
-    assert insertion["sources"] == ["util.sv", "soc.sv"]
-    assert insertion["tool_inputs"] == {"rtl_sources": ["util.sv", "soc.sv"]}
+    assert insertion["sources"] == ["util.sv", "irq_router.sv", "soc.sv"]
+    assert insertion["tool_inputs"] == {"rtl_sources": ["util.sv", "irq_router.sv", "soc.sv"]}
     (record,) = macro_artifacts(reader, sources, backend.BackendResultPackage.artifact_type.value)
     cpu_route = backend.BackendResultPackage(record)
     assert cpu_route.ref == cpu["route"]
@@ -247,6 +259,7 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
         _EXAMPLE / "projects",
         repositories=(
             "stdlib/rtl",
+            "irq-router/rtl",
             "cpu/rtl",
             "cpu/dft",
             "cpu/backend",
@@ -255,11 +268,13 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
             "soc/backend",
         ),
     )
-    with monkeypatch.context() as working_dir:
-        working_dir.chdir(projects / "stdlib/rtl")
-        home = conan_server.configure(tmp_path / "stdlib")
-        locked_recipe(Catalog(home), projects / "stdlib/rtl/conanfile.py", commit=True)
-        _call(stub_clis["rtl"], home, "publish")
+    for component in ("stdlib", "irq-router"):
+        directory = projects / component / "rtl"
+        with monkeypatch.context() as working_dir:
+            working_dir.chdir(directory)
+            home = conan_server.configure(tmp_path / component)
+            locked_recipe(Catalog(home), directory / "conanfile.py", commit=True)
+            _call(stub_clis["rtl"], home, "publish")
     catalog = sandbox.catalog
     locked_recipe(catalog, projects / "backend-scripts/conanfile.py").publish(catalog)
     cpu = _publish_route(stub_clis, conan_server, sandbox, "cpu")

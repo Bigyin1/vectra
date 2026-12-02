@@ -7,9 +7,10 @@
 точные ссылки на входы и имена файлов.
 
 Полный маршрут сначала проходит для CPU, затем для SoC. Оба компонента
-используют общую RTL-библиотеку `stdlib`. В SoC CPU также служит макроблоком.
-Синтез SoC получает его LIB и LEF, а физическая реализация дополнительно
-получает GDS.
+используют общую RTL-библиотеку `stdlib`. SoC также подключает `irq-router`
+как soft IP и CPU как макроблок. Исходники `irq-router` входят в списки SoC
+для симуляции, DFT и физического линта. Синтез SoC получает LIB и LEF CPU,
+а физическая реализация дополнительно получает его GDS.
 
 ## Запустить сквозной тест
 
@@ -48,6 +49,8 @@ conan lock create . --lockfile="" --lockfile-out=conan.lock --update
 | `vectra-stub-be` | `route` | `backend/route/conanfile.py` | GDS, LIB, LEF, routed netlist и входы симуляции ATPG |
 | `vectra-stub-dft` | `dft-sim` | `dft/dft-sim/conanfile.py` | `vectors.json` |
 
+Сначала опубликуйте RTL-пакеты `stdlib` и `irq-router` через
+`vectra-stub-rtl publish` в корне каждого проекта.
 Перед синтезом SoC опубликуйте общий Tcl-пакет через
 `catalog.read_recipe(path).publish(catalog)` с готовым lockfile. [Рецепт Tcl-пакета](projects/backend-scripts/conanfile.py)
 

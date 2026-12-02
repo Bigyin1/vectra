@@ -11,6 +11,7 @@ modules:
       external:
         - {name: demo.cpu, imports: [cpu]}
         - {name: demo.stdlib, imports: [util]}
+        - {name: demo.irq-router, imports: [irq_router]}
   soc_tb:
     testbench: true
     rtl_src: [soc_tb.sv]

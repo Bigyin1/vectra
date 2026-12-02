@@ -9,4 +9,4 @@ class Recipe(RtlRecipe):
     version = "1.0"
     stage = StageName.RTL
     rtl = RtlMetadata(RtlKind.HARD_MACRO, top="soc", targets=("SYN",))
-    requires_packages = ("demo.cpu/1.0", "demo.stdlib/1.0")
+    requires_packages = ("demo.cpu/1.0", "demo.stdlib/1.0", "demo.irq-router/1.0")
