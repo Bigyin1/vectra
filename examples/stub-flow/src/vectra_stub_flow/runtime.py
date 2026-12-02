@@ -23,6 +23,12 @@ InputPackage: TypeAlias = RtlPackage | ToolPackage
 PackageT = TypeVar("PackageT", bound=InputPackage)
 
 
+class StageRecipe(PackageRecipe):
+    """Publish a stage result with the coordinates of its checked-in recipe."""
+
+    track_sources = True
+
+
 def _package_stage(package_type: type[PackageT]) -> StageName:
     return package_type.stage if issubclass(package_type, ToolPackage) else StageName.RTL
 

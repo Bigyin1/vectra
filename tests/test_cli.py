@@ -11,7 +11,7 @@ from typer.testing import CliRunner
 from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
-from vectra.api.records import Ref
+from vectra.api.records import Record, Ref
 from vectra.api.workspace import Workspace
 from vectra.testing import git_commit
 from vectra.tools.cli import create_workspace_app
@@ -78,6 +78,46 @@ def test_cli_workspace_lifecycle_preserves_working_copy(
     result = runner.invoke(app, ["workspace", "remove", str(source), *options])
     assert result.exit_code == 1
     assert "Could not update the workspace" in result.stderr
+
+
+def _publish_nested_recipes(catalog: Catalog, checkout: Path) -> tuple[Record, Record]:
+    synth = write_rtl_recipe(checkout / "synth", Ref("soc.cpu.be.netlist/1.0"))
+    route = write_rtl_recipe(checkout / "route", Ref("soc.cpu.be.result/1.0"))
+    first, second = locked_recipe(catalog, synth), locked_recipe(catalog, route)
+    git_commit(checkout, push=True)
+    record = second.record
+    record.source = checkout
+    return first.publish(catalog), second.publish(catalog, record=record)
+
+
+@pytest.mark.conan_remote
+@pytest.mark.usefixtures("git_origin")
+def test_cli_opens_two_nested_recipes_in_one_checkout(
+    catalog: Catalog, checkout: Path, tmp_path: Path
+) -> None:
+    first, second = _publish_nested_recipes(catalog, checkout)
+
+    project = tmp_path / "consumer"
+    app = create_workspace_app(catalog_factory=lambda: catalog)
+    opened = runner.invoke(app, ["open", str(first.ref), "--project-dir", str(project)])
+    assert opened.exit_code == 0, opened.output
+    synth = Path(opened.stdout.strip().splitlines()[-1])
+    local_file = synth.parent / "cpu.sv"
+    local_file.write_text("local edits")
+
+    opened = runner.invoke(app, ["open", str(second.ref), "--project-dir", str(project)])
+    assert opened.exit_code == 0, opened.output
+    route = Path(opened.stdout.strip().splitlines()[-1])
+    assert synth == route.parent / "synth"
+    assert route.name == "route" and (route.parent / ".git").is_dir()
+    assert local_file.read_text() == "local edits"
+    assert Workspace(catalog, project / "conanws.yml").members == {
+        first.ref.without_revision(): synth,
+        second.ref.without_revision(): route,
+    }
+    installed = catalog.get_with_sources(second.ref)
+    assert installed.source is not None
+    assert (installed.source / "route/conanfile.py").is_file()
 
 
 @pytest.mark.conan_remote

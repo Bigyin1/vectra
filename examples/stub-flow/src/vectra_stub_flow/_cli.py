@@ -12,8 +12,10 @@ import typer
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.recipes import PackageRecipe
+from vectra.tools.cli import create_workspace_app
 
 RecipePath = Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)]
+workspace_app = create_workspace_app()
 
 
 def team_app(help_text: str) -> typer.Typer:

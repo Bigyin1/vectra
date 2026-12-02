@@ -167,6 +167,13 @@ CPU, затем маршрут SoC. Перед стадиями SoC также �
 | `vectra-stub-rtl` | `publish`, `lint`, `simulate` |
 | `vectra-stub-dft` | `dft-rtl`, `scan-tcl`, `dft-sim`, `lint` |
 | `vectra-stub-be` | `synth`, `route`, `lint` |
+| `vectra-stub-workspace` | `open`, `add`, `list`, `remove`, `init` |
+
+С настроенным Conan home команда
+`vectra-stub-workspace open demo.soc.be.netlist/1.0` получает checkout backend
+и регистрирует каталог `synth/`. Публикация стадий DFT и BE сохраняет в SCM
+точный Git-коммит и путь к рецепту. Выпуск должен исходить из сохранённого
+и доступного в Git коммита.
 
 После публикации BE-пакета CPU запустите физический линт SoC из корня Vectra.
 Эта команда читает рецепт SoC из RTL-репозитория.

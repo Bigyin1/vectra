@@ -123,6 +123,8 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         record = authored if record is None else record
         if record.ref != authored.ref:
             raise InvalidPackage(f"Publication must use the recipe coordinates {authored.ref}")
+        if record.source is None and authored.source is not None:
+            record = replace(record, source=authored.source)
         requirements = self._references if dependencies is None else dependencies
         if self.upstream:
             record, requirements = self._result_publication(catalog, record, requirements)
@@ -250,8 +252,18 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             self,
             {"ref": str(publication.record.ref), "requires": list(publication.requirements)},
         )
-        if publication.record.source is not None:
-            Git(self, str(publication.record.source)).coordinates_to_conandata(repository=True)
+        if (source := publication.record.source) is not None:
+            git = Git(self, str(source))
+            url, commit = git.get_url_and_commit(repository=True)
+            root = Path(git.get_repo_root()).resolve()
+            recipe = publication.recipe_file.parent
+            directory = recipe if recipe.is_relative_to(root) else source
+            scm = {
+                "url": url,
+                "commit": commit,
+                "recipe_dir": directory.relative_to(root).as_posix(),
+            }
+            update_conandata(self, {"scm": scm})
 
     def source(self) -> None:
         """Retrieve the published Git checkout when Conan requests sources."""

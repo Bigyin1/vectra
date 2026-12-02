@@ -17,7 +17,8 @@ from vectra.api.errors import InvalidPackage
 from vectra.api.query import SearchQuery
 from vectra.api.records import ComponentKind, Record, Ref
 from vectra.api.rtl import RtlKind, RtlMetadata, RtlPackage, macro_artifacts
-from vectra.testing import LocalServer, Sandbox
+from vectra.api.workspace import Workspace
+from vectra.testing import LocalServer, Sandbox, git_commit
 from vectra.testing.catalog import FIXTURE_RECIPE
 from vectra.testing.configuration import configured_home
 
@@ -83,7 +84,7 @@ def _publish_route(
     for team, command, path in route:
         home = server.configure(sandbox.root / f"{component}-{command}")
         recipe = sandbox.projects / component / path
-        locked_recipe(Catalog(home), recipe, commit=team == "rtl")
+        _commit_stage_lock(Catalog(home), recipe, team)
         result = _call(apps[team], home, command, recipe)
         coordinates = result["ref"]
         assert isinstance(coordinates, dict)
@@ -91,6 +92,12 @@ def _publish_route(
         assert ref.component == component and ref.version == "1.0" and ref.revision
         publications[team if team == "rtl" else command] = ref
     return publications
+
+
+def _commit_stage_lock(catalog: Catalog, recipe: Path, team: str) -> None:
+    lockfile = locked_recipe(catalog, recipe).lockfile
+    checkout = recipe.parent if team == "rtl" else recipe.parent.parent
+    git_commit(checkout, {str(lockfile.relative_to(checkout)): lockfile.read_bytes()}, push=True)
 
 
 def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) -> None:
@@ -271,6 +278,22 @@ def _check_backend_dependencies(reader: Catalog, refs: dict[str, Ref]) -> None:
             ]
 
 
+def _check_stage_checkouts(reader: Catalog, root: Path, refs: dict[str, Ref]) -> None:
+    workspace = Workspace(reader, root / "workspace/conanws.yml")
+    synth = workspace.open(refs["synth"])
+    route = workspace.open(refs["route"])
+    scan = workspace.open(refs["scan-tcl"])
+    assert workspace.members == {
+        refs["synth"].without_revision(): synth,
+        refs["route"].without_revision(): route,
+        refs["scan-tcl"].without_revision(): scan,
+    }
+    assert (synth.name, route.name, scan.name) == ("synth", "route", "scan-tcl")
+    assert synth.parent != route.parent
+    assert (synth.parent / "route/conanfile.py").is_file()
+    assert (route.parent / "synth/conanfile.py").is_file()
+
+
 def _check_component_lock(reader: Catalog, projects: Path, rtl_ref: Ref) -> None:
     packages = import_module("vectra_stub_flow.packages")
     lockfile = json.loads((projects / "soc/rtl/conan.lock").read_text())
@@ -334,6 +357,7 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
     _check_macro_handoff(reader, cpu, soc)
     _check_backend_dependencies(reader, soc)
     _check_component_lock(reader, projects, soc["rtl"])
+    _check_stage_checkouts(reader, tmp_path, soc)
     for stage in ("synth", "route"):
         lockfile = projects / f"soc/backend/{stage}/conan.lock"
         assert "demo.cpu.be.result" not in lockfile.read_text()
