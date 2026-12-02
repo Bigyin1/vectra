@@ -41,7 +41,7 @@ class Catalog:
                 except InvalidPackage:
                     # A search can include Conan names outside the Vectra grammar.
                     continue
-                if query.matches_ref(ref):
+                if query._matches_ref(ref):
                     refs.append(ref)
         return tuple(sorted(refs))
 

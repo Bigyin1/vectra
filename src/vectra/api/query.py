@@ -8,7 +8,7 @@ from typing_extensions import Self
 
 from .._internal.references import NAME_PART, REVISION, VERSION
 from .errors import InvalidPackage
-from .records import LocalRecord, Record, Ref
+from .records import Ref
 
 
 @dataclass(frozen=True)
@@ -49,7 +49,7 @@ class SearchQuery:
                 raise InvalidPackage(f"Invalid search field {name}: {value!r}")
 
     def _conan_pattern(self, *, all_revisions: bool = False) -> str:
-        """Narrow the Conan search; matches_ref applies exact filters to the results."""
+        """Narrow the Conan search before applying exact filters to its results."""
         name = self._name_pattern()
         revision = self.revision or ("*" if all_revisions else "latest")
         return f"{name}/{self.version if self.version is not None else '*'}#{revision}"
@@ -74,11 +74,7 @@ class SearchQuery:
         }
         return {name: value for name, value in values.items() if value is not None}
 
-    def matches(self, record: LocalRecord | Record) -> bool:
-        """Match common fields without interpreting consumer JSON."""
-        return self.matches_ref(record.ref)
-
-    def matches_ref(self, ref: Ref) -> bool:
+    def _matches_ref(self, ref: Ref) -> bool:
         """Check logical coordinates before downloading a matching recipe."""
         return all(getattr(ref, name) == value for name, value in self._criteria().items())
 
