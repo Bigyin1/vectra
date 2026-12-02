@@ -30,7 +30,7 @@ class SynthesisStage(BackendStage):
         outputs: dict[OutputKind, Path] = {
             BackendOutput.NETLIST: directory / "synthesis" / "netlist.v"
         }
-        return self._write_stub_outputs(outputs, rtl=self.rtl)
+        return self._write_stub_outputs(outputs, rtl=self.rtl, **self._technology_inputs())
 
 
 class RouteStage(BackendStage):
@@ -64,4 +64,9 @@ class RouteStage(BackendStage):
             BackendOutput.ROUTED_NETLIST: directory / "routed.v",
             BackendOutput.ATPG_SIMULATION_DATA: directory / "atpg-sim-input.json",
         }
-        return self._write_stub_outputs(outputs, netlist=self.netlist, scan_tcl=self.scan_tcl)
+        return self._write_stub_outputs(
+            outputs,
+            netlist=self.netlist,
+            scan_tcl=self.scan_tcl,
+            **self._technology_inputs(include_gds=True),
+        )

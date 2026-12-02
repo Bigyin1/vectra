@@ -14,7 +14,7 @@ from typing import cast
 import yaml  # type: ignore[import-untyped]
 
 from ..api.errors import CatalogError, Conflict, InvalidPackage
-from ..api.records import LocalRecord, Record, Ref
+from ..api.records import ComponentKind, LocalRecord, Record, Ref
 from .references import from_conan_reference
 from .types import NativePackage
 
@@ -138,12 +138,27 @@ class StoredRecipe:
         ref = Ref(coordinates) if isinstance(coordinates, str) else Ref.from_fields(**coordinates)
         if ref != expected.without_revision():
             raise ValueError("Record coordinates disagree with the recipe")
+        component_kind, primary_ref = self._read_lineage(value)
         return Record(
             expected,
             value["payload"],
+            component_kind=component_kind,
+            primary_ref=primary_ref,
             file_names=self._read_file_names(value.get("files", [])),
             has_source=has_source,
             _external_files=self._read_external_files(value.get("external_files", {})),
+            _is_editable=self.is_editable,
+        )
+
+    @staticmethod
+    def _read_lineage(value: Mapping[str, object]) -> tuple[ComponentKind | None, Ref | None]:
+        kind = value.get("component_kind")
+        primary = value.get("primary_ref")
+        if primary is not None and not isinstance(primary, str):
+            raise ValueError("Primary package reference must be a string")
+        return (
+            ComponentKind(kind) if kind is not None else None,
+            Ref(primary) if primary is not None else None,
         )
 
     def _read_file_names(self, names: object) -> tuple[str, ...]:

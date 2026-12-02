@@ -23,7 +23,7 @@ _ROOT_RECIPE = Path("conanfile.py")
 
 @app.command()
 def publish(ctx: typer.Context, path: RecipePath = _ROOT_RECIPE) -> None:
-    """Check and publish an RTL recipe and its SCM checkout."""
+    """Check and publish an RTL recipe and its models."""
     with command_errors():
         result = stage.publish(_rtl_context(ctx, path))
         typer.echo(json.dumps(result.to_dict()))

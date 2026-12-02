@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .errors import InvalidPackage
-from .records import Record, Ref
+from .records import ComponentKind, Record, Ref
 
 if TYPE_CHECKING:
     from .catalog import Catalog
@@ -33,22 +32,18 @@ class SourceList:
         return tuple(dict.fromkeys((*self.pkg_src, *self.rtl_src, *self.model_src)))
 
 
-class RtlKind(str, Enum):
-    """Kinds of RTL packages declared in a project manifest."""
-
-    SOFT_IP = "soft-ip"
-    HARD_MACRO = "hard-macro"
+RtlKind = ComponentKind
 
 
 @dataclass(frozen=True)
 class RtlMetadata:
     """RTL package kind, default top module, and ordered default targets.
 
-    A published hard macro fixes the top and targets to match its physical artifacts.
+    A published hard macro or compiled memory fixes its top and targets to match its layout.
     A local recipe or a soft IP package allows callers to choose them per source list.
     """
 
-    kind: RtlKind
+    kind: ComponentKind
     top: str | None = None
     targets: tuple[str, ...] = ()
 
@@ -56,14 +51,15 @@ class RtlMetadata:
 class RtlPackage:
     """Typed access to a published or editable RTL source package.
 
-    Construct from a package record returned by the catalog. Metadata and the exact
-    reference are available without fetching files or checking out the repository.
+    Construct from a package record returned by the catalog. The package can provide
+    a Git checkout or a compiled RTL model. Metadata is available before fetching files.
     """
 
     def __init__(self, record: Record) -> None:
-        from .._internal.rtl import RtlConfiguration
+        from .._internal.rtl import RtlConfiguration, is_packaged_rtl
 
-        if record.ref.team not in (None, "rtl") or not record.has_source:
+        git_rtl = record.ref.team in (None, "rtl") and record.has_source
+        if not (git_rtl or is_packaged_rtl(record)):
             raise InvalidPackage(f"{record.ref} is not an RTL source package")
         self._record = record
         config = RtlConfiguration.from_payload(record.payload)
@@ -92,6 +88,27 @@ class RtlPackage:
     def files(self) -> Mapping[str, Path]:
         """Local artifact paths when the supplied record includes fetched files."""
         return self._record.files
+
+    def dependencies(
+        self,
+        catalog: Catalog,
+        *,
+        kind: ComponentKind,
+        lockfile: Path | None = None,
+    ) -> tuple[Record, ...]:
+        """Get direct component requirements of this release that match a kind.
+
+        Use a downstream stage's lockfile to keep resolution consistent with its
+        upstream inputs. Only the matching packages' files are retrieved.
+        """
+        from .._internal.dependency_graph import Graph
+
+        graph = Graph(catalog, self.ref, lockfile=lockfile)
+        return tuple(
+            graph.artifact(record.ref)
+            for record in graph.dependencies()
+            if record.component_kind is kind
+        )
 
     def sources(
         self,
@@ -123,7 +140,7 @@ def source_list(
     Working recipes require their checked-in lockfile. With ``exclude_macros``,
     macro branches stop at their RTL package; shared modules reachable along other
     paths still contribute files. ``SourceList.macros`` gives their exact references.
-    Published hard macros fix their top module and targets.
+    Published hard macros and compiled memories fix their top module and targets.
     Each module in this list must use one effective target set across all imports.
     """
     from .._internal.dependency_graph import Graph
@@ -155,8 +172,8 @@ def macro_artifacts(
 ) -> tuple[Record, ...]:
     """Fetch one artifact package per macro in the source list.
 
-    Match the component, release version, artifact type, and exact RTL reference
-    in the candidate's dependencies, including older artifact revisions.
+    Match the artifact type and exact primary reference. A compiled memory can
+    supply the requested type directly from its primary package.
     Packaged files are downloaded individually. Paths to packaged and external
     files, including NFS paths, are available through Record.files.
     """

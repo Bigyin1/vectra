@@ -1,0 +1,5 @@
+# $schema: ../../../../../schemas/modules.schema.json
+modules:
+  stdcells:
+    exported: true
+    rtl_src: [stdcells.sv]

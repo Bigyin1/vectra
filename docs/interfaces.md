@@ -10,6 +10,7 @@
 | `testbench_sources(catalog, recipe, module=None, targets=...)` | Получить отдельный список исходников для одного или всех локальных testbench |
 | `macro_artifacts(catalog, sources, artifact_type)` | Загрузить результаты макроблоков из списка с `exclude_macros=True` |
 | `recipe.dependency_packages(catalog)` | Получить пакеты прямых входов стадии, выбранных по lockfile |
+| `rtl.dependencies(catalog, kind=..., lockfile=...)` | Загрузить прямые зависимости указанного вида из точного выпуска RTL |
 
 `RtlPackage(record)` даёт доступ к `metadata` опубликованного RTL. В DFT или BE
 можно вызвать `rtl.sources(catalog, lockfile=recipe.lockfile)`, чтобы разрешить
@@ -18,10 +19,16 @@
 
 ## Рецепты и публикация
 
-- `RtlRecipe` публикует ссылку на Git-исходники. В `RtlMetadata` задаются вид
-  пакета, top и таргеты. Для выпуска hard macro top и таргеты фиксированы.
+- `RtlRecipe` публикует главный пакет с Git-исходниками или с вложенным
+  `rtl/modules.yml`. В `RtlMetadata` указываются `ComponentKind`, top и таргеты.
+  У hard macro и скомпилированной памяти top и таргеты фиксированы. Общие
+  зависимости компонента объявляются в `requires_packages` главного рецепта.
 - `PackageRecipe` связывает результат с входными стадиями через `upstream`.
-  `requires_packages` описывает зависимости проекта или собственные входы стадии.
+  Точный `Record.primary_ref` выводится из этих входов. `requires_packages`
+  результата перечисляет собственные зависимости стадии. Общие зависимости,
+  например техлибу, flow получает через точный `Record.primary_ref`.
+  Публикация главного пакета или результата требует выпущенных зависимостей.
+  Editable-подстановки доступны при локальной разработке.
 - `recipe.publish(catalog, record=..., dependencies=...)` публикует результат.
   Можно передать пути и метаданные в `LocalRecord` и точные ссылки на фактически
   использованные входы в `dependencies`. По умолчанию используются данные рецепта.
@@ -40,8 +47,13 @@
 | `catalog.info(ref)` | Метаданные |
 | `catalog.get(ref)` | Метаданные и файлы |
 | `catalog.get_with_sources(ref)` | Метаданные, файлы и Git checkout |
+| `catalog.get_result(primary_ref, result_type)` | Пакет результата для точной ревизии главного пакета |
 | `catalog.search_refs(query)` | Точные ссылки без загрузки рецептов |
 | `catalog.search(query)` | Метаданные найденных пакетов |
+
+Flow задаёт типы и связи стадий. При совпадении типа `get_result` может вернуть
+сам главный пакет. Если результата ещё нет, вызывающий получает `NotFound`.
+Если подходят несколько пакетов, операция возвращает `Conflict`.
 
 `SearchQuery` фильтрует по полям `Ref`. Параметр `all_revisions=True` включает
 историю. В загруженном `Record.files` доступны пути к файлам пакета и на NFS.

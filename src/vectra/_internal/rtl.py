@@ -22,7 +22,9 @@ from simpleeval import SimpleEval  # type: ignore[import-untyped]
 from typing_extensions import Self
 
 from ..api.errors import InvalidPackage
+from ..api.records import ComponentKind, LocalRecord, Record
 
+_PACKAGED_MODULES = "rtl/modules.yml"
 _Name = Annotated[str, StringConstraints(min_length=1)]
 _When = Annotated[
     str | None,
@@ -35,13 +37,17 @@ class _YamlModel(BaseModel):
 
 
 class RtlConfiguration(_YamlModel):
-    kind: Literal["soft-ip", "hard-macro"]
+    kind: Literal["soft-ip", "hard-macro", "techlib", "compiled-memory"]
     top: _Name | None = None
     targets: list[_Name] = Field(default_factory=list)
 
+    @property
+    def is_macro(self) -> bool:
+        return self.kind in ("hard-macro", "compiled-memory")
+
     @model_validator(mode="after")
     def require_macro_top(self) -> Self:
-        if self.kind == "hard-macro" and self.top is None:
+        if self.is_macro and self.top is None:
             raise ValueError("A hard macro requires a fixed RTL top")
         return self
 
@@ -64,19 +70,37 @@ class RtlConfiguration(_YamlModel):
     ) -> tuple[str | None, frozenset[str]]:
         name = self.top if top is None else top
         selected = frozenset(self.targets) if targets is None else targets
-        if (
-            not local
-            and self.kind == "hard-macro"
-            and (name, selected) != (self.top, frozenset(self.targets))
-        ):
+        if not local and self.is_macro and (name, selected) != (self.top, frozenset(self.targets)):
             raise InvalidPackage(
                 f"Hard macro fixes RTL top {self.top!r} and targets {self.targets}"
             )
         return name, selected
 
 
+def is_packaged_rtl(record: LocalRecord | Record) -> bool:
+    """Identify a technology or memory primary with models distributed as artifacts."""
+    if record.component_kind not in (ComponentKind.TECHLIB, ComponentKind.COMPILED_MEMORY):
+        return False
+    if isinstance(record, LocalRecord):
+        return record.primary_ref is None
+    return record.primary_ref == record.ref
+
+
+def packaged_rtl_root(record: LocalRecord | Record) -> Path:
+    """Locate a bundled manifest in the binary contents or in an authored recipe."""
+    if isinstance(record, LocalRecord):
+        manifest = record._packaged_files.get(_PACKAGED_MODULES)
+    elif _PACKAGED_MODULES in record._packaged_names:
+        manifest = record.files.get(_PACKAGED_MODULES)
+    else:
+        manifest = None
+    if manifest is None or not manifest.is_file():
+        raise InvalidPackage(f"RTL component {record.ref} must package {_PACKAGED_MODULES}")
+    return manifest.parent
+
+
 class _PathPattern(_YamlModel):
-    path: _Name = Field(description="File path or glob relative to this module file.")
+    path: _Name = Field(description="Absolute or module-relative path or glob.")
     when: _When = None
 
 
@@ -183,12 +207,13 @@ def _enabled(when: str | None, targets: frozenset[str], manifest: Path) -> bool:
 
 
 def _matches(pattern: str, manifest: Path) -> tuple[list[Path], bool]:
-    directory = manifest.parent
-    if Path(pattern).is_absolute():
-        raise ValueError("Source paths must be relative to the module file")
     if not any(char in pattern for char in "*?["):
-        return [directory / pattern], True
-    return sorted(directory.glob(pattern)), False
+        return [manifest.parent / pattern], True
+    path = Path(pattern)
+    if path.is_absolute():
+        anchor = Path(path.anchor)
+        return sorted(anchor.glob(str(path.relative_to(anchor)))), False
+    return sorted(manifest.parent.glob(pattern)), False
 
 
 def source_paths(
@@ -210,19 +235,20 @@ def source_paths(
             raise InvalidPackage(
                 f"Invalid source pattern {value} in {manifest}: {error}"
             ) from error
+        boundary = None if Path(value.path).is_absolute() else root
         paths.extend(
-            _checked_paths(matches, root, manifest, directories=directories, literal=literal)
+            _checked_paths(matches, boundary, manifest, directories=directories, literal=literal)
         )
     return tuple(paths)
 
 
 def _checked_paths(
-    matches: list[Path], root: Path, manifest: Path, *, directories: bool, literal: bool
+    matches: list[Path], root: Path | None, manifest: Path, *, directories: bool, literal: bool
 ) -> list[Path]:
     paths = []
     for match in matches:
         path = match.resolve()
-        if not path.is_relative_to(root):
+        if root is not None and not path.is_relative_to(root):
             raise InvalidPackage(f"Source path escapes the source tree in {manifest}: {match}")
         exists = path.is_dir() if directories else path.is_file()
         if exists:

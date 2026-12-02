@@ -72,7 +72,7 @@ def test_include_glob_accepts_directories_only(
 
 
 @pytest.mark.parametrize("pattern", ["../outside/*.sv", "linked.sv", "linked.*"])
-def test_selected_paths_must_remain_inside_component(
+def test_relative_paths_must_remain_inside_component(
     rtl_project: tuple[Catalog, PackageRecipe],
     project_root: Path,
     tmp_path: Path,
@@ -90,15 +90,66 @@ def test_selected_paths_must_remain_inside_component(
         source_list(catalog, recipe, "top")
 
 
-def test_absolute_source_pattern_is_rejected(
-    rtl_project: tuple[Catalog, PackageRecipe], project_root: Path
+def test_absolute_paths_work_with_multiple_module_files(
+    rtl_project: tuple[Catalog, PackageRecipe], project_root: Path, tmp_path: Path
 ) -> None:
-    (project_root / "modules.yaml").write_text(
-        f"modules: {{top: {{rtl_src: [{{path: '{project_root}/*.sv'}}]}}}}\n"
-    )
+    shared = tmp_path / "shared library"
+    include = shared / "include"
+    include.mkdir(parents=True)
+    rtl = shared / "shared.sv"
+    rtl.touch()
+    block = project_root / "block"
+    block.mkdir()
+    (block / "local.sv").touch()
+    (project_root / "local.sv").touch()
+    (project_root / "modules.yml").write_text(f"""modules:
+  top:
+    deps: {{local: [helper]}}
+    rtl_src: [local.sv, '{rtl}']
+""")
+    (block / "modules.yml").write_text(f"""modules:
+  helper:
+    rtl_src: [local.sv]
+    incdirs: [{{path: '{include}'}}]
+""")
 
     catalog, recipe = rtl_project
-    with pytest.raises(InvalidPackage, match="Source paths must be relative"):
+    result = source_list(catalog, recipe, "top")
+
+    assert result.files == (block / "local.sv", project_root / "local.sv", rtl)
+    assert result.incdirs == (include,)
+
+
+def test_absolute_recursive_glob_respects_targets_and_orders_sources(
+    rtl_project: tuple[Catalog, PackageRecipe], project_root: Path, tmp_path: Path
+) -> None:
+    shared = tmp_path / "shared"
+    (shared / "nested").mkdir(parents=True)
+    (shared / "z.sv").touch()
+    (shared / "nested/a.sv").touch()
+    (shared / "excluded.vhd").touch()
+    (shared / "directory.sv").mkdir()
+    (project_root / "modules.yml").write_text(f"""modules:
+  top:
+    model_src: [{{path: '{shared}/**/*.sv', when: SIM}}]
+""")
+
+    catalog, recipe = rtl_project
+    assert not source_list(catalog, recipe, "top").files
+    result = source_list(catalog, recipe, "top", targets=["SIM"])
+    assert result.model_src == (shared / "nested/a.sv", shared / "z.sv")
+
+
+def test_missing_absolute_literal_source_is_reported(
+    rtl_project: tuple[Catalog, PackageRecipe], project_root: Path, tmp_path: Path
+) -> None:
+    (project_root / "modules.yml").write_text(f"""modules:
+  top:
+    pkg_src: ['{tmp_path / "missing.sv"}']
+""")
+
+    catalog, recipe = rtl_project
+    with pytest.raises(InvalidPackage, match=r"Missing source path.*missing\.sv"):
         source_list(catalog, recipe, "top")
 
 

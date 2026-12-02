@@ -4,14 +4,15 @@ from __future__ import annotations
 
 from abc import abstractmethod
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
-from vectra.api.records import JSON, Ref
+from vectra.api.records import JSON, ComponentKind, Ref
 from vectra.api.rtl import RtlPackage, macro_artifacts
 
-from ..packages import ArtifactType
+from ..packages import ArtifactType, TechnologyLibrary
 from ..runtime import StageContext, input_summary
-from .packages import BackendResultPackage
+from .packages import MacroLayout, macro_layout
 
 
 @dataclass(frozen=True)
@@ -49,9 +50,28 @@ class BackendStage(StageContext):
             }
         }
 
-    def _macro_layouts(self) -> tuple[BackendResultPackage, ...]:
+    @cached_property
+    def _rtl(self) -> RtlPackage:
+        return RtlPackage(self._catalog.info(self.rtl_ref))
+
+    def _macro_layouts(self) -> tuple[MacroLayout, ...]:
         """Resolve the layout packages for macros used by the upstream RTL."""
-        rtl = RtlPackage(self._catalog.info(self.rtl_ref))
-        sources = rtl.sources(self._catalog, exclude_macros=True, lockfile=self.lockfile)
+        sources = self._rtl.sources(self._catalog, exclude_macros=True, lockfile=self.lockfile)
         records = macro_artifacts(self._catalog, sources, ArtifactType.BACKEND_RESULT.value)
-        return tuple(BackendResultPackage(record) for record in records)
+        return tuple(macro_layout(record) for record in records)
+
+    def _technology_inputs(self, *, include_gds: bool = False) -> dict[str, tuple[Path, ...]]:
+        """Select the technology views needed by this tool."""
+        records = self._rtl.dependencies(
+            self._catalog, kind=ComponentKind.TECHLIB, lockfile=self.lockfile
+        )
+        libraries = tuple(TechnologyLibrary(record) for record in records)
+        if not libraries:
+            return {}
+        inputs = {
+            "techlib_liberty": tuple(library.liberty for library in libraries),
+            "techlib_lef": tuple(library.lef for library in libraries),
+        }
+        if include_gds:
+            inputs["techlib_gds"] = tuple(library.gds for library in libraries)
+        return inputs

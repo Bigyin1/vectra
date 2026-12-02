@@ -47,7 +47,8 @@ modules:
 
 В проекте может быть несколько `modules.yml`, `module.yaml` и их вариантов
 с другим расширением. Имена модулей уникальны в пределах проекта.
-Относительные пути и glob отсчитываются от каждого YAML-файла. В `when`
+Относительные пути и glob отсчитываются от каждого YAML-файла и остаются
+в пределах компонента. Абсолютные пути и glob читаются на машине запуска. В `when`
 доступны имена таргетов, скобки и операторы `and`, `or`, `not`.
 Для импорта извне модуль должен иметь `exported: true`. Локальные модули
 наследуют таргеты. Внешние используют значения пакета или `targets` из импорта. Для soft IP `targets: []` явно выбирает пустой набор.
@@ -77,6 +78,46 @@ layouts = macro_artifacts(catalog, physical, "result")
 Имя типа `result` выбирает ваш flow. Vectra проверяет связь пакета артефактов
 с точной RTL-ревизией. Для запуска одного или всех testbench используйте
 `testbench_sources()` и пометьте соответствующие модули как `testbench: true`.
+
+## Подключить техлибу и готовую память
+
+У техлибы и каждой конфигурации SRAM свой главный пакет. Для публикации
+используйте `RtlRecipe` с `track_sources = False` и `RtlMetadata` с видом
+`ComponentKind.TECHLIB` или `ComponentKind.COMPILED_MEMORY`. Добавьте в пакет
+`rtl/modules.yml` с экспортируемыми моделями и положите туда же RTL-файлы
+или укажите абсолютные пути к ним на NFS.
+
+```yaml
+modules:
+  stdcells:
+    exported: true
+    rtl_src: ['/nfs/tech/1.0/stdcells.sv']
+```
+
+Проект-потребитель объявляет техлибу и память в `requires_packages` своего
+RTL-рецепта. В `modules.yml` он импортирует `stdcells` или top SRAM через
+`deps.external`. Публикация главного пакета закрепляет ревизии этих зависимостей
+по его `conan.lock`.
+
+Если стадии синтеза и трассировки используют ту же техлибу, её берут из выпуска
+RTL. Получите точный `rtl_ref` из `primary_ref` опубликованного upstream-пакета.
+В рецепте стадии укажите её предыдущие стадии в `upstream` и собственные
+входы, например Tcl-скрипты, в `requires_packages`.
+
+```python
+from vectra.api.records import ComponentKind
+from vectra.api.rtl import RtlPackage
+
+rtl = RtlPackage(catalog.info(rtl_ref))
+techlibs = rtl.dependencies(catalog, kind=ComponentKind.TECHLIB, lockfile=recipe.lockfile)
+liberty = tuple(library.files["techlib.lib"] for library in techlibs)
+```
+
+`techlib.lib` — имя файла в пакете техлибы. Физические представления можно
+хранить рядом с моделью на NFS. Чтобы путь был доступен в `Record.files`,
+добавьте абсолютный путь в `LocalRecord.files` и имя файла в `external_names`.
+Для нового выпуска выделите свой NFS-каталог, чтобы ранее опубликованный путь
+продолжал указывать на те же файлы.
 
 ## Выпустить пакет стадии
 
@@ -136,7 +177,9 @@ def publish_synthesis(
 ```
 
 Стадия-потребитель объявляет `acme.counter.be.netlist/1.0` в своём `upstream` и
-получает `netlist.v` через `Record.files`. Для файла на NFS передайте абсолютный
+получает `netlist.v` через `Record.files`. Если известна точная ссылка на
+главный пакет, flow может получить опубликованный netlist через
+`catalog.get_result(primary_ref, "netlist")`. Для файла на NFS передайте абсолютный
 путь и добавьте его имя в `LocalRecord.external_names`. Чтение через
 `Record.files` работает одинаково для обоих вариантов хранения.
 

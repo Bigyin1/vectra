@@ -12,10 +12,15 @@ modules:
         - {name: demo.cpu, imports: [cpu]}
         - {name: demo.stdlib, imports: [util]}
         - {name: demo.irq-router, imports: [irq_router]}
+        - {name: demo.sram-256x32, imports: [sram_256x32]}
+        - {name: demo.sram-512x64, imports: [sram_512x64]}
   soc_tb:
     testbench: true
     rtl_src: [soc_tb.sv]
-    deps: {local: [soc]}
+    deps:
+      local: [soc]
+      external:
+        - {name: demo.techlib, imports: [stdcells]}
   soc_trace_tb:
     testbench: true
     rtl_src: [soc_trace_tb.sv]

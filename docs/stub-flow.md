@@ -33,21 +33,22 @@ flowchart TD
 
 ## Из чего собран SoC
 
-Сначала проходит маршрут CPU. SoC объявляет CPU, `stdlib` и `irq-router` в
-RTL-рецепте. Оба soft IP дают RTL-файлы. CPU даёт исходники при симуляции.
-Для физического линта команда RTL подбирает LIB/LEF CPU по точной ревизии
-его RTL-пакета. Синтез SoC использует тот же способ получить LIB/LEF, а
-`route` также получает GDS.
+SoC объявляет CPU, `stdlib`, `irq-router`, техлибу и SRAM двух размерностей
+в RTL-рецепте. У каждой SRAM свой главный пакет с RTL-моделью, LIB, LEF и GDS.
+Выпуск памяти закрепляет точную ревизию техлибы. Тестбенч `soc_tb` импортирует
+модели ячеек `stdcells` через модульный YAML.
 
 ```mermaid
 flowchart LR
     stdlib["stdlib<br/>soft IP"]
     irq["irq-router<br/>soft IP"]
-    cpu_rtl["CPU<br/>RTL-пакет"]
-    cpu_be["CPU<br/>BE-пакет"]
-    soc_rtl["SoC<br/>RTL-рецепт"]
+    cpu_rtl["CPU<br/>главный RTL-пакет"]
+    cpu_be["CPU<br/>BE-результат"]
+    tech["Техлиба<br/>RTL, LIB, LEF, GDS"]
+    memory["SRAM 256×32 и 512×64<br/>два главных пакета"]
+    soc_rtl["SoC<br/>главный RTL-пакет"]
     soc_be["SoC<br/>synth / route"]
-    lint["RTL SoC · lint --physical<br/>Физический линт"]
+    lint["RTL SoC<br/>lint --physical"]
     scripts["Общие Tcl-скрипты"]
 
     stdlib --> cpu_rtl
@@ -55,15 +56,27 @@ flowchart LR
     irq --> soc_rtl
     cpu_rtl --> soc_rtl
     cpu_rtl -->|Стадии CPU| cpu_be
-    soc_rtl -->|Стадии SoC| soc_be
+    tech -->|Точная ревизия| memory
+    tech -->|Общая зависимость SoC| soc_rtl
+    memory -->|RTL-модели| soc_rtl
+    soc_rtl -->|Через upstream| soc_be
     soc_rtl --> lint
-    scripts --> soc_be
-    cpu_be -.->|LIB, LEF| lint
-    cpu_be -.->|LIB, LEF и GDS для route| soc_be
+    scripts -->|Приватная зависимость| soc_be
+    cpu_be -.->|LIB и LEF| lint
+    memory -.->|LIB и LEF| lint
+    cpu_be -.->|Физические файлы| soc_be
+    memory -.->|Физические файлы| soc_be
 ```
 
+Синтез и трассировка находят техлибу по точной ревизии RTL, полученной через
+`upstream`. Обе стадии используют Liberty и LEF, а `route` также получает GDS.
+Общие Tcl-скрипты объявлены в рецептах `synth` и `route` как собственный вход.
+
 Пунктир показывает выбор физического представления через `macro_artifacts()`.
-Общие Tcl-скрипты — прямое требование рецептов `synth` и `route` SoC.
+Для CPU результат ищется от точной ревизии его главного пакета. Для SRAM
+`result` возвращает сам пакет памяти. Физический линт запускается из RTL CLI.
+В сквозном тесте файлы этих пакетов хранятся в Conan. Тот же flow может получить
+внешние пути через `Record.files`. [Подключение NFS](use-cases.md#подключить-техлибу-и-готовую-память)
 
 ## Запустить
 
@@ -84,8 +97,9 @@ source .venv/bin/activate
 ```
 
 Укажите настроенный Conan home и remote. Для публикации RTL нужен Git checkout
-с доступным upstream. Сначала опубликуйте `stdlib` и `irq-router` командой
-`vectra-stub-rtl publish` в корне каждого проекта. Для SoC также опубликуйте
+с доступным upstream. Командой `vectra-stub-rtl publish` сначала опубликуйте
+`stdlib`, `irq-router` и `techlib`, а затем `sram-256x32` и `sram-512x64`.
+Выполните маршрут CPU, затем маршрут SoC. Для SoC также опубликуйте
 общий Tcl-пакет через `catalog.read_recipe(path).publish(catalog)`.
 Перед каждой стадией подготовьте `conan.lock` рядом с её рецептом.
 У CPU и SoC рецепты лежат в `rtl/`, `dft/<стадия>/` и `backend/<стадия>/`.
