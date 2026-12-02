@@ -1,25 +1,34 @@
-# Примеры использования
+# Построение flow с Vectra
 
-## Описание RTL-модулей
+Для своего flow определите, что передают друг другу команды. Например, RTL
+публикует ссылку на исходники, синтез выпускает netlist, а физическая реализация
+использует его вместе с технологическими данными. У каждой публикуемой стадии
+свой `conanfile.py`. Код запуска инструментов живёт в вашем
+Python-пакете и доступен через его CLI.
 
-Рецепт точными версиями задаёт доступные компоненты.
+## Описать RTL-компонент
+
+В рецепте Conan задайте версию компонента и доступные внешние пакеты. Для макроблока
+укажите top и таргеты, с которыми будет выпущено его физическое представление.
 
 ```python
+# conanfile.py в корне RTL-репозитория
 from vectra.api.recipes import RtlRecipe
 from vectra.api.rtl import RtlKind, RtlMetadata
 
 
-class Counter(RtlRecipe):
+class Recipe(RtlRecipe):
     name = "acme.counter"
     version = "1.0"
+    stage = "rtl"
     requires_packages = ("acme.stdlib/1.0",)
     rtl = RtlMetadata(RtlKind.HARD_MACRO, top="counter", targets=("SYNTH",))
 ```
 
-Модуль выбирает файлы и импорты из этого набора компонентов.
+Модульный YAML выбирает исходники и объявляет связи между модулями. Нужные
+компоненты из `requires_packages` импортируются по имени.
 
 ```yaml
-# rtl/module.yaml
 modules:
   counter:
     exported: true
@@ -36,53 +45,100 @@ modules:
     pkg_src: [counter_pkg.sv]
 ```
 
-`module.yaml`, `modules.yaml` и варианты с расширением `.yml` можно размещать
-в разных каталогах. Имена модулей уникальны в пределах компонента. Пути и glob
-отсчитываются от YAML-файла. В `when` доступны таргеты, скобки и `and`, `or`, `not`.
-
-Импорт извне требует `exported: true`. Локальные зависимости наследуют таргеты
-модуля. Внешние используют свои значения по умолчанию или заданные в импорте
-`targets`. Для soft IP `targets: []` явно выбирает пустой набор. Один модуль
-в одном графе должен получить одинаковый набор таргетов по всем путям.
-У опубликованного макроблока top и таргеты фиксированы.
-
+В проекте может быть несколько `modules.yml`, `module.yaml` и их вариантов
+с другим расширением. Имена модулей уникальны в пределах проекта.
+Относительные пути и glob отсчитываются от каждого YAML-файла. В `when`
+доступны имена таргетов, скобки и операторы `and`, `or`, `not`.
+Для импорта извне модуль должен иметь `exported: true`. Локальные модули
+наследуют таргеты. Внешние используют значения пакета или `targets` из импорта. Для soft IP `targets: []` явно выбирает пустой набор.
+У одного модуля в графе должен получиться один набор таргетов.
 Для автодополнения положите схему рядом с YAML и добавьте комментарий
 `# $schema: ./modules.schema.json`. [JSON Schema](../schemas/modules.schema.json)
 
-## Физический линт
+## Собрать входы инструмента
+
+Из корня RTL-репозитория прочитайте рецепт и выберите модуль и таргеты.
+Полученные `files`, `incdirs` и `defines` передайте линтеру или симулятору.
 
 ```python
 from vectra.api.catalog import Catalog
 from vectra.api.rtl import macro_artifacts, source_list
 
 catalog = Catalog()
-project = catalog.read_recipe("conanfile.py")
-lint = source_list(catalog, project, "soc", exclude_macros=True)
-abstracts = macro_artifacts(catalog, lint, "result")
+project = catalog.read_recipe()
+simulation = source_list(catalog, project, "counter", targets=["SIM"])
+physical = source_list(catalog, project, "counter", exclude_macros=True)
+layouts = macro_artifacts(catalog, physical, "result")
 ```
 
-В линтер передаются `lint.files`, `lint.incdirs`, `lint.defines` и LIB/LEF из
-`abstracts`. Тип результата `result` определён конкретным flow. Vectra ищет
-пакет с нужной версией и проверяет его связь с точной RTL-ревизией.
+Физический линт запускается из RTL CLI. При построении его списка обход
+останавливается на макроблоках. Общий RTL остаётся, если до него ведёт
+другая ветвь. Из `layouts` RTL-команда получает LIB и LEF.
+Имя типа `result` выбирает ваш flow. Vectra проверяет связь пакета артефактов
+с точной RTL-ревизией. Для запуска одного или всех testbench используйте
+`testbench_sources()` и пометьте соответствующие модули как `testbench: true`.
 
-## Публикация результата стадии
+## Выпустить пакет стадии
 
-Рецепт физической реализации объявляет свои upstream-пакеты. После запуска
-инструментов стадия передаёт выбранные ею пути к артефактам.
+Рецепт синтеза объявляет RTL в `upstream` и служебные входы в
+`requires_packages`. Версия результата наследуется от первого upstream-пакета.
 
 ```python
-from pathlib import Path
+# conanfile.py в каталоге стадии synth
+from vectra.api.recipes import PackageRecipe
+from vectra.api.records import Ref
 
-route = catalog.read_recipe("backend/route/conanfile.py")
-record = route.record
-record.files = {
-    "cpu.gds": Path("/nfs/releases/cpu/1.0/cpu.gds"),
-    "cpu.lef": Path("out/cpu.lef"),
-}
-record.external_names = frozenset({"cpu.gds"})
-result = route.publish(catalog, record=record)
+
+class Recipe(PackageRecipe):
+    name = "acme.counter.be.netlist"
+    stage = "synth"
+    upstream = {"rtl": Ref("acme.counter/1.0")}
+    requires_packages = ("acme.synth-scripts/1.0",)
 ```
 
-`catalog.get(result.ref).files` предоставляет оба пути через одинаковый
-интерфейс. Для фиксирования конкретных входов, выбранных flow в рамках
-lockfile, передайте их точные ссылки в `recipe.publish(..., dependencies=...)`.
+После публикации входов создайте и закоммитьте `conan.lock` из каталога рецепта.
+То же правило применяется к RTL. Для его выпуска CI вызывает
+`catalog.read_recipe().publish(catalog)` из RTL-репозитория с доступным
+Git upstream. Vectra должна быть установлена в
+Python-окружении Conan вместе с пакетами, которые импортируют рецепты.
+
+```sh
+conan lock create . --lockfile="" --lockfile-out=conan.lock --update
+```
+
+Команда вашего CLI может вызывать такую функцию. `run_tool` запускает выбранный
+инструмент и возвращает путь к netlist. Стадия сама выбирает этот путь.
+
+```python
+from collections.abc import Callable
+from pathlib import Path
+
+from vectra.api.catalog import Catalog
+from vectra.api.records import Record, Ref
+from vectra.api.rtl import RtlPackage, SourceList
+
+
+def publish_synthesis(
+    catalog: Catalog,
+    recipe_file: Path,
+    run_tool: Callable[[SourceList, Path], Path],
+) -> Record:
+    recipe = catalog.read_recipe(recipe_file)
+    inputs = recipe.dependency_packages(catalog)
+    upstream = recipe.upstream["rtl"]
+    rtl_ref = upstream if isinstance(upstream, Ref) else Ref(upstream)
+    sources = RtlPackage(inputs[rtl_ref]).sources(catalog, lockfile=recipe.lockfile)
+    script = inputs[Ref("acme.synth-scripts/1.0")].files["synth.tcl"]
+
+    result = recipe.record
+    result.files = {"netlist.v": run_tool(sources, script)}
+    return recipe.publish(catalog, record=result)
+```
+
+Стадия-потребитель объявляет `acme.counter.be.netlist/1.0` в своём `upstream` и
+получает `netlist.v` через `Record.files`. Для файла на NFS передайте абсолютный
+путь и добавьте его имя в `LocalRecord.external_names`. Чтение через
+`Record.files` работает одинаково для обоих вариантов хранения.
+
+Реализацию с отдельными CLI команд RTL, DFT и BE можно посмотреть в репозитории.
+[Экспериментальный stub-flow](stub-flow.md)

@@ -1,71 +1,56 @@
-# Публичный API
+# API для автора flow
 
-## Вызовы flow
+## Подготовка входов
 
-Рецепты объявляются в `conanfile.py`. `RtlRecipe` задаёт версию RTL и при
-необходимости `RtlMetadata` с типом компонента, top и таргетами.
-`PackageRecipe` описывает результат стадии. В `upstream` перечислены входные
-стадии. Если версия результата опущена, она наследуется от первого входа.
-`requires_packages` задаёт зависимости с точными версиями.
-
-| Вызов | Назначение |
+| Вызов | Для чего нужен |
 |---|---|
-| `Catalog().read_recipe(path)` | Прочитать рецепт рабочего проекта |
-| `source_list(catalog, project, top, targets=...)` | Получить исходники из рабочего рецепта или опубликованного `Ref` |
-| `testbench_sources(catalog, project, module=None, targets=...)` | Получить отдельный список для выбранного или каждого локального testbench |
-| `macro_artifacts(catalog, sources, artifact_type)` | Скачать результаты макроблоков нужного типа, связанные с точным RTL |
-| `recipe.dependency_packages(catalog)` | Получить файлы прямых входов стадии, выбранных по lockfile |
-| `recipe.publish(catalog, record=..., dependencies=...)` | Опубликовать результат из CI. По умолчанию используются данные рецепта |
+| `Catalog(home=None, remote=None)` | Подключить настроенный Conan home и remote |
+| `catalog.read_recipe(path)` | Загрузить `conanfile.py`. По умолчанию используется текущий каталог |
+| `source_list(catalog, recipe_or_ref, top, targets=...)` | Собрать упорядоченные исходники, include-пути и defines |
+| `testbench_sources(catalog, recipe, module=None, targets=...)` | Получить отдельный список исходников для одного или всех локальных testbench |
+| `macro_artifacts(catalog, sources, artifact_type)` | Загрузить результаты макроблоков из списка с `exclude_macros=True` |
+| `recipe.dependency_packages(catalog)` | Получить пакеты прямых входов стадии, выбранных по lockfile |
 
-`SourceList.files` содержит упорядоченные пути, начиная с HDL-пакетов.
-В `incdirs` и `defines` доступны параметры компиляции. `exclude_macros=True`
-останавливает обход на макроблоках. Общий RTL остаётся, если он достижим по
-другой ветви. При нескольких результатах с одной и той же RTL-ревизией
-`macro_artifacts()` сообщает о конфликте. Для опубликованного RTL `RtlPackage.metadata` даёт конфигурацию,
-а `RtlPackage.sources(..., lockfile=...)` позволяет выбрать lockfile потребителя.
+`RtlPackage(record)` даёт доступ к `metadata` опубликованного RTL. В DFT или BE
+можно вызвать `rtl.sources(catalog, lockfile=recipe.lockfile)`, чтобы разрешить
+исходники по lockfile потребителя. Списки возвращаются как `SourceList`.
+`files` объединяет `pkg_src`, `rtl_src` и `model_src`, начиная с HDL-пакетов.
 
-При разрешении рабочего рецепта и публикации рядом с `conanfile.py` должен быть
-`conan.lock`. Создайте его в каталоге рецепта и добавьте в Git.
+## Рецепты и публикация
 
-```sh
-conan lock create . --lockfile="" --lockfile-out=conan.lock --update
-```
+- `RtlRecipe` публикует ссылку на Git-исходники. В `RtlMetadata` задаются вид
+  пакета, top и таргеты. Для выпуска hard macro top и таргеты фиксированы.
+- `PackageRecipe` связывает результат с входными стадиями через `upstream`.
+  `requires_packages` описывает зависимости проекта или собственные входы стадии.
+- `recipe.publish(catalog, record=..., dependencies=...)` публикует результат.
+  Можно передать пути и метаданные в `LocalRecord` и точные ссылки на фактически
+  использованные входы в `dependencies`. По умолчанию используются данные рецепта.
 
-Опубликованный рецепт загружает Conan. Vectra и Python-пакеты, которые
-импортирует рецепт, должны быть установлены в его окружении у издателя и
-потребителя.
+Держите `conan.lock` рядом с каждым публикуемым рецептом. Он фиксирует выбор
+версий и recipe revisions. [Руководство для автора flow](use-cases.md)
 
-## Координаты и получение пакетов
+## Каталог и ссылки
 
 `Ref` принимает `namespace.component/version[#revision]` или
-`namespace.component.team.type/version[#revision]`. `team` и `type` задаёт flow.
-`#revision` закрепляет recipe revision (RREV). Lockfile фиксирует выбранные
-версии и RREV.
+`namespace.component.team.type/version[#revision]`. Команда и тип результата
+определяются flow. Суффикс `#revision` указывает Conan recipe revision.
 
 | Вызов | Результат |
 |---|---|
 | `catalog.info(ref)` | Метаданные |
 | `catalog.get(ref)` | Метаданные и файлы |
-| `catalog.get_with_sources(ref)` | То же вместе с Git-исходниками |
+| `catalog.get_with_sources(ref)` | Метаданные, файлы и Git checkout |
 | `catalog.search_refs(query)` | Точные ссылки без загрузки рецептов |
-| `catalog.search(query)` | Метаданные пакетов по тому же фильтру |
+| `catalog.search(query)` | Метаданные найденных пакетов |
 
-`SearchQuery` фильтрует по полям `Ref`. Передайте `all_revisions=True` в поиск,
-чтобы включить историю. У `Record` есть `ref`, `payload` и `file_names`.
-После загрузки `files` содержит пути к файлам пакета и на NFS, а `source` —
-путь к checkout, если он получен.
+`SearchQuery` фильтрует по полям `Ref`. Параметр `all_revisions=True` включает
+историю. В загруженном `Record.files` доступны пути к файлам пакета и на NFS.
+Для внешнего файла ревизия фиксирует путь, а для упакованного учитывает содержимое.
 
-Flow передаёт пути к своим результатам в `LocalRecord.files`. Для имён в
-`external_names` Conan сохраняет абсолютный путь. Такая ревизия фиксирует путь
-к внешнему файлу. Для остальных файлов ревизия учитывает их содержимое.
-`Catalog.publish()` принимает рецепт и `LocalRecord` напрямую.
+## Локальная разработка
 
-## Workspace
-
-`Workspace` управляет рабочими копиями Conan. `add(directory)` подключает
-локальный проект, `open(ref)` получает его Git-исходники и подключает их,
-`remove(directory)` убирает регистрацию, а `members` перечисляет копии.
-Команды сборки запускаются из workspace или его подкаталога. Для своего Typer
-CLI установите `vectra[cli]` и подключите `vectra.tools.cli.create_workspace_app()`.
-
-См. [примеры настройки модулей и публикации](use-cases.md).
+`Workspace` управляет рабочими копиями. `add(directory)` подключает рабочий
+рецепт, а `open(ref)` сначала получает Git checkout опубликованного пакета.
+`remove(directory)` снимает регистрацию, `members` перечисляет копии.
+Запускайте команды flow из workspace или его подкаталога. Для своего Typer CLI
+установите `vectra[cli]` и подключите `vectra.tools.cli.create_workspace_app()`.
