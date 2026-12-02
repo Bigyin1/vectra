@@ -50,6 +50,16 @@ class BackendStage(StageContext):
             }
         }
 
+    @property
+    def backend_scripts(self) -> tuple[Path, ...]:
+        """Return Tcl scripts supplied by this stage's private dependencies."""
+        return tuple(
+            path
+            for package in self.stage_dependencies
+            for path in package.files.values()
+            if path.suffix == ".tcl"
+        )
+
     @cached_property
     def _rtl(self) -> RtlPackage:
         return RtlPackage(self._catalog.info(self.rtl_ref))

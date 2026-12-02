@@ -29,7 +29,13 @@ class DftInsertionStage(StageContext):
 
     def run(self, directory: Path) -> dict[OutputKind, Path]:
         outputs: dict[OutputKind, Path] = {DftOutput.DFT_RTL: directory / "dft.sv"}
-        return self._write_stub_outputs(outputs, rtl_sources=self.rtl_sources.files)
+        sources = self.rtl_sources
+        return self._write_stub_outputs(
+            outputs,
+            rtl_sources=sources.files,
+            include_dirs=sources.incdirs,
+            defines=sources.defines,
+        )
 
 
 class ScanTclStage(StageContext):

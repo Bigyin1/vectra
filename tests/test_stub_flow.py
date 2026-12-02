@@ -147,8 +147,16 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
     assert synth_lint["stage_dependencies"] == synth_receipt["stage_dependencies"]
     assert synth_lint["macros"] == synth_receipt["macros"]
     assert "dft.sv" in synth_receipt["upstream"]["dft-rtl"]["files"]
-    assert synth_receipt["tool_inputs"]["rtl"] == "dft.sv"
+    tool_inputs = synth_receipt["tool_inputs"]
+    components = ("cpu", *_SRAM_NAMES)
+    assert tool_inputs["rtl"] == "dft.sv"
+    assert tool_inputs["macro_liberty"] == [f"{name}.lib" for name in components]
+    assert tool_inputs["macro_lef"] == [f"{name}.lef" for name in components]
+    assert "macro_gds" not in tool_inputs
     assert "tool_inputs" not in synth_lint
+    assert _call(apps["dft"], home, "lint", projects / "soc/dft/dft-rtl/conanfile.py")[
+        "sources"
+    ] == ["util.sv", "irq_router.sv", "soc.sv"]
     assert (
         _call(apps["dft"], home, "lint", projects / "soc/dft/scan-tcl/conanfile.py")["stage"]
         == "scan-tcl"
@@ -232,7 +240,11 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
     assert tuple(ref.component for ref in sources.macros[1:]) == _SRAM_NAMES
     insertion = json.loads(dft.DftRtlPackage(reader.get(soc["dft-rtl"])).rtl.read_text())
     assert insertion["sources"] == ["util.sv", "irq_router.sv", "soc.sv"]
-    assert insertion["tool_inputs"] == {"rtl_sources": ["util.sv", "irq_router.sv", "soc.sv"]}
+    assert insertion["tool_inputs"] == {
+        "rtl_sources": ["util.sv", "irq_router.sv", "soc.sv"],
+        "include_dirs": [],
+        "defines": ["SOC_SYN"],
+    }
     records = macro_artifacts(reader, sources, "result")
     assert tuple(record.ref for record in records[1:]) == sources.macros[1:]
     cpu_route = backend.BackendResultPackage(records[0])
@@ -242,6 +254,7 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
     assert synth_inputs["ref"] == str(cpu_route.ref)
     assert set(synth_inputs["files"]) == {"cpu.lib", "cpu.lef"}
     route = json.loads(backend.BackendResultPackage(reader.get(soc["route"])).gds.read_text())
+    assert route["tool_inputs"]["macro_gds"] == [f"{name}.gds" for name in ("cpu", *_SRAM_NAMES)]
     assert route["macros"]["demo.cpu"] == {
         "ref": str(cpu_route.ref),
         "files": sorted(path.name for path in (cpu_route.gds, cpu_route.lef, cpu_route.liberty)),
@@ -267,6 +280,7 @@ def _check_backend_dependencies(reader: Catalog, refs: dict[str, Ref]) -> None:
         assert report["stage_dependencies"] == {
             "demo.backend-scripts": {"ref": str(scripts.ref), "files": ["common.tcl"]},
         }
+        assert report["tool_inputs"]["backend_scripts"] == ["common.tcl"]
         assert report["tool_inputs"]["techlib_liberty"] == ["techlib.lib"]
         assert report["tool_inputs"]["techlib_lef"] == ["techlib.lef"]
         if stage == "route":
