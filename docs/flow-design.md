@@ -59,7 +59,7 @@ by the RTL release even if it runs from a separate repository.
 The primary package declares available dependencies. A `modules.yml` file
 describes which HDL modules and files to use, in what order, and with which
 targets. Flow commands use that information to prepare ordered sources,
-include paths, and defines for their tools.
+include paths, and defines for their tools. [Module file format](modules-yml.md)
 
 Functional simulation can import a hard macro or compiled memory's behavioral
 RTL model. For physical lint, the flow can exclude macro RTL branches and
