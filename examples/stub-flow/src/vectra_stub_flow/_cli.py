@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -14,7 +15,10 @@ from vectra.api.errors import CatalogError
 from vectra.api.recipes import PackageRecipe
 from vectra.tools.cli import create_workspace_app
 
+from .runtime import StageContext, run_stage
+
 RecipePath = Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)]
+Publish = Annotated[bool, typer.Option("--publish", help="Publish the resulting Conan package.")]
 workspace_app = create_workspace_app()
 
 
@@ -43,3 +47,11 @@ def recipe_command(ctx: typer.Context, path: Path) -> Iterator[tuple[Catalog, Pa
     with command_errors():
         catalog = Catalog(cast(Path | None, ctx.obj))
         yield catalog, catalog.read_recipe(path)
+
+
+def execute_stage(
+    ctx: typer.Context, path: Path, stage: type[StageContext], *, publish: bool
+) -> None:
+    """Run a tool stage using the command's selected recipe and Conan home."""
+    with recipe_command(ctx, path) as (catalog, recipe):
+        typer.echo(json.dumps(run_stage(catalog, recipe, stage, publish=publish)))

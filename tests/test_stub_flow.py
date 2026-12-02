@@ -85,13 +85,32 @@ def _publish_route(
         home = server.configure(sandbox.root / f"{component}-{command}")
         recipe = sandbox.projects / component / path
         _commit_stage_lock(Catalog(home), recipe, team)
-        result = _call(apps[team], home, command, recipe)
+        if team == "rtl":
+            result = _call(apps[team], home, command, recipe)
+        else:
+            if component == "soc":
+                _check_local_stage(apps[team], home, command, recipe)
+            result = _call(apps[team], home, command, recipe, "--publish")
         coordinates = result["ref"]
         assert isinstance(coordinates, dict)
         ref = Ref.from_fields(**coordinates)
         assert ref.component == component and ref.version == "1.0" and ref.revision
         publications[team if team == "rtl" else command] = ref
     return publications
+
+
+def _check_local_stage(app: Typer, home: Path, command: str, recipe: Path) -> None:
+    catalog = Catalog(home)
+    before = catalog.search_refs(SearchQuery(), all_revisions=True)
+    result = _call(app, home, command, recipe)
+    assert result["stage"] == command
+    outputs = result["outputs"]
+    assert isinstance(outputs, dict) and outputs
+    for filename in outputs.values():
+        path = Path(filename)
+        assert path.is_relative_to(recipe.parent / ".build")
+        assert json.loads(path.read_text())["stage"] == command
+    assert catalog.search_refs(SearchQuery(), all_revisions=True) == before
 
 
 def _commit_stage_lock(catalog: Catalog, recipe: Path, team: str) -> None:

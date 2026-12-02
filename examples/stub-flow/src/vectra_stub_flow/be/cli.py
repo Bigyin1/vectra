@@ -6,28 +6,24 @@ import json
 
 import typer
 
-from .._cli import RecipePath, recipe_command, team_app
+from .._cli import Publish, RecipePath, execute_stage, recipe_command, team_app
 from ..packages import StageName
-from ..runtime import lint_stage, publish_stage
+from ..runtime import lint_stage
 from .stages import RouteStage, SynthesisStage
 
 app = team_app("Run synthesis and physical implementation.")
 
 
 @app.command(StageName.SYNTH.value)
-def synth(ctx: typer.Context, path: RecipePath) -> None:
-    """Run and publish synth."""
-    with recipe_command(ctx, path) as (catalog, recipe):
-        result = publish_stage(catalog, recipe, SynthesisStage)
-        typer.echo(json.dumps(result.to_dict()))
+def synth(ctx: typer.Context, path: RecipePath, *, publish: Publish = False) -> None:
+    """Run synth."""
+    execute_stage(ctx, path, SynthesisStage, publish=publish)
 
 
 @app.command(StageName.ROUTE.value)
-def route(ctx: typer.Context, path: RecipePath) -> None:
-    """Run and publish route."""
-    with recipe_command(ctx, path) as (catalog, recipe):
-        result = publish_stage(catalog, recipe, RouteStage)
-        typer.echo(json.dumps(result.to_dict()))
+def route(ctx: typer.Context, path: RecipePath, *, publish: Publish = False) -> None:
+    """Run route."""
+    execute_stage(ctx, path, RouteStage, publish=publish)
 
 
 @app.command()

@@ -11,3 +11,4 @@ dist/
 .conan-home/
 
 .benchmarks/
+.build/

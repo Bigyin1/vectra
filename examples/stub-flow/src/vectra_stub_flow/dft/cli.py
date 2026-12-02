@@ -6,36 +6,30 @@ import json
 
 import typer
 
-from .._cli import RecipePath, recipe_command, team_app
+from .._cli import Publish, RecipePath, execute_stage, recipe_command, team_app
 from ..packages import StageName
-from ..runtime import lint_stage, publish_stage
+from ..runtime import lint_stage
 from .stages import DftInsertionStage, DftSimulationStage, ScanTclStage
 
 app = team_app("Run DFT insertion, scan Tcl and vector simulation.")
 
 
 @app.command(StageName.DFT_RTL.value)
-def dft_rtl(ctx: typer.Context, path: RecipePath) -> None:
-    """Run and publish dft-rtl."""
-    with recipe_command(ctx, path) as (catalog, recipe):
-        result = publish_stage(catalog, recipe, DftInsertionStage)
-        typer.echo(json.dumps(result.to_dict()))
+def dft_rtl(ctx: typer.Context, path: RecipePath, *, publish: Publish = False) -> None:
+    """Run dft-rtl."""
+    execute_stage(ctx, path, DftInsertionStage, publish=publish)
 
 
 @app.command(StageName.SCAN_TCL.value)
-def scan_tcl(ctx: typer.Context, path: RecipePath) -> None:
-    """Run and publish scan-tcl."""
-    with recipe_command(ctx, path) as (catalog, recipe):
-        result = publish_stage(catalog, recipe, ScanTclStage)
-        typer.echo(json.dumps(result.to_dict()))
+def scan_tcl(ctx: typer.Context, path: RecipePath, *, publish: Publish = False) -> None:
+    """Run scan-tcl."""
+    execute_stage(ctx, path, ScanTclStage, publish=publish)
 
 
 @app.command(StageName.DFT_SIM.value)
-def dft_sim(ctx: typer.Context, path: RecipePath) -> None:
-    """Run and publish dft-sim."""
-    with recipe_command(ctx, path) as (catalog, recipe):
-        result = publish_stage(catalog, recipe, DftSimulationStage)
-        typer.echo(json.dumps(result.to_dict()))
+def dft_sim(ctx: typer.Context, path: RecipePath, *, publish: Publish = False) -> None:
+    """Run dft-sim."""
+    execute_stage(ctx, path, DftSimulationStage, publish=publish)
 
 
 @app.command()

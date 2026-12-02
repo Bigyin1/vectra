@@ -180,6 +180,19 @@ backend stages of SoC, publish the shared Tcl package with
 | `vectra-stub-be` | `synth`, `route`, `lint` |
 | `vectra-stub-workspace` | `open`, `add`, `list`, `remove`, `init` |
 
+DFT and backend stage commands run locally by default. Each run gets a
+directory under `.build/` next to the recipe and prints the output paths by
+role. For example, run synthesis from the Vectra repository root.
+
+```sh
+vectra-stub-be --conan-home path/to/conan-home synth \
+    examples/stub-flow/projects/soc/backend/synth/conanfile.py
+```
+
+Add `--publish` to publish a stage result for downstream consumers. Use this
+flag for each DFT and backend stage when publishing the CPU and SoC routes.
+Both modes resolve the stage's inputs through its `conan.lock`.
+
 With the Conan home configured,
 `vectra-stub-workspace open demo.soc.be.netlist/1.0` opens the backend
 checkout and registers `synth/`. DFT and backend publication record the exact
@@ -196,6 +209,6 @@ vectra-stub-rtl --conan-home path/to/conan-home lint \
 
 The DFT and backend `lint` commands inspect the inputs of the selected
 stage. Each tool stub receives inputs from its stage context and returns
-paths keyed by output role. The shared runtime publishes those files with
-exact references to their resolved inputs.
+paths keyed by output role. With `--publish`, the shared runtime packages the
+files with exact references to their resolved inputs.
 [Flow implementation](../examples/stub-flow/src/vectra_stub_flow) · [Project recipes](../examples/stub-flow/projects)

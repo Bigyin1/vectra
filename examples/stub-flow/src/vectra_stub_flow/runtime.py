@@ -8,7 +8,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 from typing import ClassVar, TypeAlias, TypeVar
 
 from vectra.api.catalog import Catalog
@@ -156,12 +156,33 @@ def _recipe_stage(recipe: PackageRecipe) -> str | None:
     return stage.value if isinstance(stage, StageName) else stage
 
 
-def publish_stage(catalog: Catalog, recipe: PackageRecipe, stage: type[StageContext]) -> Record:
+def run_stage(
+    catalog: Catalog,
+    recipe: PackageRecipe,
+    stage: type[StageContext],
+    *,
+    publish: bool = False,
+) -> dict[str, JSON]:
+    """Run a stage and keep its files locally, or publish its result on request."""
     expected = stage.result.stage.value
     actual = _recipe_stage(recipe)
     if actual != expected:
         raise InvalidPackage(f"Expected stage {expected!r}, got {actual!r}")
     context = _stage_context(catalog, recipe, stage)
+    if publish:
+        return _publish_stage(recipe, context).to_dict()
+
+    build_root = recipe.lockfile.parent / ".build"
+    build_root.mkdir(parents=True, exist_ok=True)
+    directory = Path(mkdtemp(prefix=f"{expected}-", dir=build_root))
+    outputs = context.run(directory)
+    return {
+        "stage": expected,
+        "outputs": {role.value: str(path) for role, path in outputs.items()},
+    }
+
+
+def _publish_stage(recipe: PackageRecipe, context: StageContext) -> Record:
     metadata = context._metadata
     requirements = tuple(
         package.ref for package in (*context.upstream.values(), *context.stage_dependencies)
@@ -176,7 +197,7 @@ def publish_stage(catalog: Catalog, recipe: PackageRecipe, stage: type[StageCont
             raise InvalidPackage(
                 "External outputs must be stored outside the stage's temporary directory"
             )
-        return recipe.publish(catalog, record=record, dependencies=requirements)
+        return recipe.publish(context._catalog, record=record, dependencies=requirements)
 
 
 def lint_stage(
