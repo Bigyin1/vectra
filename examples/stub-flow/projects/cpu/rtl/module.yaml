@@ -1,3 +1,4 @@
+# $schema: ../../../../../schemas/modules.schema.json
 modules:
   cpu:
     exported: true

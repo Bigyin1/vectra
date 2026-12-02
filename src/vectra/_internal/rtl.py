@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ast
 import operator
-import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Literal
@@ -25,6 +24,10 @@ from typing_extensions import Self
 from ..api.errors import InvalidPackage
 
 _Name = Annotated[str, StringConstraints(min_length=1)]
+_When = Annotated[
+    str | None,
+    Field(description="Target expression using names, parentheses, and, or, and not."),
+]
 
 
 class _YamlModel(BaseModel):
@@ -73,26 +76,23 @@ class RtlConfiguration(_YamlModel):
 
 
 class _PathPattern(_YamlModel):
-    path: _Name | None = None
-    regex: _Name | None = None
-    when: str | None = None
-
-    @model_validator(mode="after")
-    def require_one_pattern(self) -> Self:
-        if (self.path is None) == (self.regex is None):
-            raise ValueError("Specify one of path or regex")
-        return self
+    path: _Name = Field(description="File path or glob relative to this module file.")
+    when: _When = None
 
 
 class _Define(_YamlModel):
     value: _Name = Field(alias="def")
-    when: str | None = None
+    when: _When = None
 
 
 class ExternalImport(_YamlModel):
     name: _Name
     imports: list[_Name] = Field(min_length=1)
-    targets: list[_Name] | None = None
+    targets: list[_Name] | None = Field(
+        default=None,
+        description="Targets for this import. Omit to use the component defaults. "
+        "An empty list selects no targets for soft IP.",
+    )
 
 
 class _Dependencies(_YamlModel):
@@ -101,8 +101,8 @@ class _Dependencies(_YamlModel):
 
 
 class Module(_YamlModel):
-    exported: bool = False
-    testbench: bool = False
+    exported: bool = Field(default=False, description="Allow imports from other components.")
+    testbench: bool = Field(default=False, description="Include in testbench discovery.")
     rtl_src: list[_Name | _PathPattern] = Field(default_factory=list)
     pkg_src: list[_Name | _PathPattern] = Field(default_factory=list)
     model_src: list[_Name | _PathPattern] = Field(
@@ -114,6 +114,13 @@ class Module(_YamlModel):
 
 
 class _ModuleFile(_YamlModel):
+    """Module declarations for Vectra RTL source lists."""
+
+    model_config = ConfigDict(
+        title="Vectra RTL modules",
+        json_schema_extra={"$schema": "https://json-schema.org/draft/2020-12/schema"},
+    )
+
     modules: dict[_Name, Module]
 
 
@@ -175,22 +182,13 @@ def _enabled(when: str | None, targets: frozenset[str], manifest: Path) -> bool:
         raise InvalidPackage(f"Invalid target condition {when!r} in {manifest}: {error}") from error
 
 
-def _matches(value: _PathPattern, manifest: Path) -> tuple[list[Path], bool]:
+def _matches(pattern: str, manifest: Path) -> tuple[list[Path], bool]:
     directory = manifest.parent
-    if value.regex is not None:
-        pattern = re.compile(value.regex)
-        paths = (
-            path for path in directory.rglob("*") if ".git" not in path.relative_to(directory).parts
-        )
-        return sorted(
-            path for path in paths if pattern.fullmatch(path.relative_to(directory).as_posix())
-        ), False
-    assert value.path is not None  # noqa: S101 - validated by _PathPattern
-    if Path(value.path).is_absolute():
+    if Path(pattern).is_absolute():
         raise ValueError("Source paths must be relative to the module file")
-    if not any(char in value.path for char in "*?["):
-        return [directory / value.path], True
-    return sorted(directory.glob(value.path)), False
+    if not any(char in pattern for char in "*?["):
+        return [directory / pattern], True
+    return sorted(directory.glob(pattern)), False
 
 
 def source_paths(
@@ -207,8 +205,8 @@ def source_paths(
         if not _enabled(value.when, targets, manifest):
             continue
         try:
-            matches, literal = _matches(value, manifest)
-        except (ValueError, re.error, OSError) as error:
+            matches, literal = _matches(value.path, manifest)
+        except (ValueError, OSError) as error:
             raise InvalidPackage(
                 f"Invalid source pattern {value} in {manifest}: {error}"
             ) from error
