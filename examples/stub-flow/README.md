@@ -1,10 +1,10 @@
 # Vectra stub-flow
 
-Этот Python-пакет демонстрирует маршрут RTL → DFT → BE для CPU и SoC с локальным
-Conan Server и заглушками EDA-инструментов. Схемы зависимостей, команды и порядок
-публикации описаны отдельно. [Экспериментальный stub-flow](../../docs/stub-flow.md)
+This Python package demonstrates an RTL, DFT, and backend flow for a CPU and
+SoC using a local Conan server and EDA tool stubs.
+[Package diagrams, commands, and publication order](../../docs/stub-flow.md)
 
-Сквозной запуск из корня Vectra
+Run the end-to-end test from the Vectra repository root.
 
 ```sh
 uv run --frozen pytest tests/test_stub_flow.py
