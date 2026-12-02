@@ -1,4 +1,4 @@
-"""Conan 2.34 command API boundary, including native graph results.
+"""Conan 2.35 command API boundary, including native graph results.
 
 Conan ships no typing metadata. Untyped imports and runtime casts are confined
 to this adapter and the protocols describing its actual return objects.
@@ -158,7 +158,7 @@ class ConanClient:
     def _api(self, workspace: Path | None = None) -> _API:
         conan = ConanAPI(cache_folder=str(self.home))
         if workspace is not None:
-            # Conan 2.34 discovers workspaces only from cwd; bind an explicit path here.
+            # Conan 2.35 discovers workspaces only from cwd; bind an explicit path here.
             conan.workspace._folder = str(workspace)
             conan.workspace._ws = _load_workspace(str(workspace), conan)
         return cast(_API, conan)

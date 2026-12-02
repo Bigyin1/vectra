@@ -1,4 +1,4 @@
-"""Internal typing for native Conan 2.34 objects.
+"""Internal typing for native Conan 2.35 objects.
 
 These protocols describe existing Conan objects; they do not wrap or replace them.
 Conan itself currently ships without typing metadata.

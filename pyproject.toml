@@ -9,7 +9,7 @@ description = "Hardware component representations and dependencies on Conan"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
- "conan>=2.34,<2.35",
+ "conan>=2.35,<2.36",
  "pyyaml>=6,<7",
  "simpleeval>=1.0.8,<2",
  "pydantic>=2.14,<3",
@@ -20,7 +20,7 @@ dependencies = [
 
 [project.optional-dependencies]
 cli = ["typer>=0.24,<1"]
-testing = ["conan-server>=2.34,<2.35", "dulwich>=1.2.18,<2"]
+testing = ["conan-server>=2.35,<2.36", "dulwich>=1.2.18,<2"]
 
 [dependency-groups]
 dev = [
@@ -31,7 +31,7 @@ dev = [
     "mypy>=1.18",
     "dulwich>=1.2.18,<2",
     "types-networkx",
-    "conan-server>=2.34,<2.35",
+    "conan-server>=2.35,<2.36",
     "pytest-benchmark>=5.3,<6",
 ]
 

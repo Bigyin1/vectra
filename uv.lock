@@ -282,7 +282,7 @@ wheels = [
 
 [[package]]
 name = "conan"
-version = "2.34.0"
+version = "2.35.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "colorama" },
@@ -296,14 +296,14 @@ dependencies = [
     { name = "truststore" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/63/d5/d7d5bd89e5870923be85940bf63885fc0b80d2c347ea236325003488a8e1/conan-2.34.0.tar.gz", hash = "sha256:9c65681300550638be20a25908673b8683533e8fc2dbbdac38ea0d9642a8124d", size = 612999, upload-time = "2026-10-28T11:55:47.006Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4c/14/d3824894e79e48cf8b9c039db10c31304611dd4dd7e7e4b3defc7d0a89b6/conan-2.35.0.tar.gz", hash = "sha256:eb983548c58f384ee7c147dcc6b30bc8605c6e522cbc973f23d600568ff6e5be", size = 627025, upload-time = "2026-11-30T16:05:56.694Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e0/12/c1e94f9c47eda7276a4d6c21e757e46a8c77f64e96f652f7f7849a973cf3/conan-2.34.0-py3-none-any.whl", hash = "sha256:4e268bb9ad38614141c7274a769c7226122e3660e4d5eb545a0c7f7170b53272", size = 750722, upload-time = "2026-10-28T11:55:45.076Z" },
+    { url = "https://files.pythonhosted.org/packages/25/d8/76d88ea8ef16af8e6c2f4b169d390a09509151681e4e8fc83d96168cba8a/conan-2.35.0-py3-none-any.whl", hash = "sha256:65a366eeff45ca6e035da6deb70e9375e024706fffbfdfa4bbd5a7bb546a2b50", size = 765663, upload-time = "2026-11-30T16:05:54.726Z" },
 ]
 
 [[package]]
 name = "conan-server"
-version = "2.34.0"
+version = "2.35.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "bottle" },
@@ -320,9 +320,9 @@ dependencies = [
     { name = "truststore" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a6/c8/11384437de493ba5bdb59a63d70292666bc8393a08eb646dfa896b0efd3d/conan_server-2.34.0.tar.gz", hash = "sha256:afb408eb6d23251e5affc4f6f6dd009fb7609aa2634e93803ed59511488bd58c", size = 1512991, upload-time = "2026-10-28T11:55:50.483Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/08/23/962860e82ffb5e012b283c937cdf8bdbdbcab99de65f4af4ab1e234beb4d/conan_server-2.35.0.tar.gz", hash = "sha256:67d6d8747b96cc9d469417f71a0c922724f739a8f6367ecd4feb74bd41c378c7", size = 1549417, upload-time = "2026-11-30T16:06:06.589Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/37/d8/51470e29f74bbe3aa906b73dfa859a07dc9a214df44d0718b9282fde28d3/conan_server-2.34.0-py3-none-any.whl", hash = "sha256:be0139faf150f988b28e0a551e94c5d1da54d1f921a5360847fe090ce56506fe", size = 780188, upload-time = "2026-10-28T11:55:48.784Z" },
+    { url = "https://files.pythonhosted.org/packages/9f/7f/38cf333c4b4ac693fd0a3734ad6e637bd0f55127e619545e15ddb97ee75f/conan_server-2.35.0-py3-none-any.whl", hash = "sha256:1bfb4e7519947313ecb53f494d80a954a31b17a05ac4a5d71788c49468270129", size = 795325, upload-time = "2026-11-30T16:06:04.845Z" },
 ]
 
 [[package]]
@@ -1766,8 +1766,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "conan", specifier = ">=2.34,<2.35" },
-    { name = "conan-server", marker = "extra == 'testing'", specifier = ">=2.34,<2.35" },
+    { name = "conan", specifier = ">=2.35,<2.36" },
+    { name = "conan-server", marker = "extra == 'testing'", specifier = ">=2.35,<2.36" },
     { name = "dulwich", marker = "extra == 'testing'", specifier = ">=1.2.18,<2" },
     { name = "frozendict", specifier = ">=2.4.7,<3" },
     { name = "networkx", specifier = ">=3.4,<4" },
@@ -1781,7 +1781,7 @@ provides-extras = ["cli", "testing"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "conan-server", specifier = ">=2.34,<2.35" },
+    { name = "conan-server", specifier = ">=2.35,<2.36" },
     { name = "dulwich", specifier = ">=1.2.18,<2" },
     { name = "mypy", specifier = ">=1.18" },
     { name = "pytest", specifier = ">=8.4" },
