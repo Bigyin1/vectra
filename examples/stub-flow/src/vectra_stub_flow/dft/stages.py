@@ -6,15 +6,10 @@ from pathlib import Path
 from vectra.api.records import JSON
 from vectra.api.rtl import RtlPackage, SourceList
 
-from ..packages import (
-    BackendResultPackage,
-    DftRtlPackage,
-    DftSimulationPackage,
-    NetlistPackage,
-    OutputKind,
-    ScanTclPackage,
-)
+from ..be.packages import BackendResultPackage, NetlistPackage
+from ..packages import OutputKind
 from ..runtime import StageContext
+from .packages import DftOutput, DftRtlPackage, DftSimulationPackage, ScanTclPackage
 
 
 class DftInsertionStage(StageContext):
@@ -33,7 +28,7 @@ class DftInsertionStage(StageContext):
         return {"sources": [path.name for path in self.rtl_sources.files]}
 
     def run(self, directory: Path) -> dict[OutputKind, Path]:
-        outputs = {OutputKind.DFT_RTL: directory / "dft.sv"}
+        outputs: dict[OutputKind, Path] = {DftOutput.DFT_RTL: directory / "dft.sv"}
         return self._write_stub_outputs(outputs, rtl_sources=self.rtl_sources.files)
 
 
@@ -48,7 +43,7 @@ class ScanTclStage(StageContext):
         return self.upstream_package(NetlistPackage).netlist
 
     def run(self, directory: Path) -> dict[OutputKind, Path]:
-        outputs = {OutputKind.SCAN_TCL: directory / "scan.tcl"}
+        outputs: dict[OutputKind, Path] = {DftOutput.SCAN_TCL: directory / "scan.tcl"}
         return self._write_stub_outputs(outputs, netlist=self.netlist)
 
 
@@ -67,10 +62,7 @@ class DftSimulationStage(StageContext):
         return self.upstream_package(BackendResultPackage).atpg_simulation_data
 
     def run(self, directory: Path) -> dict[OutputKind, Path]:
-        outputs = {OutputKind.VECTORS: directory / "vectors.json"}
+        outputs: dict[OutputKind, Path] = {DftOutput.VECTORS: directory / "vectors.json"}
         return self._write_stub_outputs(
             outputs, netlist=self.netlist, atpg_simulation_data=self.atpg_simulation_data
         )
-
-
-STAGES = (DftInsertionStage, ScanTclStage, DftSimulationStage)

@@ -31,7 +31,7 @@ def test_source_order_targets_and_paths_relative_to_each_manifest(tmp_path: Path
     deps: {local: [helper, independent]}
     rtl_src:
       - top.sv
-      - regex: 'sim_[a-z]+\\.sv'
+      - path: 'sim_*.sv'
         when: SIM and not FPGA
     defines: [ALWAYS, {def: IS_SIM, when: SIM}]
   top_tb:
@@ -215,8 +215,9 @@ def test_published_rtl_source_lists_use_recipe_dependencies(
         "soc.sv",
     )
     for name in ("bad-macro-target", "bad-macro-top"):
-        with pytest.raises(InvalidPackage, match="fixes RTL top"):
-            source_list(catalog, project, name)
+        for exclude_macros in (False, True):
+            with pytest.raises(InvalidPackage, match="fixes RTL top"):
+                source_list(catalog, project, name, exclude_macros=exclude_macros)
     with pytest.raises(InvalidPackage, match="not exported"):
         source_list(catalog, project, "bad-private-import")
 

@@ -9,8 +9,9 @@ from pathlib import Path
 from vectra.api.records import JSON, Ref
 from vectra.api.rtl import RtlPackage, macro_artifacts
 
-from ..packages import ArtifactType, BackendResultPackage
+from ..packages import ArtifactType
 from ..runtime import StageContext, input_summary
+from .packages import BackendResultPackage
 
 
 @dataclass(frozen=True)

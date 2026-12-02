@@ -10,7 +10,8 @@ from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Record
 from vectra.api.rtl import RtlMetadata, SourceList, macro_artifacts, source_list, testbench_sources
 
-from ..packages import ArtifactType, BackendResultPackage
+from ..be.packages import BackendResultPackage
+from ..packages import ArtifactType
 
 
 @dataclass(frozen=True)

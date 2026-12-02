@@ -32,4 +32,4 @@ def test_component_query_does_not_inherit_rtl_version_or_revision(
         rtl, team="be", type="lib-lef", version="4.0", revision=be.ref.revision
     )
     assert catalog.search(exact) == (be,)
-    assert query.matches_ref(be.ref) and not query.matches_ref(rtl)
+    assert catalog.search_refs(query) == (be.ref,)

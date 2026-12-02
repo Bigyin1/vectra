@@ -143,7 +143,16 @@ def _stage_record(
     )
 
 
+def _recipe_stage(recipe: PackageRecipe) -> str | None:
+    stage = recipe.stage
+    return stage.value if isinstance(stage, StageName) else stage
+
+
 def publish_stage(catalog: Catalog, recipe: PackageRecipe, stage: type[StageContext]) -> Record:
+    expected = stage.result.stage.value
+    actual = _recipe_stage(recipe)
+    if actual != expected:
+        raise InvalidPackage(f"Expected stage {expected!r}, got {actual!r}")
     context = _stage_context(catalog, recipe, stage)
     metadata = context._metadata
     requirements = tuple(
@@ -163,7 +172,11 @@ def publish_stage(catalog: Catalog, recipe: PackageRecipe, stage: type[StageCont
 
 
 def lint_stage(
-    catalog: Catalog, recipe: PackageRecipe, stage: type[StageContext]
+    catalog: Catalog, recipe: PackageRecipe, *stages: type[StageContext]
 ) -> dict[str, JSON]:
-    """Describe the same inputs that a stage would use for publication."""
-    return _stage_context(catalog, recipe, stage)._metadata
+    """Describe inputs of the recipe if its stage is supported by the caller."""
+    name = _recipe_stage(recipe)
+    for stage in stages:
+        if name == stage.result.stage.value:
+            return _stage_context(catalog, recipe, stage)._metadata
+    raise InvalidPackage(f"Stage {name!r} is not available in this CLI")

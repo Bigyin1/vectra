@@ -8,20 +8,8 @@ from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import networkx as nx
-
-from .._internal.dependency_graph import Graph
-from .._internal.rtl import (
-    ExternalImport,
-    Module,
-    RtlConfiguration,
-    load_modules,
-    source_defines,
-    source_paths,
-)
-from .errors import Conflict, InvalidPackage, NotFound
-from .query import SearchQuery
-from .records import LocalRecord, Record, Ref
+from .errors import InvalidPackage
+from .records import Record, Ref
 
 if TYPE_CHECKING:
     from .catalog import Catalog
@@ -73,6 +61,8 @@ class RtlPackage:
     """
 
     def __init__(self, record: Record) -> None:
+        from .._internal.rtl import RtlConfiguration
+
         if record.ref.team not in (None, "rtl") or not record.has_source:
             raise InvalidPackage(f"{record.ref} is not an RTL source package")
         self._record = record
@@ -113,9 +103,11 @@ class RtlPackage:
         lockfile: Path | None = None,
     ) -> SourceList:
         """Resolve this release's source list, optionally using the consumer's lockfile."""
+        from .._internal.dependency_graph import Graph
+        from .._internal.rtl_sources import resolve_sources
+
         graph = Graph(catalog, self.ref, lockfile=lockfile)
-        selected = None if targets is None else frozenset(targets)
-        return _SourceLists(graph, exclude_macros=exclude_macros).build(module, selected)
+        return resolve_sources(graph, module, targets=targets, exclude_macros=exclude_macros)
 
 
 def source_list(
@@ -132,10 +124,13 @@ def source_list(
     macro branches stop at their RTL package; shared modules reachable along other
     paths still contribute files. ``SourceList.macros`` gives their exact references.
     Published hard macros fix their top module and targets.
+    Each module in this list must use one effective target set across all imports.
     """
+    from .._internal.dependency_graph import Graph
+    from .._internal.rtl_sources import resolve_sources
+
     graph = Graph(catalog, project) if isinstance(project, Ref) else project._resolve(catalog)
-    selected = None if targets is None else frozenset(targets)
-    return _SourceLists(graph, exclude_macros=exclude_macros).build(top, selected)
+    return resolve_sources(graph, top, targets=targets, exclude_macros=exclude_macros)
 
 
 def testbench_sources(
@@ -150,16 +145,9 @@ def testbench_sources(
     Omitting the module selects all testbenches in name order. Each gets an
     independent source list using the same resolved Conan dependencies.
     """
-    resolver = _SourceLists(project._resolve(catalog), exclude_macros=False)
-    names = resolver.testbenches()
-    if module is not None:
-        if module not in names:
-            raise InvalidPackage(f"Unknown testbench module {module!r} in {project.name}")
-        names = (module,)
-    if not names:
-        raise InvalidPackage(f"No testbench modules declared in {project.name}")
-    selected = None if targets is None else frozenset(targets)
-    return {name: resolver.build(name, selected) for name in names}
+    from .._internal.rtl_sources import resolve_testbenches
+
+    return resolve_testbenches(catalog, project, module, targets=targets)
 
 
 def macro_artifacts(
@@ -169,194 +157,12 @@ def macro_artifacts(
 
     Match the component, release version, artifact type, and exact RTL reference
     in the candidate's dependencies, including older artifact revisions.
-    Packaged files are downloaded individually.
-    References to external files, such as NFS paths, are available in the payload.
+    Packaged files are downloaded individually. Paths to packaged and external
+    files, including NFS paths, are available through Record.files.
     """
-    return tuple(_macro_artifact(catalog, macro, artifact_type) for macro in sources.macros)
+    from .._internal.rtl_sources import resolve_macro_artifacts
 
-
-def _macro_artifact(catalog: Catalog, macro: Ref, artifact_type: str) -> Record:
-    query = SearchQuery.for_component(macro, type=artifact_type, version=macro.version)
-    compatible = []
-    for candidate in catalog.search_refs(query, all_revisions=True):
-        if candidate == macro:
-            continue
-        graph = Graph(catalog, candidate)
-        if any(record.ref == macro for record in graph.records):
-            compatible.append(graph)
-    if not compatible:
-        raise NotFound(f"No {artifact_type!r} artifact for RTL macro {macro}")
-    if len(compatible) > 1:
-        raise Conflict(f"Multiple {artifact_type!r} artifacts for RTL macro {macro}")
-    return compatible[0].artifact()
-
-
-@dataclass
-class _Component:
-    root: Path
-    configuration: RtlConfiguration | None
-    modules: dict[str, tuple[Path, Module]]
-
-    def select(
-        self, top: str | None, targets: frozenset[str] | None, *, local: bool = False
-    ) -> tuple[str | None, frozenset[str]]:
-        if self.configuration is None:
-            return top, targets or frozenset()
-        return self.configuration.select(top, targets, local=local)
-
-
-@dataclass(frozen=True)
-class _SelectedModule:
-    root: Path
-    manifest: Path
-    module: Module
-    targets: frozenset[str]
-
-
-class _SourceLists:
-    def __init__(self, graph: Graph, *, exclude_macros: bool) -> None:
-        self.graph = graph
-        self.exclude_macros = exclude_macros
-        self.macros: dict[Ref, None] = {}
-        self.components: dict[Ref, _Component] = {}
-        self.module_graph: nx.DiGraph[tuple[Ref, str]] = nx.DiGraph()
-        self.selected: dict[tuple[Ref, str], _SelectedModule] = {}
-
-    def testbenches(self) -> tuple[str, ...]:
-        modules = self._component(self.graph.record.ref).modules
-        return tuple(sorted(name for name, (_, module) in modules.items() if module.testbench))
-
-    def build(self, top: str | None, targets: frozenset[str] | None) -> SourceList:
-        self.module_graph.clear()
-        self.selected.clear()
-        self.macros.clear()
-        root = self.graph.record
-        ref = root.ref
-        name, selected = self._component(ref).select(
-            top, targets, local=isinstance(root, LocalRecord)
-        )
-        if name is None:
-            raise InvalidPackage(f"Select an RTL top module for {ref}")
-        self._visit(ref, name, selected)
-        modules = self._ordered_modules((ref, name))
-        return SourceList(
-            pkg_src=_paths(modules, "pkg_src"),
-            rtl_src=_paths(modules, "rtl_src"),
-            model_src=_paths(modules, "model_src"),
-            incdirs=_paths(modules, "incdirs"),
-            macros=tuple(self.macros),
-            defines=tuple(
-                dict.fromkeys(
-                    value
-                    for item in modules
-                    for value in source_defines(item.module, item.manifest, item.targets)
-                )
-            ),
-        )
-
-    def _ordered_modules(self, root: tuple[Ref, str]) -> tuple[_SelectedModule, ...]:
-        try:
-            cycle = nx.find_cycle(self.module_graph, source=root)
-        except nx.NetworkXNoCycle:
-            order = nx.dfs_postorder_nodes(self.module_graph, source=root)
-            return tuple(self.selected[key] for key in order)
-
-        nodes = (cycle[0][0], *(target for _, target in cycle))
-        chain = " -> ".join(f"{module} ({package})" for package, module in nodes)
-        raise InvalidPackage(f"RTL module dependency cycle: {chain}")
-
-    def _component(self, ref: Ref) -> _Component:
-        if ref not in self.components:
-            record = self.graph.info(ref)
-            config = RtlConfiguration.from_payload(record.payload)
-            installed = (
-                record
-                if isinstance(record, LocalRecord)
-                else self.graph.get_with_sources((ref,))[0]
-            )
-            if installed.source is None:
-                raise InvalidPackage(f"RTL component has no source checkout: {ref}")
-            root = installed.source.resolve()
-            self.components[ref] = _Component(root, config, load_modules(root))
-        return self.components[ref]
-
-    def _visit(self, ref: Ref, name: str, targets: frozenset[str]) -> None:
-        key = (ref, name)
-        if key in self.selected:
-            if self.selected[key].targets != targets:
-                raise InvalidPackage(
-                    f"RTL module {name!r} in {ref} was requested with different targets"
-                )
-            return
-        self.module_graph.add_node(key)
-        component = self._component(ref)
-        manifest, module = self._module(ref, name)
-        self.selected[key] = _SelectedModule(component.root, manifest, module, targets)
-        for dependency in module.deps.local:
-            self.module_graph.add_edge(key, (ref, dependency))
-            self._visit(ref, dependency, targets)
-        for external in module.deps.external:
-            self._import(key, external)
-
-    def _module(self, ref: Ref, name: str) -> tuple[Path, Module]:
-        try:
-            return self._component(ref).modules[name]
-        except KeyError as error:
-            raise InvalidPackage(f"Unknown RTL module {name!r} in {ref}") from error
-
-    def _import(self, parent: tuple[Ref, str], dependency: ExternalImport) -> None:
-        ref = self._dependency(parent[0], dependency.name)
-        requested = None if dependency.targets is None else frozenset(dependency.targets)
-        config = RtlConfiguration.from_payload(self.graph.info(ref).payload)
-        if config is not None and config.kind == "hard-macro":
-            self.macros[ref] = None
-            if self.exclude_macros:
-                self._validate_macro_import(config, dependency, requested)
-                return
-        component = self._component(ref)
-        for name in dependency.imports:
-            if not self._module(ref, name)[1].exported:
-                raise InvalidPackage(f"RTL module {name!r} in {ref} is not exported")
-            _, targets = component.select(name, requested)
-            self.module_graph.add_edge(parent, (ref, name))
-            self._visit(ref, name, targets)
-
-    @staticmethod
-    def _validate_macro_import(
-        config: RtlConfiguration, dependency: ExternalImport, targets: frozenset[str] | None
-    ) -> None:
-        for name in dependency.imports:
-            config.select(name, targets)
-
-    def _dependency(self, parent: Ref, name: str) -> Ref:
-        matches = [
-            record.ref
-            for record in self.graph.dependencies(parent)
-            if _matches_component(record.ref, name)
-        ]
-        if len(matches) != 1:
-            raise InvalidPackage(
-                f"Expected one direct RTL dependency {name!r} of {parent}, got {matches}"
-            )
-        return matches[0]
-
-
-def _paths(modules: tuple[_SelectedModule, ...], group: str) -> tuple[Path, ...]:
-    paths: dict[Path, None] = {}
-    for item in modules:
-        entries = getattr(item.module, group)
-        paths.update(
-            dict.fromkeys(
-                source_paths(
-                    entries, item.manifest, item.root, item.targets, directories=group == "incdirs"
-                )
-            )
-        )
-    return tuple(paths)
-
-
-def _matches_component(ref: Ref, name: str) -> bool:
-    return ref.team in (None, "rtl") and name in (ref.component, f"{ref.namespace}.{ref.component}")
+    return resolve_macro_artifacts(catalog, sources, artifact_type)
 
 
 __all__ = [

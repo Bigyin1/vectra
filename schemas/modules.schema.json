@@ -1,0 +1,242 @@
+{
+  "$defs": {
+    "ExternalImport": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "imports": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Imports",
+          "type": "array"
+        },
+        "targets": {
+          "anyOf": [
+            {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Targets for this import. Omit to use the component defaults. An empty list selects no targets for soft IP.",
+          "title": "Targets"
+        }
+      },
+      "required": [
+        "name",
+        "imports"
+      ],
+      "title": "ExternalImport",
+      "type": "object"
+    },
+    "Module": {
+      "additionalProperties": false,
+      "properties": {
+        "exported": {
+          "default": false,
+          "description": "Allow imports from other components.",
+          "title": "Exported",
+          "type": "boolean"
+        },
+        "testbench": {
+          "default": false,
+          "description": "Include in testbench discovery.",
+          "title": "Testbench",
+          "type": "boolean"
+        },
+        "rtl_src": {
+          "items": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/_PathPattern"
+              }
+            ]
+          },
+          "title": "Rtl Src",
+          "type": "array"
+        },
+        "pkg_src": {
+          "items": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/_PathPattern"
+              }
+            ]
+          },
+          "title": "Pkg Src",
+          "type": "array"
+        },
+        "model_src": {
+          "items": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/_PathPattern"
+              }
+            ]
+          },
+          "title": "Model Src",
+          "type": "array"
+        },
+        "incdirs": {
+          "items": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/_PathPattern"
+              }
+            ]
+          },
+          "title": "Incdirs",
+          "type": "array"
+        },
+        "defines": {
+          "items": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/_Define"
+              }
+            ]
+          },
+          "title": "Defines",
+          "type": "array"
+        },
+        "deps": {
+          "$ref": "#/$defs/_Dependencies"
+        }
+      },
+      "title": "Module",
+      "type": "object"
+    },
+    "_Define": {
+      "additionalProperties": false,
+      "properties": {
+        "def": {
+          "minLength": 1,
+          "title": "Def",
+          "type": "string"
+        },
+        "when": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Target expression using names, parentheses, and, or, and not.",
+          "title": "When"
+        }
+      },
+      "required": [
+        "def"
+      ],
+      "title": "_Define",
+      "type": "object"
+    },
+    "_Dependencies": {
+      "additionalProperties": false,
+      "properties": {
+        "local": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Local",
+          "type": "array"
+        },
+        "external": {
+          "items": {
+            "$ref": "#/$defs/ExternalImport"
+          },
+          "title": "External",
+          "type": "array"
+        }
+      },
+      "title": "_Dependencies",
+      "type": "object"
+    },
+    "_PathPattern": {
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "description": "File path or glob relative to this module file.",
+          "minLength": 1,
+          "title": "Path",
+          "type": "string"
+        },
+        "when": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Target expression using names, parentheses, and, or, and not.",
+          "title": "When"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "_PathPattern",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Module declarations for Vectra RTL source lists.",
+  "properties": {
+    "modules": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Module"
+      },
+      "propertyNames": {
+        "minLength": 1
+      },
+      "title": "Modules",
+      "type": "object"
+    }
+  },
+  "required": [
+    "modules"
+  ],
+  "title": "Vectra RTL modules",
+  "type": "object"
+}

@@ -63,7 +63,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         )
 
     @property
-    def references(self) -> tuple[Ref, ...]:
+    def _references(self) -> tuple[Ref, ...]:
         """Direct dependencies declared in the recipe."""
         return tuple(
             value if isinstance(value, Ref) else Ref(value)
@@ -72,7 +72,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
 
     def dependency_packages(self, catalog: Catalog) -> dict[Ref, Record]:
         """Get direct inputs with their resolved revisions using the project lockfile."""
-        refs = self.references
+        refs = self._references
         return dict(zip(refs, self._resolve(catalog).get(refs), strict=True)) if refs else {}
 
     @property
@@ -94,7 +94,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         return catalog.publish(
             Path(self.recipe_folder) / "conanfile.py",
             authored if record is None else record,
-            dependencies=self.references if dependencies is None else dependencies,
+            dependencies=self._references if dependencies is None else dependencies,
             lockfile=self.lockfile,
         )
 
@@ -130,7 +130,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         record = self.record
         self.conan_data = {
             **data,
-            "requires": [str(ref) for ref in self.references],
+            "requires": [str(ref) for ref in self._references],
             "record": json.loads(record.to_json()),
             "files": dict(self.artifacts),
         }
