@@ -142,13 +142,25 @@ uv pip install --no-deps -e examples/stub-flow
 source .venv/bin/activate
 ```
 
-Укажите настроенный Conan home и remote. Для публикации RTL нужен Git checkout
-с доступным upstream. Командой `vectra-stub-rtl publish` сначала опубликуйте
-`stdlib`, `irq-router` и `techlib`, а затем `sram-256x32` и `sram-512x64`.
-Выполните маршрут CPU, затем маршрут SoC. Для SoC также опубликуйте
-общий Tcl-пакет через `catalog.read_recipe(path).publish(catalog)`.
-Перед каждой стадией подготовьте `conan.lock` рядом с её рецептом.
-У CPU и SoC рецепты лежат в `rtl/`, `dft/<стадия>/` и `backend/<стадия>/`.
+Укажите Conan home с настроенным remote. Используйте `conan.lock` рядом с
+каждым рецептом. Сначала опубликуйте техлибу. Lockfile каждой SRAM должен
+фиксировать ревизию опубликованной техлибы. Команды запускаются из корня Vectra.
+
+```sh
+projects=examples/stub-flow/projects
+vectra-stub-rtl --conan-home path/to/conan-home publish "$projects/techlib/conanfile.py"
+vectra-stub-rtl --conan-home path/to/conan-home publish "$projects/sram-256x32/conanfile.py"
+vectra-stub-rtl --conan-home path/to/conan-home publish "$projects/sram-512x64/conanfile.py"
+```
+
+CLI вызывает `PackageRecipe.publish()`. Он упаковывает готовые `rtl/modules.yml`,
+RTL-модели, Liberty, LEF и GDS, перечисленные рецептом.
+
+Для `stdlib`, `irq-router` и RTL-пакетов CPU и SoC нужен Git checkout с доступным
+upstream. Опубликуйте `stdlib` и `irq-router` той же командой, выполните маршрут
+CPU, затем маршрут SoC. Перед стадиями SoC также опубликуйте общий Tcl-пакет через
+`catalog.read_recipe(path).publish(catalog)`. У CPU и SoC рецепты лежат в `rtl/`,
+`dft/<стадия>/` и `backend/<стадия>/`.
 
 | CLI | Команды |
 |---|---|

@@ -342,9 +342,8 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
 
 
 @pytest.mark.conan_remote
-@pytest.mark.usefixtures("stub_clis")
 def test_technology_recipe_packages_custom_physical_view_paths(
-    catalog: Catalog, conan_server: LocalServer, tmp_path: Path
+    stub_clis: dict[str, Typer], conan_server: LocalServer, tmp_path: Path
 ) -> None:
     recipe_path = tmp_path / "conanfile.py"
     recipe_path.write_text("""
@@ -370,9 +369,11 @@ class Recipe(TechnologyLibraryRecipe):
     for name in ("timing.lib", "abstract.lef", "layout.gds"):
         (collateral / name).write_text(name)
 
-    published = locked_recipe(catalog, recipe_path).publish(catalog)
+    home = conan_server.configure(tmp_path / "publisher")
+    locked_recipe(Catalog(home), recipe_path)
+    _call(stub_clis["rtl"], home, "publish", recipe_path)
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
-    record = reader.get(published.ref)
+    record = reader.get(Ref("demo.custom-library.tech.library/1.0"))
     assert record.files.keys() == {
         "rtl/modules.yml",
         "rtl/cells.sv",
