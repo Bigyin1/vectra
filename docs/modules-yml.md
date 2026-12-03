@@ -1,8 +1,8 @@
 # The modules.yml format
 
 `modules.yml` declares the HDL modules used to assemble a source list. The
-component's Conan recipe declares the available packages and their versions,
-while `deps.external` selects modules from those packages.
+component's primary flake declares its dependencies. The flake lock pins
+their revisions. `deps.external` selects modules from those dependencies.
 
 ## File layout
 
@@ -10,14 +10,14 @@ Vectra discovers `modules.yml`, `modules.yaml`, `module.yml`, and `module.yaml`
 throughout the component's source tree. Each file has a top-level `modules`
 mapping. Module names are unique within the component, including across files.
 
-Technology libraries and compiled memory packages that ship their RTL models
-as artifacts include a manifest at `rtl/modules.yml`. The same module format
-applies to those manifests.
+Technology libraries and compiled memories can supply their RTL roots in the
+same way as other components. For all component kinds, `modules.root` points
+to a source tree containing the module declarations and models.
 
 ## Example
 
-The RTL recipe for this component declares `acme.stdlib/1.0` in
-`requires_packages`. That package exports `reset_sync`.
+The primary flake for this component depends on `acme.stdlib`, which exports
+`reset_sync`.
 
 ```yaml
 modules:
@@ -89,8 +89,8 @@ and `not`. A target name evaluates to true when it is selected for that module.
 List local module names in `deps.local`. Their target set comes from the
 importing module. Each `deps.external` entry specifies `name` and a nonempty
 `imports` list. Prefer the qualified component name, such as `acme.stdlib`.
-A short name works when it identifies exactly one direct dependency. Each
-external module must have `exported: true`.
+A short name or the flake input alias works when it identifies exactly one
+direct dependency. Each external module must have `exported: true`.
 
 Omit `targets` on an external import to use the imported component's defaults.
 For configurable soft IP, `targets: [SIM]` selects a specific set and
@@ -103,17 +103,23 @@ a conflict. A cycle in the selected module graph also reports an error.
 
 ## Source lists and testbenches
 
-Vectra starts at the top selected by the flow command or package metadata and
-visits the modules reachable from it. Within each source group, dependencies
-come before the modules that import them. `SourceList.files` combines
-`pkg_src`, `rtl_src`, and `model_src` in that order. Duplicate paths retain
-their first occurrence.
+Pass the primary release's `modules` descriptor to `mkSourceList` to get a
+JSON file with source groups, include directories, defines, and macro
+identities. Set `top` or `targets` when selecting a configurable RTL view.
+Within each source group, dependencies precede the modules that import them.
+The `files` list combines `pkg_src`, `rtl_src`, and `model_src` in that order.
+Duplicate paths retain their first occurrence.
 
 Mark a testbench with `testbench: true` and declare the design it exercises
-as a module dependency. A flow can request a source list for one testbench or
-a separate list for every marked testbench. For physical lint, the flow can
-select the hard macro's physical views and retain sources reachable through
-other dependency paths. [Flow design](flow-design.md#tool-inputs-from-the-same-component-graph)
+as a module dependency. With `testbenches = true`, `mkSourceList` returns a
+JSON mapping from testbench names to source lists. Set `top` to select one
+marked testbench. For physical lint, `excludeMacros = true` stops traversal at
+macro imports. Shared files reachable through other paths remain in the list.
+The `macros` field identifies the releases whose physical views the stage can
+select in Nix. [Distributed flow](nix-flow.md)
+
+Absolute paths must be available to the process resolving the source list.
+For sandboxed Nix builds, pass shared files as explicit build inputs.
 
 ## Editor support
 

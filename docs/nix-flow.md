@@ -47,11 +47,20 @@ syntax](https://nix.dev/manual/nix/2.28/command-ref/new-cli/nix3-flake) also
 supports branches and exact revisions. For local work, use
 `--override-input` to try an input from a checkout for one invocation.
 
-A stage passes the selected upstream artifact paths to a Python function
-`run(inputs, outputs)`. Each mapping uses artifact roles as keys and
-`pathlib.Path` values. The function writes its results to the supplied output
-paths. See the [physical implementation recipe](../examples/nix-flow/stages/route.nix)
-and the [example Python stage](../examples/nix-flow/tool.py).
+Use `command = pkgs: "..."` in `mkStage` to declare the executable and its
+fixed arguments. The runner appends the path of a JSON file with `inputs`
+and `outputs` mappings from roles to paths. It prepares the output
+directories, checks the declared files, and writes the release receipts.
+The stage picks its interpreter and tool dependencies. The example Python
+stage reads the mappings and passes `pathlib.Path` values to `run`.
+[Physical implementation recipe](../examples/nix-flow/stages/route.nix) · [Python stage](../examples/nix-flow/tool.py)
+
+For HDL stages, set `modules.root` on the primary package to the source root.
+`modules.top` and `modules.targets` select the default RTL configuration.
+Use `mkSourceList { rtl = release.primary.modules; }` to pass an ordered JSON
+source list to a stage. The helper uses the flake inputs already resolved by
+Nix. The DFT insertion example uses this input to include SoC RTL, soft IP,
+and both SRAM models. [Module file format](modules-yml.md)
 
 ## Build and share outputs
 
@@ -69,6 +78,7 @@ independently. The output also includes a `release.json` receipt with its
 provenance. Downstream flakes select the specific output paths their tools use.
 
 Run `bash tests/nix/distributed.sh` to exercise the example through independent
-Git remotes and a signed binary cache. The test compiles the graph with Python
-stubs and prebuilt SRAM and technology library fixtures. It uses a fresh Nix
-store with builds disabled to verify selective retrieval.
+Git remotes and a signed binary cache. The test runs the graph with Python
+stages that stand in for EDA tools and with prebuilt SRAM and technology
+library fixtures. It uses a fresh Nix store with builds disabled to verify
+selective retrieval. `nix flake check` runs the module source-list tests.

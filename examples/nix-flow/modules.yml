@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=../../schemas/modules.schema.json
+modules:
+  soc:
+    exported: true
+    rtl_src: [soc.sv]
+    defines:
+      - def: SOC_DFT
+        when: DFT
+    deps:
+      external:
+        - name: stdlib
+          imports: [util]
+        - name: small
+          imports: [sram_256x32]
+        - name: large
+          imports: [sram_512x64]

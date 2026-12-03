@@ -1,5 +1,0 @@
-# $schema: ../../../../../schemas/modules.schema.json
-modules:
-  irq_router:
-    exported: true
-    rtl_src: [irq_router.sv]

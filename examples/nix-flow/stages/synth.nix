@@ -14,7 +14,7 @@ flow.lib.mkFlake (
   (flow.lib.forSystem system).mkStage {
     stage = "synthesis";
     upstream.insertion = dft;
-    tool = ./tool.py;
+    command = pkgs: "${pkgs.python3}/bin/python3 ${./tool.py}";
     inputs = {
       rtl = dft.artifacts.rtl;
       liberty = techlib.artifacts.liberty;

@@ -1,0 +1,5 @@
+# yaml-language-server: $schema=../../../../schemas/modules.schema.json
+modules:
+  util:
+    exported: true
+    rtl_src: [util.sv]

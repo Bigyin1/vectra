@@ -7,7 +7,7 @@ flow.lib.mkFlake (
   (flow.lib.forSystem system).mkStage {
     stage = "vectors";
     upstream.route = layout;
-    tool = ./tool.py;
+    command = pkgs: "${pkgs.python3}/bin/python3 ${./tool.py}";
     inputs = { inherit (layout.artifacts) netlist atpg; };
     default = "vectors";
     files.vectors = "vectors.json";

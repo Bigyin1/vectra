@@ -4,7 +4,7 @@ set -euo pipefail
 
 project=$(cd "$(dirname "$0")/../.." && pwd -P)
 examples="$project/examples/nix-flow"
-stub="$project/examples/stub-flow/projects"
+components="$examples/components"
 root=$(mktemp -d "${TMPDIR:-/tmp}/vectra-nix-flow.XXXXXXXX")
 root=$(cd "$root" && pwd -P)
 trap 'find "$root" -type d -exec chmod u+w {} + && rm -rf "$root"' EXIT
@@ -76,12 +76,11 @@ stage() {
 }
 
 physical() {
-    local repo=$1 kind=$2 model=$3
+    local repo=$1 kind=$2 top=$3
     shift 3
     new_repo "$repo"
-    cp "$stub/$repo/rtl/$model" "$root/$repo/"
-    cp "$stub/$repo/$repo."{lib,lef,gds} "$root/$repo/"
-    primary "$repo" "{\"name\":\"$repo\",\"version\":\"1.0\",\"kind\":\"$kind\",\"default\":\"rtl\",\"files\":{\"rtl\":\"$model\",\"liberty\":\"$repo.lib\",\"lef\":\"$repo.lef\",\"gds\":\"$repo.gds\"}}" "$@"
+    cp "$components/$repo/"* "$root/$repo/"
+    primary "$repo" "{\"name\":\"$repo\",\"version\":\"1.0\",\"kind\":\"$kind\",\"default\":\"rtl\",\"modules\":{\"top\":\"$top\"},\"files\":{\"rtl\":\"$top.sv\",\"liberty\":\"$repo.lib\",\"lef\":\"$repo.lef\",\"gds\":\"$repo.gds\"}}" "$@"
 }
 
 build() {
@@ -90,26 +89,26 @@ build() {
 
 new_repo flow
 cp "$project/"flake.{nix,lock} "$root/flow/"
-cp -R "$project/nix" "$root/flow/"
+cp -R "$project/nix" "$project/rtl" "$root/flow/"
 commit flow "Nix release library"
 git -C "$root/flow" push --quiet origin main
 flow=$(ref flow)
 
 new_repo stdlib
-cp "$stub/stdlib/rtl/util.sv" "$root/stdlib/"
-stdlib=$(primary stdlib '{"name":"stdlib","version":"1.0","kind":"soft-ip","default":"rtl","files":{"rtl":"util.sv"}}')
+cp "$components/stdlib/"* "$root/stdlib/"
+stdlib=$(primary stdlib '{"name":"stdlib","version":"1.0","kind":"soft-ip","default":"rtl","modules":{},"files":{"rtl":"util.sv"}}')
 
-techlib=$(physical techlib techlib stdcells.sv)
-small=$(physical sram-256x32 compiled-memory sram_256x32.sv "techlib=$techlib")
-large=$(physical sram-512x64 compiled-memory sram_512x64.sv "techlib=$techlib")
+techlib=$(physical techlib techlib stdcells)
+small=$(physical sram-256x32 compiled-memory sram_256x32 "techlib=$techlib")
+large=$(physical sram-512x64 compiled-memory sram_512x64 "techlib=$techlib")
 
 new_repo scripts
-cp "$stub/backend-scripts/common.tcl" "$root/scripts/"
+cp "$components/scripts/common.tcl" "$root/scripts/"
 scripts=$(primary scripts '{"name":"backend-scripts","version":"1.0","kind":"scripts","default":"tcl","files":{"tcl":"common.tcl"}}')
 
 new_repo rtl
-cp "$examples/soc.sv" "$root/rtl/"
-rtl=$(primary rtl '{"name":"demo.soc","version":"1.0","kind":"hard-macro","default":"rtl","files":{"rtl":"soc.sv"}}' \
+cp "$examples/"{soc.sv,modules.yml} "$root/rtl/"
+rtl=$(primary rtl '{"name":"demo.soc","version":"1.0","kind":"hard-macro","default":"rtl","modules":{"top":"soc","targets":["DFT"]},"files":{"rtl":"soc.sv"}}' \
     "stdlib=$stdlib" "techlib=$techlib" "small=$small" "large=$large")
 
 for repo in insertion backend scan vectors; do
@@ -125,7 +124,10 @@ netlist=$(build "$synthesis#netlist")
 gds=$(build "$route#gds")
 lef=$(build "$route#lef")
 vectors_out=$(build "$vectors#vectors")
-python3 "$project/tests/nix/verify.py" "$netlist" "$gds" "$vectors_out"
+dft=$(build "$insertion#rtl")
+nix eval --impure --file "$project/tests/nix/verify.nix" \
+    --argstr netlist "$netlist" --argstr gds "$gds" --argstr vectors "$vectors_out" --argstr dft "$dft" \
+    > /dev/null
 
 # Try an editable stage-specific dependency without changing the published lock.
 printf '\n# Local Tcl change.\n' >> "$root/scripts/common.tcl"

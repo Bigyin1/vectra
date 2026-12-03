@@ -7,7 +7,7 @@ flow.lib.mkFlake (
   (flow.lib.forSystem system).mkStage {
     stage = "scan";
     upstream.synthesis = synth;
-    tool = ./tool.py;
+    command = pkgs: "${pkgs.python3}/bin/python3 ${./tool.py}";
     inputs = { inherit (synth.artifacts) netlist; };
     default = "tcl";
     files.tcl = "scan.tcl";

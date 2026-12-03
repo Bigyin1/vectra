@@ -19,7 +19,7 @@ flow.lib.mkFlake (
       synthesis = synth;
       scan = scanResult;
     };
-    tool = ./tool.py;
+    command = pkgs: "${pkgs.python3}/bin/python3 ${./tool.py}";
     inputs = {
       inherit (synth.artifacts) netlist;
       scanTcl =
