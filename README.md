@@ -54,3 +54,4 @@ configure a Conan remote for publishing.
 - [The modules.yml format](docs/modules-yml.md)
 - [Experimental stub flow with diagrams](docs/stub-flow.md)
 - [Vectra development and verification](docs/development.md)
+- [Experimental distributed Nix flow](docs/nix-flow.md)
