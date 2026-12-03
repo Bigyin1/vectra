@@ -1,0 +1,5 @@
+# yaml-language-server: $schema=../../../../schemas/modules.schema.json
+modules:
+  sram_512x64:
+    exported: true
+    rtl_src: [sram_512x64.sv]

@@ -5,40 +5,11 @@ on:
 permissions:
   contents: read
 jobs:
-  quality:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          version: "0.13.4"
-      - run: uv sync --frozen
-      - run: make check unit build
-  integration:
+  check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          version: "0.13.4"
-      - run: uv sync --frozen
-      - run: uv run --frozen pytest -m 'not conan_remote and not performance' --cov=vectra
-      - run: uv run --frozen pytest -m 'conan_remote and not performance' --cov=vectra --cov-append --cov-fail-under=95
-  performance:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-        with:
-          version: "0.13.4"
-      - run: uv sync --frozen
-      - run: make performance
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: api-performance
-          path: .benchmarks/results.json
-          include-hidden-files: true
-          if-no-files-found: warn
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31.11.1
+      - run: nix flake check
+      - run: bash tests/nix/distributed.sh
