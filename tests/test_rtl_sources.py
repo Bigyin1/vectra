@@ -46,6 +46,7 @@ def project(tmp_path: Path) -> tuple[Catalog, RtlRecipe]:
         {
             "sources.yaml": _MANIFEST,
             "headers/config.svh": "`define WIDTH 4\n",
+            "rtl/config.svh": "`define LOCAL_WIDTH 8\n",
             "rtl/z_pkg.sv": "package z_pkg; endpackage\n",
             "rtl/a_pkg.sv": "package a_pkg; import z_pkg::*; endpackage\n",
             "rtl/implementation.sv": "module implementation; endmodule\n",
@@ -86,12 +87,13 @@ def test_literal_paths_and_globs_keep_their_declared_order(tmp_path: Path) -> No
         root,
         {
             "sources.yaml": f"""\
-sources: [rtl/z_init.sv, rtl/b_config.sv, 'rtl/*.sv', tail.sv]
+sources: [rtl/z_init.SVH, 'rtl/prelude/*.svh', rtl/b_config.sv, 'rtl/*.sv', tail.sv]
 packages: ['pkg/z[1].sv', 'pkg/*', end_pkg.sv]
 incdirs: [include/z, '{(root / "include").as_posix()}/*', headers]
 """,
-            "rtl/z_init.sv": "`define WIDTH 4\n",
-            "rtl/b_config.sv": "typedef logic [`WIDTH-1:0] bus_t;\n",
+            "rtl/z_init.SVH": "`define WIDTH 4\n",
+            "rtl/prelude/offset.svh": "`define OFFSET 1\n",
+            "rtl/b_config.sv": "typedef logic [`WIDTH+`OFFSET-1:0] bus_t;\n",
             "rtl/a_top.sv": "module top; bus_t bus; endmodule\n",
             "tail.sv": "module tail; endmodule\n",
             "pkg/z[1].sv": "package z_pkg; endpackage\n",
@@ -110,7 +112,8 @@ incdirs: [include/z, '{(root / "include").as_posix()}/*', headers]
         "pkg/z[1].sv",
         "pkg/a_pkg.sv",
         "end_pkg.sv",
-        "rtl/z_init.sv",
+        "rtl/z_init.SVH",
+        "rtl/prelude/offset.svh",
         "rtl/b_config.sv",
         "rtl/a_top.sv",
         "tail.sv",

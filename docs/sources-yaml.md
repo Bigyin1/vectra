@@ -9,12 +9,13 @@ selects the design when it elaborates a top.
 
 A repository containing only HDL sources can use `sources: [.]`. The
 `sources` field accepts files, directories, and glob patterns. Directory
-entries collect Verilog and SystemVerilog files recursively. When `sources`
+entries collect `.v` and `.sv` files recursively. Use an explicit path or a
+matching glob to compile a `.svh` header as an ordered input. When `sources`
 is omitted, Vectra uses the recipe directory.
 
 ```yaml
 sources:
-  - rtl/compile_unit.sv
+  - rtl/compile_unit.svh
   - rtl/config.sv
   - 'rtl/**/*.sv'
 exclude: [rtl/prototypes]

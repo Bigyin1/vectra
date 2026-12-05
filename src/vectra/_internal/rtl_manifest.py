@@ -13,6 +13,7 @@ from ..api.errors import InvalidPackage
 from .rtl import SOURCES_MANIFEST, Name
 
 HDL_SUFFIXES = {".sv", ".v"}
+_LISTED_HDL_SUFFIXES = HDL_SUFFIXES | {".svh"}
 
 
 class Target(BaseModel):
@@ -103,11 +104,13 @@ def _source_files(root: Path, sources: Iterable[str], exclude: Iterable[str]) ->
     for path in _paths(root, sources):
         if not _kept(path, excluded):
             continue
-        matches = sorted(path.rglob("*")) if path.is_dir() else (path,)
+        is_directory = path.is_dir()
+        matches = sorted(path.rglob("*")) if is_directory else (path,)
+        suffixes = HDL_SUFFIXES if is_directory else _LISTED_HDL_SUFFIXES
         for match in matches:
             resolved = _resolve(match, root if path.is_relative_to(root) else None)
             if (
-                resolved.suffix.lower() in HDL_SUFFIXES
+                resolved.suffix.lower() in suffixes
                 and resolved.is_file()
                 and _kept(resolved, excluded)
             ):
