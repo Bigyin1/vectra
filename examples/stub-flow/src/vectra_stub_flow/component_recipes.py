@@ -20,7 +20,7 @@ class PhysicalViews:
 class _PhysicalComponentRecipe(RtlRecipe):
     track_sources = False
     top: ClassVar[str | None] = None
-    rtl_targets: ClassVar[tuple[str, ...]] = ()
+    rtl_target: ClassVar[str | None] = None
     rtl_models: ClassVar[tuple[str, ...]] = ()
     views: ClassVar[PhysicalViews | None] = None
     _kind: ClassVar[ComponentKind]
@@ -33,8 +33,8 @@ class _PhysicalComponentRecipe(RtlRecipe):
         component = Ref(f"{cls.name}/{cls.version}").component
         names = PhysicalViews(f"{component}.lib", f"{component}.lef", f"{component}.gds")
         sources = cls.views or names
-        models = ("rtl/modules.yml", *(f"rtl/{model}" for model in cls.rtl_models))
-        cls.rtl = RtlMetadata(cls._kind, top=cls.top, targets=cls.rtl_targets)
+        models = tuple(f"rtl/{model}" for model in cls.rtl_models)
+        cls.rtl = RtlMetadata(cls._kind, top=cls.top, target=cls.rtl_target)
         cls.artifacts = {
             **{path: path for path in models},
             names.liberty: sources.liberty,

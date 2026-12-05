@@ -11,9 +11,7 @@ requires-python = ">=3.10"
 dependencies = [
  "conan>=2.35,<2.36",
  "pyyaml>=6,<7",
- "simpleeval>=1.0.8,<2",
  "pydantic>=2.14,<3",
- "networkx>=3.4,<4",
  "frozendict>=2.4.7,<3",
  "typing-extensions>=4.12,<5",
 ]
@@ -30,7 +28,6 @@ dev = [
     "ruff>=0.14",
     "mypy>=1.18",
     "dulwich>=1.2.18,<2",
-    "types-networkx",
     "conan-server>=2.35,<2.36",
     "pytest-benchmark>=5.3,<6",
 ]

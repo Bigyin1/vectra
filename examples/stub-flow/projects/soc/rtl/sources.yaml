@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=../../../../../schemas/sources.schema.json
+sources: [.]
+exclude: [soc_tb.sv, soc_trace_tb.sv]
+default_target: synth
+
+targets:
+  synth:
+    defines: [SOC_SYN]
+  sim:
+    defines: [SOC_SIM]
+    include: [soc_tb.sv, soc_trace_tb.sv]
+    tops: [soc_tb, soc_trace_tb]
+  trace:
+    defines: [SOC_SIM, SOC_TRACE]
+    include: [soc_trace_tb.sv]
+    tops: [soc_trace_tb]

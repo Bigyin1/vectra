@@ -24,19 +24,13 @@ def _publish_techlib(catalog: Catalog, directory: Path, shared: Path) -> Ref:
         "    track_sources = False\n"
         "    rtl = RtlMetadata(RtlKind.TECHLIB)\n"
         "    artifacts = {\n"
-        "        'rtl/modules.yml': 'rtl/modules.yml',\n"
         "        'rtl/support.sv': 'rtl/support.sv',\n"
         "    }\n",
     )
     rtl = directory / "rtl"
     rtl.mkdir()
-    (rtl / "modules.yml").write_text(f"""modules:
-  stdcells:
-    exported: true
-    rtl_src:
-      - support.sv
-      - {{path: '{shared / "stdcells.sv"}', when: SIM}}
-    incdirs: ['{shared / "include"}']
+    (rtl / "sources.yaml").write_text(f"""sources: [support.sv, '{shared / "stdcells.sv"}']
+incdirs: ['{shared / "include"}']
 """)
     (rtl / "support.sv").write_text("module support; endmodule\n")
 
@@ -50,18 +44,18 @@ def _publish_techlib(catalog: Catalog, directory: Path, shared: Path) -> Ref:
 
 
 @pytest.mark.conan_remote
-def test_external_library_models_use_the_standard_modules_import(
+def test_external_library_models_participate_in_the_source_list(
     catalog: Catalog, conan_server: LocalServer, tmp_path: Path
 ) -> None:
     shared = tmp_path / "shared"
     (shared / "include").mkdir(parents=True)
-    (shared / "stdcells.sv").write_text("module stdcells; endmodule\n")
+    (shared / "stdcells.sv").write_text("module stdcells; support cells(); endmodule\n")
     (shared / "stdcells.gds").write_bytes(b"shared layout")
     techlib = _publish_techlib(catalog, tmp_path / "techlib", shared)
 
     exported = catalog._client.cache_path(str(techlib)) / "record.json"
     assert set(json.loads(exported.read_text())["file_digests"]) == {
-        "rtl/modules.yml",
+        "rtl/sources.yaml",
         "rtl/support.sv",
     }
 
@@ -70,12 +64,7 @@ def test_external_library_models_use_the_standard_modules_import(
     path = write_rtl_recipe(
         root, Ref("demo.test/1.0"), '    requires_packages = ("demo.techlib.tech.library/1.0",)\n'
     )
-    (root / "modules.yml").write_text("""modules:
-  top:
-    deps:
-      external:
-        - {name: demo.techlib, imports: [stdcells], targets: [SIM]}
-""")
+    (root / "top.sv").write_text("module top; stdcells cells(); endmodule\n")
     project = locked_recipe(reader, path)
     package = reader.get_result(techlib, "library")
     assert RtlPackage(package).metadata == RtlMetadata(ComponentKind.TECHLIB)
@@ -84,7 +73,11 @@ def test_external_library_models_use_the_standard_modules_import(
     assert package.files["stdcells.gds"] == shared / "stdcells.gds"
 
     sources = source_list(reader, project, "top", exclude_macros=True)
-    assert sources.files == (package.files["rtl/support.sv"], shared / "stdcells.sv")
+    assert sources.files == (
+        package.files["rtl/support.sv"],
+        shared / "stdcells.sv",
+        root / "top.sv",
+    )
     assert sources.incdirs == (shared / "include",)
     assert sources.macros == ()
 
@@ -161,3 +154,27 @@ def test_component_dependencies_download_only_matching_packages(
     assert selected.files["technology.lef"].read_text() == "library"
     assert trace.package_downloads == 1
     assert trace.source_clones == 0
+
+
+@pytest.mark.conan_remote
+def test_external_memory_model_needs_no_source_manifest(catalog: Catalog, tmp_path: Path) -> None:
+    compiled = tmp_path / "compiler-output"
+    compiled.mkdir()
+    model = compiled / "model.sv"
+    model.write_text("module memory; endmodule\n")
+    (compiled / "unpublished.sv").write_text("module memory; endmodule\n")
+    recipe = locked_recipe(
+        catalog,
+        write_rtl_recipe(
+            tmp_path / "memory",
+            Ref("demo.memory.mem.result/1.0"),
+            "    track_sources = False\n"
+            "    rtl = RtlMetadata(RtlKind.COMPILED_MEMORY, top='memory')\n",
+        ),
+    )
+    record = recipe.record
+    record.files["rtl/memory.sv"] = model
+    record.external_names = frozenset(record.files)
+    published = recipe.publish(catalog, record=record)
+    assert published.file_names == ("rtl/memory.sv",)
+    assert RtlPackage(published).sources(catalog).files == (model,)

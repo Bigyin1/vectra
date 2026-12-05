@@ -56,10 +56,11 @@ by the RTL release even if it runs from a separate repository.
 
 ## Tool inputs from the same component graph
 
-The primary package declares available dependencies. A `modules.yml` file
-describes which HDL modules and files to use, in what order, and with which
-targets. Flow commands use that information to prepare ordered sources,
-include paths, and defines for their tools. [Module file format](modules-yml.md)
+The primary package declares available dependencies. `sources.yaml` describes
+the common HDL files, package compilation order, and include directories.
+Targets can change the files, add defines, and suggest tops. The flow passes
+the assembled paths to the EDA tool, which elaborates the selected top.
+[RTL source lists](sources-yaml.md)
 
 Functional simulation can import a hard macro or compiled memory's behavioral
 RTL model. For physical lint, the flow can exclude macro RTL branches and
@@ -86,7 +87,7 @@ flowchart LR
 ```
 
 A technology library or each compiled memory configuration can have its own
-primary package. Their exportable models use the same `modules.yml` imports.
+primary package. Its RTL models are available as package artifacts.
 A compiled memory's model and physical files describe the same configuration.
 
 ## Publishing and local development

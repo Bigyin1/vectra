@@ -39,7 +39,8 @@ The SoC RTL recipe declares a CPU, the `stdlib` and `irq-router` soft IP
 packages, a technology library, and two SRAM configurations. Each SRAM has a
 primary package with its RTL model, Liberty, LEF, and GDS. A memory release
 pins the exact technology library revision used to compile it. The `soc_tb`
-testbench imports the `stdcells` models through its module YAML.
+testbench instantiates `demo_inverter`. The technology package supplies its
+RTL model as part of the compilation inputs.
 
 ```mermaid
 flowchart LR
@@ -86,8 +87,8 @@ can access files on shared storage through the same `Record.files` interface.
 
 `vectra_stub_flow.component_recipes` provides `TechnologyLibraryRecipe` and
 `CompiledMemoryRecipe`. List the model files relative to `rtl/` in
-`rtl_models`. Both recipes package `rtl/modules.yml`. For SRAM, `top` fixes
-the model's top-level module.
+`rtl_models`. For SRAM, `top` fixes the model's top-level module. Each example
+has a single RTL model and uses the default source discovery.
 
 ```python
 from vectra_stub_flow.component_recipes import CompiledMemoryRecipe
@@ -121,7 +122,7 @@ memories = CompiledMemoryPackage.for_rtl(catalog, rtl, lockfile=recipe.lockfile)
 
 for library in libraries:
     liberty, lef, gds = library.liberty, library.lef, library.gds
-    models = library.sources(catalog, "stdcells")
+    models = library.sources(catalog, "demo_inverter")
 ```
 
 Memory packages provide the same properties. `memory.sources(catalog)` returns
@@ -163,8 +164,8 @@ vectra-stub-rtl --conan-home path/to/conan-home publish "$projects/sram-256x32/c
 vectra-stub-rtl --conan-home path/to/conan-home publish "$projects/sram-512x64/conanfile.py"
 ```
 
-The CLI calls `PackageRecipe.publish()` to package the prepared
-`rtl/modules.yml`, RTL models, Liberty, LEF, and GDS files.
+The CLI calls `PackageRecipe.publish()` to package the prepared RTL models,
+Liberty, LEF, and GDS files.
 
 Use a Git checkout with a reachable upstream to publish `stdlib`,
 `irq-router`, and the CPU and SoC RTL packages. Publish the soft IP packages
@@ -206,6 +207,10 @@ the Vectra repository root. The command reads the SoC RTL recipe.
 vectra-stub-rtl --conan-home path/to/conan-home lint \
     examples/stub-flow/projects/soc/rtl/conanfile.py --physical --module soc
 ```
+
+For RTL simulation, pass `--target sim` to select the SoC simulation files
+and defines. The CLI uses both tops declared by that target. Add
+`--module soc_tb` to select one testbench.
 
 The DFT and backend `lint` commands inspect the inputs of the selected
 stage. Each tool stub receives inputs from its stage context and returns

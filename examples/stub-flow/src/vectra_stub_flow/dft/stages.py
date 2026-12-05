@@ -33,6 +33,7 @@ class DftInsertionStage(StageContext):
         return self._write_stub_outputs(
             outputs,
             rtl_sources=sources.files,
+            tops=sources.tops,
             include_dirs=sources.incdirs,
             defines=sources.defines,
         )

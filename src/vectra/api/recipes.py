@@ -14,7 +14,8 @@ from conan.tools.scm import Git  # type: ignore[import-untyped]
 
 from .._internal.dependency_graph import Graph
 from .._internal.recipe import publication_for
-from .._internal.rtl import RtlConfiguration
+from .._internal.rtl import PACKAGED_SOURCES_MANIFEST, RtlConfiguration
+from .._internal.rtl_manifest import Sources
 from .errors import InvalidPackage
 from .records import JSON, ComponentKind, LocalRecord, Record, Ref
 from .rtl import RtlMetadata
@@ -80,12 +81,15 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             Ref(f"{self.name}/{self.version}"),
             self._package_payload(),
             source=directory if self.track_sources else None,
-            files={name: directory / path for name, path in self.artifacts.items()},
+            files={name: directory / path for name, path in self._artifact_paths().items()},
             component_kind=kind,
         )
 
     def _primary_kind(self) -> ComponentKind | None:
         return self.component_kind
+
+    def _artifact_paths(self) -> Mapping[str, str]:
+        return self.artifacts
 
     @property
     def _upstream_refs(self) -> tuple[Ref, ...]:
@@ -228,7 +232,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             **data,
             "requires": [str(ref) for ref in self._references],
             "record": json.loads(record.to_json()),
-            "files": dict(self.artifacts),
+            "files": {name: str(path) for name, path in record.files.items()},
         }
 
     def requirements(self) -> None:
@@ -292,15 +296,39 @@ class RtlRecipe(PackageRecipe):
     def _primary_kind(self) -> ComponentKind:
         return ComponentKind.SOFT_IP if self.rtl is None else self.rtl.kind
 
+    def _artifact_paths(self) -> Mapping[str, str]:
+        manifest = PACKAGED_SOURCES_MANIFEST
+        if not self.track_sources and (Path(self.recipe_folder) / manifest).is_file():
+            return {manifest: manifest, **self.artifacts}
+        return self.artifacts
+
     def _package_payload(self) -> JSON:
         payload = super()._package_payload()
         if self.rtl is None:
             return payload
-        rtl: dict[str, JSON] = {"kind": self.rtl.kind.value, "targets": list(self.rtl.targets)}
-        if self.rtl.top is not None:
-            rtl["top"] = self.rtl.top
-        RtlConfiguration.from_payload({"rtl": rtl})
+        rtl = self._rtl_payload(self.rtl)
         return {**cast(Mapping[str, JSON], payload), "rtl": rtl}
+
+    def _rtl_payload(self, metadata: RtlMetadata) -> dict[str, JSON]:
+        rtl: dict[str, JSON] = {"kind": metadata.kind.value, "target": metadata.target}
+        if metadata.top is not None:
+            rtl["top"] = metadata.top
+        if metadata.kind in (ComponentKind.HARD_MACRO, ComponentKind.COMPILED_MEMORY):
+            sources = self._release_sources()
+            selected = sources.select(metadata.target, self.name)
+            rtl["target"] = metadata.target or sources.default_target
+            if metadata.top is None and len(selected.tops) == 1:
+                rtl["top"] = selected.tops[0]
+        RtlConfiguration.from_payload({"rtl": rtl})
+        return rtl
+
+    def _release_sources(self) -> Sources:
+        root = Path(self.recipe_folder).resolve()
+        manifest = self._artifact_paths().get(PACKAGED_SOURCES_MANIFEST)
+        if not self.track_sources and manifest is not None:
+            path = root / manifest
+            return Sources.load(path.parent.resolve(), manifest_path=path)
+        return Sources.load(root)
 
 
 __all__ = ["PackageRecipe", "RtlRecipe"]

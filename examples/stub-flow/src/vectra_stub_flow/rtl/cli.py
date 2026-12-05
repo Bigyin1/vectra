@@ -17,7 +17,7 @@ from . import checks, stage
 from .context import RtlContext
 
 app = team_app("Publish RTL, a technology library or compiled memory, or run developer checks.")
-Targets = Annotated[list[str] | None, typer.Option("--target", help="Target. Repeat to combine.")]
+RtlTarget = Annotated[str | None, typer.Option(help="RTL target from sources.yaml.")]
 _ROOT_RECIPE = Path("conanfile.py")
 
 
@@ -36,7 +36,7 @@ def lint(
     *,
     physical: bool = False,
     module: str | None = None,
-    targets: Targets = None,
+    target: RtlTarget = None,
 ) -> None:
     """Lint a module or the recipe top with optional macro abstracts."""
     with command_errors():
@@ -44,7 +44,7 @@ def lint(
             _rtl_context(ctx, path),
             module=module,
             physical=physical,
-            targets=targets or None,
+            target=target,
         )
         typer.echo(json.dumps(report))
 
@@ -55,14 +55,14 @@ def simulate(
     path: RecipePath = _ROOT_RECIPE,
     *,
     module: str | None = None,
-    targets: Targets = None,
+    target: RtlTarget = None,
 ) -> None:
-    """Simulate one testbench or all declared testbenches. The default target is SIM."""
+    """Simulate one testbench or all declared testbenches."""
     with command_errors():
         report = checks.simulate(
             _rtl_context(ctx, path),
             module=module,
-            targets=targets or ("SIM",),
+            target=target,
         )
         typer.echo(json.dumps(report))
 

@@ -24,7 +24,7 @@ from vectra.api.rtl import RtlKind, RtlMetadata
 class Design(RtlRecipe):
     name = "demo.design"
     version = "1.2"
-    rtl = RtlMetadata(RtlKind.HARD_MACRO, top="design", targets=("SYN",))
+    rtl = RtlMetadata(RtlKind.HARD_MACRO, top="design_top")
 """
 
 
@@ -36,8 +36,8 @@ def test_authored_rtl_recipe_is_exported_verbatim_and_reused_as_editable(
         tmp_path / "design",
         {
             "conanfile.py": _RTL,
-            "modules.yml": "modules: {design: {rtl_src: [design.sv]}}\n",
-            "design.sv": "module design; endmodule\n",
+            "sources.yaml": "sources: [design.sv]\n",
+            "design.sv": "module design_top; endmodule\n",
         },
     )
     git_upstream(project, tmp_path / "upstream.git")

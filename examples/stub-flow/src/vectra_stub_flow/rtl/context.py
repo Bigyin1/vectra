@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from dataclasses import dataclass
 
 from vectra.api.catalog import Catalog
@@ -23,26 +22,26 @@ class RtlContext:
 
     @property
     def metadata(self) -> RtlMetadata | None:
-        """Return the release kind, default top module and targets."""
+        """Return the release kind, default top module and target."""
         return self._recipe.rtl
 
     def sources(
         self,
         module: str | None = None,
         *,
-        targets: Iterable[str] | None = None,
+        target: str | None = None,
         exclude_macros: bool = False,
     ) -> SourceList:
-        """Resolve sources for a module or the top declared in the recipe."""
+        """Prepare RTL files and optional top names for the tool."""
         return source_list(
-            self._catalog, self._recipe, module, targets=targets, exclude_macros=exclude_macros
+            self._catalog, self._recipe, module, target=target, exclude_macros=exclude_macros
         )
 
     def testbench_sources(
-        self, module: str | None = None, *, targets: Iterable[str] | None = None
+        self, module: str | None = None, *, target: str | None = None
     ) -> dict[str, SourceList]:
         """Resolve separate source lists for one or all declared testbenches."""
-        return testbench_sources(self._catalog, self._recipe, module, targets=targets)
+        return testbench_sources(self._catalog, self._recipe, module, target=target)
 
     def macro_layouts(self, sources: SourceList) -> tuple[MacroLayout, ...]:
         """Fetch typed layout packages for the macros in a resolved source list."""

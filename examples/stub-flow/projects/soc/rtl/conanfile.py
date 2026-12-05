@@ -8,7 +8,7 @@ class Recipe(RtlRecipe):
     name = "demo.soc"
     version = "1.0"
     stage = StageName.RTL
-    rtl = RtlMetadata(RtlKind.HARD_MACRO, top="soc", targets=("SYN",))
+    rtl = RtlMetadata(RtlKind.HARD_MACRO, top="soc")
     requires_packages = (
         "demo.cpu/1.0",
         "demo.stdlib/1.0",
