@@ -56,10 +56,11 @@ by the RTL release even if it runs from a separate repository.
 
 ## Tool inputs from the same component graph
 
-The primary package declares available dependencies. A `modules.yml` file
-describes which HDL modules and files to use, in what order, and with which
-targets. Flow commands use that information to prepare ordered sources,
-include paths, and defines for their tools. [Module file format](modules-yml.md)
+The primary package declares available dependencies. For one selected top,
+Astli finds and orders the HDL files the tool needs. An optional
+`sources.yaml` adds variant selection and compiler options. Vectra returns
+the ordered paths, include directories, and defines to the flow.
+[RTL sources with Astli](sources-yaml.md)
 
 Functional simulation can import a hard macro or compiled memory's behavioral
 RTL model. For physical lint, the flow can exclude macro RTL branches and
@@ -86,7 +87,7 @@ flowchart LR
 ```
 
 A technology library or each compiled memory configuration can have its own
-primary package. Their exportable models use the same `modules.yml` imports.
+primary package. Astli resolves the models from the package's RTL artifacts.
 A compiled memory's model and physical files describe the same configuration.
 
 ## Publishing and local development

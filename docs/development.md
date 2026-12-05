@@ -15,7 +15,7 @@ Use Python 3.10 or later and uv. `make install` installs the environment from
 | `make integration` | Tests package publication and retrieval through a local Conan server |
 | `make performance` | Measures SDK overhead and checks Conan operation counts |
 | `make build` | Builds the wheel and source distribution |
-| `make modules-schema` | Regenerates the JSON Schema for module files |
+| `make sources-schema` | Regenerates the JSON Schema for `sources.yaml` |
 
 Tests use separate Conan homes and temporary servers on local ports. CI runs
 the unit and integration suites with a combined coverage threshold of 95%.
