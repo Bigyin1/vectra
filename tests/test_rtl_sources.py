@@ -78,6 +78,46 @@ def test_common_sources_include_the_full_candidate_set(project: tuple[Catalog, R
     assert overridden.files == common.files
 
 
+def test_literal_paths_and_globs_keep_their_declared_order(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": f"""\
+sources: [rtl/z_init.sv, rtl/b_config.sv, 'rtl/*.sv', tail.sv]
+packages: ['pkg/z[1].sv', 'pkg/*', end_pkg.sv]
+incdirs: [include/z, '{(root / "include").as_posix()}/*', headers]
+""",
+            "rtl/z_init.sv": "`define WIDTH 4\n",
+            "rtl/b_config.sv": "typedef logic [`WIDTH-1:0] bus_t;\n",
+            "rtl/a_top.sv": "module top; bus_t bus; endmodule\n",
+            "tail.sv": "module tail; endmodule\n",
+            "pkg/z[1].sv": "package z_pkg; endpackage\n",
+            "pkg/a_pkg.sv": "package a_pkg; import z_pkg::*; endpackage\n",
+            "pkg/nested/skipped.sv": "package skipped; endpackage\n",
+            "end_pkg.sv": "package end_pkg; endpackage\n",
+            "include/z/config.svh": "",
+            "include/a/config.svh": "",
+            "include/skip.svh": "",
+            "headers/top.svh": "",
+        },
+    )
+    sources = rtl.source_list(catalog, locked_recipe(catalog, path), "top")
+    relative = root.resolve()
+    assert tuple(p.relative_to(relative).as_posix() for p in sources.files) == (
+        "pkg/z[1].sv",
+        "pkg/a_pkg.sv",
+        "end_pkg.sv",
+        "rtl/z_init.sv",
+        "rtl/b_config.sv",
+        "rtl/a_top.sv",
+        "tail.sv",
+    )
+    assert sources.incdirs == (relative / "include/z", relative / "include/a", relative / "headers")
+
+
 def test_target_edits_sources_and_can_provide_multiple_tops(
     project: tuple[Catalog, RtlRecipe],
 ) -> None:

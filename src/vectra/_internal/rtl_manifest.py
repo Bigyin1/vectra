@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 import yaml  # type: ignore[import-untyped]
@@ -81,8 +81,8 @@ class Sources(BaseModel):
         return tuple(path for path in dict.fromkeys((*base, *additions)) if _kept(path, excluded))
 
     def package_files(self, root: Path) -> tuple[Path, ...]:
-        """Read the explicit compile order of the common HDL packages."""
-        paths = tuple(_absolute(root, Path(entry)) for entry in self.packages)
+        """Expand package files and globs in their declared order."""
+        paths = tuple(_paths(root, self.packages, glob_filter=Path.is_file))
         if any(not path.is_file() for path in paths):
             raise InvalidPackage(
                 f"HDL packages must name existing files in {root / SOURCES_MANIFEST}"
@@ -91,7 +91,7 @@ class Sources(BaseModel):
 
     def include_dirs(self, root: Path) -> tuple[Path, ...]:
         """Read the common include search path in its declared order."""
-        directories = tuple(_paths(root, self.incdirs))
+        directories = tuple(_paths(root, self.incdirs, glob_filter=Path.is_dir))
         if any(not path.is_dir() for path in directories):
             raise InvalidPackage(f"Include paths must be directories in {root}")
         return directories
@@ -119,21 +119,27 @@ def _kept(path: Path, excluded: tuple[Path, ...]) -> bool:
     return ".git" not in path.parts and not any(path.is_relative_to(parent) for parent in excluded)
 
 
-def _paths(root: Path, entries: Iterable[str], *, optional: bool = False) -> Iterable[Path]:
+def _paths(
+    root: Path,
+    entries: Iterable[str],
+    *,
+    optional: bool = False,
+    glob_filter: Callable[[Path], bool] | None = None,
+) -> Iterable[Path]:
     for entry in entries:
         path = Path(entry)
-        base = Path(path.anchor) if path.is_absolute() else root
-        if any(char in entry for char in "*?["):
+        if (root / path).exists():
+            yield _absolute(root, path)
+        elif any(char in entry for char in "*?["):
+            base = Path(path.anchor) if path.is_absolute() else root
             pattern = path.relative_to(base) if path.is_absolute() else path
             yield from (
                 _resolve(match, None if path.is_absolute() else root)
                 for match in sorted(base.glob(str(pattern)))
+                if glob_filter is None or glob_filter(match)
             )
-            continue
-        resolved = _absolute(root, path)
-        if resolved.exists():
-            yield resolved
         elif not optional:
+            resolved = _absolute(root, path)
             raise InvalidPackage(f"Missing source path in {root / SOURCES_MANIFEST}: {resolved}")
 
 

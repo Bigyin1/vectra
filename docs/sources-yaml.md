@@ -13,19 +13,27 @@ entries collect Verilog and SystemVerilog files recursively. When `sources`
 is omitted, Vectra uses the recipe directory.
 
 ```yaml
-sources: [rtl]
+sources:
+  - rtl/compile_unit.sv
+  - rtl/config.sv
+  - 'rtl/**/*.sv'
 exclude: [rtl/prototypes]
-packages: [rtl/config_pkg.sv, rtl/types_pkg.sv]
-incdirs: [include]
+packages: [rtl/config_pkg.sv, 'rtl/pkg/*_pkg.sv']
+incdirs: [include, 'vendor/*/include']
 defines: [PROJECT_IP]
 ```
 
+`sources`, `packages`, and `incdirs` combine explicit paths and glob patterns.
+Vectra reads each list in order, expands each glob in sorted path order at
+its position, and keeps the first occurrence of each resolved path. The
+example puts the two explicitly listed RTL files before the glob's remaining
+files. The same ordering applies to a target's `sources` and `include` lists.
+
 Relative paths are interpreted from the manifest's directory. Absolute
-paths can point to shared models and include directories. `packages`
-lists individual HDL package files in their compilation order. Vectra
-places them before the other HDL files, with dependency packages before
-their consumers' packages. `incdirs` defines the common include search path
-for the EDA tool.
+paths and globs can point to shared models and include directories. Package
+globs select files and include directory globs select directories. Vectra
+places package files before the other HDL files, with dependency packages
+before their consumers' packages.
 
 Compiled memory and technology packages can provide a single-file model
 as an artifact named under `rtl/`. For a model with its own source
