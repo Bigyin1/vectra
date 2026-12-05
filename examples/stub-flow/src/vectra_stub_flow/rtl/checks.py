@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-
 from vectra.api.records import JSON
 from vectra.api.rtl import SourceList
 
@@ -15,10 +13,10 @@ def lint(
     *,
     module: str | None,
     physical: bool,
-    targets: Iterable[str] | None = None,
+    variant: str | None = None,
 ) -> dict[str, JSON]:
     """Report source files and optional macro abstracts for the lint stub."""
-    sources = context.sources(module, targets=targets, exclude_macros=physical)
+    sources = context.sources(module, variant=variant, exclude_macros=physical)
     layouts = context.macro_layouts(sources) if physical else ()
     return {
         "check": "lint",
@@ -27,9 +25,9 @@ def lint(
     }
 
 
-def simulate(context: RtlContext, *, module: str | None, targets: Iterable[str]) -> dict[str, JSON]:
+def simulate(context: RtlContext, *, module: str | None, variant: str | None) -> dict[str, JSON]:
     """Report the compilation inputs for each selected testbench invocation."""
-    benches = context.testbench_sources(module, targets=targets)
+    benches = context.testbench_sources(module, variant=variant)
     return {
         "check": "simulate",
         "testbenches": {name: _source_report(sources) for name, sources in benches.items()},

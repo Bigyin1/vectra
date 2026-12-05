@@ -1,63 +1,26 @@
-"""Resolve module graphs, source lists, and associated macro artifacts."""
+"""Select RTL inputs from a Conan graph and let Astli order the reachable files."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, field
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
-
-import networkx as nx
 
 from ..api.errors import Conflict, InvalidPackage, NotFound
 from ..api.query import SearchQuery
 from ..api.records import LocalRecord, Record, Ref
 from ..api.rtl import SourceList
+from .astli import ordered_files
 from .dependency_graph import Graph
-from .rtl import (
-    ExternalImport,
-    Module,
-    RtlConfiguration,
-    is_packaged_rtl,
-    load_modules,
-    packaged_rtl_root,
-    source_defines,
-    source_paths,
-)
+from .rtl import PACKAGED_SOURCES_MANIFEST, RtlConfiguration, is_packaged_rtl
+from .rtl_manifest import HDL_SUFFIXES, Sources, include_dirs, source_files
 
 if TYPE_CHECKING:
     from ..api.catalog import Catalog
-    from ..api.recipes import RtlRecipe
 
-
-def resolve_sources(
-    graph: Graph,
-    top: str | None,
-    *,
-    targets: Iterable[str] | None,
-    exclude_macros: bool,
-) -> SourceList:
-    selected = None if targets is None else frozenset(targets)
-    return _SourceLists(graph, exclude_macros=exclude_macros).build(top, selected)
-
-
-def resolve_testbenches(
-    catalog: Catalog,
-    project: RtlRecipe,
-    module: str | None,
-    *,
-    targets: Iterable[str] | None,
-) -> dict[str, SourceList]:
-    resolver = _SourceLists(project._resolve(catalog), exclude_macros=False)
-    names = resolver.testbenches()
-    if module is not None:
-        if module not in names:
-            raise InvalidPackage(f"Unknown testbench module {module!r} in {project.name}")
-        names = (module,)
-    if not names:
-        raise InvalidPackage(f"No testbench modules declared in {project.name}")
-    selected = None if targets is None else frozenset(targets)
-    return {name: resolver.build(name, selected) for name in names}
+_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")
 
 
 def resolve_macro_artifacts(
@@ -89,178 +52,213 @@ def _legacy_macro_artifact(catalog: Catalog, macro: Ref, artifact_type: str) -> 
     return compatible[0].artifact()
 
 
-@dataclass
+@dataclass(frozen=True)
 class _Component:
     root: Path
-    configuration: RtlConfiguration | None
-    modules: dict[str, tuple[Path, Module]]
+    manifest: Sources
+    models: tuple[Path, ...] = ()
 
-    def select(
-        self, top: str | None, targets: frozenset[str] | None, *, local: bool = False
-    ) -> tuple[str | None, frozenset[str]]:
-        if self.configuration is None:
-            return top, targets or frozenset()
-        return self.configuration.select(top, targets, local=local)
+
+def _packaged_component(record: LocalRecord | Record) -> _Component:
+    if manifest := record.files.get(PACKAGED_SOURCES_MANIFEST):
+        root = manifest.parent.resolve()
+        return _Component(root, Sources.load(root, manifest_path=manifest))
+    models = tuple(
+        path.resolve()
+        for name, path in record.files.items()
+        if name.startswith("rtl/") and path.suffix.lower() in HDL_SUFFIXES
+    )
+    if not models:
+        raise InvalidPackage(f"RTL component {record.ref} has no models under rtl/")
+    if missing := next((path for path in models if not path.is_file()), None):
+        raise InvalidPackage(f"Missing RTL model {missing} for {record.ref}")
+    return _Component(models[0].parent, Sources(), models)
+
+
+@dataclass
+class _Candidates:
+    files: dict[Path, None] = field(default_factory=dict)
+    incdirs: dict[Path, None] = field(default_factory=dict)
+    defines: dict[str, tuple[str, Ref]] = field(default_factory=dict)
+    owners: dict[Path, Ref] = field(default_factory=dict)
+    stubs: set[Path] = field(default_factory=set)
+
+    def add_defines(self, defines: list[str], ref: Ref) -> None:
+        for define in defines:
+            name, separator, value = define.partition("=")
+            previous, owner = self.defines.setdefault(name, (define, ref))
+            _, previous_separator, previous_value = previous.partition("=")
+            if (previous_value if previous_separator else "1") != (value if separator else "1"):
+                raise InvalidPackage(
+                    f"Different definitions of {name}: {previous} ({owner}), {define} ({ref})"
+                )
+
+    def add_stub(self, directory: Path, ref: Ref, top: str | None) -> None:
+        # `files` follows symbols without checking ports. An empty module is
+        # returned when reached, unlike an extern declaration, which Astli drops.
+        if top is None or _IDENTIFIER.fullmatch(top) is None:
+            raise InvalidPackage(f"Hard macro {ref} requires a simple RTL top for exclusion")
+        path = directory / f"macro-{len(self.stubs)}.sv"
+        path.write_text(f"module {top}; endmodule\n", encoding="utf-8")
+        self.files[path] = None
+        self.owners[path] = ref
+        self.stubs.add(path)
+
+    def source_list(self, directory: Path, top: str) -> SourceList:
+        defines = tuple(value for value, _ in self.defines.values())
+        incdirs = tuple(self.incdirs)
+        candidates = tuple(self.files)
+        ordered = ordered_files(directory, candidates, top=top, defines=defines, incdirs=incdirs)
+        files = tuple(path for path in ordered if path not in self.stubs)
+        macros = tuple(dict.fromkeys(self.owners[path] for path in ordered if path in self.owners))
+        return SourceList(files=files, incdirs=incdirs, defines=defines, macros=macros)
 
 
 @dataclass(frozen=True)
-class _SelectedModule:
-    root: Path
-    manifest: Path
-    module: Module
-    targets: frozenset[str]
+class _VariantRequest:
+    name: str
+    parent: Ref
 
 
-class _SourceLists:
-    def __init__(self, graph: Graph, *, exclude_macros: bool) -> None:
+class SourceLists:
+    """Prepare one or more source lists using the package graph already resolved by Conan."""
+
+    def __init__(self, graph: Graph) -> None:
         self.graph = graph
-        self.exclude_macros = exclude_macros
-        self.macros: dict[Ref, None] = {}
         self.components: dict[Ref, _Component] = {}
-        self.module_graph: nx.DiGraph[tuple[Ref, str]] = nx.DiGraph()
-        self.selected: dict[tuple[Ref, str], _SelectedModule] = {}
 
     def testbenches(self) -> tuple[str, ...]:
-        modules = self._component(self.graph.record.ref).modules
-        return tuple(sorted(name for name, (_, module) in modules.items() if module.testbench))
+        return tuple(sorted(set(self._component(self.graph.record).manifest.testbenches)))
 
-    def build(self, top: str | None, targets: frozenset[str] | None) -> SourceList:
-        self.module_graph.clear()
-        self.selected.clear()
-        self.macros.clear()
+    def build(self, top: str | None, variant: str | None, *, exclude_macros: bool) -> SourceList:
         root = self.graph.record
-        ref = root.ref
-        name, selected = self._component(ref).select(
-            top, targets, local=isinstance(root, LocalRecord)
-        )
-        if name is None:
-            raise InvalidPackage(f"Select an RTL top module for {ref}")
-        self._visit(ref, name, selected)
-        modules = self._ordered_modules((ref, name))
-        return SourceList(
-            pkg_src=_paths(modules, "pkg_src"),
-            rtl_src=_paths(modules, "rtl_src"),
-            model_src=_paths(modules, "model_src"),
-            incdirs=_paths(modules, "incdirs"),
-            macros=tuple(self.macros),
-            defines=tuple(
-                dict.fromkeys(
-                    value
-                    for item in modules
-                    for value in source_defines(item.module, item.manifest, item.targets)
-                )
-            ),
-        )
+        configuration = RtlConfiguration.from_payload(root.payload)
+        selected = top
+        if selected is None and configuration is not None:
+            selected = configuration.top
+        if selected is None:
+            raise InvalidPackage(f"Select an RTL top module for {root.ref}")
+        if (
+            isinstance(root, Record)
+            and configuration
+            and configuration.is_macro
+            and selected != configuration.top
+        ):
+            raise InvalidPackage(f"Hard macro {root.ref} fixes RTL top {configuration.top!r}")
+        with TemporaryDirectory(prefix="vectra-astli-") as temporary:
+            directory = Path(temporary).resolve()
+            candidates = self._candidates(variant, directory, exclude_macros=exclude_macros)
+            return candidates.source_list(directory, selected)
 
-    def _ordered_modules(self, root: tuple[Ref, str]) -> tuple[_SelectedModule, ...]:
-        try:
-            cycle = nx.find_cycle(self.module_graph, source=root)
-        except nx.NetworkXNoCycle:
-            order = nx.dfs_postorder_nodes(self.module_graph, source=root)
-            return tuple(self.selected[key] for key in order)
-
-        nodes = (cycle[0][0], *(target for _, target in cycle))
-        chain = " -> ".join(f"{module} ({package})" for package, module in nodes)
-        raise InvalidPackage(f"RTL module dependency cycle: {chain}")
-
-    def _component(self, ref: Ref) -> _Component:
-        if ref not in self.components:
+    def _candidates(
+        self, variant: str | None, directory: Path, *, exclude_macros: bool
+    ) -> _Candidates:
+        root = self.graph.record.ref
+        visible = {root}
+        requests = {root: _VariantRequest(variant, root)} if variant is not None else {}
+        candidates = _Candidates()
+        # Every consumer can request a variant before the dependency is visited.
+        for ref in self.graph.consumers_first:
+            if ref not in visible:
+                continue
             record = self.graph.info(ref)
-            config = RtlConfiguration.from_payload(record.payload)
-            root = self._source_root(ref, record).resolve()
-            self.components[ref] = _Component(root, config, load_modules(root))
+            requested = requests[ref].name if ref in requests else None
+            configuration = RtlConfiguration.from_payload(record.payload)
+            selected = _choose_variant(record, configuration, requested)
+            is_macro = bool(configuration and configuration.is_macro and ref != root)
+            if exclude_macros and is_macro and configuration is not None:
+                candidates.add_stub(directory, ref, configuration.top)
+                continue
+            children = self._direct_rtl_dependencies(ref)
+            visible.update(children)
+            _add_requests(
+                requests,
+                ref,
+                children,
+                self._add_rtl(candidates, record, selected, is_macro=is_macro),
+            )
+        return candidates
+
+    def _add_rtl(
+        self,
+        candidates: _Candidates,
+        record: LocalRecord | Record,
+        variant: str | None,
+        *,
+        is_macro: bool,
+    ) -> dict[str, str]:
+        component = self._component(record)
+        sources = component.manifest.select(variant, record.ref)
+        paths = component.models or source_files(
+            component.root, sources.sources, component.manifest.exclude
+        )
+        candidates.files.update(dict.fromkeys(paths))
+        candidates.incdirs.update(dict.fromkeys(include_dirs(component.root, sources.incdirs)))
+        candidates.add_defines(sources.defines, record.ref)
+        if is_macro:
+            candidates.owners.update(dict.fromkeys(paths, record.ref))
+        return sources.dependency_variants
+
+    def _direct_rtl_dependencies(self, ref: Ref) -> tuple[Ref, ...]:
+        return tuple(
+            child.ref
+            for child in self.graph.dependencies(ref)
+            if is_packaged_rtl(child) or (child.has_source and child.ref.team in (None, "rtl"))
+        )
+
+    def _component(self, record: LocalRecord | Record) -> _Component:
+        ref = record.ref
+        if ref not in self.components:
+            self.components[ref] = self._load_component(record)
         return self.components[ref]
 
-    def _source_root(self, ref: Ref, record: LocalRecord | Record) -> Path:
+    def _load_component(self, record: LocalRecord | Record) -> _Component:
         if is_packaged_rtl(record):
-            installed = record if isinstance(record, LocalRecord) else self.graph.get((ref,))[0]
-            return packaged_rtl_root(installed)
-        with_sources = (
-            record if isinstance(record, LocalRecord) else self.graph.get_with_sources((ref,))[0]
+            installed = (
+                record if isinstance(record, LocalRecord) else self.graph.get((record.ref,))[0]
+            )
+            return _packaged_component(installed)
+        checkout = (
+            record
+            if isinstance(record, LocalRecord)
+            else self.graph.get_with_sources((record.ref,))[0]
         )
-        if with_sources.source is None:
-            raise InvalidPackage(f"RTL component has no source checkout: {ref}")
-        return with_sources.source
+        if checkout.source is None:
+            raise InvalidPackage(f"RTL component has no source checkout: {record.ref}")
+        root = checkout.source.resolve()
+        return _Component(root, Sources.load(root))
 
-    def _visit(self, ref: Ref, name: str, targets: frozenset[str]) -> None:
-        key = (ref, name)
-        previous = self.selected.get(key)
-        if previous is not None:
-            if previous.targets != targets:
-                raise InvalidPackage(
-                    f"RTL module {name!r} in {ref} was requested with different targets: "
-                    f"{sorted(previous.targets)} and {sorted(targets)}"
-                )
-            return
-        self.module_graph.add_node(key)
-        component = self._component(ref)
-        manifest, module = self._module(ref, name)
-        self.selected[key] = _SelectedModule(component.root, manifest, module, targets)
-        for dependency in module.deps.local:
-            self.module_graph.add_edge(key, (ref, dependency))
-            self._visit(ref, dependency, targets)
-        for external in module.deps.external:
-            self._import(key, external)
 
-    def _module(self, ref: Ref, name: str) -> tuple[Path, Module]:
-        try:
-            return self._component(ref).modules[name]
-        except KeyError as error:
-            raise InvalidPackage(f"Unknown RTL module {name!r} in {ref}") from error
+def _choose_variant(
+    record: LocalRecord | Record, configuration: RtlConfiguration | None, requested: str | None
+) -> str | None:
+    default = configuration.variant if configuration is not None else None
+    if requested is None:
+        return default
+    if (
+        isinstance(record, Record)
+        and configuration
+        and configuration.is_macro
+        and requested != default
+    ):
+        raise InvalidPackage(f"Hard macro {record.ref} fixes RTL variant {default!r}")
+    return requested
 
-    def _import(self, parent: tuple[Ref, str], dependency: ExternalImport) -> None:
-        ref = self._dependency(parent[0], dependency.name)
-        requested = None if dependency.targets is None else frozenset(dependency.targets)
-        config = RtlConfiguration.from_payload(self.graph.info(ref).payload)
-        if config is not None and config.is_macro:
-            self.macros[ref] = None
-            if self.exclude_macros:
-                self._validate_macro_import(config, dependency, requested)
-                return
-        component = self._component(ref)
-        for name in dependency.imports:
-            if not self._module(ref, name)[1].exported:
-                raise InvalidPackage(f"RTL module {name!r} in {ref} is not exported")
-            _, targets = component.select(name, requested)
-            self.module_graph.add_edge(parent, (ref, name))
-            self._visit(ref, name, targets)
 
-    @staticmethod
-    def _validate_macro_import(
-        config: RtlConfiguration, dependency: ExternalImport, targets: frozenset[str] | None
-    ) -> None:
-        for name in dependency.imports:
-            config.select(name, targets)
-
-    def _dependency(self, parent: Ref, name: str) -> Ref:
-        matches = [
-            record.ref
-            for record in self.graph.dependencies(parent)
-            if _matches_component(record, name)
-        ]
+def _add_requests(
+    requests: dict[Ref, _VariantRequest],
+    parent: Ref,
+    children: tuple[Ref, ...],
+    variants: dict[str, str],
+) -> None:
+    for component, name in variants.items():
+        matches = [ref for ref in children if component == f"{ref.namespace}.{ref.component}"]
         if len(matches) != 1:
+            raise InvalidPackage(f"Expected one direct RTL dependency {component!r} of {parent}")
+        ref = matches[0]
+        previous = requests.setdefault(ref, _VariantRequest(name, parent))
+        if previous.name != name:
             raise InvalidPackage(
-                f"Expected one direct RTL dependency {name!r} of {parent}, got {matches}"
+                f"Conflicting RTL variants for {ref}: {previous.name!r} from {previous.parent} "
+                f"and {name!r} from {parent}"
             )
-        return matches[0]
-
-
-def _paths(modules: tuple[_SelectedModule, ...], group: str) -> tuple[Path, ...]:
-    paths: dict[Path, None] = {}
-    for item in modules:
-        entries = getattr(item.module, group)
-        paths.update(
-            dict.fromkeys(
-                source_paths(
-                    entries, item.manifest, item.root, item.targets, directories=group == "incdirs"
-                )
-            )
-        )
-    return tuple(paths)
-
-
-def _matches_component(record: Record, name: str) -> bool:
-    ref = record.ref
-    return name in (ref.component, f"{ref.namespace}.{ref.component}") and (
-        ref.team in (None, "rtl") or is_packaged_rtl(record)
-    )

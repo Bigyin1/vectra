@@ -126,7 +126,7 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
     for component in ("stdlib", "irq-router"):
         assert reader.info(Ref(f"demo.{component}/1.0")).payload == {
             "stage": "rtl",
-            "rtl": {"kind": "soft-ip", "targets": ()},
+            "rtl": {"kind": "soft-ip", "variant": None},
         }
     assert _call(
         apps["rtl"], home, "lint", projects / "stdlib/rtl/conanfile.py", "--module", "util"
@@ -148,11 +148,11 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
         "--physical",
         "--module",
         "soc",
-        "--target",
-        "TRACE",
+        "--variant",
+        "trace",
     )
     assert physical["sources"] == ["util.sv", "irq_router.sv", "soc.sv"]
-    assert physical["defines"] == ["SOC_TRACE"]
+    assert physical["defines"] == ["SOC_SIM", "SOC_TRACE"]
     macro_files = physical["macro_files"]
     assert isinstance(macro_files, list)
     assert set(macro_files) == {
@@ -186,24 +186,24 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
 def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
     catalog = Catalog(home)
     published = catalog.search_refs(SearchQuery(), all_revisions=True)
-    lint = _call(app, home, "lint", None, "--module", "soc", "--target", "SIM", "--target", "TRACE")
+    lint = _call(app, home, "lint", None, "--module", "soc", "--variant", "trace")
     assert lint["check"] == "lint"
     assert "stage" not in lint
     assert lint["sources"] == _SOC_SOURCES
     assert lint["defines"] == ["SOC_SIM", "SOC_TRACE"]
     assert _call(app, home, "lint")["defines"] == ["SOC_SYN"]
 
-    one = _call(app, home, "simulate", None, "--module", "soc_trace_tb", "--target", "TRACE")
+    one = _call(app, home, "simulate", None, "--module", "soc_trace_tb", "--variant", "trace")
     assert one["check"] == "simulate"
     assert "stage" not in one
     assert one["testbenches"] == {
         "soc_trace_tb": {
             "sources": [*_SOC_SOURCES, "soc_trace_tb.sv"],
-            "defines": ["SOC_TRACE"],
+            "defines": ["SOC_SIM", "SOC_TRACE"],
             "incdirs": [],
         },
     }
-    all_benches = _call(app, home, "simulate")["testbenches"]
+    all_benches = _call(app, home, "simulate", None, "--variant", "sim")["testbenches"]
     assert all_benches == {
         "soc_tb": {
             "sources": [*_SOC_SOURCES, "stdcells.sv", "soc_tb.sv"],
@@ -252,7 +252,7 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
     backend = import_module("vectra_stub_flow.be.packages")
     dft = import_module("vectra_stub_flow.dft.packages")
     rtl = RtlPackage(reader.info(soc["rtl"]))
-    assert rtl.metadata == RtlMetadata(kind=RtlKind.HARD_MACRO, top="soc", targets=("SYN",))
+    assert rtl.metadata == RtlMetadata(kind=RtlKind.HARD_MACRO, top="soc", variant="synth")
     sources = rtl.sources(reader, exclude_macros=True)
     assert tuple(path.name for path in sources.files) == ("util.sv", "irq_router.sv", "soc.sv")
     assert sources.macros[0] == cpu["rtl"]
@@ -336,7 +336,7 @@ def _check_component_lock(reader: Catalog, projects: Path, rtl_ref: Ref) -> None
     assert technology.ref == reader.info(_TECHLIB).ref
     assert technology.ref in locked
     assert technology.liberty.name == "techlib.lib"
-    assert tuple(path.name for path in technology.sources(reader, "stdcells").files) == (
+    assert tuple(path.name for path in technology.sources(reader, "demo_inverter").files) == (
         "stdcells.sv",
     )
 
@@ -420,7 +420,6 @@ class Recipe(TechnologyLibraryRecipe):
     rtl = tmp_path / "rtl"
     rtl.mkdir()
     (rtl / "cells.sv").write_text("module cells; endmodule\n")
-    (rtl / "modules.yml").write_text("modules: {cells: {rtl_src: [cells.sv]}}\n")
     collateral = tmp_path / "collateral"
     collateral.mkdir()
     for name in ("timing.lib", "abstract.lef", "layout.gds"):
@@ -432,7 +431,6 @@ class Recipe(TechnologyLibraryRecipe):
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     record = reader.get(Ref("demo.custom-library.tech.library/1.0"))
     assert record.files.keys() == {
-        "rtl/modules.yml",
         "rtl/cells.sv",
         "custom-library.lib",
         "custom-library.lef",
@@ -552,8 +550,8 @@ def test_stage_outputs_bind_file_roles_to_paths_and_keep_nfs_links(
 @pytest.mark.parametrize(
     ("flags", "message"),
     [
-        ([], "No testbench modules declared"),
-        (["--module", "util"], "Unknown testbench module 'util'"),
+        ([], "No testbenches declared"),
+        (["--module", "util"], "Unknown testbench 'util'"),
     ],
 )
 def test_rtl_simulation_requires_a_declared_testbench(

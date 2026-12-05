@@ -1,8 +1,0 @@
-# $schema: ../../../../../schemas/modules.schema.json
-modules:
-  cpu:
-    exported: true
-    rtl_src: [cpu.sv]
-    deps:
-      external:
-        - {name: demo.stdlib, imports: [util]}

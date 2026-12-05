@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -17,19 +17,16 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class SourceList:
-    """Absolute paths in dependency order, with stable deduplication within each group."""
+    """Ordered HDL paths and compiler options for one selected top.
 
-    pkg_src: tuple[Path, ...]
-    rtl_src: tuple[Path, ...]
-    model_src: tuple[Path, ...]
-    incdirs: tuple[Path, ...]
-    defines: tuple[str, ...]
+    Pass ``files`` to the tool or write the tool's preferred file list format.
+    Use the accompanying ``incdirs`` and ``defines`` for the same configuration.
+    """
+
+    files: tuple[Path, ...]
+    incdirs: tuple[Path, ...] = ()
+    defines: tuple[str, ...] = ()
     macros: tuple[Ref, ...] = ()
-
-    @property
-    def files(self) -> tuple[Path, ...]:
-        """All files in compilation order, starting with HDL packages."""
-        return tuple(dict.fromkeys((*self.pkg_src, *self.rtl_src, *self.model_src)))
 
 
 RtlKind = ComponentKind
@@ -37,15 +34,15 @@ RtlKind = ComponentKind
 
 @dataclass(frozen=True)
 class RtlMetadata:
-    """RTL package kind, default top module, and ordered default targets.
+    """RTL package kind, default top module, and variant.
 
-    A published hard macro or compiled memory fixes its top and targets to match its layout.
+    A published hard macro or compiled memory fixes its top and variant to match its layout.
     A local recipe or a soft IP package allows callers to choose them per source list.
     """
 
     kind: ComponentKind
     top: str | None = None
-    targets: tuple[str, ...] = ()
+    variant: str | None = None
 
 
 class RtlPackage:
@@ -64,7 +61,7 @@ class RtlPackage:
         self._record = record
         config = RtlConfiguration.from_payload(record.payload)
         self._metadata = (
-            RtlMetadata(RtlKind(config.kind), config.top, tuple(config.targets))
+            RtlMetadata(RtlKind(config.kind), config.top, config.variant)
             if config is not None
             else None
         )
@@ -115,16 +112,16 @@ class RtlPackage:
         catalog: Catalog,
         module: str | None = None,
         *,
-        targets: Iterable[str] | None = None,
+        variant: str | None = None,
         exclude_macros: bool = False,
         lockfile: Path | None = None,
     ) -> SourceList:
         """Resolve this release's source list, optionally using the consumer's lockfile."""
         from .._internal.dependency_graph import Graph
-        from .._internal.rtl_sources import resolve_sources
+        from .._internal.rtl_sources import SourceLists
 
         graph = Graph(catalog, self.ref, lockfile=lockfile)
-        return resolve_sources(graph, module, targets=targets, exclude_macros=exclude_macros)
+        return SourceLists(graph).build(module, variant, exclude_macros=exclude_macros)
 
 
 def source_list(
@@ -132,7 +129,7 @@ def source_list(
     project: PackageRecipe | Ref,
     top: str | None = None,
     *,
-    targets: Iterable[str] | None = None,
+    variant: str | None = None,
     exclude_macros: bool = False,
 ) -> SourceList:
     """Generate the source list of a local recipe or published RTL package.
@@ -140,14 +137,14 @@ def source_list(
     Working recipes require their checked-in lockfile. With ``exclude_macros``,
     macro branches stop at their RTL package; shared modules reachable along other
     paths still contribute files. ``SourceList.macros`` gives their exact references.
-    Published hard macros and compiled memories fix their top module and targets.
-    Each module in this list must use one effective target set across all imports.
+    Published hard macros and compiled memories fix their top module and variant.
+    Each resolved component uses one variant across the source list.
     """
     from .._internal.dependency_graph import Graph
-    from .._internal.rtl_sources import resolve_sources
+    from .._internal.rtl_sources import SourceLists
 
     graph = Graph(catalog, project) if isinstance(project, Ref) else project._resolve(catalog)
-    return resolve_sources(graph, top, targets=targets, exclude_macros=exclude_macros)
+    return SourceLists(graph).build(top, variant, exclude_macros=exclude_macros)
 
 
 def testbench_sources(
@@ -155,16 +152,20 @@ def testbench_sources(
     project: RtlRecipe,
     module: str | None = None,
     *,
-    targets: Iterable[str] | None = None,
+    variant: str | None = None,
 ) -> dict[str, SourceList]:
-    """Resolve one or all local modules marked ``testbench: true``.
+    """Resolve the requested testbench or every name declared in sources.yaml."""
+    from .._internal.rtl_sources import SourceLists
 
-    Omitting the module selects all testbenches in name order. Each gets an
-    independent source list using the same resolved Conan dependencies.
-    """
-    from .._internal.rtl_sources import resolve_testbenches
-
-    return resolve_testbenches(catalog, project, module, targets=targets)
+    resolver = SourceLists(project._resolve(catalog))
+    names = resolver.testbenches()
+    if module is not None:
+        if module not in names:
+            raise InvalidPackage(f"Unknown testbench {module!r} in {project.name}")
+        names = (module,)
+    if not names:
+        raise InvalidPackage(f"No testbenches declared in {project.name}")
+    return {name: resolver.build(name, variant, exclude_macros=False) for name in names}
 
 
 def macro_artifacts(

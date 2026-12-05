@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=../../../../../schemas/sources.schema.json
+sources: [.]
+testbenches: [soc_tb, soc_trace_tb]
+default_variant: synth
+variants:
+  synth:
+    defines: [SOC_SYN]
+  sim:
+    defines: [SOC_SIM]
+  trace:
+    defines: [SOC_SIM, SOC_TRACE]

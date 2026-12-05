@@ -1,0 +1,128 @@
+{
+  "$defs": {
+    "Variant": {
+      "additionalProperties": false,
+      "description": "Additional inputs and variant requests on direct Conan dependencies.",
+      "properties": {
+        "sources": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Sources",
+          "type": "array"
+        },
+        "defines": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Defines",
+          "type": "array"
+        },
+        "incdirs": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Incdirs",
+          "type": "array"
+        },
+        "dependency_variants": {
+          "additionalProperties": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "propertyNames": {
+            "minLength": 1
+          },
+          "title": "Dependency Variants",
+          "type": "object"
+        }
+      },
+      "title": "Variant",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Describe the candidate sources of a component and its named variants.",
+  "properties": {
+    "sources": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Sources",
+      "type": "array"
+    },
+    "defines": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Defines",
+      "type": "array"
+    },
+    "incdirs": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Incdirs",
+      "type": "array"
+    },
+    "dependency_variants": {
+      "additionalProperties": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "propertyNames": {
+        "minLength": 1
+      },
+      "title": "Dependency Variants",
+      "type": "object"
+    },
+    "exclude": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Exclude",
+      "type": "array"
+    },
+    "variants": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Variant"
+      },
+      "propertyNames": {
+        "minLength": 1
+      },
+      "title": "Variants",
+      "type": "object"
+    },
+    "default_variant": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Default Variant"
+    },
+    "testbenches": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Testbenches",
+      "type": "array"
+    }
+  },
+  "title": "Vectra RTL sources",
+  "type": "object"
+}

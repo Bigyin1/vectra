@@ -104,6 +104,11 @@ class Graph:
         return self._package.fetch(selected, with_sources=with_sources)
 
     @property
+    def consumers_first(self) -> tuple[Ref, ...]:
+        """Return the root and its dependencies in reverse Conan topological order."""
+        return tuple(dict.fromkeys((self.record.ref, *reversed(self._package.topological_refs))))
+
+    @property
     def edges(self) -> tuple[tuple[Ref, Ref], ...]:
         """Direct dependency links selected by Conan."""
         _ = self.record
