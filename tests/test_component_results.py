@@ -147,39 +147,82 @@ def test_ordinary_dependency_is_not_component_lineage(env: Sandbox) -> None:
         consumer.get_result(_CPU, "netlist")
 
 
-def test_ambiguous_result_revisions_are_rejected_without_fetching_either(env: Sandbox) -> None:
+def test_stage_publication_pins_private_inputs(env: Sandbox) -> None:
+    primary = env.publish(LocalRecord(_CPU, component_kind=ComponentKind.HARD_MACRO))
+    scripts = Ref("demo.backend-scripts/1.0")
+    original = env.publish(LocalRecord(scripts, {"edition": 1}))
+    recipe = _stage_recipe(
+        env, "synth", _NETLIST, upstream={"rtl": primary.ref}, requires=(scripts,)
+    )
+    assert recipe.dependency_packages(env.catalog)[scripts].ref == original.ref
+    newer = env.publish(LocalRecord(scripts, {"edition": 2}))
+
+    with pytest.raises(InvalidPackage, match="disagrees with locked"):
+        recipe.publish(env.catalog, dependencies=(primary.ref, newer.ref))
+    with pytest.raises(InvalidPackage, match="must publish its declared dependencies"):
+        recipe.publish(env.catalog, dependencies=(primary.ref,))
+    result = recipe.publish(env.catalog)
+
+    assert set(Graph(env.new_catalog(), result.ref).requirements) == {primary.ref, original.ref}
+
+
+def test_stage_publication_allows_retry_and_rejects_a_different_result(env: Sandbox) -> None:
     main = env.publish(LocalRecord(_CPU, component_kind=ComponentKind.HARD_MACRO))
     recipe = _stage_recipe(env, "synth", _NETLIST, upstream={"rtl": main.ref})
     first = recipe.publish(env.catalog)
+    other = env.new_catalog()
+    assert recipe.publish(other).ref == first.ref
+
     record = recipe.record
     record.files["stage.txt"].write_text("different result")
-    second = recipe.publish(env.catalog, record=record)
-    assert first.ref != second.ref
+    with trace_operations() as trace, pytest.raises(Conflict, match="already published"):
+        recipe.publish(other, record=record)
+    assert not any(command[0] == "upload" for command in trace.commands)
 
     consumer = env.new_catalog()
-    with trace_operations() as trace, pytest.raises(Conflict):
-        consumer.get_result(main.ref, "netlist")
-    assert trace.package_downloads == 0
+    assert consumer.search_refs(SearchQuery(type="netlist"), all_revisions=True) == (first.ref,)
+    result = consumer.get_result(main.ref, "netlist")
+    assert result.ref == first.ref
+    assert result.files["stage.txt"].read_text() == "synth"
     with pytest.raises(InvalidPackage):
         consumer.get_result(first.ref, "netlist")
 
 
-def test_primary_and_successor_of_the_same_result_type_are_ambiguous(env: Sandbox) -> None:
+def test_reader_rejects_ambiguous_results_already_in_registry(
+    env: Sandbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    main = env.publish(LocalRecord(_CPU, component_kind=ComponentKind.HARD_MACRO))
+    recipe = _stage_recipe(env, "synth", _NETLIST, upstream={"rtl": main.ref})
+    first = recipe.publish(env.catalog)
+    record = recipe.record
+    record.files["stage.txt"].write_text("another result published by an older client")
+    with monkeypatch.context() as legacy:
+        legacy.setattr(env.catalog, "_check_result_publication", lambda *_: None)
+        second = recipe.publish(env.catalog, record=record)
+    assert first.ref != second.ref
+
+    with trace_operations() as trace, pytest.raises(Conflict, match="Multiple 'netlist' results"):
+        env.new_catalog().get_result(main.ref, "netlist")
+    assert trace.package_downloads == 0
+
+
+def test_primary_can_reserve_its_own_result_type(env: Sandbox) -> None:
     primary = env.publish(
         LocalRecord(
             Ref("demo.sram.mem.result/1.0"),
             component_kind=ComponentKind.COMPILED_MEMORY,
         )
     )
-    _stage_recipe(
+    recipe = _stage_recipe(
         env,
         "layout",
         Ref("demo.sram.be.result/1.0"),
         upstream={"compiled": primary.ref},
-    ).publish(env.catalog)
+    )
 
-    with pytest.raises(Conflict):
-        env.new_catalog().get_result(primary.ref, "result")
+    with pytest.raises(Conflict, match="already published"):
+        recipe.publish(env.catalog)
+    assert env.new_catalog().get_result(primary.ref, "result").ref == primary.ref
 
 
 @pytest.mark.parametrize("mix_inputs", [False, True])

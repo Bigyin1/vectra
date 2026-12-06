@@ -183,9 +183,9 @@ def test_macro_artifacts_follow_exact_rtl_lineage_and_download_only_selected_bin
     assert artifact.files["macro.lef"].read_text() == "lef"
     with pytest.raises(NotFound, match="No 'gds' result"):
         macro_artifacts(reader, sources, "gds")
-    _publish_macro_result(env, Ref("ip.macro.signoff.lib-lef/1.0"), macro, (macro,), files={})
-    with pytest.raises(Conflict, match="Multiple 'lib-lef' results"):
-        macro_artifacts(env.new_catalog(), sources, "lib-lef")
+    with pytest.raises(Conflict, match="already published"):
+        _publish_macro_result(env, Ref("ip.macro.signoff.lib-lef/1.0"), macro, (macro,), files={})
+    assert env.new_catalog().get_result(macro, "lib-lef").ref == abstract.ref
 
 
 def _publish_macro_result(

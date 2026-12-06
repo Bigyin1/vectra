@@ -28,13 +28,13 @@ def _pin_locked_refs(
     dependencies: tuple[Ref, ...], inputs: tuple[Record, ...], *, group: str
 ) -> tuple[Ref, ...]:
     pins = {record.ref.without_revision(): record.ref for record in inputs}
-    if pins.keys() - {dep.without_revision() for dep in dependencies}:
-        raise InvalidPackage(f"Publication requires all {group} references")
+    if pins.keys() != {dep.without_revision() for dep in dependencies}:
+        raise InvalidPackage(f"A {group} must publish its declared dependencies")
     resolved = []
     for reference in dependencies:
-        exact = pins.get(reference.without_revision(), reference)
+        exact = pins[reference.without_revision()]
         if reference.revision is not None and exact != reference:
-            raise InvalidPackage(f"Publication {group} {reference} disagrees with locked {exact}")
+            raise InvalidPackage(f"Publication input {reference} disagrees with locked {exact}")
         resolved.append(exact)
     return tuple(resolved)
 
@@ -47,9 +47,9 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
     as exact reference strings or ``Ref`` values and inherit its version from
     the first input. Vectra exports the recipe with the metadata and files
     supplied at publication. Set ``component_kind`` on a primary component.
-    Primary components pin their shared requirements
-    from the adjacent ``conan.lock``. Downstream stages inherit them through
-    ``upstream`` and use ``requires_packages`` for their own inputs.
+    Publication pins the declared inputs from the adjacent ``conan.lock``.
+    Downstream stages inherit component requirements through ``upstream`` and
+    use ``requires_packages`` for their own inputs.
     """
 
     stage: ClassVar[str | None] = None
@@ -120,7 +120,11 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         record: LocalRecord | None = None,
         dependencies: tuple[Ref, ...] | None = None,
     ) -> Record:
-        """Publish the recipe with its declared or flow-produced files and requirements."""
+        """Publish the recipe with its declared or flow-produced files and requirements.
+
+        Pass the resolved references used by the tool in ``dependencies`` to
+        verify that publication uses the same revisions.
+        """
         authored = self.record
         record = authored if record is None else record
         if record.ref != authored.ref:
@@ -145,14 +149,8 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         self, catalog: Catalog, requirements: tuple[Ref, ...]
     ) -> tuple[Ref, ...]:
         declared = self._references
-        if {ref.without_revision() for ref in requirements} != {
-            ref.without_revision() for ref in declared
-        }:
-            raise InvalidPackage("A primary package must publish its declared dependencies")
-        if not declared:
-            return requirements
-        inputs = self._locked_inputs(catalog, declared)
-        return _pin_locked_refs(requirements, inputs, group="component input")
+        inputs = self._locked_inputs(catalog, declared) if declared else ()
+        return _pin_locked_refs(requirements, inputs, group="primary package")
 
     @staticmethod
     def _primary_publication(authored: LocalRecord, record: LocalRecord) -> LocalRecord:
@@ -167,7 +165,9 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
     def _result_publication(
         self, catalog: Catalog, record: LocalRecord, dependencies: tuple[Ref, ...]
     ) -> tuple[LocalRecord, tuple[Ref, ...]]:
-        upstream = self._locked_inputs(catalog, self._upstream_refs)
+        upstream_refs = self._upstream_refs
+        inputs = self._locked_inputs(catalog, self._references)
+        upstream = inputs[: len(upstream_refs)]
         if any(parent.primary_ref is None for parent in upstream):
             raise InvalidPackage("Every upstream requires a published primary release")
         lineages = {(parent.primary_ref, parent.component_kind) for parent in upstream}
@@ -178,7 +178,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             raise InvalidPackage("Publication lineage disagrees with locked upstream stages")
         return (
             replace(record, primary_ref=primary, component_kind=kind),
-            _pin_locked_refs(dependencies, upstream, group="upstream"),
+            _pin_locked_refs(dependencies, inputs, group="downstream package"),
         )
 
     def _locked_inputs(self, catalog: Catalog, references: tuple[Ref, ...]) -> tuple[Record, ...]:

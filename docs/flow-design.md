@@ -51,10 +51,15 @@ or compiled memory. Downstream stages get the same selections through
 Tcl scripts for synthesis.
 
 Keep a `conan.lock` alongside each published recipe. CI uses it to resolve
-inputs, and publication records exact upstream references so consumers can
-retrieve the same package revisions. The primary package also pins its shared
-requirements. A later stage can therefore use the technology library selected
-by the RTL release even if it runs from a separate repository.
+inputs. Publication records exact revisions of the upstream packages, private
+stage dependencies, and shared requirements of the primary package. A later
+stage can therefore use the technology library selected by the RTL release
+even if it runs from a separate repository.
+
+For each exact primary revision and result type, publish one result. Retrying
+with the same recipe revision succeeds. A different result is rejected before
+upload. Serialize publishing jobs for the same component release in CI because
+the registry lookup and upload are separate operations.
 
 ## Tool inputs from the same component graph
 

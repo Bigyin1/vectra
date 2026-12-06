@@ -300,6 +300,7 @@ class LocalPackage:
         pinned = reference.repr_notime()
         recipe = StoredRecipe(self._client.cache_path(pinned), reference=pinned)
         installed = recipe.installed(native.root.conanfile, with_sources=False)
+        self._catalog._check_result_publication(installed.ref, self.record.primary_ref)
         self._client.upload(pinned)
         return installed
 

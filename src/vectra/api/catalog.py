@@ -90,11 +90,24 @@ class Catalog:
         dependencies: tuple[Ref, ...] = (),
         lockfile: Path | None = None,
     ) -> Record:
-        """Publish an existing recipe with the metadata and files from a local record."""
+        """Publish an existing recipe with the metadata and files from a local record.
+
+        A downstream result must be the unique revision for its primary release
+        and result type. Serialize publishers for the same release in CI.
+        """
         self._client.require_remote()
         return self._local_package(
             record, dependencies, lockfile, recipe_file=recipe_file
         ).publish()
+
+    def _check_result_publication(self, ref: Ref, primary: Ref | None) -> None:
+        if primary is None or ref.type is None:
+            return
+        for existing in self._result_refs(primary, ref.type):
+            if existing != ref:
+                raise Conflict(
+                    f"Result {ref.type!r} for {primary} is already published as {existing}"
+                )
 
     def _result_refs(self, primary: Ref, result_type: str) -> list[Ref]:
         query = SearchQuery.for_component(primary, type=result_type, version=primary.version)
