@@ -12,7 +12,7 @@ from tests.fixture_publication import export_recipe, publish, registry_refs
 from tests.graph_helpers import Graph
 from tests.native_recipes import LocalRecipe
 from vectra._internal.publication import PackageInput
-from vectra._internal.references import from_conan_reference, to_conan_reference
+from vectra._internal.references import from_conan_reference
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage, NotFound
 from vectra.api.records import Record, Ref
@@ -27,7 +27,6 @@ def test_revision_identity_and_snapshots() -> None:
     assert first.without_revision() == logical
     assert str(first) == f"{logical}#{'a' * 32}"
     assert from_conan_reference(str(first) + "%123.0") == first
-    assert to_conan_reference(first) == str(first)
     record = Record(first, {"generation": 1})
     assert json.loads(json.dumps(record.to_dict()))["ref"] == first.to_dict()
     assert "ref" not in PackageInput(first)._metadata()
@@ -36,8 +35,7 @@ def test_revision_identity_and_snapshots() -> None:
 @pytest.mark.parametrize("revision", ["", "latest", "*", "a#b", "a/b", "a%123", "a\nb"])
 def test_revision_must_be_a_concrete_token(revision: str) -> None:
     with pytest.raises(InvalidPackage):
-        ref = Ref.from_fields("soc", "cpu", "rtl", "default", "1.0", revision=revision)
-        to_conan_reference(ref)
+        Ref.from_fields("soc", "cpu", "rtl", "default", "1.0", revision=revision)
 
 
 @pytest.mark.parametrize("operation", ["publish", "graph"])

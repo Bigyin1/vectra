@@ -16,7 +16,6 @@ from tests.helpers import local_record, resolve_published
 from tests.native_recipes import LocalRecipe
 from vectra._internal.references import (
     from_conan_reference,
-    to_conan_reference,
 )
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
@@ -48,19 +47,19 @@ def test_conan_coordinates_reject_lossy_conversion(field: str, value: str) -> No
     with pytest.raises(InvalidPackage):
         coordinates = record().ref.to_dict()
         coordinates[field] = value
-        to_conan_reference(Ref.from_fields(**coordinates))
+        Ref.from_fields(**coordinates)
 
 
 def test_reference_round_trip() -> None:
     ref = record("be", "4.0", package_type="lib-lef").ref
-    assert to_conan_reference(ref) == "soc.cpu.be.lib-lef/4.0"
+    assert str(ref) == "soc.cpu.be.lib-lef/4.0"
     assert from_conan_reference("soc.cpu.be.lib-lef/4.0#" + "a" * 32).without_revision() == ref
     with pytest.raises(InvalidPackage):
         from_conan_reference("ordinary-library/1.0@user/channel")
     with pytest.raises(InvalidPackage):
-        to_conan_reference(Ref.from_fields(**(ref.to_dict() | {"component": "a" * 101})))
+        Ref.from_fields(**(ref.to_dict() | {"component": "a" * 101}))
     with pytest.raises(InvalidPackage):
-        to_conan_reference(Ref.from_fields(**(ref.to_dict() | {"namespace": "-invalid"})))
+        Ref.from_fields(**(ref.to_dict() | {"namespace": "-invalid"}))
 
 
 def test_publish_uses_one_export_pkg_without_graph_or_export_commands(
@@ -197,7 +196,7 @@ def test_external_ci_recipe_is_readable(conan_catalog: Catalog, tmp_path: Path) 
     )
     rtl = publish(conan_catalog, FIXTURE_RECIPE, local_record(rtl))
     build = tmp_path / "external-ci"
-    LocalRecipe(local_record(be), (to_conan_reference(rtl.ref),)).write(build)
+    LocalRecipe(local_record(be), (str(rtl.ref),)).write(build)
     cli = conan_catalog._client
     cli.run(
         "lock",
@@ -290,10 +289,8 @@ def test_native_graph_reports_missing_pinned_dependency(conan_catalog: Catalog) 
     )
     rtl = publish(conan_catalog, FIXTURE_RECIPE, local_record(rtl))
     macro = publish(conan_catalog, FIXTURE_RECIPE, local_record(macro), dependencies=(rtl.ref,))
-    conan_catalog._client.run(
-        "remove", to_conan_reference(rtl.ref), "--remote", "catalog-test", "--confirm"
-    )
-    conan_catalog._client.run("remove", to_conan_reference(rtl.ref), "--confirm")
+    conan_catalog._client.run("remove", str(rtl.ref), "--remote", "catalog-test", "--confirm")
+    conan_catalog._client.run("remove", str(rtl.ref), "--confirm")
     with pytest.raises(CatalogError):
         conan_catalog._client.graph(conan_catalog._package(macro.ref).recipe().directory)
 

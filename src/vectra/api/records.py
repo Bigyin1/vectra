@@ -33,39 +33,52 @@ class ComponentKind(str, Enum):
         return self in (ComponentKind.HARD_MACRO, ComponentKind.COMPILED_MEMORY)
 
 
-@dataclass(frozen=True, init=False)
+@dataclass(frozen=True)
 class Ref:
-    """Package coordinates independent of any client, cache or registry."""
+    """An exact Conan recipe reference with Vectra component and stage coordinates."""
 
-    namespace: str
-    component: str
-    team: str | None
-    type: str | None
-    version: str
-    package_name: str
-    revision: str | None
+    reference: str
 
-    def __init__(self, reference: str) -> None:
-        from .._internal.references import parse_package_name, to_conan_reference
+    def __post_init__(self) -> None:
+        from .._internal.references import validate_reference
 
         try:
-            logical, _, revision = reference.partition("#")
-            name, version = logical.split("/")
-            namespace, component, *representation = parse_package_name(name)
-            team, result_type = representation or (None, None)
-            object.__setattr__(self, "namespace", namespace)
-            object.__setattr__(self, "component", component)
-            object.__setattr__(self, "team", team)
-            object.__setattr__(self, "type", result_type)
-            object.__setattr__(self, "package_name", name)
-            object.__setattr__(self, "version", version)
-            object.__setattr__(self, "revision", revision or None)
-            if to_conan_reference(self) != reference:
-                raise ValueError("Noncanonical coordinates")
+            validate_reference(self.reference)
         except (ValueError, InvalidPackage) as error:
             raise InvalidPackage(
-                f"Expected namespace.component[.team.type]/version[#revision], got {reference!r}"
+                f"Expected namespace.component[.team.type]/version[#revision], "
+                f"got {self.reference!r}"
             ) from error
+
+    @property
+    def package_name(self) -> str:
+        return self.reference.partition("/")[0]
+
+    @property
+    def namespace(self) -> str:
+        return self.package_name.split(".", 1)[0]
+
+    @property
+    def component(self) -> str:
+        return self.package_name.split(".", 2)[1]
+
+    @property
+    def team(self) -> str | None:
+        stage = self.package_name.split(".")[2:]
+        return stage[0] if stage else None
+
+    @property
+    def type(self) -> str | None:
+        stage = self.package_name.split(".")[2:]
+        return stage[1] if stage else None
+
+    @property
+    def version(self) -> str:
+        return self.reference.partition("#")[0].partition("/")[2]
+
+    @property
+    def revision(self) -> str | None:
+        return self.reference.partition("#")[2] or None
 
     @classmethod
     def from_fields(  # noqa: PLR0913, PLR0917 - One argument per coordinate.
@@ -110,8 +123,7 @@ class Ref:
         return f"Ref({str(self)!r})"
 
     def __str__(self) -> str:
-        value = f"{self.package_name}/{self.version}"
-        return f"{value}#{self.revision}" if self.revision is not None else value
+        return self.reference
 
     def __lt__(self, other: Ref) -> bool:
         if not isinstance(other, Ref):
@@ -147,7 +159,7 @@ class Ref:
 
     def without_revision(self) -> Ref:
         """Return logical coordinates without a recipe revision."""
-        return Ref(str(self).partition("#")[0])
+        return Ref(self.reference.partition("#")[0])
 
 
 def _validate_lineage(
