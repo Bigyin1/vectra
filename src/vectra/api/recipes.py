@@ -14,8 +14,8 @@ from conan.tools.scm import Git  # type: ignore[import-untyped]
 
 from .._internal.dependency_graph import Graph
 from .._internal.recipe import publication_for
-from .._internal.rtl import PACKAGED_SOURCES_MANIFEST, RtlConfiguration
-from .._internal.rtl_manifest import Sources
+from .._internal.rtl.manifest import PACKAGED_SOURCES_MANIFEST, SourcesManifest
+from .._internal.rtl.metadata import RtlConfiguration
 from .errors import InvalidPackage
 from .records import JSON, ComponentKind, LocalRecord, Record, Ref
 from .rtl import RtlMetadata
@@ -322,13 +322,13 @@ class RtlRecipe(PackageRecipe):
         RtlConfiguration.from_payload({"rtl": rtl})
         return rtl
 
-    def _release_sources(self) -> Sources:
+    def _release_sources(self) -> SourcesManifest:
         root = Path(self.recipe_folder).resolve()
         manifest = self._artifact_paths().get(PACKAGED_SOURCES_MANIFEST)
         if not self.track_sources and manifest is not None:
             path = root / manifest
-            return Sources.load(path.parent.resolve(), manifest_path=path)
-        return Sources.load(root)
+            return SourcesManifest.load(path.parent.resolve(), manifest_path=path)
+        return SourcesManifest.load(root)
 
 
 __all__ = ["PackageRecipe", "RtlRecipe"]

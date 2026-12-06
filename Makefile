@@ -22,4 +22,4 @@ performance:
 	uv run --frozen pytest tests/performance -m performance --benchmark-json=.benchmarks/results.json
 
 sources-schema:
-	uv run --frozen python -c 'import json; from pathlib import Path; from vectra._internal.rtl_manifest import Sources; Path("schemas/sources.schema.json").write_text(json.dumps(Sources.model_json_schema(), indent=2) + "\n", encoding="utf-8")'
+	uv run --frozen python -c 'import json; from pathlib import Path; from vectra._internal.rtl.manifest import SourcesManifest; Path("schemas/sources.schema.json").write_text(json.dumps(SourcesManifest.model_json_schema(), indent=2) + "\n", encoding="utf-8")'

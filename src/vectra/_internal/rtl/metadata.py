@@ -1,4 +1,4 @@
-"""RTL release metadata and the roots of bundled simulation models."""
+"""Validate the RTL metadata stored in a published component."""
 
 from __future__ import annotations
 
@@ -8,11 +8,9 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError, model_validator
 from typing_extensions import Self
 
-from ..api.errors import InvalidPackage
-from ..api.records import ComponentKind, LocalRecord, Record
+from ...api.errors import InvalidPackage
+from ...api.records import ComponentKind, LocalRecord, Record
 
-SOURCES_MANIFEST = "sources.yaml"
-PACKAGED_SOURCES_MANIFEST = f"rtl/{SOURCES_MANIFEST}"
 Name = Annotated[str, StringConstraints(min_length=1)]
 
 

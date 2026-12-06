@@ -54,7 +54,7 @@ class RtlPackage:
     """
 
     def __init__(self, record: Record) -> None:
-        from .._internal.rtl import RtlConfiguration, is_packaged_rtl
+        from .._internal.rtl.metadata import RtlConfiguration, is_packaged_rtl
 
         git_rtl = record.ref.team in (None, "rtl") and record.has_source
         if not (git_rtl or is_packaged_rtl(record)):
@@ -119,7 +119,7 @@ class RtlPackage:
     ) -> SourceList:
         """Resolve this release's source list, optionally using the consumer's lockfile."""
         from .._internal.dependency_graph import Graph
-        from .._internal.rtl_sources import resolve_sources
+        from .._internal.rtl.inputs import resolve_sources
 
         graph = Graph(catalog, self.ref, lockfile=lockfile)
         return resolve_sources(graph, module, target, exclude_macros=exclude_macros)
@@ -144,7 +144,7 @@ def source_list(
     Published hard macros and compiled memories fix their top module and target.
     """
     from .._internal.dependency_graph import Graph
-    from .._internal.rtl_sources import resolve_sources
+    from .._internal.rtl.inputs import resolve_sources
 
     graph = Graph(catalog, project) if isinstance(project, Ref) else project._resolve(catalog)
     return resolve_sources(graph, top, target, exclude_macros=exclude_macros)
@@ -158,7 +158,7 @@ def testbench_sources(
     target: str | None = None,
 ) -> dict[str, SourceList]:
     """Prepare a separate invocation for an explicit top or each target top."""
-    from .._internal.rtl_sources import resolve_testbenches
+    from .._internal.rtl.inputs import resolve_testbenches
 
     return resolve_testbenches(project._resolve(catalog), module, target)
 
@@ -173,7 +173,7 @@ def macro_artifacts(
     Packaged files are downloaded individually. Paths to packaged and external
     files, including NFS paths, are available through Record.files.
     """
-    from .._internal.rtl_sources import resolve_macro_artifacts
+    from .._internal.rtl.inputs import resolve_macro_artifacts
 
     return resolve_macro_artifacts(catalog, sources, artifact_type)
 

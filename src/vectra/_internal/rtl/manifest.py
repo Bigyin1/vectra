@@ -10,8 +10,11 @@ import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import Self
 
-from ..api.errors import InvalidPackage
-from .rtl import SOURCES_MANIFEST, Name
+from ...api.errors import InvalidPackage
+from .metadata import Name
+
+SOURCES_MANIFEST = "sources.yaml"
+PACKAGED_SOURCES_MANIFEST = f"rtl/{SOURCES_MANIFEST}"
 
 HDL_SUFFIXES = {".sv", ".v"}
 _LISTED_HDL_SUFFIXES = HDL_SUFFIXES | {".svh"}
@@ -39,7 +42,7 @@ class Target(BaseModel):
     tops: list[Name] = Field(default_factory=list)
 
 
-class Sources(BaseModel):
+class SourcesManifest(BaseModel):
     """Common compile inputs and the targets available in a repository."""
 
     model_config = ConfigDict(

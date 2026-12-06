@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from tests.helpers import locked_recipe, write_rtl_recipe
-from vectra._internal.rtl_manifest import Sources
+from vectra._internal.rtl.manifest import SourcesManifest
 from vectra.api import rtl
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
@@ -230,4 +230,4 @@ def test_dependency_packages_and_local_packages_precede_other_rtl(
 
 def test_sources_schema_matches_manifest() -> None:
     schema = Path(__file__).resolve().parents[1] / "schemas/sources.schema.json"
-    assert json.loads(schema.read_text()) == Sources.model_json_schema()
+    assert json.loads(schema.read_text()) == SourcesManifest.model_json_schema()

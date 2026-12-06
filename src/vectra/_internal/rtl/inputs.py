@@ -1,4 +1,4 @@
-"""Collect declared RTL files and options from the resolved Conan graph."""
+"""Resolve source lists and macro artifacts from the Conan graph."""
 
 from __future__ import annotations
 
@@ -6,16 +6,16 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..api.errors import Conflict, InvalidPackage, NotFound
-from ..api.query import SearchQuery
-from ..api.records import LocalRecord, Record, Ref
-from ..api.rtl import SourceList
-from .dependency_graph import Graph
-from .rtl import PACKAGED_SOURCES_MANIFEST, RtlConfiguration, is_packaged_rtl
-from .rtl_manifest import HDL_SUFFIXES, Sources
+from ...api.errors import Conflict, InvalidPackage, NotFound
+from ...api.query import SearchQuery
+from ...api.records import LocalRecord, Record, Ref
+from ...api.rtl import SourceList
+from ..dependency_graph import Graph
+from .manifest import HDL_SUFFIXES, PACKAGED_SOURCES_MANIFEST, SourcesManifest
+from .metadata import RtlConfiguration, is_packaged_rtl
 
 if TYPE_CHECKING:
-    from ..api.catalog import Catalog
+    from ...api.catalog import Catalog
 
 
 def resolve_macro_artifacts(
@@ -128,7 +128,7 @@ def _declared_sources(
 
 def _component_sources(
     graph: Graph, record: LocalRecord | Record
-) -> tuple[Path, Sources, tuple[Path, ...]]:
+) -> tuple[Path, SourcesManifest, tuple[Path, ...]]:
     if is_packaged_rtl(record):
         installed = record if isinstance(record, LocalRecord) else graph.get((record.ref,))[0]
         return _packaged_sources(installed)
@@ -138,13 +138,15 @@ def _component_sources(
     if checkout.source is None:
         raise InvalidPackage(f"RTL component has no source checkout: {record.ref}")
     root = checkout.source.resolve()
-    return root, Sources.load(root), ()
+    return root, SourcesManifest.load(root), ()
 
 
-def _packaged_sources(record: LocalRecord | Record) -> tuple[Path, Sources, tuple[Path, ...]]:
+def _packaged_sources(
+    record: LocalRecord | Record,
+) -> tuple[Path, SourcesManifest, tuple[Path, ...]]:
     if manifest := record.files.get(PACKAGED_SOURCES_MANIFEST):
         root = manifest.parent.resolve()
-        return root, Sources.load(root, manifest_path=manifest), ()
+        return root, SourcesManifest.load(root, manifest_path=manifest), ()
     models = tuple(
         path.resolve()
         for name, path in record.files.items()
@@ -154,7 +156,7 @@ def _packaged_sources(record: LocalRecord | Record) -> tuple[Path, Sources, tupl
         raise InvalidPackage(f"RTL component {record.ref} has no models under rtl/")
     if missing := next((path for path in models if not path.is_file()), None):
         raise InvalidPackage(f"Missing RTL model {missing} for {record.ref}")
-    return models[0].parent, Sources(), models
+    return models[0].parent, SourcesManifest(), models
 
 
 def _target_name(record: LocalRecord | Record, requested: str | None) -> str | None:
