@@ -33,9 +33,22 @@ files. The same ordering applies to path lists inside targets.
 All relative paths, including those in targets and globs, start in the
 directory containing `sources.yaml`. Absolute paths and globs can point to
 shared models and include directories. Package
-globs select files and include directory globs select directories. Vectra
-places package files before the other HDL files, with dependency packages
-before their consumers' packages.
+globs select files and include directory globs select directories.
+
+## SystemVerilog package order
+
+List SystemVerilog package files in the `packages` field. Vectra places them before
+the remaining HDL files. Within each Conan component, Vectra uses package
+declarations and literal references such as `import types_pkg::*` and `types_pkg::word_t` to put each
+provider before its users. When several files are ready, the order in `packages`
+breaks the tie. Conan dependency order determines the order of the component
+groups.
+
+This scan reads the selected package files directly. The EDA tool handles
+preprocessing, including conditional branches, includes, and references it
+supplies itself. Use targets to select different package files when configurations
+declare alternative packages. Vectra reports duplicate declarations in
+different files of the same group and cycles between its files.
 
 ## Models on shared storage
 

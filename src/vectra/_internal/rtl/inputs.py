@@ -13,6 +13,7 @@ from ...api.rtl import SourceList
 from ..dependency_graph import Graph
 from .manifest import HDL_SUFFIXES, PACKAGED_SOURCES_MANIFEST, SourcesManifest, Target
 from .metadata import RtlConfiguration, is_packaged_rtl
+from .package_order import order_package_files
 
 if TYPE_CHECKING:
     from ...api.recipes import PackageRecipe
@@ -182,7 +183,8 @@ def _source_inputs(
     models: tuple[Path, ...],
     selected: Target,
 ) -> tuple[tuple[Path, ...], SourceList]:
-    return manifest.package_files(root, selected), SourceList(
+    packages = order_package_files(manifest.package_files(root, selected))
+    return packages, SourceList(
         files=models or manifest.compilation_files(root, selected),
         incdirs=manifest.include_dirs(root, selected),
         defines=tuple(manifest.defines + selected.defines),

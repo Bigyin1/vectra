@@ -192,6 +192,73 @@ def test_target_can_replace_the_sources_and_keep_the_packages(
         rtl.source_list(catalog, recipe, target="missing")
 
 
+def test_selected_packages_are_sorted_by_their_systemverilog_references(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": "sources: [top.sv]\npackages: [z.sv, a.sv, q.sv, b.sv, n.sv]\n",
+            "z.sv": r"""
+package automatic consumer;
+  import deps::*, \board.types ::FEATURE, std::*;
+  localparam int N = constants /* multiline
+    comment */ ::COUNT;
+endpackage
+""",
+            "a.sv": r"""
+package \board.types ;
+  // package consumer; import tail::*;
+  /* import consumer::*; */
+  localparam string MARKER = "import consumer::*; package deps; \"";
+  localparam int FEATURE = 1;
+endpackage
+`define TEXT(value) \
+    import consumer::*;
+package constants;
+  localparam int COUNT = 2;
+endpackage
+""",
+            "q.sv": "package deps; import constants::*; endpackage\n",
+            "b.sv": "package static base; endpackage\n",
+            "n.sv": "package tail; import consumer::*; endpackage\n",
+            "top.sv": "module top; endmodule\n",
+        },
+    )
+    files = rtl.source_list(catalog, locked_recipe(catalog, path)).files
+    assert tuple(file.name for file in files) == ("a.sv", "q.sv", "z.sv", "b.sv", "n.sv", "top.sv")
+
+
+@pytest.mark.parametrize(
+    ("second", "message"),
+    [
+        (
+            "package second; import first::*; endpackage",
+            "Cycle between SystemVerilog package files",
+        ),
+        ("package first; endpackage", "SystemVerilog package 'first' is in"),
+    ],
+    ids=("cycle", "duplicate-declaration"),
+)
+def test_package_order_errors_identify_the_files(tmp_path: Path, second: str, message: str) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": "sources: []\npackages: [first.sv, second.sv]\n",
+            "first.sv": "package first; import second::*; endpackage\n",
+            "second.sv": second,
+        },
+    )
+    with pytest.raises(InvalidPackage, match=message) as error:
+        rtl.source_list(catalog, locked_recipe(catalog, path))
+    assert "first.sv" in str(error.value)
+    assert "second.sv" in str(error.value)
+
+
 @pytest.mark.conan_remote
 def test_dependency_packages_and_local_packages_precede_other_rtl(
     conan_server: LocalServer, tmp_path: Path
@@ -201,8 +268,16 @@ def test_dependency_packages_and_local_packages_precede_other_rtl(
         env.package(
             Ref("ip.library/1.0"),
             sources={
-                "sources.yaml": "sources: [.]\npackages: [library_pkg.sv]\n",
-                "library_pkg.sv": "package library_pkg; endpackage\n",
+                "sources.yaml": "sources: [.]\npackages: [library_pkg.sv, library_types.sv]\n",
+                "library_pkg.sv": """
+package library_pkg;
+  import library_types::*;
+`ifdef TOOL_PROVIDES_LOCAL_TYPES
+  import local_types::*;
+`endif
+endpackage
+""",
+                "library_types.sv": "package library_types; endpackage\n",
                 "leaf.sv": "module leaf; endmodule\n",
             },
         )
@@ -214,14 +289,19 @@ def test_dependency_packages_and_local_packages_precede_other_rtl(
     write_files(
         root,
         {
-            "sources.yaml": "sources: [.]\npackages: [local_pkg.sv]\n",
-            "local_pkg.sv": "package local_pkg; import library_pkg::*; endpackage\n",
+            "sources.yaml": "sources: [.]\npackages: [local_pkg.sv, local_types.sv]\n",
+            "local_pkg.sv": (
+                "package local_pkg; import library_pkg::*, local_types::*; endpackage\n"
+            ),
+            "local_types.sv": "package local_types; endpackage\n",
             "top.sv": "module top; leaf u(); endmodule\n",
         },
     )
     sources = rtl.source_list(env.catalog, locked_recipe(env.catalog, path))
     assert tuple(file.name for file in sources.files) == (
+        "library_types.sv",
         "library_pkg.sv",
+        "local_types.sv",
         "local_pkg.sv",
         "leaf.sv",
         "top.sv",
