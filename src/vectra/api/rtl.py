@@ -42,6 +42,11 @@ class RtlMetadata:
     top: str | None = None
     target: str | None = None
 
+    def __post_init__(self) -> None:
+        for name, value in (("top", self.top), ("target", self.target)):
+            if value is not None and (not isinstance(value, str) or not value):
+                raise InvalidPackage(f"RTL {name} must be a non-empty string")
+
 
 class RtlPackage:
     """Typed access to a published or editable RTL source package.
@@ -51,14 +56,13 @@ class RtlPackage:
     """
 
     def __init__(self, record: Record) -> None:
-        from .._internal.rtl.metadata import RtlConfiguration, is_packaged_rtl
+        from .._internal.rtl.metadata import is_packaged_rtl, read_rtl_metadata
 
         git_rtl = record.ref.team in (None, "rtl") and record.has_source
         if not (git_rtl or is_packaged_rtl(record)):
             raise InvalidPackage(f"{record.ref} is not an RTL source package")
         self._record = record
-        config = RtlConfiguration.from_payload(record.payload)
-        self._metadata = RtlMetadata(config.top, config.target) if config is not None else None
+        self._metadata = read_rtl_metadata(record.payload)
 
     @property
     def component_kind(self) -> ComponentKind | None:

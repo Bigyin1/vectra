@@ -5,13 +5,15 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable
 from glob import escape
 from pathlib import Path
+from typing import Annotated
 
 import yaml  # type: ignore[import-untyped]
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from typing_extensions import Self
 
 from ...api.errors import InvalidPackage
-from .metadata import Name
+
+Name = Annotated[str, StringConstraints(min_length=1)]
 
 SOURCES_MANIFEST = "sources.yaml"
 PACKAGED_SOURCES_MANIFEST = f"rtl/{SOURCES_MANIFEST}"

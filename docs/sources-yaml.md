@@ -122,7 +122,13 @@ targets:
 Set `default_target` to select a target when the caller omits one. Without a
 default, the common sources are available directly.
 
-Defines apply to the entire tool invocation. Set compilation mode defines such
+Defines apply to the entire tool invocation. Vectra keeps the first occurrence
+of each distinct definition. When several components or target settings give
+one name different definitions (for example, `WIDTH=8` and `WIDTH=32`), Vectra
+logs a warning identifying the first component that supplied each definition.
+The tool receives both arguments in their original order.
+
+Set compilation mode defines such
 as `SIM` in the root project's target. A released hard macro's behavioral model
 must preserve its behavior under the parent's mode defines. Use SystemVerilog
 parameters for instance settings in soft IP. For example, two FIFO instances

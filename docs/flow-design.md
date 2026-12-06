@@ -55,6 +55,12 @@ stage dependencies, and shared requirements of the primary package. A later
 stage can therefore use the technology library selected by the RTL release
 even if it runs from a separate repository.
 
+`recipe.dependency_packages(catalog)` resolves the locked graph and returns the
+artifacts of the recipe's direct `upstream` and `requires_packages` inputs. For
+example, a stage that consumes a netlist can download that package while the
+transitive synthesis inputs remain in the registry. Workspace inputs use their
+local files.
+
 Conan recipe references (`name/version#RREV`) select dependencies and appear
 in lockfiles. Fetched artifacts expose the full Conan binary reference
 (`name/version#RREV:package_id#PREV`) as `Record.binary_ref`. Pass that reference

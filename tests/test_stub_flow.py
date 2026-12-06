@@ -127,19 +127,30 @@ def _check_local_stage(app: Typer, home: Path, command: str, recipe: Path) -> No
 def _check_incomplete_result(app: Typer, home: Path, recipe: Path) -> None:
     route = import_module("vectra_stub_flow.be.stages").RouteStage
     backend = import_module("vectra_stub_flow.be.packages")
-    with (
-        patch.object(route, "run", return_value={backend.BackendOutput.LEF: Path("soc.lef")}),
-        trace_operations() as trace,
-    ):
-        result = CliRunner().invoke(
-            app, ["--conan-home", str(home), "route", str(recipe), "--publish"]
-        )
-    assert result.exit_code == 1
-    assert (
-        "Stage 'route' is missing outputs: atpg-simulation-data, gds, liberty, routed-netlist"
-        in (result.stderr)
+    missing_file = recipe.parent / "missing.gds"
+    results = (
+        (
+            {backend.BackendOutput.LEF: Path("soc.lef")},
+            "Stage 'route' is missing outputs: atpg-simulation-data, gds, liberty, routed-netlist",
+        ),
+        (
+            dict.fromkeys(route.result.required_outputs, missing_file),
+            f"is not a regular file: {missing_file}",
+        ),
     )
-    assert not any(args[0] == "export-pkg" for args in trace.commands)
+    for outputs, expected in results:
+        for flags in ([], ["--publish"]):
+            with (
+                patch.object(route, "run", return_value=outputs) as run,
+                trace_operations() as trace,
+            ):
+                result = CliRunner().invoke(
+                    app, ["--conan-home", str(home), "route", str(recipe), *flags]
+                )
+            run.assert_called_once()
+            assert result.exit_code == 1
+            assert expected in result.stderr
+            assert not any(args[0] == "export-pkg" for args in trace.commands)
 
 
 def _commit_stage_lock(catalog: Catalog, recipe: Path, team: str) -> None:
@@ -259,7 +270,7 @@ def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
     dft = import_module("vectra_stub_flow.dft.packages")
     route = backend.BackendResultPackage(reader.get(refs["route"]))
     assert route.rtl_ref == refs["rtl"]
-    assert route.team is import_module("vectra_stub_flow.packages").Team.BE
+    assert route.stage.team is import_module("vectra_stub_flow.packages").Team.BE
     assert route.routed_netlist.name == "routed.v"
     receipt = json.loads(route.gds.read_text())
     assert receipt["tool_inputs"]["netlist"] == "netlist.v"
@@ -560,6 +571,25 @@ def test_scan_tcl_stage_runs_with_typed_netlist_input(tmp_path: Path) -> None:
     assert outputs.keys() == {dft.DftOutput.SCAN_TCL}
     receipt = json.loads(outputs[dft.DftOutput.SCAN_TCL].read_text())
     assert receipt["tool_inputs"] == {"netlist": netlist.name}
+
+
+@pytest.mark.usefixtures("stub_clis")
+def test_stage_accepts_unmounted_external_output_by_absolute_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scan_stage = import_module("vectra_stub_flow.dft.stages").ScanTclStage
+    scan_tcl = import_module("vectra_stub_flow.dft.packages").DftOutput.SCAN_TCL
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    context = scan_stage(catalog, Ref("demo.cpu/1.0#aaa"), {}, (), tmp_path / "conan.lock")
+    monkeypatch.setattr(scan_stage.result, "external_outputs", frozenset({scan_tcl}))
+    nfs_path = tmp_path / "unmounted" / "scan.tcl"
+    with patch.object(scan_stage, "run", return_value={scan_tcl: nfs_path}):
+        assert context._checked_outputs(tmp_path) == {scan_tcl: nfs_path}
+    with (
+        patch.object(scan_stage, "run", return_value={scan_tcl: Path("scan.tcl")}),
+        pytest.raises(InvalidPackage, match="requires an absolute path"),
+    ):
+        context._checked_outputs(tmp_path)
 
 
 @pytest.mark.conan_remote

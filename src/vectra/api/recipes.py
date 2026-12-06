@@ -14,7 +14,6 @@ from conan.tools.scm import Git  # type: ignore[import-untyped]
 from .._internal.dependency_graph import Graph
 from .._internal.publication import PackageInput, publication_for, publish
 from .._internal.rtl.manifest import PACKAGED_SOURCES_MANIFEST, SourcesManifest, Target
-from .._internal.rtl.metadata import RtlConfiguration
 from .errors import InvalidPackage
 from .records import JSON, ComponentKind, Record, Ref
 from .rtl import RtlMetadata
@@ -108,9 +107,12 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         return (*self._upstream_refs, *additional)
 
     def dependency_packages(self, catalog: Catalog) -> dict[Ref, Record]:
-        """Get direct inputs with their resolved revisions using the project lockfile."""
+        """Resolve the locked graph and fetch artifacts only for direct inputs."""
         refs = self._references
-        return dict(zip(refs, self._resolve(catalog).get(refs), strict=True)) if refs else {}
+        if not refs:
+            return {}
+        graph = self._resolve(catalog)
+        return {ref: graph.artifact(ref) for ref in refs}
 
     @property
     def lockfile(self) -> Path:
@@ -299,7 +301,6 @@ class RtlRecipe(PackageRecipe):
         rtl: dict[str, JSON] = {"target": target}
         if top is not None:
             rtl["top"] = top
-        RtlConfiguration.from_payload({"rtl": rtl})
         return rtl
 
     def _release_target(

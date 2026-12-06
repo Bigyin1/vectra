@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -12,7 +14,7 @@ from ...api.records import ComponentKind, Record, Ref
 from ...api.rtl import SourceList
 from ..dependency_graph import Graph
 from .manifest import HDL_SUFFIXES, PACKAGED_SOURCES_MANIFEST, SourcesManifest, Target
-from .metadata import RtlConfiguration, is_packaged_rtl
+from .metadata import is_packaged_rtl, read_rtl_metadata
 from .package_order import order_package_files
 
 if TYPE_CHECKING:
@@ -29,7 +31,7 @@ def resolve_sources(
 ) -> SourceList:
     sources = _collect_sources(graph, target, exclude_macros=exclude_macros, recipe=recipe)
     payload = recipe._package_payload() if recipe is not None else graph.record.payload
-    configuration = RtlConfiguration.from_payload(payload)
+    configuration = read_rtl_metadata(payload)
     default = configuration.top if configuration is not None else None
     tops: tuple[str, ...]
     if recipe is None and _is_macro_primary(graph.record):
@@ -59,25 +61,44 @@ def _collect_sources(
     packages: list[Path] = []
     files: list[Path] = []
     incdirs: list[Path] = []
-    defines: list[str] = []
+    defines: dict[Ref, tuple[str, ...]] = {}
     for record in dependencies:
         package_files, sources = _declared_sources(materialized[record.ref])
         packages.extend(package_files)
         files.extend(sources.files)
         incdirs.extend(sources.incdirs)
-        defines.extend(sources.defines)
+        defines[record.ref] = sources.defines
     package_files, root = (
         _declared_sources(materialized[graph.root_ref], target)
         if recipe is None
         else _working_sources(recipe, target)
     )
+    defines[graph.root_ref] = root.defines
     return SourceList(
         files=tuple(dict.fromkeys((*packages, *package_files, *files, *root.files))),
         incdirs=tuple(dict.fromkeys((*incdirs, *root.incdirs))),
-        defines=tuple(dict.fromkeys((*defines, *root.defines))),
+        defines=_merge_defines(defines),
         macros=macros,
         tops=root.tops,
     )
+
+
+def _merge_defines(groups: Mapping[Ref, tuple[str, ...]]) -> tuple[str, ...]:
+    origins: dict[str, Ref] = {}
+    for ref, definitions in groups.items():
+        for definition in definitions:
+            origins.setdefault(definition, ref)
+
+    variants: dict[str, list[str]] = defaultdict(list)
+    for definition in origins:
+        variants[definition.partition("=")[0]].append(definition)
+    for name, definitions_for_name in variants.items():
+        if len(definitions_for_name) > 1:
+            details = ", ".join(f"{value!r} ({origins[value]})" for value in definitions_for_name)
+            logging.getLogger(__name__).warning(
+                "Conflicting RTL definitions for %s: %s", name, details
+            )
+    return tuple(origins)
 
 
 def _fetch_sources(
@@ -129,7 +150,7 @@ def _rtl_children(graph: Graph, ref: Ref) -> tuple[Record, ...]:
 def _working_sources(
     recipe: PackageRecipe, target: str | None
 ) -> tuple[tuple[Path, ...], SourceList]:
-    configuration = RtlConfiguration.from_payload(recipe._package_payload())
+    configuration = read_rtl_metadata(recipe._package_payload())
     name = target if target is not None else configuration.target if configuration else None
     models: tuple[Path, ...]
     if recipe.track_sources:
@@ -149,7 +170,7 @@ def _working_sources(
 def _declared_sources(
     record: Record, target: str | None = None
 ) -> tuple[tuple[Path, ...], SourceList]:
-    configuration = RtlConfiguration.from_payload(record.payload)
+    configuration = read_rtl_metadata(record.payload)
     default = configuration.target if configuration is not None else None
     if target is not None and _is_macro_primary(record) and target != default:
         raise InvalidPackage(f"Hard macro {record.ref} fixes RTL target {default!r}")

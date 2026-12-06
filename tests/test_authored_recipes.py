@@ -10,6 +10,8 @@ from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_git import git_repository, git_upstream
 from tests.fixture_publication import create_lockfile, publish
 from tests.helpers import locked_recipe, write_rtl_recipe
+from tests.operation_trace import trace_operations
+from tests.sandbox import Sandbox
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
@@ -17,6 +19,7 @@ from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
 from vectra.api.rtl import RtlMetadata, RtlPackage, source_list
 from vectra.api.workspace import Workspace
+from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
 _RTL = """\
@@ -121,7 +124,7 @@ def test_authored_recipe_requires_an_explicit_lockfile(tmp_path: Path) -> None:
 
 
 @pytest.mark.conan_remote
-def test_authored_recipe_reuses_lockfile_for_install_and_publication(
+def test_authored_recipe_reuses_lockfile_for_direct_inputs_and_publication(
     catalog: Catalog, tmp_path: Path
 ) -> None:
     dependency = Ref("demo.support/1.0")
@@ -151,7 +154,6 @@ class Design(PackageRecipe):
 
     with (
         patch.object(catalog._client, "save_lockfile", side_effect=AssertionError("Lock write")),
-        patch.object(catalog._client, "install", wraps=catalog._client.install) as install,
         patch.object(
             catalog._client, "export_package", wraps=catalog._client.export_package
         ) as export,
@@ -160,12 +162,43 @@ class Design(PackageRecipe):
         recipe.publish(catalog)
     assert installed.ref == first.ref
     assert installed.files[artifact.name].read_text() == "original"
-    assert install.call_args.kwargs["lockfile"] == recipe.lockfile
     assert export.call_args.kwargs["lockfile"] == recipe.lockfile
     assert recipe.lockfile.read_bytes() == lock
 
     create_lockfile(catalog, recipe.lockfile.parent)
     assert recipe.dependency_packages(catalog)[dependency].ref == second.ref
+
+
+@pytest.mark.conan_remote
+def test_stage_inputs_fetch_only_direct_artifacts_from_a_cold_cache(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    env = Sandbox(conan_server, tmp_path / "stage-inputs")
+    library = env.publish(env.package(Ref("demo.techlib/1.0"), files={"cells.gds": "layout"}))
+    netlist = env.publish(
+        env.package(Ref("demo.soc.be.netlist/1.0"), files={"soc.v": "netlist"}),
+        dependencies=(library.ref,),
+    )
+    scripts = env.publish(env.package(Ref("demo.scripts/1.0"), files={"scan.tcl": "script"}))
+    path = tmp_path / "conanfile.py"
+    path.write_text("""from vectra.api.recipes import PackageRecipe
+
+class Scan(PackageRecipe):
+    name = "demo.soc.dft.scan"
+    upstream = {"synth": "demo.soc.be.netlist/1.0"}
+    requires_packages = ("demo.scripts/1.0",)
+""")
+    create_lockfile(env.catalog, path.parent)
+    reader = env.new_catalog()
+    recipe = reader.read_recipe(path)
+    with trace_operations() as trace:
+        inputs = recipe.dependency_packages(reader)
+
+    assert inputs[netlist.ref.without_revision()].files["soc.v"].read_text() == "netlist"
+    assert inputs[scripts.ref.without_revision()].files["scan.tcl"].read_text() == "script"
+    assert sum(cmd[:2] == ("graph", "info") for cmd in trace.commands) == 1
+    assert trace.package_downloads == 2
+    assert trace.installs == 0
 
 
 @pytest.mark.conan_remote

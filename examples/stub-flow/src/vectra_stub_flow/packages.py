@@ -66,8 +66,6 @@ class ToolPackage:
     """A tool stage result with typed access to its published files."""
 
     stage: ClassVar[StageName]
-    team: ClassVar[Team]
-    artifact_type: ClassVar[ArtifactType | None]
     required_outputs: ClassVar[frozenset[OutputKind]]
     external_outputs: ClassVar[frozenset[OutputKind]] = frozenset()
 

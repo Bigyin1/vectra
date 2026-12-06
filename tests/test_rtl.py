@@ -13,7 +13,7 @@ from tests.sandbox import Sandbox
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage, NotFound
 from vectra.api.recipes import PackageRecipe
-from vectra.api.records import ComponentKind, Record, Ref
+from vectra.api.records import JSON, ComponentKind, Record, Ref
 from vectra.api.rtl import RtlMetadata, RtlPackage, source_list
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -26,6 +26,13 @@ from vectra.testing.configuration import configured_home
 def test_rtl_package_rejects_non_rtl_records(ref: str, has_source: bool) -> None:
     with pytest.raises(InvalidPackage, match="is not an RTL source package"):
         RtlPackage(Record(Ref(ref), has_source=has_source))
+
+
+@pytest.mark.parametrize("data", [{"top": ""}, {"target": 123}, {"variant": "debug"}, None])
+def test_published_rtl_metadata_rejects_malformed_fields(data: JSON) -> None:
+    record = Record(Ref("ip.cpu/1.0"), {"rtl": data}, has_source=True)
+    with pytest.raises(InvalidPackage, match="RTL"):
+        RtlPackage(record)
 
 
 def test_rtl_recipe_requires_a_macro_top(tmp_path: Path) -> None:

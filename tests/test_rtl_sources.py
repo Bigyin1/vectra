@@ -14,6 +14,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
+from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
@@ -190,6 +191,43 @@ def test_target_can_replace_the_sources_and_keep_the_packages(
     )
     with pytest.raises(InvalidPackage, match="Unknown RTL target 'missing'"):
         rtl.source_list(catalog, recipe, target="missing")
+
+
+def test_conflicting_defines_warn_and_preserve_tool_arguments(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    library = tmp_path / "library"
+    write_rtl_recipe(library, Ref("ip.library/1.0"))
+    (library / "sources.yaml").write_text("defines: [WIDTH=8, FLAG, 'EXPR=a=b']\n")
+    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace.add(library)
+    monkeypatch.chdir(workspace.path.parent)
+
+    root = tmp_path / "top"
+    path = write_rtl_recipe(
+        root, Ref("ip.top/1.0"), '    requires_packages = ("ip.library/1.0",)\n'
+    )
+    (root / "sources.yaml").write_text(
+        "defines: [WIDTH=8, FLAG, 'EXPR=a=b']\n"
+        "targets: {sim: {defines: [WIDTH=32, FLAG=0, WIDTH=32]}}\n"
+    )
+    recipe = locked_recipe(catalog, path)
+    assert rtl.source_list(catalog, recipe).defines == ("WIDTH=8", "FLAG", "EXPR=a=b")
+    assert not caplog.messages
+
+    assert rtl.source_list(catalog, recipe, target="sim").defines == (
+        "WIDTH=8",
+        "FLAG",
+        "EXPR=a=b",
+        "WIDTH=32",
+        "FLAG=0",
+    )
+    assert caplog.messages == [
+        "Conflicting RTL definitions for WIDTH: 'WIDTH=8' (ip.library/1.0), "
+        "'WIDTH=32' (ip.top/1.0)",
+        "Conflicting RTL definitions for FLAG: 'FLAG' (ip.library/1.0), 'FLAG=0' (ip.top/1.0)",
+    ]
 
 
 def test_selected_packages_are_sorted_by_their_systemverilog_references(tmp_path: Path) -> None:

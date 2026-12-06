@@ -201,7 +201,10 @@ vectra-stub-be --conan-home path/to/conan-home synth \
 
 Add `--publish` to publish a stage result for downstream consumers. Use this
 flag for each DFT and backend stage when publishing the CPU and SoC routes.
-Both modes resolve the stage's inputs through its `conan.lock`.
+Both modes resolve inputs through the stage's `conan.lock` and check that
+the tool returned all required output roles. Packaged outputs must exist as
+regular files. For shared-storage outputs, the CLI checks the absolute path
+without opening the file, so a worker can run this check without the mount.
 
 With the Conan home configured,
 `vectra-stub-workspace open demo.soc.be.netlist/1.0` opens the backend

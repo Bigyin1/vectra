@@ -58,6 +58,22 @@ class StageContext(ABC):
     def run(self, directory: Path) -> dict[OutputKind, Path]:
         """Produce output files and return their roles and paths."""
 
+    def _checked_outputs(self, directory: Path) -> dict[OutputKind, Path]:
+        outputs = self.run(directory)
+        missing = self.result.required_outputs.difference(outputs)
+        if missing:
+            names = ", ".join(sorted(role.value for role in missing))
+            raise InvalidPackage(f"Stage {self.result.stage.value!r} is missing outputs: {names}")
+        for role, path in outputs.items():
+            if role in self.result.external_outputs:
+                if not path.is_absolute():
+                    raise InvalidPackage(
+                        f"External output {role.value!r} requires an absolute path"
+                    )
+            elif not path.expanduser().is_file():
+                raise InvalidPackage(f"Output {role.value!r} is not a regular file: {path}")
+        return outputs
+
     def _extra_input_metadata(self) -> dict[str, JSON]:
         """Add stage-specific fields to the lint and publication reports."""
         return {}
@@ -153,7 +169,7 @@ def run_stage(
     build_root = recipe.lockfile.parent / ".build"
     build_root.mkdir(parents=True, exist_ok=True)
     directory = Path(mkdtemp(prefix=f"{expected}-", dir=build_root))
-    outputs = context.run(directory)
+    outputs = context._checked_outputs(directory)
     return {
         "stage": expected,
         "outputs": {role.value: str(path) for role, path in outputs.items()},
@@ -181,13 +197,7 @@ def _publish_stage(recipe: PackageRecipe, context: StageContext) -> Record:
     )
     with TemporaryDirectory(prefix="vectra-stub-stage-") as temporary:
         directory = Path(temporary)
-        outputs = context.run(directory)
-        missing = context.result.required_outputs.difference(outputs)
-        if missing:
-            names = ", ".join(sorted(role.value for role in missing))
-            raise InvalidPackage(
-                f"Stage {context.result.stage.value!r} is missing outputs: {names}"
-            )
+        outputs = context._checked_outputs(directory)
         roles, files, external_names = _stage_outputs(outputs, context.result)
         if any(files[name].is_relative_to(directory) for name in external_names):
             raise InvalidPackage(
