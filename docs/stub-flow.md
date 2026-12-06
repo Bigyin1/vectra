@@ -15,6 +15,14 @@ DFT simulation uses the routed netlist and the ATPG simulation data from the
 backend result.
 
 ```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    curve: linear
+  elk:
+    lineHops: arc
+---
 flowchart TD
     rtl["RTL · publish<br/>Package with a Git commit"]
     dft_rtl["DFT · dft-rtl<br/>dft.sv"]
@@ -44,6 +52,17 @@ testbench instantiates `demo_inverter`. The technology package supplies its
 RTL model as part of the compilation inputs.
 
 ```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    curve: linear
+  elk:
+    lineHops: arc
+  # Keep physical-view links dotted when they carry an ELK line hop.
+  themeCSS: |
+    .edge-pattern-dotted { stroke-dasharray: 2 2 !important; }
+---
 flowchart LR
     stdlib["stdlib<br/>Soft IP"]
     irq["irq-router<br/>Soft IP"]

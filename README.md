@@ -18,6 +18,14 @@ primary packages. Their RTL models and physical views can be packaged or
 stored on NFS.
 
 ```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    curve: linear
+  elk:
+    lineHops: arc
+---
 flowchart LR
     soft["Soft IP"]
     memory["Compiled SRAM"]

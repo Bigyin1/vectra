@@ -22,6 +22,14 @@ defines each stage's package name and the artifacts it contains. Consumers can
 construct the stage reference from the component and release version.
 
 ```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    curve: linear
+  elk:
+    lineHops: arc
+---
 flowchart LR
     subgraph rtl_repo["RTL repository"]
         rtl["Primary RTL package"]
@@ -99,6 +107,14 @@ release CI lint step with `--target synth` and the published top as
 `--module <release-top>`. Local lint can select any top.
 
 ```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    curve: linear
+  elk:
+    lineHops: arc
+---
 flowchart LR
     rtl["Locked RTL release"]
     soft["Soft IP RTL"]
