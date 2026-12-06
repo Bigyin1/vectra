@@ -6,26 +6,30 @@ from unittest.mock import patch
 
 import pytest
 
-from vectra._internal.dependency_graph import Graph
+from tests.graph_helpers import Graph
+from vectra._internal.publication import PackageInput, publish
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
-from vectra.api.records import LocalRecord, Ref
+from vectra.api.records import Ref
 from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_metadata_access_reads_the_captured_diamond_without_io(catalog: Catalog) -> None:
-    leaf = catalog.publish(
-        FIXTURE_RECIPE, LocalRecord(Ref.from_fields("soc", "leaf", "rtl", "default", "1.0"))
-    )
-    parent = catalog.publish(
+    leaf = publish(
+        catalog,
         FIXTURE_RECIPE,
-        LocalRecord(Ref.from_fields("soc", "parent", "rtl", "default", "1.0")),
+        PackageInput(Ref.from_fields("soc", "leaf", "rtl", "default", "1.0")),
+    )
+    parent = publish(
+        catalog,
+        FIXTURE_RECIPE,
+        PackageInput(Ref.from_fields("soc", "parent", "rtl", "default", "1.0")),
         dependencies=(leaf.ref,),
     )
-    local = LocalRecord(Ref.from_fields("soc", "top", "rtl", "default", "1.0"), {"root": True})
+    local = PackageInput(Ref.from_fields("soc", "top", "rtl", "default", "1.0"), {"root": True})
     graph = Graph(catalog, local, dependencies=(parent.ref, leaf.ref))
-    newer = catalog.publish(
-        FIXTURE_RECIPE, LocalRecord(leaf.ref.without_revision(), {"generation": 2})
+    newer = publish(
+        catalog, FIXTURE_RECIPE, PackageInput(leaf.ref.without_revision(), {"generation": 2})
     )
     with patch.object(
         catalog._client, "run", side_effect=AssertionError("Metadata must not call Conan")
@@ -40,7 +44,6 @@ def test_metadata_access_reads_the_captured_diamond_without_io(catalog: Catalog)
                 operation(newer.ref)
             with pytest.raises(InvalidPackage, match="Unknown reference"):
                 operation(Ref.from_fields("soc", "absent", "rtl", "default", "1.0"))
-        snapshot = graph.info(local.ref)
-        assert isinstance(snapshot, LocalRecord)
-        snapshot.payload = {"edited": True}
-        assert graph.info(local.ref) is local and local.payload == {"edited": True}
+        assert graph.root_ref == local.ref
+        with pytest.raises(InvalidPackage, match="Unknown reference"):
+            graph.info(local.ref)

@@ -7,8 +7,9 @@ from pathlib import Path
 
 import pytest
 
+from vectra._internal.publication import PackageInput, publish
 from vectra.api.catalog import Catalog
-from vectra.api.records import LocalRecord, Record, Ref
+from vectra.api.records import Record, Ref
 from vectra.testing.catalog import FIXTURE_RECIPE
 
 
@@ -33,7 +34,7 @@ def test_installed_paths_and_payload_are_detached_and_read_only(tmp_path: Path) 
 
 @pytest.mark.parametrize("name,path", [("lib", Path("relative")), ("", Path("/data/lib"))])
 def test_package_file_input_validation_belongs_to_caller(name: str, path: Path) -> None:
-    record = LocalRecord(Ref.from_fields("soc", "cpu", "be", "lib-lef", "4.0"), files={name: path})
+    record = PackageInput(Ref.from_fields("soc", "cpu", "be", "lib-lef", "4.0"), files={name: path})
     assert record.files == {name: path}
     assert (
         Record(record.ref, file_names=(name,))._with_contents(files=record.files).files
@@ -43,13 +44,13 @@ def test_package_file_input_validation_belongs_to_caller(name: str, path: Path) 
 
 @pytest.mark.parametrize("paths", [{"lib": "relative/path"}, {"": "/unmounted/data"}])
 def test_external_paths_are_opaque_payload(catalog: Catalog, paths: dict[str, str]) -> None:
-    local = LocalRecord(
+    local = PackageInput(
         Ref.from_fields("soc", "cpu", "be", "lib-lef", "4.0"),
         payload={"resources": paths},
     )
-    record = catalog.publish(FIXTURE_RECIPE, local)
+    record = publish(catalog, FIXTURE_RECIPE, local)
     assert catalog.get(record.ref).payload == {"resources": paths}
     assert not hasattr(local, "nfs")
     assert not hasattr(record, "nfs")
-    assert "nfs" not in json.loads(local.to_json())
+    assert "nfs" not in local._metadata()
     assert "nfs" not in record.to_dict()

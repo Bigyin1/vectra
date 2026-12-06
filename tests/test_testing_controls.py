@@ -4,8 +4,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.graph_helpers import Graph
 from tests.operation_trace import trace_operations
-from vectra._internal.dependency_graph import Graph
+from vectra._internal.publication import publish
 from vectra.api.errors import CatalogError
 from vectra.api.query import SearchQuery
 from vectra.testing import LocalServer, Sandbox, local_server
@@ -18,19 +19,19 @@ def test_stop_start_restart_keep_registry_identity_and_recover(tmp_path: Path) -
     with local_server(tmp_path / "server") as server:
         env = Sandbox(server, tmp_path / "fixtures")
         catalog = env.new_catalog(timeout=0.2)
-        published = catalog.publish(
-            FIXTURE_RECIPE, env.package(env.ref("cpu"), files={"result": "result"})
+        published = publish(
+            catalog, FIXTURE_RECIPE, env.package(env.ref("cpu"), files={"result": "result"})
         )
         identity = (server.url, server.password)
         server.stop()
         server.stop()
         assert not server.running
         with pytest.raises(CatalogError):
-            catalog.search_refs(SearchQuery())
+            catalog._search_refs(SearchQuery())
         server.start()
         server.start()
         assert server.running and (server.url, server.password) == identity
-        assert catalog.search_refs(SearchQuery()) == (published.ref,)
+        assert catalog._search_refs(SearchQuery()) == (published.ref,)
         server.restart()
         assert (server.url, server.password) == identity
         assert env.new_catalog().get(published.ref).files["result"].read_text() == "result"
@@ -43,7 +44,8 @@ def test_operation_trace_counts_real_fetch_then_cached_reuse(
 ) -> None:
     env = Sandbox(conan_server, tmp_path)
     publisher = env.catalog
-    published = publisher.publish(
+    published = publish(
+        publisher,
         FIXTURE_RECIPE,
         env.package(
             env.ref("cpu"),
@@ -74,11 +76,11 @@ def test_trace_restores_instrumentation_after_exception_and_retains_counts(
     env = Sandbox(conan_server, tmp_path)
     catalog = env.catalog
     with pytest.raises(RuntimeError, match="caller failed"), trace_operations() as trace:
-        assert catalog.search_refs(SearchQuery()) == ()
+        assert catalog._search_refs(SearchQuery()) == ()
         raise RuntimeError("caller failed")
     before = trace.commands
     assert before
-    catalog.search_refs(SearchQuery())
+    catalog._search_refs(SearchQuery())
     assert trace.commands == before
 
 

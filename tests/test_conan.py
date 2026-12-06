@@ -9,9 +9,10 @@ from pathlib import Path
 import pytest
 import yaml  # type: ignore[import-untyped]
 
+from tests.graph_helpers import Graph
 from tests.helpers import local_record, resolve_published
 from tests.native_recipes import LocalRecipe
-from vectra._internal.dependency_graph import Graph
+from vectra._internal.publication import publish
 from vectra._internal.references import (
     from_conan_reference,
     to_conan_reference,
@@ -74,7 +75,7 @@ def test_publish_uses_one_export_pkg_without_graph_or_export_commands(
         return original_run(*arguments)
 
     monkeypatch.setattr(conan_catalog._client, "run", track)
-    published = conan_catalog.publish(FIXTURE_RECIPE, local_record(record()))
+    published = publish(conan_catalog, FIXTURE_RECIPE, local_record(record()))
     assert published.ref.without_revision() == record().ref
     assert sum(arguments[0] == "export-pkg" for arguments in operations) == 1
     assert not any(arguments[0] == "export" for arguments in operations)
@@ -89,21 +90,22 @@ def test_publish_does_not_scan_unrelated_packages(conan_catalog: Catalog, tmp_pa
         '    name = "external.vendor.library.helper"\n    version = "1.0"\n'
     )
     conan_catalog._client.export(foreign)
-    published = conan_catalog.publish(FIXTURE_RECIPE, local_record(record()))
+    published = publish(conan_catalog, FIXTURE_RECIPE, local_record(record()))
     assert conan_catalog.get(Ref.from_fields(**published.ref.to_dict())) == published
 
 
 def test_publish_rejects_invalid_resolved_metadata_before_exporting(
     conan_catalog: Catalog,
 ) -> None:
-    dependency = conan_catalog.publish(FIXTURE_RECIPE, local_record(record()))
+    dependency = publish(conan_catalog, FIXTURE_RECIPE, local_record(record()))
     directory = conan_catalog._package(dependency.ref).recipe().directory
     path = directory / "conandata.yml"
     data = yaml.safe_load(path.read_text())
     data["vectra"] = []
     path.write_text(yaml.safe_dump(data))
     with pytest.raises(InvalidPackage, match="metadata must be a mapping"):
-        conan_catalog.publish(
+        publish(
+            conan_catalog,
             FIXTURE_RECIPE,
             local_record(record("be", package_type="lib-lef")),
             dependencies=(dependency.ref,),
@@ -118,8 +120,8 @@ def test_conan_round_trip_search_and_project_lockfile(
         record("be", "4.0", package_type="lib-lef"),
     )
     catalog = conan_catalog
-    rtl = catalog.publish(FIXTURE_RECIPE, local_record(rtl))
-    be = catalog.publish(FIXTURE_RECIPE, local_record(be), dependencies=(rtl.ref,))
+    rtl = publish(catalog, FIXTURE_RECIPE, local_record(rtl))
+    be = publish(catalog, FIXTURE_RECIPE, local_record(be), dependencies=(rtl.ref,))
     stored = catalog.get(Ref.from_fields(**rtl.ref.to_dict()))
     assert stored.payload == {"files": ("cpu.rtl",)}
     assert catalog.get(Ref.from_fields(**be.ref.to_dict())).ref == be.ref
@@ -146,10 +148,12 @@ def test_conan_round_trip_search_and_project_lockfile(
         dependencies=(be.ref,),
     ).create_lockfile(tmp_path / "workspace/conan.lock")
     assert lockfile.is_file()
-    assert resolve_published(catalog, be.ref, lockfile=lockfile) == expected
-    catalog.publish(FIXTURE_RECIPE, local_record(record(version="2.0")))
-    assert resolve_published(catalog, be.ref) == expected
-    assert catalog.publish(FIXTURE_RECIPE, local_record(be), dependencies=(rtl.ref,)) == be
+    locked = resolve_published(catalog, be.ref, lockfile=lockfile)
+    assert locked.records == expected.records and locked.edges == expected.edges
+    publish(catalog, FIXTURE_RECIPE, local_record(record(version="2.0")))
+    resolved = resolve_published(catalog, be.ref)
+    assert resolved.records == expected.records and resolved.edges == expected.edges
+    assert publish(catalog, FIXTURE_RECIPE, local_record(be), dependencies=(rtl.ref,)) == be
     with pytest.raises(NotFound):
         catalog.get(Ref.from_fields(**record(name="missing").ref.to_dict()))
 
@@ -160,11 +164,11 @@ def test_conan_rejects_conflicting_direct_requirements(conan_catalog: Catalog) -
         record(),
         record(version="2.0"),
     )
-    first = conan_catalog.publish(FIXTURE_RECIPE, local_record(first))
-    second = conan_catalog.publish(FIXTURE_RECIPE, local_record(second))
+    first = publish(conan_catalog, FIXTURE_RECIPE, local_record(first))
+    second = publish(conan_catalog, FIXTURE_RECIPE, local_record(second))
     with pytest.raises(CatalogError):
-        root = conan_catalog.publish(
-            FIXTURE_RECIPE, local_record(root), dependencies=(first.ref, second.ref)
+        root = publish(
+            conan_catalog, FIXTURE_RECIPE, local_record(root), dependencies=(first.ref, second.ref)
         )
     assert (
         conan_catalog.get(Ref.from_fields(**first.ref.to_dict())),
@@ -179,13 +183,13 @@ def test_native_conan_diamond_conflict_is_a_domain_error(conan_catalog: Catalog)
         record(name="right"),
     )
     first, second = record(), record(version="2.0")
-    first = conan_catalog.publish(FIXTURE_RECIPE, local_record(first))
-    second = conan_catalog.publish(FIXTURE_RECIPE, local_record(second))
-    left = conan_catalog.publish(FIXTURE_RECIPE, local_record(left), dependencies=(first.ref,))
-    right = conan_catalog.publish(FIXTURE_RECIPE, local_record(right), dependencies=(second.ref,))
+    first = publish(conan_catalog, FIXTURE_RECIPE, local_record(first))
+    second = publish(conan_catalog, FIXTURE_RECIPE, local_record(second))
+    left = publish(conan_catalog, FIXTURE_RECIPE, local_record(left), dependencies=(first.ref,))
+    right = publish(conan_catalog, FIXTURE_RECIPE, local_record(right), dependencies=(second.ref,))
     with pytest.raises(Conflict):
-        root = conan_catalog.publish(
-            FIXTURE_RECIPE, local_record(root), dependencies=(left.ref, right.ref)
+        root = publish(
+            conan_catalog, FIXTURE_RECIPE, local_record(root), dependencies=(left.ref, right.ref)
         )
     assert (
         conan_catalog.get(Ref.from_fields(**left.ref.to_dict())),
@@ -198,7 +202,7 @@ def test_external_ci_recipe_is_readable(conan_catalog: Catalog, tmp_path: Path) 
         record(),
         record("be", "4.0", package_type="lib-lef"),
     )
-    rtl = conan_catalog.publish(FIXTURE_RECIPE, local_record(rtl))
+    rtl = publish(conan_catalog, FIXTURE_RECIPE, local_record(rtl))
     build = tmp_path / "external-ci"
     LocalRecipe(local_record(be), (to_conan_reference(rtl.ref),)).write(build)
     cli = conan_catalog._client
@@ -223,8 +227,8 @@ def test_corrupt_recipe_is_an_error(conan_catalog: Catalog, damage: str) -> None
         record(),
         record("be", package_type="lib-lef"),
     )
-    rtl = conan_catalog.publish(FIXTURE_RECIPE, local_record(rtl))
-    be = conan_catalog.publish(FIXTURE_RECIPE, local_record(be), dependencies=(rtl.ref,))
+    rtl = publish(conan_catalog, FIXTURE_RECIPE, local_record(rtl))
+    be = publish(conan_catalog, FIXTURE_RECIPE, local_record(be), dependencies=(rtl.ref,))
     path = conan_catalog._package(be.ref).recipe().directory / "conandata.yml"
     data = yaml.safe_load(path.read_text())
     if damage == "missing":
@@ -251,7 +255,7 @@ def test_upload_failure_is_reported_for_the_single_package(
 
     monkeypatch.setattr(conan_catalog._client, "upload", fail_upload)
     with pytest.raises(CatalogError, match="simulated lost response"):
-        root = conan_catalog.publish(FIXTURE_RECIPE, local_record(root))
+        root = publish(conan_catalog, FIXTURE_RECIPE, local_record(root))
 
 
 def test_command_os_error_is_not_not_found(
@@ -272,7 +276,7 @@ def test_native_graph_uses_explicit_home_without_changing_process_state(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    root = conan_catalog.publish(FIXTURE_RECIPE, local_record(record()))
+    root = publish(conan_catalog, FIXTURE_RECIPE, local_record(record()))
     ambient_home = tmp_path / "unrelated-home"
     monkeypatch.setenv("CONAN_HOME", str(ambient_home))
     cwd = Path.cwd()
@@ -291,8 +295,8 @@ def test_native_graph_reports_missing_pinned_dependency(conan_catalog: Catalog) 
         record(),
         record("be", package_type="lib-lef"),
     )
-    rtl = conan_catalog.publish(FIXTURE_RECIPE, local_record(rtl))
-    macro = conan_catalog.publish(FIXTURE_RECIPE, local_record(macro), dependencies=(rtl.ref,))
+    rtl = publish(conan_catalog, FIXTURE_RECIPE, local_record(rtl))
+    macro = publish(conan_catalog, FIXTURE_RECIPE, local_record(macro), dependencies=(rtl.ref,))
     conan_catalog._client.run(
         "remove", to_conan_reference(rtl.ref), "--remote", "catalog-test", "--confirm"
     )
@@ -310,7 +314,7 @@ def test_native_api_failure_is_a_catalog_error(
     from vectra._internal.client import commands
 
     root = record()
-    root = conan_catalog.publish(FIXTURE_RECIPE, local_record(root))
+    root = publish(conan_catalog, FIXTURE_RECIPE, local_record(root))
 
     def fail(*_args: object, **_kwargs: object) -> object:
         raise ConanException("simulated API failure")
@@ -330,7 +334,7 @@ def test_native_graph_computation_does_not_spawn_a_conan_process(
     monkeypatch.setattr(subprocess, "run", reject_subprocess)
     monkeypatch.setattr(subprocess, "Popen", reject_subprocess)
     root = record()
-    root = conan_catalog.publish(FIXTURE_RECIPE, local_record(root))
+    root = publish(conan_catalog, FIXTURE_RECIPE, local_record(root))
     assert conan_catalog.get(Ref.from_fields(**root.ref.to_dict())).ref == root.ref
     assert conan_catalog.search(SearchQuery())[0].ref == root.ref
     assert len(resolve_published(conan_catalog, root.ref).records) == 1
@@ -340,9 +344,9 @@ def test_native_graph_rejects_an_unlocked_transitive_dependency(
     conan_catalog: Catalog, tmp_path: Path
 ) -> None:
     root, middle, leaf = (record(name=name) for name in ("root", "middle", "leaf"))
-    leaf = conan_catalog.publish(FIXTURE_RECIPE, local_record(leaf))
-    middle = conan_catalog.publish(FIXTURE_RECIPE, local_record(middle), dependencies=(leaf.ref,))
-    root = conan_catalog.publish(FIXTURE_RECIPE, local_record(root), dependencies=(middle.ref,))
+    leaf = publish(conan_catalog, FIXTURE_RECIPE, local_record(leaf))
+    middle = publish(conan_catalog, FIXTURE_RECIPE, local_record(middle), dependencies=(leaf.ref,))
+    root = publish(conan_catalog, FIXTURE_RECIPE, local_record(root), dependencies=(middle.ref,))
     lock_path = Graph(
         conan_catalog,
         local_record(record(name="consumer")),
@@ -372,7 +376,7 @@ def test_default_cache_uses_conan_home_and_stays_bound_to_it(
     other = tmp_path / "later-home"
     monkeypatch.setenv("CONAN_HOME", str(other))
     catalog = connection
-    catalog.publish(FIXTURE_RECIPE, local_record(record()))
+    publish(catalog, FIXTURE_RECIPE, local_record(record()))
     assert (
         catalog.get(Ref.from_fields(**record().ref.to_dict())).ref.without_revision()
         == record().ref

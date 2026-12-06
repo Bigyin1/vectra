@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from pathlib import Path
 from textwrap import dedent
 
 from vectra.api.catalog import Catalog
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 
-def test_public_models_import_independently_of_conan(catalog: Catalog) -> None:
+def test_public_models_import_independently_of_conan(catalog: Catalog, tmp_path: Path) -> None:
+    recipe = tmp_path / "conanfile.py"
+    recipe.write_text(
+        "from vectra.api.recipes import PackageRecipe\nclass Project(PackageRecipe):\n"
+        '    name = "public.rtl.rtl.default"\n    version = "v1"\n'
+    )
+    catalog._client.create_lockfile(tmp_path)
     code = dedent("""
         import sys
         from importlib.util import find_spec
@@ -51,17 +57,13 @@ def test_public_models_import_independently_of_conan(catalog: Catalog) -> None:
 
         manifest: dict[str, records.JSON] = {"views": ["rtl", "timing"]}
         instance = catalog.Catalog(Path(sys.argv[1]))
-        local = records.LocalRecord(
-            ref=records.Ref("public.rtl.rtl.default/v1"),
-            payload=manifest,
-        )
-        record = instance.publish(Path(sys.argv[2]), record=local)
+        recipe = instance.read_recipe(Path(sys.argv[2]))
+        record = recipe.publish(instance, payload=manifest)
         stored = instance.get(record.ref)
         assert stored.ref == record.ref
         assert stored.payload["views"] == ("rtl", "timing")
         assert instance.search(query.SearchQuery()) == (stored,)
-        assert local.payload is manifest
-        assert local.payload == {"views": ["rtl", "timing"]}
+        assert manifest == {"views": ["rtl", "timing"]}
         try:
             instance.get(records.Ref("public.absent.rtl.default/v1"))
         except errors.NotFound:
@@ -72,7 +74,7 @@ def test_public_models_import_independently_of_conan(catalog: Catalog) -> None:
         assert "dulwich" not in sys.modules, "Conan source retrieval uses its native Git helper"
     """)
     result = subprocess.run(  # noqa: S603 - fixed script with the current Python interpreter
-        [sys.executable, "-I", "-c", code, str(catalog._client.home), str(FIXTURE_RECIPE)],
+        [sys.executable, "-I", "-c", code, str(catalog._client.home), str(recipe)],
         capture_output=True,
         text=True,
         check=False,

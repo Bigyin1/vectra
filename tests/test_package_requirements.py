@@ -1,15 +1,15 @@
 """Short names and exact versions work through public package workflows."""
 
-import json
 from pathlib import Path
 
 import pytest
 
+from tests.graph_helpers import Graph
 from tests.native_recipes import LocalRecipe
-from vectra._internal.dependency_graph import Graph
+from vectra._internal.publication import PackageInput
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.query import SearchQuery
-from vectra.api.records import LocalRecord, Record, Ref
+from vectra.api.records import Record, Ref
 from vectra.testing import LocalServer, Sandbox
 
 
@@ -26,7 +26,7 @@ def test_short_name_has_no_representation_fields() -> None:
     assert ref.to_dict() == coordinates
     assert Ref.from_fields(**coordinates) == ref
     assert Record(ref).to_dict()["ref"] == coordinates
-    assert json.loads(LocalRecord(ref).to_json())["ref"] == ref.without_revision().to_dict()
+    assert "ref" not in PackageInput(ref)._metadata()
     with pytest.raises(InvalidPackage, match="both team and type"):
         Ref.from_fields("shared", "std_lib", team="rtl", version="2.0")
 
@@ -38,22 +38,22 @@ def test_project_resolves_and_publishes_the_declared_exact_version(
     env = Sandbox(conan_server, tmp_path / "sandbox", namespace="shared")
     first = env.publish(env.package(Ref("shared.stdlib/1.0"), files={"rtl.sv": "first"}))
     requirement = first.ref.without_revision()
-    record = LocalRecord(env.ref("soc"))
+    record = PackageInput(env.ref("soc"))
     flow = Graph(env.catalog, record, dependencies=(requirement,))
     lock = flow.create_lockfile(tmp_path / "conan.lock")
-    env.publish(LocalRecord(Ref("shared.stdlib/2.0")))
+    env.publish(PackageInput(Ref("shared.stdlib/2.0")))
     locked = Graph(env.catalog, record, dependencies=(requirement,), lockfile=lock)
     assert locked.requirements == (first.ref,)
     assert locked.get()[0].files["rtl.sv"].read_text() == "first"
     published = env.publish(record, dependencies=(requirement,), lockfile=lock)
     consumer = env.new_catalog()
     assert Graph(consumer, published.ref).requirements == (first.ref,)
-    assert consumer.search_refs(SearchQuery(component="stdlib", version="1.0")) == (first.ref,)
+    assert consumer._search_refs(SearchQuery(component="stdlib", version="1.0")) == (first.ref,)
 
 
 def _publish_locked_block(env: Sandbox, component: str, version: str) -> Ref:
-    library = env.publish(LocalRecord(Ref(f"shared.stdlib/{version}")))
-    block = LocalRecord(env.ref(component))
+    library = env.publish(PackageInput(Ref(f"shared.stdlib/{version}")))
+    block = PackageInput(env.ref(component))
     graph = Graph(env.catalog, block, dependencies=(library.ref.without_revision(),))
     assert graph.requirements == (library.ref,)
     return env.publish(block, dependencies=(library.ref.without_revision(),)).ref
@@ -67,7 +67,7 @@ def test_soc_reports_conflicting_exact_versions_from_two_blocks(
     cpu = _publish_locked_block(env, "cpu", "1.2")
     dma = _publish_locked_block(env, "dma", "1.3")
     consumer = env.new_catalog()
-    soc = LocalRecord(env.ref("soc"))
+    soc = PackageInput(env.ref("soc"))
     with pytest.raises(Conflict):
         Graph(consumer, soc, dependencies=(cpu, dma))
 
@@ -77,9 +77,9 @@ def test_published_explicit_pin_keeps_its_revision(
     conan_server: LocalServer, tmp_path: Path
 ) -> None:
     env = Sandbox(conan_server, tmp_path)
-    library = LocalRecord(Ref("shared.stdlib/1.2"))
+    library = PackageInput(Ref("shared.stdlib/1.2"))
     first = env.publish(library)
-    macro = env.publish(LocalRecord(env.ref("macro")), dependencies=(first.ref,))
+    macro = env.publish(PackageInput(env.ref("macro")), dependencies=(first.ref,))
     library.payload = {"changed": True}
     second = env.publish(library)
     assert first.ref != second.ref
@@ -91,9 +91,9 @@ def test_legacy_recipe_with_a_range_is_rejected_by_core_ref_graph(
     conan_server: LocalServer, tmp_path: Path
 ) -> None:
     env = Sandbox(conan_server, tmp_path / "sandbox")
-    env.publish(LocalRecord(Ref("shared.stdlib/1.2")))
+    env.publish(PackageInput(Ref("shared.stdlib/1.2")))
     folder = tmp_path / "legacy"
-    LocalRecipe(LocalRecord(env.ref("legacy")), ("shared.stdlib/[>=1 <2]",)).write(folder)
+    LocalRecipe(PackageInput(env.ref("legacy")), ("shared.stdlib/[>=1 <2]",)).write(folder)
     native = env.catalog._client.export_package(folder)
     ref = Ref(native.root.conanfile.ref.repr_notime())
     with pytest.raises(InvalidPackage, match=r"shared\.stdlib"):

@@ -13,9 +13,9 @@ from conan.tools.scm import Git  # type: ignore[import-untyped]
 from requests.sessions import Session
 
 from tests.performance.support import Registry, Shape, check_files
+from vectra._internal.publication import PackageInput, publish
 from vectra._internal.recipe import StoredRecipe
 from vectra.api.query import SearchQuery
-from vectra.api.records import LocalRecord
 from vectra.testing.catalog import FIXTURE_RECIPE
 
 pytestmark = [pytest.mark.performance, pytest.mark.conan_remote]
@@ -52,9 +52,10 @@ def test_lock_keeps_revision_without_preselection(registry: Registry, tmp_path: 
     reader = registry.reader()
     lock = dataset.resolve(reader).create_lockfile(tmp_path / "project.lock")
     original = dataset.records[-1].ref
-    newer = registry.publisher.publish(
+    newer = publish(
+        registry.publisher,
         FIXTURE_RECIPE,
-        LocalRecord(original.without_revision(), payload={"new": True}),
+        PackageInput(original.without_revision(), payload={"new": True}),
         dependencies=(dataset.records[0].ref,),
     )
     assert newer.ref != original
@@ -124,7 +125,7 @@ def test_search_refs_reads_no_recipes(registry: Registry) -> None:
         patch.object(reader._client, "run", wraps=reader._client.run) as commands,
         recipe_reads() as reads,
     ):
-        assert set(reader.search_refs(query)) == {r.ref for r in dataset.records}
+        assert set(reader._search_refs(query)) == {r.ref for r in dataset.records}
     assert reads.call_count == 0
     assert [call.args[0] for call in commands.call_args_list] == ["list"]
     with recipe_reads() as reads:

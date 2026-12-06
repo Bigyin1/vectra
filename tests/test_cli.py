@@ -85,9 +85,7 @@ def _publish_nested_recipes(catalog: Catalog, checkout: Path) -> tuple[Record, R
     route = write_rtl_recipe(checkout / "route", Ref("soc.cpu.be.result/1.0"))
     first, second = locked_recipe(catalog, synth), locked_recipe(catalog, route)
     git_commit(checkout, push=True)
-    record = second.record
-    record.source = checkout
-    return first.publish(catalog), second.publish(catalog, record=record)
+    return first.publish(catalog), second.publish(catalog)
 
 
 @pytest.mark.conan_remote

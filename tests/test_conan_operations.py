@@ -6,8 +6,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.graph_helpers import Graph
 from tests.helpers import local_record
-from vectra._internal.dependency_graph import Graph
+from vectra._internal.publication import publish
 from vectra.api.catalog import Catalog
 from vectra.api.records import Record, Ref
 from vectra.testing.catalog import FIXTURE_RECIPE
@@ -18,12 +19,15 @@ def test_materialize_uses_published_requirements_without_project_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, locked: bool, *, catalog: Catalog
 ) -> None:
     catalog = Catalog(catalog._client.home)
-    rtl = catalog.publish(
-        FIXTURE_RECIPE, local_record(Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0")))
+    rtl = publish(
+        catalog,
+        FIXTURE_RECIPE,
+        local_record(Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))),
     )
     artifact = tmp_path / "cpu.lib"
     artifact.write_text("library(cpu) {}")
-    record = catalog.publish(
+    record = publish(
+        catalog,
         FIXTURE_RECIPE,
         local_record(
             Record(Ref.from_fields("soc", "cpu", "be", "lib-lef", "4.0")),

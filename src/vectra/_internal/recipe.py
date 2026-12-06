@@ -3,77 +3,23 @@
 from __future__ import annotations
 
 import hashlib
-import shutil
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import cast
 
 import yaml  # type: ignore[import-untyped]
 
-from ..api.errors import CatalogError, Conflict, InvalidPackage
-from ..api.records import ComponentKind, LocalRecord, Record, Ref
+from ..api.errors import CatalogError, InvalidPackage
+from ..api.records import ComponentKind, Record, Ref
 from .references import from_conan_reference
 from .types import NativePackage
-
-
-class Publication:
-    """Prepare Conan export metadata and the files for the package hook."""
-
-    def __init__(
-        self, recipe_file: Path, record: LocalRecord, requirements: tuple[str, ...]
-    ) -> None:
-        self.recipe_file = recipe_file
-        self.record = record
-        self.requirements = tuple(sorted(requirements))
-        self.metadata = record._metadata()
-        self.files = record._packaged_files
-        for name in self.files:
-            _validate_packaged_name(name)
-        self._file_stamps = {name: _file_stamp(path) for name, path in self.files.items()}
-
-    def copy_files(self, directory: Path) -> None:
-        directory = directory.resolve()
-        for name, path in self.files.items():
-            destination = directory / name
-            if not destination.resolve().is_relative_to(directory):
-                raise InvalidPackage("Artifact would escape the package directory")
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, destination)
-            if _file_stamp(path) != self._file_stamps[name]:
-                raise Conflict(f"Artifact changed during publication: {path}")
-
-
-def _file_stamp(path: Path) -> tuple[int, int, int, int, int]:
-    info = path.stat()
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
 def _validate_packaged_name(name: str) -> None:
     path = Path(name)
     if path.is_absolute() or ".." in path.parts or not path.parts:
         raise InvalidPackage("Artifact would escape the package directory")
-
-
-_PUBLICATION: ContextVar[Publication | None] = ContextVar("vectra_publication", default=None)
-
-
-def publication_for(recipe_folder: Path) -> Publication | None:
-    publication = _PUBLICATION.get()
-    if publication is not None and publication.recipe_file.parent == recipe_folder.resolve():
-        return publication
-    return None
-
-
-@contextmanager
-def publishing(publication: Publication) -> Iterator[None]:
-    token = _PUBLICATION.set(publication)
-    try:
-        yield
-    finally:
-        _PUBLICATION.reset(token)
 
 
 @dataclass(frozen=True)

@@ -6,10 +6,11 @@ from unittest.mock import patch
 import pytest
 
 from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
 from vectra.api.recipes import PackageRecipe
-from vectra.api.records import ComponentKind, LocalRecord, Record, Ref
+from vectra.api.records import ComponentKind, Record, Ref
 from vectra.api.rtl import RtlMetadata, RtlPackage, macro_artifacts, source_list
 from vectra.testing import LocalServer, Sandbox, git_repository, git_upstream
 from vectra.testing.configuration import configured_home
@@ -163,7 +164,7 @@ def test_macro_artifacts_follow_exact_rtl_lineage_and_download_only_selected_bin
     )
     env.publish(env.package(Ref("ip.macro.be.lib-lef/2.0"), files={"wrong.lef": "another version"}))
     other_rtl = env.publish(
-        LocalRecord(macro.without_revision(), component_kind=ComponentKind.HARD_MACRO)
+        PackageInput(macro.without_revision(), component_kind=ComponentKind.HARD_MACRO)
     )
     _publish_macro_result(
         env, abstract.ref.without_revision(), other_rtl.ref, (other_rtl.ref,), files={}

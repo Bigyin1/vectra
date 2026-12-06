@@ -5,12 +5,13 @@ from pathlib import Path
 import pytest
 import yaml  # type: ignore[import-untyped]
 
+from tests.graph_helpers import Graph
 from tests.helpers import locked_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
-from vectra._internal.dependency_graph import Graph
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
-from vectra.api.records import ComponentKind, LocalRecord, Ref
+from vectra.api.records import ComponentKind, Ref
 from vectra.api.rtl import RtlPackage, source_list
 from vectra.testing import LocalServer, Sandbox, git_repository, git_upstream
 
@@ -35,12 +36,10 @@ incdirs: ['{shared / "include"}']
     (rtl / "support.sv").write_text("module support; endmodule\n")
 
     recipe = locked_recipe(catalog, path)
-    record = recipe.record
-    record.files.update(
-        {"rtl/stdcells.sv": shared / "stdcells.sv", "stdcells.gds": shared / "stdcells.gds"}
-    )
-    record.external_names = frozenset({"rtl/stdcells.sv", "stdcells.gds"})
-    return recipe.publish(catalog, record=record).ref
+    external = {"rtl/stdcells.sv": shared / "stdcells.sv", "stdcells.gds": shared / "stdcells.gds"}
+    return recipe.publish(
+        catalog, files={**recipe._declared_files(), **external}, external_names=frozenset(external)
+    ).ref
 
 
 @pytest.mark.conan_remote
@@ -131,7 +130,7 @@ def test_primary_pins_its_technology_library_from_its_lockfile(
     with pytest.raises(Conflict):
         Graph(
             catalog,
-            LocalRecord(Ref("demo.consumer/1.0")),
+            PackageInput(Ref("demo.consumer/1.0")),
             dependencies=(primary.ref, newer),
         )
 
@@ -176,9 +175,8 @@ def test_external_memory_model_needs_no_source_manifest(catalog: Catalog, tmp_pa
             "    rtl = RtlMetadata(top='memory')\n",
         ),
     )
-    record = recipe.record
-    record.files["rtl/memory.sv"] = model
-    record.external_names = frozenset(record.files)
-    published = recipe.publish(catalog, record=record)
+    published = recipe.publish(
+        catalog, files={"rtl/memory.sv": model}, external_names=frozenset({"rtl/memory.sv"})
+    )
     assert published.file_names == ("rtl/memory.sv",)
     assert RtlPackage(published).sources(catalog).files == (model,)

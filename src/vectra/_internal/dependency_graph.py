@@ -1,122 +1,211 @@
-"""Resolved dependencies, a working local root, ordering and lockfiles."""
+"""Read and materialize the dependencies resolved by Conan."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
-from ..api.errors import InvalidPackage
-from ..api.records import LocalRecord, Record, Ref
+from ..api.errors import Conflict, InvalidPackage
+from ..api.records import Record, Ref
+from .graph import ResolvedConanGraph
+from .recipe import StoredRecipe
+from .references import from_conan_reference
 
 if TYPE_CHECKING:
     from ..api.catalog import Catalog
 
 
-@dataclass(init=False)
-class Graph:
-    """Resolve a package with Conan and optionally use an existing lockfile."""
+def _graph_recipes(graph: ResolvedConanGraph) -> dict[Ref, StoredRecipe]:
+    """Read each resolved recipe's Vectra record in Conan dependency order."""
+    recipes = {}
+    for reference in dict.fromkeys(graph.references):
+        ref = from_conan_reference(reference)
+        package = graph.package(ref)
+        if package.recipe_folder is None:
+            raise InvalidPackage(f"Conan did not provide the recipe directory for {ref}")
+        recipes[ref] = StoredRecipe(
+            Path(package.recipe_folder),
+            reference=reference,
+            conan_data=package.conan_data or {},
+            is_editable=reference in graph.editable_references,
+        )
+    return recipes
 
-    _records: tuple[LocalRecord | Record, ...]
-    _dependencies: tuple[tuple[Ref, Ref], ...]
+
+class Graph:
+    """One Conan resolution and the artifacts fetched from it."""
 
     def __init__(
         self,
         catalog: Catalog,
-        record: LocalRecord | Ref,
+        ref: Ref,
         *,
-        dependencies: tuple[Ref, ...] = (),
         lockfile: Path | None = None,
         recipe_file: Path | None = None,
     ) -> None:
         lockfile = lockfile.expanduser().absolute() if lockfile is not None else None
-        self._catalog = catalog
-        if isinstance(record, Ref):
-            if dependencies:
-                raise InvalidPackage("Published graph requirements come from its recipe")
-            self._package = catalog._package(record).resolved_graph(lockfile)
+        client = catalog._client
+        if recipe_file is None:
+            update = ref.revision is None and lockfile is None and client.remote is not None
+            native = ResolvedConanGraph(
+                client.graph(requires=(str(ref),), lockfile=lockfile, update=update)
+            )
+            ref = from_conan_reference(native.direct_references[0])
         else:
-            local = catalog._local_package(record, dependencies, lockfile, recipe_file=recipe_file)
-            self._package = local.resolved
-        self._records, self._dependencies = self._package.result
-        self._root_ref = self._package.record.ref
-        self._index = {record.ref: record for record in self._records}
+            native = ResolvedConanGraph(client.graph(recipe_file, lockfile=lockfile))
+        self._initialize(catalog, ref, native, lockfile=lockfile, working=recipe_file is not None)
+
+    def _initialize(
+        self,
+        catalog: Catalog,
+        ref: Ref,
+        native: ResolvedConanGraph,
+        *,
+        lockfile: Path | None,
+        working: bool,
+    ) -> None:
+        self._client = catalog._client
+        self._lockfile = lockfile
+        self._native = native
+        self.root_ref = ref
+        self._working = working
+        self._recipes = _graph_recipes(native)
+        if working:
+            native.validate_root(ref)
+        self._resolved_refs = {ref.without_revision(): ref for ref in self._recipes}
+        self._fetched = {
+            ref: recipe.installed(native.package(ref), with_sources=True)
+            for ref, recipe in self._recipes.items()
+            if recipe.is_editable
+        }
+        if any(
+            record.source is not None and record.source.is_relative_to(self._client.cache_directory)
+            for record in self._fetched.values()
+        ):
+            raise InvalidPackage("Working package sources point into package storage")
 
     @property
-    def catalog(self) -> Catalog:
-        return self._catalog
+    def record(self) -> Record:
+        return self.info(self.root_ref)
 
-    @property
-    def record(self) -> LocalRecord | Record:
-        """Return the working local root, or immutable metadata of a published root."""
-        record = self._package.record
-        if record.ref != self._root_ref:
-            raise InvalidPackage("Local root coordinates changed; create a new Graph")
-        return record
+    @cached_property
+    def records(self) -> tuple[Record, ...]:
+        return tuple(self._recipes[ref].record for ref in sorted(self._recipes))
 
-    @property
-    def records(self) -> tuple[LocalRecord | Record, ...]:
-        """Return records with the same working local root as record and info()."""
-        _ = self.record
-        return self._records
-
-    def info(self, ref: Ref) -> LocalRecord | Record:
-        """Read resolved metadata or the working local root, without package I/O."""
-        ref = self._package.resolve_ref(ref)
-        _ = self.record
-        return self._index[ref]
+    def info(self, ref: Ref) -> Record:
+        return self._recipes[self.resolve_ref(ref)].record
 
     def dependencies(self, ref: Ref | None = None) -> tuple[Record, ...]:
-        """Read direct dependencies of a node without fetching package contents."""
-        root = self.record.ref
-        selected = root if ref is None else self._package.resolve_ref(ref)
-        records = []
-        for target in self._neighbors[selected]:
-            record = self._index[target]
-            if isinstance(record, Record):
-                records.append(record)
-        return tuple(records)
-
-    def artifact(self, ref: Ref | None = None) -> Record:
-        """Fetch only the selected artifact, or the root's if omitted."""
-        return self._package.artifact(ref)
-
-    @property
-    def requirements(self) -> tuple[Ref, ...]:
-        return tuple(self._neighbors[self._root_ref])
-
-    def create_lockfile(self, path: str | Path) -> Path:
-        """Save the resolved graph through Conan."""
-        return self._package.create_lockfile(path)
-
-    def get(self, refs: tuple[Ref, ...] | None = None) -> tuple[Record, ...]:
-        """Fetch files for the given references or all resolved packages in Conan order."""
-        return self._get(refs, with_sources=False)
-
-    def get_with_sources(self, refs: tuple[Ref, ...] | None = None) -> tuple[Record, ...]:
-        """Fetch files and sources for the given references or all resolved packages."""
-        return self._get(refs, with_sources=True)
-
-    def _get(self, refs: tuple[Ref, ...] | None, *, with_sources: bool) -> tuple[Record, ...]:
-        _ = self.record
-        selected = self._package.topological_refs if refs is None else refs
-        return self._package.fetch(selected, with_sources=with_sources)
+        selected = self.root_ref if ref is None else ref
+        package = (
+            self._native.native.root.conanfile
+            if self._working and selected == self.root_ref
+            else self._native.package(self.resolve_ref(selected))
+        )
+        return tuple(
+            sorted(
+                (
+                    self.info(from_conan_reference(item.ref.repr_notime()))
+                    for item in package.dependencies.direct_host.values()
+                ),
+                key=lambda record: record.ref,
+            )
+        )
 
     @property
     def consumers_first(self) -> tuple[Ref, ...]:
-        """Return the root and its dependencies in reverse Conan topological order."""
-        return tuple(dict.fromkeys((self.record.ref, *reversed(self._package.topological_refs))))
+        return tuple(dict.fromkeys((self.root_ref, *reversed(self.topological_refs))))
 
-    @property
-    def edges(self) -> tuple[tuple[Ref, Ref], ...]:
-        """Direct dependency links selected by Conan."""
-        _ = self.record
-        return self._dependencies
+    def get(self, refs: tuple[Ref, ...] | None = None) -> tuple[Record, ...]:
+        return self._fetch(self.topological_refs if refs is None else refs, with_sources=False)
+
+    def get_with_sources(self, refs: tuple[Ref, ...] | None = None) -> tuple[Record, ...]:
+        return self._fetch(self.topological_refs if refs is None else refs, with_sources=True)
 
     @cached_property
-    def _neighbors(self) -> dict[Ref, list[Ref]]:
-        neighbors: dict[Ref, list[Ref]] = {ref: [] for ref in self._index}
-        for source, target in self._dependencies:
-            neighbors[source].append(target)
-        return neighbors
+    def topological_refs(self) -> tuple[Ref, ...]:
+        """Keep Conan's dependency order for fetchable packages."""
+        return tuple(self._recipes)
+
+    def artifact(self, ref: Ref | None = None, *, allow_editable: bool = True) -> Record:
+        selected = self.root_ref if ref is None else self.resolve_ref(ref)
+        recipe = self._recipes[selected]
+        if recipe.is_editable:
+            if not allow_editable:
+                raise Conflict(f"Published result {selected} is overridden by an editable package")
+            return self._fetched[selected]
+        if not recipe.record._packaged_names:
+            return recipe.record._with_contents()
+        binary = self._native.binary_reference(selected)
+        return recipe.artifact(self._client.download_binary(binary), binary)
+
+    def _fetch(self, refs: tuple[Ref, ...], *, with_sources: bool) -> tuple[Record, ...]:
+        selected = tuple(dict.fromkeys(self.resolve_ref(ref) for ref in refs))
+        ready = {}
+        required = []
+        for ref in selected:
+            if not self._needs_fetch(ref, with_sources=with_sources):
+                continue
+            recipe = self._recipes[ref]
+            if recipe.record._packaged_names or (with_sources and recipe.has_source):
+                required.append(recipe)
+            else:
+                ready[ref] = recipe.record._with_contents()
+        if required:
+            ready.update((record.ref, record) for record in self._install(required, with_sources))
+        self._fetched.update(ready)
+        return tuple(self._fetched[ref] for ref in selected)
+
+    def resolve_ref(self, ref: Ref) -> Ref:
+        """Match a requested reference against this graph's fixed revision selection."""
+        resolved = self._resolved_refs.get(ref.without_revision())
+        if resolved is None:
+            raise InvalidPackage(f"Unknown reference in dependency graph: {ref}")
+        if ref.revision is not None and resolved.revision != ref.revision:
+            raise InvalidPackage(f"Revision is not part of this graph: {ref}")
+        return resolved
+
+    def _needs_fetch(self, ref: Ref, *, with_sources: bool) -> bool:
+        record = self._fetched.get(ref)
+        if record is None:
+            return True
+        return with_sources and record.has_source and record.source is None
+
+    def _install(self, recipes: list[StoredRecipe], with_sources: bool) -> tuple[Record, ...]:
+        selected = {recipe.record.ref for recipe in recipes if with_sources and recipe.has_source}
+        sources = {str(ref): ref in selected for ref in self._recipes}
+        requires = tuple(recipe.reference for recipe in recipes)
+        installed = self._install_locked(requires, sources)
+        self._check_install(installed, recipes)
+        return tuple(
+            recipe.installed(
+                installed.package(recipe.record.ref),
+                with_sources=with_sources and recipe.has_source,
+            )
+            for recipe in recipes
+        )
+
+    def _install_locked(
+        self, requires: tuple[str, ...], sources: dict[str, bool]
+    ) -> ResolvedConanGraph:
+        if self._lockfile is not None:
+            return ResolvedConanGraph(
+                self._client.install(requires, sources, lockfile=self._lockfile)
+            )
+        with TemporaryDirectory(prefix="vectra-lock-") as directory:
+            lockfile = Path(directory) / "conan.lock"
+            self._client.save_lockfile(self._native.native, lockfile)
+            return ResolvedConanGraph(self._client.install(requires, sources, lockfile=lockfile))
+
+    def _check_install(self, installed: ResolvedConanGraph, recipes: list[StoredRecipe]) -> None:
+        references = set(installed.references)
+        if installed.editable_references != self._native.editable_references.intersection(
+            references
+        ):
+            raise Conflict("Workspace changed; resolve the project again")
+        if not references.issubset(self._native.references) or not all(
+            recipe.reference in references for recipe in recipes
+        ):
+            raise Conflict("Installed dependencies differ from the resolved graph")

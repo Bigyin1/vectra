@@ -12,6 +12,7 @@ from typer import Typer
 from typer.testing import CliRunner
 
 from tests.helpers import locked_recipe, resolve_published
+from vectra._internal.publication import PackageInput, publish
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.query import SearchQuery
@@ -53,8 +54,8 @@ def test_stage_recipe_declares_enum_inputs(tmp_path: Path) -> None:
     assert recipe.upstream[synth] == Ref("demo.soc.be.netlist/1.0")
     assert recipe.upstream[scan_tcl] == Ref("demo.soc.dft.scan/1.0")
     assert recipe.version == "1.0"
-    assert recipe.record.ref == Ref("demo.soc.be.result/1.0")
-    assert json.loads(recipe.record.to_json())["payload"]["stage"] == "route"
+    assert recipe._package_ref == Ref("demo.soc.be.result/1.0")
+    assert recipe._package_payload() == {"stage": "route"}
 
 
 def _call(
@@ -102,7 +103,7 @@ def _publish_route(
 
 def _check_local_stage(app: Typer, home: Path, command: str, recipe: Path) -> None:
     catalog = Catalog(home)
-    before = catalog.search_refs(SearchQuery(), all_revisions=True)
+    before = catalog._search_refs(SearchQuery(), all_revisions=True)
     result = _call(app, home, command, recipe)
     assert result["stage"] == command
     outputs = result["outputs"]
@@ -111,7 +112,7 @@ def _check_local_stage(app: Typer, home: Path, command: str, recipe: Path) -> No
         path = Path(filename)
         assert path.is_relative_to(recipe.parent / ".build")
         assert json.loads(path.read_text())["stage"] == command
-    assert catalog.search_refs(SearchQuery(), all_revisions=True) == before
+    assert catalog._search_refs(SearchQuery(), all_revisions=True) == before
 
 
 def _commit_stage_lock(catalog: Catalog, recipe: Path, team: str) -> None:
@@ -123,7 +124,7 @@ def _commit_stage_lock(catalog: Catalog, recipe: Path, team: str) -> None:
 def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) -> None:
     reader = Catalog(home)
     rtl_recipe_path = projects / "soc/rtl/conanfile.py"
-    before_lint = reader.search_refs(SearchQuery(), all_revisions=True)
+    before_lint = reader._search_refs(SearchQuery(), all_revisions=True)
     for component in ("stdlib", "irq-router"):
         package = reader.info(Ref(f"demo.{component}/1.0"))
         assert package.component_kind is ComponentKind.SOFT_IP
@@ -178,12 +179,12 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
         _call(apps["dft"], home, "lint", projects / "soc/dft/scan-tcl/conanfile.py")["stage"]
         == "scan-tcl"
     )
-    assert reader.search_refs(SearchQuery(), all_revisions=True) == before_lint
+    assert reader._search_refs(SearchQuery(), all_revisions=True) == before_lint
 
 
 def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
     catalog = Catalog(home)
-    published = catalog.search_refs(SearchQuery(), all_revisions=True)
+    published = catalog._search_refs(SearchQuery(), all_revisions=True)
     lint = _call(app, home, "lint", None, "--module", "soc", "--target", "trace")
     assert lint["check"] == "lint"
     assert "stage" not in lint
@@ -204,7 +205,7 @@ def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
     assert tuple(all_benches) == ("soc_tb", "soc_trace_tb")
     for name, result in all_benches.items():
         _check_testbench(result, name, "SOC_SIM", included=("soc_tb", "soc_trace_tb"))
-    assert catalog.search_refs(SearchQuery(), all_revisions=True) == published
+    assert catalog._search_refs(SearchQuery(), all_revisions=True) == published
 
 
 def _assert_source_names(report: dict[str, object], expected: set[str]) -> None:
@@ -486,7 +487,12 @@ def test_typed_package_rejects_another_stage_or_missing_artifact(
     with pytest.raises(InvalidPackage, match="not a result of stage 'route'"):
         backend.BackendResultPackage(Record(ref, {"stage": "synth"}))
 
-    record = Record(ref, {"stage": "route", "rtl_anchor": "demo.cpu/1.0"})
+    record = Record(
+        ref,
+        {"stage": "route"},
+        component_kind=ComponentKind.HARD_MACRO,
+        primary_ref=Ref("demo.cpu/1.0#aaa"),
+    )
     layout = backend.BackendResultPackage(record)
     with pytest.raises(InvalidPackage, match="does not provide gds"):
         _ = layout.gds
@@ -501,10 +507,12 @@ def test_scan_tcl_stage_runs_with_typed_netlist_input(tmp_path: Path) -> None:
     netlist = tmp_path / "tool" / "chosen-netlist.v"
     netlist.parent.mkdir()
     netlist.write_text("module cpu; endmodule\n")
-    rtl = Ref("demo.cpu/1.0")
+    rtl = Ref("demo.cpu/1.0#aaa")
     record = Record(
         Ref("demo.cpu.be.netlist/1.0"),
-        {"stage": "synth", "rtl_anchor": str(rtl), "outputs": {"netlist": netlist.name}},
+        {"stage": "synth", "outputs": {"netlist": netlist.name}},
+        component_kind=ComponentKind.HARD_MACRO,
+        primary_ref=rtl,
         file_names=(netlist.name,),
     )._with_contents(files={netlist.name: netlist})
     context = stage(
@@ -538,14 +546,19 @@ def test_stage_outputs_bind_file_roles_to_paths_and_keep_nfs_links(
     atpg_data.parent.mkdir()
     atpg_data.write_bytes(b"simulation setup")
     nfs = tmp_path / "nfs" / "result.data"
-    local = runtime._stage_record(
-        Ref("demo.cpu.be.result/1.0"),
-        {"stage": "route", "rtl_anchor": "demo.cpu/1.0"},
+    roles, files, external = runtime._stage_outputs(
         {backend.BackendOutput.GDS: nfs, backend.BackendOutput.ATPG_SIMULATION_DATA: atpg_data},
-        package_type=backend.BackendResultPackage,
+        backend.BackendResultPackage,
     )
-    published = catalog.publish(FIXTURE_RECIPE, local)
-    package = backend.BackendResultPackage(catalog.get(published.ref))
+    local = PackageInput(
+        Ref("demo.cpu.be.result/1.0"),
+        {"stage": "route", "outputs": roles},
+        files=files,
+        external_names=external,
+        component_kind=ComponentKind.HARD_MACRO,
+        primary_ref=Ref("demo.cpu/1.0#aaa"),
+    )
+    package = backend.BackendResultPackage(publish(catalog, FIXTURE_RECIPE, local))
 
     assert package.gds == nfs
     assert package.atpg_simulation_data.name == atpg_data.name

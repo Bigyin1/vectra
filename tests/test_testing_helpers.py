@@ -6,9 +6,10 @@ import pytest
 from dulwich import porcelain
 from dulwich.repo import Repo
 
+from tests.graph_helpers import Graph
 from tests.helpers import write_rtl_recipe
-from vectra._internal.dependency_graph import Graph
-from vectra.api.records import LocalRecord, Ref
+from vectra._internal.publication import PackageInput
+from vectra.api.records import Ref
 from vectra.testing import LocalServer, Sandbox, environment, git_repository, git_upstream
 
 pytestmark = pytest.mark.conan_remote
@@ -25,7 +26,7 @@ def test_native_workspace_uses_fixture_sources(
     write_rtl_recipe(cpu.source, cpu.ref)
     workspace.add(cpu.source)
     monkeypatch.chdir(workspace.path.parent)
-    graph = Graph(catalog, LocalRecord(Ref("test.top.rtl.default/1.0")), dependencies=(cpu.ref,))
+    graph = Graph(catalog, PackageInput(Ref("test.top.rtl.default/1.0")), dependencies=(cpu.ref,))
     editable = graph.get_with_sources()[0]
     assert editable.is_editable and editable.source == cpu.source
     assert (editable.source / "cpu.sv").read_text() == "local RTL"

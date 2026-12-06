@@ -7,10 +7,11 @@ import pytest
 import yaml  # type: ignore[import-untyped]
 
 from tests.helpers import locked_recipe, write_rtl_recipe
+from vectra._internal.publication import PackageInput, publish
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
-from vectra.api.records import LocalRecord, Ref
+from vectra.api.records import Ref
 from vectra.api.rtl import RtlPackage, source_list
 from vectra.api.workspace import Workspace
 from vectra.testing import git_repository, git_upstream
@@ -123,8 +124,8 @@ def test_authored_recipe_reuses_lockfile_for_install_and_publication(
     dependency = Ref("demo.support/1.0")
     artifact = tmp_path / "script.tcl"
     artifact.write_text("original")
-    first = catalog.publish(
-        FIXTURE_RECIPE, LocalRecord(dependency, files={artifact.name: artifact})
+    first = publish(
+        catalog, FIXTURE_RECIPE, PackageInput(dependency, files={artifact.name: artifact})
     )
     path = tmp_path / "conanfile.py"
     path.write_text("""from vectra.api.recipes import PackageRecipe
@@ -137,8 +138,10 @@ class Design(PackageRecipe):
     recipe = locked_recipe(catalog, path)
     lock = recipe.lockfile.read_bytes()
     artifact.write_text("update")
-    second = catalog.publish(
-        FIXTURE_RECIPE, LocalRecord(dependency, {"generation": 2}, files={artifact.name: artifact})
+    second = publish(
+        catalog,
+        FIXTURE_RECIPE,
+        PackageInput(dependency, {"generation": 2}, files={artifact.name: artifact}),
     )
     assert second.ref != first.ref
 
@@ -165,12 +168,13 @@ class Design(PackageRecipe):
 def test_get_files_uses_only_the_requested_package_metadata(
     catalog: Catalog, tmp_path: Path
 ) -> None:
-    leaf = catalog.publish(FIXTURE_RECIPE, LocalRecord(Ref("demo.leaf/1.0")))
+    leaf = publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("demo.leaf/1.0")))
     output = tmp_path / "report.txt"
     output.write_text("result")
-    root = catalog.publish(
+    root = publish(
+        catalog,
         FIXTURE_RECIPE,
-        LocalRecord(Ref("demo.root/1.0"), files={output.name: output}),
+        PackageInput(Ref("demo.root/1.0"), files={output.name: output}),
         dependencies=(leaf.ref,),
     )
     leaf_metadata = catalog._client.cache_path(str(leaf.ref)) / "conandata.yml"

@@ -7,7 +7,7 @@ import yaml  # type: ignore[import-untyped]
 from conan.tools.files import copy  # type: ignore[import-untyped]
 from conan.tools.scm import Git  # type: ignore[import-untyped]
 
-from vectra.api.records import LocalRecord
+from vectra._internal.publication import PackageInput
 from vectra.testing._record_recipe import FixtureRecipe
 
 
@@ -32,7 +32,7 @@ class SeedRecipe(FixtureRecipe):
 class LocalRecipe:
     """A local package description ready to be written into a staging directory."""
 
-    def __init__(self, record: LocalRecord, requirements: tuple[str, ...] = ()) -> None:
+    def __init__(self, record: PackageInput, requirements: tuple[str, ...] = ()) -> None:
         self.record = record
         self.requirements = tuple(sorted(set(requirements)))
 

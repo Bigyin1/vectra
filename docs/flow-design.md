@@ -112,8 +112,8 @@ tool. CI publishes the resulting files with the stage recipe. The next team
 consumes the exact package through its own `upstream` declaration.
 
 Small outputs can be stored in the Conan package. To reference an output on
-shared storage such as NFS, give its absolute path in `LocalRecord.files` and
-mark its published name in `external_names`. Both storage modes expose a path
+shared storage such as NFS, pass its absolute path in `PackageRecipe.publish()`
+under `files` and mark its published name in `external_names`. Both storage modes expose a path
 through `Record.files`. Publish external files under release-specific paths so
 a previously published reference continues to identify the same artifact.
 

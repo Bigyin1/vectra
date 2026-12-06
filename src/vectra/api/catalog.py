@@ -5,12 +5,13 @@ from __future__ import annotations
 from pathlib import Path
 
 from .._internal.client import ConanClient
-from .._internal.package import LocalPackage, StoredPackage
+from .._internal.dependency_graph import Graph
+from .._internal.package import StoredPackage
 from .._internal.references import REVISION, from_conan_reference
 from .errors import Conflict, InvalidPackage, NotFound
 from .query import SearchQuery
 from .recipes import PackageRecipe
-from .records import LocalRecord, Record, Ref
+from .records import Record, Ref
 
 
 class Catalog:
@@ -21,16 +22,13 @@ class Catalog:
     ) -> None:
         self._client = ConanClient(Path(home) if home is not None else None, remote, timeout)
 
-    @property
-    def cache_directory(self) -> Path:
-        """The package storage directory selected by the configured client."""
-        return self._client.cache_directory
-
     def search(self, query: SearchQuery, *, all_revisions: bool = False) -> tuple[Record, ...]:
         """Find latest matching revisions, or history when all_revisions is requested."""
-        return tuple(self.info(ref) for ref in self.search_refs(query, all_revisions=all_revisions))
+        return tuple(
+            self.info(ref) for ref in self._search_refs(query, all_revisions=all_revisions)
+        )
 
-    def search_refs(self, query: SearchQuery, *, all_revisions: bool = False) -> tuple[Ref, ...]:
+    def _search_refs(self, query: SearchQuery, *, all_revisions: bool = False) -> tuple[Ref, ...]:
         """Find exact coordinates without downloading recipes or reading payloads."""
         pattern = query._conan_pattern(all_revisions=all_revisions)
         refs = []
@@ -87,7 +85,7 @@ class Catalog:
             raise NotFound(f"No {result_type!r} result for {primary_ref}")
         if len(matches) > 1:
             raise Conflict(f"Multiple {result_type!r} results for {primary_ref}")
-        return self._package(matches[0]).resolved_graph(None).artifact(allow_editable=False)
+        return Graph(self, matches[0]).artifact(allow_editable=False)
 
     def read_recipe(self, path: str | Path = "conanfile.py") -> PackageRecipe:
         """Load a checked-in Vectra recipe through Conan's local inspector."""
@@ -98,24 +96,6 @@ class Catalog:
         if not isinstance(recipe, PackageRecipe):
             raise InvalidPackage(f"{file} must inherit from PackageRecipe")
         return recipe
-
-    def publish(
-        self,
-        recipe_file: Path,
-        record: LocalRecord,
-        *,
-        dependencies: tuple[Ref, ...] = (),
-        lockfile: Path | None = None,
-    ) -> Record:
-        """Publish an existing recipe with the metadata and files from a local record.
-
-        A downstream result must be the unique revision for its primary release
-        and result type. Serialize publishers for the same release in CI.
-        """
-        self._client.require_remote()
-        return self._local_package(
-            record, dependencies, lockfile, recipe_file=recipe_file
-        ).publish()
 
     def _check_result_publication(self, ref: Ref, primary: Ref | None) -> None:
         if primary is None or ref.type is None:
@@ -131,25 +111,13 @@ class Catalog:
         matches = [primary] if primary.type == result_type else []
         matches.extend(
             candidate
-            for candidate in self.search_refs(query, all_revisions=True)
+            for candidate in self._search_refs(query, all_revisions=True)
             if candidate != primary and self.info(candidate).primary_ref == primary
         )
         return matches
 
     def _package(self, ref: Ref) -> StoredPackage:
         return StoredPackage(self, ref)
-
-    def _local_package(
-        self,
-        record: LocalRecord,
-        dependencies: tuple[Ref, ...],
-        lockfile: Path | None,
-        *,
-        recipe_file: Path | None = None,
-    ) -> LocalPackage:
-        return LocalPackage(
-            self, record, dependencies=dependencies, lockfile=lockfile, recipe_file=recipe_file
-        )
 
 
 __all__ = ["Catalog"]

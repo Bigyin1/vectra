@@ -8,11 +8,12 @@ import pytest
 import yaml  # type: ignore[import-untyped]
 
 from tests.native_recipes import LocalRecipe
+from vectra._internal.publication import PackageInput, publish
 from vectra._internal.recipe import StoredRecipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.query import SearchQuery
-from vectra.api.records import LocalRecord, Record, Ref
+from vectra.api.records import Record, Ref
 from vectra.testing.catalog import FIXTURE_RECIPE
 
 
@@ -21,13 +22,13 @@ def test_files_are_available_on_fetch_and_source_is_optional(
 ) -> None:
     artifact = tmp_path / "cpu.lib"
     artifact.write_text("library(cpu) {}")
-    local = LocalRecord(
+    local = PackageInput(
         Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"),
         payload={"lef": str(tmp_path / "mounted/cpu.lef")},
         source=checkout,
         files={"timing.lib": artifact},
     )
-    published = catalog.publish(FIXTURE_RECIPE, local)
+    published = publish(catalog, FIXTURE_RECIPE, local)
     assert isinstance(published, Record)
     assert not hasattr(published, "scm")
     assert "scm" not in published.to_dict()
@@ -48,9 +49,10 @@ def test_payload_only_record_does_not_install_a_binary(
     catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     paths = {"lib": str(tmp_path / "not-mounted-yet/cpu.lib")}
-    record = catalog.publish(
+    record = publish(
+        catalog,
         FIXTURE_RECIPE,
-        LocalRecord(
+        PackageInput(
             Ref.from_fields("soc", "cpu", "be", "lib-lef", "4.0"),
             payload={"paths": paths},
         ),
@@ -73,21 +75,19 @@ def test_payload_only_record_does_not_install_a_binary(
 
 def test_published_record_is_not_a_local_publication_input(catalog: Catalog) -> None:
     record = Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))
-    with pytest.raises(InvalidPackage, match="LocalRecord"):
-        catalog.publish(FIXTURE_RECIPE, record)  # type: ignore[arg-type]  # Deliberate contract misuse.
+    with pytest.raises(InvalidPackage, match="PackageInput"):
+        publish(catalog, FIXTURE_RECIPE, record)  # type: ignore[arg-type]  # Deliberate contract misuse.
     assert catalog.search(SearchQuery()) == ()
 
 
 def test_local_metadata_uses_names_and_record_decodes_package_paths(tmp_path: Path) -> None:
-    local = LocalRecord(
+    local = PackageInput(
         Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"),
         payload={"lef": str(tmp_path / "nfs/cpu.lef")},
         source=tmp_path / "working-tree",
         files={"timing/cpu.lib": tmp_path / "output.lib"},
     )
-    metadata = local.to_json()
-    assert "working-tree" not in metadata
-    assert "output.lib" not in metadata
+    assert local._metadata() == {"payload": local.payload, "files": ["timing/cpu.lib"]}
     local.source = None
     LocalRecipe(local).write(tmp_path / "downloaded")
     record = StoredRecipe(tmp_path / "downloaded", reference=str(local.ref)).record
@@ -99,7 +99,7 @@ def test_local_metadata_uses_names_and_record_decodes_package_paths(tmp_path: Pa
 
 def test_published_coordinates_come_from_conan(tmp_path: Path) -> None:
     ref = Ref("soc.cpu.be.lib-lef/1.0")
-    record = LocalRecord(ref)
+    record = PackageInput(ref)
     LocalRecipe(record).write(tmp_path)
 
     stored = StoredRecipe(tmp_path, reference=str(ref)).record
@@ -115,7 +115,7 @@ def test_published_coordinates_come_from_conan(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("field", ["source", "source_path", "scm"])
 def test_package_source_metadata_belongs_to_conan(tmp_path: Path, field: str) -> None:
-    local = LocalRecord(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))
+    local = PackageInput(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))
     LocalRecipe(local).write(tmp_path)
     path = tmp_path / "conandata.yml"
     data = yaml.safe_load(path.read_text())

@@ -4,13 +4,14 @@ from pathlib import Path
 
 import pytest
 
+from tests.graph_helpers import Graph
 from tests.helpers import locked_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
-from vectra._internal.dependency_graph import Graph
+from vectra._internal.publication import PackageInput
 from vectra.api.errors import Conflict, InvalidPackage, NotFound
 from vectra.api.query import SearchQuery
 from vectra.api.recipes import PackageRecipe
-from vectra.api.records import ComponentKind, LocalRecord, Ref
+from vectra.api.records import ComponentKind, Ref
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer, Sandbox
 
@@ -71,9 +72,11 @@ def test_primary_serves_its_own_result_with_only_its_archive_downloaded(env: San
 
 
 def test_locked_upstream_keeps_its_exact_primary_after_republication(env: Sandbox) -> None:
-    first = env.publish(LocalRecord(_CPU, component_kind=ComponentKind.HARD_MACRO))
+    first = env.publish(PackageInput(_CPU, component_kind=ComponentKind.HARD_MACRO))
     relative = _stage_recipe(env, "old-synth", _NETLIST, upstream={"rtl": _CPU})
-    second = env.publish(LocalRecord(_CPU, {"edition": 2}, component_kind=ComponentKind.HARD_MACRO))
+    second = env.publish(
+        PackageInput(_CPU, {"edition": 2}, component_kind=ComponentKind.HARD_MACRO)
+    )
     old_result = relative.publish(env.catalog)
     current = _stage_recipe(env, "new-synth", _NETLIST, upstream={"rtl": second.ref})
     new_result = current.publish(env.catalog)
@@ -103,12 +106,12 @@ def test_upstream_stages_share_one_primary_despite_other_component_dependencies(
     env: Sandbox,
 ) -> None:
     library = env.publish(
-        LocalRecord(Ref("demo.techlib.tech.library/1.0"), component_kind=ComponentKind.TECHLIB)
+        PackageInput(Ref("demo.techlib.tech.library/1.0"), component_kind=ComponentKind.TECHLIB)
     )
     main = env.publish(
-        LocalRecord(_CPU, component_kind=ComponentKind.HARD_MACRO), dependencies=(library.ref,)
+        PackageInput(_CPU, component_kind=ComponentKind.HARD_MACRO), dependencies=(library.ref,)
     )
-    scripts = env.publish(LocalRecord(Ref("demo.backend-scripts/1.0")))
+    scripts = env.publish(PackageInput(Ref("demo.backend-scripts/1.0")))
     netlist = _stage_recipe(env, "synth", _NETLIST, upstream={"rtl": main.ref}).publish(env.catalog)
     scan_ref = Ref("demo.cpu.dft.scan/1.0")
     scan = _stage_recipe(env, "scan", scan_ref, upstream={"synth": netlist.ref}).publish(
@@ -134,8 +137,8 @@ def test_upstream_stages_share_one_primary_despite_other_component_dependencies(
 
 
 def test_ordinary_dependency_is_not_component_lineage(env: Sandbox) -> None:
-    main = env.publish(LocalRecord(_CPU, component_kind=ComponentKind.HARD_MACRO))
-    unrelated = env.publish(LocalRecord(_NETLIST), dependencies=(main.ref,))
+    main = env.publish(PackageInput(_CPU, component_kind=ComponentKind.HARD_MACRO))
+    unrelated = env.publish(PackageInput(_NETLIST), dependencies=(main.ref,))
     consumer = env.new_catalog()
 
     assert consumer.info(unrelated.ref).primary_ref is None
@@ -148,14 +151,14 @@ def test_ordinary_dependency_is_not_component_lineage(env: Sandbox) -> None:
 
 
 def test_stage_publication_pins_private_inputs(env: Sandbox) -> None:
-    primary = env.publish(LocalRecord(_CPU, component_kind=ComponentKind.HARD_MACRO))
+    primary = env.publish(PackageInput(_CPU, component_kind=ComponentKind.HARD_MACRO))
     scripts = Ref("demo.backend-scripts/1.0")
-    original = env.publish(LocalRecord(scripts, {"edition": 1}))
+    original = env.publish(PackageInput(scripts, {"edition": 1}))
     recipe = _stage_recipe(
         env, "synth", _NETLIST, upstream={"rtl": primary.ref}, requires=(scripts,)
     )
     assert recipe.dependency_packages(env.catalog)[scripts].ref == original.ref
-    newer = env.publish(LocalRecord(scripts, {"edition": 2}))
+    newer = env.publish(PackageInput(scripts, {"edition": 2}))
 
     with pytest.raises(InvalidPackage, match="disagrees with locked"):
         recipe.publish(env.catalog, dependencies=(primary.ref, newer.ref))
@@ -167,20 +170,19 @@ def test_stage_publication_pins_private_inputs(env: Sandbox) -> None:
 
 
 def test_stage_publication_allows_retry_and_rejects_a_different_result(env: Sandbox) -> None:
-    main = env.publish(LocalRecord(_CPU, component_kind=ComponentKind.HARD_MACRO))
+    main = env.publish(PackageInput(_CPU, component_kind=ComponentKind.HARD_MACRO))
     recipe = _stage_recipe(env, "synth", _NETLIST, upstream={"rtl": main.ref})
     first = recipe.publish(env.catalog)
     other = env.new_catalog()
     assert recipe.publish(other).ref == first.ref
 
-    record = recipe.record
-    record.files["stage.txt"].write_text("different result")
+    recipe._declared_files()["stage.txt"].write_text("different result")
     with trace_operations() as trace, pytest.raises(Conflict, match="already published"):
-        recipe.publish(other, record=record)
+        recipe.publish(other)
     assert not any(command[0] == "upload" for command in trace.commands)
 
     consumer = env.new_catalog()
-    assert consumer.search_refs(SearchQuery(type="netlist"), all_revisions=True) == (first.ref,)
+    assert consumer._search_refs(SearchQuery(type="netlist"), all_revisions=True) == (first.ref,)
     result = consumer.get_result(main.ref, "netlist")
     assert result.ref == first.ref
     assert result.files["stage.txt"].read_text() == "synth"
@@ -191,15 +193,13 @@ def test_stage_publication_allows_retry_and_rejects_a_different_result(env: Sand
 def test_reader_rejects_ambiguous_results_already_in_registry(
     env: Sandbox, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    main = env.publish(LocalRecord(_CPU, component_kind=ComponentKind.HARD_MACRO))
+    main = env.publish(PackageInput(_CPU, component_kind=ComponentKind.HARD_MACRO))
     recipe = _stage_recipe(env, "synth", _NETLIST, upstream={"rtl": main.ref})
     first = recipe.publish(env.catalog)
-    record = recipe.record
-    record.payload = {"edition": 2}
-    record.files["stage.txt"].write_text("another result published by an older client")
+    recipe._declared_files()["stage.txt"].write_text("another result in the registry")
     with monkeypatch.context() as legacy:
         legacy.setattr(env.catalog, "_check_result_publication", lambda *_: None)
-        second = recipe.publish(env.catalog, record=record)
+        second = recipe.publish(env.catalog, payload={"edition": 2})
     assert first.ref != second.ref
 
     with trace_operations() as trace, pytest.raises(Conflict, match="Multiple 'netlist' results"):
@@ -209,7 +209,7 @@ def test_reader_rejects_ambiguous_results_already_in_registry(
 
 def test_primary_can_reserve_its_own_result_type(env: Sandbox) -> None:
     primary = env.publish(
-        LocalRecord(
+        PackageInput(
             Ref("demo.sram.mem.result/1.0"),
             component_kind=ComponentKind.COMPILED_MEMORY,
         )
@@ -230,8 +230,8 @@ def test_primary_can_reserve_its_own_result_type(env: Sandbox) -> None:
 def test_publication_rejects_an_upstream_from_another_component(
     env: Sandbox, *, mix_inputs: bool
 ) -> None:
-    cpu = env.publish(LocalRecord(_CPU, component_kind=ComponentKind.HARD_MACRO))
-    dma = env.publish(LocalRecord(Ref("demo.dma/1.0"), component_kind=ComponentKind.HARD_MACRO))
+    cpu = env.publish(PackageInput(_CPU, component_kind=ComponentKind.HARD_MACRO))
+    dma = env.publish(PackageInput(Ref("demo.dma/1.0"), component_kind=ComponentKind.HARD_MACRO))
     upstream = {"dma": dma.ref}
     if mix_inputs:
         upstream["cpu"] = cpu.ref
@@ -240,14 +240,14 @@ def test_publication_rejects_an_upstream_from_another_component(
     with pytest.raises(InvalidPackage):
         recipe.publish(env.catalog)
 
-    assert not env.catalog.search_refs(SearchQuery(component="cpu", type="netlist"))
+    assert not env.catalog._search_refs(SearchQuery(component="cpu", type="netlist"))
 
 
 @pytest.mark.parametrize("downstream", [False, True])
 def test_publication_requires_immutable_inputs_even_with_an_exact_revision(
     env: Sandbox, monkeypatch: pytest.MonkeyPatch, *, downstream: bool
 ) -> None:
-    primary = env.publish(LocalRecord(_CPU, component_kind=ComponentKind.HARD_MACRO))
+    primary = env.publish(PackageInput(_CPU, component_kind=ComponentKind.HARD_MACRO))
     if downstream:
         recipe = _stage_recipe(env, "synth", _NETLIST, upstream={"rtl": primary.ref})
     else:
@@ -272,9 +272,9 @@ def test_publication_rejects_an_editable_transitive_input(
     env: Sandbox, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     technology = Ref("demo.techlib.tech.library/1.0")
-    library = env.publish(LocalRecord(technology, component_kind=ComponentKind.TECHLIB))
+    library = env.publish(PackageInput(technology, component_kind=ComponentKind.TECHLIB))
     primary = env.publish(
-        LocalRecord(_CPU, component_kind=ComponentKind.HARD_MACRO), dependencies=(library.ref,)
+        PackageInput(_CPU, component_kind=ComponentKind.HARD_MACRO), dependencies=(library.ref,)
     )
     recipe = _stage_recipe(env, "synth", _NETLIST, upstream={"rtl": primary.ref})
     working = write_rtl_recipe(env.root / "technology", technology)

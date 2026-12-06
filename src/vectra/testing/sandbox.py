@@ -8,8 +8,9 @@ from functools import cached_property
 from itertools import count
 from pathlib import Path
 
+from .._internal.publication import PackageInput, publish
 from ..api.catalog import Catalog
-from ..api.records import LocalRecord, Record, Ref
+from ..api.records import Record, Ref
 from ..api.workspace import Workspace
 from .catalog import FIXTURE_RECIPE
 from .git import FixtureFile, git_repository, git_upstream, write_files
@@ -58,7 +59,7 @@ class Sandbox:
         source: Path | None = None,
         sources: Mapping[str, str | bytes | FixtureFile] | None = None,
         files: Mapping[str, str | bytes | FixtureFile] | None = None,
-    ) -> LocalRecord:
+    ) -> PackageInput:
         """Prepare one local record; publish it with normal SDK dependencies/payload.
 
         ``source`` wraps an existing directory without modifying its Git state.
@@ -76,7 +77,7 @@ class Sandbox:
             source = git_repository(directory / "source", sources)
             git_upstream(source, directory / "upstream.git")
         paths = write_files(directory / "artifacts", files or {})
-        return LocalRecord(ref, source=source, files=paths)
+        return PackageInput(ref, source=source, files=paths)
 
     def ref(
         self,
@@ -91,14 +92,14 @@ class Sandbox:
 
     def publish(
         self,
-        record: LocalRecord,
+        record: PackageInput,
         *,
         dependencies: tuple[Ref, ...] = (),
         lockfile: Path | None = None,
     ) -> Record:
         """Publish one fixture or local graph through the shared catalog."""
-        return self.catalog.publish(
-            FIXTURE_RECIPE, record, dependencies=dependencies, lockfile=lockfile
+        return publish(
+            self.catalog, FIXTURE_RECIPE, record, dependencies=dependencies, lockfile=lockfile
         )
 
     def load_projects(self, source: Path, *, repositories: tuple[str, ...] = ()) -> Path:

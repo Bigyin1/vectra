@@ -7,12 +7,13 @@ from pathlib import Path
 import pytest
 import yaml  # type: ignore[import-untyped]
 
+from tests.graph_helpers import Graph
 from tests.operation_trace import trace_operations
-from vectra._internal.dependency_graph import Graph
+from vectra._internal.publication import PackageInput, publish
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.query import SearchQuery
-from vectra.api.records import LocalRecord, Ref
+from vectra.api.records import Ref
 from vectra.testing import LocalServer
 from vectra.testing.catalog import FIXTURE_RECIPE
 
@@ -24,9 +25,10 @@ def test_external_only_package_needs_neither_mount_nor_binary_archive(
 ) -> None:
     shared_path = tmp_path / "unmounted" / "cpu.gds"
     files = {"gds": shared_path}
-    published = catalog.publish(
+    published = publish(
+        catalog,
         FIXTURE_RECIPE,
-        LocalRecord(Ref("soc.cpu.be.result/1.0"), files=files, external_names=frozenset(files)),
+        PackageInput(Ref("soc.cpu.be.result/1.0"), files=files, external_names=frozenset(files)),
     )
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
 
@@ -52,9 +54,10 @@ def test_mixed_package_resolves_both_paths_and_installs_only_embedded_files(
     report.write_text("backend log")
     layout = tmp_path / "cpu.gds"
     layout.write_bytes(b"shared GDS")
-    published = catalog.publish(
+    published = publish(
+        catalog,
         FIXTURE_RECIPE,
-        LocalRecord(
+        PackageInput(
             Ref("soc.cpu.be.result/1.0"),
             payload={"stage": "route"},
             files={"run.log": report, "gds": layout},
@@ -91,12 +94,15 @@ def test_external_path_changes_create_distinct_recipe_revisions(
     previous_path = tmp_path / "shared" / "old" / "cpu.gds"
     current_path = tmp_path / "shared" / "new" / "cpu.gds"
     external_names = frozenset({"gds"})
-    previous = catalog.publish(
+    previous = publish(
+        catalog,
         FIXTURE_RECIPE,
-        LocalRecord(ref, files={"gds": previous_path}, external_names=external_names),
+        PackageInput(ref, files={"gds": previous_path}, external_names=external_names),
     )
-    current = catalog.publish(
-        FIXTURE_RECIPE, LocalRecord(ref, files={"gds": current_path}, external_names=external_names)
+    current = publish(
+        catalog,
+        FIXTURE_RECIPE,
+        PackageInput(ref, files={"gds": current_path}, external_names=external_names),
     )
     assert previous.ref.revision is not None
     assert current.ref.revision is not None
@@ -120,13 +126,13 @@ def test_invalid_external_file_metadata_is_rejected_before_publication(
     artifact = tmp_path / "cpu.gds"
     artifact.write_bytes(b"packaged GDS")
     path = Path("cpu.gds") if invalid == "relative" else artifact
-    record = LocalRecord(
+    record = PackageInput(
         Ref("soc.cpu.be.result/1.0"),
         files={"gds": path},
         external_names=frozenset({"gds" if invalid == "relative" else "other"}),
     )
 
     with pytest.raises(InvalidPackage, match=message):
-        catalog.publish(FIXTURE_RECIPE, record)
+        publish(catalog, FIXTURE_RECIPE, record)
 
-    assert catalog.search_refs(SearchQuery()) == ()
+    assert catalog._search_refs(SearchQuery()) == ()

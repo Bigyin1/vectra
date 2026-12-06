@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from tests.helpers import local_record
+from vectra._internal.publication import publish
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.query import SearchQuery
@@ -17,7 +18,7 @@ def test_payload_cannot_override_identity(catalog: Catalog) -> None:
         Ref.from_fields("demo", "source", "release", "default", "1.0"),
         {"name": "wrong", "version": "wrong", "kind": "payload-kind", "namespace": "payload-ns"},
     )
-    record = catalog.publish(FIXTURE_RECIPE, local_record(record))
+    record = publish(catalog, FIXTURE_RECIPE, local_record(record))
     assert catalog.search(SearchQuery(component="source", version="1.0")) == (record,)
     assert not catalog.search(SearchQuery(component="wrong"))
     assert catalog.search(SearchQuery(team="release")) == (record,)
@@ -27,14 +28,20 @@ def test_payload_cannot_override_identity(catalog: Catalog) -> None:
 
 
 def test_team_and_type_are_independent_identity_and_search_fields(catalog: Catalog) -> None:
-    rtl = catalog.publish(
-        FIXTURE_RECIPE, local_record(Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0")))
+    rtl = publish(
+        catalog,
+        FIXTURE_RECIPE,
+        local_record(Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))),
     )
-    alternate = catalog.publish(
-        FIXTURE_RECIPE, local_record(Record(Ref.from_fields("soc", "cpu", "rtl", "gate", "1.0")))
+    alternate = publish(
+        catalog,
+        FIXTURE_RECIPE,
+        local_record(Record(Ref.from_fields("soc", "cpu", "rtl", "gate", "1.0"))),
     )
-    be = catalog.publish(
-        FIXTURE_RECIPE, local_record(Record(Ref.from_fields("soc", "cpu", "be", "lib-lef", "1.0")))
+    be = publish(
+        catalog,
+        FIXTURE_RECIPE,
+        local_record(Record(Ref.from_fields("soc", "cpu", "be", "lib-lef", "1.0"))),
     )
     assert len({rtl.ref, alternate.ref, be.ref}) == 3
     assert str(rtl.ref.without_revision()) == "soc.cpu.rtl.default/1.0"

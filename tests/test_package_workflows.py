@@ -13,11 +13,12 @@ from dulwich import porcelain
 from dulwich.refs import Ref as GitRef
 from dulwich.repo import Repo
 
-from vectra._internal.dependency_graph import Graph
+from tests.graph_helpers import Graph
+from vectra._internal.publication import PackageInput, publish
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, Conflict, InvalidPackage
 from vectra.api.query import SearchQuery
-from vectra.api.records import LocalRecord, Record, Ref
+from vectra.api.records import Record, Ref
 from vectra.testing import LocalServer
 from vectra.testing.catalog import FIXTURE_RECIPE
 
@@ -29,7 +30,7 @@ class SourceHistory:
     """One package can advance while readers retain its previous files and Git commit."""
 
     publisher: Catalog
-    local: LocalRecord
+    local: PackageInput
     first: Record
     origin: Path
 
@@ -50,20 +51,20 @@ class SourceHistory:
             repo.refs[GitRef(b"refs/remotes/origin/main")] = repo.head()
         self.local.files["report"].write_text("second")
         self.local.payload = {"generation": 2}
-        return self.publisher.publish(FIXTURE_RECIPE, self.local)
+        return publish(self.publisher, FIXTURE_RECIPE, self.local)
 
 
 @pytest.fixture
 def history(catalog: Catalog, checkout: Path, git_origin: Path, tmp_path: Path) -> SourceHistory:
     report = tmp_path / "report"
     report.write_text("first")
-    local = LocalRecord(
+    local = PackageInput(
         Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"),
         {"generation": 1},
         source=checkout,
         files={"report": report},
     )
-    return SourceHistory(catalog, local, catalog.publish(FIXTURE_RECIPE, local), git_origin)
+    return SourceHistory(catalog, local, publish(catalog, FIXTURE_RECIPE, local), git_origin)
 
 
 @pytest.fixture(params=["local", "published"])
@@ -74,14 +75,16 @@ def snapshot(
     request: pytest.FixtureRequest,
 ) -> Graph:
     reader = Catalog(conan_server.configure(tmp_path / "reader", local_sources=True))
-    meta = history.publisher.publish(
-        FIXTURE_RECIPE, LocalRecord(Ref.from_fields("soc", "meta", "run", "default", "1.0"))
+    meta = publish(
+        history.publisher,
+        FIXTURE_RECIPE,
+        PackageInput(Ref.from_fields("soc", "meta", "run", "default", "1.0")),
     )
-    root = LocalRecord(Ref.from_fields("soc", "top", "rtl", "default", "1.0"))
+    root = PackageInput(Ref.from_fields("soc", "top", "rtl", "default", "1.0"))
     requirements = (history.first.ref, meta.ref)
     if request.param == "local":
         return Graph(reader, root, dependencies=requirements)
-    published = history.publisher.publish(FIXTURE_RECIPE, root, dependencies=requirements)
+    published = publish(history.publisher, FIXTURE_RECIPE, root, dependencies=requirements)
     return Graph(reader, Ref.from_fields(**published.ref.to_dict()))
 
 
@@ -164,14 +167,15 @@ def test_mixed_valid_and_invalid_batch_does_no_io_and_does_not_poison_retry(
 def test_retry_publication_after_upload_failure_keeps_the_original_lock_choice(
     history: SourceHistory, tmp_path: Path
 ) -> None:
-    local = LocalRecord(Ref.from_fields("soc", "result", "be", "lib-lef", "1.0"))
+    local = PackageInput(Ref.from_fields("soc", "result", "be", "lib-lef", "1.0"))
     graph = Graph(history.publisher, local, dependencies=(history.first.ref.without_revision(),))
     lock = graph.create_lockfile(tmp_path / "result.lock")
     with (
         patch.object(history.publisher._client, "upload", side_effect=CatalogError("offline")),
         pytest.raises(CatalogError, match="offline"),
     ):
-        history.publisher.publish(
+        publish(
+            history.publisher,
             FIXTURE_RECIPE,
             local,
             dependencies=(history.first.ref.without_revision(),),
@@ -179,8 +183,12 @@ def test_retry_publication_after_upload_failure_keeps_the_original_lock_choice(
         )
     assert history.publisher.search(SearchQuery(component="result")) == ()
     second = history.advance()
-    published = history.publisher.publish(
-        FIXTURE_RECIPE, local, dependencies=(history.first.ref.without_revision(),), lockfile=lock
+    published = publish(
+        history.publisher,
+        FIXTURE_RECIPE,
+        local,
+        dependencies=(history.first.ref.without_revision(),),
+        lockfile=lock,
     )
     locked = Graph(history.publisher, local, dependencies=(history.local.ref,), lockfile=lock)
     assert locked.requirements == (history.first.ref,)
@@ -193,23 +201,25 @@ def test_retry_publication_after_upload_failure_keeps_the_original_lock_choice(
 def test_conflicting_diamond_revisions_do_not_damage_independent_snapshots(
     history: SourceHistory, reverse: bool
 ) -> None:
-    left = history.publisher.publish(
+    left = publish(
+        history.publisher,
         FIXTURE_RECIPE,
-        LocalRecord(Ref.from_fields("soc", "left", "rtl", "default", "1.0")),
+        PackageInput(Ref.from_fields("soc", "left", "rtl", "default", "1.0")),
         dependencies=(history.first.ref,),
     )
     existing = Graph(history.publisher, left.ref)
     second = history.advance()
-    right = history.publisher.publish(
+    right = publish(
+        history.publisher,
         FIXTURE_RECIPE,
-        LocalRecord(Ref.from_fields("soc", "right", "rtl", "default", "1.0")),
+        PackageInput(Ref.from_fields("soc", "right", "rtl", "default", "1.0")),
         dependencies=(second.ref,),
     )
     requirements = (right.ref, left.ref) if reverse else (left.ref, right.ref)
     with pytest.raises(Conflict):
         Graph(
             history.publisher,
-            LocalRecord(Ref.from_fields("soc", "top", "rtl", "default", "1.0")),
+            PackageInput(Ref.from_fields("soc", "top", "rtl", "default", "1.0")),
             dependencies=requirements,
         )
     assert history.first.ref in {record.ref for record in existing.records}

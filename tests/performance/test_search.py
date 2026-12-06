@@ -37,7 +37,7 @@ def search_setup(
 ) -> Callable[[], tuple[tuple[Callable[[], object]], dict[str, object]]]:
     def setup() -> tuple[tuple[Callable[[], object]], dict[str, object]]:
         reader = registry.reader()
-        operation = reader.search if metadata else reader.search_refs
+        operation = reader.search if metadata else reader._search_refs
         return (partial(operation, query),), {}
 
     return setup

@@ -143,8 +143,11 @@ def source_list(
     from .._internal.dependency_graph import Graph
     from .._internal.rtl.inputs import resolve_sources
 
-    graph = Graph(catalog, project) if isinstance(project, Ref) else project._resolve(catalog)
-    return resolve_sources(graph, top, target, exclude_macros=exclude_macros)
+    if isinstance(project, Ref):
+        return resolve_sources(Graph(catalog, project), top, target, exclude_macros=exclude_macros)
+    return resolve_sources(
+        project._resolve(catalog), top, target, exclude_macros=exclude_macros, recipe=project
+    )
 
 
 def testbench_sources(
@@ -157,7 +160,7 @@ def testbench_sources(
     """Prepare a separate invocation for an explicit top or each target top."""
     from .._internal.rtl.inputs import resolve_testbenches
 
-    return resolve_testbenches(project._resolve(catalog), module, target)
+    return resolve_testbenches(project._resolve(catalog), project, module, target)
 
 
 def macro_artifacts(

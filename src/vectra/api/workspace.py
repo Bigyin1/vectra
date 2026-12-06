@@ -39,7 +39,8 @@ class Workspace:
         source = Path(directory).expanduser().resolve()
         if not (source / "conanfile.py").is_file():
             raise InvalidPackage(f"Workspace package requires a conanfile.py in {source}")
-        self.init()
+        if not self.path.exists():
+            self.init()
         self._catalog._client.run("workspace", "add", str(source), workspace=self.path.parent)
 
     def open(self, ref: Ref, *, directory: str | Path | None = None) -> Path:
@@ -59,7 +60,7 @@ class Workspace:
             self._catalog._client.open_sources(recipe.reference, checkout)
         source = repository.recipe_directory(checkout)
         expected = ref.without_revision()
-        if self._catalog.read_recipe(source / "conanfile.py").record.ref != expected:
+        if self._catalog.read_recipe(source / "conanfile.py")._package_ref != expected:
             raise InvalidPackage(f"Workspace recipe at {source} does not match {expected}")
         self.add(source)
         return source

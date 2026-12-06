@@ -7,12 +7,12 @@ import pytest
 from dulwich.objects import Commit
 from dulwich.repo import Repo
 
+from tests.graph_helpers import Graph
 from tests.helpers import write_rtl_recipe
-from vectra._internal.dependency_graph import Graph
+from vectra._internal.publication import PackageInput, publish
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.query import SearchQuery
-from vectra.api.records import LocalRecord
 from vectra.testing import (
     FixtureFile,
     LocalServer,
@@ -64,9 +64,9 @@ def test_incremental_publications_accept_previously_published_refs(
     util = env.publish(env.package(env.ref("util")))
     cpu = env.publish(env.package(env.ref("cpu")), dependencies=(util.ref,))
     top = env.publish(env.package(env.ref("top")), dependencies=(cpu.ref,))
-    graph = Graph(env.new_catalog(), LocalRecord(env.ref("consumer")), dependencies=(top.ref,))
+    graph = Graph(env.new_catalog(), PackageInput(env.ref("consumer")), dependencies=(top.ref,))
+    assert graph.root_ref == env.ref("consumer")
     assert {r.ref.component for r in graph.records} == {
-        "consumer",
         "top",
         "cpu",
         "util",
@@ -81,7 +81,7 @@ def test_consumer_recipe_lock_and_workspace_next_to_project(
     env = Sandbox(conan_server, tmp_path / "fixtures")
     catalog = env.catalog
     cpu = env.package(env.ref("cpu"), sources={"cpu.sv": "RTL"})
-    published = catalog.publish(FIXTURE_RECIPE, cpu)
+    published = publish(catalog, FIXTURE_RECIPE, cpu)
     requirements = f"    requires_packages = ({str(published.ref.without_revision())!r},)\n"
     path = write_rtl_recipe(tmp_path / "project", env.ref("top"), requirements)
     project = catalog.read_recipe(path)
@@ -118,8 +118,8 @@ def test_local_server_defaults_allow_local_git_sources(
 ) -> None:
     env = Sandbox(conan_server, tmp_path / "fixtures")
     catalog = Catalog(conan_server.configure(tmp_path / "client"))
-    published = catalog.publish(
-        FIXTURE_RECIPE, env.package(env.ref("cpu"), sources={"cpu.sv": "RTL"})
+    published = publish(
+        catalog, FIXTURE_RECIPE, env.package(env.ref("cpu"), sources={"cpu.sv": "RTL"})
     )
     assert catalog.get_with_sources(published.ref).source is not None
 
@@ -162,7 +162,7 @@ def test_single_publication_keeps_lock_choice_and_skips_failed_upload(
     catalog = env.catalog
     dependency = env.package(env.ref("cpu"))
     first = env.publish(dependency)
-    consumer = LocalRecord(env.ref("top"))
+    consumer = PackageInput(env.ref("top"))
     declarations = (dependency.ref,)
     lock = Graph(catalog, consumer, dependencies=declarations).create_lockfile(
         tmp_path / "conan.lock"
@@ -178,4 +178,4 @@ def test_single_publication_keeps_lock_choice_and_skips_failed_upload(
     assert Graph(reader, locked.ref).requirements == (second.ref,)
     with pytest.raises(CatalogError):
         env.publish(env.package(env.ref("broken")), dependencies=(env.ref("absent"),))
-    assert reader.search_refs(SearchQuery(component="broken")) == ()
+    assert reader._search_refs(SearchQuery(component="broken")) == ()

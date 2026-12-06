@@ -8,9 +8,10 @@ import pytest
 from dulwich.objects import Commit, Tree
 from dulwich.repo import Repo
 
+from tests.graph_helpers import Graph
 from tests.helpers import locked_recipe
-from vectra._internal.dependency_graph import Graph
-from vectra.api.records import LocalRecord, Ref
+from vectra._internal.publication import PackageInput, publish
+from vectra.api.records import Ref
 from vectra.testing import LocalServer, Sandbox, environment, git_repository
 from vectra.testing.catalog import FIXTURE_RECIPE
 
@@ -50,11 +51,11 @@ def test_project_copy_preserves_custom_manifest_and_can_be_editable(
     projects = env.load_projects(PROJECTS)
     catalog = env.catalog
     manifest = json.loads((projects / "physical/project.json").read_text())
-    record = LocalRecord(
+    record = PackageInput(
         Ref(manifest["ref"]),
         files={name: projects / "physical" / path for name, path in manifest["files"].items()},
     )
-    published = catalog.publish(FIXTURE_RECIPE, record)
+    published = publish(catalog, FIXTURE_RECIPE, record)
     assert env.new_catalog().get(published.ref).files["timing"].read_text() == "library(cpu) {}\n"
     workspace = env.workspace(directory=projects)
     for name in ("stdlib", "cpu"):
@@ -169,8 +170,8 @@ def test_inline_packages_and_projects_can_extend_a_directory_fixture(tmp_path: P
             sources={"generated.sv": "module generated; endmodule\n"},
             files={"report.txt": "inline result"},
         )
-        published = catalog.publish(FIXTURE_RECIPE, generated, dependencies=(dependency.ref,))
-        consumer = LocalRecord(env.ref("inline-soc"))
+        published = publish(catalog, FIXTURE_RECIPE, generated, dependencies=(dependency.ref,))
+        consumer = PackageInput(env.ref("inline-soc"))
         graph = Graph(env.new_catalog(), consumer, dependencies=(published.ref,))
         installed = graph.get_with_sources()
         assert {record.ref.component for record in installed} == {"generated", "stdlib"}

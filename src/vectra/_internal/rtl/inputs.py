@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ...api.errors import InvalidPackage
-from ...api.records import LocalRecord, Record, Ref
+from ...api.records import Record, Ref
 from ...api.rtl import SourceList
 from ..dependency_graph import Graph
 from .manifest import HDL_SUFFIXES, PACKAGED_SOURCES_MANIFEST, SourcesManifest
@@ -15,6 +16,7 @@ from .metadata import RtlConfiguration, is_packaged_rtl
 
 if TYPE_CHECKING:
     from ...api.catalog import Catalog
+    from ...api.recipes import PackageRecipe
 
 
 def resolve_macro_artifacts(
@@ -24,23 +26,40 @@ def resolve_macro_artifacts(
 
 
 def resolve_sources(
-    graph: Graph, top: str | None, target: str | None, *, exclude_macros: bool
+    graph: Graph,
+    top: str | None,
+    target: str | None,
+    *,
+    exclude_macros: bool,
+    recipe: PackageRecipe | None = None,
 ) -> SourceList:
-    sources = _collect_sources(graph, target, exclude_macros=exclude_macros)
-    return replace(sources, tops=_top_modules(graph.record, top, sources.tops))
+    sources = _collect_sources(graph, target, exclude_macros=exclude_macros, recipe=recipe)
+    payload = recipe._package_payload() if recipe is not None else graph.record.payload
+    configuration = RtlConfiguration.from_payload(payload)
+    default = configuration.top if configuration is not None else None
+    tops: tuple[str, ...]
+    if recipe is None and _is_macro_primary(graph.record):
+        if top is not None and top != default:
+            raise InvalidPackage(f"Hard macro {graph.root_ref} fixes RTL top {default!r}")
+        tops = (default,) if default is not None else ()
+    else:
+        tops = (top,) if top is not None else sources.tops or ((default,) if default else ())
+    return replace(sources, tops=tops)
 
 
 def resolve_testbenches(
-    graph: Graph, module: str | None, target: str | None
+    graph: Graph, recipe: PackageRecipe, module: str | None, target: str | None
 ) -> dict[str, SourceList]:
-    sources = _collect_sources(graph, target, exclude_macros=False)
+    sources = _collect_sources(graph, target, exclude_macros=False, recipe=recipe)
     names = (module,) if module is not None else sources.tops
     if not names:
-        raise InvalidPackage(f"Select a testbench top for {graph.record.ref}")
+        raise InvalidPackage(f"Select a testbench top for {graph.root_ref}")
     return {name: replace(sources, tops=(name,)) for name in names}
 
 
-def _collect_sources(graph: Graph, target: str | None, *, exclude_macros: bool) -> SourceList:
+def _collect_sources(
+    graph: Graph, target: str | None, *, exclude_macros: bool, recipe: PackageRecipe | None
+) -> SourceList:
     dependencies, macros = _rtl_dependencies(graph, exclude_macros=exclude_macros)
     packages: list[Path] = []
     files: list[Path] = []
@@ -52,7 +71,11 @@ def _collect_sources(graph: Graph, target: str | None, *, exclude_macros: bool) 
         files.extend(sources.files)
         incdirs.extend(sources.incdirs)
         defines.extend(sources.defines)
-    package_files, root = _declared_sources(graph, graph.record, target)
+    package_files, root = (
+        _declared_sources(graph, graph.record, target)
+        if recipe is None
+        else _working_sources(recipe, target)
+    )
     return SourceList(
         files=tuple(dict.fromkeys((*packages, *package_files, *files, *root.files))),
         incdirs=tuple(dict.fromkeys((*incdirs, *root.incdirs))),
@@ -64,35 +87,75 @@ def _collect_sources(graph: Graph, target: str | None, *, exclude_macros: bool) 
 
 def _rtl_dependencies(
     graph: Graph, *, exclude_macros: bool
-) -> tuple[tuple[LocalRecord | Record, ...], tuple[Ref, ...]]:
-    root = graph.record.ref
-    visible = {root}
+) -> tuple[tuple[Record, ...], tuple[Ref, ...]]:
+    visible = {record.ref for record in _rtl_children(graph, graph.root_ref)}
     records = []
     macros = []
     for ref in graph.consumers_first:
         if ref not in visible:
             continue
         record = graph.info(ref)
-        if ref != root and _is_macro_primary(record):
+        if _is_macro_primary(record):
             macros.append(ref)
             if exclude_macros:
                 continue
-        if ref != root:
-            records.append(record)
-        visible.update(
-            child.ref
-            for child in graph.dependencies(ref)
-            if is_packaged_rtl(child) or (child.has_source and child.ref.team in (None, "rtl"))
-        )
+        records.append(record)
+        visible.update(child.ref for child in _rtl_children(graph, ref))
     return tuple(reversed(records)), tuple(reversed(macros))
 
 
-def _declared_sources(
-    graph: Graph, record: LocalRecord | Record, target: str | None = None
+def _rtl_children(graph: Graph, ref: Ref) -> tuple[Record, ...]:
+    return tuple(
+        child
+        for child in graph.dependencies(ref)
+        if is_packaged_rtl(child) or (child.has_source and child.ref.team in (None, "rtl"))
+    )
+
+
+def _working_sources(
+    recipe: PackageRecipe, target: str | None
 ) -> tuple[tuple[Path, ...], SourceList]:
-    name = _target_name(record, target)
-    root, manifest, models = _component_sources(graph, record)
-    selected = manifest.select(name, record.ref)
+    configuration = RtlConfiguration.from_payload(recipe._package_payload())
+    name = target if target is not None else configuration.target if configuration else None
+    models: tuple[Path, ...]
+    if recipe.track_sources:
+        root = Path(recipe.recipe_folder).resolve()
+        manifest, models = SourcesManifest.load(root), ()
+    else:
+        root, manifest, models = _packaged_sources(recipe._package_ref, recipe._declared_files())
+    return _source_inputs(root, manifest, models, name, ref=recipe._package_ref)
+
+
+def _declared_sources(
+    graph: Graph, record: Record, target: str | None = None
+) -> tuple[tuple[Path, ...], SourceList]:
+    configuration = RtlConfiguration.from_payload(record.payload)
+    default = configuration.target if configuration is not None else None
+    if target is not None and _is_macro_primary(record) and target != default:
+        raise InvalidPackage(f"Hard macro {record.ref} fixes RTL target {default!r}")
+    if is_packaged_rtl(record):
+        installed = graph.get((record.ref,))[0]
+        root, manifest, models = _packaged_sources(record.ref, installed.files)
+    else:
+        checkout = graph.get_with_sources((record.ref,))[0]
+        if checkout.source is None:
+            raise InvalidPackage(f"RTL component has no source checkout: {record.ref}")
+        root = checkout.source.resolve()
+        manifest, models = SourcesManifest.load(root), ()
+    return _source_inputs(
+        root, manifest, models, target if target is not None else default, ref=record.ref
+    )
+
+
+def _source_inputs(
+    root: Path,
+    manifest: SourcesManifest,
+    models: tuple[Path, ...],
+    target: str | None,
+    *,
+    ref: Ref,
+) -> tuple[tuple[Path, ...], SourceList]:
+    selected = manifest.select(target, ref)
     return manifest.package_files(root, selected), SourceList(
         files=models or manifest.compilation_files(root, selected),
         incdirs=manifest.include_dirs(root, selected),
@@ -101,63 +164,25 @@ def _declared_sources(
     )
 
 
-def _component_sources(
-    graph: Graph, record: LocalRecord | Record
-) -> tuple[Path, SourcesManifest, tuple[Path, ...]]:
-    if is_packaged_rtl(record):
-        installed = record if isinstance(record, LocalRecord) else graph.get((record.ref,))[0]
-        return _packaged_sources(installed)
-    checkout = (
-        record if isinstance(record, LocalRecord) else graph.get_with_sources((record.ref,))[0]
-    )
-    if checkout.source is None:
-        raise InvalidPackage(f"RTL component has no source checkout: {record.ref}")
-    root = checkout.source.resolve()
-    return root, SourcesManifest.load(root), ()
-
-
 def _packaged_sources(
-    record: LocalRecord | Record,
+    ref: Ref,
+    files: Mapping[str, Path],
 ) -> tuple[Path, SourcesManifest, tuple[Path, ...]]:
-    if manifest := record.files.get(PACKAGED_SOURCES_MANIFEST):
+    if manifest := files.get(PACKAGED_SOURCES_MANIFEST):
         root = manifest.parent.resolve()
         return root, SourcesManifest.load(root, manifest_path=manifest), ()
     models = tuple(
         path.resolve()
-        for name, path in record.files.items()
+        for name, path in files.items()
         if name.startswith("rtl/") and path.suffix.lower() in HDL_SUFFIXES
     )
     if not models:
-        raise InvalidPackage(f"RTL component {record.ref} has no models under rtl/")
+        raise InvalidPackage(f"RTL component {ref} has no models under rtl/")
     if missing := next((path for path in models if not path.is_file()), None):
-        raise InvalidPackage(f"Missing RTL model {missing} for {record.ref}")
+        raise InvalidPackage(f"Missing RTL model {missing} for {ref}")
     return models[0].parent, SourcesManifest(), models
 
 
-def _target_name(record: LocalRecord | Record, requested: str | None) -> str | None:
-    configuration = RtlConfiguration.from_payload(record.payload)
-    default = configuration.target if configuration is not None else None
-    if requested is None:
-        return default
-    if isinstance(record, Record) and _is_macro_primary(record) and requested != default:
-        raise InvalidPackage(f"Hard macro {record.ref} fixes RTL target {default!r}")
-    return requested
-
-
-def _top_modules(
-    record: LocalRecord | Record, top: str | None, suggested: tuple[str, ...]
-) -> tuple[str, ...]:
-    configuration = RtlConfiguration.from_payload(record.payload)
-    default = configuration.top if configuration is not None else None
-    if isinstance(record, Record) and _is_macro_primary(record):
-        if top is not None and top != default:
-            raise InvalidPackage(f"Hard macro {record.ref} fixes RTL top {default!r}")
-        return (default,) if default is not None else ()
-    if top is not None:
-        return (top,)
-    return suggested or ((default,) if default is not None else ())
-
-
-def _is_macro_primary(record: LocalRecord | Record) -> bool:
+def _is_macro_primary(record: Record) -> bool:
     kind = record.component_kind
     return kind is not None and kind.is_macro and record.primary_ref == record.ref

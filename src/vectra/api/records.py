@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Mapping
 from copy import copy
-from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Protocol, TypeAlias, cast, runtime_checkable
@@ -24,6 +23,12 @@ class JSONSerializable(Protocol):
     """A consumer-owned payload that can serialize itself to a JSON document."""
 
     def to_json(self) -> str: ...
+
+
+def _json_payload(payload: JSON | JSONSerializable) -> JSON:
+    if isinstance(payload, JSONSerializable):
+        return cast(JSON, json.loads(payload.to_json()))
+    return payload
 
 
 class ComponentKind(str, Enum):
@@ -217,60 +222,6 @@ def _validate_external_files(files: Mapping[str, Path], embedded: Iterable[str])
             raise InvalidPackage(f"External artifact {name!r} requires an absolute path")
 
 
-@dataclass
-class LocalRecord:
-    """Mutable metadata and file paths prepared during one CLI command."""
-
-    ref: Ref
-    payload: JSON | JSONSerializable = None
-    source: Path | None = None
-    files: dict[str, Path] = field(default_factory=dict)
-    external_names: frozenset[str] = frozenset()
-    component_kind: ComponentKind | None = None
-    primary_ref: Ref | None = None
-
-    @property
-    def _packaged_files(self) -> dict[str, Path]:
-        return {name: path for name, path in self.files.items() if name not in self.external_names}
-
-    def _lineage_metadata(self) -> dict[str, JSON]:
-        _validate_lineage(self.ref, self.component_kind, self.primary_ref)
-        metadata: dict[str, JSON] = {}
-        if self.component_kind is not None:
-            metadata["component_kind"] = self.component_kind.value
-        if self.primary_ref is not None:
-            metadata["primary_ref"] = str(self.primary_ref)
-        return metadata
-
-    def to_json(self) -> str:
-        """Serialize package metadata and paths to external artifacts."""
-        return json.dumps(
-            {
-                "ref": self.ref.without_revision().to_dict(),
-                **self._metadata(),
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-            allow_nan=False,
-        )
-
-    def _metadata(self) -> dict[str, JSON]:
-        if self.external_names - self.files.keys():
-            raise InvalidPackage("External artifact names refer to undeclared files")
-        packaged = self._packaged_files
-        external = {name: self.files[name] for name in self.external_names}
-        _validate_external_files(external, packaged)
-        payload = self.payload
-        if isinstance(payload, JSONSerializable):
-            payload = json.loads(payload.to_json())
-        value: dict[str, JSON] = {"payload": payload, **self._lineage_metadata()}
-        if packaged:
-            value["files"] = tuple(sorted(packaged))
-        if external:
-            value["external_files"] = {name: str(path) for name, path in external.items()}
-        return cast(dict[str, JSON], json.loads(json.dumps(value, sort_keys=True, allow_nan=False)))
-
-
 class Record:
     """Package metadata and, when fetched, its local files and source checkout."""
 
@@ -289,10 +240,10 @@ class Record:
         _validate_lineage(ref, component_kind, primary_ref)
         self._component_kind = component_kind
         self._primary_ref = primary_ref
-        if isinstance(payload, JSONSerializable):
-            payload = json.loads(payload.to_json())
         self._ref = ref
-        self._payload: JSON = deepfreeze(json.loads(json.dumps(payload, allow_nan=False)))
+        self._payload: JSON = deepfreeze(
+            json.loads(json.dumps(_json_payload(payload), allow_nan=False))
+        )
         self._packaged_names = tuple(sorted(file_names))
         self._external_files: Mapping[str, Path] = frozendict(_external_files or {})
         _validate_external_files(self._external_files, self._packaged_names)
@@ -423,7 +374,6 @@ __all__ = [
     "JSON",
     "ComponentKind",
     "JSONSerializable",
-    "LocalRecord",
     "Record",
     "Ref",
 ]

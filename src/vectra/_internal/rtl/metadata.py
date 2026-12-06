@@ -8,7 +8,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
 
 from ...api.errors import InvalidPackage
-from ...api.records import ComponentKind, LocalRecord, Record
+from ...api.records import ComponentKind, Record
 
 Name = Annotated[str, StringConstraints(min_length=1)]
 
@@ -32,10 +32,8 @@ class RtlConfiguration(BaseModel):
             raise InvalidPackage(f"Invalid RTL package configuration: {error}") from error
 
 
-def is_packaged_rtl(record: LocalRecord | Record) -> bool:
+def is_packaged_rtl(record: Record) -> bool:
     """Identify a technology or memory primary with models distributed as artifacts."""
     if record.component_kind not in (ComponentKind.TECHLIB, ComponentKind.COMPILED_MEMORY):
         return False
-    if isinstance(record, LocalRecord):
-        return record.primary_ref is None
     return record.primary_ref == record.ref

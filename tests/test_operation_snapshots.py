@@ -7,11 +7,12 @@ from pathlib import Path
 import pytest
 
 from tests.test_models import UserPayload
+from vectra._internal.publication import PackageInput, publish
 from vectra._internal.types import NativeGraph
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.query import SearchQuery
-from vectra.api.records import LocalRecord, Ref
+from vectra.api.records import Ref
 from vectra.testing.catalog import FIXTURE_RECIPE
 
 
@@ -21,7 +22,7 @@ def test_publish_snapshots_before_conan_commands(
     artifact = tmp_path / "report.txt"
     artifact.write_text("report")
     payload = UserPayload({"original": True})
-    local = LocalRecord(
+    local = PackageInput(
         Ref.from_fields("soc", "top", "be", "default", "1.0"),
         payload,
         files={"report": artifact},
@@ -37,7 +38,7 @@ def test_publish_snapshots_before_conan_commands(
         return export(path, lockfile=lockfile, output=output)
 
     monkeypatch.setattr(catalog._client, "export_package", change_inputs)
-    stored = catalog.publish(FIXTURE_RECIPE, local)
+    stored = publish(catalog, FIXTURE_RECIPE, local)
     assert payload.calls == 1
     assert stored.payload == {"original": True}
     assert stored.files["report"].read_text() == "report"
@@ -50,7 +51,7 @@ def test_changed_artifact_prevents_publication(
 ) -> None:
     artifact = tmp_path / "report.txt"
     artifact.write_text("before")
-    local = LocalRecord(Ref("soc.top.be.report/1.0"), files={"report": artifact})
+    local = PackageInput(Ref("soc.top.be.report/1.0"), files={"report": artifact})
     export = catalog._client.export_package
 
     def change_file(
@@ -62,7 +63,7 @@ def test_changed_artifact_prevents_publication(
     with monkeypatch.context() as patch:
         patch.setattr(catalog._client, "export_package", change_file)
         with pytest.raises(CatalogError, match="prepare the package"):
-            catalog.publish(FIXTURE_RECIPE, local)
-    assert catalog.search_refs(SearchQuery(component="top")) == ()
-    published = catalog.publish(FIXTURE_RECIPE, local)
+            publish(catalog, FIXTURE_RECIPE, local)
+    assert catalog._search_refs(SearchQuery(component="top")) == ()
+    published = publish(catalog, FIXTURE_RECIPE, local)
     assert published.files["report"].read_text() == "after"

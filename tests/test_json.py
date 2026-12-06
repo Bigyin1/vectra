@@ -37,7 +37,8 @@ def test_deepfreeze_detaches_nested_containers() -> None:
     item = array[0]
     assert isinstance(item, Mapping)
     assert item["ports"] == (1, 1.0, -0.0, True, None)
-    encoded = local_record(Record(release("frozen").ref, frozen)).to_json()
+    metadata = local_record(Record(release("frozen").ref, frozen))._metadata()
+    encoded = json.dumps(metadata, separators=(",", ":"))
     assert '"payload":{"nested":[{"ports":[1,1.0,-0.0,true,null]}]}' in encoded
     with pytest.raises(TypeError):
         item["ports"] = ()  # type: ignore[index]
