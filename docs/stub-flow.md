@@ -3,7 +3,8 @@
 `vectra-stub-flow` is a Python package with separate RTL, DFT, and backend
 CLIs. The CPU and SoC examples each have one repository per team. The stages
 publish packages tied to the same primary RTL release. The tool stubs write
-reports that record the exact input references and the files passed to them.
+reports with the file names passed to each stage. The Conan recipe records the
+exact upstream references.
 [Flow design](flow-design.md)
 
 ## A component's package chain
@@ -39,7 +40,8 @@ The SoC RTL recipe declares a CPU, the `stdlib` and `irq-router` soft IP
 packages, a technology library, and two SRAM configurations. Each SRAM has a
 primary package with its RTL model, Liberty, LEF, and GDS. A memory release
 pins the exact technology library revision used to compile it. The `soc_tb`
-testbench imports the `stdcells` models through its module YAML.
+testbench instantiates `demo_inverter`. The technology package supplies its
+RTL model as part of the compilation inputs.
 
 ```mermaid
 flowchart LR
@@ -75,7 +77,7 @@ Synthesis and routing find the technology library through the exact RTL
 revision selected by `upstream`. Both use Liberty and LEF. Routing also uses
 GDS. Each backend recipe declares the shared Tcl package as its own input.
 
-Dashed arrows show physical views selected through `macro_artifacts()`. The CPU
+Dashed arrows show physical views retrieved by the backend using exact component releases. The CPU
 backend result is selected by the exact revision of the CPU primary package.
 For SRAM, `result` selects the memory package itself. The RTL CLI runs
 physical lint. The end-to-end test puts the files in Conan packages, and flows
@@ -86,8 +88,12 @@ can access files on shared storage through the same `Record.files` interface.
 
 `vectra_stub_flow.component_recipes` provides `TechnologyLibraryRecipe` and
 `CompiledMemoryRecipe`. List the model files relative to `rtl/` in
-`rtl_models`. Both recipes package `rtl/modules.yml`. For SRAM, `top` fixes
-the model's top-level module.
+`rtl_models`. For SRAM, `top` fixes the model's top-level module. Each example
+has a single RTL model and uses the default source discovery.
+
+When the models live on NFS, list their absolute paths in `rtl/sources.yaml`.
+List only the model files you want to embed in `rtl_models`. Leave it empty
+if all models come from NFS. [Models on shared storage](sources-yaml.md#models-on-shared-storage)
 
 ```python
 from vectra_stub_flow.component_recipes import CompiledMemoryRecipe
@@ -104,8 +110,10 @@ class Recipe(CompiledMemoryRecipe):
 By default, the physical files are named `<component>.lib`, `<component>.lef`,
 and `<component>.gds` and live next to `conanfile.py`. Use
 `views = PhysicalViews(...)` to set `liberty`, `lef`, and `gds` to other paths
-relative to the recipe. Consumers access the files under the standard package
-names. [Technology recipe](../examples/stub-flow/projects/techlib/conanfile.py) · [SRAM recipe](../examples/stub-flow/projects/sram-256x32/conanfile.py)
+relative to the recipe. For a view on NFS, supply its absolute path and mark it
+in `external`, for example `external=frozenset({PhysicalView.GDS})`.
+`rtl publish` stores a reference to that file. Consumers use the same
+properties for packaged and external views. [Technology recipe](../examples/stub-flow/projects/techlib/conanfile.py) · [SRAM recipe](../examples/stub-flow/projects/sram-256x32/conanfile.py)
 
 ## Using technology and SRAM packages in a stage
 
@@ -121,7 +129,7 @@ memories = CompiledMemoryPackage.for_rtl(catalog, rtl, lockfile=recipe.lockfile)
 
 for library in libraries:
     liberty, lef, gds = library.liberty, library.lef, library.gds
-    models = library.sources(catalog, "stdcells")
+    models = library.sources(catalog, "demo_inverter")
 ```
 
 Memory packages provide the same properties. `memory.sources(catalog)` returns
@@ -145,7 +153,9 @@ uv pip install --no-deps -e examples/stub-flow
 source .venv/bin/activate
 ```
 
-Use a Conan home with a configured remote. Prepare a `conan.lock` next to each
+Use a Conan home with a configured remote. When several remotes are enabled,
+pass `--remote <name>` before the command in any of the four CLIs. Prepare a
+`conan.lock` next to each
 recipe once its inputs are available. Create or refresh the lockfile from the
 recipe directory and commit the selected lockfile with the recipe.
 
@@ -163,8 +173,8 @@ vectra-stub-rtl --conan-home path/to/conan-home publish "$projects/sram-256x32/c
 vectra-stub-rtl --conan-home path/to/conan-home publish "$projects/sram-512x64/conanfile.py"
 ```
 
-The CLI calls `PackageRecipe.publish()` to package the prepared
-`rtl/modules.yml`, RTL models, Liberty, LEF, and GDS files.
+The CLI calls `PackageRecipe.publish()` to package the prepared RTL models,
+Liberty, LEF, and GDS files.
 
 Use a Git checkout with a reachable upstream to publish `stdlib`,
 `irq-router`, and the CPU and SoC RTL packages. Publish the soft IP packages
@@ -206,6 +216,10 @@ the Vectra repository root. The command reads the SoC RTL recipe.
 vectra-stub-rtl --conan-home path/to/conan-home lint \
     examples/stub-flow/projects/soc/rtl/conanfile.py --physical --module soc
 ```
+
+For RTL simulation, pass `--target sim` to select the SoC simulation files
+and defines. The CLI uses both tops declared by that target. Add
+`--module soc_tb` to select one testbench.
 
 The DFT and backend `lint` commands inspect the inputs of the selected
 stage. Each tool stub receives inputs from its stage context and returns

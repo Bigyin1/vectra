@@ -1,0 +1,143 @@
+"""Small fixture builders shared by Vectra and downstream flow tests."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from pathlib import Path
+
+from vectra._internal.publication import PackageInput
+from vectra.api.records import Record, Ref
+from vectra.api.workspace import Workspace
+from vectra.testing import LocalServer, local_server
+from vectra.testing.sandbox import TestEnvironment
+
+from .fixture_catalog import FIXTURE_RECIPE
+from .fixture_git import FixtureFile, git_repository, git_upstream, write_files
+from .fixture_projects import copy_projects
+from .fixture_publication import publish
+
+
+class Sandbox(TestEnvironment):
+    def __init__(
+        self, server: LocalServer, root: Path, *, namespace: str = "test", timeout: float = 5
+    ) -> None:
+        super().__init__(server, root, timeout=timeout)
+        self.namespace = namespace
+        self.projects = self.root / "projects"
+
+    def package(
+        self,
+        ref: Ref,
+        *,
+        source: Path | None = None,
+        sources: Mapping[str, str | bytes | FixtureFile] | None = None,
+        files: Mapping[str, str | bytes | FixtureFile] | None = None,
+    ) -> PackageInput:
+        """Prepare one local record; publish it with normal SDK dependencies/payload.
+
+        ``source`` wraps an existing directory without modifying its Git state.
+        ``sources`` generates a checkout with a bare origin; ``files`` creates artifacts.
+        Repeated generated inputs use separate directories, including for one Ref.
+        """
+        directory = self.root / f"package-{next(self._sequence)}"
+        if source is not None and sources is not None:
+            raise ValueError("Use source for an existing directory or sources for generated files")
+        if source is not None:
+            source = source.resolve()
+            if not source.is_dir():
+                raise FileNotFoundError(source)
+        if sources is not None:
+            source = git_repository(directory / "source", sources)
+            git_upstream(source, directory / "upstream.git")
+        paths = write_files(directory / "artifacts", files or {})
+        return PackageInput(ref, source=source, files=paths)
+
+    def ref(
+        self,
+        component: str,
+        version: str = "1.0",
+        *,
+        team: str = "rtl",
+        type: str = "default",
+    ) -> Ref:
+        """Build fixture coordinates in this sandbox's namespace."""
+        return Ref.from_fields(self.namespace, component, team, type, version)
+
+    def publish(
+        self,
+        record: PackageInput,
+        *,
+        dependencies: tuple[Ref, ...] = (),
+        lockfile: Path | None = None,
+    ) -> Record:
+        """Publish one fixture or local graph through the shared catalog."""
+        return publish(
+            self.catalog, FIXTURE_RECIPE, record, dependencies=dependencies, lockfile=lockfile
+        )
+
+    def load_projects(self, source: Path, *, repositories: tuple[str, ...] = ()) -> Path:
+        """Copy an ordinary project tree and prepare selected Git checkouts/origins.
+
+        Return self.projects. Names are relative project directories in the copied
+        tree. Recipes are left to the flow; no packages are published implicitly.
+        Existing destinations are preserved, and source .git metadata is not copied.
+        """
+        source = source.resolve()
+        if self.projects.is_relative_to(source):
+            raise ValueError("Project destination must not be inside the source tree")
+        for name in repositories:
+            project = source / name
+            if Path(name).is_absolute() or not project.resolve().is_relative_to(source):
+                raise ValueError(f"Repository must be inside the project tree: {name}")
+            if not project.is_dir():
+                raise FileNotFoundError(project)
+        copy_projects(source, self.projects)
+        self._prepare_repositories(repositories)
+        return self.projects
+
+    def _prepare_repositories(self, names: tuple[str, ...]) -> None:
+        projects = tuple(self.projects / name for name in names)
+        if any(not path.resolve().is_relative_to(self.projects) for path in projects):
+            raise ValueError("Repository symlinks must stay inside the copied project tree")
+        for project in projects:
+            git_repository(project)
+            origin = self.root / "upstreams" / f"{next(self._sequence)}-{project.name}.git"
+            git_upstream(project, origin)
+
+    def workspace(self, *, directory: Path | None = None) -> Workspace:
+        """Initialize a native workspace with the shared catalog; add with Workspace.add().
+
+        Resolve graphs from the workspace directory to enable Conan discovery.
+        Set directory to the project directory or an ancestor for normal discovery.
+        """
+        directory = directory or self.root / f"workspace-{next(self._sequence)}"
+        workspace = Workspace(self.catalog, directory / "conanws.yml")
+        workspace.init()
+        return workspace
+
+
+@contextmanager
+def environment(
+    root: Path,
+    *,
+    namespace: str = "test",
+    projects: Path | None = None,
+    repositories: tuple[str, ...] = (),
+    timeout: float = 5,
+) -> Iterator[Sandbox]:
+    """Own a complete local package system for a flow test.
+
+    Start/stop the Conan server, and provide a shared catalog with isolated storage,
+    Git-backed packages and editable workspaces. Optional projects is a normal
+    directory tree, copied to sandbox.projects; repositories selects its Git roots.
+    The caller owns directory cleanup; logs and repositories remain there on exit.
+    """
+    if projects is None and repositories:
+        raise ValueError("Repository names require a project tree")
+    root = root.resolve()
+    with local_server(root / "server") as server:
+        sandbox = Sandbox(server, root / "fixtures", namespace=namespace, timeout=timeout)
+        if projects is not None:
+            sandbox.load_projects(projects, repositories=repositories)
+        yield sandbox

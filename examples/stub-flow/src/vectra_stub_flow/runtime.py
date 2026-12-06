@@ -14,7 +14,7 @@ from typing import ClassVar, TypeAlias, TypeVar
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import PackageRecipe
-from vectra.api.records import JSON, LocalRecord, Record, Ref
+from vectra.api.records import JSON, Record, Ref
 from vectra.api.rtl import RtlPackage
 
 from .packages import OutputKind, StageName, ToolPackage
@@ -88,7 +88,7 @@ class StageContext(ABC):
                 inputs[name] = value.name
             else:
                 inputs[name] = [item.name if isinstance(item, Path) else item for item in value]
-        receipt = {**self._metadata, "tool_inputs": inputs}
+        receipt = {"stage": self.result.stage.value, "tool_inputs": inputs}
         for path in outputs.values():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(
@@ -129,28 +129,6 @@ def input_summary(ref: Ref, file_names: Iterable[str]) -> dict[str, JSON]:
     return {"ref": str(ref), "files": tuple(sorted(file_names))}
 
 
-def _stage_record(
-    ref: Ref,
-    metadata: dict[str, JSON],
-    outputs: dict[OutputKind, Path],
-    *,
-    package_type: type[ToolPackage],
-) -> LocalRecord:
-    """Bind each output role to its published file name."""
-    qualify = len({path.name for path in outputs.values()}) != len(outputs)
-    roles = {
-        kind.value: f"{kind.value}/{path.name}" if qualify else path.name
-        for kind, path in outputs.items()
-    }
-    files = {roles[kind.value]: path for kind, path in outputs.items()}
-    external_names = frozenset(
-        roles[kind.value] for kind in package_type.external_outputs if kind in outputs
-    )
-    return LocalRecord(
-        ref, {**metadata, "outputs": roles}, files=files, external_names=external_names
-    )
-
-
 def _recipe_stage(recipe: PackageRecipe) -> str | None:
     stage = recipe.stage
     return stage.value if isinstance(stage, StageName) else stage
@@ -182,22 +160,46 @@ def run_stage(
     }
 
 
+def _stage_outputs(
+    outputs: dict[OutputKind, Path], package_type: type[ToolPackage]
+) -> tuple[dict[str, str], dict[str, Path], frozenset[str]]:
+    qualify = len({path.name for path in outputs.values()}) != len(outputs)
+    roles = {
+        kind.value: f"{kind.value}/{path.name}" if qualify else path.name
+        for kind, path in outputs.items()
+    }
+    files = {roles[kind.value]: path for kind, path in outputs.items()}
+    external_names = frozenset(
+        roles[kind.value] for kind in package_type.external_outputs if kind in outputs
+    )
+    return roles, files, external_names
+
+
 def _publish_stage(recipe: PackageRecipe, context: StageContext) -> Record:
-    metadata = context._metadata
     requirements = tuple(
         package.ref for package in (*context.upstream.values(), *context.stage_dependencies)
     )
-    rtl = context.rtl_ref
-    output = context.result.stage.ref(rtl.namespace, rtl.component, version=rtl.version)
     with TemporaryDirectory(prefix="vectra-stub-stage-") as temporary:
         directory = Path(temporary)
         outputs = context.run(directory)
-        record = _stage_record(output, metadata, outputs, package_type=context.result)
-        if any(record.files[name].is_relative_to(directory) for name in record.external_names):
+        missing = context.result.required_outputs.difference(outputs)
+        if missing:
+            names = ", ".join(sorted(role.value for role in missing))
+            raise InvalidPackage(
+                f"Stage {context.result.stage.value!r} is missing outputs: {names}"
+            )
+        roles, files, external_names = _stage_outputs(outputs, context.result)
+        if any(files[name].is_relative_to(directory) for name in external_names):
             raise InvalidPackage(
                 "External outputs must be stored outside the stage's temporary directory"
             )
-        return recipe.publish(context._catalog, record=record, dependencies=requirements)
+        return recipe.publish(
+            context._catalog,
+            files=files,
+            payload={"outputs": roles},
+            external_names=external_names,
+            dependencies=requirements,
+        )
 
 
 def lint_stage(

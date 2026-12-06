@@ -7,11 +7,13 @@ from collections.abc import Mapping
 from enum import Enum
 from pathlib import Path
 
-from vectra._internal.dependency_graph import Graph
+from tests.fixture_git import git_commit
+from tests.fixture_publication import create_lockfile
+from tests.graph_helpers import Graph
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.recipes import PackageRecipe
-from vectra.api.records import JSON, LocalRecord, Record, Ref
-from vectra.testing import git_commit
+from vectra.api.records import JSON, Record, Ref
 
 
 class ProjectTypeId(str, Enum):
@@ -65,10 +67,7 @@ def resources(record: Record) -> tuple[JSON, ...]:
 
 def graph_json(result: Graph) -> str:
     value = {
-        "records": [
-            (json.loads(record.to_json()) if isinstance(record, LocalRecord) else record.to_dict())
-            for record in result.records
-        ],
+        "records": [record.to_dict() for record in result.records],
         "dependencies": [
             {"source": source.to_dict(), "target": target.to_dict()}
             for source, target in sorted(result.edges)
@@ -84,9 +83,9 @@ def resolve_published(catalog: Catalog, ref: Ref, *, lockfile: Path | None = Non
 
 def local_record(
     record: Record, *, source: Path | None = None, files: dict[str, Path] | None = None
-) -> LocalRecord:
+) -> PackageInput:
     """Use fixture metadata as explicit local publication inputs."""
-    return LocalRecord(
+    return PackageInput(
         record.ref.without_revision(),
         record.payload,
         source,
@@ -98,7 +97,8 @@ def rtl_recipe(ref: Ref, fields: str = "") -> str:
     """Write small standalone recipe declarations for inline RTL fixtures."""
     return (
         "from vectra.api.recipes import RtlRecipe\n"
-        "from vectra.api.rtl import RtlKind, RtlMetadata\n\n"
+        "from vectra.api.records import ComponentKind\n"
+        "from vectra.api.rtl import RtlMetadata\n\n"
         "class Recipe(RtlRecipe):\n"
         f"    name = {ref.package_name!r}\n"
         f"    version = {ref.version!r}\n"
@@ -117,7 +117,7 @@ def locked_recipe(catalog: Catalog, path: Path, *, commit: bool = False) -> Pack
     """Prepare a fixture project's lockfile and optionally commit it to its bare origin."""
     recipe = catalog.read_recipe(path)
     lockfile = recipe.lockfile
-    catalog._client.create_lockfile(lockfile.parent)
+    create_lockfile(catalog, lockfile.parent)
     if commit:
         git_commit(lockfile.parent, {lockfile.name: lockfile.read_bytes()}, push=True)
     return recipe

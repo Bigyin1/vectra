@@ -7,10 +7,12 @@ from unittest.mock import patch
 
 import pytest
 
-from vectra._internal.dependency_graph import Graph
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish
+from tests.graph_helpers import Graph
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
-from vectra.api.records import LocalRecord, Ref
-from vectra.testing.catalog import FIXTURE_RECIPE
+from vectra.api.records import Ref
 
 
 @pytest.mark.parametrize("published", [False, True])
@@ -19,22 +21,22 @@ def test_default_retrieval_batches_the_tree_and_preserves_snapshot(
 ) -> None:
     artifact = tmp_path / "report"
     artifact.write_text("original")
-    leaf = catalog.publish(
-        FIXTURE_RECIPE, LocalRecord(Ref("soc.z-leaf.rtl.default/1.0"), source=checkout)
+    leaf = publish(
+        catalog, FIXTURE_RECIPE, PackageInput(Ref("soc.z-leaf.rtl.default/1.0"), source=checkout)
     )
-    root = LocalRecord(
+    root = PackageInput(
         Ref("soc.a-root.rtl.default/1.0"),
         source=checkout,
         files={"report": artifact},
     )
-    stored = catalog.publish(FIXTURE_RECIPE, root, dependencies=(leaf.ref.without_revision(),))
+    stored = publish(catalog, FIXTURE_RECIPE, root, dependencies=(leaf.ref.without_revision(),))
     graph = (
         Graph(catalog, root.ref)
         if published
         else Graph(catalog, root, dependencies=(leaf.ref.without_revision(),))
     )
     artifact.write_text("later")
-    catalog.publish(FIXTURE_RECIPE, root, dependencies=(leaf.ref,))
+    publish(catalog, FIXTURE_RECIPE, root, dependencies=(leaf.ref,), seed=True)
     with patch.object(catalog._client, "run", wraps=catalog._client.run) as commands:
         assert graph.get(()) == graph.get_with_sources(()) == ()
         commands.assert_not_called()
@@ -51,7 +53,7 @@ def test_default_retrieval_batches_the_tree_and_preserves_snapshot(
 
 
 def test_empty_local_graph_defaults_do_not_run_conan(catalog: Catalog) -> None:
-    graph = Graph(catalog, LocalRecord(Ref("soc.empty.rtl.default/1.0")))
+    graph = Graph(catalog, PackageInput(Ref("soc.empty.rtl.default/1.0")))
     with patch.object(catalog._client, "run", side_effect=AssertionError("Unexpected I/O")):
         assert graph.dependencies() == ()
         assert graph.get() == graph.get_with_sources() == ()

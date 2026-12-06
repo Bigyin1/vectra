@@ -6,13 +6,13 @@ from pathlib import Path
 
 import pytest
 
-from tests.test_models import UserPayload
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish, registry_refs
+from vectra._internal.publication import PackageInput
 from vectra._internal.types import NativeGraph
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
-from vectra.api.query import SearchQuery
-from vectra.api.records import LocalRecord, Ref
-from vectra.testing.catalog import FIXTURE_RECIPE
+from vectra.api.records import JSON, Ref
 
 
 def test_publish_snapshots_before_conan_commands(
@@ -20,8 +20,8 @@ def test_publish_snapshots_before_conan_commands(
 ) -> None:
     artifact = tmp_path / "report.txt"
     artifact.write_text("report")
-    payload = UserPayload({"original": True})
-    local = LocalRecord(
+    payload: dict[str, JSON] = {"original": True}
+    local = PackageInput(
         Ref.from_fields("soc", "top", "be", "default", "1.0"),
         payload,
         files={"report": artifact},
@@ -33,12 +33,11 @@ def test_publish_snapshots_before_conan_commands(
     ) -> NativeGraph:
         local.payload = {"changed": True}
         local.files = {}
-        payload.data = None
+        payload.clear()
         return export(path, lockfile=lockfile, output=output)
 
     monkeypatch.setattr(catalog._client, "export_package", change_inputs)
-    stored = catalog.publish(FIXTURE_RECIPE, local)
-    assert payload.calls == 1
+    stored = publish(catalog, FIXTURE_RECIPE, local)
     assert stored.payload == {"original": True}
     assert stored.files["report"].read_text() == "report"
     assert catalog.get(stored.ref).payload == {"original": True}
@@ -50,7 +49,7 @@ def test_changed_artifact_prevents_publication(
 ) -> None:
     artifact = tmp_path / "report.txt"
     artifact.write_text("before")
-    local = LocalRecord(Ref("soc.top.be.report/1.0"), files={"report": artifact})
+    local = PackageInput(Ref("soc.top.be.report/1.0"), files={"report": artifact})
     export = catalog._client.export_package
 
     def change_file(
@@ -62,7 +61,7 @@ def test_changed_artifact_prevents_publication(
     with monkeypatch.context() as patch:
         patch.setattr(catalog._client, "export_package", change_file)
         with pytest.raises(CatalogError, match="prepare the package"):
-            catalog.publish(FIXTURE_RECIPE, local)
-    assert catalog.search_refs(SearchQuery(component="top")) == ()
-    published = catalog.publish(FIXTURE_RECIPE, local)
+            publish(catalog, FIXTURE_RECIPE, local)
+    assert registry_refs(catalog, "soc.top.*/*#*") == ()
+    published = publish(catalog, FIXTURE_RECIPE, local)
     assert published.files["report"].read_text() == "after"

@@ -4,27 +4,32 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import yaml  # type: ignore[import-untyped]
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_git import git_repository, git_upstream
+from tests.fixture_publication import create_lockfile, publish
 from tests.helpers import locked_recipe, write_rtl_recipe
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
-from vectra.api.records import LocalRecord, Ref
-from vectra.api.rtl import RtlPackage, source_list
+from vectra.api.records import Ref
+from vectra.api.rtl import RtlMetadata, RtlPackage, source_list
 from vectra.api.workspace import Workspace
-from vectra.testing import git_repository, git_upstream
-from vectra.testing.catalog import FIXTURE_RECIPE
 from vectra.testing.configuration import configured_home
 
 _RTL = """\
 from vectra.api.recipes import RtlRecipe
-from vectra.api.rtl import RtlKind, RtlMetadata
+from vectra.api.records import ComponentKind
+from vectra.api.rtl import RtlMetadata
 
 
 class Design(RtlRecipe):
     name = "demo.design"
     version = "1.2"
-    rtl = RtlMetadata(RtlKind.HARD_MACRO, top="design", targets=("SYN",))
+    component_kind = ComponentKind.HARD_MACRO
+    rtl = RtlMetadata(top="design_top")
 """
 
 
@@ -36,8 +41,8 @@ def test_authored_rtl_recipe_is_exported_verbatim_and_reused_as_editable(
         tmp_path / "design",
         {
             "conanfile.py": _RTL,
-            "modules.yml": "modules: {design: {rtl_src: [design.sv]}}\n",
-            "design.sv": "module design; endmodule\n",
+            "sources.yaml": "sources: [design.sv]\n",
+            "design.sv": "module design_top; endmodule\n",
         },
     )
     git_upstream(project, tmp_path / "upstream.git")
@@ -55,7 +60,14 @@ def test_authored_rtl_recipe_is_exported_verbatim_and_reused_as_editable(
     assert record.has_source and record.ref.revision is not None
     exported = catalog._package(record.ref).recipe().directory
     assert (exported / "conanfile.py").read_text() == _RTL
-    assert RtlPackage(catalog.info(record.ref)).metadata == recipe.rtl
+    assert set(yaml.safe_load((exported / "conandata.yml").read_text())) == {
+        "scm",
+        "requires",
+        "vectra",
+    }
+    assert RtlPackage(catalog.info(record.ref)).metadata == RtlMetadata(
+        top="design_top", target="synth"
+    )
     assert not (project / "record.json").exists()
     assert not (project / "conandata.yml").exists()
 
@@ -115,8 +127,8 @@ def test_authored_recipe_reuses_lockfile_for_install_and_publication(
     dependency = Ref("demo.support/1.0")
     artifact = tmp_path / "script.tcl"
     artifact.write_text("original")
-    first = catalog.publish(
-        FIXTURE_RECIPE, LocalRecord(dependency, files={artifact.name: artifact})
+    first = publish(
+        catalog, FIXTURE_RECIPE, PackageInput(dependency, files={artifact.name: artifact})
     )
     path = tmp_path / "conanfile.py"
     path.write_text("""from vectra.api.recipes import PackageRecipe
@@ -129,8 +141,11 @@ class Design(PackageRecipe):
     recipe = locked_recipe(catalog, path)
     lock = recipe.lockfile.read_bytes()
     artifact.write_text("update")
-    second = catalog.publish(
-        FIXTURE_RECIPE, LocalRecord(dependency, files={artifact.name: artifact})
+    second = publish(
+        catalog,
+        FIXTURE_RECIPE,
+        PackageInput(dependency, {"generation": 2}, files={artifact.name: artifact}),
+        seed=True,
     )
     assert second.ref != first.ref
 
@@ -149,7 +164,7 @@ class Design(PackageRecipe):
     assert export.call_args.kwargs["lockfile"] == recipe.lockfile
     assert recipe.lockfile.read_bytes() == lock
 
-    catalog._client.create_lockfile(recipe.lockfile.parent)
+    create_lockfile(catalog, recipe.lockfile.parent)
     assert recipe.dependency_packages(catalog)[dependency].ref == second.ref
 
 
@@ -157,17 +172,20 @@ class Design(PackageRecipe):
 def test_get_files_uses_only_the_requested_package_metadata(
     catalog: Catalog, tmp_path: Path
 ) -> None:
-    leaf = catalog.publish(FIXTURE_RECIPE, LocalRecord(Ref("demo.leaf/1.0")))
+    leaf = publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("demo.leaf/1.0")))
     output = tmp_path / "report.txt"
     output.write_text("result")
-    root = catalog.publish(
+    root = publish(
+        catalog,
         FIXTURE_RECIPE,
-        LocalRecord(Ref("demo.root/1.0"), files={output.name: output}),
+        PackageInput(Ref("demo.root/1.0"), files={output.name: output}),
         dependencies=(leaf.ref,),
     )
-    leaf_metadata = catalog._client.cache_path(str(leaf.ref)) / "record.json"
-    leaf_metadata.write_text("{}")
+    leaf_metadata = catalog._client.cache_path(str(leaf.ref)) / "conandata.yml"
+    data = yaml.safe_load(leaf_metadata.read_text())
+    data["vectra"] = []
+    leaf_metadata.write_text(yaml.safe_dump(data))
 
     assert catalog.get(root.ref).files[output.name].read_text() == "result"
-    with pytest.raises(InvalidPackage, match="Unsupported record format"):
+    with pytest.raises(InvalidPackage, match="metadata must be a mapping"):
         catalog.info(leaf.ref)

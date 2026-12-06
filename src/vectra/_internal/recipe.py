@@ -3,83 +3,23 @@
 from __future__ import annotations
 
 import hashlib
-import json
-import shutil
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
-from contextvars import ContextVar
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import cast
 
 import yaml  # type: ignore[import-untyped]
 
-from ..api.errors import CatalogError, Conflict, InvalidPackage
-from ..api.records import ComponentKind, LocalRecord, Record, Ref
+from ..api.errors import CatalogError, InvalidPackage
+from ..api.records import ComponentKind, Record, Ref
 from .references import from_conan_reference
 from .types import NativePackage
 
 
-def _digest(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as artifact:
-        for chunk in iter(lambda: artifact.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
-class Publication:
-    """Snapshot metadata and file digests for the hooks of one authored recipe."""
-
-    def __init__(
-        self, recipe_file: Path, record: LocalRecord, requirements: tuple[str, ...]
-    ) -> None:
-        self.recipe_file = recipe_file
-        self.record = record
-        self.requirements = tuple(sorted(requirements))
-        self._digests = {}
-        for name, path in record._packaged_files.items():
-            artifact = Path(name)
-            if artifact.is_absolute() or ".." in artifact.parts or not artifact.parts:
-                raise InvalidPackage("Artifact would escape the package directory")
-            self._digests[name] = _digest(path)
-        value = json.loads(record.to_json())
-        if self._digests:
-            value["file_digests"] = self._digests
-        self._record_json = json.dumps(value, sort_keys=True, separators=(",", ":"))
-
-    def write_record(self, directory: Path) -> None:
-        (directory / "record.json").write_text(self._record_json)
-
-    def copy_files(self, directory: Path) -> None:
-        directory = directory.resolve()
-        for name, path in self.record._packaged_files.items():
-            destination = directory / name
-            if not destination.resolve().is_relative_to(directory):
-                raise InvalidPackage("Artifact would escape the package directory")
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(path, destination)
-            if _digest(destination) != self._digests[name]:
-                raise Conflict(f"Artifact changed during publication: {path}")
-
-
-_PUBLICATION: ContextVar[Publication | None] = ContextVar("vectra_publication", default=None)
-
-
-def publication_for(recipe_folder: Path) -> Publication | None:
-    publication = _PUBLICATION.get()
-    if publication is not None and publication.recipe_file.parent == recipe_folder.resolve():
-        return publication
-    return None
-
-
-@contextmanager
-def publishing(publication: Publication) -> Iterator[None]:
-    token = _PUBLICATION.set(publication)
-    try:
-        yield
-    finally:
-        _PUBLICATION.reset(token)
+def _validate_packaged_name(name: str) -> None:
+    path = Path(name)
+    if path.is_absolute() or ".." in path.parts or not path.parts:
+        raise InvalidPackage("Artifact would escape the package directory")
 
 
 @dataclass(frozen=True)
@@ -160,25 +100,11 @@ class StoredRecipe:
         return Repository.from_scm(self.data.get("scm"))
 
     def _read_record(self, expected: Ref, *, has_source: bool) -> Record:
-        value = (
-            self.data.get("record")
-            if self.is_editable
-            else json.loads((self.directory / "record.json").read_text())
-        )
+        value = self.data.get("vectra")
         if not isinstance(value, dict):
-            raise ValueError("Record must be a JSON object")
-        if value.get("format") != LocalRecord._format:
-            raise ValueError("Unsupported record format")
+            raise ValueError("Vectra metadata must be a mapping")
         if any(name in value for name in ("source", "source_path", "scm")):
             raise ValueError("Git source must be stored in Conan SCM metadata")
-        coordinates = value["ref"]
-        if isinstance(coordinates, dict) and "view" in coordinates and "team" not in coordinates:
-            # Published recipes may still use the former key for the same coordinate.
-            coordinates = dict(coordinates)
-            coordinates["team"] = coordinates.pop("view")
-        ref = Ref(coordinates) if isinstance(coordinates, str) else Ref.from_fields(**coordinates)
-        if ref != expected.without_revision():
-            raise ValueError("Record coordinates disagree with the recipe")
         component_kind, primary_ref = self._read_lineage(value)
         return Record(
             expected,
@@ -202,14 +128,13 @@ class StoredRecipe:
             Ref(primary) if primary is not None else None,
         )
 
-    def _read_file_names(self, names: object) -> tuple[str, ...]:
-        if not isinstance(names, list):
+    @staticmethod
+    def _read_file_names(names: object) -> tuple[str, ...]:
+        if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
             raise ValueError("Package files must be a list of stored names")
-        folder = self.directory / "artifacts"
-        files = {name: folder / name for name in names}
-        if any(not path.resolve().is_relative_to(folder.resolve()) for path in files.values()):
-            raise ValueError("Artifact would escape the package directory")
-        return tuple(files)
+        for name in names:
+            _validate_packaged_name(name)
+        return tuple(names)
 
     @staticmethod
     def _read_external_files(value: object) -> dict[str, Path]:
@@ -250,7 +175,8 @@ class StoredRecipe:
             if package.folders.source_folder is None:
                 raise CatalogError("Package source directory is unavailable")
             source = Path(package.folders.source_folder) / "source"
-        return self.record._with_contents(source=source, files=files)
+        binary = package.pref.repr_notime() if self.record._packaged_names else None
+        return self.record._with_contents(source=source, files=files, binary_ref=binary)
 
     def _installed_files(self, package: NativePackage) -> dict[str, Path]:
         if not self.record._packaged_names:
@@ -259,8 +185,10 @@ class StoredRecipe:
             raise CatalogError("Package files are unavailable")
         return self._files_in(Path(package.package_folder))
 
-    def artifact(self, package_folder: Path) -> Record:
-        return self.record._with_contents(files=self._files_in(package_folder))
+    def artifact(self, package_folder: Path, binary_ref: str) -> Record:
+        return self.record._with_contents(
+            files=self._files_in(package_folder), binary_ref=binary_ref
+        )
 
     def _files_in(self, package_folder: Path) -> dict[str, Path]:
         folder = package_folder / "artifacts"

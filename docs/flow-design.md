@@ -8,6 +8,8 @@ packages so each team can retrieve the inputs for its stage by reference.
 ## One component release across repositories
 
 The primary RTL package sets the component version and points to a Git commit.
+Declare the component's type in the primary recipe with `component_kind`. Its
+`RtlMetadata` describes the RTL top and target.
 Each downstream recipe declares the previous stage results it needs in
 `upstream`. Publication inherits the version and records the exact primary
 package revision, so a netlist or layout can be traced to the RTL release that
@@ -15,10 +17,9 @@ produced it.
 
 For example, `acme.counter/1.0` is the primary package for a counter component.
 Its synthesis result can be published as `acme.counter.be.netlist/1.0`. The
-result records the primary package's exact reference, including its Conan
-recipe revision. If another RTL revision is published under `1.0`, its results
-have a different primary reference. The flow defines which stage results exist
-and what each package contains.
+result records the primary package's exact Conan recipe revision. The flow
+defines each stage's package name and the artifacts it contains. Consumers can
+construct the stage reference from the component and release version.
 
 ```mermaid
 flowchart LR
@@ -49,24 +50,47 @@ or compiled memory. Downstream stages get the same selections through
 Tcl scripts for synthesis.
 
 Keep a `conan.lock` alongside each published recipe. CI uses it to resolve
-inputs, and publication records exact upstream references so consumers can
-retrieve the same package revisions. The primary package also pins its shared
-requirements. A later stage can therefore use the technology library selected
-by the RTL release even if it runs from a separate repository.
+inputs. Publication records exact revisions of the upstream packages, private
+stage dependencies, and shared requirements of the primary package. A later
+stage can therefore use the technology library selected by the RTL release
+even if it runs from a separate repository.
+
+Conan recipe references (`name/version#RREV`) select dependencies and appear
+in lockfiles. Fetched artifacts expose the full Conan binary reference
+(`name/version#RREV:package_id#PREV`) as `Record.binary_ref`. Pass that reference
+to `Catalog.get()` to retrieve the exact binary. Vectra stores its metadata under
+`vectra` in the exported `conandata.yml`.
+
+Each package name and version allows one recipe revision and one binary.
+Retrying with the same full Conan reference succeeds. A change to an already
+published result requires a new component version. Later stages can publish
+their first results under the existing version. Serialize publishing jobs for
+the same release in CI because the registry checks and upload are separate
+operations.
+
+Use `Catalog.get_result(primary_ref, result_ref)` to read a stage result with
+its lineage verified. Pass the exact primary recipe reference and the
+coordinates of the stage package. Compiled memory can supply its physical
+views from its own primary package. Use `conan list` to browse the registry.
 
 ## Tool inputs from the same component graph
 
-The primary package declares available dependencies. A `modules.yml` file
-describes which HDL modules and files to use, in what order, and with which
-targets. Flow commands use that information to prepare ordered sources,
-include paths, and defines for their tools. [Module file format](modules-yml.md)
+The primary package declares available dependencies. `sources.yaml` describes
+the common HDL files, package compilation order, and include directories.
+Targets can change the files, add defines, and suggest tops. The flow passes
+the assembled paths to the EDA tool, which elaborates the selected top.
+[RTL source lists](sources-yaml.md)
 
 Functional simulation can import a hard macro or compiled memory's behavioral
 RTL model. For physical lint, the flow can exclude macro RTL branches and
 retrieve the corresponding Liberty and LEF views. Shared RTL still contributes
 files when reachable through another branch. Physical implementation can
-retrieve the same macros' GDS views, together with the netlist, scan Tcl, and
-technology files needed by the backend.
+retrieve the same macros' GDS views. Use `RtlPackage.physical_dependencies()`
+to identify macro releases from Conan metadata and fetch the direct technology
+libraries together. Each published hard macro uses its `synth` target, with the
+common source list as its default when the target is absent. Configure the
+release CI lint step with `--target synth` and the published top as
+`--module <release-top>`. Local lint can select any top.
 
 ```mermaid
 flowchart LR
@@ -86,7 +110,7 @@ flowchart LR
 ```
 
 A technology library or each compiled memory configuration can have its own
-primary package. Their exportable models use the same `modules.yml` imports.
+primary package. Its RTL models are available as package artifacts.
 A compiled memory's model and physical files describe the same configuration.
 
 ## Publishing and local development
@@ -97,8 +121,8 @@ tool. CI publishes the resulting files with the stage recipe. The next team
 consumes the exact package through its own `upstream` declaration.
 
 Small outputs can be stored in the Conan package. To reference an output on
-shared storage such as NFS, give its absolute path in `LocalRecord.files` and
-mark its published name in `external_names`. Both storage modes expose a path
+shared storage such as NFS, pass its absolute path in `PackageRecipe.publish()`
+under `files` and mark its published name in `external_names`. Both storage modes expose a path
 through `Record.files`. Publish external files under release-specific paths so
 a previously published reference continues to identify the same artifact.
 

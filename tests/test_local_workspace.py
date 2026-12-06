@@ -7,11 +7,12 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.graph_helpers import Graph
 from tests.helpers import write_rtl_recipe
-from vectra._internal.dependency_graph import Graph
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
-from vectra.api.records import LocalRecord, Ref
+from vectra.api.records import Ref
 from vectra.api.workspace import Workspace
 
 pytestmark = pytest.mark.conan_remote
@@ -112,7 +113,7 @@ def test_editable_cannot_silently_return_cache_sources(
 ) -> None:
     directory = tmp_path / "cpu"
     ref = local_package(directory)
-    source = catalog.cache_directory / "accidental-cache-source"
+    source = catalog._client.cache_directory / "accidental-cache-source"
     write_rtl_recipe(
         directory, ref, f"    def layout(self):\n        self.folders.source = {str(source)!r}\n"
     )
@@ -126,10 +127,10 @@ def test_editable_cannot_silently_return_cache_sources(
 def test_public_cache_location_respects_configured_storage(
     catalog: Catalog, tmp_path: Path
 ) -> None:
-    assert catalog.cache_directory == catalog._client.home / "p"
+    assert catalog._client.cache_directory == catalog._client.home / "p"
     storage = tmp_path / "custom storage"
     (catalog._client.home / "global.conf").write_text(f"core.cache:storage_path={storage}\n")
-    assert catalog.cache_directory == storage
+    assert catalog._client.cache_directory == storage
 
 
 def test_workspace_and_its_packages_can_move(
@@ -156,7 +157,7 @@ def test_local_consumer_gets_editable_dependencies_automatically(
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     workspace.add(directory)
     monkeypatch.chdir(workspace.path.parent)
-    root = LocalRecord(Ref("soc.top.rtl.default/1.0"))
+    root = PackageInput(Ref("soc.top.rtl.default/1.0"))
     graph = Graph(catalog, root, dependencies=(ref,))
     assert graph.get_with_sources()[0].source == directory
 
@@ -185,7 +186,7 @@ def test_short_name_with_underscore_is_native_editable(
     workspace.add(directory)
     assert workspace.members == {ref: directory}
     monkeypatch.chdir(workspace.path.parent)
-    graph = Graph(catalog, LocalRecord(Ref("soc.top.rtl.default/1.0")), dependencies=(ref,))
+    graph = Graph(catalog, PackageInput(Ref("soc.top.rtl.default/1.0")), dependencies=(ref,))
     installed = graph.get_with_sources()[0]
     assert installed.ref == ref and installed.source == directory
     assert installed.is_editable

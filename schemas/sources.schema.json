@@ -1,0 +1,187 @@
+{
+  "$defs": {
+    "PathChanges": {
+      "additionalProperties": false,
+      "description": "Add and exclude paths relative to a target's common input list.",
+      "properties": {
+        "prepend": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Prepend",
+          "type": "array"
+        },
+        "add": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Add",
+          "type": "array"
+        },
+        "exclude": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Exclude",
+          "type": "array"
+        }
+      },
+      "title": "PathChanges",
+      "type": "object"
+    },
+    "Target": {
+      "additionalProperties": false,
+      "description": "Changes applied to the common inputs for one selected target.",
+      "properties": {
+        "sources": {
+          "anyOf": [
+            {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/PathChanges"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sources"
+        },
+        "packages": {
+          "anyOf": [
+            {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/PathChanges"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Packages"
+        },
+        "incdirs": {
+          "anyOf": [
+            {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/PathChanges"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Incdirs"
+        },
+        "defines": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Defines",
+          "type": "array"
+        },
+        "tops": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Tops",
+          "type": "array"
+        }
+      },
+      "title": "Target",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Common compile inputs and the targets available in a repository.",
+  "properties": {
+    "sources": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Sources",
+      "type": "array"
+    },
+    "exclude": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Exclude",
+      "type": "array"
+    },
+    "incdirs": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Incdirs",
+      "type": "array"
+    },
+    "packages": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Packages",
+      "type": "array"
+    },
+    "defines": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Defines",
+      "type": "array"
+    },
+    "targets": {
+      "additionalProperties": {
+        "$ref": "#/$defs/Target"
+      },
+      "propertyNames": {
+        "minLength": 1
+      },
+      "title": "Targets",
+      "type": "object"
+    },
+    "default_target": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Default Target"
+    }
+  },
+  "title": "Vectra RTL sources",
+  "type": "object"
+}

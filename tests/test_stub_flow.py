@@ -6,26 +6,32 @@ import json
 from importlib import import_module
 from pathlib import Path
 from shutil import copytree
+from unittest.mock import patch
 
 import pytest
 from typer import Typer
 from typer.testing import CliRunner
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_git import git_commit
+from tests.fixture_publication import publish, registry_refs
 from tests.helpers import locked_recipe, resolve_published
+from tests.operation_trace import trace_operations
+from tests.sandbox import Sandbox
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
-from vectra.api.query import SearchQuery
 from vectra.api.records import ComponentKind, Record, Ref
-from vectra.api.rtl import RtlKind, RtlMetadata, RtlPackage, macro_artifacts
+from vectra.api.rtl import RtlMetadata, RtlPackage
 from vectra.api.workspace import Workspace
-from vectra.testing import LocalServer, Sandbox, git_commit
-from vectra.testing.catalog import FIXTURE_RECIPE
+from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
 _EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "stub-flow"
 _TECHLIB = Ref("demo.techlib.tech.library/1.0")
 _SRAM_NAMES = ("sram-256x32", "sram-512x64")
-_SOC_SOURCES = ["util.sv", "cpu.sv", "irq_router.sv", "sram_256x32.sv", "sram_512x64.sv", "soc.sv"]
+_SOC_PHYSICAL = {"util.sv", "irq_router.sv", "stdcells.sv", "soc.sv"}
+_SOC_SOURCES = _SOC_PHYSICAL | {"cpu.sv", "sram_256x32.sv", "sram_512x64.sv"}
 
 
 @pytest.fixture
@@ -52,8 +58,8 @@ def test_stage_recipe_declares_enum_inputs(tmp_path: Path) -> None:
     assert recipe.upstream[synth] == Ref("demo.soc.be.netlist/1.0")
     assert recipe.upstream[scan_tcl] == Ref("demo.soc.dft.scan/1.0")
     assert recipe.version == "1.0"
-    assert recipe.record.ref == Ref("demo.soc.be.result/1.0")
-    assert json.loads(recipe.record.to_json())["payload"]["stage"] == "route"
+    assert recipe._package_ref == Ref("demo.soc.be.result/1.0")
+    assert recipe._package_payload() == {"stage": "route"}
 
 
 def _call(
@@ -85,12 +91,12 @@ def _publish_route(
         home = server.configure(sandbox.root / f"{component}-{command}")
         recipe = sandbox.projects / component / path
         _commit_stage_lock(Catalog(home), recipe, team)
-        if team == "rtl":
-            result = _call(apps[team], home, command, recipe)
-        else:
-            if component == "soc":
-                _check_local_stage(apps[team], home, command, recipe)
-            result = _call(apps[team], home, command, recipe, "--publish")
+        flags = () if team == "rtl" else ("--publish",)
+        if flags and component == "soc":
+            _check_local_stage(apps[team], home, command, recipe)
+        if component == "soc" and command == "route":
+            _check_incomplete_result(apps[team], home, recipe)
+        result = _call(apps[team], home, command, recipe, *flags)
         coordinates = result["ref"]
         assert isinstance(coordinates, dict)
         ref = Ref.from_fields(**coordinates)
@@ -101,8 +107,13 @@ def _publish_route(
 
 def _check_local_stage(app: Typer, home: Path, command: str, recipe: Path) -> None:
     catalog = Catalog(home)
-    before = catalog.search_refs(SearchQuery(), all_revisions=True)
-    result = _call(app, home, command, recipe)
+    before = registry_refs(catalog)
+    with trace_operations() as trace:
+        result = _call(app, home, command, recipe)
+    if command in ("synth", "route"):
+        graph_resolutions = [args for args in trace.commands if args[:2] == ("graph", "info")]
+        assert len(graph_resolutions) == 2  # The stage's own inputs and its primary RTL.
+        assert trace.source_clones == 0
     assert result["stage"] == command
     outputs = result["outputs"]
     assert isinstance(outputs, dict) and outputs
@@ -110,7 +121,25 @@ def _check_local_stage(app: Typer, home: Path, command: str, recipe: Path) -> No
         path = Path(filename)
         assert path.is_relative_to(recipe.parent / ".build")
         assert json.loads(path.read_text())["stage"] == command
-    assert catalog.search_refs(SearchQuery(), all_revisions=True) == before
+    assert registry_refs(catalog) == before
+
+
+def _check_incomplete_result(app: Typer, home: Path, recipe: Path) -> None:
+    route = import_module("vectra_stub_flow.be.stages").RouteStage
+    backend = import_module("vectra_stub_flow.be.packages")
+    with (
+        patch.object(route, "run", return_value={backend.BackendOutput.LEF: Path("soc.lef")}),
+        trace_operations() as trace,
+    ):
+        result = CliRunner().invoke(
+            app, ["--conan-home", str(home), "route", str(recipe), "--publish"]
+        )
+    assert result.exit_code == 1
+    assert (
+        "Stage 'route' is missing outputs: atpg-simulation-data, gds, liberty, routed-netlist"
+        in (result.stderr)
+    )
+    assert not any(args[0] == "export-pkg" for args in trace.commands)
 
 
 def _commit_stage_lock(catalog: Catalog, recipe: Path, team: str) -> None:
@@ -122,12 +151,14 @@ def _commit_stage_lock(catalog: Catalog, recipe: Path, team: str) -> None:
 def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) -> None:
     reader = Catalog(home)
     rtl_recipe_path = projects / "soc/rtl/conanfile.py"
-    before_lint = reader.search_refs(SearchQuery(), all_revisions=True)
+    before_lint = registry_refs(reader)
+    with trace_operations() as trace:
+        synth_lint = _call(apps["be"], home, "lint", projects / "soc/backend/synth/conanfile.py")
+    assert trace.source_clones == 0
     for component in ("stdlib", "irq-router"):
-        assert reader.info(Ref(f"demo.{component}/1.0")).payload == {
-            "stage": "rtl",
-            "rtl": {"kind": "soft-ip", "targets": ()},
-        }
+        package = reader.info(Ref(f"demo.{component}/1.0"))
+        assert package.component_kind is ComponentKind.SOFT_IP
+        assert package.payload == {"stage": "rtl"}
     assert _call(
         apps["rtl"], home, "lint", projects / "stdlib/rtl/conanfile.py", "--module", "util"
     )["sources"] == ["util.sv"]
@@ -139,7 +170,7 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
         "--module",
         "irq_router",
     )["sources"] == ["irq_router.sv"]
-    assert _call(apps["rtl"], home, "lint", rtl_recipe_path)["sources"] == _SOC_SOURCES
+    _assert_source_names(_call(apps["rtl"], home, "lint", rtl_recipe_path), _SOC_SOURCES)
     physical = _call(
         apps["rtl"],
         home,
@@ -149,10 +180,10 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
         "--module",
         "soc",
         "--target",
-        "TRACE",
+        "trace",
     )
-    assert physical["sources"] == ["util.sv", "irq_router.sv", "soc.sv"]
-    assert physical["defines"] == ["SOC_TRACE"]
+    _assert_source_names(physical, _SOC_PHYSICAL | {"soc_trace_tb.sv"})
+    assert physical["defines"] == ["SOC_SIM", "SOC_TRACE"]
     macro_files = physical["macro_files"]
     assert isinstance(macro_files, list)
     assert set(macro_files) == {
@@ -160,63 +191,67 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
         for component in ("cpu", *_SRAM_NAMES)
         for extension in ("lef", "lib")
     }
-    synth_lint = _call(apps["be"], home, "lint", projects / "soc/backend/synth/conanfile.py")
-    synth_receipt = json.loads(reader.get(synth).files["netlist.v"].read_text())
-    assert synth_lint["upstream"] == synth_receipt["upstream"]
-    assert synth_lint["stage_dependencies"] == synth_receipt["stage_dependencies"]
-    assert synth_lint["macros"] == synth_receipt["macros"]
-    assert "dft.sv" in synth_receipt["upstream"]["dft-rtl"]["files"]
-    tool_inputs = synth_receipt["tool_inputs"]
-    components = ("cpu", *_SRAM_NAMES)
+    upstream = synth_lint["upstream"]
+    assert isinstance(upstream, dict)
+    assert "dft.sv" in upstream["dft-rtl"]["files"]
+    tool_inputs = json.loads(reader.get(synth).files["netlist.v"].read_text())["tool_inputs"]
     assert tool_inputs["rtl"] == "dft.sv"
-    assert tool_inputs["macro_liberty"] == [f"{name}.lib" for name in components]
-    assert tool_inputs["macro_lef"] == [f"{name}.lef" for name in components]
+    assert tool_inputs["macro_liberty"] == [f"{name}.lib" for name in ("cpu", *_SRAM_NAMES)]
+    assert tool_inputs["macro_lef"] == [f"{name}.lef" for name in ("cpu", *_SRAM_NAMES)]
     assert "macro_gds" not in tool_inputs
     assert "tool_inputs" not in synth_lint
-    assert _call(apps["dft"], home, "lint", projects / "soc/dft/dft-rtl/conanfile.py")[
-        "sources"
-    ] == ["util.sv", "irq_router.sv", "soc.sv"]
+    dft_lint = _call(apps["dft"], home, "lint", projects / "soc/dft/dft-rtl/conanfile.py")
+    _assert_source_names(dft_lint, _SOC_PHYSICAL)
     assert (
         _call(apps["dft"], home, "lint", projects / "soc/dft/scan-tcl/conanfile.py")["stage"]
         == "scan-tcl"
     )
-    assert reader.search_refs(SearchQuery(), all_revisions=True) == before_lint
+    assert registry_refs(reader) == before_lint
 
 
 def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
     catalog = Catalog(home)
-    published = catalog.search_refs(SearchQuery(), all_revisions=True)
-    lint = _call(app, home, "lint", None, "--module", "soc", "--target", "SIM", "--target", "TRACE")
+    published = registry_refs(catalog)
+    lint = _call(app, home, "lint", None, "--module", "soc", "--target", "trace")
     assert lint["check"] == "lint"
     assert "stage" not in lint
-    assert lint["sources"] == _SOC_SOURCES
+    _assert_source_names(lint, _SOC_SOURCES | {"soc_trace_tb.sv"})
+    assert lint["tops"] == ["soc"]
     assert lint["defines"] == ["SOC_SIM", "SOC_TRACE"]
-    assert _call(app, home, "lint")["defines"] == ["SOC_SYN"]
+    ci_lint = _call(app, home, "lint", None, "--module", "soc", "--target", "synth")
+    assert ci_lint["tops"] == ["soc"]
+    assert ci_lint["defines"] == ["SOC_SYN"]
+    arbitrary_top = _call(app, home, "lint", None, "--module", "soc_trace_tb", "--target", "trace")
+    assert arbitrary_top["tops"] == ["soc_trace_tb"]
 
-    one = _call(app, home, "simulate", None, "--module", "soc_trace_tb", "--target", "TRACE")
+    one = _call(app, home, "simulate", None, "--module", "soc_trace_tb", "--target", "trace")
     assert one["check"] == "simulate"
     assert "stage" not in one
-    assert one["testbenches"] == {
-        "soc_trace_tb": {
-            "sources": [*_SOC_SOURCES, "soc_trace_tb.sv"],
-            "defines": ["SOC_TRACE"],
-            "incdirs": [],
-        },
-    }
-    all_benches = _call(app, home, "simulate")["testbenches"]
-    assert all_benches == {
-        "soc_tb": {
-            "sources": [*_SOC_SOURCES, "stdcells.sv", "soc_tb.sv"],
-            "defines": ["SOC_SIM"],
-            "incdirs": [],
-        },
-        "soc_trace_tb": {
-            "sources": [*_SOC_SOURCES, "soc_trace_tb.sv"],
-            "defines": ["SOC_SIM"],
-            "incdirs": [],
-        },
-    }
-    assert catalog.search_refs(SearchQuery(), all_revisions=True) == published
+    one_bench = one["testbenches"]
+    assert isinstance(one_bench, dict)
+    assert tuple(one_bench) == ("soc_trace_tb",)
+    _check_testbench(one_bench["soc_trace_tb"], "soc_trace_tb", "SOC_SIM", "SOC_TRACE")
+    all_benches = _call(app, home, "simulate", None, "--target", "sim")["testbenches"]
+    assert isinstance(all_benches, dict)
+    assert tuple(all_benches) == ("soc_tb", "soc_trace_tb")
+    for name, result in all_benches.items():
+        _check_testbench(result, name, "SOC_SIM", included=("soc_tb", "soc_trace_tb"))
+    assert registry_refs(catalog) == published
+
+
+def _assert_source_names(report: dict[str, object], expected: set[str]) -> None:
+    sources = report["sources"]
+    assert isinstance(sources, list)
+    assert sorted(sources) == sorted(expected)
+
+
+def _check_testbench(
+    report: dict[str, list[str]], name: str, *defines: str, included: tuple[str, ...] = ()
+) -> None:
+    assert report["tops"] == [name]
+    assert set(report["sources"]) == _SOC_SOURCES | {f"{bench}.sv" for bench in included or (name,)}
+    assert report["defines"] == list(defines)
+    assert report["incdirs"] == []
 
 
 def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
@@ -227,17 +262,12 @@ def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
     assert route.team is import_module("vectra_stub_flow.packages").Team.BE
     assert route.routed_netlist.name == "routed.v"
     receipt = json.loads(route.gds.read_text())
-    assert receipt["rtl_anchor"] == str(route.rtl_ref)
-    assert receipt["upstream"]["synth"]["ref"] == str(refs["synth"])
-    assert receipt["upstream"]["scan-tcl"]["ref"] == str(refs["scan-tcl"])
     assert receipt["tool_inputs"]["netlist"] == "netlist.v"
     assert receipt["tool_inputs"]["scan_tcl"] == "scan.tcl"
     scan = dft.ScanTclPackage(reader.get(refs["scan-tcl"]))
     assert json.loads(scan.scan_tcl.read_text())["tool_inputs"] == {"netlist": "netlist.v"}
     sim = dft.DftSimulationPackage(reader.get(refs["dft-sim"]))
     vectors = json.loads(sim.vectors.read_text())
-    assert vectors["rtl_anchor"] == str(refs["rtl"])
-    assert vectors["upstream"]["route"]["ref"] == str(route.ref)
     atpg_data = route.atpg_simulation_data
     assert atpg_data.name == "atpg-sim-input.json"
     assert json.loads(atpg_data.read_text())["output"] == atpg_data.name
@@ -245,39 +275,30 @@ def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
         "netlist": "routed.v",
         "atpg_simulation_data": atpg_data.name,
     }
-    assert atpg_data.name in vectors["upstream"]["route"]["files"]
 
 
 def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Ref]) -> None:
     backend = import_module("vectra_stub_flow.be.packages")
     dft = import_module("vectra_stub_flow.dft.packages")
     rtl = RtlPackage(reader.info(soc["rtl"]))
-    assert rtl.metadata == RtlMetadata(kind=RtlKind.HARD_MACRO, top="soc", targets=("SYN",))
+    assert rtl.component_kind is ComponentKind.HARD_MACRO
+    assert rtl.metadata == RtlMetadata(top="soc", target="synth")
     sources = rtl.sources(reader, exclude_macros=True)
-    assert tuple(path.name for path in sources.files) == ("util.sv", "irq_router.sv", "soc.sv")
+    assert {path.name for path in sources.files} == _SOC_PHYSICAL
     assert sources.macros[0] == cpu["rtl"]
     assert tuple(ref.component for ref in sources.macros[1:]) == _SRAM_NAMES
     insertion = json.loads(dft.DftRtlPackage(reader.get(soc["dft-rtl"])).rtl.read_text())
-    assert insertion["sources"] == ["util.sv", "irq_router.sv", "soc.sv"]
+    assert insertion["tool_inputs"]["rtl_sources"] == [path.name for path in sources.files]
     assert insertion["tool_inputs"] == {
-        "rtl_sources": ["util.sv", "irq_router.sv", "soc.sv"],
+        "rtl_sources": [path.name for path in sources.files],
+        "tops": ["soc"],
         "include_dirs": [],
         "defines": ["SOC_SYN"],
     }
-    records = macro_artifacts(reader, sources, "result")
-    assert tuple(record.ref for record in records[1:]) == sources.macros[1:]
-    cpu_route = backend.BackendResultPackage(records[0])
-    assert cpu_route.ref == cpu["route"]
-    synth = backend.NetlistPackage(reader.get(soc["synth"]))
-    synth_inputs = json.loads(synth.netlist.read_text())["macros"]["demo.cpu"]
-    assert synth_inputs["ref"] == str(cpu_route.ref)
-    assert set(synth_inputs["files"]) == {"cpu.lib", "cpu.lef"}
+    layouts = backend.macro_layouts(reader, sources.macros)
+    assert tuple(layout.ref for layout in layouts) == (cpu["route"], *sources.macros[1:])
     route = json.loads(backend.BackendResultPackage(reader.get(soc["route"])).gds.read_text())
     assert route["tool_inputs"]["macro_gds"] == [f"{name}.gds" for name in ("cpu", *_SRAM_NAMES)]
-    assert route["macros"]["demo.cpu"] == {
-        "ref": str(cpu_route.ref),
-        "files": sorted(path.name for path in (cpu_route.gds, cpu_route.lef, cpu_route.liberty)),
-    }
 
 
 def _check_backend_dependencies(reader: Catalog, refs: dict[str, Ref]) -> None:
@@ -296,19 +317,11 @@ def _check_backend_dependencies(reader: Catalog, refs: dict[str, Ref]) -> None:
         record = reader.get(refs[stage])
         report = json.loads(record.files[filename].read_text())
         assert record.primary_ref == refs["rtl"]
-        assert report["stage_dependencies"] == {
-            "demo.backend-scripts": {"ref": str(scripts.ref), "files": ["common.tcl"]},
-        }
         assert report["tool_inputs"]["backend_scripts"] == ["common.tcl"]
         assert report["tool_inputs"]["techlib_liberty"] == ["techlib.lib"]
         assert report["tool_inputs"]["techlib_lef"] == ["techlib.lef"]
         if stage == "route":
             assert report["tool_inputs"]["techlib_gds"] == ["techlib.gds"]
-            assert report["macros"]["demo.sram-256x32"]["files"] == [
-                "sram-256x32.gds",
-                "sram-256x32.lef",
-                "sram-256x32.lib",
-            ]
 
 
 def _check_stage_checkouts(reader: Catalog, root: Path, refs: dict[str, Ref]) -> None:
@@ -336,7 +349,7 @@ def _check_component_lock(reader: Catalog, projects: Path, rtl_ref: Ref) -> None
     assert technology.ref == reader.info(_TECHLIB).ref
     assert technology.ref in locked
     assert technology.liberty.name == "techlib.lib"
-    assert tuple(path.name for path in technology.sources(reader, "stdcells").files) == (
+    assert tuple(path.name for path in technology.sources(reader, "demo_inverter").files) == (
         "stdcells.sv",
     )
 
@@ -346,8 +359,12 @@ def _check_component_lock(reader: Catalog, projects: Path, rtl_ref: Ref) -> None
         assert memory.ref in locked
         assert reader.info(memory.ref).primary_ref == memory.ref
         top = memory.ref.component.replace("-", "_")
-        assert memory.metadata == RtlMetadata(ComponentKind.COMPILED_MEMORY, top=top)
-        assert tuple(path.name for path in memory.sources(reader).files) == (f"{top}.sv",)
+        assert memory.component_kind is ComponentKind.COMPILED_MEMORY
+        assert memory.metadata == RtlMetadata(top=top)
+        assert tuple(path.name for path in memory.sources(reader).files) == (
+            "stdcells.sv",
+            f"{top}.sv",
+        )
         assert memory.gds.name == f"{memory.ref.component}.gds"
 
 
@@ -399,50 +416,74 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
 
 
 @pytest.mark.conan_remote
-def test_technology_recipe_packages_custom_physical_view_paths(
-    stub_clis: dict[str, Typer], conan_server: LocalServer, tmp_path: Path
+@pytest.mark.parametrize("shared_storage", [False, True])
+def test_technology_recipe_publishes_packaged_or_shared_views(
+    stub_clis: dict[str, Typer], conan_server: LocalServer, tmp_path: Path, *, shared_storage: bool
 ) -> None:
     recipe_path = tmp_path / "conanfile.py"
-    recipe_path.write_text("""
-from vectra_stub_flow.component_recipes import PhysicalViews, TechnologyLibraryRecipe
+    gds = tmp_path / "nfs/layout.gds" if shared_storage else tmp_path / "collateral/layout.gds"
+    gds.parent.mkdir()
+    gds.write_text("layout.gds")
+    external = "frozenset({PhysicalView.GDS})" if shared_storage else "frozenset()"
+    recipe_path.write_text(f"""
+from vectra_stub_flow.component_recipes import PhysicalView, PhysicalViews, TechnologyLibraryRecipe
 
 
 class Recipe(TechnologyLibraryRecipe):
     name = "demo.custom-library.tech.library"
     version = "1.0"
-    rtl_models = ("cells.sv",)
+    rtl_models = {() if shared_storage else ("cells.sv",)!r}
     views = PhysicalViews(
         liberty="collateral/timing.lib",
         lef="collateral/abstract.lef",
-        gds="collateral/layout.gds",
+        gds={str(gds) if shared_storage else "collateral/layout.gds"!r},
+        external={external},
     )
 """)
     rtl = tmp_path / "rtl"
     rtl.mkdir()
-    (rtl / "cells.sv").write_text("module cells; endmodule\n")
-    (rtl / "modules.yml").write_text("modules: {cells: {rtl_src: [cells.sv]}}\n")
+    if shared_storage:
+        (gds.parent / "cells.sv").write_text("module cells; endmodule\n")
+        (gds.parent / "a_support.sv").write_text("module support; endmodule\n")
+        (rtl / "sources.yaml").write_text(
+            f"sources: ['{gds.parent / 'cells.sv'}', '{gds.parent}/*.sv']\n"
+        )
+    else:
+        (rtl / "cells.sv").write_text("module cells; endmodule\n")
     collateral = tmp_path / "collateral"
-    collateral.mkdir()
-    for name in ("timing.lib", "abstract.lef", "layout.gds"):
+    collateral.mkdir(exist_ok=True)
+    for name in ("timing.lib", "abstract.lef"):
         (collateral / name).write_text(name)
 
     home = conan_server.configure(tmp_path / "publisher")
     locked_recipe(Catalog(home), recipe_path)
-    _call(stub_clis["rtl"], home, "publish", recipe_path)
+    Catalog(home)._client.run("remote", "add", "other", "http://127.0.0.1:1")
+    result = CliRunner().invoke(
+        stub_clis["rtl"],
+        ["--conan-home", str(home), "--remote", conan_server.remote, "publish", str(recipe_path)],
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     record = reader.get(Ref("demo.custom-library.tech.library/1.0"))
     assert record.files.keys() == {
-        "rtl/modules.yml",
-        "rtl/cells.sv",
+        "rtl/sources.yaml" if shared_storage else "rtl/cells.sv",
         "custom-library.lib",
         "custom-library.lef",
         "custom-library.gds",
     }
     library = import_module("vectra_stub_flow.packages").TechnologyLibrary(record)
-    assert library.sources(reader, "cells").files == (record.files["rtl/cells.sv"],)
+    if shared_storage:
+        assert library.sources(reader, "cells").files == (
+            gds.parent / "cells.sv",
+            gds.parent / "a_support.sv",
+        )
+    else:
+        assert library.sources(reader, "cells").files == (record.files["rtl/cells.sv"],)
     assert library.liberty.read_text() == "timing.lib"
     assert library.lef.read_text() == "abstract.lef"
     assert library.gds.read_text() == "layout.gds"
+    assert (library.gds == gds) is shared_storage
+    assert library.lef != collateral / "abstract.lef"
 
 
 def test_stage_command_validates_the_recipe_stage(
@@ -479,7 +520,12 @@ def test_typed_package_rejects_another_stage_or_missing_artifact(
     with pytest.raises(InvalidPackage, match="not a result of stage 'route'"):
         backend.BackendResultPackage(Record(ref, {"stage": "synth"}))
 
-    record = Record(ref, {"stage": "route", "rtl_anchor": "demo.cpu/1.0"})
+    record = Record(
+        ref,
+        {"stage": "route"},
+        component_kind=ComponentKind.HARD_MACRO,
+        primary_ref=Ref("demo.cpu/1.0#aaa"),
+    )
     layout = backend.BackendResultPackage(record)
     with pytest.raises(InvalidPackage, match="does not provide gds"):
         _ = layout.gds
@@ -494,10 +540,12 @@ def test_scan_tcl_stage_runs_with_typed_netlist_input(tmp_path: Path) -> None:
     netlist = tmp_path / "tool" / "chosen-netlist.v"
     netlist.parent.mkdir()
     netlist.write_text("module cpu; endmodule\n")
-    rtl = Ref("demo.cpu/1.0")
+    rtl = Ref("demo.cpu/1.0#aaa")
     record = Record(
         Ref("demo.cpu.be.netlist/1.0"),
-        {"stage": "synth", "rtl_anchor": str(rtl), "outputs": {"netlist": netlist.name}},
+        {"stage": "synth", "outputs": {"netlist": netlist.name}},
+        component_kind=ComponentKind.HARD_MACRO,
+        primary_ref=rtl,
         file_names=(netlist.name,),
     )._with_contents(files={netlist.name: netlist})
     context = stage(
@@ -512,7 +560,6 @@ def test_scan_tcl_stage_runs_with_typed_netlist_input(tmp_path: Path) -> None:
     assert outputs.keys() == {dft.DftOutput.SCAN_TCL}
     receipt = json.loads(outputs[dft.DftOutput.SCAN_TCL].read_text())
     assert receipt["tool_inputs"] == {"netlist": netlist.name}
-    assert receipt["rtl_anchor"] == str(rtl)
 
 
 @pytest.mark.conan_remote
@@ -531,14 +578,19 @@ def test_stage_outputs_bind_file_roles_to_paths_and_keep_nfs_links(
     atpg_data.parent.mkdir()
     atpg_data.write_bytes(b"simulation setup")
     nfs = tmp_path / "nfs" / "result.data"
-    local = runtime._stage_record(
-        Ref("demo.cpu.be.result/1.0"),
-        {"stage": "route", "rtl_anchor": "demo.cpu/1.0"},
+    roles, files, external = runtime._stage_outputs(
         {backend.BackendOutput.GDS: nfs, backend.BackendOutput.ATPG_SIMULATION_DATA: atpg_data},
-        package_type=backend.BackendResultPackage,
+        backend.BackendResultPackage,
     )
-    published = catalog.publish(FIXTURE_RECIPE, local)
-    package = backend.BackendResultPackage(catalog.get(published.ref))
+    local = PackageInput(
+        Ref("demo.cpu.be.result/1.0"),
+        {"stage": "route", "outputs": roles},
+        files=files,
+        external_names=external,
+        component_kind=ComponentKind.HARD_MACRO,
+        primary_ref=Ref("demo.cpu/1.0#aaa"),
+    )
+    package = backend.BackendResultPackage(publish(catalog, FIXTURE_RECIPE, local))
 
     assert package.gds == nfs
     assert package.atpg_simulation_data.name == atpg_data.name
@@ -549,22 +601,19 @@ def test_stage_outputs_bind_file_roles_to_paths_and_keep_nfs_links(
     assert summary["files"] == tuple(sorted(package.files))
 
 
-@pytest.mark.parametrize(
-    ("flags", "message"),
-    [
-        ([], "No testbench modules declared"),
-        (["--module", "util"], "Unknown testbench module 'util'"),
-    ],
-)
-def test_rtl_simulation_requires_a_declared_testbench(
-    stub_clis: dict[str, Typer], tmp_path: Path, flags: list[str], message: str
+def test_rtl_simulation_accepts_an_explicit_top_without_target_tops(
+    stub_clis: dict[str, Typer], tmp_path: Path
 ) -> None:
     home = configured_home(tmp_path / "conan")
     project = copytree(_EXAMPLE / "projects/stdlib/rtl", tmp_path / "stdlib")
     recipe = project / "conanfile.py"
     locked_recipe(Catalog(home), recipe)
-    args = ["--conan-home", str(home), "simulate", str(recipe), *flags]
+    args = ["--conan-home", str(home), "simulate", str(recipe)]
     result = CliRunner().invoke(stub_clis["rtl"], args)
 
     assert result.exit_code == 1
-    assert message in result.stderr
+    assert "Select a testbench top" in result.stderr
+    explicit = _call(stub_clis["rtl"], home, "simulate", recipe, "--module", "util")
+    assert explicit["testbenches"] == {
+        "util": {"tops": ["util"], "sources": ["util.sv"], "defines": [], "incdirs": []},
+    }

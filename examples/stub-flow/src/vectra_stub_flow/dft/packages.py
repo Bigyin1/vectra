@@ -15,6 +15,7 @@ class DftOutput(OutputKind):
 
 class DftRtlPackage(ToolPackage):
     stage = StageName.DFT_RTL
+    required_outputs = frozenset({DftOutput.DFT_RTL})
     team = stage.team
     artifact_type = stage.artifact_type
 
@@ -25,6 +26,7 @@ class DftRtlPackage(ToolPackage):
 
 class ScanTclPackage(ToolPackage):
     stage = StageName.SCAN_TCL
+    required_outputs = frozenset({DftOutput.SCAN_TCL})
     team = stage.team
     artifact_type = stage.artifact_type
 
@@ -35,6 +37,7 @@ class ScanTclPackage(ToolPackage):
 
 class DftSimulationPackage(ToolPackage):
     stage = StageName.DFT_SIM
+    required_outputs = frozenset({DftOutput.VECTORS})
     team = stage.team
     artifact_type = stage.artifact_type
 

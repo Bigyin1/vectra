@@ -2,22 +2,22 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import yaml  # type: ignore[import-untyped]
 
-from tests.test_models import UserPayload
-from vectra._internal.dependency_graph import Graph
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish, registry_refs
+from tests.graph_helpers import Graph
+from vectra._internal.publication import PackageInput
 from vectra._internal.types import NativeGraph
 from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
-from vectra.api.query import SearchQuery
-from vectra.api.records import LocalRecord, Record, Ref
+from vectra.api.errors import Conflict, InvalidPackage
+from vectra.api.records import JSON, Record, Ref
 from vectra.testing import LocalServer
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_metadata_operations_leave_artifacts_on_the_server(
@@ -25,16 +25,18 @@ def test_metadata_operations_leave_artifacts_on_the_server(
 ) -> None:
     artifact = tmp_path / "cpu.lib"
     artifact.write_bytes(b"package data" * 10000)
-    leaf = catalog.publish(
+    leaf = publish(
+        catalog,
         FIXTURE_RECIPE,
-        LocalRecord(
+        PackageInput(
             Ref.from_fields("soc", "cpu", "be", "lib-lef", "1.0"),
             files={"cpu.lib": artifact},
         ),
     )
-    parent = catalog.publish(
+    parent = publish(
+        catalog,
         FIXTURE_RECIPE,
-        LocalRecord(
+        PackageInput(
             Ref.from_fields("soc", "parent", "rtl", "default", "1.0"),
         ),
         dependencies=(leaf.ref,),
@@ -45,19 +47,18 @@ def test_metadata_operations_leave_artifacts_on_the_server(
         metadata = reader.info(ref)
         assert type(metadata) is Record and metadata.file_names == ("cpu.lib",)
         assert not metadata.files and metadata.source is None
-        assert reader.search(SearchQuery()) == tuple(
-            sorted((leaf, parent), key=lambda item: item.ref)
-        )
+        assert registry_refs(reader) == tuple(sorted((leaf.ref, parent.ref)))
         assert Graph(reader, Ref.from_fields(**parent.ref.to_dict())).dependencies() == (metadata,)
         graph = Graph(
             reader,
-            LocalRecord(Ref.from_fields("soc", "top", "rtl", "default", "1.0")),
+            PackageInput(Ref.from_fields("soc", "top", "rtl", "default", "1.0")),
             dependencies=(parent.ref,),
         )
         assert metadata in graph.records
         assert not any(path.is_dir() for path in reader._client.home.rglob("artifacts"))
         assert not any(call.args[0] == "install" for call in commands.call_args_list)
         ready = graph.get((ref,))[0]
+        assert ready.binary_ref == leaf.binary_ref
         assert ready.files["cpu.lib"].read_bytes() == artifact.read_bytes()
         assert graph.get((ref,))[0] is ready
         assert sum(call.args[0] == "install" for call in commands.call_args_list) == 1
@@ -69,38 +70,55 @@ def test_metadata_operations_leave_artifacts_on_the_server(
     [b"", b"contents that belong only to the package", b"x" * (2 * 1024 * 1024 + 1)],
     ids=["empty", "small", "multiple-chunks"],
 )
-def test_exported_metadata_has_digests_and_no_artifact_bytes(
-    catalog: Catalog, tmp_path: Path, contents: bytes
+def test_native_binary_identity_and_immutable_recipe_revision(
+    catalog: Catalog, conan_server: LocalServer, tmp_path: Path, contents: bytes
 ) -> None:
     artifact = tmp_path / "artifact.bin"
     artifact.write_bytes(contents)
     ref = Ref.from_fields("soc", "cpu", "be", "lib-lef", "1.0")
-    first = catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, files={"result.bin": artifact}))
+    first = publish(catalog, FIXTURE_RECIPE, PackageInput(ref, files={"result.bin": artifact}))
     folder = catalog._package(first.ref).recipe().directory
-    value = json.loads((folder / "record.json").read_text())
+    metadata = yaml.safe_load((folder / "conandata.yml").read_text())["vectra"]
+    assert metadata == {"files": ["result.bin"], "payload": None}
+    assert not (folder / "record.json").exists()
     assert not (folder / "artifacts").exists()
-    assert value["file_digests"] == {
-        "result.bin": hashlib.sha256(artifact.read_bytes()).hexdigest()
-    }
+    assert first.binary_ref is not None
+    assert first.binary_ref.startswith(f"{first.ref}:")
+    assert catalog.get(first.binary_ref).files["result.bin"].read_bytes() == contents
     relocated = tmp_path / "another.bin"
     relocated.write_bytes(artifact.read_bytes())
     assert (
-        catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, files={"result.bin": relocated})).ref
-        == first.ref
+        publish(
+            catalog, FIXTURE_RECIPE, PackageInput(ref, files={"result.bin": relocated})
+        ).binary_ref
+        == first.binary_ref
     )
     relocated.write_bytes(b"new contents")
-    second = catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, files={"result.bin": relocated}))
+    with pytest.raises(Conflict, match="different release is already published"):
+        publish(catalog, FIXTURE_RECIPE, PackageInput(ref, files={"result.bin": relocated}))
+    assert catalog.get(first.ref).binary_ref == first.binary_ref
+    assert catalog.get(first.ref).files["result.bin"].read_bytes() == contents
+    second = publish(
+        catalog,
+        FIXTURE_RECIPE,
+        PackageInput(
+            Ref("soc.cpu.be.lib-lef/2.0"), {"generation": 2}, files={"result.bin": relocated}
+        ),
+    )
     assert first.ref != second.ref
     assert catalog.get(first.ref).files["result.bin"].read_bytes() == artifact.read_bytes()
     assert second.files["result.bin"].read_bytes() == b"new contents"
+    reader = Catalog(conan_server.configure(tmp_path / "cold-reader"))
+    assert reader.get(first.binary_ref).files["result.bin"].read_bytes() == contents
 
 
 def test_source_presence_and_source_readiness_are_distinct(
     catalog: Catalog, checkout: Path
 ) -> None:
-    record = catalog.publish(
+    record = publish(
+        catalog,
         FIXTURE_RECIPE,
-        LocalRecord(
+        PackageInput(
             Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"),
             source=checkout,
         ),
@@ -111,8 +129,10 @@ def test_source_presence_and_source_readiness_are_distinct(
     fetched = catalog.get_with_sources(record.ref)
     assert fetched.has_source and fetched.source is not None
     assert (fetched.source / "cpu.sv").is_file()
-    empty = catalog.publish(
-        FIXTURE_RECIPE, LocalRecord(Ref.from_fields("soc", "empty", "be", "lib-lef", "1.0"))
+    empty = publish(
+        catalog,
+        FIXTURE_RECIPE,
+        PackageInput(Ref.from_fields("soc", "empty", "be", "lib-lef", "1.0")),
     )
     assert not empty.has_source and empty.source is None
     output = json.loads(json.dumps(fetched.to_dict()))
@@ -124,9 +144,10 @@ def test_missing_package_file_is_not_reported_as_installed(
 ) -> None:
     artifact = tmp_path / "file"
     artifact.write_text("contents")
-    record = catalog.publish(
+    record = publish(
+        catalog,
         FIXTURE_RECIPE,
-        LocalRecord(
+        PackageInput(
             Ref.from_fields("soc", "cpu", "be", "lib-lef", "1.0"),
             files={"file": artifact},
         ),
@@ -148,7 +169,7 @@ def test_metadata_and_installed_fields_are_read_only(attribute: str) -> None:
             setattr(metadata, attribute, None)
     with pytest.raises(AttributeError):
         setattr(ready, attribute, None)
-    assert ready == metadata and hash(ready) == hash(metadata)
+    assert ready == metadata
 
 
 def test_installed_record_requires_the_declared_contents() -> None:
@@ -160,10 +181,9 @@ def test_installed_record_requires_the_declared_contents() -> None:
 
 
 def test_installation_reuses_the_immutable_payload() -> None:
-    payload = UserPayload({"nested": [1, 2]})
+    payload: JSON = {"nested": [1, 2]}
     metadata = Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"), payload)
     ready = metadata._with_contents()
-    assert payload.calls == 1
     assert ready.payload is metadata.payload
 
 
@@ -186,12 +206,13 @@ def test_incomplete_package_is_rejected_before_upload(
     monkeypatch.setattr(catalog._client, "export_package", incomplete)
     with patch.object(catalog._client, "upload", wraps=catalog._client.upload) as upload:
         with pytest.raises(InvalidPackage, match="missing a declared file"):
-            catalog.publish(
+            publish(
+                catalog,
                 FIXTURE_RECIPE,
-                LocalRecord(
+                PackageInput(
                     Ref.from_fields("soc", "cpu", "be", "lib-lef", "1.0"),
                     files={"result": artifact},
                 ),
             )
         upload.assert_not_called()
-    assert catalog.search(SearchQuery()) == ()
+    assert registry_refs(catalog) == ()

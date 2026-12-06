@@ -4,10 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from vectra._internal.dependency_graph import Graph
+from tests.helpers import locked_recipe
 from vectra.api.catalog import Catalog
-from vectra.api.records import LocalRecord, Ref
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 pytestmark = pytest.mark.conan_remote
 
@@ -23,14 +21,18 @@ def test_publish_and_lockfile_stay_in_original_project_after_chdir(
     (first / "result").write_text("first artifact")
     (second / "result").write_text("second artifact")
     monkeypatch.chdir(first)
-    record = LocalRecord(Ref("test.cpu.be.report/1.0"), files={"result": Path("result")})
-    lockfile = Graph(catalog, record).create_lockfile("deps.lock")
-    graph = Graph(catalog, record, lockfile=Path("deps.lock"))
+    path = first / "conanfile.py"
+    path.write_text(
+        "from vectra.api.recipes import PackageRecipe\nclass Report(PackageRecipe):\n"
+        '    name = "test.cpu.be.report"\n    version = "1.0"\n'
+        '    artifacts = {"result": "result"}\n'
+    )
+    recipe = locked_recipe(catalog, Path("conanfile.py"))
+    graph = recipe._resolve(catalog)
     monkeypatch.chdir(second)
-    snapshot = graph.record
-    assert isinstance(snapshot, LocalRecord)
-    assert snapshot.files["result"] == first / "result"
-    assert lockfile == first / "deps.lock"
-    assert not (second / "deps.lock").exists()
-    published = catalog.publish(FIXTURE_RECIPE, record, lockfile=lockfile)
+    assert graph.root_ref == recipe._package_ref
+    assert graph.records == ()
+    assert recipe.lockfile == first / "conan.lock"
+    assert not (second / "conan.lock").exists()
+    published = recipe.publish(catalog)
     assert published.files["result"].read_text() == "first artifact"

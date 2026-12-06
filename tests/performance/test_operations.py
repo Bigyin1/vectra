@@ -12,11 +12,11 @@ import pytest
 from conan.tools.scm import Git  # type: ignore[import-untyped]
 from requests.sessions import Session
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish
 from tests.performance.support import Registry, Shape, check_files
+from vectra._internal.publication import PackageInput
 from vectra._internal.recipe import StoredRecipe
-from vectra.api.query import SearchQuery
-from vectra.api.records import LocalRecord
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 pytestmark = [pytest.mark.performance, pytest.mark.conan_remote]
 
@@ -52,10 +52,12 @@ def test_lock_keeps_revision_without_preselection(registry: Registry, tmp_path: 
     reader = registry.reader()
     lock = dataset.resolve(reader).create_lockfile(tmp_path / "project.lock")
     original = dataset.records[-1].ref
-    newer = registry.publisher.publish(
+    newer = publish(
+        registry.publisher,
         FIXTURE_RECIPE,
-        LocalRecord(original.without_revision(), payload={"new": True}),
+        PackageInput(original.without_revision(), payload={"new": True}),
         dependencies=(dataset.records[0].ref,),
+        seed=True,
     )
     assert newer.ref != original
     reader = registry.reader()
@@ -116,22 +118,6 @@ def test_full_install_budget(registry: Registry, *, sources: bool) -> None:
     check_files(records, sources=sources)
 
 
-def test_search_refs_reads_no_recipes(registry: Registry) -> None:
-    dataset = registry.dataset("wide", 100)
-    reader = registry.reader()
-    query = SearchQuery(namespace=dataset.namespace, team="rtl")
-    with (
-        patch.object(reader._client, "run", wraps=reader._client.run) as commands,
-        recipe_reads() as reads,
-    ):
-        assert set(reader.search_refs(query)) == {r.ref for r in dataset.records}
-    assert reads.call_count == 0
-    assert [call.args[0] for call in commands.call_args_list] == ["list"]
-    with recipe_reads() as reads:
-        assert {r.ref for r in reader.search(query)} == {r.ref for r in dataset.records}
-    assert reads.call_count == len(dataset.records)
-
-
 def test_snapshot_queries_do_not_perform_io(registry: Registry) -> None:
     graph = registry.dataset("shared", 32).resolve(registry.reader())
     with (
@@ -139,6 +125,5 @@ def test_snapshot_queries_do_not_perform_io(registry: Registry) -> None:
         patch.object(Session, "send", side_effect=AssertionError("Network I/O")),
         patch.object(StoredRecipe, "__init__", side_effect=AssertionError("Recipe I/O")),
     ):
-        assert graph.edges is graph.edges
         assert len(graph.dependencies()) == 32
         assert all(graph.info(record.ref) is record for record in graph.records)

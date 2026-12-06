@@ -8,12 +8,12 @@ import pytest
 import typer
 from typer.testing import CliRunner
 
+from tests.fixture_git import git_commit
 from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.records import Record, Ref
 from vectra.api.workspace import Workspace
-from vectra.testing import git_commit
 from vectra.tools.cli import create_workspace_app
 
 runner = CliRunner()
@@ -41,6 +41,21 @@ def test_help_and_invalid_arguments_do_not_initialize_conan() -> None:
     assert result.exit_code == 1
     assert "Error: Unavailable test catalog" in result.stderr
     assert "Traceback" not in result.output
+
+
+def test_workspace_selects_remote_with_an_explicit_home(tmp_path: Path) -> None:
+    from vectra.testing.configuration import configured_home
+
+    home = configured_home(tmp_path / "conan")
+    catalog = Catalog(home)
+    for name, port in (("first", 1), ("second", 2)):
+        catalog._client.run("remote", "add", name, f"http://127.0.0.1:{port}")
+    app = create_workspace_app(catalog_factory=unavailable_catalog)
+    project = tmp_path / "project"
+    args = ["--conan-home", str(home), "--remote", "second", "init", "--project-dir", str(project)]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert (project / "conanws.yml").is_file()
 
 
 @pytest.mark.conan_remote
@@ -85,9 +100,7 @@ def _publish_nested_recipes(catalog: Catalog, checkout: Path) -> tuple[Record, R
     route = write_rtl_recipe(checkout / "route", Ref("soc.cpu.be.result/1.0"))
     first, second = locked_recipe(catalog, synth), locked_recipe(catalog, route)
     git_commit(checkout, push=True)
-    record = second.record
-    record.source = checkout
-    return first.publish(catalog), second.publish(catalog, record=record)
+    return first.publish(catalog), second.publish(catalog)
 
 
 @pytest.mark.conan_remote

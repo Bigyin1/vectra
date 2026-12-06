@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import FrozenInstanceError
 from unittest.mock import patch
 
 import pytest
@@ -21,7 +22,7 @@ from vectra.api.records import Ref
     ],
 )
 def test_parse_round_trip_without_conan_calls(value: str) -> None:
-    with patch("vectra._internal.client.ConanAPI", side_effect=AssertionError("Conan")):
+    with patch("vectra._internal.client.commands.ConanAPI", side_effect=AssertionError("Conan")):
         ref = Ref(value)
         assert str(ref) == value
         assert Ref(str(ref.without_revision())) == ref.without_revision()
@@ -75,3 +76,12 @@ def test_from_fields_does_not_reinterpret_embedded_separators(fields: dict[str, 
 def test_from_fields_requires_an_exact_version() -> None:
     with pytest.raises(InvalidPackage, match="requires a version"):
         Ref.from_fields("soc", "cpu")
+
+
+def test_reference_remains_immutable_and_hashable() -> None:
+    ref = Ref(reference="soc.cpu.rtl.default/1.0#first")
+    entries = {ref: "published"}
+    with pytest.raises(FrozenInstanceError):
+        ref.reference = "soc.cpu.rtl.default/1.0#second"  # type: ignore[misc]
+    assert entries[Ref(str(ref))] == "published"
+    assert ref.without_revision() not in entries

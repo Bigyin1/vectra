@@ -1,5 +1,0 @@
-# $schema: ../../../../../schemas/modules.schema.json
-modules:
-  sram_256x32:
-    exported: true
-    rtl_src: [sram_256x32.sv]

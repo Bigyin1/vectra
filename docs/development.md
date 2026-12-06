@@ -15,7 +15,7 @@ Use Python 3.10 or later and uv. `make install` installs the environment from
 | `make integration` | Tests package publication and retrieval through a local Conan server |
 | `make performance` | Measures SDK overhead and checks Conan operation counts |
 | `make build` | Builds the wheel and source distribution |
-| `make modules-schema` | Regenerates the JSON Schema for module files |
+| `make sources-schema` | Regenerates the JSON Schema for `sources.yaml` |
 
 Tests use separate Conan homes and temporary servers on local ports. CI runs
 the unit and integration suites with a combined coverage threshold of 95%.
@@ -30,20 +30,18 @@ retrieve a published result from a client with a separate cache.
 ```python
 from pathlib import Path
 
-from vectra.api.records import Ref
 from vectra.testing import environment
 
 
-def test_published_artifact(tmp_path: Path) -> None:
-    with environment(tmp_path) as sandbox:
-        ref = Ref("test.cpu.be.result/1.0")
-        package = sandbox.package(ref, files={"cpu.gds": b"layout"})
-        published = sandbox.publish(package)
+def test_published_artifact(tmp_path: Path, recipe_path: Path) -> None:
+    with environment(tmp_path) as env:
+        recipe = env.catalog.read_recipe(recipe_path)
+        published = recipe.publish(env.catalog)
 
-        downloaded = sandbox.new_catalog().get(published.ref)
-        assert downloaded.files["cpu.gds"].read_bytes() == b"layout"
+        downloaded = env.new_catalog().get(published.ref)
+        assert downloaded.files["cpu.gds"].is_file()
 ```
 
-To exercise checked-in recipes, pass the project tree as `projects` and list
-the relative paths to Git repositories in `repositories`.
+The `recipe_path` fixture supplies your checked-in recipe and its adjacent
+`conan.lock`. Prepare any dependencies and output files before publishing.
 [Multi-repository integration test](../tests/test_stub_flow.py)
