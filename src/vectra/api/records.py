@@ -34,6 +34,11 @@ class ComponentKind(str, Enum):
     TECHLIB = "techlib"
     COMPILED_MEMORY = "compiled-memory"
 
+    @property
+    def is_macro(self) -> bool:
+        """Whether the component supplies a fixed physical implementation."""
+        return self in (ComponentKind.HARD_MACRO, ComponentKind.COMPILED_MEMORY)
+
 
 class Ref:
     """Package coordinates independent of any client, cache or registry."""

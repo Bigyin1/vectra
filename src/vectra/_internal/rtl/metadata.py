@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Annotated, Literal
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError, model_validator
-from typing_extensions import Self
+from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
 
 from ...api.errors import InvalidPackage
 from ...api.records import ComponentKind, LocalRecord, Record
@@ -19,19 +18,8 @@ class RtlConfiguration(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    kind: Literal["soft-ip", "hard-macro", "techlib", "compiled-memory"]
     top: Name | None = None
     target: Name | None = None
-
-    @property
-    def is_macro(self) -> bool:
-        return self.kind in ("hard-macro", "compiled-memory")
-
-    @model_validator(mode="after")
-    def require_macro_top(self) -> Self:
-        if self.is_macro and self.top is None:
-            raise ValueError("A hard macro requires a fixed RTL top")
-        return self
 
     @classmethod
     def from_payload(cls, payload: object) -> RtlConfiguration | None:

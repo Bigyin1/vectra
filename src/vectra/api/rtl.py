@@ -30,18 +30,14 @@ class SourceList:
     tops: tuple[str, ...] = ()
 
 
-RtlKind = ComponentKind
-
-
 @dataclass(frozen=True)
 class RtlMetadata:
-    """RTL package kind, default top module, and target.
+    """Default RTL top module and target.
 
     A published hard macro or compiled memory fixes its top and target to match its layout.
     A local recipe or a soft IP package allows callers to choose them per source list.
     """
 
-    kind: ComponentKind
     top: str | None = None
     target: str | None = None
 
@@ -61,11 +57,12 @@ class RtlPackage:
             raise InvalidPackage(f"{record.ref} is not an RTL source package")
         self._record = record
         config = RtlConfiguration.from_payload(record.payload)
-        self._metadata = (
-            RtlMetadata(RtlKind(config.kind), config.top, config.target)
-            if config is not None
-            else None
-        )
+        self._metadata = RtlMetadata(config.top, config.target) if config is not None else None
+
+    @property
+    def component_kind(self) -> ComponentKind | None:
+        """The kind of the component that owns this RTL package."""
+        return self._record.component_kind
 
     @property
     def ref(self) -> Ref:
@@ -179,7 +176,6 @@ def macro_artifacts(
 
 
 __all__ = [
-    "RtlKind",
     "RtlMetadata",
     "RtlPackage",
     "SourceList",

@@ -8,6 +8,8 @@ packages so each team can retrieve the inputs for its stage by reference.
 ## One component release across repositories
 
 The primary RTL package sets the component version and points to a Git commit.
+Declare the component's type in the primary recipe with `component_kind`. Its
+`RtlMetadata` describes the RTL top and target.
 Each downstream recipe declares the previous stage results it needs in
 `upstream`. Publication inherits the version and records the exact primary
 package revision, so a netlist or layout can be traced to the RTL release that

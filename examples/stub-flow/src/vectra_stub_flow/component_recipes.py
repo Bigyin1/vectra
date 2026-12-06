@@ -23,7 +23,6 @@ class _PhysicalComponentRecipe(RtlRecipe):
     rtl_target: ClassVar[str | None] = None
     rtl_models: ClassVar[tuple[str, ...]] = ()
     views: ClassVar[PhysicalViews | None] = None
-    _kind: ClassVar[ComponentKind]
 
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
@@ -34,7 +33,7 @@ class _PhysicalComponentRecipe(RtlRecipe):
         names = PhysicalViews(f"{component}.lib", f"{component}.lef", f"{component}.gds")
         sources = cls.views or names
         models = tuple(f"rtl/{model}" for model in cls.rtl_models)
-        cls.rtl = RtlMetadata(cls._kind, top=cls.top, target=cls.rtl_target)
+        cls.rtl = RtlMetadata(top=cls.top, target=cls.rtl_target)
         cls.artifacts = {
             **{path: path for path in models},
             names.liberty: sources.liberty,
@@ -46,10 +45,10 @@ class _PhysicalComponentRecipe(RtlRecipe):
 class TechnologyLibraryRecipe(_PhysicalComponentRecipe):
     """Publish technology models and their physical views as one component."""
 
-    _kind = ComponentKind.TECHLIB
+    component_kind = ComponentKind.TECHLIB
 
 
 class CompiledMemoryRecipe(_PhysicalComponentRecipe):
     """Publish one compiled memory configuration with a fixed RTL top."""
 
-    _kind = ComponentKind.COMPILED_MEMORY
+    component_kind = ComponentKind.COMPILED_MEMORY

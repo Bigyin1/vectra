@@ -16,7 +16,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.query import SearchQuery
 from vectra.api.records import ComponentKind, Record, Ref
-from vectra.api.rtl import RtlKind, RtlMetadata, RtlPackage, macro_artifacts
+from vectra.api.rtl import RtlMetadata, RtlPackage, macro_artifacts
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer, Sandbox, git_commit
 from vectra.testing.catalog import FIXTURE_RECIPE
@@ -125,10 +125,9 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
     rtl_recipe_path = projects / "soc/rtl/conanfile.py"
     before_lint = reader.search_refs(SearchQuery(), all_revisions=True)
     for component in ("stdlib", "irq-router"):
-        assert reader.info(Ref(f"demo.{component}/1.0")).payload == {
-            "stage": "rtl",
-            "rtl": {"kind": "soft-ip", "target": None},
-        }
+        package = reader.info(Ref(f"demo.{component}/1.0"))
+        assert package.component_kind is ComponentKind.SOFT_IP
+        assert package.payload == {"stage": "rtl"}
     assert _call(
         apps["rtl"], home, "lint", projects / "stdlib/rtl/conanfile.py", "--module", "util"
     )["sources"] == ["util.sv"]
@@ -168,10 +167,9 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
     assert synth_lint["macros"] == synth_receipt["macros"]
     assert "dft.sv" in synth_receipt["upstream"]["dft-rtl"]["files"]
     tool_inputs = synth_receipt["tool_inputs"]
-    components = ("cpu", *_SRAM_NAMES)
     assert tool_inputs["rtl"] == "dft.sv"
-    assert tool_inputs["macro_liberty"] == [f"{name}.lib" for name in components]
-    assert tool_inputs["macro_lef"] == [f"{name}.lef" for name in components]
+    assert tool_inputs["macro_liberty"] == [f"{name}.lib" for name in ("cpu", *_SRAM_NAMES)]
+    assert tool_inputs["macro_lef"] == [f"{name}.lef" for name in ("cpu", *_SRAM_NAMES)]
     assert "macro_gds" not in tool_inputs
     assert "tool_inputs" not in synth_lint
     dft_lint = _call(apps["dft"], home, "lint", projects / "soc/dft/dft-rtl/conanfile.py")
@@ -257,7 +255,8 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
     backend = import_module("vectra_stub_flow.be.packages")
     dft = import_module("vectra_stub_flow.dft.packages")
     rtl = RtlPackage(reader.info(soc["rtl"]))
-    assert rtl.metadata == RtlMetadata(kind=RtlKind.HARD_MACRO, top="soc", target="synth")
+    assert rtl.component_kind is ComponentKind.HARD_MACRO
+    assert rtl.metadata == RtlMetadata(top="soc", target="synth")
     sources = rtl.sources(reader, exclude_macros=True)
     assert {path.name for path in sources.files} == _SOC_PHYSICAL
     assert sources.macros[0] == cpu["rtl"]
@@ -352,7 +351,8 @@ def _check_component_lock(reader: Catalog, projects: Path, rtl_ref: Ref) -> None
         assert memory.ref in locked
         assert reader.info(memory.ref).primary_ref == memory.ref
         top = memory.ref.component.replace("-", "_")
-        assert memory.metadata == RtlMetadata(ComponentKind.COMPILED_MEMORY, top=top)
+        assert memory.component_kind is ComponentKind.COMPILED_MEMORY
+        assert memory.metadata == RtlMetadata(top=top)
         assert tuple(path.name for path in memory.sources(reader).files) == (
             "stdcells.sv",
             f"{top}.sv",

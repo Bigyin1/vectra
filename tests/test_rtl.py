@@ -9,8 +9,8 @@ from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
 from vectra.api.recipes import PackageRecipe
-from vectra.api.records import Record, Ref
-from vectra.api.rtl import RtlKind, RtlMetadata, RtlPackage, macro_artifacts, source_list
+from vectra.api.records import ComponentKind, LocalRecord, Record, Ref
+from vectra.api.rtl import RtlMetadata, RtlPackage, macro_artifacts, source_list
 from vectra.testing import LocalServer, Sandbox, git_repository, git_upstream
 from vectra.testing.configuration import configured_home
 
@@ -27,7 +27,7 @@ def test_rtl_package_rejects_non_rtl_records(ref: str, has_source: bool) -> None
 def test_rtl_recipe_requires_a_macro_top(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     path = write_rtl_recipe(
-        tmp_path, Ref("ip.dev/1.0"), "    rtl = RtlMetadata(RtlKind.HARD_MACRO)\n"
+        tmp_path, Ref("ip.dev/1.0"), "    component_kind = ComponentKind.HARD_MACRO\n"
     )
     with pytest.raises(CatalogError, match="requires a fixed RTL top"):
         catalog.read_recipe(path)
@@ -41,7 +41,7 @@ def test_published_rtl_source_lists_use_recipe_dependencies(
         tmp_path / "macro",
         {
             "conanfile.py": rtl_recipe(
-                Ref("ip.macro/1.0"), "    rtl = RtlMetadata(RtlKind.HARD_MACRO)\n"
+                Ref("ip.macro/1.0"), "    component_kind = ComponentKind.HARD_MACRO\n"
             ),
             "sources.yaml": (
                 "sources: [rtl]\ndefault_target: synth\ntargets: {synth: {tops: [macro]}}\n"
@@ -53,7 +53,9 @@ def test_published_rtl_source_lists_use_recipe_dependencies(
     published = locked_recipe(catalog, macro / "conanfile.py", commit=True).publish(catalog)
     rtl = RtlPackage(catalog.info(published.ref))
     assert rtl.ref == published.ref and rtl.source is None
-    assert rtl.metadata == RtlMetadata(RtlKind.HARD_MACRO, "macro", "synth")
+    assert rtl.component_kind is ComponentKind.HARD_MACRO
+    assert rtl.metadata == RtlMetadata(top="macro", target="synth")
+    assert published.payload == {"stage": "rtl", "rtl": {"top": "macro", "target": "synth"}}
     assert rtl.sources(catalog).files[0].name == "macro_impl.sv"
     with pytest.raises(InvalidPackage, match="fixes RTL target"):
         rtl.sources(catalog, target="sim")
@@ -96,7 +98,8 @@ def macro_project(conan_server: LocalServer, tmp_path: Path) -> tuple[Sandbox, P
             "private.sv": "module private; endmodule\n",
         },
     )
-    macro.payload = {"rtl": {"kind": "hard-macro", "top": "macro"}}
+    macro.component_kind = ComponentKind.HARD_MACRO
+    macro.payload = {"rtl": {"top": "macro"}}
     release = env.publish(macro, dependencies=(shared.ref,))
     consumer = tmp_path / "soc"
     dependencies = (str(release.ref), str(shared.ref))
@@ -148,17 +151,23 @@ def test_macro_artifacts_follow_exact_rtl_lineage_and_download_only_selected_bin
     macro_project: tuple[Sandbox, PackageRecipe, Ref],
 ) -> None:
     env, project, macro = macro_project
-    synth = env.publish(
-        env.package(Ref("ip.macro.be.netlist/1.0"), files={"heavy.v": "netlist"}),
-        dependencies=(macro,),
+    synth = _publish_macro_result(
+        env, Ref("ip.macro.be.netlist/1.0"), macro, (macro,), files={"heavy.v": "netlist"}
     )
-    abstract = env.publish(
-        env.package(Ref("ip.macro.be.lib-lef/1.0"), files={"macro.lib": "lib", "macro.lef": "lef"}),
-        dependencies=(synth.ref,),
+    abstract = _publish_macro_result(
+        env,
+        Ref("ip.macro.be.lib-lef/1.0"),
+        macro,
+        (synth.ref,),
+        files={"macro.lib": "lib", "macro.lef": "lef"},
     )
     env.publish(env.package(Ref("ip.macro.be.lib-lef/2.0"), files={"wrong.lef": "another version"}))
-    other_rtl = env.publish(env.package(macro.without_revision()))
-    env.publish(env.package(abstract.ref.without_revision()), dependencies=(other_rtl.ref,))
+    other_rtl = env.publish(
+        LocalRecord(macro.without_revision(), component_kind=ComponentKind.HARD_MACRO)
+    )
+    _publish_macro_result(
+        env, abstract.ref.without_revision(), other_rtl.ref, (other_rtl.ref,), files={}
+    )
     reader = env.new_catalog()
     sources = source_list(reader, project, "only_macro", exclude_macros=True)
     with patch.object(reader._client, "run", wraps=reader._client.run) as commands:
@@ -172,9 +181,17 @@ def test_macro_artifacts_follow_exact_rtl_lineage_and_download_only_selected_bin
     assert artifact.ref == abstract.ref
     assert artifact.files["macro.lib"].read_text() == "lib"
     assert artifact.files["macro.lef"].read_text() == "lef"
-    for artifact_type in ("gds", "default"):
-        with pytest.raises(NotFound, match=f"No '{artifact_type}' artifact"):
-            macro_artifacts(reader, sources, artifact_type)
-    env.publish(env.package(Ref("ip.macro.signoff.lib-lef/1.0")), dependencies=(macro,))
-    with pytest.raises(Conflict, match="Multiple 'lib-lef' artifacts"):
+    with pytest.raises(NotFound, match="No 'gds' result"):
+        macro_artifacts(reader, sources, "gds")
+    _publish_macro_result(env, Ref("ip.macro.signoff.lib-lef/1.0"), macro, (macro,), files={})
+    with pytest.raises(Conflict, match="Multiple 'lib-lef' results"):
         macro_artifacts(env.new_catalog(), sources, "lib-lef")
+
+
+def _publish_macro_result(
+    env: Sandbox, ref: Ref, primary: Ref, dependencies: tuple[Ref, ...], *, files: dict[str, str]
+) -> Record:
+    result = env.package(ref, files=files)
+    result.primary_ref = primary
+    result.component_kind = ComponentKind.HARD_MACRO
+    return env.publish(result, dependencies=dependencies)

@@ -46,7 +46,8 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
     ``requires_packages``. A downstream recipe can declare inputs in ``upstream``
     as exact reference strings or ``Ref`` values and inherit its version from
     the first input. Vectra exports the recipe with the metadata and files
-    supplied at publication. Primary components pin their shared requirements
+    supplied at publication. Set ``component_kind`` on a primary component.
+    Primary components pin their shared requirements
     from the adjacent ``conan.lock``. Downstream stages inherit them through
     ``upstream`` and use ``requires_packages`` for their own inputs.
     """
@@ -73,7 +74,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         """Describe local artifacts and the SCM checkout declared by this recipe."""
         if not self.name or not self.version:
             raise InvalidPackage("Set a package name and version or declare an upstream release")
-        kind = self._primary_kind()
+        kind = self.component_kind
         if kind is not None and self.upstream:
             raise InvalidPackage("A primary package cannot declare upstream stages")
         directory = Path(self.recipe_folder)
@@ -84,9 +85,6 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             files={name: directory / path for name, path in self._artifact_paths().items()},
             component_kind=kind,
         )
-
-    def _primary_kind(self) -> ComponentKind | None:
-        return self.component_kind
 
     def _artifact_paths(self) -> Mapping[str, str]:
         return self.artifacts
@@ -291,10 +289,8 @@ class RtlRecipe(PackageRecipe):
 
     stage = "rtl"
     track_sources = True
+    component_kind = ComponentKind.SOFT_IP
     rtl: ClassVar[RtlMetadata | None] = None
-
-    def _primary_kind(self) -> ComponentKind:
-        return ComponentKind.SOFT_IP if self.rtl is None else self.rtl.kind
 
     def _artifact_paths(self) -> Mapping[str, str]:
         manifest = PACKAGED_SOURCES_MANIFEST
@@ -304,21 +300,26 @@ class RtlRecipe(PackageRecipe):
 
     def _package_payload(self) -> JSON:
         payload = super()._package_payload()
-        if self.rtl is None:
+        kind = self.component_kind
+        macro = kind is not None and kind.is_macro
+        if self.rtl is None and not macro:
             return payload
-        rtl = self._rtl_payload(self.rtl)
+        rtl = self._rtl_payload(self.rtl or RtlMetadata(), macro=macro)
         return {**cast(Mapping[str, JSON], payload), "rtl": rtl}
 
-    def _rtl_payload(self, metadata: RtlMetadata) -> dict[str, JSON]:
-        rtl: dict[str, JSON] = {"kind": metadata.kind.value, "target": metadata.target}
-        if metadata.top is not None:
-            rtl["top"] = metadata.top
-        if metadata.kind in (ComponentKind.HARD_MACRO, ComponentKind.COMPILED_MEMORY):
+    def _rtl_payload(self, metadata: RtlMetadata, *, macro: bool) -> dict[str, JSON]:
+        top, target = metadata.top, metadata.target
+        if macro:
             sources = self._release_sources()
-            selected = sources.select(metadata.target, self.name)
-            rtl["target"] = metadata.target or sources.default_target
-            if metadata.top is None and len(selected.tops) == 1:
-                rtl["top"] = selected.tops[0]
+            selected = sources.select(target, self.name)
+            target = target or sources.default_target
+            if top is None and len(selected.tops) == 1:
+                top = selected.tops[0]
+            if top is None:
+                raise InvalidPackage("A hard macro requires a fixed RTL top")
+        rtl: dict[str, JSON] = {"target": target}
+        if top is not None:
+            rtl["top"] = top
         RtlConfiguration.from_payload({"rtl": rtl})
         return rtl
 

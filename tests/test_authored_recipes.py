@@ -18,13 +18,15 @@ from vectra.testing.configuration import configured_home
 
 _RTL = """\
 from vectra.api.recipes import RtlRecipe
-from vectra.api.rtl import RtlKind, RtlMetadata
+from vectra.api.records import ComponentKind
+from vectra.api.rtl import RtlMetadata
 
 
 class Design(RtlRecipe):
     name = "demo.design"
     version = "1.2"
-    rtl = RtlMetadata(RtlKind.HARD_MACRO, top="design_top")
+    component_kind = ComponentKind.HARD_MACRO
+    rtl = RtlMetadata(top="design_top")
 """
 
 

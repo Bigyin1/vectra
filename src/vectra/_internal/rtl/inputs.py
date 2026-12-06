@@ -6,8 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ...api.errors import Conflict, InvalidPackage, NotFound
-from ...api.query import SearchQuery
+from ...api.errors import InvalidPackage
 from ...api.records import LocalRecord, Record, Ref
 from ...api.rtl import SourceList
 from ..dependency_graph import Graph
@@ -21,30 +20,7 @@ if TYPE_CHECKING:
 def resolve_macro_artifacts(
     catalog: Catalog, sources: SourceList, artifact_type: str
 ) -> tuple[Record, ...]:
-    return tuple(_macro_artifact(catalog, macro, artifact_type) for macro in sources.macros)
-
-
-def _macro_artifact(catalog: Catalog, macro: Ref, artifact_type: str) -> Record:
-    if catalog.info(macro).component_kind is not None:
-        return catalog.get_result(macro, artifact_type)
-
-    return _legacy_macro_artifact(catalog, macro, artifact_type)
-
-
-def _legacy_macro_artifact(catalog: Catalog, macro: Ref, artifact_type: str) -> Record:
-    query = SearchQuery.for_component(macro, type=artifact_type, version=macro.version)
-    compatible = []
-    for candidate in catalog.search_refs(query, all_revisions=True):
-        if candidate == macro:
-            continue
-        graph = Graph(catalog, candidate)
-        if any(record.ref == macro for record in graph.records):
-            compatible.append(graph)
-    if not compatible:
-        raise NotFound(f"No {artifact_type!r} artifact for RTL macro {macro}")
-    if len(compatible) > 1:
-        raise Conflict(f"Multiple {artifact_type!r} artifacts for RTL macro {macro}")
-    return compatible[0].artifact()
+    return tuple(catalog.get_result(macro, artifact_type) for macro in sources.macros)
 
 
 def resolve_sources(
@@ -97,8 +73,7 @@ def _rtl_dependencies(
         if ref not in visible:
             continue
         record = graph.info(ref)
-        configuration = RtlConfiguration.from_payload(record.payload)
-        if ref != root and configuration is not None and configuration.is_macro:
+        if ref != root and _is_macro_primary(record):
             macros.append(ref)
             if exclude_macros:
                 continue
@@ -164,12 +139,7 @@ def _target_name(record: LocalRecord | Record, requested: str | None) -> str | N
     default = configuration.target if configuration is not None else None
     if requested is None:
         return default
-    if (
-        isinstance(record, Record)
-        and configuration
-        and configuration.is_macro
-        and requested != default
-    ):
+    if isinstance(record, Record) and _is_macro_primary(record) and requested != default:
         raise InvalidPackage(f"Hard macro {record.ref} fixes RTL target {default!r}")
     return requested
 
@@ -179,10 +149,15 @@ def _top_modules(
 ) -> tuple[str, ...]:
     configuration = RtlConfiguration.from_payload(record.payload)
     default = configuration.top if configuration is not None else None
-    if isinstance(record, Record) and configuration and configuration.is_macro:
+    if isinstance(record, Record) and _is_macro_primary(record):
         if top is not None and top != default:
             raise InvalidPackage(f"Hard macro {record.ref} fixes RTL top {default!r}")
         return (default,) if default is not None else ()
     if top is not None:
         return (top,)
     return suggested or ((default,) if default is not None else ())
+
+
+def _is_macro_primary(record: LocalRecord | Record) -> bool:
+    kind = record.component_kind
+    return kind is not None and kind.is_macro and record.primary_ref == record.ref

@@ -11,7 +11,7 @@ from vectra._internal.dependency_graph import Graph
 from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.records import ComponentKind, LocalRecord, Ref
-from vectra.api.rtl import RtlMetadata, RtlPackage, source_list
+from vectra.api.rtl import RtlPackage, source_list
 from vectra.testing import LocalServer, Sandbox, git_repository, git_upstream
 
 _TECH = Ref("demo.techlib.tech.library/1.0")
@@ -22,7 +22,7 @@ def _publish_techlib(catalog: Catalog, directory: Path, shared: Path) -> Ref:
         directory,
         _TECH,
         "    track_sources = False\n"
-        "    rtl = RtlMetadata(RtlKind.TECHLIB)\n"
+        "    component_kind = ComponentKind.TECHLIB\n"
         "    artifacts = {\n"
         "        'rtl/support.sv': 'rtl/support.sv',\n"
         "    }\n",
@@ -67,7 +67,7 @@ def test_external_library_models_participate_in_the_source_list(
     (root / "top.sv").write_text("module top; stdcells cells(); endmodule\n")
     project = locked_recipe(reader, path)
     package = reader.get_result(techlib, "library")
-    assert RtlPackage(package).metadata == RtlMetadata(ComponentKind.TECHLIB)
+    assert RtlPackage(package).component_kind is ComponentKind.TECHLIB
     assert package.source is None
     assert package.files["rtl/stdcells.sv"] == shared / "stdcells.sv"
     assert package.files["stdcells.gds"] == shared / "stdcells.gds"
@@ -91,12 +91,15 @@ def test_external_library_models_participate_in_the_source_list(
     ("coordinates", "fields"),
     [
         pytest.param(
-            "demo.soc/1.0", "    rtl = RtlMetadata(RtlKind.HARD_MACRO, top='soc')\n", id="rtl"
+            "demo.soc/1.0",
+            "    component_kind = ComponentKind.HARD_MACRO\n    rtl = RtlMetadata(top='soc')\n",
+            id="rtl",
         ),
         pytest.param(
             "demo.sram.mem.result/1.0",
             "    track_sources = False\n"
-            "    rtl = RtlMetadata(RtlKind.COMPILED_MEMORY, top='sram')\n",
+            "    component_kind = ComponentKind.COMPILED_MEMORY\n"
+            "    rtl = RtlMetadata(top='sram')\n",
             id="memory",
         ),
     ],
@@ -169,7 +172,8 @@ def test_external_memory_model_needs_no_source_manifest(catalog: Catalog, tmp_pa
             tmp_path / "memory",
             Ref("demo.memory.mem.result/1.0"),
             "    track_sources = False\n"
-            "    rtl = RtlMetadata(RtlKind.COMPILED_MEMORY, top='memory')\n",
+            "    component_kind = ComponentKind.COMPILED_MEMORY\n"
+            "    rtl = RtlMetadata(top='memory')\n",
         ),
     )
     record = recipe.record
