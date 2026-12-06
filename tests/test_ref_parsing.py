@@ -21,7 +21,7 @@ from vectra.api.records import Ref
     ],
 )
 def test_parse_round_trip_without_conan_calls(value: str) -> None:
-    with patch("vectra._internal.client.ConanAPI", side_effect=AssertionError("Conan")):
+    with patch("vectra._internal.client.commands.ConanAPI", side_effect=AssertionError("Conan")):
         ref = Ref(value)
         assert str(ref) == value
         assert Ref(str(ref.without_revision())) == ref.without_revision()

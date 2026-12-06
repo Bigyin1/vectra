@@ -257,12 +257,12 @@ def test_upload_failure_is_reported_for_the_single_package(
 def test_command_os_error_is_not_not_found(
     conan_catalog: Catalog, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from vectra._internal import client
+    from vectra._internal.client import commands
 
     def fail(*_args: object, **_kwargs: object) -> object:
         raise OSError("API initialization failed")
 
-    monkeypatch.setattr(client, "ConanAPI", fail)
+    monkeypatch.setattr(commands, "ConanAPI", fail)
     with pytest.raises(CatalogError, match="Could not inspect working packages"):
         conan_catalog.get(Ref.from_fields(**record().ref.to_dict()))
 
@@ -307,7 +307,7 @@ def test_native_api_failure_is_a_catalog_error(
 ) -> None:
     from conan.errors import ConanException  # type: ignore[import-untyped]
 
-    from vectra._internal import client
+    from vectra._internal.client import commands
 
     root = record()
     root = conan_catalog.publish(FIXTURE_RECIPE, local_record(root))
@@ -315,7 +315,7 @@ def test_native_api_failure_is_a_catalog_error(
     def fail(*_args: object, **_kwargs: object) -> object:
         raise ConanException("simulated API failure")
 
-    monkeypatch.setattr(client, "ConanAPI", fail)
+    monkeypatch.setattr(commands, "ConanAPI", fail)
     with pytest.raises(CatalogError, match="Could not resolve dependencies"):
         resolve_published(conan_catalog, root.ref)
 
