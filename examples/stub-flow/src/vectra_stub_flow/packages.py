@@ -68,6 +68,7 @@ class ToolPackage:
     stage: ClassVar[StageName]
     team: ClassVar[Team]
     artifact_type: ClassVar[ArtifactType | None]
+    required_outputs: ClassVar[frozenset[OutputKind]]
     external_outputs: ClassVar[frozenset[OutputKind]] = frozenset()
 
     def __init__(self, record: Record) -> None:

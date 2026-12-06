@@ -182,6 +182,12 @@ def _publish_stage(recipe: PackageRecipe, context: StageContext) -> Record:
     with TemporaryDirectory(prefix="vectra-stub-stage-") as temporary:
         directory = Path(temporary)
         outputs = context.run(directory)
+        missing = context.result.required_outputs.difference(outputs)
+        if missing:
+            names = ", ".join(sorted(role.value for role in missing))
+            raise InvalidPackage(
+                f"Stage {context.result.stage.value!r} is missing outputs: {names}"
+            )
         roles, files, external_names = _stage_outputs(outputs, context.result)
         if any(files[name].is_relative_to(directory) for name in external_names):
             raise InvalidPackage(

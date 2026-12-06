@@ -1,6 +1,8 @@
 """Generate RTL source lists from declarations and existing Conan dependencies."""
 
 from pathlib import Path
+from shutil import which
+from subprocess import run
 from unittest.mock import patch
 
 import pytest
@@ -79,6 +81,72 @@ def test_published_rtl_source_lists_use_recipe_dependencies(
     selected = source_list(catalog, project, "soc", target="sim")
     assert tuple(path.name for path in selected.files) == ("macro_impl.sv", "soc.sv")
     assert selected.defines == ("SIM",)
+
+
+@pytest.mark.conan_remote
+def test_macro_model_and_parameterized_soft_ip_under_consumer_mode_flags(
+    catalog: Catalog, tmp_path: Path
+) -> None:
+    iverilog, vvp = which("iverilog"), which("vvp")
+    if iverilog is None or vvp is None:
+        pytest.skip("Icarus Verilog is required for the RTL check")
+
+    macro = git_repository(
+        tmp_path / "macro",
+        {
+            "conanfile.py": rtl_recipe(
+                Ref("ip.cpu/1.0"),
+                '    component_kind = ComponentKind.HARD_MACRO\n    rtl = RtlMetadata(top="cpu")\n',
+            ),
+            "model.sv": "module cpu(output wire ready); assign ready = 1'b1; endmodule\n",
+            "test_model.sv": "module cpu(output wire ready); assign ready = 1'b0; endmodule\n",
+            "sources.yaml": "sources: [model.sv]\ntargets: {sim: {sources: [test_model.sv]}}\n",
+        },
+    )
+    soft = git_repository(
+        tmp_path / "soft",
+        {
+            "conanfile.py": rtl_recipe(Ref("ip.width/1.0")),
+            "width.sv": (
+                "module width #(parameter WIDTH = 8)(output wire [7:0] bits);"
+                "assign bits = WIDTH; endmodule\n"
+            ),
+        },
+    )
+    for project in (macro, soft):
+        git_upstream(project, tmp_path / f"{project.name}.git")
+        locked_recipe(catalog, project / "conanfile.py", commit=True).publish(catalog)
+
+    consumer = tmp_path / "consumer"
+    recipe_path = write_rtl_recipe(
+        consumer, Ref("ip.test/1.0"), '    requires_packages = ("ip.cpu/1.0", "ip.width/1.0")\n'
+    )
+    (consumer / "sources.yaml").write_text("sources: [.]\ntargets: {sim: {defines: [SIM]}}\n")
+    (consumer / "tb.sv").write_text("""
+module tb;
+  wire ready;
+  wire [7:0] bits_a, bits_b;
+  cpu macro_model(ready);
+  width #(.WIDTH(16)) a(bits_a);
+  width #(.WIDTH(32)) b(bits_b);
+  initial begin
+    #1;
+    if (ready !== 1 || bits_a !== 16 || bits_b !== 32)
+      $fatal(1, "wrong macro behavior or instance parameters");
+  end
+endmodule
+""")
+    recipe = locked_recipe(catalog, recipe_path)
+    executable = str(tmp_path / "simulation")
+    for target, defines in ((None, ()), ("sim", ("SIM",))):
+        sources = source_list(catalog, recipe, "tb", target=target)
+        assert sources.defines == defines
+        flags = [f"-D{define}" for define in sources.defines]
+        run(  # noqa: S603 - Execute the local simulator with fixture sources.
+            [iverilog, "-g2012", "-s", "tb", "-o", executable, *flags, *map(str, sources.files)],
+            check=True,
+        )
+        run([vvp, executable], check=True)  # noqa: S603 - Execute the compiled fixture.
 
 
 @pytest.fixture

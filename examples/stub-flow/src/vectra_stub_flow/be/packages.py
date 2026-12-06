@@ -22,6 +22,7 @@ class BackendOutput(OutputKind):
 
 class NetlistPackage(ToolPackage):
     stage = StageName.SYNTH
+    required_outputs = frozenset({BackendOutput.NETLIST})
     team = stage.team
     artifact_type = stage.artifact_type
 
@@ -32,6 +33,15 @@ class NetlistPackage(ToolPackage):
 
 class BackendResultPackage(ToolPackage):
     stage = StageName.ROUTE
+    required_outputs = frozenset(
+        {
+            BackendOutput.GDS,
+            BackendOutput.LIBERTY,
+            BackendOutput.LEF,
+            BackendOutput.ROUTED_NETLIST,
+            BackendOutput.ATPG_SIMULATION_DATA,
+        }
+    )
     team = stage.team
     artifact_type = stage.artifact_type
 

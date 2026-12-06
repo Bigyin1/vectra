@@ -85,10 +85,12 @@ Functional simulation can import a hard macro or compiled memory's behavioral
 RTL model. For physical lint, the flow can exclude macro RTL branches and
 retrieve the corresponding Liberty and LEF views. Shared RTL still contributes
 files when reachable through another branch. Physical implementation can
-retrieve the same macros' GDS views. Use `RtlPackage.macros()` to identify
-macro releases from Conan metadata when the stage already has a netlist or
-DFT RTL. Each published hard macro uses its `synth` target, with the common
-source list as its default when the target is absent.
+retrieve the same macros' GDS views. Use `RtlPackage.physical_dependencies()`
+to identify macro releases from Conan metadata and fetch the direct technology
+libraries together. Each published hard macro uses its `synth` target, with the
+common source list as its default when the target is absent. Configure the
+release CI lint step with `--target synth` and the published top as
+`--module <release-top>`. Local lint can select any top.
 
 ```mermaid
 flowchart LR

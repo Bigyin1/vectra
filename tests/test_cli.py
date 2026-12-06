@@ -43,6 +43,21 @@ def test_help_and_invalid_arguments_do_not_initialize_conan() -> None:
     assert "Traceback" not in result.output
 
 
+def test_workspace_selects_remote_with_an_explicit_home(tmp_path: Path) -> None:
+    from vectra.testing.configuration import configured_home
+
+    home = configured_home(tmp_path / "conan")
+    catalog = Catalog(home)
+    for name, port in (("first", 1), ("second", 2)):
+        catalog._client.run("remote", "add", name, f"http://127.0.0.1:{port}")
+    app = create_workspace_app(catalog_factory=unavailable_catalog)
+    project = tmp_path / "project"
+    args = ["--conan-home", str(home), "--remote", "second", "init", "--project-dir", str(project)]
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert (project / "conanws.yml").is_file()
+
+
 @pytest.mark.conan_remote
 def test_cli_workspace_lifecycle_preserves_working_copy(
     catalog: Catalog, checkout: Path, git_origin: Path, tmp_path: Path

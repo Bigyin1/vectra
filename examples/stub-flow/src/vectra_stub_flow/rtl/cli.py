@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Annotated, cast
+from typing import Annotated
 
 import typer
 
-from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
 
-from .._cli import RecipePath, command_errors, team_app
+from .._cli import RecipePath, recipe_command, team_app
 from . import checks, stage
 from .context import RtlContext
 
@@ -24,8 +25,8 @@ _ROOT_RECIPE = Path("conanfile.py")
 @app.command()
 def publish(ctx: typer.Context, path: RecipePath = _ROOT_RECIPE) -> None:
     """Publish the RTL, technology library or compiled memory recipe."""
-    with command_errors():
-        result = stage.publish(_rtl_context(ctx, path))
+    with _rtl_context(ctx, path) as context:
+        result = stage.publish(context)
         typer.echo(json.dumps(result.to_dict()))
 
 
@@ -39,9 +40,9 @@ def lint(
     target: RtlTarget = None,
 ) -> None:
     """Lint a module or the recipe top with optional macro abstracts."""
-    with command_errors():
+    with _rtl_context(ctx, path) as context:
         report = checks.lint(
-            _rtl_context(ctx, path),
+            context,
             module=module,
             physical=physical,
             target=target,
@@ -58,18 +59,18 @@ def simulate(
     target: RtlTarget = None,
 ) -> None:
     """Simulate one testbench or all declared testbenches."""
-    with command_errors():
+    with _rtl_context(ctx, path) as context:
         report = checks.simulate(
-            _rtl_context(ctx, path),
+            context,
             module=module,
             target=target,
         )
         typer.echo(json.dumps(report))
 
 
-def _rtl_context(ctx: typer.Context, path: Path) -> RtlContext:
-    catalog = Catalog(cast(Path | None, ctx.obj))
-    recipe = catalog.read_recipe(path)
-    if not isinstance(recipe, RtlRecipe):
-        raise InvalidPackage(f"{path} must inherit from RtlRecipe")
-    return RtlContext(catalog, recipe)
+@contextmanager
+def _rtl_context(ctx: typer.Context, path: Path) -> Iterator[RtlContext]:
+    with recipe_command(ctx, path) as (catalog, recipe):
+        if not isinstance(recipe, RtlRecipe):
+            raise InvalidPackage(f"{path} must inherit from RtlRecipe")
+        yield RtlContext(catalog, recipe)

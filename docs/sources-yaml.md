@@ -91,6 +91,12 @@ targets:
 Set `default_target` to select a target when the caller omits one. Without a
 default, the common sources are available directly.
 
+Defines apply to the entire tool invocation. Set compilation mode defines such
+as `SIM` in the root project's target. A released hard macro's behavioral model
+must preserve its behavior under the parent's mode defines. Use SystemVerilog
+parameters for instance settings in soft IP. For example, two FIFO instances
+can use different widths with the same source list and package version.
+
 ## Flow API
 
 ```python
@@ -119,5 +125,6 @@ packages. Shared components reachable through another branch still supply
 their files. `SourceList.macros` contains the exact references of the macro
 dependencies in the resolved scope. The flow chooses the coordinates of the
 physical package and calls `Catalog.get_result(primary_ref, result_ref)`.
-When only the macro references are needed, `RtlPackage.macros()` reads them
-from the resolved graph without fetching the RTL files.
+Backend stages that already have a netlist can use
+`RtlPackage.physical_dependencies()` to resolve macro references and retrieve
+the direct technology libraries without checking out RTL sources.

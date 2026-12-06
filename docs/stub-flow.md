@@ -3,7 +3,8 @@
 `vectra-stub-flow` is a Python package with separate RTL, DFT, and backend
 CLIs. The CPU and SoC examples each have one repository per team. The stages
 publish packages tied to the same primary RTL release. The tool stubs write
-reports that record the exact input references and the files passed to them.
+reports with the file names passed to each stage. The Conan recipe records the
+exact upstream references.
 [Flow design](flow-design.md)
 
 ## A component's package chain
@@ -105,8 +106,10 @@ class Recipe(CompiledMemoryRecipe):
 By default, the physical files are named `<component>.lib`, `<component>.lef`,
 and `<component>.gds` and live next to `conanfile.py`. Use
 `views = PhysicalViews(...)` to set `liberty`, `lef`, and `gds` to other paths
-relative to the recipe. Consumers access the files under the standard package
-names. [Technology recipe](../examples/stub-flow/projects/techlib/conanfile.py) · [SRAM recipe](../examples/stub-flow/projects/sram-256x32/conanfile.py)
+relative to the recipe. For a view on NFS, supply its absolute path and mark it
+in `external`, for example `external=frozenset({PhysicalView.GDS})`.
+`rtl publish` stores a reference to that file. Consumers use the same
+properties for packaged and external views. [Technology recipe](../examples/stub-flow/projects/techlib/conanfile.py) · [SRAM recipe](../examples/stub-flow/projects/sram-256x32/conanfile.py)
 
 ## Using technology and SRAM packages in a stage
 
@@ -146,7 +149,9 @@ uv pip install --no-deps -e examples/stub-flow
 source .venv/bin/activate
 ```
 
-Use a Conan home with a configured remote. Prepare a `conan.lock` next to each
+Use a Conan home with a configured remote. When several remotes are enabled,
+pass `--remote <name>` before the command in any of the four CLIs. Prepare a
+`conan.lock` next to each
 recipe once its inputs are available. Create or refresh the lockfile from the
 recipe directory and commit the selected lockfile with the recipe.
 

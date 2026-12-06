@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, cast
 
 import typer
 
@@ -30,68 +31,76 @@ def _command_errors() -> Iterator[None]:
         raise typer.Exit(1) from error
 
 
-class _WorkspaceCommands:
-    def __init__(self, catalog_factory: Callable[[], Catalog]) -> None:
-        self._catalog_factory = catalog_factory
+def _workspace(ctx: typer.Context, project_dir: Path) -> Workspace:
+    factory = cast(Callable[[], Catalog], ctx.obj)
+    return Workspace(factory(), project_dir / "conanws.yml")
 
-    def init(self, project_dir: ProjectDir = Path(".")) -> None:
-        """Initialize a native workspace."""
-        with _command_errors():
-            Workspace(self._catalog_factory(), project_dir / "conanws.yml").init()
 
-    def add(self, directory: Path, project_dir: ProjectDir = Path(".")) -> None:
-        """Register an existing package directory with Conan."""
-        with _command_errors():
-            catalog = self._catalog_factory()
-            source = directory.expanduser().resolve()
-            workspace = Workspace(catalog, project_dir / "conanws.yml")
-            workspace.add(source)
-            typer.echo(source)
+def _init(ctx: typer.Context, project_dir: ProjectDir = Path(".")) -> None:
+    """Initialize a native workspace."""
+    with _command_errors():
+        _workspace(ctx, project_dir).init()
 
-    def open(
-        self,
-        ref: str,
-        project_dir: ProjectDir = Path("."),
-        directory: SourceDirectory = None,
-    ) -> None:
-        """Obtain a package repository and register it in the workspace."""
-        with _command_errors():
-            catalog = self._catalog_factory()
-            path = Workspace(catalog, project_dir / "conanws.yml").open(
-                Ref(ref),
-                directory=directory,
-            )
-            typer.echo(path)
 
-    def remove(self, directory: Path, project_dir: ProjectDir = Path(".")) -> None:
-        """Unregister a directory while preserving its contents."""
-        with _command_errors():
-            Workspace(self._catalog_factory(), project_dir / "conanws.yml").remove(directory)
-            typer.echo(f"Removed {directory}")
+def _add(ctx: typer.Context, directory: Path, project_dir: ProjectDir = Path(".")) -> None:
+    """Register an existing package directory with Conan."""
+    with _command_errors():
+        source = directory.expanduser().resolve()
+        _workspace(ctx, project_dir).add(source)
+        typer.echo(source)
 
-    def list_members(self, project_dir: ProjectDir = Path(".")) -> None:
-        """List package references and paths of registered editable packages."""
-        with _command_errors():
-            workspace = Workspace(self._catalog_factory(), project_dir / "conanws.yml")
-            for ref, path in sorted(workspace.members.items()):
-                typer.echo(f"{ref}\t{path}")
+
+def _open(
+    ctx: typer.Context,
+    ref: str,
+    project_dir: ProjectDir = Path("."),
+    directory: SourceDirectory = None,
+) -> None:
+    """Obtain a package repository and register it in the workspace."""
+    with _command_errors():
+        typer.echo(_workspace(ctx, project_dir).open(Ref(ref), directory=directory))
+
+
+def _remove(ctx: typer.Context, directory: Path, project_dir: ProjectDir = Path(".")) -> None:
+    """Unregister a directory while preserving its contents."""
+    with _command_errors():
+        _workspace(ctx, project_dir).remove(directory)
+        typer.echo(f"Removed {directory}")
+
+
+def _list(ctx: typer.Context, project_dir: ProjectDir = Path(".")) -> None:
+    """List package references and paths of registered editable packages."""
+    with _command_errors():
+        for ref, path in sorted(_workspace(ctx, project_dir).members.items()):
+            typer.echo(f"{ref}\t{path}")
 
 
 def create_workspace_app(*, catalog_factory: Callable[[], Catalog] = Catalog) -> typer.Typer:
     """Build a workspace group for app.add_typer(..., name="workspace").
 
     The factory is called only when a command runs, never for help. It can return
-    the flow's configured Catalog; by default Conan uses its normal environment.
+    the flow's configured Catalog. Explicit Conan options select the catalog
+    for that invocation.
     """
-    commands = _WorkspaceCommands(catalog_factory)
     app = typer.Typer(
         no_args_is_help=True, add_completion=False, help="Manage editable dependencies."
     )
-    app.command("add")(commands.add)
-    app.command("init")(commands.init)
-    app.command("open")(commands.open)
-    app.command("remove")(commands.remove)
-    app.command("list")(commands.list_members)
+
+    @app.callback()
+    def configure(
+        ctx: typer.Context, conan_home: Path | None = None, remote: str | None = None
+    ) -> None:
+        ctx.obj = (
+            catalog_factory
+            if conan_home is None and remote is None
+            else partial(Catalog, conan_home, remote=remote)
+        )
+
+    app.command("add")(_add)
+    app.command("init")(_init)
+    app.command("open")(_open)
+    app.command("remove")(_remove)
+    app.command("list")(_list)
     return app
 
 

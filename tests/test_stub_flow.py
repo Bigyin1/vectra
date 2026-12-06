@@ -6,6 +6,7 @@ import json
 from importlib import import_module
 from pathlib import Path
 from shutil import copytree
+from unittest.mock import patch
 
 import pytest
 from typer import Typer
@@ -90,12 +91,12 @@ def _publish_route(
         home = server.configure(sandbox.root / f"{component}-{command}")
         recipe = sandbox.projects / component / path
         _commit_stage_lock(Catalog(home), recipe, team)
-        if team == "rtl":
-            result = _call(apps[team], home, command, recipe)
-        else:
-            if component == "soc":
-                _check_local_stage(apps[team], home, command, recipe)
-            result = _call(apps[team], home, command, recipe, "--publish")
+        flags = () if team == "rtl" else ("--publish",)
+        if flags and component == "soc":
+            _check_local_stage(apps[team], home, command, recipe)
+        if component == "soc" and command == "route":
+            _check_incomplete_result(apps[team], home, recipe)
+        result = _call(apps[team], home, command, recipe, *flags)
         coordinates = result["ref"]
         assert isinstance(coordinates, dict)
         ref = Ref.from_fields(**coordinates)
@@ -107,7 +108,12 @@ def _publish_route(
 def _check_local_stage(app: Typer, home: Path, command: str, recipe: Path) -> None:
     catalog = Catalog(home)
     before = registry_refs(catalog)
-    result = _call(app, home, command, recipe)
+    with trace_operations() as trace:
+        result = _call(app, home, command, recipe)
+    if command in ("synth", "route"):
+        graph_resolutions = [args for args in trace.commands if args[:2] == ("graph", "info")]
+        assert len(graph_resolutions) == 2  # The stage's own inputs and its primary RTL.
+        assert trace.source_clones == 0
     assert result["stage"] == command
     outputs = result["outputs"]
     assert isinstance(outputs, dict) and outputs
@@ -116,6 +122,24 @@ def _check_local_stage(app: Typer, home: Path, command: str, recipe: Path) -> No
         assert path.is_relative_to(recipe.parent / ".build")
         assert json.loads(path.read_text())["stage"] == command
     assert registry_refs(catalog) == before
+
+
+def _check_incomplete_result(app: Typer, home: Path, recipe: Path) -> None:
+    route = import_module("vectra_stub_flow.be.stages").RouteStage
+    backend = import_module("vectra_stub_flow.be.packages")
+    with (
+        patch.object(route, "run", return_value={backend.BackendOutput.LEF: Path("soc.lef")}),
+        trace_operations() as trace,
+    ):
+        result = CliRunner().invoke(
+            app, ["--conan-home", str(home), "route", str(recipe), "--publish"]
+        )
+    assert result.exit_code == 1
+    assert (
+        "Stage 'route' is missing outputs: atpg-simulation-data, gds, liberty, routed-netlist"
+        in (result.stderr)
+    )
+    assert not any(args[0] == "export-pkg" for args in trace.commands)
 
 
 def _commit_stage_lock(catalog: Catalog, recipe: Path, team: str) -> None:
@@ -194,7 +218,11 @@ def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
     _assert_source_names(lint, _SOC_SOURCES | {"soc_trace_tb.sv"})
     assert lint["tops"] == ["soc"]
     assert lint["defines"] == ["SOC_SIM", "SOC_TRACE"]
-    assert _call(app, home, "lint")["defines"] == ["SOC_SYN"]
+    ci_lint = _call(app, home, "lint", None, "--module", "soc", "--target", "synth")
+    assert ci_lint["tops"] == ["soc"]
+    assert ci_lint["defines"] == ["SOC_SYN"]
+    arbitrary_top = _call(app, home, "lint", None, "--module", "soc_trace_tb", "--target", "trace")
+    assert arbitrary_top["tops"] == ["soc_trace_tb"]
 
     one = _call(app, home, "simulate", None, "--module", "soc_trace_tb", "--target", "trace")
     assert one["check"] == "simulate"
@@ -388,12 +416,17 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
 
 
 @pytest.mark.conan_remote
+@pytest.mark.parametrize("shared_gds", [False, True])
 def test_technology_recipe_packages_custom_physical_view_paths(
-    stub_clis: dict[str, Typer], conan_server: LocalServer, tmp_path: Path
+    stub_clis: dict[str, Typer], conan_server: LocalServer, tmp_path: Path, *, shared_gds: bool
 ) -> None:
     recipe_path = tmp_path / "conanfile.py"
-    recipe_path.write_text("""
-from vectra_stub_flow.component_recipes import PhysicalViews, TechnologyLibraryRecipe
+    gds = tmp_path / "nfs/layout.gds" if shared_gds else tmp_path / "collateral/layout.gds"
+    gds.parent.mkdir()
+    gds.write_text("layout.gds")
+    external = "frozenset({PhysicalView.GDS})" if shared_gds else "frozenset()"
+    recipe_path.write_text(f"""
+from vectra_stub_flow.component_recipes import PhysicalView, PhysicalViews, TechnologyLibraryRecipe
 
 
 class Recipe(TechnologyLibraryRecipe):
@@ -403,20 +436,26 @@ class Recipe(TechnologyLibraryRecipe):
     views = PhysicalViews(
         liberty="collateral/timing.lib",
         lef="collateral/abstract.lef",
-        gds="collateral/layout.gds",
+        gds={str(gds) if shared_gds else "collateral/layout.gds"!r},
+        external={external},
     )
 """)
     rtl = tmp_path / "rtl"
     rtl.mkdir()
     (rtl / "cells.sv").write_text("module cells; endmodule\n")
     collateral = tmp_path / "collateral"
-    collateral.mkdir()
-    for name in ("timing.lib", "abstract.lef", "layout.gds"):
+    collateral.mkdir(exist_ok=True)
+    for name in ("timing.lib", "abstract.lef"):
         (collateral / name).write_text(name)
 
     home = conan_server.configure(tmp_path / "publisher")
     locked_recipe(Catalog(home), recipe_path)
-    _call(stub_clis["rtl"], home, "publish", recipe_path)
+    Catalog(home)._client.run("remote", "add", "other", "http://127.0.0.1:1")
+    result = CliRunner().invoke(
+        stub_clis["rtl"],
+        ["--conan-home", str(home), "--remote", conan_server.remote, "publish", str(recipe_path)],
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     record = reader.get(Ref("demo.custom-library.tech.library/1.0"))
     assert record.files.keys() == {
@@ -430,6 +469,8 @@ class Recipe(TechnologyLibraryRecipe):
     assert library.liberty.read_text() == "timing.lib"
     assert library.lef.read_text() == "abstract.lef"
     assert library.gds.read_text() == "layout.gds"
+    assert (library.gds == gds) is shared_gds
+    assert library.lef != collateral / "abstract.lef"
 
 
 def test_stage_command_validates_the_recipe_stage(

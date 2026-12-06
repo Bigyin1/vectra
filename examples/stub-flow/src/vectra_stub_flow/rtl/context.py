@@ -10,6 +10,7 @@ from vectra.api.records import Record
 from vectra.api.rtl import RtlMetadata, SourceList, source_list, testbench_sources
 
 from ..be.packages import MacroLayout, macro_layouts
+from ..component_recipes import PhysicalComponentRecipe
 
 
 @dataclass(frozen=True)
@@ -48,4 +49,8 @@ class RtlContext:
 
     def publish(self) -> Record:
         """Publish the primary package with its selected dependencies."""
-        return self._recipe.publish(self._catalog)
+        recipe = self._recipe
+        external = (
+            recipe.external_names if isinstance(recipe, PhysicalComponentRecipe) else frozenset()
+        )
+        return recipe.publish(self._catalog, external_names=external)

@@ -121,12 +121,28 @@ class RtlPackage:
         graph = Graph(catalog, self.ref, lockfile=lockfile)
         return resolve_sources(graph, module, target, exclude_macros=exclude_macros)
 
-    def macros(self, catalog: Catalog, *, lockfile: Path | None = None) -> tuple[Ref, ...]:
-        """Get reachable macro releases without fetching RTL or package files."""
+    def physical_dependencies(
+        self,
+        catalog: Catalog,
+        *,
+        lockfile: Path | None = None,
+        include_technology: bool = True,
+    ) -> tuple[tuple[Ref, ...], tuple[Record, ...]]:
+        """Resolve macro references and optionally fetch direct technology libraries.
+
+        Macros are identified from metadata. The flow selects their physical
+        results separately using the macro references and its stage coordinates.
+        """
         from .._internal.dependency_graph import Graph
         from .._internal.rtl.inputs import macro_dependencies
 
-        return macro_dependencies(Graph(catalog, self.ref, lockfile=lockfile))
+        graph = Graph(catalog, self.ref, lockfile=lockfile)
+        libraries = tuple(
+            graph.artifact(record.ref)
+            for record in graph.dependencies()
+            if include_technology and record.component_kind is ComponentKind.TECHLIB
+        )
+        return macro_dependencies(graph), libraries
 
 
 def source_list(
