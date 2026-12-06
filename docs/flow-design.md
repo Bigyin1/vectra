@@ -56,10 +56,17 @@ stage dependencies, and shared requirements of the primary package. A later
 stage can therefore use the technology library selected by the RTL release
 even if it runs from a separate repository.
 
-For each exact primary revision and result type, publish one result. Retrying
-with the same recipe revision succeeds. A different result is rejected before
-upload. Serialize publishing jobs for the same component release in CI because
-the registry lookup and upload are separate operations.
+Conan recipe references (`name/version#RREV`) select dependencies and appear
+in lockfiles. Fetched artifacts expose the full Conan binary reference
+(`name/version#RREV:package_id#PREV`) as `Record.binary_ref`. Pass that reference
+to `Catalog.get()` to retrieve the exact binary. Vectra stores its metadata under
+`vectra` in the exported `conandata.yml`.
+
+Each recipe revision allows one binary. Publish a new recipe revision or
+version when the binary changes. For each primary revision and result type,
+publish one downstream result. Retrying with the same full Conan reference
+succeeds. Serialize publishing jobs for the same component release in CI,
+as the registry checks and upload are separate operations.
 
 ## Tool inputs from the same component graph
 

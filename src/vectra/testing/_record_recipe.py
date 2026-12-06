@@ -1,5 +1,7 @@
 """Fixed recipe for record-based fixtures."""
 
+from conan.tools.files import update_conandata  # type: ignore[import-untyped]
+
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import Ref
 
@@ -13,3 +15,7 @@ class FixtureRecipe(PackageRecipe):
             self.version = ref.version
         else:
             super().init()
+
+    def export(self) -> None:
+        super().export()
+        update_conandata(self, {"ref": f"{self.name}/{self.version}"})

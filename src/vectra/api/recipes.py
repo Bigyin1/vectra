@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -229,7 +228,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         self.conan_data = {
             **data,
             "requires": [str(ref) for ref in self._references],
-            "record": json.loads(record.to_json()),
+            "vectra": record._metadata(),
             "files": {name: str(path) for name, path in record.files.items()},
         }
 
@@ -249,23 +248,22 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         publication = publication_for(Path(self.recipe_folder))
         if publication is None:
             raise InvalidPackage("Use PackageRecipe.publish() to export a Vectra package")
-        publication.write_record(Path(self.export_folder))
-        update_conandata(
-            self,
-            {"ref": str(publication.record.ref), "requires": list(publication.requirements)},
-        )
+        data: dict[str, JSON] = {
+            "requires": list(publication.requirements),
+            "vectra": publication.metadata,
+        }
         if (source := publication.record.source) is not None:
             git = Git(self, str(source))
             url, commit = git.get_url_and_commit(repository=True)
             root = Path(git.get_repo_root()).resolve()
             recipe = publication.recipe_file.parent
             directory = recipe if recipe.is_relative_to(root) else source
-            scm = {
+            data["scm"] = {
                 "url": url,
                 "commit": commit,
                 "recipe_dir": directory.relative_to(root).as_posix(),
             }
-            update_conandata(self, {"scm": scm})
+        update_conandata(self, data)
 
     def source(self) -> None:
         """Retrieve the published Git checkout when Conan requests sources."""
@@ -273,7 +271,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             Git(self, "source").checkout_from_conandata_coordinates()
 
     def package_id(self) -> None:
-        """The recipe revision identifies this already-built set of artifacts."""
+        """Use a single Conan package ID per recipe revision."""
         self.info.requires.clear()
 
     def package(self) -> None:

@@ -8,7 +8,7 @@ from copy import copy
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import ClassVar, Protocol, TypeAlias, runtime_checkable
+from typing import Protocol, TypeAlias, cast, runtime_checkable
 
 from frozendict import deepfreeze, frozendict
 
@@ -221,7 +221,6 @@ def _validate_external_files(files: Mapping[str, Path], embedded: Iterable[str])
 class LocalRecord:
     """Mutable metadata and file paths prepared during one CLI command."""
 
-    _format: ClassVar[int] = 7
     ref: Ref
     payload: JSON | JSONSerializable = None
     source: Path | None = None
@@ -245,6 +244,17 @@ class LocalRecord:
 
     def to_json(self) -> str:
         """Serialize package metadata and paths to external artifacts."""
+        return json.dumps(
+            {
+                "ref": self.ref.without_revision().to_dict(),
+                **self._metadata(),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+            allow_nan=False,
+        )
+
+    def _metadata(self) -> dict[str, JSON]:
         if self.external_names - self.files.keys():
             raise InvalidPackage("External artifact names refer to undeclared files")
         packaged = self._packaged_files
@@ -253,17 +263,12 @@ class LocalRecord:
         payload = self.payload
         if isinstance(payload, JSONSerializable):
             payload = json.loads(payload.to_json())
-        value: dict[str, JSON] = {
-            "format": self._format,
-            "ref": self.ref.without_revision().to_dict(),
-            "payload": payload,
-            **self._lineage_metadata(),
-        }
+        value: dict[str, JSON] = {"payload": payload, **self._lineage_metadata()}
         if packaged:
             value["files"] = tuple(sorted(packaged))
         if external:
             value["external_files"] = {name: str(path) for name, path in external.items()}
-        return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
+        return cast(dict[str, JSON], json.loads(json.dumps(value, sort_keys=True, allow_nan=False)))
 
 
 class Record:
@@ -295,6 +300,7 @@ class Record:
         self._has_source = has_source
         self._files: Mapping[str, Path] | None = None
         self._source: Path | None = None
+        self._binary_ref: str | None = None
         self._is_editable = _is_editable
 
     @property
@@ -357,6 +363,11 @@ class Record:
         return self._source
 
     @property
+    def binary_ref(self) -> str | None:
+        """The full Conan reference for fetched artifacts, including the binary revision."""
+        return self._binary_ref
+
+    @property
     def files(self) -> Mapping[str, Path]:
         """Available paths to package artifacts, keyed by their published names."""
         return self._files if self._files is not None else frozendict()
@@ -372,6 +383,7 @@ class Record:
         files: Mapping[str, Path] | None = None,
         source: Path | None = None,
         is_editable: bool = False,
+        binary_ref: str | None = None,
     ) -> Record:
         paths = files or {}
         if set(self._packaged_names) != paths.keys():
@@ -382,6 +394,7 @@ class Record:
         record._files = frozendict({**paths, **self._external_files})
         record._source = source
         record._is_editable = is_editable
+        record._binary_ref = binary_ref
         return record
 
     def to_dict(self) -> dict[str, JSON]:
@@ -399,6 +412,8 @@ class Record:
         if self._files is not None:
             result["files"] = {name: str(path) for name, path in self._files.items()}
             result["is_editable"] = self.is_editable
+        if self.binary_ref is not None:
+            result["binary_ref"] = self.binary_ref
         if self.source is not None:
             result["source"] = str(self.source)
         return result

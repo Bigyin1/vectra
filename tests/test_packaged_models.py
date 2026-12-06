@@ -1,9 +1,9 @@
 """Resolve RTL models embedded in a component package or available on shared storage."""
 
-import json
 from pathlib import Path
 
 import pytest
+import yaml  # type: ignore[import-untyped]
 
 from tests.helpers import locked_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
@@ -53,8 +53,8 @@ def test_external_library_models_participate_in_the_source_list(
     (shared / "stdcells.gds").write_bytes(b"shared layout")
     techlib = _publish_techlib(catalog, tmp_path / "techlib", shared)
 
-    exported = catalog._client.cache_path(str(techlib)) / "record.json"
-    assert set(json.loads(exported.read_text())["file_digests"]) == {
+    exported = catalog._client.cache_path(str(techlib)) / "conandata.yml"
+    assert set(yaml.safe_load(exported.read_text())["vectra"]["files"]) == {
         "rtl/sources.yaml",
         "rtl/support.sv",
     }

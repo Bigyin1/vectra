@@ -122,8 +122,8 @@ class PackageGraph:
             return self._fetched[selected]
         if not recipe.record._packaged_names:
             return recipe.record._with_contents()
-        directory = self._client.download_binary(self.graph.binary_reference(selected))
-        return recipe.artifact(directory)
+        binary = self.graph.binary_reference(selected)
+        return recipe.artifact(self._client.download_binary(binary), binary)
 
     def create_lockfile(self, path: str | Path) -> Path:
         output = Path(path).expanduser().resolve()
@@ -300,8 +300,16 @@ class LocalPackage:
         pinned = reference.repr_notime()
         recipe = StoredRecipe(self._client.cache_path(pinned), reference=pinned)
         installed = recipe.installed(native.root.conanfile, with_sources=False)
-        self._catalog._check_result_publication(installed.ref, self.record.primary_ref)
-        self._client.upload(pinned)
+        binary = native.root.pref.repr_notime()
+        try:
+            self._catalog._check_result_publication(installed.ref, self.record.primary_ref)
+            if any(ref != binary for ref in self._client.binary_references(installed.ref)):
+                raise Conflict(f"A different binary is already published for {installed.ref}")
+        except Conflict:
+            # Remove the rejected export so local installs still resolve the published binary.
+            self._client.run("remove", binary, "--confirm")
+            raise
+        self._client.upload(binary)
         return installed
 
     @staticmethod

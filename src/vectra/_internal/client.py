@@ -6,11 +6,12 @@ to this adapter and the protocols describing its actual return objects.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Protocol, TypedDict, cast
 
 from conan.api.conan_api import ConanAPI  # type: ignore[import-untyped]
+from conan.api.model import ListPattern  # type: ignore[import-untyped]
 from conan.api.output import ConanOutput  # type: ignore[import-untyped]
 from conan.api.subapi.lockfile import LockfileAPI  # type: ignore[import-untyped]
 from conan.api.subapi.workspace import _load_workspace  # type: ignore[import-untyped]
@@ -29,8 +30,15 @@ from conan.tools.scm import Git  # type: ignore[import-untyped]
 from pydantic import BaseModel, Field, RootModel, ValidationError
 
 from ..api.errors import CatalogError, Conflict, InvalidPackage, NotFound
+from ..api.records import Ref
 from .recipe import Repository
-from .types import NativeGraph, NativePackage, NativeReference, declared_requirements
+from .types import (
+    NativeBinaryReference,
+    NativeGraph,
+    NativePackage,
+    NativeReference,
+    declared_requirements,
+)
 
 
 class _Commands(Protocol):
@@ -65,11 +73,20 @@ class _Config(Protocol):
     def get(self, name: str, default: str) -> str: ...
 
 
+class _PackageList(Protocol):
+    def items(self) -> Iterable[tuple[NativeReference, Mapping[NativeBinaryReference, object]]]: ...
+
+
+class _List(Protocol):
+    def select(self, pattern: ListPattern, *, remote: _Remote) -> _PackageList: ...
+
+
 class _API(Protocol):
     command: _Commands
     remotes: _Remotes
     workspace: _Workspace
     config: _Config
+    list: _List
 
     @property
     def home_folder(self) -> str: ...
@@ -216,6 +233,27 @@ class ConanClient:
                 (key, value) for key, value in group.items() if isinstance(value, RecipeRevisions)
             )
         return entries
+
+    def binary_references(self, reference: Ref) -> tuple[str, ...]:
+        """List the native binary revisions for one exact recipe in the registry."""
+        try:
+            api = self._api()
+            remotes = api.remotes.list(self.require_remote())
+            if not remotes:
+                raise CatalogError("The configured registry remote is unavailable")
+            # A missing exact revision is an error in Conan's list pattern. Match
+            # by prefix and check equality so the first publication can proceed.
+            packages = api.list.select(ListPattern(f"{reference}*:*#*"), remote=remotes[0])
+            return tuple(
+                binary.repr_notime()
+                for recipe, revisions in packages.items()
+                if recipe.repr_notime() == str(reference)
+                for binary in revisions
+            )
+        except (NotFoundException, ConanReferenceDoesNotExistInDB):
+            return ()
+        except (ConanException, OSError) as exc:
+            raise CatalogError(f"Could not list binary revisions for {reference}") from exc
 
     def download_recipe(self, reference: str) -> Path:
         """Use the cached exact revision, downloading only when it is absent."""

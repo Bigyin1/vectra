@@ -195,6 +195,7 @@ def test_reader_rejects_ambiguous_results_already_in_registry(
     recipe = _stage_recipe(env, "synth", _NETLIST, upstream={"rtl": main.ref})
     first = recipe.publish(env.catalog)
     record = recipe.record
+    record.payload = {"edition": 2}
     record.files["stage.txt"].write_text("another result published by an older client")
     with monkeypatch.context() as legacy:
         legacy.setattr(env.catalog, "_check_result_publication", lambda *_: None)

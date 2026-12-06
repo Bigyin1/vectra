@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .._internal.client import ConanClient
 from .._internal.package import LocalPackage, StoredPackage
-from .._internal.references import from_conan_reference
+from .._internal.references import REVISION, from_conan_reference
 from .errors import Conflict, InvalidPackage, NotFound
 from .query import SearchQuery
 from .recipes import PackageRecipe
@@ -49,9 +49,26 @@ class Catalog:
         """Read recipe metadata without installing package contents."""
         return self._package(ref).recipe().record
 
-    def get(self, ref: Ref) -> Record:
-        """Get package files; an unpinned reference selects the latest recipe revision."""
-        return self._package(ref).get()
+    def get(self, ref: Ref | str) -> Record:
+        """Get files by recipe reference or by a full Conan binary reference."""
+        if isinstance(ref, Ref):
+            return self._package(ref).get()
+        if not isinstance(ref, str):
+            raise InvalidPackage("Expected a recipe reference or a full Conan binary reference")
+        recipe, _, suffix = ref.partition(":")
+        if not suffix:
+            return self._package(Ref(ref)).get()
+        package_id, _, revision = suffix.partition("#")
+        recipe_ref = Ref(recipe)
+        if (
+            recipe_ref.revision is None
+            or not REVISION.fullmatch(package_id)
+            or not REVISION.fullmatch(revision)
+            or revision == "latest"
+        ):
+            raise InvalidPackage("Expected name/version#RREV:package_id#PREV")
+        stored = self._package(recipe_ref).recipe()
+        return stored.artifact(self._client.download_binary(ref), ref)
 
     def get_with_sources(self, ref: Ref) -> Record:
         """Get package files and the Git checkout when the recipe declares one."""

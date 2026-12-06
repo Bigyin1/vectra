@@ -89,9 +89,9 @@ def test_pinned_source_round_trip_uses_conan_scm(checkout: Path, *, catalog: Cat
     record = catalog.publish(FIXTURE_RECIPE, local_record(description, source=checkout))
     folder = catalog._package(record.ref).recipe().directory
     assert "exports_sources" not in (folder / "conanfile.py").read_text()
-    assert "source" not in json.loads((folder / "record.json").read_text())
-    assert "scm" not in json.loads((folder / "record.json").read_text())
-    assert "scm" in (folder / "conandata.yml").read_text()
+    data = yaml.safe_load((folder / "conandata.yml").read_text())
+    assert set(data["vectra"]) == {"payload"}
+    assert data["scm"]["commit"] == _commit(checkout)
     assert str(checkout) not in (folder / "conanfile.py").read_text()
     fetched = catalog.get_with_sources(record.ref)
     assert fetched.source is not None
@@ -208,12 +208,10 @@ def test_recipe_declares_requires_and_conandata_tracks_scm(
         dependencies=(dependency.ref,),
     )
     recipe = catalog._package(parent.ref).recipe()
-    record = json.loads((recipe.directory / "record.json").read_text())
     data = yaml.safe_load((recipe.directory / "conandata.yml").read_text())
-    assert record["format"] == 7
-    assert set(record) == {"format", "ref", "payload"}
-    assert not (recipe.directory / "vectra.json").exists()
-    assert set(data) == {"scm", "ref", "requires"}
+    assert data["vectra"] == {"payload": None}
+    assert not (recipe.directory / "record.json").exists()
+    assert set(data) == {"scm", "ref", "requires", "vectra"}
     native = catalog._client.inspect_recipe(recipe.directory / "conanfile.py")
     assert declared_requirements(native) == (str(dependency.ref),)
     assert data["scm"]["commit"] == _commit(checkout)
@@ -236,6 +234,7 @@ def test_native_conandata_requirements_can_be_inspected(catalog: Catalog, tmp_pa
         "requires": ["ordinary-library/1.0"],
         "scm": {"url": "managed-by-conan", "commit": "main", "extra": {"option": True}},
         "patches": [],
+        "vectra": record._metadata(),
     }
     (tmp_path / "conandata.yml").write_text(yaml.safe_dump(data))
     recipe = StoredRecipe(tmp_path, reference=str(record.ref))
@@ -250,7 +249,9 @@ def test_absent_or_empty_scm_does_not_request_sources(
 ) -> None:
     record = LocalRecord(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))
     LocalRecipe(record).write(tmp_path)
-    (tmp_path / "conandata.yml").write_text(yaml.safe_dump({"scm": scm}))
+    (tmp_path / "conandata.yml").write_text(
+        yaml.safe_dump({"scm": scm, "vectra": record._metadata()})
+    )
     assert not StoredRecipe(tmp_path, reference=str(record.ref)).has_source
 
 
@@ -262,7 +263,10 @@ def test_conan_reports_missing_scm_coordinates_when_sources_are_requested(
         LocalRecord(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"), source=checkout),
     )
     folder = catalog._package(record.ref).recipe().directory
-    (folder / "conandata.yml").write_text(yaml.safe_dump({"scm": {"commit": "HEAD"}}))
+    data_path = folder / "conandata.yml"
+    data = yaml.safe_load(data_path.read_text())
+    data["scm"] = {"commit": "HEAD"}
+    data_path.write_text(yaml.safe_dump(data))
     assert catalog.get(record.ref) == record
     with pytest.raises(CatalogError, match="Could not retrieve package contents") as error:
         catalog.get_with_sources(record.ref)

@@ -92,6 +92,7 @@ def test_published_graph_and_lock_keep_the_root_revision(catalog: Catalog, tmp_p
     graph = Graph(catalog, first.ref.without_revision())
     lock = graph.create_lockfile(tmp_path / "stored.lock")
     artifact.write_text("second")
+    local.payload = {"generation": 2}
     second = catalog.publish(FIXTURE_RECIPE, local)
     assert second.ref != first.ref
     assert Graph(catalog, first.ref.without_revision()).record.ref == second.ref

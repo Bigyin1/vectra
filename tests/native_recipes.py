@@ -14,8 +14,6 @@ from vectra.testing._record_recipe import FixtureRecipe
 class SeedRecipe(FixtureRecipe):
     """Export a synthetic cache fixture assembled on disk by a test."""
 
-    exports = "record.json"
-
     def export(self) -> None:
         directory = Path(self.recipe_folder)
         marker = directory / "source-path.txt"
@@ -44,9 +42,12 @@ class LocalRecipe:
         (directory / "conanfile.py").write_text(
             "from tests.native_recipes import SeedRecipe\n\nclass Recipe(SeedRecipe):\n    pass\n"
         )
-        data = {"ref": str(self.record.ref.without_revision()), "requires": list(self.requirements)}
+        data = {
+            "ref": str(self.record.ref.without_revision()),
+            "requires": list(self.requirements),
+            "vectra": self.record._metadata(),
+        }
         (directory / "conandata.yml").write_text(yaml.safe_dump(data), encoding="utf-8")
 
-        (directory / "record.json").write_text(self.record.to_json())
         if self.record.source is not None:
             (directory / "source-path.txt").write_text(str(self.record.source))

@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import yaml  # type: ignore[import-untyped]
 
 from tests.test_models import UserPayload
 from vectra._internal.dependency_graph import Graph
 from vectra._internal.types import NativeGraph
 from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
+from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.query import SearchQuery
 from vectra.api.records import LocalRecord, Record, Ref
 from vectra.testing import LocalServer
@@ -58,6 +58,7 @@ def test_metadata_operations_leave_artifacts_on_the_server(
         assert not any(path.is_dir() for path in reader._client.home.rglob("artifacts"))
         assert not any(call.args[0] == "install" for call in commands.call_args_list)
         ready = graph.get((ref,))[0]
+        assert ready.binary_ref == leaf.binary_ref
         assert ready.files["cpu.lib"].read_bytes() == artifact.read_bytes()
         assert graph.get((ref,))[0] is ready
         assert sum(call.args[0] == "install" for call in commands.call_args_list) == 1
@@ -69,30 +70,42 @@ def test_metadata_operations_leave_artifacts_on_the_server(
     [b"", b"contents that belong only to the package", b"x" * (2 * 1024 * 1024 + 1)],
     ids=["empty", "small", "multiple-chunks"],
 )
-def test_exported_metadata_has_digests_and_no_artifact_bytes(
-    catalog: Catalog, tmp_path: Path, contents: bytes
+def test_native_binary_identity_and_immutable_recipe_revision(
+    catalog: Catalog, conan_server: LocalServer, tmp_path: Path, contents: bytes
 ) -> None:
     artifact = tmp_path / "artifact.bin"
     artifact.write_bytes(contents)
     ref = Ref.from_fields("soc", "cpu", "be", "lib-lef", "1.0")
     first = catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, files={"result.bin": artifact}))
     folder = catalog._package(first.ref).recipe().directory
-    value = json.loads((folder / "record.json").read_text())
+    metadata = yaml.safe_load((folder / "conandata.yml").read_text())["vectra"]
+    assert metadata == {"files": ["result.bin"], "payload": None}
+    assert not (folder / "record.json").exists()
     assert not (folder / "artifacts").exists()
-    assert value["file_digests"] == {
-        "result.bin": hashlib.sha256(artifact.read_bytes()).hexdigest()
-    }
+    assert first.binary_ref is not None
+    assert first.binary_ref.startswith(f"{first.ref}:")
+    assert catalog.get(first.binary_ref).files["result.bin"].read_bytes() == contents
     relocated = tmp_path / "another.bin"
     relocated.write_bytes(artifact.read_bytes())
     assert (
-        catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, files={"result.bin": relocated})).ref
-        == first.ref
+        catalog.publish(
+            FIXTURE_RECIPE, LocalRecord(ref, files={"result.bin": relocated})
+        ).binary_ref
+        == first.binary_ref
     )
     relocated.write_bytes(b"new contents")
-    second = catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, files={"result.bin": relocated}))
+    with pytest.raises(Conflict, match="different binary is already published"):
+        catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, files={"result.bin": relocated}))
+    assert catalog.get(first.ref).binary_ref == first.binary_ref
+    assert catalog.get(first.ref).files["result.bin"].read_bytes() == contents
+    second = catalog.publish(
+        FIXTURE_RECIPE, LocalRecord(ref, {"generation": 2}, files={"result.bin": relocated})
+    )
     assert first.ref != second.ref
     assert catalog.get(first.ref).files["result.bin"].read_bytes() == artifact.read_bytes()
     assert second.files["result.bin"].read_bytes() == b"new contents"
+    reader = Catalog(conan_server.configure(tmp_path / "cold-reader"))
+    assert reader.get(first.binary_ref).files["result.bin"].read_bytes() == contents
 
 
 def test_source_presence_and_source_readiness_are_distinct(

@@ -90,7 +90,9 @@ def test_lockfile_and_graph_keep_old_files_after_new_revision(
     lock = graph.create_lockfile(tmp_path / "project.lock")
     contents = lock.read_bytes()
     file.write_text("second")
-    second = catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, files={"report": file}))
+    second = catalog.publish(
+        FIXTURE_RECIPE, LocalRecord(ref, {"generation": 2}, files={"report": file})
+    )
     assert graph.requirements == (first.ref,)
     assert graph.get((ref,))[0].files["report"].read_text() == "first"
     assert Graph(catalog, root, dependencies=(ref,)).requirements == (second.ref,)

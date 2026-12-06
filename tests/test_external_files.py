@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
+import yaml  # type: ignore[import-untyped]
 
 from tests.operation_trace import trace_operations
 from vectra._internal.dependency_graph import Graph
@@ -62,10 +62,10 @@ def test_mixed_package_resolves_both_paths_and_installs_only_embedded_files(
         ),
     )
     recipe_folder = catalog._package(published.ref).recipe().directory
-    exported = json.loads((recipe_folder / "record.json").read_text())
+    exported = yaml.safe_load((recipe_folder / "conandata.yml").read_text())["vectra"]
     assert exported["payload"] == {"stage": "route"}
     assert exported["external_files"] == {"gds": str(layout)}
-    assert set(exported["file_digests"]) == {"run.log"}
+    assert exported["files"] == ["run.log"]
     layout.unlink()
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
 

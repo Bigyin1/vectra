@@ -44,6 +44,6 @@ def test_registry_roundtrip_preserves_content_and_nested_immutability(*, catalog
 def test_invalid_envelopes(payload: str, *, catalog: Catalog) -> None:
     record = catalog.publish(FIXTURE_RECIPE, local_record(release("broken")))
     directory = catalog._client.cache_path(str(record.ref))
-    (directory / "record.json").write_text(payload)
+    (directory / "conandata.yml").write_text(f"vectra: {payload}\n")
     with pytest.raises(InvalidPackage):
         catalog.info(record.ref)

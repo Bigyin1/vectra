@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
+import yaml  # type: ignore[import-untyped]
 
 from tests.native_recipes import LocalRecipe
 from vectra._internal.recipe import StoredRecipe
@@ -97,14 +97,10 @@ def test_local_metadata_uses_names_and_record_decodes_package_paths(tmp_path: Pa
     assert not record.has_source
 
 
-def test_published_coordinates_with_legacy_view_are_read_as_team(tmp_path: Path) -> None:
+def test_published_coordinates_come_from_conan(tmp_path: Path) -> None:
     ref = Ref("soc.cpu.be.lib-lef/1.0")
     record = LocalRecord(ref)
     LocalRecipe(record).write(tmp_path)
-    metadata = tmp_path / "record.json"
-    value = json.loads(metadata.read_text())
-    value["ref"]["view"] = value["ref"].pop("team")
-    metadata.write_text(json.dumps(value))
 
     stored = StoredRecipe(tmp_path, reference=str(ref)).record
     assert stored.ref.team == "be"
@@ -120,9 +116,10 @@ def test_published_coordinates_with_legacy_view_are_read_as_team(tmp_path: Path)
 @pytest.mark.parametrize("field", ["source", "source_path", "scm"])
 def test_package_source_metadata_belongs_to_conan(tmp_path: Path, field: str) -> None:
     local = LocalRecord(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))
-    value = json.loads(local.to_json())
-    value[field] = "unexpected"
     LocalRecipe(local).write(tmp_path)
-    (tmp_path / "record.json").write_text(json.dumps(value))
+    path = tmp_path / "conandata.yml"
+    data = yaml.safe_load(path.read_text())
+    data["vectra"][field] = "unexpected"
+    path.write_text(yaml.safe_dump(data))
     with pytest.raises(InvalidPackage, match="Conan SCM"):
         StoredRecipe(tmp_path, reference=str(local.ref))

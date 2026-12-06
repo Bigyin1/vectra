@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import os
 import subprocess
 from pathlib import Path
 
 import pytest
+import yaml  # type: ignore[import-untyped]
 
 from tests.helpers import local_record, resolve_published
 from tests.native_recipes import LocalRecipe
@@ -98,8 +98,11 @@ def test_publish_rejects_invalid_resolved_metadata_before_exporting(
 ) -> None:
     dependency = conan_catalog.publish(FIXTURE_RECIPE, local_record(record()))
     directory = conan_catalog._package(dependency.ref).recipe().directory
-    (directory / "record.json").write_text('{"format": -1}')
-    with pytest.raises(InvalidPackage, match="Unsupported record format"):
+    path = directory / "conandata.yml"
+    data = yaml.safe_load(path.read_text())
+    data["vectra"] = []
+    path.write_text(yaml.safe_dump(data))
+    with pytest.raises(InvalidPackage, match="metadata must be a mapping"):
         conan_catalog.publish(
             FIXTURE_RECIPE,
             local_record(record("be", package_type="lib-lef")),
@@ -214,7 +217,7 @@ def test_external_ci_recipe_is_readable(conan_catalog: Catalog, tmp_path: Path) 
     assert tuple(sorted(graph.edges)) == ((graph.record.ref, rtl.ref),)
 
 
-@pytest.mark.parametrize("damage", ["missing", "bad-data", "bad-marker", "bad-coordinates"])
+@pytest.mark.parametrize("damage", ["missing", "invalid-yaml", "invalid-kind", "invalid-path"])
 def test_corrupt_recipe_is_an_error(conan_catalog: Catalog, damage: str) -> None:
     rtl, be = (
         record(),
@@ -222,19 +225,15 @@ def test_corrupt_recipe_is_an_error(conan_catalog: Catalog, damage: str) -> None
     )
     rtl = conan_catalog.publish(FIXTURE_RECIPE, local_record(rtl))
     be = conan_catalog.publish(FIXTURE_RECIPE, local_record(be), dependencies=(rtl.ref,))
-    folder = conan_catalog._package(be.ref).recipe().directory
+    path = conan_catalog._package(be.ref).recipe().directory / "conandata.yml"
+    data = yaml.safe_load(path.read_text())
     if damage == "missing":
-        (folder / "record.json").unlink()
-    elif damage == "bad-data":
-        (folder / "conandata.yml").write_text("invalid: [")
-    elif damage == "bad-marker":
-        data = json.loads((folder / "record.json").read_text())
-        data["format"] = 999
-        (folder / "record.json").write_text(json.dumps(data))
+        del data["vectra"]
+    elif damage == "invalid-kind":
+        data["vectra"]["component_kind"] = "unknown-kind"
     else:
-        data = json.loads((folder / "record.json").read_text())
-        data["ref"]["component"] = "different"
-        (folder / "record.json").write_text(json.dumps(data))
+        data["vectra"]["files"] = ["../escape"]
+    path.write_text("invalid: [" if damage == "invalid-yaml" else yaml.safe_dump(data))
     with pytest.raises(InvalidPackage):
         conan_catalog.info(be.ref)
     with pytest.raises(CatalogError):
