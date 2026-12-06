@@ -9,16 +9,15 @@ from unittest.mock import patch
 import pytest
 import yaml  # type: ignore[import-untyped]
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish, registry_refs
 from tests.graph_helpers import Graph
-from tests.test_models import UserPayload
-from vectra._internal.publication import PackageInput, publish
+from vectra._internal.publication import PackageInput
 from vectra._internal.types import NativeGraph
 from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
-from vectra.api.query import SearchQuery
-from vectra.api.records import Record, Ref
+from vectra.api.records import JSON, Record, Ref
 from vectra.testing import LocalServer
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_metadata_operations_leave_artifacts_on_the_server(
@@ -48,9 +47,7 @@ def test_metadata_operations_leave_artifacts_on_the_server(
         metadata = reader.info(ref)
         assert type(metadata) is Record and metadata.file_names == ("cpu.lib",)
         assert not metadata.files and metadata.source is None
-        assert reader.search(SearchQuery()) == tuple(
-            sorted((leaf, parent), key=lambda item: item.ref)
-        )
+        assert registry_refs(reader) == tuple(sorted((leaf.ref, parent.ref)))
         assert Graph(reader, Ref.from_fields(**parent.ref.to_dict())).dependencies() == (metadata,)
         graph = Graph(
             reader,
@@ -97,14 +94,16 @@ def test_native_binary_identity_and_immutable_recipe_revision(
         == first.binary_ref
     )
     relocated.write_bytes(b"new contents")
-    with pytest.raises(Conflict, match="different binary is already published"):
+    with pytest.raises(Conflict, match="different release is already published"):
         publish(catalog, FIXTURE_RECIPE, PackageInput(ref, files={"result.bin": relocated}))
     assert catalog.get(first.ref).binary_ref == first.binary_ref
     assert catalog.get(first.ref).files["result.bin"].read_bytes() == contents
     second = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(ref, {"generation": 2}, files={"result.bin": relocated}),
+        PackageInput(
+            Ref("soc.cpu.be.lib-lef/2.0"), {"generation": 2}, files={"result.bin": relocated}
+        ),
     )
     assert first.ref != second.ref
     assert catalog.get(first.ref).files["result.bin"].read_bytes() == artifact.read_bytes()
@@ -170,7 +169,7 @@ def test_metadata_and_installed_fields_are_read_only(attribute: str) -> None:
             setattr(metadata, attribute, None)
     with pytest.raises(AttributeError):
         setattr(ready, attribute, None)
-    assert ready == metadata and hash(ready) == hash(metadata)
+    assert ready == metadata
 
 
 def test_installed_record_requires_the_declared_contents() -> None:
@@ -182,10 +181,9 @@ def test_installed_record_requires_the_declared_contents() -> None:
 
 
 def test_installation_reuses_the_immutable_payload() -> None:
-    payload = UserPayload({"nested": [1, 2]})
+    payload: JSON = {"nested": [1, 2]}
     metadata = Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"), payload)
     ready = metadata._with_contents()
-    assert payload.calls == 1
     assert ready.payload is metadata.payload
 
 
@@ -217,4 +215,4 @@ def test_incomplete_package_is_rejected_before_upload(
                 ),
             )
         upload.assert_not_called()
-    assert catalog.search(SearchQuery()) == ()
+    assert registry_refs(catalog) == ()

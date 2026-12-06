@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Mapping
 from copy import copy
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Protocol, TypeAlias, cast, runtime_checkable
+from typing import TypeAlias
 
 from frozendict import deepfreeze, frozendict
 
@@ -16,19 +17,6 @@ from .errors import InvalidPackage
 JSON: TypeAlias = (
     bool | int | float | str | Mapping[str, "JSON"] | list["JSON"] | tuple["JSON", ...] | None
 )
-
-
-@runtime_checkable
-class JSONSerializable(Protocol):
-    """A consumer-owned payload that can serialize itself to a JSON document."""
-
-    def to_json(self) -> str: ...
-
-
-def _json_payload(payload: JSON | JSONSerializable) -> JSON:
-    if isinstance(payload, JSONSerializable):
-        return cast(JSON, json.loads(payload.to_json()))
-    return payload
 
 
 class ComponentKind(str, Enum):
@@ -45,23 +33,33 @@ class ComponentKind(str, Enum):
         return self in (ComponentKind.HARD_MACRO, ComponentKind.COMPILED_MEMORY)
 
 
+@dataclass(frozen=True, init=False)
 class Ref:
     """Package coordinates independent of any client, cache or registry."""
 
-    _team: str | None
-    _type: str | None
+    namespace: str
+    component: str
+    team: str | None
+    type: str | None
+    version: str
+    package_name: str
+    revision: str | None
 
     def __init__(self, reference: str) -> None:
         from .._internal.references import parse_package_name, to_conan_reference
 
         try:
             logical, _, revision = reference.partition("#")
-            name, self._version = logical.split("/")
-            fields = parse_package_name(name)
-            self._namespace, self._component, *representation = fields
-            self._team, self._type = representation or (None, None)
-            self._package_name = name
-            self._revision = revision or None
+            name, version = logical.split("/")
+            namespace, component, *representation = parse_package_name(name)
+            team, result_type = representation or (None, None)
+            object.__setattr__(self, "namespace", namespace)
+            object.__setattr__(self, "component", component)
+            object.__setattr__(self, "team", team)
+            object.__setattr__(self, "type", result_type)
+            object.__setattr__(self, "package_name", name)
+            object.__setattr__(self, "version", version)
+            object.__setattr__(self, "revision", revision or None)
             if to_conan_reference(self) != reference:
                 raise ValueError("Noncanonical coordinates")
         except (ValueError, InvalidPackage) as error:
@@ -98,30 +96,6 @@ class Ref:
         return ref
 
     @property
-    def namespace(self) -> str:
-        return self._namespace
-
-    @property
-    def component(self) -> str:
-        return self._component
-
-    @property
-    def team(self) -> str | None:
-        return self._team
-
-    @property
-    def type(self) -> str | None:
-        return self._type
-
-    @property
-    def version(self) -> str:
-        return self._version
-
-    @property
-    def revision(self) -> str | None:
-        return self._revision
-
-    @property
     def _identity(self) -> tuple[str, str, str | None, str | None, str, str | None]:
         return (
             self.namespace,
@@ -132,21 +106,8 @@ class Ref:
             self.revision,
         )
 
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, Ref):
-            return NotImplemented
-        return self._identity == other._identity
-
-    def __hash__(self) -> int:
-        return hash(self._identity)
-
     def __repr__(self) -> str:
         return f"Ref({str(self)!r})"
-
-    @property
-    def package_name(self) -> str:
-        """The Conan recipe name without a version."""
-        return self._package_name
 
     def __str__(self) -> str:
         value = f"{self.package_name}/{self.version}"
@@ -228,7 +189,7 @@ class Record:
     def __init__(  # noqa: PLR0913 - Explicit keyword-only record metadata.
         self,
         ref: Ref,
-        payload: JSON | JSONSerializable = None,
+        payload: JSON = None,
         *,
         file_names: tuple[str, ...] = (),
         has_source: bool = False,
@@ -241,9 +202,7 @@ class Record:
         self._component_kind = component_kind
         self._primary_ref = primary_ref
         self._ref = ref
-        self._payload: JSON = deepfreeze(
-            json.loads(json.dumps(_json_payload(payload), allow_nan=False))
-        )
+        self._payload: JSON = deepfreeze(json.loads(json.dumps(payload, allow_nan=False)))
         self._packaged_names = tuple(sorted(file_names))
         self._external_files: Mapping[str, Path] = frozendict(_external_files or {})
         _validate_external_files(self._external_files, self._packaged_names)
@@ -305,8 +264,7 @@ class Record:
             return NotImplemented
         return self._identity() == other._identity()
 
-    def __hash__(self) -> int:
-        return hash(self._identity())
+    __hash__ = None  # type: ignore[assignment]
 
     @property
     def source(self) -> Path | None:
@@ -373,7 +331,6 @@ class Record:
 __all__ = [
     "JSON",
     "ComponentKind",
-    "JSONSerializable",
     "Record",
     "Ref",
 ]

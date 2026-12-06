@@ -8,21 +8,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ...api.errors import InvalidPackage
-from ...api.records import Record, Ref
+from ...api.records import ComponentKind, Record, Ref
 from ...api.rtl import SourceList
 from ..dependency_graph import Graph
-from .manifest import HDL_SUFFIXES, PACKAGED_SOURCES_MANIFEST, SourcesManifest
+from .manifest import HDL_SUFFIXES, PACKAGED_SOURCES_MANIFEST, SourcesManifest, Target
 from .metadata import RtlConfiguration, is_packaged_rtl
 
 if TYPE_CHECKING:
-    from ...api.catalog import Catalog
     from ...api.recipes import PackageRecipe
-
-
-def resolve_macro_artifacts(
-    catalog: Catalog, sources: SourceList, artifact_type: str
-) -> tuple[Record, ...]:
-    return tuple(catalog.get_result(macro, artifact_type) for macro in sources.macros)
 
 
 def resolve_sources(
@@ -61,18 +54,19 @@ def _collect_sources(
     graph: Graph, target: str | None, *, exclude_macros: bool, recipe: PackageRecipe | None
 ) -> SourceList:
     dependencies, macros = _rtl_dependencies(graph, exclude_macros=exclude_macros)
+    materialized = _fetch_sources(graph, dependencies, include_root=recipe is None)
     packages: list[Path] = []
     files: list[Path] = []
     incdirs: list[Path] = []
     defines: list[str] = []
     for record in dependencies:
-        package_files, sources = _declared_sources(graph, record)
+        package_files, sources = _declared_sources(materialized[record.ref])
         packages.extend(package_files)
         files.extend(sources.files)
         incdirs.extend(sources.incdirs)
         defines.extend(sources.defines)
     package_files, root = (
-        _declared_sources(graph, graph.record, target)
+        _declared_sources(materialized[graph.root_ref], target)
         if recipe is None
         else _working_sources(recipe, target)
     )
@@ -83,6 +77,25 @@ def _collect_sources(
         macros=macros,
         tops=root.tops,
     )
+
+
+def _fetch_sources(
+    graph: Graph, dependencies: tuple[Record, ...], *, include_root: bool
+) -> dict[Ref, Record]:
+    git_sources = tuple(record.ref for record in dependencies if not is_packaged_rtl(record))
+    models = tuple(record.ref for record in dependencies if is_packaged_rtl(record))
+    if include_root:
+        if is_packaged_rtl(graph.record):
+            models += (graph.root_ref,)
+        else:
+            git_sources += (graph.root_ref,)
+    return {
+        record.ref: record for record in (*graph.get(models), *graph.get_with_sources(git_sources))
+    }
+
+
+def macro_dependencies(graph: Graph) -> tuple[Ref, ...]:
+    return _rtl_dependencies(graph, exclude_macros=True)[1]
 
 
 def _rtl_dependencies(
@@ -123,39 +136,52 @@ def _working_sources(
         manifest, models = SourcesManifest.load(root), ()
     else:
         root, manifest, models = _packaged_sources(recipe._package_ref, recipe._declared_files())
-    return _source_inputs(root, manifest, models, name, ref=recipe._package_ref)
+    selected = _select_target(
+        manifest,
+        name,
+        recipe._package_ref,
+        fixed=recipe.component_kind is ComponentKind.HARD_MACRO,
+    )
+    return _source_inputs(root, manifest, models, selected)
 
 
 def _declared_sources(
-    graph: Graph, record: Record, target: str | None = None
+    record: Record, target: str | None = None
 ) -> tuple[tuple[Path, ...], SourceList]:
     configuration = RtlConfiguration.from_payload(record.payload)
     default = configuration.target if configuration is not None else None
     if target is not None and _is_macro_primary(record) and target != default:
         raise InvalidPackage(f"Hard macro {record.ref} fixes RTL target {default!r}")
     if is_packaged_rtl(record):
-        installed = graph.get((record.ref,))[0]
-        root, manifest, models = _packaged_sources(record.ref, installed.files)
+        root, manifest, models = _packaged_sources(record.ref, record.files)
     else:
-        checkout = graph.get_with_sources((record.ref,))[0]
-        if checkout.source is None:
+        if record.source is None:
             raise InvalidPackage(f"RTL component has no source checkout: {record.ref}")
-        root = checkout.source.resolve()
+        root = record.source.resolve()
         manifest, models = SourcesManifest.load(root), ()
-    return _source_inputs(
-        root, manifest, models, target if target is not None else default, ref=record.ref
+    selected = _select_target(
+        manifest,
+        target if target is not None else default,
+        record.ref,
+        fixed=record.component_kind is ComponentKind.HARD_MACRO,
     )
+    return _source_inputs(root, manifest, models, selected)
+
+
+def _select_target(
+    manifest: SourcesManifest, target: str | None, ref: Ref, *, fixed: bool
+) -> Target:
+    if fixed and target == "synth":
+        return manifest.targets.get("synth", Target())
+    return manifest.select(target, ref)
 
 
 def _source_inputs(
     root: Path,
     manifest: SourcesManifest,
     models: tuple[Path, ...],
-    target: str | None,
-    *,
-    ref: Ref,
+    selected: Target,
 ) -> tuple[tuple[Path, ...], SourceList]:
-    selected = manifest.select(target, ref)
     return manifest.package_files(root, selected), SourceList(
         files=models or manifest.compilation_files(root, selected),
         incdirs=manifest.include_dirs(root, selected),

@@ -17,10 +17,9 @@ produced it.
 
 For example, `acme.counter/1.0` is the primary package for a counter component.
 Its synthesis result can be published as `acme.counter.be.netlist/1.0`. The
-result records the primary package's exact reference, including its Conan
-recipe revision. If another RTL revision is published under `1.0`, its results
-have a different primary reference. The flow defines which stage results exist
-and what each package contains.
+result records the primary package's exact Conan recipe revision. The flow
+defines each stage's package name and the artifacts it contains. Consumers can
+construct the stage reference from the component and release version.
 
 ```mermaid
 flowchart LR
@@ -62,11 +61,17 @@ in lockfiles. Fetched artifacts expose the full Conan binary reference
 to `Catalog.get()` to retrieve the exact binary. Vectra stores its metadata under
 `vectra` in the exported `conandata.yml`.
 
-Each recipe revision allows one binary. Publish a new recipe revision or
-version when the binary changes. For each primary revision and result type,
-publish one downstream result. Retrying with the same full Conan reference
-succeeds. Serialize publishing jobs for the same component release in CI,
-as the registry checks and upload are separate operations.
+Each package name and version allows one recipe revision and one binary.
+Retrying with the same full Conan reference succeeds. A change to an already
+published result requires a new component version. Later stages can publish
+their first results under the existing version. Serialize publishing jobs for
+the same release in CI because the registry checks and upload are separate
+operations.
+
+Use `Catalog.get_result(primary_ref, result_ref)` to read a stage result with
+its lineage verified. Pass the exact primary recipe reference and the
+coordinates of the stage package. Compiled memory can supply its physical
+views from its own primary package. Use `conan list` to browse the registry.
 
 ## Tool inputs from the same component graph
 
@@ -80,8 +85,10 @@ Functional simulation can import a hard macro or compiled memory's behavioral
 RTL model. For physical lint, the flow can exclude macro RTL branches and
 retrieve the corresponding Liberty and LEF views. Shared RTL still contributes
 files when reachable through another branch. Physical implementation can
-retrieve the same macros' GDS views, together with the netlist, scan Tcl, and
-technology files needed by the backend.
+retrieve the same macros' GDS views. Use `RtlPackage.macros()` to identify
+macro releases from Conan metadata when the stage already has a netlist or
+DFT RTL. Each published hard macro uses its `synth` target, with the common
+source list as its default when the target is absent.
 
 ```mermaid
 flowchart LR

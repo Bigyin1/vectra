@@ -129,12 +129,10 @@ class Graph:
         """Keep Conan's dependency order for fetchable packages."""
         return tuple(self._recipes)
 
-    def artifact(self, ref: Ref | None = None, *, allow_editable: bool = True) -> Record:
+    def artifact(self, ref: Ref | None = None) -> Record:
         selected = self.root_ref if ref is None else self.resolve_ref(ref)
         recipe = self._recipes[selected]
         if recipe.is_editable:
-            if not allow_editable:
-                raise Conflict(f"Published result {selected} is overridden by an editable package")
             return self._fetched[selected]
         if not recipe.record._packaged_names:
             return recipe.record._with_contents()

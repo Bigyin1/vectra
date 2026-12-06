@@ -7,13 +7,14 @@ from pathlib import Path
 
 import pytest
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish
 from tests.graph_helpers import Graph
 from tests.helpers import local_record
-from vectra._internal.publication import PackageInput, publish
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage
 from vectra.api.records import Record, Ref
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_project_lock_pins_publication_and_installation(
@@ -119,7 +120,7 @@ def test_explicit_lockfile_must_exist(catalog: Catalog, tmp_path: Path, publishe
     assert not path.exists()
     Graph(catalog, root, dependencies=requirements).create_lockfile(path)
     dependency.payload = {"generation": 2}
-    second = publish(catalog, FIXTURE_RECIPE, dependency)
+    second = publish(catalog, FIXTURE_RECIPE, dependency, seed=True)
     assert second.ref != first.ref
     assert (
         Graph(catalog, root, dependencies=requirements, lockfile=path).info(dependency.ref).ref

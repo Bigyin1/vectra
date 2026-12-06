@@ -9,20 +9,19 @@ from pathlib import Path
 import pytest
 import yaml  # type: ignore[import-untyped]
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import create_lockfile, export_recipe, publish, registry_refs
 from tests.graph_helpers import Graph
 from tests.helpers import local_record, resolve_published
 from tests.native_recipes import LocalRecipe
-from vectra._internal.publication import publish
 from vectra._internal.references import (
     from_conan_reference,
     to_conan_reference,
 )
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
-from vectra.api.query import SearchQuery
 from vectra.api.records import Record, Ref
-from vectra.testing import configured_home
-from vectra.testing.catalog import FIXTURE_RECIPE
+from vectra.testing.configuration import configured_home
 
 pytestmark = pytest.mark.conan
 
@@ -65,7 +64,7 @@ def test_reference_round_trip() -> None:
 
 
 def test_publish_uses_one_export_pkg_without_graph_or_export_commands(
-    conan_catalog: Catalog, monkeypatch: pytest.MonkeyPatch
+    conan_catalog: Catalog, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     operations: list[tuple[str, ...]] = []
     original_run = conan_catalog._client.run
@@ -74,8 +73,13 @@ def test_publish_uses_one_export_pkg_without_graph_or_export_commands(
         operations.append(arguments)
         return original_run(*arguments)
 
+    path = tmp_path / "conanfile.py"
+    LocalRecipe(local_record(record())).write(tmp_path)
+    create_lockfile(conan_catalog, tmp_path)
     monkeypatch.setattr(conan_catalog._client, "run", track)
-    published = publish(conan_catalog, FIXTURE_RECIPE, local_record(record()))
+    published = publish(
+        conan_catalog, path, local_record(record()), lockfile=tmp_path / "conan.lock"
+    )
     assert published.ref.without_revision() == record().ref
     assert sum(arguments[0] == "export-pkg" for arguments in operations) == 1
     assert not any(arguments[0] == "export" for arguments in operations)
@@ -89,7 +93,7 @@ def test_publish_does_not_scan_unrelated_packages(conan_catalog: Catalog, tmp_pa
         "from conan import ConanFile\nclass Foreign(ConanFile):\n"
         '    name = "external.vendor.library.helper"\n    version = "1.0"\n'
     )
-    conan_catalog._client.export(foreign)
+    export_recipe(conan_catalog, foreign)
     published = publish(conan_catalog, FIXTURE_RECIPE, local_record(record()))
     assert conan_catalog.get(Ref.from_fields(**published.ref.to_dict())) == published
 
@@ -125,17 +129,6 @@ def test_conan_round_trip_search_and_project_lockfile(
     stored = catalog.get(Ref.from_fields(**rtl.ref.to_dict()))
     assert stored.payload == {"files": ("cpu.rtl",)}
     assert catalog.get(Ref.from_fields(**be.ref.to_dict())).ref == be.ref
-    for query in (
-        SearchQuery(team="rtl"),
-        SearchQuery(version="1.0"),
-        SearchQuery(component="cpu", team="rtl", namespace="soc"),
-    ):
-        assert catalog.search(query) == (stored,)
-    with pytest.raises(InvalidPackage):
-        SearchQuery(namespace="with/slash")
-    assert not catalog.search(SearchQuery(component="missing"))
-    with pytest.raises(InvalidPackage):
-        SearchQuery(component="")
     expected = resolve_published(catalog, be.ref)
     assert tuple(sorted(expected.edges)) == ((be.ref, rtl.ref),)
     assert len(expected.records) == 2
@@ -215,7 +208,7 @@ def test_external_ci_recipe_is_readable(conan_catalog: Catalog, tmp_path: Path) 
         str(build / "conan.lock"),
         "--no-remote",
     )
-    cli.upload(cli.export(build))
+    cli.upload(export_recipe(conan_catalog, build))
     assert conan_catalog.get(Ref.from_fields(**be.ref.to_dict())).ref.without_revision() == be.ref
     graph = Graph(conan_catalog, be.ref)
     assert tuple(sorted(graph.edges)) == ((graph.record.ref, rtl.ref),)
@@ -336,7 +329,7 @@ def test_native_graph_computation_does_not_spawn_a_conan_process(
     root = record()
     root = publish(conan_catalog, FIXTURE_RECIPE, local_record(root))
     assert conan_catalog.get(Ref.from_fields(**root.ref.to_dict())).ref == root.ref
-    assert conan_catalog.search(SearchQuery())[0].ref == root.ref
+    assert registry_refs(conan_catalog)[0] == root.ref
     assert len(resolve_published(conan_catalog, root.ref).records) == 1
 
 

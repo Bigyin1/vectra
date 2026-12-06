@@ -76,7 +76,7 @@ Synthesis and routing find the technology library through the exact RTL
 revision selected by `upstream`. Both use Liberty and LEF. Routing also uses
 GDS. Each backend recipe declares the shared Tcl package as its own input.
 
-Dashed arrows show physical views selected through `macro_artifacts()`. The CPU
+Dashed arrows show physical views retrieved by the backend using exact component releases. The CPU
 backend result is selected by the exact revision of the CPU primary package.
 For SRAM, `result` selects the memory package itself. The RTL CLI runs
 physical lint. The end-to-end test puts the files in Conan packages, and flows

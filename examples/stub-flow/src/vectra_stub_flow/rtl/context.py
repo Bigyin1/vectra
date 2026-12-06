@@ -7,10 +7,9 @@ from dataclasses import dataclass
 from vectra.api.catalog import Catalog
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Record
-from vectra.api.rtl import RtlMetadata, SourceList, macro_artifacts, source_list, testbench_sources
+from vectra.api.rtl import RtlMetadata, SourceList, source_list, testbench_sources
 
-from ..be.packages import MacroLayout, macro_layout
-from ..packages import ArtifactType
+from ..be.packages import MacroLayout, macro_layouts
 
 
 @dataclass(frozen=True)
@@ -45,8 +44,7 @@ class RtlContext:
 
     def macro_layouts(self, sources: SourceList) -> tuple[MacroLayout, ...]:
         """Fetch typed layout packages for the macros in a resolved source list."""
-        records = macro_artifacts(self._catalog, sources, ArtifactType.BACKEND_RESULT.value)
-        return tuple(macro_layout(record) for record in records)
+        return macro_layouts(self._catalog, sources.macros)
 
     def publish(self) -> Record:
         """Publish the primary package with its selected dependencies."""

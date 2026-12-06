@@ -6,14 +6,13 @@ from typing import cast
 
 import pytest
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish, registry_refs
 from tests.graph_helpers import Graph
 from tests.helpers import local_record, release, resolve_published
-from vectra._internal.publication import PackageInput, publish
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage, NotFound
-from vectra.api.query import SearchQuery
-from vectra.api.records import Record, Ref
-from vectra.testing.catalog import FIXTURE_RECIPE
+from vectra.api.records import Ref
 
 
 def test_get_returns_published_records_and_reports_missing(catalog: Catalog) -> None:
@@ -24,26 +23,7 @@ def test_get_returns_published_records_and_reports_missing(catalog: Catalog) -> 
     assert catalog.get(Ref.from_fields(**second.ref.to_dict())) == second
     with pytest.raises(NotFound):
         catalog.get(Ref.from_fields(**release("absent").ref.to_dict()))
-    assert catalog.search(SearchQuery()) == (first, second)
-
-
-def test_new_revision_preserves_previously_published_records(catalog: Catalog) -> None:
-    original = release("existing")
-    original = publish(catalog, FIXTURE_RECIPE, local_record(original))
-    changed = publish(
-        catalog, FIXTURE_RECIPE, local_record(Record(original.ref, {"changed": True}))
-    )
-    assert changed.ref != original.ref
-    assert catalog.search(SearchQuery()) == (changed,)
-    assert catalog.get(Ref.from_fields(**original.ref.to_dict())) == original
-
-
-@pytest.mark.parametrize("count", [0, 1, 2])
-def test_publish_rejects_record_collections(catalog: Catalog, count: int) -> None:
-    records = tuple(release(f"record-{index}") for index in range(count))
-    with pytest.raises(InvalidPackage, match="requires a PackageInput"):
-        publish(catalog, FIXTURE_RECIPE, cast(PackageInput, records))
-    assert not catalog.search(SearchQuery())
+    assert registry_refs(catalog) == (first.ref, second.ref)
 
 
 @pytest.mark.parametrize("problem", ["duplicate", "missing", "self", "edge-value"])
@@ -63,7 +43,7 @@ def test_invalid_dependencies_do_not_publish(catalog: Catalog, problem: str) -> 
         dependencies = (cast(Ref, (source.ref, target.ref)),)
     with pytest.raises(exception):
         source = publish(catalog, FIXTURE_RECIPE, local_record(source), dependencies=dependencies)
-    assert catalog.search(SearchQuery()) == (target,)
+    assert registry_refs(catalog) == (target.ref,)
 
 
 def test_dependencies_must_already_exist(catalog: Catalog) -> None:

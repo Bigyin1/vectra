@@ -5,15 +5,19 @@ from pathlib import Path
 import pytest
 import yaml  # type: ignore[import-untyped]
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_git import git_repository, git_upstream
+from tests.fixture_publication import publish
 from tests.graph_helpers import Graph
 from tests.helpers import locked_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
+from tests.sandbox import Sandbox
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.records import ComponentKind, Ref
 from vectra.api.rtl import RtlPackage, source_list
-from vectra.testing import LocalServer, Sandbox, git_repository, git_upstream
+from vectra.testing import LocalServer
 
 _TECH = Ref("demo.techlib.tech.library/1.0")
 
@@ -65,7 +69,7 @@ def test_external_library_models_participate_in_the_source_list(
     )
     (root / "top.sv").write_text("module top; stdcells cells(); endmodule\n")
     project = locked_recipe(reader, path)
-    package = reader.get_result(techlib, "library")
+    package = reader.get_result(techlib, techlib.without_revision())
     assert RtlPackage(package).component_kind is ComponentKind.TECHLIB
     assert package.source is None
     assert package.files["rtl/stdcells.sv"] == shared / "stdcells.sv"
@@ -115,7 +119,10 @@ def test_primary_pins_its_technology_library_from_its_lockfile(
     recipe = locked_recipe(catalog, path)
     if recipe.track_sources:
         git_upstream(git_repository(path.parent), tmp_path / "origin.git")
-    newer = _publish_techlib(catalog, tmp_path / "new-library", tmp_path / "shared-new")
+    library = PackageInput(
+        Ref("demo.techlib.tech.library/2.0"), component_kind=ComponentKind.TECHLIB
+    )
+    newer = publish(catalog, FIXTURE_RECIPE, library).ref
     assert original != newer
 
     for dependencies in ((), (original, Ref("demo.undeclared/1.0"))):

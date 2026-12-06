@@ -7,12 +7,13 @@ from collections.abc import Mapping
 from enum import Enum
 from pathlib import Path
 
+from tests.fixture_git import git_commit
+from tests.fixture_publication import create_lockfile
 from tests.graph_helpers import Graph
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import JSON, Record, Ref
-from vectra.testing import git_commit
 
 
 class ProjectTypeId(str, Enum):
@@ -116,7 +117,7 @@ def locked_recipe(catalog: Catalog, path: Path, *, commit: bool = False) -> Pack
     """Prepare a fixture project's lockfile and optionally commit it to its bare origin."""
     recipe = catalog.read_recipe(path)
     lockfile = recipe.lockfile
-    catalog._client.create_lockfile(lockfile.parent)
+    create_lockfile(catalog, lockfile.parent)
     if commit:
         git_commit(lockfile.parent, {lockfile.name: lockfile.read_bytes()}, push=True)
     return recipe

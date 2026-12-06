@@ -8,14 +8,15 @@ from pathlib import Path
 
 import pytest
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import export_recipe, publish
 from tests.graph_helpers import Graph
 from tests.native_recipes import LocalRecipe
-from vectra._internal.publication import PackageInput, publish
+from vectra._internal.publication import PackageInput
 from vectra._internal.types import NativeGraph
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, Conflict, InvalidPackage
 from vectra.api.records import Record, Ref
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_sources_and_files_are_fetched_once_without_project_lockfile(
@@ -182,10 +183,11 @@ def test_unpinned_external_requirement_stays_at_resolved_revision(
         dependencies=(parent,),
     )
     LocalRecipe(PackageInput(leaf.ref, {"new": "revision"})).write(tmp_path / "new-leaf")
-    catalog._client.upload(catalog._client.export(tmp_path / "new-leaf"))
+    catalog._client.upload(export_recipe(catalog, tmp_path / "new-leaf"))
     assert graph.get_with_sources((parent,))[0].source is not None
     assert catalog.get(leaf.ref).ref == leaf.ref
-    assert catalog.get(leaf.ref.without_revision()).ref != leaf.ref
+    with pytest.raises(Conflict, match="Multiple published recipe revisions"):
+        catalog.get(leaf.ref.without_revision())
 
 
 def test_required_parent_does_not_fetch_unselected_transitive_source(
@@ -232,7 +234,7 @@ def test_metadata_only_record_is_not_installed_with_source_packages(
 ) -> None:
     metadata = Ref.from_fields("soc", "meta", "run", "default", "1.0")
     LocalRecipe(PackageInput(metadata, {"meta": True})).write(tmp_path / "recipe-only")
-    catalog._client.upload(catalog._client.export(tmp_path / "recipe-only"))
+    catalog._client.upload(export_recipe(catalog, tmp_path / "recipe-only"))
     dependency = publish(
         catalog,
         FIXTURE_RECIPE,

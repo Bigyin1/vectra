@@ -7,8 +7,8 @@ import yaml  # type: ignore[import-untyped]
 from conan.tools.files import copy  # type: ignore[import-untyped]
 from conan.tools.scm import Git  # type: ignore[import-untyped]
 
+from tests._record_recipe import FixtureRecipe
 from vectra._internal.publication import PackageInput
-from vectra.testing._record_recipe import FixtureRecipe
 
 
 class SeedRecipe(FixtureRecipe):

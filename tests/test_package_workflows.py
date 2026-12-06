@@ -13,14 +13,14 @@ from dulwich import porcelain
 from dulwich.refs import Ref as GitRef
 from dulwich.repo import Repo
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish, registry_refs
 from tests.graph_helpers import Graph
-from vectra._internal.publication import PackageInput, publish
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, Conflict, InvalidPackage
-from vectra.api.query import SearchQuery
 from vectra.api.records import Record, Ref
 from vectra.testing import LocalServer
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 pytestmark = pytest.mark.conan_remote
 
@@ -51,7 +51,7 @@ class SourceHistory:
             repo.refs[GitRef(b"refs/remotes/origin/main")] = repo.head()
         self.local.files["report"].write_text("second")
         self.local.payload = {"generation": 2}
-        return publish(self.publisher, FIXTURE_RECIPE, self.local)
+        return publish(self.publisher, FIXTURE_RECIPE, self.local, seed=True)
 
 
 @pytest.fixture
@@ -111,9 +111,7 @@ def test_file_then_source_upgrade_survives_new_revision_and_lost_publisher(
         assert snapshot.get((history.first.ref,))[0] is ready
         assert snapshot.records == before
         assert sum(call.args[0] == "install" for call in run.call_args_list) == 2
-    latest = snapshot.catalog.get_with_sources(
-        Ref.from_fields(**second.ref.without_revision().to_dict())
-    )
+    latest = snapshot.catalog.get_with_sources(second.ref)
     assert latest.ref == second.ref and latest.source is not None
     assert "updated" in (latest.source / "cpu.sv").read_text()
     assert latest.files["report"].read_text() == "second"
@@ -181,7 +179,7 @@ def test_retry_publication_after_upload_failure_keeps_the_original_lock_choice(
             dependencies=(history.first.ref.without_revision(),),
             lockfile=lock,
         )
-    assert history.publisher.search(SearchQuery(component="result")) == ()
+    assert registry_refs(history.publisher, "*.result.*/*#*") == ()
     second = history.advance()
     published = publish(
         history.publisher,
@@ -193,7 +191,7 @@ def test_retry_publication_after_upload_failure_keeps_the_original_lock_choice(
     locked = Graph(history.publisher, local, dependencies=(history.local.ref,), lockfile=lock)
     assert locked.requirements == (history.first.ref,)
     assert Graph(history.publisher, published.ref).requirements == (second.ref,)
-    assert len(history.publisher.search(SearchQuery(component="result"), all_revisions=True)) == 1
+    assert len(registry_refs(history.publisher, "*.result.*/*#*")) == 1
     assert graph.get_with_sources((history.first.ref,))[0].payload == {"generation": 1}
 
 

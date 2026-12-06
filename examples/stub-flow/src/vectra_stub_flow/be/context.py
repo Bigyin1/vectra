@@ -8,11 +8,11 @@ from functools import cached_property
 from pathlib import Path
 
 from vectra.api.records import JSON, Ref
-from vectra.api.rtl import RtlPackage, macro_artifacts
+from vectra.api.rtl import RtlPackage
 
-from ..packages import ArtifactType, TechnologyLibrary
+from ..packages import TechnologyLibrary
 from ..runtime import StageContext, input_summary
-from .packages import MacroLayout, macro_layout
+from .packages import MacroLayout, macro_layouts
 
 
 @dataclass(frozen=True)
@@ -66,9 +66,8 @@ class BackendStage(StageContext):
 
     def _macro_layouts(self) -> tuple[MacroLayout, ...]:
         """Resolve the layout packages for macros used by the upstream RTL."""
-        sources = self._rtl.sources(self._catalog, exclude_macros=True, lockfile=self.lockfile)
-        records = macro_artifacts(self._catalog, sources, ArtifactType.BACKEND_RESULT.value)
-        return tuple(macro_layout(record) for record in records)
+        macros = self._rtl.macros(self._catalog, lockfile=self.lockfile)
+        return macro_layouts(self._catalog, macros)
 
     def _technology_inputs(self, *, include_gds: bool = False) -> dict[str, tuple[Path, ...]]:
         """Select the technology views needed by this tool."""

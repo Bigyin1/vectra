@@ -15,15 +15,11 @@ from typing import TYPE_CHECKING, cast
 from ..api.errors import Conflict, InvalidPackage
 from ..api.records import (
     JSON,
-    JSONSerializable,
     Record,
     Ref,
-    _json_payload,
     _validate_external_files,
     _validate_lineage,
 )
-from .dependency_graph import _graph_recipes
-from .graph import ResolvedConanGraph
 from .recipe import StoredRecipe, _validate_packaged_name
 from .types import NativeGraph
 
@@ -37,7 +33,7 @@ class PackageInput:
     """Inputs prepared for one Conan export."""
 
     ref: Ref
-    payload: JSON | JSONSerializable = None
+    payload: JSON = None
     source: Path | None = None
     files: dict[str, Path] = field(default_factory=dict)
     external_names: frozenset[str] = frozenset()
@@ -55,7 +51,7 @@ class PackageInput:
         external = {name: self.files[name] for name in self.external_names}
         _validate_external_files(external, packaged)
         _validate_lineage(self.ref, self.component_kind, self.primary_ref)
-        value: dict[str, JSON] = {"payload": _json_payload(self.payload)}
+        value: dict[str, JSON] = {"payload": self.payload}
         if self.component_kind is not None:
             value["component_kind"] = self.component_kind.value
         if self.primary_ref is not None:
@@ -123,33 +119,21 @@ def publish(
     recipe_file: Path,
     record: PackageInput,
     *,
-    dependencies: tuple[Ref, ...] = (),
-    lockfile: Path | None = None,
+    dependencies: tuple[Ref, ...],
+    lockfile: Path,
 ) -> Record:
-    client = catalog._client
-    client.require_remote()
-    if not isinstance(record, PackageInput) or not isinstance(record.ref, Ref):
-        raise InvalidPackage("Publication requires a PackageInput with an exact version")
-    if record.ref.revision is not None:
-        raise InvalidPackage("A local package root must not specify a revision")
-    if any(not isinstance(ref, Ref) for ref in dependencies):
-        raise InvalidPackage("Dependencies must be Ref values")
+    catalog._client.require_remote()
     publication = Publication(
         recipe_file.resolve(), _prepare(record), tuple(map(str, dependencies))
     )
     with publishing(publication), TemporaryDirectory(prefix="vectra-publish-") as temporary:
-        output = Path(temporary)
-        if lockfile is None and dependencies:
-            lockfile = output / "conan.lock"
-            graph = client.graph(publication.recipe_file, update=client.remote is not None)
-            # Validate the selected recipes before exporting the result.
-            _graph_recipes(ResolvedConanGraph(graph))
-            client.save_lockfile(graph, lockfile)
-        native = client.export_package(publication.recipe_file, lockfile=lockfile, output=output)
-    return _upload(catalog, publication, native)
+        native = catalog._client.export_package(
+            publication.recipe_file, lockfile=lockfile, output=Path(temporary)
+        )
+    return _upload(catalog, native)
 
 
-def _upload(catalog: Catalog, publication: Publication, native: NativeGraph) -> Record:
+def _upload(catalog: Catalog, native: NativeGraph) -> Record:
     client = catalog._client
     reference = native.root.ref
     if reference is None:
@@ -158,15 +142,16 @@ def _upload(catalog: Catalog, publication: Publication, native: NativeGraph) -> 
     stored = StoredRecipe(client.cache_path(pinned), reference=pinned)
     installed = stored.installed(native.root.conanfile, with_sources=False)
     binary = native.root.pref.repr_notime()
-    try:
-        catalog._check_result_publication(installed.ref, publication.record.primary_ref)
-        if any(ref != binary for ref in client.binary_references(installed.ref)):
-            raise Conflict(f"A different binary is already published for {installed.ref}")
-    except Conflict:
-        # Remove the rejected export so local installs still resolve the published binary.
-        client.run("remove", binary, "--confirm")
-        raise
-    client.upload(binary)
+    logical_ref = installed.ref.without_revision()
+    revisions = client.list_packages(f"{logical_ref}#*")
+    accepted = client.list_packages(f"{pinned}:*#*").get(pinned, ()) if pinned in revisions else ()
+    if revisions.keys() - {pinned} or (accepted and accepted != (binary,)):
+        # Preserve a binary that was already published, including when inspecting an old registry.
+        if binary not in accepted:
+            client.run("remove", binary, "--confirm")
+        raise Conflict(f"A different release is already published for {logical_ref}")
+    if not accepted:
+        client.upload(binary)
     return installed
 
 

@@ -5,16 +5,17 @@ from pathlib import Path
 
 import pytest
 
+from tests.fixture_git import write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
+from tests.sandbox import Sandbox
 from vectra._internal.rtl.manifest import SourcesManifest
 from vectra.api import rtl
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
-from vectra.testing import LocalServer, Sandbox
+from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
-from vectra.testing.git import write_files
 
 _MANIFEST = """\
 sources: [rtl]

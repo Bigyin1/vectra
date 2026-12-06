@@ -7,15 +7,15 @@ from pathlib import Path
 import pytest
 import yaml  # type: ignore[import-untyped]
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish, registry_refs
 from tests.graph_helpers import Graph
 from tests.operation_trace import trace_operations
-from vectra._internal.publication import PackageInput, publish
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
-from vectra.api.query import SearchQuery
 from vectra.api.records import Ref
 from vectra.testing import LocalServer
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 pytestmark = pytest.mark.conan_remote
 
@@ -87,7 +87,7 @@ def test_mixed_package_resolves_both_paths_and_installs_only_embedded_files(
     assert trace.installs == trace.package_downloads == 1
 
 
-def test_external_path_changes_create_distinct_recipe_revisions(
+def test_external_path_changes_require_a_new_version(
     catalog: Catalog, conan_server: LocalServer, tmp_path: Path
 ) -> None:
     ref = Ref("soc.cpu.be.result/1.0")
@@ -102,7 +102,9 @@ def test_external_path_changes_create_distinct_recipe_revisions(
     current = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(ref, files={"gds": current_path}, external_names=external_names),
+        PackageInput(
+            Ref("soc.cpu.be.result/2.0"), files={"gds": current_path}, external_names=external_names
+        ),
     )
     assert previous.ref.revision is not None
     assert current.ref.revision is not None
@@ -135,4 +137,4 @@ def test_invalid_external_file_metadata_is_rejected_before_publication(
     with pytest.raises(InvalidPackage, match=message):
         publish(catalog, FIXTURE_RECIPE, record)
 
-    assert catalog._search_refs(SearchQuery()) == ()
+    assert registry_refs(catalog) == ()

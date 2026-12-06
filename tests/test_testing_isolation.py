@@ -4,10 +4,12 @@ from pathlib import Path
 
 import pytest
 
-from vectra._internal.publication import publish
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish
+from tests.sandbox import Sandbox
 from vectra.api.catalog import Catalog
-from vectra.testing import LocalServer, Sandbox, configured_home
-from vectra.testing.catalog import FIXTURE_RECIPE
+from vectra.testing import LocalServer
+from vectra.testing.configuration import configured_home
 
 pytestmark = pytest.mark.conan_remote
 

@@ -7,15 +7,15 @@ from pathlib import Path
 
 import pytest
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import export_recipe, publish, registry_refs
 from tests.graph_helpers import Graph
 from tests.native_recipes import LocalRecipe
-from vectra._internal.publication import PackageInput, publish
+from vectra._internal.publication import PackageInput
 from vectra._internal.references import from_conan_reference, to_conan_reference
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage, NotFound
-from vectra.api.query import SearchQuery
 from vectra.api.records import Record, Ref
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_revision_identity_and_snapshots() -> None:
@@ -40,34 +40,6 @@ def test_revision_must_be_a_concrete_token(revision: str) -> None:
         to_conan_reference(ref)
 
 
-def test_search_selects_latest_history_and_explicit_revision(catalog: Catalog) -> None:
-    ref = Ref.from_fields("soc", "cpu", "rtl", "default", "1.0")
-    first = publish(catalog, FIXTURE_RECIPE, PackageInput(ref, {"generation": 1}))
-    second = publish(catalog, FIXTURE_RECIPE, PackageInput(ref, {"generation": 2}))
-    assert first.ref.revision and second.ref.revision
-    assert first.ref != second.ref
-    assert catalog.get(first.ref) == first
-    assert catalog.get(ref) == second
-    assert catalog.search(SearchQuery()) == (second,)
-    assert set(catalog.search(SearchQuery(), all_revisions=True)) == {first, second}
-    query = SearchQuery(revision=first.ref.revision)
-    assert catalog.search(query) == (first,)
-    assert catalog.search(query, all_revisions=True) == (first,)
-    assert publish(catalog, FIXTURE_RECIPE, PackageInput(ref, {"generation": 2})).ref == second.ref
-    assert len(catalog.search(SearchQuery(), all_revisions=True)) == 2
-
-
-def test_query_builds_revision_patterns_directly() -> None:
-    query = SearchQuery(component="cpu")
-    assert query._conan_pattern() == "*.cpu*/*#latest"
-    assert query._conan_pattern(all_revisions=True) == "*.cpu*/*#*"
-    exact = SearchQuery(revision="a" * 32)
-    assert exact._conan_pattern() == exact._conan_pattern(all_revisions=True)
-    assert exact._conan_pattern() == f"*.*/*#{'a' * 32}"
-    with pytest.raises(InvalidPackage, match="revision"):
-        SearchQuery(revision="*")
-
-
 @pytest.mark.parametrize("operation", ["publish", "graph"])
 def test_local_roots_cannot_claim_a_revision(catalog: Catalog, operation: str) -> None:
     local = PackageInput(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0", revision="a" * 32))
@@ -76,7 +48,7 @@ def test_local_roots_cannot_claim_a_revision(catalog: Catalog, operation: str) -
             publish(catalog, FIXTURE_RECIPE, local)
         else:
             Graph(catalog, local)
-    assert catalog.search(SearchQuery()) == ()
+    assert registry_refs(catalog) == ()
 
 
 def test_lockfile_and_graph_keep_old_files_after_new_revision(
@@ -92,7 +64,10 @@ def test_lockfile_and_graph_keep_old_files_after_new_revision(
     contents = lock.read_bytes()
     file.write_text("second")
     second = publish(
-        catalog, FIXTURE_RECIPE, PackageInput(ref, {"generation": 2}, files={"report": file})
+        catalog,
+        FIXTURE_RECIPE,
+        PackageInput(ref, {"generation": 2}, files={"report": file}),
+        seed=True,
     )
     assert graph.requirements == (first.ref,)
     assert graph.get((ref,))[0].files["report"].read_text() == "first"
@@ -132,5 +107,5 @@ def test_external_unpinned_requirements_resolve_independently(
         root,
         tuple(str(record.ref.without_revision()) for record in leaves),
     ).write(tmp_path)
-    catalog._client.upload(catalog._client.export(tmp_path))
+    catalog._client.upload(export_recipe(catalog, tmp_path))
     assert Graph(catalog, root.ref).dependencies() == leaves

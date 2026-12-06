@@ -7,11 +7,12 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish
 from tests.graph_helpers import Graph
-from vectra._internal.publication import PackageInput, publish
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.records import Ref
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 @pytest.mark.parametrize("published", [False, True])
@@ -35,7 +36,7 @@ def test_default_retrieval_batches_the_tree_and_preserves_snapshot(
         else Graph(catalog, root, dependencies=(leaf.ref.without_revision(),))
     )
     artifact.write_text("later")
-    publish(catalog, FIXTURE_RECIPE, root, dependencies=(leaf.ref,))
+    publish(catalog, FIXTURE_RECIPE, root, dependencies=(leaf.ref,), seed=True)
     with patch.object(catalog._client, "run", wraps=catalog._client.run) as commands:
         assert graph.get(()) == graph.get_with_sources(()) == ()
         commands.assert_not_called()

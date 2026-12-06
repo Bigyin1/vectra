@@ -4,13 +4,15 @@ from pathlib import Path
 
 import pytest
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish, registry_refs
 from tests.graph_helpers import Graph
 from tests.operation_trace import trace_operations
-from vectra._internal.publication import publish
+from tests.sandbox import Sandbox
+from vectra._internal.publication import PackageInput
 from vectra.api.errors import CatalogError
-from vectra.api.query import SearchQuery
-from vectra.testing import LocalServer, Sandbox, local_server
-from vectra.testing.catalog import FIXTURE_RECIPE
+from vectra.api.records import Ref
+from vectra.testing import LocalServer, environment, local_server
 
 pytestmark = pytest.mark.conan_remote
 
@@ -27,11 +29,11 @@ def test_stop_start_restart_keep_registry_identity_and_recover(tmp_path: Path) -
         server.stop()
         assert not server.running
         with pytest.raises(CatalogError):
-            catalog._search_refs(SearchQuery())
+            registry_refs(catalog)
         server.start()
         server.start()
         assert server.running and (server.url, server.password) == identity
-        assert catalog._search_refs(SearchQuery()) == (published.ref,)
+        assert registry_refs(catalog) == (published.ref,)
         server.restart()
         assert (server.url, server.password) == identity
         assert env.new_catalog().get(published.ref).files["result"].read_text() == "result"
@@ -76,11 +78,11 @@ def test_trace_restores_instrumentation_after_exception_and_retains_counts(
     env = Sandbox(conan_server, tmp_path)
     catalog = env.catalog
     with pytest.raises(RuntimeError, match="caller failed"), trace_operations() as trace:
-        assert catalog._search_refs(SearchQuery()) == ()
+        catalog._client.run("list", "*/*#*")
         raise RuntimeError("caller failed")
     before = trace.commands
     assert before
-    catalog._search_refs(SearchQuery())
+    catalog._client.run("list", "*/*#*")
     assert trace.commands == before
 
 
@@ -90,3 +92,12 @@ def test_context_reaps_restarted_server_after_caller_failure(tmp_path: Path) -> 
         assert server.running
         raise RuntimeError("caller failed")
     assert not server.running
+
+
+def test_public_test_environment_supports_two_independent_clients(tmp_path: Path) -> None:
+    with environment(tmp_path) as env:
+        writer = env.catalog
+        release = publish(writer, FIXTURE_RECIPE, PackageInput(Ref("demo.test/1.0")))
+        reader = env.new_catalog()
+        assert reader._client.home != writer._client.home
+        assert reader.info(release.ref) == release

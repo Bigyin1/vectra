@@ -62,7 +62,7 @@ class _PackageList(Protocol):
 
 
 class _List(Protocol):
-    def select(self, pattern: ListPattern, *, remote: _Remote) -> _PackageList: ...
+    def select(self, pattern: ListPattern, *, remote: _Remote | None) -> _PackageList: ...
 
 
 class _API(Protocol):
@@ -139,8 +139,14 @@ class ConanCommands:
         }.get(arguments[0], "complete the requested package operation")
         return CatalogError(f"Could not {operation}")
 
-    def _api(self, workspace: Path | None = None) -> _API:
+    @property
+    def _core_config(self) -> tuple[str, str]:
+        return "core:non_interactive=True", f"core.net.http:timeout={self.timeout}"
+
+    def _api(self, workspace: Path | None = None, *, configure: bool = False) -> _API:
         conan = ConanAPI(cache_folder=str(self.home))
+        if configure:
+            conan._api_helpers.set_core_confs(self._core_config)
         if workspace is not None:
             # Conan 2.35 discovers workspaces only from cwd; bind an explicit path here.
             conan.workspace._folder = str(workspace)
@@ -156,9 +162,9 @@ class ConanCommands:
                     *arguments,
                     "-vquiet",
                     "-cc",
-                    "core:non_interactive=True",
+                    self._core_config[0],
                     "-cc",
-                    f"core.net.http:timeout={self.timeout}",
+                    self._core_config[1],
                 ],
                 raise_on_errors=False,
             )

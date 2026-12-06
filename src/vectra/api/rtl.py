@@ -121,6 +121,13 @@ class RtlPackage:
         graph = Graph(catalog, self.ref, lockfile=lockfile)
         return resolve_sources(graph, module, target, exclude_macros=exclude_macros)
 
+    def macros(self, catalog: Catalog, *, lockfile: Path | None = None) -> tuple[Ref, ...]:
+        """Get reachable macro releases without fetching RTL or package files."""
+        from .._internal.dependency_graph import Graph
+        from .._internal.rtl.inputs import macro_dependencies
+
+        return macro_dependencies(Graph(catalog, self.ref, lockfile=lockfile))
+
 
 def source_list(
     catalog: Catalog,
@@ -163,26 +170,10 @@ def testbench_sources(
     return resolve_testbenches(project._resolve(catalog), project, module, target)
 
 
-def macro_artifacts(
-    catalog: Catalog, sources: SourceList, artifact_type: str
-) -> tuple[Record, ...]:
-    """Fetch one artifact package per macro in the source list.
-
-    Match the artifact type and exact primary reference. A compiled memory can
-    supply the requested type directly from its primary package.
-    Packaged files are downloaded individually. Paths to packaged and external
-    files, including NFS paths, are available through Record.files.
-    """
-    from .._internal.rtl.inputs import resolve_macro_artifacts
-
-    return resolve_macro_artifacts(catalog, sources, artifact_type)
-
-
 __all__ = [
     "RtlMetadata",
     "RtlPackage",
     "SourceList",
-    "macro_artifacts",
     "source_list",
     "testbench_sources",
 ]

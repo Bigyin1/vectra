@@ -8,15 +8,16 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_git import git_commit
+from tests.fixture_publication import publish
 from tests.graph_helpers import Graph
 from tests.helpers import locked_recipe, rtl_recipe
-from vectra._internal.publication import PackageInput, publish
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, Conflict, InvalidPackage
 from vectra.api.records import Record, Ref
 from vectra.api.workspace import Workspace
-from vectra.testing import git_commit
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 pytestmark = pytest.mark.conan_remote
 

@@ -5,14 +5,15 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.fixture_git import git_repository, git_upstream
 from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
-from vectra._internal.publication import PackageInput
+from tests.sandbox import Sandbox
 from vectra.api.catalog import Catalog
-from vectra.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
+from vectra.api.errors import CatalogError, InvalidPackage, NotFound
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import ComponentKind, Record, Ref
-from vectra.api.rtl import RtlMetadata, RtlPackage, macro_artifacts, source_list
-from vectra.testing import LocalServer, Sandbox, git_repository, git_upstream
+from vectra.api.rtl import RtlMetadata, RtlPackage, source_list
+from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
 
@@ -163,16 +164,11 @@ def test_macro_artifacts_follow_exact_rtl_lineage_and_download_only_selected_bin
         files={"macro.lib": "lib", "macro.lef": "lef"},
     )
     env.publish(env.package(Ref("ip.macro.be.lib-lef/2.0"), files={"wrong.lef": "another version"}))
-    other_rtl = env.publish(
-        PackageInput(macro.without_revision(), component_kind=ComponentKind.HARD_MACRO)
-    )
-    _publish_macro_result(
-        env, abstract.ref.without_revision(), other_rtl.ref, (other_rtl.ref,), files={}
-    )
     reader = env.new_catalog()
     sources = source_list(reader, project, "only_macro", exclude_macros=True)
     with patch.object(reader._client, "run", wraps=reader._client.run) as commands:
-        (artifact,) = macro_artifacts(reader, sources, "lib-lef")
+        (selected,) = sources.macros
+        artifact = reader.get_result(selected, abstract.ref.without_revision())
     downloads = [
         call.args[1]
         for call in commands.call_args_list
@@ -182,11 +178,8 @@ def test_macro_artifacts_follow_exact_rtl_lineage_and_download_only_selected_bin
     assert artifact.ref == abstract.ref
     assert artifact.files["macro.lib"].read_text() == "lib"
     assert artifact.files["macro.lef"].read_text() == "lef"
-    with pytest.raises(NotFound, match="No 'gds' result"):
-        macro_artifacts(reader, sources, "gds")
-    with pytest.raises(Conflict, match="already published"):
-        _publish_macro_result(env, Ref("ip.macro.signoff.lib-lef/1.0"), macro, (macro,), files={})
-    assert env.new_catalog().get_result(macro, "lib-lef").ref == abstract.ref
+    with pytest.raises(NotFound):
+        reader.get_result(macro, Ref("ip.macro.be.gds/1.0"))
 
 
 def _publish_macro_result(

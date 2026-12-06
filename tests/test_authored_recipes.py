@@ -6,16 +6,17 @@ from unittest.mock import patch
 import pytest
 import yaml  # type: ignore[import-untyped]
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_git import git_repository, git_upstream
+from tests.fixture_publication import create_lockfile, publish
 from tests.helpers import locked_recipe, write_rtl_recipe
-from vectra._internal.publication import PackageInput, publish
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
-from vectra.api.rtl import RtlPackage, source_list
+from vectra.api.rtl import RtlMetadata, RtlPackage, source_list
 from vectra.api.workspace import Workspace
-from vectra.testing import git_repository, git_upstream
-from vectra.testing.catalog import FIXTURE_RECIPE
 from vectra.testing.configuration import configured_home
 
 _RTL = """\
@@ -64,7 +65,9 @@ def test_authored_rtl_recipe_is_exported_verbatim_and_reused_as_editable(
         "requires",
         "vectra",
     }
-    assert RtlPackage(catalog.info(record.ref)).metadata == recipe.rtl
+    assert RtlPackage(catalog.info(record.ref)).metadata == RtlMetadata(
+        top="design_top", target="synth"
+    )
     assert not (project / "record.json").exists()
     assert not (project / "conandata.yml").exists()
 
@@ -142,6 +145,7 @@ class Design(PackageRecipe):
         catalog,
         FIXTURE_RECIPE,
         PackageInput(dependency, {"generation": 2}, files={artifact.name: artifact}),
+        seed=True,
     )
     assert second.ref != first.ref
 
@@ -160,7 +164,7 @@ class Design(PackageRecipe):
     assert export.call_args.kwargs["lockfile"] == recipe.lockfile
     assert recipe.lockfile.read_bytes() == lock
 
-    catalog._client.create_lockfile(recipe.lockfile.parent)
+    create_lockfile(catalog, recipe.lockfile.parent)
     assert recipe.dependency_packages(catalog)[dependency].ref == second.ref
 
 

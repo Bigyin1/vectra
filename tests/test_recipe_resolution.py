@@ -7,14 +7,15 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import export_recipe, publish
 from tests.graph_helpers import Graph
 from tests.native_recipes import LocalRecipe
-from vectra._internal.publication import PackageInput, publish
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.records import Record, Ref
 from vectra.testing import LocalServer
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 @pytest.fixture
@@ -95,8 +96,8 @@ def test_floating_requirements_use_latest_revision(catalog: Catalog, tmp_path: P
     publish(catalog, FIXTURE_RECIPE, PackageInput(ref, {"generation": 1}))
     root = PackageInput(Ref("soc.external.rtl.default/1.0"))
     LocalRecipe(root, (str(ref),)).write(tmp_path / "recipe")
-    catalog._client.upload(catalog._client.export(tmp_path / "recipe"))
-    second = publish(catalog, FIXTURE_RECIPE, PackageInput(ref, {"generation": 2}))
+    catalog._client.upload(export_recipe(catalog, tmp_path / "recipe"))
+    second = publish(catalog, FIXTURE_RECIPE, PackageInput(ref, {"generation": 2}), seed=True)
     assert Graph(catalog, root.ref).dependencies() == (second,)
 
 
@@ -116,12 +117,12 @@ def test_pinned_external_recipe_refreshes_floating_dependencies(
     first = publish(catalog, FIXTURE_RECIPE, PackageInput(logical, {"generation": 1}))
     external = PackageInput(Ref("soc.external.rtl.default/1.0"))
     LocalRecipe(external, (str(logical),)).write(tmp_path / "recipe")
-    pinned = catalog._client.export(tmp_path / "recipe")
+    pinned = export_recipe(catalog, tmp_path / "recipe")
     catalog._client.upload(pinned)
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     ref = Ref(pinned)
     lock = Graph(reader, ref).create_lockfile(tmp_path / "external.lock")
-    second = publish(catalog, FIXTURE_RECIPE, PackageInput(logical, {"generation": 2}))
+    second = publish(catalog, FIXTURE_RECIPE, PackageInput(logical, {"generation": 2}), seed=True)
     with patch.object(reader._client, "run", wraps=reader._client.run) as commands:
         assert Graph(reader, ref).requirements == (second.ref,)
         calls = [call.args for call in commands.call_args_list]

@@ -27,10 +27,12 @@ class StoredPackage:
     def recipe(self) -> StoredRecipe:
         reference = str(self.ref)
         if self.ref.revision is None:
-            versions = self._client.index(f"{reference}*#latest").get(reference)
-            if versions is None or not versions.revisions:
+            revisions = self._client.list_packages(f"{reference}#*")
+            if not revisions:
                 raise NotFound(self.ref)
-            reference = f"{reference}#{next(iter(versions.revisions))}"
+            if len(revisions) != 1:
+                raise Conflict(f"Multiple published recipe revisions for {self.ref}")
+            reference = next(iter(revisions))
         return StoredRecipe(self._client.download_recipe(reference), reference=reference)
 
     def get(self, *, with_sources: bool = False) -> Record:

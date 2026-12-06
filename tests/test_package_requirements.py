@@ -4,13 +4,15 @@ from pathlib import Path
 
 import pytest
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish, registry_refs
 from tests.graph_helpers import Graph
 from tests.native_recipes import LocalRecipe
+from tests.sandbox import Sandbox
 from vectra._internal.publication import PackageInput
 from vectra.api.errors import Conflict, InvalidPackage
-from vectra.api.query import SearchQuery
 from vectra.api.records import Record, Ref
-from vectra.testing import LocalServer, Sandbox
+from vectra.testing import LocalServer
 
 
 def test_short_name_has_no_representation_fields() -> None:
@@ -48,7 +50,7 @@ def test_project_resolves_and_publishes_the_declared_exact_version(
     published = env.publish(record, dependencies=(requirement,), lockfile=lock)
     consumer = env.new_catalog()
     assert Graph(consumer, published.ref).requirements == (first.ref,)
-    assert consumer._search_refs(SearchQuery(component="stdlib", version="1.0")) == (first.ref,)
+    assert registry_refs(consumer, "shared.stdlib/1.0#*") == (first.ref,)
 
 
 def _publish_locked_block(env: Sandbox, component: str, version: str) -> Ref:
@@ -81,7 +83,7 @@ def test_published_explicit_pin_keeps_its_revision(
     first = env.publish(library)
     macro = env.publish(PackageInput(env.ref("macro")), dependencies=(first.ref,))
     library.payload = {"changed": True}
-    second = env.publish(library)
+    second = publish(env.catalog, FIXTURE_RECIPE, library, seed=True)
     assert first.ref != second.ref
     assert Graph(env.new_catalog(), macro.ref).requirements == (first.ref,)
 

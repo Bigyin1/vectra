@@ -10,12 +10,13 @@ from typing import Literal
 
 from dulwich import porcelain
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish
 from tests.graph_helpers import Graph
-from vectra._internal.publication import PackageInput, publish
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.records import Record, Ref
 from vectra.testing import LocalServer
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 Shape = Literal["chain", "wide", "shared"]
 Content = Literal["metadata", "files", "scm", "mixed"]

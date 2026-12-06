@@ -88,7 +88,7 @@ class StageContext(ABC):
                 inputs[name] = value.name
             else:
                 inputs[name] = [item.name if isinstance(item, Path) else item for item in value]
-        receipt = {**self._metadata, "tool_inputs": inputs}
+        receipt = {"stage": self.result.stage.value, "tool_inputs": inputs}
         for path in outputs.values():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(
@@ -176,7 +176,6 @@ def _stage_outputs(
 
 
 def _publish_stage(recipe: PackageRecipe, context: StageContext) -> Record:
-    metadata = context._metadata
     requirements = tuple(
         package.ref for package in (*context.upstream.values(), *context.stage_dependencies)
     )
@@ -191,7 +190,7 @@ def _publish_stage(recipe: PackageRecipe, context: StageContext) -> Record:
         return recipe.publish(
             context._catalog,
             files=files,
-            payload={**metadata, "outputs": roles},
+            payload={"outputs": roles},
             external_names=external_names,
             dependencies=requirements,
         )

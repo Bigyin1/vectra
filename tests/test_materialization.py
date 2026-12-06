@@ -7,14 +7,14 @@ from pathlib import Path
 import pytest
 import yaml  # type: ignore[import-untyped]
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish
 from tests.native_recipes import LocalRecipe
-from vectra._internal.publication import PackageInput, publish
+from vectra._internal.publication import PackageInput
 from vectra._internal.recipe import StoredRecipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
-from vectra.api.query import SearchQuery
 from vectra.api.records import Record, Ref
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_files_are_available_on_fetch_and_source_is_optional(
@@ -71,13 +71,6 @@ def test_payload_only_record_does_not_install_a_binary(
         assert local.files == {}
         assert local.source is None
     assert "install" not in operations
-
-
-def test_published_record_is_not_a_local_publication_input(catalog: Catalog) -> None:
-    record = Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))
-    with pytest.raises(InvalidPackage, match="PackageInput"):
-        publish(catalog, FIXTURE_RECIPE, record)  # type: ignore[arg-type]  # Deliberate contract misuse.
-    assert catalog.search(SearchQuery()) == ()
 
 
 def test_local_metadata_uses_names_and_record_decodes_package_paths(tmp_path: Path) -> None:

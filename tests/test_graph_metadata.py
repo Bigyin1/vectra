@@ -6,12 +6,13 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish
 from tests.graph_helpers import Graph
-from vectra._internal.publication import PackageInput, publish
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_metadata_access_reads_the_captured_diamond_without_io(catalog: Catalog) -> None:
@@ -29,7 +30,10 @@ def test_metadata_access_reads_the_captured_diamond_without_io(catalog: Catalog)
     local = PackageInput(Ref.from_fields("soc", "top", "rtl", "default", "1.0"), {"root": True})
     graph = Graph(catalog, local, dependencies=(parent.ref, leaf.ref))
     newer = publish(
-        catalog, FIXTURE_RECIPE, PackageInput(leaf.ref.without_revision(), {"generation": 2})
+        catalog,
+        FIXTURE_RECIPE,
+        PackageInput(leaf.ref.without_revision(), {"generation": 2}),
+        seed=True,
     )
     with patch.object(
         catalog._client, "run", side_effect=AssertionError("Metadata must not call Conan")

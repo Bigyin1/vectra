@@ -7,13 +7,14 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish
 from tests.graph_helpers import Graph
-from vectra._internal.publication import PackageInput, publish
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage, NotFound
 from vectra.api.records import Record, Ref
 from vectra.testing import LocalServer
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_published_graph_has_an_exact_root_without_a_consumer_node(catalog: Catalog) -> None:
@@ -99,7 +100,7 @@ def test_published_graph_and_lock_keep_the_root_revision(catalog: Catalog, tmp_p
     lock = graph.create_lockfile(tmp_path / "stored.lock")
     artifact.write_text("second")
     local.payload = {"generation": 2}
-    second = publish(catalog, FIXTURE_RECIPE, local)
+    second = publish(catalog, FIXTURE_RECIPE, local, seed=True)
     assert second.ref != first.ref
     assert Graph(catalog, first.ref.without_revision()).record.ref == second.ref
     assert Graph(catalog, first.ref.without_revision(), lockfile=lock).record.ref == first.ref
@@ -118,7 +119,7 @@ def test_recipe_changes_preserve_published_recipe_readability(
     first = publish(catalog, FIXTURE_RECIPE, local)
     recipe = tmp_path / "conanfile.py"
     recipe.write_text(FIXTURE_RECIPE.read_text() + "\n# Recipe documentation changed.\n")
-    second = publish(catalog, recipe, local)
+    second = publish(catalog, recipe, local, seed=True)
     assert first.ref != second.ref
     assert catalog.info(first.ref) == first
     assert Graph(catalog, first.ref).records == (first,)

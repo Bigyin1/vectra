@@ -9,16 +9,15 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish, registry_refs
 from tests.graph_helpers import Graph
 from tests.helpers import local_record
-from tests.test_models import UserPayload
-from vectra._internal.publication import PackageInput, publish
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
-from vectra.api.query import SearchQuery
 from vectra.api.records import Record, Ref
-from vectra.testing import configured_home
-from vectra.testing.catalog import FIXTURE_RECIPE
+from vectra.testing.configuration import configured_home
 
 
 class _Profile(Protocol):
@@ -77,7 +76,7 @@ def test_multiple_enabled_remotes_require_an_explicit_selection(tmp_path: Path) 
 
 def test_publish_without_remote_fails_before_preparing_inputs(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "offline"))
-    payload = UserPayload({"test": True})
+    payload = {"test": True}
     record = PackageInput(Ref.from_fields("soc", "top", "rtl", "default", "1.0"), payload)
     with patch.object(
         catalog._client, "run", side_effect=AssertionError("Unexpected Conan command")
@@ -86,6 +85,5 @@ def test_publish_without_remote_fails_before_preparing_inputs(tmp_path: Path) ->
             publish(catalog, FIXTURE_RECIPE, record)
         with pytest.raises(CatalogError, match="requires a configured registry remote"):
             catalog._client.upload(str(record.ref))
-    assert payload.calls == 0
-    assert catalog.search(SearchQuery()) == ()
+    assert registry_refs(catalog) == ()
     assert tuple(sorted(Graph(catalog, record).edges)) == ()

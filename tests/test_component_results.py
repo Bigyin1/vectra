@@ -4,16 +4,19 @@ from pathlib import Path
 
 import pytest
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import export_recipe, publish, registry_refs
 from tests.graph_helpers import Graph
 from tests.helpers import locked_recipe, write_rtl_recipe
+from tests.native_recipes import LocalRecipe
 from tests.operation_trace import trace_operations
+from tests.sandbox import Sandbox
 from vectra._internal.publication import PackageInput
 from vectra.api.errors import Conflict, InvalidPackage, NotFound
-from vectra.api.query import SearchQuery
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import ComponentKind, Ref
 from vectra.api.workspace import Workspace
-from vectra.testing import LocalServer, Sandbox
+from vectra.testing import LocalServer
 
 pytestmark = pytest.mark.conan_remote
 
@@ -60,7 +63,7 @@ def test_primary_serves_its_own_result_with_only_its_archive_downloaded(env: San
 
     consumer = env.new_catalog()
     with trace_operations() as trace:
-        result = consumer.get_result(published.ref, "result")
+        result = consumer.get_result(published.ref, published.ref)
 
     assert result.ref == result.primary_ref == published.ref
     assert result.component_kind is ComponentKind.COMPILED_MEMORY
@@ -68,38 +71,39 @@ def test_primary_serves_its_own_result_with_only_its_archive_downloaded(env: San
     assert trace.package_downloads == 1
     assert trace.source_clones == 0
     with pytest.raises(NotFound):
-        consumer.get_result(published.ref, "netlist")
+        consumer.get_result(published.ref, Ref("demo.sram-256x32.be.netlist/1.0"))
 
 
-def test_locked_upstream_keeps_its_exact_primary_after_republication(env: Sandbox) -> None:
+def test_components_can_release_a_new_version_and_add_stages_later(env: Sandbox) -> None:
     first = env.publish(PackageInput(_CPU, component_kind=ComponentKind.HARD_MACRO))
-    relative = _stage_recipe(env, "old-synth", _NETLIST, upstream={"rtl": _CPU})
-    second = env.publish(
-        PackageInput(_CPU, {"edition": 2}, component_kind=ComponentKind.HARD_MACRO)
+    old_result = _stage_recipe(env, "old-synth", _NETLIST, upstream={"rtl": _CPU}).publish(
+        env.catalog
     )
-    old_result = relative.publish(env.catalog)
-    current = _stage_recipe(env, "new-synth", _NETLIST, upstream={"rtl": second.ref})
-    new_result = current.publish(env.catalog)
-
-    assert first.ref != second.ref
-    assert old_result.primary_ref == first.ref
-    assert new_result.primary_ref == second.ref
-    assert old_result.component_kind is ComponentKind.HARD_MACRO
-    with pytest.raises(InvalidPackage):
-        relative.publish(env.catalog, dependencies=(second.ref,))
-    with pytest.raises(InvalidPackage):
-        relative.publish(env.catalog, dependencies=())
     consumer = env.new_catalog()
-    for primary, result, text in (
-        (first, old_result, "old-synth"),
-        (second, new_result, "new-synth"),
-    ):
-        with trace_operations() as trace:
-            selected = consumer.get_result(primary.ref, "netlist")
-        assert selected.ref == result.ref
-        assert selected.files["stage.txt"].read_text() == text
-        assert trace.package_downloads == 1
-        assert Graph(consumer, selected.ref).requirements == (primary.ref,)
+    route_ref = Ref("demo.cpu.be.result/1.0")
+    assert consumer.get_result(first.ref, _NETLIST).ref == old_result.ref
+    with pytest.raises(NotFound):
+        consumer.get_result(first.ref, route_ref)
+    route = _stage_recipe(env, "route", route_ref, upstream={"synth": old_result.ref})
+    layout = env.root / "route" / "cpu.gds"
+    layout.write_text("GDS layout")
+    route.publish(env.catalog, files={"cpu.gds": layout})
+    fetched = consumer.get_result(first.ref, route_ref)
+    assert fetched.files["cpu.gds"].read_text() == "GDS layout"
+
+    with pytest.raises(Conflict, match="already published"):
+        env.publish(PackageInput(_CPU, {"edition": 2}, component_kind=ComponentKind.HARD_MACRO))
+    assert env.catalog.get(_CPU).ref == first.ref
+    second = env.publish(
+        PackageInput(Ref("demo.cpu/2.0"), {"edition": 2}, component_kind=ComponentKind.HARD_MACRO)
+    )
+    new_ref = Ref("demo.cpu.be.netlist/2.0")
+    new_result = _stage_recipe(env, "new-synth", new_ref, upstream={"rtl": second.ref})
+    assert (
+        consumer.get_result(second.ref, new_result.publish(env.catalog).ref).primary_ref
+        == second.ref
+    )
+    assert consumer.get_result(first.ref, _NETLIST).files["stage.txt"].read_text() == "old-synth"
 
 
 def test_upstream_stages_share_one_primary_despite_other_component_dependencies(
@@ -126,14 +130,14 @@ def test_upstream_stages_share_one_primary_despite_other_component_dependencies(
     ).publish(env.catalog)
     consumer = env.new_catalog()
 
-    result = consumer.get_result(main.ref, "result")
+    result = consumer.get_result(main.ref, route.ref.without_revision())
 
     assert result.ref == route.ref
     assert result.primary_ref == main.ref
     assert result.component_kind is ComponentKind.HARD_MACRO
     assert consumer.info(main.ref).primary_ref == main.ref
     with pytest.raises(NotFound):
-        consumer.get_result(library.ref, "result")
+        consumer.get_result(library.ref, Ref("demo.techlib.be.result/1.0"))
 
 
 def test_ordinary_dependency_is_not_component_lineage(env: Sandbox) -> None:
@@ -142,12 +146,12 @@ def test_ordinary_dependency_is_not_component_lineage(env: Sandbox) -> None:
     consumer = env.new_catalog()
 
     assert consumer.info(unrelated.ref).primary_ref is None
-    with pytest.raises(NotFound):
-        consumer.get_result(main.ref, "netlist")
+    with pytest.raises(InvalidPackage, match="does not belong"):
+        consumer.get_result(main.ref, _NETLIST)
     with pytest.raises(InvalidPackage):
-        consumer.get_result(unrelated.ref, "netlist")
+        consumer.get_result(unrelated.ref, _NETLIST)
     with pytest.raises(InvalidPackage):
-        consumer.get_result(_CPU, "netlist")
+        consumer.get_result(_CPU, _NETLIST)
 
 
 def test_stage_publication_pins_private_inputs(env: Sandbox) -> None:
@@ -158,7 +162,7 @@ def test_stage_publication_pins_private_inputs(env: Sandbox) -> None:
         env, "synth", _NETLIST, upstream={"rtl": primary.ref}, requires=(scripts,)
     )
     assert recipe.dependency_packages(env.catalog)[scripts].ref == original.ref
-    newer = env.publish(PackageInput(scripts, {"edition": 2}))
+    newer = publish(env.catalog, FIXTURE_RECIPE, PackageInput(scripts, {"edition": 2}), seed=True)
 
     with pytest.raises(InvalidPackage, match="disagrees with locked"):
         recipe.publish(env.catalog, dependencies=(primary.ref, newer.ref))
@@ -182,48 +186,32 @@ def test_stage_publication_allows_retry_and_rejects_a_different_result(env: Sand
     assert not any(command[0] == "upload" for command in trace.commands)
 
     consumer = env.new_catalog()
-    assert consumer._search_refs(SearchQuery(type="netlist"), all_revisions=True) == (first.ref,)
-    result = consumer.get_result(main.ref, "netlist")
+    assert registry_refs(consumer, "*.be.netlist/*#*") == (first.ref,)
+    result = consumer.get_result(main.ref, _NETLIST)
     assert result.ref == first.ref
     assert result.files["stage.txt"].read_text() == "synth"
     with pytest.raises(InvalidPackage):
-        consumer.get_result(first.ref, "netlist")
+        consumer.get_result(first.ref, _NETLIST)
 
 
-def test_reader_rejects_ambiguous_results_already_in_registry(
-    env: Sandbox, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_reader_rejects_ambiguous_results_already_in_registry(env: Sandbox) -> None:
     main = env.publish(PackageInput(_CPU, component_kind=ComponentKind.HARD_MACRO))
     recipe = _stage_recipe(env, "synth", _NETLIST, upstream={"rtl": main.ref})
     first = recipe.publish(env.catalog)
-    recipe._declared_files()["stage.txt"].write_text("another result in the registry")
-    with monkeypatch.context() as legacy:
-        legacy.setattr(env.catalog, "_check_result_publication", lambda *_: None)
-        second = recipe.publish(env.catalog, payload={"edition": 2})
+    legacy = env.package(_NETLIST, files={"stage.txt": "legacy"})
+    legacy.component_kind = ComponentKind.HARD_MACRO
+    legacy.primary_ref = main.ref
+    second = publish(env.catalog, FIXTURE_RECIPE, legacy, dependencies=(main.ref,), seed=True)
     assert first.ref != second.ref
 
-    with trace_operations() as trace, pytest.raises(Conflict, match="Multiple 'netlist' results"):
-        env.new_catalog().get_result(main.ref, "netlist")
+    reader = env.new_catalog()
+    with (
+        trace_operations() as trace,
+        pytest.raises(Conflict, match="Multiple published recipe revisions"),
+    ):
+        reader.get_result(main.ref, _NETLIST)
     assert trace.package_downloads == 0
-
-
-def test_primary_can_reserve_its_own_result_type(env: Sandbox) -> None:
-    primary = env.publish(
-        PackageInput(
-            Ref("demo.sram.mem.result/1.0"),
-            component_kind=ComponentKind.COMPILED_MEMORY,
-        )
-    )
-    recipe = _stage_recipe(
-        env,
-        "layout",
-        Ref("demo.sram.be.result/1.0"),
-        upstream={"compiled": primary.ref},
-    )
-
-    with pytest.raises(Conflict, match="already published"):
-        recipe.publish(env.catalog)
-    assert env.new_catalog().get_result(primary.ref, "result").ref == primary.ref
+    assert reader.get_result(main.ref, first.ref).files["stage.txt"].read_text() == "synth"
 
 
 @pytest.mark.parametrize("mix_inputs", [False, True])
@@ -240,7 +228,7 @@ def test_publication_rejects_an_upstream_from_another_component(
     with pytest.raises(InvalidPackage):
         recipe.publish(env.catalog)
 
-    assert not env.catalog._search_refs(SearchQuery(component="cpu", type="netlist"))
+    assert not registry_refs(env.catalog, "demo.cpu.be.netlist/*#*")
 
 
 @pytest.mark.parametrize("downstream", [False, True])
@@ -304,5 +292,52 @@ def test_exact_result_lookup_never_returns_an_editable_package(
     monkeypatch.chdir(workspace.path.parent)
 
     assert env.catalog.get(published.ref).files["result.txt"].read_text() == "editable"
-    with pytest.raises(Conflict, match="overridden by an editable package"):
-        env.catalog.get_result(published.ref, "result")
+    assert (
+        env.catalog.get_result(published.ref, published.ref).files["result.txt"].read_text()
+        == "published"
+    )
+
+
+def test_result_recipe_requires_a_published_binary(env: Sandbox) -> None:
+    primary = env.publish(PackageInput(_CPU, component_kind=ComponentKind.HARD_MACRO))
+    path = env.root / "recipe-only"
+    result = env.package(_NETLIST, files={"stage.txt": "netlist"})
+    result.primary_ref = primary.ref
+    result.component_kind = primary.component_kind
+    LocalRecipe(result, (str(primary.ref),)).write(path)
+    env.catalog._client.upload(export_recipe(env.catalog, path))
+    with pytest.raises(NotFound, match="No published binary"):
+        env.new_catalog().get_result(primary.ref, _NETLIST)
+
+
+def test_external_result_verifies_binary_identity_without_fetching_archive(env: Sandbox) -> None:
+    primary = env.publish(PackageInput(_CPU, component_kind=ComponentKind.HARD_MACRO))
+    result_ref = Ref("demo.cpu.be.result/1.0")
+    layout = env.root / "shared" / "cpu.gds"
+    local_result = PackageInput(
+        result_ref,
+        files={"gds": layout},
+        external_names=frozenset({"gds"}),
+        component_kind=ComponentKind.HARD_MACRO,
+        primary_ref=primary.ref,
+    )
+    env.publish(local_result, dependencies=(primary.ref,))
+    with trace_operations() as trace:
+        result = env.new_catalog().get_result(primary.ref, result_ref)
+    assert result.files == {"gds": layout}
+    assert result.binary_ref is not None
+    assert trace.package_downloads == 0
+
+
+def test_direct_lookup_rejects_multiple_binaries_for_one_recipe(env: Sandbox) -> None:
+    primary = env.publish(PackageInput(_CPU, component_kind=ComponentKind.HARD_MACRO))
+    result = env.package(_NETLIST, files={"netlist": "first"})
+    result.primary_ref = primary.ref
+    result.component_kind = primary.component_kind
+    first = env.publish(result, dependencies=(primary.ref,))
+    result.files["netlist"].write_text("another binary")
+    second = publish(env.catalog, FIXTURE_RECIPE, result, dependencies=(primary.ref,), seed=True)
+    assert first.ref == second.ref
+    assert first.binary_ref != second.binary_ref
+    with pytest.raises(Conflict, match="Multiple published binaries"):
+        env.new_catalog().get_result(primary.ref, _NETLIST)

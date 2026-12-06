@@ -117,5 +117,7 @@ Use `exclude_macros=True` to assemble the RTL inputs for physical lint. The
 source branches of hard macros and compiled memories stop at their primary
 packages. Shared components reachable through another branch still supply
 their files. `SourceList.macros` contains the exact references of the macro
-dependencies in the resolved scope. Use `macro_artifacts()` to retrieve their
-physical views.
+dependencies in the resolved scope. The flow chooses the coordinates of the
+physical package and calls `Catalog.get_result(primary_ref, result_ref)`.
+When only the macro references are needed, `RtlPackage.macros()` reads them
+from the resolved graph without fetching the RTL files.

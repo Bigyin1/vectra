@@ -6,7 +6,8 @@ publishes stage outputs for downstream teams.
 
 The RTL package sets the component version and points to a Git commit.
 DFT and backend teams can work in separate repositories and publish packages
-under the same version. Conan fetches packages and resolves dependencies from
+under the same version as each stage becomes available. Each package name
+and version identifies one immutable result. Conan fetches packages and resolves dependencies from
 lockfiles. Your flow defines the stages, runs the EDA tools, and selects the
 artifacts to pass downstream.
 

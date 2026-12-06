@@ -1689,7 +1689,6 @@ cli = [
 ]
 testing = [
     { name = "conan-server" },
-    { name = "dulwich" },
 ]
 
 [package.dev-dependencies]
@@ -1708,7 +1707,6 @@ dev = [
 requires-dist = [
     { name = "conan", specifier = ">=2.35,<2.36" },
     { name = "conan-server", marker = "extra == 'testing'", specifier = ">=2.35,<2.36" },
-    { name = "dulwich", marker = "extra == 'testing'", specifier = ">=1.2.18,<2" },
     { name = "frozendict", specifier = ">=2.4.7,<3" },
     { name = "pydantic", specifier = ">=2.14,<3" },
     { name = "pyyaml", specifier = ">=6,<7" },

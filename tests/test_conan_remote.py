@@ -14,20 +14,22 @@ from dulwich import porcelain
 from dulwich.refs import Ref as GitRef
 from dulwich.repo import Repo
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import create_lockfile, export_recipe, publish, registry_refs
 from tests.graph_helpers import Graph
 from tests.helpers import graph_json, local_record, resolve_published
 from tests.native_recipes import LocalRecipe
-from vectra._internal.publication import PackageInput, publish
+from vectra._internal.publication import PackageInput
 from vectra._internal.recipe import StoredRecipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import (
     CatalogError,
+    Conflict,
     NotFound,
 )
-from vectra.api.query import SearchQuery
 from vectra.api.records import Record, Ref
-from vectra.testing import configured_home, local_server
-from vectra.testing.catalog import FIXTURE_RECIPE
+from vectra.testing import local_server
+from vectra.testing.configuration import configured_home
 
 pytestmark = pytest.mark.conan_remote
 
@@ -67,8 +69,8 @@ def test_remote_round_trip_external_ci_and_cache_independence(
     new_rtl = Record(Ref.from_fields("soc", "cpu", "rtl", "default", "2.0"))
     external = tmp_path / "ci"
     LocalRecipe(local_record(new_rtl)).write(external)
-    remote_catalog._client.create_lockfile(external)
-    pinned = remote_catalog._client.export(external)
+    create_lockfile(remote_catalog, external)
+    pinned = export_recipe(remote_catalog, external)
     remote_catalog._client.upload(pinned)
     assert (
         reader.get(Ref.from_fields(**new_rtl.ref.to_dict())).ref.without_revision() == new_rtl.ref
@@ -76,7 +78,7 @@ def test_remote_round_trip_external_ci_and_cache_independence(
     assert graph_json(resolve_published(reader, be.ref)) == graph_json(original_graph)
     remote_catalog._client.run("remote", "update", "catalog", "--url", "http://127.0.0.1:1")
     with pytest.raises(CatalogError):
-        remote_catalog.search(SearchQuery.for_component(rtl.ref, team="be", type="lib-lef"))
+        registry_refs(remote_catalog)
 
 
 def test_cached_package_is_not_published_until_remote_upload_succeeds(
@@ -97,7 +99,7 @@ def test_cached_package_is_not_published_until_remote_upload_succeeds(
             record = publish(catalog, FIXTURE_RECIPE, local_record(record))
     directory = remote_catalog._client.cache_path(str(record.ref))
     assert StoredRecipe(directory, reference=str(record.ref)).record == record
-    assert catalog.search(SearchQuery()) == ()
+    assert registry_refs(catalog) == ()
 
     # A prepared local package must not block another attempt to publish to the server.
     record = publish(catalog, FIXTURE_RECIPE, local_record(record))
@@ -175,8 +177,8 @@ def test_local_revision_does_not_override_remote_dependency(
     # A conflicting local-only revision must never enter published requirements.
     rogue = tmp_path / "local-only-revision"
     LocalRecipe(local_record(Record(rtl.ref, {"local-only": True}))).write(rogue)
-    remote_catalog._client.create_lockfile(rogue)
-    remote_catalog._client.export(rogue)
+    create_lockfile(remote_catalog, rogue)
+    export_recipe(remote_catalog, rogue)
     another_be = Record(Ref.from_fields("soc", "cpu", "be", "lib-lef", "5.0"))
     another_be = publish(
         remote_catalog, FIXTURE_RECIPE, local_record(another_be), dependencies=(rtl.ref,)
@@ -218,7 +220,7 @@ def test_warm_operations_do_not_redownload_recipes(
     actions: dict[str, Callable[[], object]] = {
         "get": lambda: remote_catalog.get(root.ref),
         "resolve": lambda: Graph(remote_catalog, local_record(root), dependencies=(leaf.ref,)),
-        "search": lambda: remote_catalog.search(SearchQuery()),
+        "search": lambda: registry_refs(remote_catalog),
         "publish": lambda: publish(
             remote_catalog, FIXTURE_RECIPE, local_record(root), dependencies=(leaf.ref,)
         ),
@@ -292,15 +294,17 @@ def test_remote_latest_and_locked_graphs_survive_new_revisions(
     root = PackageInput(Ref.from_fields("soc", "top", "rtl", "default", "1.0"))
     graph = Graph(reader, root, dependencies=(dependency,))
     lock = graph.create_lockfile(tmp_path / "old.lock")
-    second = publish(remote_catalog, FIXTURE_RECIPE, PackageInput(logical, {"generation": 2}))
-    assert reader.get(dependency).ref == second.ref
+    second = publish(
+        remote_catalog, FIXTURE_RECIPE, PackageInput(logical, {"generation": 2}), seed=True
+    )
+    with pytest.raises(Conflict, match="Multiple published recipe revisions"):
+        reader.get(dependency)
     assert Graph(reader, root, dependencies=(dependency,)).requirements == (second.ref,)
     assert Graph(reader, root, dependencies=(dependency,), lockfile=lock).requirements == (
         first.ref,
     )
     assert graph.get((dependency,))[0].ref == first.ref
-    assert reader.search(SearchQuery()) == (second,)
-    assert set(reader.search(SearchQuery(), all_revisions=True)) == {first, second}
+    assert set(registry_refs(reader)) == {first.ref, second.ref}
     missing = Ref.from_fields(**logical.to_dict(), revision="a" * 32)
     with pytest.raises(CatalogError):
         reader.get(missing)
@@ -333,7 +337,9 @@ def test_remote_sources_and_files_belong_to_the_requested_revision(
     _advance_git_source(checkout, git_origin)
     file.write_text("second")
     second = publish(
-        remote_catalog, FIXTURE_RECIPE, PackageInput(ref, source=checkout, files={"report": file})
+        remote_catalog,
+        FIXTURE_RECIPE,
+        PackageInput(Ref("soc.cpu.rtl.default/2.0"), source=checkout, files={"report": file}),
     )
     home = configured_home(tmp_path / "source-reader")
     shutil.copyfile(remote_catalog._client.home / "remotes.json", home / "remotes.json")
@@ -358,6 +364,6 @@ def test_deleted_remote_revision_remains_available_by_exact_cached_ref(
     remote_catalog._client.run("remove", str(record.ref), "--remote", "catalog", "--confirm")
     assert remote_catalog.get(record.ref) == record
     assert Graph(remote_catalog, record.ref).record == record
-    assert remote_catalog.search(SearchQuery()) == ()
+    assert registry_refs(remote_catalog) == ()
     with pytest.raises(NotFound):
         remote_catalog.get(record.ref.without_revision())

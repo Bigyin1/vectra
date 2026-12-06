@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 from textwrap import dedent
 
+from tests.fixture_publication import create_lockfile
 from vectra.api.catalog import Catalog
 
 
@@ -16,12 +17,13 @@ def test_public_models_import_independently_of_conan(catalog: Catalog, tmp_path:
         "from vectra.api.recipes import PackageRecipe\nclass Project(PackageRecipe):\n"
         '    name = "public.rtl.rtl.default"\n    version = "v1"\n'
     )
-    catalog._client.create_lockfile(tmp_path)
+    create_lockfile(catalog, tmp_path)
     code = dedent("""
         import sys
         from importlib.util import find_spec
         from pathlib import Path
 
+        sys.path.insert(0, sys.argv[3])
         from vectra import api
 
         assert "pydantic" not in sys.modules
@@ -43,17 +45,16 @@ def test_public_models_import_independently_of_conan(catalog: Catalog, tmp_path:
         assert str(offline) == "public.offline.rtl.default/v1"
         assert "conan" not in sys.modules
 
-        from vectra.api.rtl import macro_artifacts, source_list
+        from vectra.api.rtl import RtlPackage, source_list
 
         assert "networkx" not in sys.modules
         assert "pydantic" not in sys.modules
-        assert callable(source_list) and callable(macro_artifacts)
+        assert callable(source_list) and callable(RtlPackage.macros)
         assert find_spec("vectra.api.graph") is None
         assert not hasattr(records, "InstalledRecord")
         assert "conan" not in sys.modules
 
         from vectra.api import catalog
-        from vectra.api import query
 
         manifest: dict[str, records.JSON] = {"views": ["rtl", "timing"]}
         instance = catalog.Catalog(Path(sys.argv[1]))
@@ -62,7 +63,6 @@ def test_public_models_import_independently_of_conan(catalog: Catalog, tmp_path:
         stored = instance.get(record.ref)
         assert stored.ref == record.ref
         assert stored.payload["views"] == ("rtl", "timing")
-        assert instance.search(query.SearchQuery()) == (stored,)
         assert manifest == {"views": ["rtl", "timing"]}
         try:
             instance.get(records.Ref("public.absent.rtl.default/v1"))
@@ -74,7 +74,15 @@ def test_public_models_import_independently_of_conan(catalog: Catalog, tmp_path:
         assert "dulwich" not in sys.modules, "Conan source retrieval uses its native Git helper"
     """)
     result = subprocess.run(  # noqa: S603 - fixed script with the current Python interpreter
-        [sys.executable, "-I", "-c", code, str(catalog._client.home), str(recipe)],
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            code,
+            str(catalog._client.home),
+            str(recipe),
+            str(Path(__file__).resolve().parents[1] / "src"),
+        ],
         capture_output=True,
         text=True,
         check=False,

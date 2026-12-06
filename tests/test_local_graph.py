@@ -6,14 +6,13 @@ from pathlib import Path
 
 import pytest
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish, registry_refs
 from tests.graph_helpers import Graph
 from tests.helpers import local_record
-from vectra._internal.publication import publish
 from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage, NotFound
-from vectra.api.query import SearchQuery
 from vectra.api.records import Record, Ref
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 @pytest.fixture
@@ -47,7 +46,7 @@ def test_unpublished_consumer_resolves_shared_dependencies(local_catalog: Catalo
     assert graph.root_ref == root.ref
     with pytest.raises(NotFound):
         catalog.get(Ref.from_fields(**root.ref.to_dict()))
-    assert len(catalog.search(SearchQuery())) == 3
+    assert len(registry_refs(catalog)) == 3
 
 
 def test_local_consumer_with_no_dependencies(local_catalog: Catalog) -> None:
@@ -55,7 +54,7 @@ def test_local_consumer_with_no_dependencies(local_catalog: Catalog) -> None:
     graph = Graph(local_catalog, local_record(root))
     assert graph.records == ()
     assert tuple(sorted(graph.edges)) == ()
-    assert local_catalog.search(SearchQuery()) == ()
+    assert registry_refs(local_catalog) == ()
 
 
 def test_local_data_overrides_published_root(local_catalog: Catalog) -> None:

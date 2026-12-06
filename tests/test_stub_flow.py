@@ -11,16 +11,19 @@ import pytest
 from typer import Typer
 from typer.testing import CliRunner
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_git import git_commit
+from tests.fixture_publication import publish, registry_refs
 from tests.helpers import locked_recipe, resolve_published
-from vectra._internal.publication import PackageInput, publish
+from tests.operation_trace import trace_operations
+from tests.sandbox import Sandbox
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
-from vectra.api.query import SearchQuery
 from vectra.api.records import ComponentKind, Record, Ref
-from vectra.api.rtl import RtlMetadata, RtlPackage, macro_artifacts
+from vectra.api.rtl import RtlMetadata, RtlPackage
 from vectra.api.workspace import Workspace
-from vectra.testing import LocalServer, Sandbox, git_commit
-from vectra.testing.catalog import FIXTURE_RECIPE
+from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
 _EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "stub-flow"
@@ -103,7 +106,7 @@ def _publish_route(
 
 def _check_local_stage(app: Typer, home: Path, command: str, recipe: Path) -> None:
     catalog = Catalog(home)
-    before = catalog._search_refs(SearchQuery(), all_revisions=True)
+    before = registry_refs(catalog)
     result = _call(app, home, command, recipe)
     assert result["stage"] == command
     outputs = result["outputs"]
@@ -112,7 +115,7 @@ def _check_local_stage(app: Typer, home: Path, command: str, recipe: Path) -> No
         path = Path(filename)
         assert path.is_relative_to(recipe.parent / ".build")
         assert json.loads(path.read_text())["stage"] == command
-    assert catalog._search_refs(SearchQuery(), all_revisions=True) == before
+    assert registry_refs(catalog) == before
 
 
 def _commit_stage_lock(catalog: Catalog, recipe: Path, team: str) -> None:
@@ -124,7 +127,10 @@ def _commit_stage_lock(catalog: Catalog, recipe: Path, team: str) -> None:
 def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) -> None:
     reader = Catalog(home)
     rtl_recipe_path = projects / "soc/rtl/conanfile.py"
-    before_lint = reader._search_refs(SearchQuery(), all_revisions=True)
+    before_lint = registry_refs(reader)
+    with trace_operations() as trace:
+        synth_lint = _call(apps["be"], home, "lint", projects / "soc/backend/synth/conanfile.py")
+    assert trace.source_clones == 0
     for component in ("stdlib", "irq-router"):
         package = reader.info(Ref(f"demo.{component}/1.0"))
         assert package.component_kind is ComponentKind.SOFT_IP
@@ -161,13 +167,10 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
         for component in ("cpu", *_SRAM_NAMES)
         for extension in ("lef", "lib")
     }
-    synth_lint = _call(apps["be"], home, "lint", projects / "soc/backend/synth/conanfile.py")
-    synth_receipt = json.loads(reader.get(synth).files["netlist.v"].read_text())
-    assert synth_lint["upstream"] == synth_receipt["upstream"]
-    assert synth_lint["stage_dependencies"] == synth_receipt["stage_dependencies"]
-    assert synth_lint["macros"] == synth_receipt["macros"]
-    assert "dft.sv" in synth_receipt["upstream"]["dft-rtl"]["files"]
-    tool_inputs = synth_receipt["tool_inputs"]
+    upstream = synth_lint["upstream"]
+    assert isinstance(upstream, dict)
+    assert "dft.sv" in upstream["dft-rtl"]["files"]
+    tool_inputs = json.loads(reader.get(synth).files["netlist.v"].read_text())["tool_inputs"]
     assert tool_inputs["rtl"] == "dft.sv"
     assert tool_inputs["macro_liberty"] == [f"{name}.lib" for name in ("cpu", *_SRAM_NAMES)]
     assert tool_inputs["macro_lef"] == [f"{name}.lef" for name in ("cpu", *_SRAM_NAMES)]
@@ -179,12 +182,12 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
         _call(apps["dft"], home, "lint", projects / "soc/dft/scan-tcl/conanfile.py")["stage"]
         == "scan-tcl"
     )
-    assert reader._search_refs(SearchQuery(), all_revisions=True) == before_lint
+    assert registry_refs(reader) == before_lint
 
 
 def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
     catalog = Catalog(home)
-    published = catalog._search_refs(SearchQuery(), all_revisions=True)
+    published = registry_refs(catalog)
     lint = _call(app, home, "lint", None, "--module", "soc", "--target", "trace")
     assert lint["check"] == "lint"
     assert "stage" not in lint
@@ -205,7 +208,7 @@ def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
     assert tuple(all_benches) == ("soc_tb", "soc_trace_tb")
     for name, result in all_benches.items():
         _check_testbench(result, name, "SOC_SIM", included=("soc_tb", "soc_trace_tb"))
-    assert catalog._search_refs(SearchQuery(), all_revisions=True) == published
+    assert registry_refs(catalog) == published
 
 
 def _assert_source_names(report: dict[str, object], expected: set[str]) -> None:
@@ -231,17 +234,12 @@ def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
     assert route.team is import_module("vectra_stub_flow.packages").Team.BE
     assert route.routed_netlist.name == "routed.v"
     receipt = json.loads(route.gds.read_text())
-    assert receipt["rtl_anchor"] == str(route.rtl_ref)
-    assert receipt["upstream"]["synth"]["ref"] == str(refs["synth"])
-    assert receipt["upstream"]["scan-tcl"]["ref"] == str(refs["scan-tcl"])
     assert receipt["tool_inputs"]["netlist"] == "netlist.v"
     assert receipt["tool_inputs"]["scan_tcl"] == "scan.tcl"
     scan = dft.ScanTclPackage(reader.get(refs["scan-tcl"]))
     assert json.loads(scan.scan_tcl.read_text())["tool_inputs"] == {"netlist": "netlist.v"}
     sim = dft.DftSimulationPackage(reader.get(refs["dft-sim"]))
     vectors = json.loads(sim.vectors.read_text())
-    assert vectors["rtl_anchor"] == str(refs["rtl"])
-    assert vectors["upstream"]["route"]["ref"] == str(route.ref)
     atpg_data = route.atpg_simulation_data
     assert atpg_data.name == "atpg-sim-input.json"
     assert json.loads(atpg_data.read_text())["output"] == atpg_data.name
@@ -249,7 +247,6 @@ def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
         "netlist": "routed.v",
         "atpg_simulation_data": atpg_data.name,
     }
-    assert atpg_data.name in vectors["upstream"]["route"]["files"]
 
 
 def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Ref]) -> None:
@@ -263,27 +260,17 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
     assert sources.macros[0] == cpu["rtl"]
     assert tuple(ref.component for ref in sources.macros[1:]) == _SRAM_NAMES
     insertion = json.loads(dft.DftRtlPackage(reader.get(soc["dft-rtl"])).rtl.read_text())
-    assert insertion["sources"] == [path.name for path in sources.files]
+    assert insertion["tool_inputs"]["rtl_sources"] == [path.name for path in sources.files]
     assert insertion["tool_inputs"] == {
-        "rtl_sources": insertion["sources"],
+        "rtl_sources": [path.name for path in sources.files],
         "tops": ["soc"],
         "include_dirs": [],
         "defines": ["SOC_SYN"],
     }
-    records = macro_artifacts(reader, sources, "result")
-    assert tuple(record.ref for record in records[1:]) == sources.macros[1:]
-    cpu_route = backend.BackendResultPackage(records[0])
-    assert cpu_route.ref == cpu["route"]
-    synth = backend.NetlistPackage(reader.get(soc["synth"]))
-    synth_inputs = json.loads(synth.netlist.read_text())["macros"]["demo.cpu"]
-    assert synth_inputs["ref"] == str(cpu_route.ref)
-    assert set(synth_inputs["files"]) == {"cpu.lib", "cpu.lef"}
+    layouts = backend.macro_layouts(reader, sources.macros)
+    assert tuple(layout.ref for layout in layouts) == (cpu["route"], *sources.macros[1:])
     route = json.loads(backend.BackendResultPackage(reader.get(soc["route"])).gds.read_text())
     assert route["tool_inputs"]["macro_gds"] == [f"{name}.gds" for name in ("cpu", *_SRAM_NAMES)]
-    assert route["macros"]["demo.cpu"] == {
-        "ref": str(cpu_route.ref),
-        "files": sorted(path.name for path in (cpu_route.gds, cpu_route.lef, cpu_route.liberty)),
-    }
 
 
 def _check_backend_dependencies(reader: Catalog, refs: dict[str, Ref]) -> None:
@@ -302,19 +289,11 @@ def _check_backend_dependencies(reader: Catalog, refs: dict[str, Ref]) -> None:
         record = reader.get(refs[stage])
         report = json.loads(record.files[filename].read_text())
         assert record.primary_ref == refs["rtl"]
-        assert report["stage_dependencies"] == {
-            "demo.backend-scripts": {"ref": str(scripts.ref), "files": ["common.tcl"]},
-        }
         assert report["tool_inputs"]["backend_scripts"] == ["common.tcl"]
         assert report["tool_inputs"]["techlib_liberty"] == ["techlib.lib"]
         assert report["tool_inputs"]["techlib_lef"] == ["techlib.lef"]
         if stage == "route":
             assert report["tool_inputs"]["techlib_gds"] == ["techlib.gds"]
-            assert report["macros"]["demo.sram-256x32"]["files"] == [
-                "sram-256x32.gds",
-                "sram-256x32.lef",
-                "sram-256x32.lib",
-            ]
 
 
 def _check_stage_checkouts(reader: Catalog, root: Path, refs: dict[str, Ref]) -> None:
@@ -527,7 +506,6 @@ def test_scan_tcl_stage_runs_with_typed_netlist_input(tmp_path: Path) -> None:
     assert outputs.keys() == {dft.DftOutput.SCAN_TCL}
     receipt = json.loads(outputs[dft.DftOutput.SCAN_TCL].read_text())
     assert receipt["tool_inputs"] == {"netlist": netlist.name}
-    assert receipt["rtl_anchor"] == str(rtl)
 
 
 @pytest.mark.conan_remote

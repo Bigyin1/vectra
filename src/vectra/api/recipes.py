@@ -13,10 +13,10 @@ from conan.tools.scm import Git  # type: ignore[import-untyped]
 
 from .._internal.dependency_graph import Graph
 from .._internal.publication import PackageInput, publication_for, publish
-from .._internal.rtl.manifest import PACKAGED_SOURCES_MANIFEST, SourcesManifest
+from .._internal.rtl.manifest import PACKAGED_SOURCES_MANIFEST, SourcesManifest, Target
 from .._internal.rtl.metadata import RtlConfiguration
 from .errors import InvalidPackage
-from .records import JSON, ComponentKind, JSONSerializable, Record, Ref, _json_payload
+from .records import JSON, ComponentKind, Record, Ref
 from .rtl import RtlMetadata
 
 if TYPE_CHECKING:
@@ -81,7 +81,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         directory = Path(self.recipe_folder)
         return {name: directory / path for name, path in self._artifact_paths().items()}
 
-    def _publication_input(self, payload: JSON | JSONSerializable = None) -> PackageInput:
+    def _publication_input(self, payload: JSON = None) -> PackageInput:
         return PackageInput(
             self._package_ref,
             self._package_payload(payload),
@@ -122,7 +122,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         catalog: Catalog,
         *,
         files: Mapping[str, Path] | None = None,
-        payload: JSON | JSONSerializable = None,
+        payload: JSON = None,
         external_names: frozenset[str] = frozenset(),
         dependencies: tuple[Ref, ...] | None = None,
     ) -> Record:
@@ -136,12 +136,12 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             record.files = dict(files)
         record.external_names = external_names
         declared = self._references
-        requirements = declared if dependencies is None else dependencies
+        inputs = self._locked_inputs(catalog, declared) if declared else ()
+        requirements = _pin_locked_refs(
+            declared if dependencies is None else dependencies, inputs, group="package"
+        )
         if self.upstream:
-            record, requirements = self._result_publication(catalog, record, requirements)
-        else:
-            inputs = self._locked_inputs(catalog, declared) if declared else ()
-            requirements = _pin_locked_refs(requirements, inputs, group="package")
+            record = self._result_publication(record, inputs[: len(self.upstream)])
         return publish(
             catalog,
             Path(self.recipe_folder) / "conanfile.py",
@@ -151,21 +151,15 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         )
 
     def _result_publication(
-        self, catalog: Catalog, record: PackageInput, dependencies: tuple[Ref, ...]
-    ) -> tuple[PackageInput, tuple[Ref, ...]]:
-        upstream_refs = self._upstream_refs
-        inputs = self._locked_inputs(catalog, self._references)
-        upstream = inputs[: len(upstream_refs)]
+        self, record: PackageInput, upstream: tuple[Record, ...]
+    ) -> PackageInput:
         if any(parent.primary_ref is None for parent in upstream):
             raise InvalidPackage("Every upstream requires a published primary release")
         lineages = {(parent.primary_ref, parent.component_kind) for parent in upstream}
         if len(lineages) != 1:
             raise InvalidPackage("Upstream stages must identify one exact primary release")
         ((primary, kind),) = lineages
-        return (
-            replace(record, primary_ref=primary, component_kind=kind),
-            _pin_locked_refs(dependencies, inputs, group="downstream package"),
-        )
+        return replace(record, primary_ref=primary, component_kind=kind)
 
     def _locked_inputs(self, catalog: Catalog, references: tuple[Ref, ...]) -> tuple[Record, ...]:
         graph = self._resolve(catalog)
@@ -190,8 +184,8 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             recipe_file=Path(self.recipe_folder) / "conanfile.py",
         )
 
-    def _package_payload(self, payload: JSON | JSONSerializable = None) -> JSON:
-        data = _json_payload(self.payload if payload is None else payload)
+    def _package_payload(self, payload: JSON = None) -> JSON:
+        data = self.payload if payload is None else payload
         if self.stage is None:
             return data
         if data is not None and not isinstance(data, Mapping):
@@ -284,7 +278,7 @@ class RtlRecipe(PackageRecipe):
             return {manifest: manifest, **self.artifacts}
         return self.artifacts
 
-    def _package_payload(self, payload: JSON | JSONSerializable = None) -> JSON:
+    def _package_payload(self, payload: JSON = None) -> JSON:
         data = super()._package_payload(payload)
         kind = self.component_kind
         macro = kind is not None and kind.is_macro
@@ -297,8 +291,7 @@ class RtlRecipe(PackageRecipe):
         top, target = metadata.top, metadata.target
         if macro:
             sources = self._release_sources()
-            selected = sources.select(target, self.name)
-            target = target or sources.default_target
+            target, selected = self._release_target(sources, target)
             if top is None and len(selected.tops) == 1:
                 top = selected.tops[0]
             if top is None:
@@ -308,6 +301,15 @@ class RtlRecipe(PackageRecipe):
             rtl["top"] = top
         RtlConfiguration.from_payload({"rtl": rtl})
         return rtl
+
+    def _release_target(
+        self, sources: SourcesManifest, target: str | None
+    ) -> tuple[str | None, Target]:
+        if self.component_kind is not ComponentKind.HARD_MACRO:
+            return target or sources.default_target, sources.select(target, self.name)
+        if target not in (None, "synth"):
+            raise InvalidPackage("A hard macro release uses the synth RTL target")
+        return "synth", sources.targets.get("synth", Target())
 
     def _release_sources(self) -> SourcesManifest:
         root = Path(self.recipe_folder).resolve()

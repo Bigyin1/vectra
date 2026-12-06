@@ -5,11 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 
 from .._internal.client import ConanClient
-from .._internal.dependency_graph import Graph
 from .._internal.package import StoredPackage
-from .._internal.references import REVISION, from_conan_reference
+from .._internal.references import REVISION
 from .errors import Conflict, InvalidPackage, NotFound
-from .query import SearchQuery
 from .recipes import PackageRecipe
 from .records import Record, Ref
 
@@ -21,27 +19,6 @@ class Catalog:
         self, home: str | Path | None = None, *, remote: str | None = None, timeout: float = 60
     ) -> None:
         self._client = ConanClient(Path(home) if home is not None else None, remote, timeout)
-
-    def search(self, query: SearchQuery, *, all_revisions: bool = False) -> tuple[Record, ...]:
-        """Find latest matching revisions, or history when all_revisions is requested."""
-        return tuple(
-            self.info(ref) for ref in self._search_refs(query, all_revisions=all_revisions)
-        )
-
-    def _search_refs(self, query: SearchQuery, *, all_revisions: bool = False) -> tuple[Ref, ...]:
-        """Find exact coordinates without downloading recipes or reading payloads."""
-        pattern = query._conan_pattern(all_revisions=all_revisions)
-        refs = []
-        for reference, revisions in self._client.index(pattern).items():
-            for revision in revisions.revisions:
-                try:
-                    ref = from_conan_reference(f"{reference}#{revision}")
-                except InvalidPackage:
-                    # A search can include Conan names outside the Vectra grammar.
-                    continue
-                if query._matches_ref(ref):
-                    refs.append(ref)
-        return tuple(sorted(refs))
 
     def info(self, ref: Ref) -> Record:
         """Read recipe metadata without installing package contents."""
@@ -72,20 +49,26 @@ class Catalog:
         """Get package files and the Git checkout when the recipe declares one."""
         return self._package(ref).get(with_sources=True)
 
-    def get_result(self, primary_ref: Ref, result_type: str) -> Record:
-        """Fetch the unique result of this exact primary release and result type."""
-        if not isinstance(primary_ref, Ref) or primary_ref.revision is None:
-            raise InvalidPackage("Result lookup requires an exact primary package reference")
-        primary = self.info(primary_ref)
-        if primary.primary_ref != primary_ref:
-            raise InvalidPackage(f"{primary_ref} is not a primary package")
-
-        matches = self._result_refs(primary_ref, result_type)
-        if not matches:
-            raise NotFound(f"No {result_type!r} result for {primary_ref}")
-        if len(matches) > 1:
-            raise Conflict(f"Multiple {result_type!r} results for {primary_ref}")
-        return Graph(self, matches[0]).artifact(allow_editable=False)
+    def get_result(self, primary_ref: Ref, result_ref: Ref) -> Record:
+        """Fetch the specified published result of an exact component release."""
+        if (
+            not isinstance(primary_ref, Ref)
+            or primary_ref.revision is None
+            or self.info(primary_ref).primary_ref != primary_ref
+        ):
+            raise InvalidPackage(f"{primary_ref} is not an exact primary package reference")
+        result = self._package(result_ref).recipe()
+        if result.record.primary_ref != primary_ref:
+            raise InvalidPackage(f"{result_ref} does not belong to {primary_ref}")
+        binaries = self._client.list_packages(f"{result.reference}:*#*").get(result.reference, ())
+        if not binaries:
+            raise NotFound(f"No published binary for {result_ref}")
+        if len(binaries) != 1:
+            raise Conflict(f"Multiple published binaries for {result_ref}")
+        (binary,) = binaries
+        if not result.record._packaged_names:
+            return result.record._with_contents(binary_ref=binary)
+        return result.artifact(self._client.download_binary(binary), binary)
 
     def read_recipe(self, path: str | Path = "conanfile.py") -> PackageRecipe:
         """Load a checked-in Vectra recipe through Conan's local inspector."""
@@ -96,25 +79,6 @@ class Catalog:
         if not isinstance(recipe, PackageRecipe):
             raise InvalidPackage(f"{file} must inherit from PackageRecipe")
         return recipe
-
-    def _check_result_publication(self, ref: Ref, primary: Ref | None) -> None:
-        if primary is None or ref.type is None:
-            return
-        for existing in self._result_refs(primary, ref.type):
-            if existing != ref:
-                raise Conflict(
-                    f"Result {ref.type!r} for {primary} is already published as {existing}"
-                )
-
-    def _result_refs(self, primary: Ref, result_type: str) -> list[Ref]:
-        query = SearchQuery.for_component(primary, type=result_type, version=primary.version)
-        matches = [primary] if primary.type == result_type else []
-        matches.extend(
-            candidate
-            for candidate in self._search_refs(query, all_revisions=True)
-            if candidate != primary and self.info(candidate).primary_ref == primary
-        )
-        return matches
 
     def _package(self, ref: Ref) -> StoredPackage:
         return StoredPackage(self, ref)

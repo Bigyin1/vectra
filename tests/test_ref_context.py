@@ -7,13 +7,13 @@ from pathlib import Path
 
 import pytest
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish, registry_refs
 from tests.graph_helpers import Graph
-from vectra._internal.publication import PackageInput, publish
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
-from vectra.api.query import SearchQuery
 from vectra.api.records import Ref
 from vectra.testing import local_server
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 @pytest.fixture
@@ -32,8 +32,8 @@ def test_one_reference_can_be_used_with_distinct_catalogs(
     assert other_catalog.get(ref).payload == {"origin": "second"}
     assert Graph(catalog, ref).record.ref == first.ref
     assert Graph(other_catalog, ref).record.ref == second.ref
-    assert catalog.search(SearchQuery())[0].ref == first.ref
-    assert other_catalog._search_refs(SearchQuery()) == (second.ref,)
+    assert registry_refs(catalog)[0] == first.ref
+    assert registry_refs(other_catalog) == (second.ref,)
     assert ref == Ref(str(ref)) and hash(ref) == hash(Ref(str(ref)))
 
 

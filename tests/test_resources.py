@@ -7,10 +7,11 @@ from pathlib import Path
 
 import pytest
 
-from vectra._internal.publication import PackageInput, publish
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.records import Record, Ref
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_installed_paths_and_payload_are_detached_and_read_only(tmp_path: Path) -> None:
