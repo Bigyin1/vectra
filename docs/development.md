@@ -5,21 +5,53 @@ The Conan 2.35 adapter lives in `src/vectra/_internal`.
 
 ## Local checks
 
-Use Python 3.10 or later and uv. `make install` installs the environment from
-`uv.lock`.
+Use Python 3.10 or later and uv. Install the environment from `uv.lock`.
 
-| Command | What it does |
-|---|---|
-| `make check` | Runs Ruff and mypy |
-| `make unit` | Runs tests that do not require a Conan server |
-| `make integration` | Tests package publication and retrieval through a local Conan server |
-| `make performance` | Measures SDK overhead and checks Conan operation counts |
-| `make build` | Builds the wheel and source distribution |
-| `make sources-schema` | Regenerates the JSON Schema for `sources.yaml` |
+```sh
+uv sync --frozen
+```
 
-Tests use separate Conan homes and temporary servers on local ports. CI runs
-the unit and integration suites with a combined coverage threshold of 95%.
-A separate job writes benchmark results to `.benchmarks/results.json`.
+Install prek with `uv tool install prek`, then activate the Git hooks with
+`prek install`. If you already use pre-commit, run `pre-commit install`.
+Ruff checks staged Python files using the project's locked environment.
+Actionlint checks staged YAML files in `.github/workflows/`.
+
+```sh
+uv run --frozen ruff check .
+uv run --frozen ruff format --check .
+uv run --frozen mypy
+uv run --frozen pytest
+uv build
+```
+
+Tests use separate Conan homes and temporary servers on local ports. CI
+requires 95% coverage across the unit and integration suites. To run only the
+tests marked as registry integration tests, run
+`uv run --frozen pytest -m conan_remote`.
+
+The performance suite measures SDK overhead and checks Conan operation counts.
+CI uploads its JSON report as the `api-performance` artifact.
+
+```sh
+mkdir -p .benchmarks
+uv run --frozen pytest tests/performance -m performance --benchmark-json=.benchmarks/results.json
+```
+
+## Source schema
+
+Regenerate the editor schema after changing the `sources.yaml` model.
+
+```sh
+uv run --frozen python - <<'PY'
+import json
+from pathlib import Path
+
+from vectra._internal.rtl.manifest import SourcesManifest
+
+schema = json.dumps(SourcesManifest.model_json_schema(), indent=2)
+Path("schemas/sources.schema.json").write_text(schema + "\n", encoding="utf-8")
+PY
+```
 
 ## Integration tests for your flow
 
