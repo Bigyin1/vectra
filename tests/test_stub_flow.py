@@ -416,15 +416,15 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
 
 
 @pytest.mark.conan_remote
-@pytest.mark.parametrize("shared_gds", [False, True])
-def test_technology_recipe_packages_custom_physical_view_paths(
-    stub_clis: dict[str, Typer], conan_server: LocalServer, tmp_path: Path, *, shared_gds: bool
+@pytest.mark.parametrize("shared_storage", [False, True])
+def test_technology_recipe_publishes_packaged_or_shared_views(
+    stub_clis: dict[str, Typer], conan_server: LocalServer, tmp_path: Path, *, shared_storage: bool
 ) -> None:
     recipe_path = tmp_path / "conanfile.py"
-    gds = tmp_path / "nfs/layout.gds" if shared_gds else tmp_path / "collateral/layout.gds"
+    gds = tmp_path / "nfs/layout.gds" if shared_storage else tmp_path / "collateral/layout.gds"
     gds.parent.mkdir()
     gds.write_text("layout.gds")
-    external = "frozenset({PhysicalView.GDS})" if shared_gds else "frozenset()"
+    external = "frozenset({PhysicalView.GDS})" if shared_storage else "frozenset()"
     recipe_path.write_text(f"""
 from vectra_stub_flow.component_recipes import PhysicalView, PhysicalViews, TechnologyLibraryRecipe
 
@@ -432,17 +432,24 @@ from vectra_stub_flow.component_recipes import PhysicalView, PhysicalViews, Tech
 class Recipe(TechnologyLibraryRecipe):
     name = "demo.custom-library.tech.library"
     version = "1.0"
-    rtl_models = ("cells.sv",)
+    rtl_models = {() if shared_storage else ("cells.sv",)!r}
     views = PhysicalViews(
         liberty="collateral/timing.lib",
         lef="collateral/abstract.lef",
-        gds={str(gds) if shared_gds else "collateral/layout.gds"!r},
+        gds={str(gds) if shared_storage else "collateral/layout.gds"!r},
         external={external},
     )
 """)
     rtl = tmp_path / "rtl"
     rtl.mkdir()
-    (rtl / "cells.sv").write_text("module cells; endmodule\n")
+    if shared_storage:
+        (gds.parent / "cells.sv").write_text("module cells; endmodule\n")
+        (gds.parent / "a_support.sv").write_text("module support; endmodule\n")
+        (rtl / "sources.yaml").write_text(
+            f"sources: ['{gds.parent / 'cells.sv'}', '{gds.parent}/*.sv']\n"
+        )
+    else:
+        (rtl / "cells.sv").write_text("module cells; endmodule\n")
     collateral = tmp_path / "collateral"
     collateral.mkdir(exist_ok=True)
     for name in ("timing.lib", "abstract.lef"):
@@ -459,17 +466,23 @@ class Recipe(TechnologyLibraryRecipe):
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     record = reader.get(Ref("demo.custom-library.tech.library/1.0"))
     assert record.files.keys() == {
-        "rtl/cells.sv",
+        "rtl/sources.yaml" if shared_storage else "rtl/cells.sv",
         "custom-library.lib",
         "custom-library.lef",
         "custom-library.gds",
     }
     library = import_module("vectra_stub_flow.packages").TechnologyLibrary(record)
-    assert library.sources(reader, "cells").files == (record.files["rtl/cells.sv"],)
+    if shared_storage:
+        assert library.sources(reader, "cells").files == (
+            gds.parent / "cells.sv",
+            gds.parent / "a_support.sv",
+        )
+    else:
+        assert library.sources(reader, "cells").files == (record.files["rtl/cells.sv"],)
     assert library.liberty.read_text() == "timing.lib"
     assert library.lef.read_text() == "abstract.lef"
     assert library.gds.read_text() == "layout.gds"
-    assert (library.gds == gds) is shared_gds
+    assert (library.gds == gds) is shared_storage
     assert library.lef != collateral / "abstract.lef"
 
 

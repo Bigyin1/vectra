@@ -91,6 +91,10 @@ can access files on shared storage through the same `Record.files` interface.
 `rtl_models`. For SRAM, `top` fixes the model's top-level module. Each example
 has a single RTL model and uses the default source discovery.
 
+When the models live on NFS, list their absolute paths in `rtl/sources.yaml`.
+List only the model files you want to embed in `rtl_models`. Leave it empty
+if all models come from NFS. [Models on shared storage](sources-yaml.md#models-on-shared-storage)
+
 ```python
 from vectra_stub_flow.component_recipes import CompiledMemoryRecipe
 

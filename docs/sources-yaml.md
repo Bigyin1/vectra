@@ -37,10 +37,28 @@ globs select files and include directory globs select directories. Vectra
 places package files before the other HDL files, with dependency packages
 before their consumers' packages.
 
-Compiled memory and technology packages can provide a single-file model
-as an artifact named under `rtl/`. For a model with its own source
-configuration, put the manifest at `rtl/sources.yaml` so the RTL recipe
-includes it when publishing.
+## Models on shared storage
+
+An absolute path is used on the machine generating the source list. For a
+technology library whose models are on NFS, put the following in
+`rtl/sources.yaml` next to the recipe's other RTL inputs.
+
+```yaml
+sources:
+  - /nfs/pdk/rev42/verilog/stdcells.v
+  - '/nfs/pdk/rev42/verilog/io/*.sv'
+packages:
+  - /nfs/pdk/rev42/verilog/cell_types.sv
+incdirs:
+  - /nfs/pdk/rev42/verilog/include
+```
+
+The Conan package ships the manifest. The source list points to the models
+on NFS, so mount the same path on each machine that generates a source list.
+Use release-specific directories to keep each published version tied to its
+models. Relative paths in the same manifest still point to files next to it.
+A compiled memory or technology package can also supply a single packaged
+model under `rtl/` and use the default source discovery.
 
 ## Targets
 
