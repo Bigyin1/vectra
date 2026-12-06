@@ -19,17 +19,29 @@ from vectra.testing.git import write_files
 _MANIFEST = """\
 sources: [rtl]
 exclude: [rtl/model.sv]
-incdirs: [headers]
-packages: [rtl/z_pkg.sv, rtl/a_pkg.sv]
+incdirs: [headers, common/include]
+packages: [pkg/z_pkg.sv, pkg/a_pkg.sv]
 defines: [COMMON]
 targets:
   sim:
-    include: [rtl/model.sv, tb]
-    exclude: [rtl/implementation.sv, tb/unused.sv]
+    sources:
+      prepend: [rtl/model.sv]
+      add: [tb]
+      exclude: [rtl/implementation.sv, tb/unused.sv]
+    packages:
+      prepend: [extras/first_pkg.sv]
+      add: [extras/sim_pkg.sv]
+      exclude: [pkg/a_pkg.sv]
+    incdirs:
+      prepend: [sim/prelude]
+      add: [sim/include]
+      exclude: [headers]
     defines: [SIM]
     tops: [tb_b, tb_a]
   minimal:
     sources: [rtl/model.sv]
+    packages: [extras/sim_pkg.sv]
+    incdirs: []
     tops: [model]
   packages-only:
     sources: []
@@ -45,10 +57,15 @@ def project(tmp_path: Path) -> tuple[Catalog, RtlRecipe]:
         root,
         {
             "sources.yaml": _MANIFEST,
+            "extras/first_pkg.sv": "package first_pkg; endpackage\n",
+            "sim/prelude/first.svh": "",
+            "extras/sim_pkg.sv": "package sim_pkg; endpackage\n",
+            "sim/include/sim.svh": "",
+            "common/include/shared.svh": "",
             "headers/config.svh": "`define WIDTH 4\n",
             "rtl/config.svh": "`define LOCAL_WIDTH 8\n",
-            "rtl/z_pkg.sv": "package z_pkg; endpackage\n",
-            "rtl/a_pkg.sv": "package a_pkg; import z_pkg::*; endpackage\n",
+            "pkg/z_pkg.sv": "package z_pkg; endpackage\n",
+            "pkg/a_pkg.sv": "package a_pkg; import z_pkg::*; endpackage\n",
             "rtl/implementation.sv": "module implementation; endmodule\n",
             "rtl/model.sv": "module model; endmodule\n",
             "rtl/unrelated.sv": "a candidate that Vectra does not parse\n",
@@ -71,7 +88,10 @@ def test_common_sources_include_the_full_candidate_set(project: tuple[Catalog, R
         "implementation.sv",
         "unrelated.sv",
     )
-    assert common.incdirs == (recipe.lockfile.parent / "headers",)
+    assert common.incdirs == (
+        recipe.lockfile.parent / "headers",
+        recipe.lockfile.parent / "common/include",
+    )
     assert common.defines == ("COMMON",)
     assert common.tops == ()
     overridden = rtl.source_list(catalog, recipe, "any_top")
@@ -127,12 +147,18 @@ def test_target_edits_sources_and_can_provide_multiple_tops(
     catalog, recipe = project
     sim = rtl.source_list(catalog, recipe, target="sim")
     assert tuple(path.name for path in sim.files) == (
+        "first_pkg.sv",
         "z_pkg.sv",
-        "a_pkg.sv",
-        "unrelated.sv",
+        "sim_pkg.sv",
         "model.sv",
+        "unrelated.sv",
         "tb_a.sv",
         "tb_b.sv",
+    )
+    assert sim.incdirs == (
+        recipe.lockfile.parent / "sim/prelude",
+        recipe.lockfile.parent / "common/include",
+        recipe.lockfile.parent / "sim/include",
     )
     assert sim.tops == ("tb_b", "tb_a")
     assert sim.defines == ("COMMON", "SIM")
@@ -151,12 +177,16 @@ def test_target_can_replace_the_sources_and_keep_the_packages(
 ) -> None:
     catalog, recipe = project
     minimal = rtl.source_list(catalog, recipe, target="minimal")
-    assert tuple(path.name for path in minimal.files) == ("z_pkg.sv", "a_pkg.sv", "model.sv")
+    assert tuple(path.name for path in minimal.files) == ("sim_pkg.sv", "model.sv")
     assert minimal.tops == ("model",)
     only = rtl.source_list(catalog, recipe, target="packages-only")
     assert tuple(path.name for path in only.files) == ("z_pkg.sv", "a_pkg.sv")
     assert only.tops == ()
-    assert only.incdirs == minimal.incdirs
+    assert minimal.incdirs == ()
+    assert only.incdirs == (
+        recipe.lockfile.parent / "headers",
+        recipe.lockfile.parent / "common/include",
+    )
     with pytest.raises(InvalidPackage, match="Unknown RTL target 'missing'"):
         rtl.source_list(catalog, recipe, target="missing")
 

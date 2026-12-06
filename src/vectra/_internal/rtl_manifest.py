@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+from glob import escape
 from pathlib import Path
 
 import yaml  # type: ignore[import-untyped]
@@ -16,14 +17,24 @@ HDL_SUFFIXES = {".sv", ".v"}
 _LISTED_HDL_SUFFIXES = HDL_SUFFIXES | {".svh"}
 
 
-class Target(BaseModel):
-    """Changes applied to the common files for one selected target."""
+class PathChanges(BaseModel):
+    """Add and exclude paths relative to a target's common input list."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    sources: list[Name] | None = None
-    include: list[Name] = Field(default_factory=list)
+    prepend: list[Name] = Field(default_factory=list)
+    add: list[Name] = Field(default_factory=list)
     exclude: list[Name] = Field(default_factory=list)
+
+
+class Target(BaseModel):
+    """Changes applied to the common inputs for one selected target."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    sources: list[Name] | PathChanges | None = None
+    packages: list[Name] | PathChanges | None = None
+    incdirs: list[Name] | PathChanges | None = None
     defines: list[Name] = Field(default_factory=list)
     tops: list[Name] = Field(default_factory=list)
 
@@ -71,38 +82,59 @@ class Sources(BaseModel):
         return self.targets[name]
 
     def compilation_files(self, root: Path, target: Target) -> tuple[Path, ...]:
-        """Apply replacement, additions and exclusions to the ordinary HDL files."""
-        base = (
-            _source_files(root, self.sources, self.exclude)
-            if target.sources is None
-            else _source_files(root, target.sources, ())
+        """Resolve ordinary HDL files for the selected target."""
+        return _target_paths(
+            root, self.sources, target.sources, _source_files, exclude=self.exclude
         )
-        additions = _source_files(root, target.include, ())
-        excluded = tuple(_paths(root, target.exclude, optional=True))
-        return tuple(path for path in dict.fromkeys((*base, *additions)) if _kept(path, excluded))
 
-    def package_files(self, root: Path) -> tuple[Path, ...]:
-        """Expand package files and globs in their declared order."""
-        paths = tuple(_paths(root, self.packages, glob_filter=Path.is_file))
-        if any(not path.is_file() for path in paths):
-            raise InvalidPackage(
-                f"HDL packages must name existing files in {root / SOURCES_MANIFEST}"
-            )
-        return paths
+    def package_files(self, root: Path, target: Target) -> tuple[Path, ...]:
+        """Resolve ordered package files for the selected target."""
+        return _target_paths(root, self.packages, target.packages, _package_files)
 
-    def include_dirs(self, root: Path) -> tuple[Path, ...]:
-        """Read the common include search path in its declared order."""
-        directories = tuple(_paths(root, self.incdirs, glob_filter=Path.is_dir))
-        if any(not path.is_dir() for path in directories):
-            raise InvalidPackage(f"Include paths must be directories in {root}")
-        return directories
+    def include_dirs(self, root: Path, target: Target) -> tuple[Path, ...]:
+        """Resolve the include search path for the selected target."""
+        return _target_paths(root, self.incdirs, target.incdirs, _include_dirs)
 
 
-def _source_files(root: Path, sources: Iterable[str], exclude: Iterable[str]) -> tuple[Path, ...]:
+def _target_paths(
+    root: Path,
+    common: list[str],
+    target: list[str] | PathChanges | None,
+    expand: Callable[[Path, Iterable[str]], Iterable[Path]],
+    *,
+    exclude: Iterable[str] = (),
+) -> tuple[Path, ...]:
+    if isinstance(target, list):
+        return tuple(dict.fromkeys(expand(root, target)))
+
     excluded = tuple(_paths(root, exclude, optional=True))
+    base = tuple(path for path in expand(root, common) if _kept(path, excluded))
+    if target is None:
+        return tuple(dict.fromkeys(base))
+
+    paths = (*expand(root, target.prepend), *base, *expand(root, target.add))
+    excluded = tuple(_paths(root, target.exclude, optional=True))
+    return tuple(path for path in dict.fromkeys(paths) if _kept(path, excluded))
+
+
+def _package_files(root: Path, entries: Iterable[str]) -> tuple[Path, ...]:
+    paths = tuple(_paths(root, entries, glob_filter=Path.is_file))
+    if any(not path.is_file() for path in paths):
+        raise InvalidPackage(f"HDL packages must name existing files in {root / SOURCES_MANIFEST}")
+    return paths
+
+
+def _include_dirs(root: Path, entries: Iterable[str]) -> tuple[Path, ...]:
+    directories = tuple(_paths(root, entries, glob_filter=Path.is_dir))
+    if any(not path.is_dir() for path in directories):
+        raise InvalidPackage(f"Include paths must be directories in {root}")
+    return directories
+
+
+def _source_files(root: Path, sources: Iterable[str]) -> tuple[Path, ...]:
     files = []
     for path in _paths(root, sources):
-        if not _kept(path, excluded):
+        if ".git" in path.parts:
             continue
         is_directory = path.is_dir()
         matches = sorted(path.rglob("*")) if is_directory else (path,)
@@ -112,7 +144,7 @@ def _source_files(root: Path, sources: Iterable[str], exclude: Iterable[str]) ->
             if (
                 resolved.suffix.lower() in suffixes
                 and resolved.is_file()
-                and _kept(resolved, excluded)
+                and ".git" not in resolved.parts
             ):
                 files.append(resolved)
     return tuple(files)
@@ -133,7 +165,7 @@ def _paths(
         path = Path(entry)
         if (root / path).exists():
             yield _absolute(root, path)
-        elif any(char in entry for char in "*?["):
+        elif escape(entry) != entry:
             base = Path(path.anchor) if path.is_absolute() else root
             pattern = path.relative_to(base) if path.is_absolute() else path
             yield from (

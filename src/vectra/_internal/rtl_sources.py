@@ -118,9 +118,9 @@ def _declared_sources(
     name = _target_name(record, target)
     root, manifest, models = _component_sources(graph, record)
     selected = manifest.select(name, record.ref)
-    return manifest.package_files(root), SourceList(
+    return manifest.package_files(root, selected), SourceList(
         files=models or manifest.compilation_files(root, selected),
-        incdirs=manifest.include_dirs(root),
+        incdirs=manifest.include_dirs(root, selected),
         defines=tuple(manifest.defines + selected.defines),
         tops=tuple(dict.fromkeys(selected.tops)),
     )

@@ -9,7 +9,7 @@ selects the design when it elaborates a top.
 
 A repository containing only HDL sources can use `sources: [.]`. The
 `sources` field accepts files, directories, and glob patterns. Directory
-entries collect `.v` and `.sv` files recursively. Use an explicit path or a
+entries such as `rtl` and `.` collect `.v` and `.sv` files recursively. Use an explicit path or a
 matching glob to compile a `.svh` header as an ordered input. When `sources`
 is omitted, Vectra uses the recipe directory.
 
@@ -28,10 +28,11 @@ defines: [PROJECT_IP]
 Vectra reads each list in order, expands each glob in sorted path order at
 its position, and keeps the first occurrence of each resolved path. The
 example puts the two explicitly listed RTL files before the glob's remaining
-files. The same ordering applies to a target's `sources` and `include` lists.
+files. The same ordering applies to path lists inside targets.
 
-Relative paths are interpreted from the manifest's directory. Absolute
-paths and globs can point to shared models and include directories. Package
+All relative paths, including those in targets and globs, start in the
+directory containing `sources.yaml`. Absolute paths and globs can point to
+shared models and include directories. Package
 globs select files and include directory globs select directories. Vectra
 places package files before the other HDL files, with dependency packages
 before their consumers' packages.
@@ -43,9 +44,9 @@ includes it when publishing.
 
 ## Targets
 
-Targets are optional. A target works on the common sources, applies its file
-additions and exclusions, and supplies compiler defines and zero or more
-top names. A simulation target can suggest several testbench tops.
+Targets are optional. Each target can change `sources`, `packages`, and
+`incdirs` independently, add compiler defines, and suggest one or more tops.
+A simulation target can name several testbench tops.
 
 ```yaml
 sources: [rtl]
@@ -57,23 +58,33 @@ targets:
     defines: [SYNTHESIS]
     tops: [soc]
   sim:
-    include: [tb, models/behavioral.sv]
-    exclude: [rtl/physical_model.sv]
+    sources:
+      prepend: [rtl/sim_defines.svh]
+      add: [tb, models/behavioral.sv]
+      exclude: [rtl/physical_model.sv]
+    packages:
+      add: ['tb/pkg/*_pkg.sv']
+    incdirs:
+      prepend: [tb/include]
+      exclude: [include]
     defines: [SIMULATION]
     tops: [soc_tb, bus_tb]
   minimal:
     sources: [rtl/minimal]
+    packages: [rtl/config_pkg.sv]
+    incdirs: []
     tops: [soc_min]
 ```
 
-- A target's `sources`, when present, replaces the common ordinary source list.
-- `include` adds files or directories. It can reintroduce an entry from the
-  common `exclude` list.
-- The target's `exclude` removes files or directories from the resulting
-  ordinary source list. Use `include` and `exclude` together to substitute an
-  implementation.
-- The declared `packages` and `incdirs` apply across targets. Target `defines`
-  join the common defines.
+- A list replaces that field's common entries. An empty list clears them.
+- Use `prepend` to add paths at the beginning and `add` to append paths.
+  The first occurrence of each path determines its position.
+- `exclude` applies after both additions. It accepts paths and globs.
+  For `sources`, additions can reintroduce a path excluded by the common
+  declaration. A path selected in two fields is excluded from each field
+  individually.
+- Target `defines` join the common defines.
+
 - Dependencies use their own default or published target. A target selected
   in a consumer controls that consumer's files.
 

@@ -1,8 +1,40 @@
 {
   "$defs": {
+    "PathChanges": {
+      "additionalProperties": false,
+      "description": "Add and exclude paths relative to a target's common input list.",
+      "properties": {
+        "prepend": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Prepend",
+          "type": "array"
+        },
+        "add": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Add",
+          "type": "array"
+        },
+        "exclude": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Exclude",
+          "type": "array"
+        }
+      },
+      "title": "PathChanges",
+      "type": "object"
+    },
     "Target": {
       "additionalProperties": false,
-      "description": "Changes applied to the common files for one selected target.",
+      "description": "Changes applied to the common inputs for one selected target.",
       "properties": {
         "sources": {
           "anyOf": [
@@ -14,27 +46,52 @@
               "type": "array"
             },
             {
+              "$ref": "#/$defs/PathChanges"
+            },
+            {
               "type": "null"
             }
           ],
           "default": null,
           "title": "Sources"
         },
-        "include": {
-          "items": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "title": "Include",
-          "type": "array"
+        "packages": {
+          "anyOf": [
+            {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/PathChanges"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Packages"
         },
-        "exclude": {
-          "items": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "title": "Exclude",
-          "type": "array"
+        "incdirs": {
+          "anyOf": [
+            {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/PathChanges"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Incdirs"
         },
         "defines": {
           "items": {
