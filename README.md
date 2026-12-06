@@ -59,6 +59,7 @@ Working from this repository requires Python 3.10 or later, uv, and a configured
 profile for Conan 2.35. Run `uv sync --frozen` to install the dependencies and
 configure a Conan remote for publishing.
 
+- [Project plan and architecture](docs/plan.md)
 - [Organizing a flow with Vectra](docs/flow-design.md)
 - [RTL source lists](docs/sources-yaml.md)
 - [Experimental stub flow with diagrams](docs/stub-flow.md)

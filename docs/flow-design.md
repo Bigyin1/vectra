@@ -1,67 +1,22 @@
 # Organizing a hardware flow with Vectra
 
-RTL, DFT insertion, synthesis, and physical implementation contribute to one
-hardware component. The teams can own separate repositories and publish their
-results at different times. Vectra connects those releases through Conan
-packages so each team can retrieve the inputs for its stage by reference.
+[Project plan](plan.md) · [Experimental stub flow](stub-flow.md)
 
 ## One component release across repositories
 
-The primary RTL package sets the component version and points to a Git commit.
-Declare the component's type in the primary recipe with `component_kind`. Its
-`RtlMetadata` describes the RTL top and target.
-Each downstream recipe declares the previous stage results it needs in
-`upstream`. Publication inherits the version and records the exact primary
-package revision, so a netlist or layout can be traced to the RTL release that
-produced it.
-
-For example, `acme.counter/1.0` is the primary package for a counter component.
-Its synthesis result can be published as `acme.counter.be.netlist/1.0`. The
-result records the primary package's exact Conan recipe revision. The flow
-defines each stage's package name and the artifacts it contains. Consumers can
-construct the stage reference from the component and release version.
-
-```mermaid
----
-config:
-  layout: elk
-  flowchart:
-    curve: linear
-  elk:
-    lineHops: arc
----
-flowchart LR
-    subgraph rtl_repo["RTL repository"]
-        rtl["Primary RTL package"]
-    end
-    subgraph dft_repo["DFT repository"]
-        dft["DFT-ready RTL"]
-        scan["Scan Tcl"]
-    end
-    subgraph be_repo["Backend repository"]
-        synth["Synthesis netlist"]
-        route["Backend result"]
-    end
-    rtl --> dft --> synth --> scan --> route
-    synth --> route
-```
-
-Arrows point from a published package to its consumer. The RTL package can
-already serve simulation and lint before the physical results are published.
+Start with an `RtlRecipe` in the primary component's `conanfile.py`. Set
+`component_kind` there and use `RtlMetadata` to declare the RTL top and target
+when the component needs them. In each downstream recipe, put the stage
+results the tool consumes in `upstream`.
+[Primary RTL recipe](../examples/stub-flow/projects/soc/rtl/conanfile.py) ·
+[Synthesis recipe](../examples/stub-flow/projects/soc/backend/synth/conanfile.py)
 
 ## Shared dependencies and stage inputs
 
-Declare dependencies that the component shares in the primary recipe's
-`requires_packages`. These might be soft IP, hard macros, a technology library,
-or compiled memory. Downstream stages get the same selections through
-`upstream`. Each stage can declare its own requirements, such as a package of
-Tcl scripts for synthesis.
-
-Keep a `conan.lock` alongside each published recipe. CI uses it to resolve
-inputs. Publication records exact revisions of the upstream packages, private
-stage dependencies, and shared requirements of the primary package. A later
-stage can therefore use the technology library selected by the RTL release
-even if it runs from a separate repository.
+Put shared inputs such as soft IP, macros, and the technology library in the
+primary recipe's `requires_packages`. Put dependencies like synthesis-only
+Tcl scripts in the stage recipe's own `requires_packages`. Keep a
+`conan.lock` alongside each recipe used in CI.
 
 `recipe.dependency_packages(catalog)` resolves the locked graph and returns the
 artifacts of the recipe's direct `upstream` and `requires_packages` inputs. For
@@ -72,15 +27,7 @@ local files.
 Conan recipe references (`name/version#RREV`) select dependencies and appear
 in lockfiles. Fetched artifacts expose the full Conan binary reference
 (`name/version#RREV:package_id#PREV`) as `Record.binary_ref`. Pass that reference
-to `Catalog.get()` to retrieve the exact binary. Vectra stores its metadata under
-`vectra` in the exported `conandata.yml`.
-
-Each package name and version allows one recipe revision and one binary.
-Retrying with the same full Conan reference succeeds. A change to an already
-published result requires a new component version. Later stages can publish
-their first results under the existing version. Serialize publishing jobs for
-the same release in CI because the registry checks and upload are separate
-operations.
+to `Catalog.get()` to retrieve the exact binary.
 
 Use `Catalog.get_result(primary_ref, result_ref)` to read a stage result with
 its lineage verified. Pass the exact primary recipe reference and the
@@ -89,11 +36,9 @@ views from its own primary package. Use `conan list` to browse the registry.
 
 ## Tool inputs from the same component graph
 
-The primary package declares available dependencies. `sources.yaml` describes
-the common HDL files, package compilation order, and include directories.
-Targets can change the files, add defines, and suggest tops. The flow passes
-the assembled paths to the EDA tool, which elaborates the selected top.
-[RTL source lists](sources-yaml.md)
+Use `source_list()` to assemble the HDL paths, include directories, and
+defines for the tool. A target can suggest tops, or the RTL CLI can take
+an explicit top for a local invocation. [RTL source lists](sources-yaml.md)
 
 Functional simulation can import a hard macro or compiled memory's behavioral
 RTL model. For physical lint, the flow can exclude macro RTL branches and
@@ -131,16 +76,12 @@ flowchart LR
     abstract --> lint
 ```
 
-A technology library or each compiled memory configuration can have its own
-primary package. Its RTL models are available as package artifacts.
-A compiled memory's model and physical files describe the same configuration.
-
 ## Publishing and local development
 
-The flow owns the tool calls and the stage graph. Its Python CLI reads the
-recipe, resolves inputs through Vectra, and passes paths and options to the
-tool. CI publishes the resulting files with the stage recipe. The next team
-consumes the exact package through its own `upstream` declaration.
+Run the tool locally to inspect its outputs. In release CI, call
+`PackageRecipe.publish()` with the files produced by the stage. Serialize
+publishing jobs for the same release because the registry check and upload
+are separate operations.
 
 Small outputs can be stored in the Conan package. To reference an output on
 shared storage such as NFS, pass its absolute path in `PackageRecipe.publish()`
@@ -154,6 +95,3 @@ check out the repository, then registers the recipe's directory. Packages
 from the same repository and commit can share one checkout. CI publication
 uses released inputs from the registry.
 [Workspace CLI example](stub-flow.md#running-the-example)
-
-The example flow shows the package recipes, Python stage implementations, and
-commands for RTL, DFT, and backend teams. [Experimental stub flow](stub-flow.md)
