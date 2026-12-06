@@ -7,21 +7,26 @@ from unittest.mock import patch
 
 import pytest
 
-from vectra._internal.dependency_graph import Graph
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish
+from tests.graph_helpers import Graph
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage, NotFound
-from vectra.api.records import LocalRecord, Record, Ref
+from vectra.api.records import Record, Ref
 from vectra.testing import LocalServer
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_published_graph_has_an_exact_root_without_a_consumer_node(catalog: Catalog) -> None:
-    leaf = catalog.publish(
-        FIXTURE_RECIPE, LocalRecord(Ref.from_fields("soc", "leaf", "rtl", "default", "1.0"))
-    )
-    root = catalog.publish(
+    leaf = publish(
+        catalog,
         FIXTURE_RECIPE,
-        LocalRecord(Ref.from_fields("soc", "top", "rtl", "default", "1.0")),
+        PackageInput(Ref.from_fields("soc", "leaf", "rtl", "default", "1.0")),
+    )
+    root = publish(
+        catalog,
+        FIXTURE_RECIPE,
+        PackageInput(Ref.from_fields("soc", "top", "rtl", "default", "1.0")),
         dependencies=(leaf.ref,),
     )
     graph = Graph(catalog, root.ref.without_revision())
@@ -45,17 +50,19 @@ def test_published_tree_installs_root_and_dependencies_in_one_batch(
 ) -> None:
     artifact = tmp_path / "report"
     artifact.write_text("data")
-    leaf = catalog.publish(
+    leaf = publish(
+        catalog,
         FIXTURE_RECIPE,
-        LocalRecord(
+        PackageInput(
             Ref.from_fields("soc", "leaf", "rtl", "default", "1.0"),
             source=checkout,
             files={"report": artifact},
         ),
     )
-    root = catalog.publish(
+    root = publish(
+        catalog,
         FIXTURE_RECIPE,
-        LocalRecord(
+        PackageInput(
             Ref.from_fields("soc", "top", "rtl", "default", "1.0"),
             source=checkout,
             files={"report": artifact},
@@ -84,15 +91,16 @@ def test_published_tree_installs_root_and_dependencies_in_one_batch(
 def test_published_graph_and_lock_keep_the_root_revision(catalog: Catalog, tmp_path: Path) -> None:
     artifact = tmp_path / "report"
     artifact.write_text("first")
-    local = LocalRecord(
+    local = PackageInput(
         Ref.from_fields("soc", "top", "rtl", "default", "1.0"),
         files={"report": artifact},
     )
-    first = catalog.publish(FIXTURE_RECIPE, local)
+    first = publish(catalog, FIXTURE_RECIPE, local)
     graph = Graph(catalog, first.ref.without_revision())
     lock = graph.create_lockfile(tmp_path / "stored.lock")
     artifact.write_text("second")
-    second = catalog.publish(FIXTURE_RECIPE, local)
+    local.payload = {"generation": 2}
+    second = publish(catalog, FIXTURE_RECIPE, local, seed=True)
     assert second.ref != first.ref
     assert Graph(catalog, first.ref.without_revision()).record.ref == second.ref
     assert Graph(catalog, first.ref.without_revision(), lockfile=lock).record.ref == first.ref
@@ -107,11 +115,11 @@ def test_published_graph_and_lock_keep_the_root_revision(catalog: Catalog, tmp_p
 def test_recipe_changes_preserve_published_recipe_readability(
     catalog: Catalog, tmp_path: Path
 ) -> None:
-    local = LocalRecord(Ref.from_fields("soc", "top", "rtl", "default", "1.0"))
-    first = catalog.publish(FIXTURE_RECIPE, local)
+    local = PackageInput(Ref.from_fields("soc", "top", "rtl", "default", "1.0"))
+    first = publish(catalog, FIXTURE_RECIPE, local)
     recipe = tmp_path / "conanfile.py"
     recipe.write_text(FIXTURE_RECIPE.read_text() + "\n# Recipe documentation changed.\n")
-    second = catalog.publish(recipe, local)
+    second = publish(catalog, recipe, local, seed=True)
     assert first.ref != second.ref
     assert catalog.info(first.ref) == first
     assert Graph(catalog, first.ref).records == (first,)

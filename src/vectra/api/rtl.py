@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -17,35 +17,35 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class SourceList:
-    """Absolute paths in dependency order, with stable deduplication within each group."""
+    """HDL paths and compiler options prepared for an EDA tool.
 
-    pkg_src: tuple[Path, ...]
-    rtl_src: tuple[Path, ...]
-    model_src: tuple[Path, ...]
-    incdirs: tuple[Path, ...]
-    defines: tuple[str, ...]
+    ``files`` starts with the SystemVerilog package files. Within each
+    component, referenced packages precede the files that use them.
+    The tool selects the design from these files using the requested ``tops``.
+    """
+
+    files: tuple[Path, ...]
+    incdirs: tuple[Path, ...] = ()
+    defines: tuple[str, ...] = ()
     macros: tuple[Ref, ...] = ()
-
-    @property
-    def files(self) -> tuple[Path, ...]:
-        """All files in compilation order, starting with HDL packages."""
-        return tuple(dict.fromkeys((*self.pkg_src, *self.rtl_src, *self.model_src)))
-
-
-RtlKind = ComponentKind
+    tops: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class RtlMetadata:
-    """RTL package kind, default top module, and ordered default targets.
+    """Default RTL top module and target.
 
-    A published hard macro or compiled memory fixes its top and targets to match its layout.
+    A published hard macro or compiled memory fixes its top and target to match its layout.
     A local recipe or a soft IP package allows callers to choose them per source list.
     """
 
-    kind: ComponentKind
     top: str | None = None
-    targets: tuple[str, ...] = ()
+    target: str | None = None
+
+    def __post_init__(self) -> None:
+        for name, value in (("top", self.top), ("target", self.target)):
+            if value is not None and (not isinstance(value, str) or not value):
+                raise InvalidPackage(f"RTL {name} must be a non-empty string")
 
 
 class RtlPackage:
@@ -56,18 +56,18 @@ class RtlPackage:
     """
 
     def __init__(self, record: Record) -> None:
-        from .._internal.rtl import RtlConfiguration, is_packaged_rtl
+        from .._internal.rtl.metadata import is_packaged_rtl, read_rtl_metadata
 
         git_rtl = record.ref.team in (None, "rtl") and record.has_source
         if not (git_rtl or is_packaged_rtl(record)):
             raise InvalidPackage(f"{record.ref} is not an RTL source package")
         self._record = record
-        config = RtlConfiguration.from_payload(record.payload)
-        self._metadata = (
-            RtlMetadata(RtlKind(config.kind), config.top, tuple(config.targets))
-            if config is not None
-            else None
-        )
+        self._metadata = read_rtl_metadata(record.payload)
+
+    @property
+    def component_kind(self) -> ComponentKind | None:
+        """The kind of the component that owns this RTL package."""
+        return self._record.component_kind
 
     @property
     def ref(self) -> Ref:
@@ -115,16 +115,39 @@ class RtlPackage:
         catalog: Catalog,
         module: str | None = None,
         *,
-        targets: Iterable[str] | None = None,
+        target: str | None = None,
         exclude_macros: bool = False,
         lockfile: Path | None = None,
     ) -> SourceList:
         """Resolve this release's source list, optionally using the consumer's lockfile."""
         from .._internal.dependency_graph import Graph
-        from .._internal.rtl_sources import resolve_sources
+        from .._internal.rtl.inputs import resolve_sources
 
         graph = Graph(catalog, self.ref, lockfile=lockfile)
-        return resolve_sources(graph, module, targets=targets, exclude_macros=exclude_macros)
+        return resolve_sources(graph, module, target, exclude_macros=exclude_macros)
+
+    def physical_dependencies(
+        self,
+        catalog: Catalog,
+        *,
+        lockfile: Path | None = None,
+        include_technology: bool = True,
+    ) -> tuple[tuple[Ref, ...], tuple[Record, ...]]:
+        """Resolve macro references and optionally fetch direct technology libraries.
+
+        Macros are identified from metadata. The flow selects their physical
+        results separately using the macro references and its stage coordinates.
+        """
+        from .._internal.dependency_graph import Graph
+        from .._internal.rtl.inputs import macro_dependencies
+
+        graph = Graph(catalog, self.ref, lockfile=lockfile)
+        libraries = tuple(
+            graph.artifact(record.ref)
+            for record in graph.dependencies()
+            if include_technology and record.component_kind is ComponentKind.TECHLIB
+        )
+        return macro_dependencies(graph), libraries
 
 
 def source_list(
@@ -132,22 +155,27 @@ def source_list(
     project: PackageRecipe | Ref,
     top: str | None = None,
     *,
-    targets: Iterable[str] | None = None,
+    target: str | None = None,
     exclude_macros: bool = False,
 ) -> SourceList:
     """Generate the source list of a local recipe or published RTL package.
 
-    Working recipes require their checked-in lockfile. With ``exclude_macros``,
-    macro branches stop at their RTL package; shared modules reachable along other
-    paths still contribute files. ``SourceList.macros`` gives their exact references.
-    Published hard macros and compiled memories fix their top module and targets.
-    Each module in this list must use one effective target set across all imports.
+    Working recipes require their checked-in lockfile. The selected target
+    changes the working component's declared files and compiler options. An
+    explicit top overrides the suggested tops and leaves the files intact.
+
+    With ``exclude_macros``, macro branches contribute their exact references.
+    Shared inputs reachable along another branch still contribute files.
+    Published hard macros and compiled memories fix their top module and target.
     """
     from .._internal.dependency_graph import Graph
-    from .._internal.rtl_sources import resolve_sources
+    from .._internal.rtl.inputs import resolve_sources
 
-    graph = Graph(catalog, project) if isinstance(project, Ref) else project._resolve(catalog)
-    return resolve_sources(graph, top, targets=targets, exclude_macros=exclude_macros)
+    if isinstance(project, Ref):
+        return resolve_sources(Graph(catalog, project), top, target, exclude_macros=exclude_macros)
+    return resolve_sources(
+        project._resolve(catalog), top, target, exclude_macros=exclude_macros, recipe=project
+    )
 
 
 def testbench_sources(
@@ -155,39 +183,18 @@ def testbench_sources(
     project: RtlRecipe,
     module: str | None = None,
     *,
-    targets: Iterable[str] | None = None,
+    target: str | None = None,
 ) -> dict[str, SourceList]:
-    """Resolve one or all local modules marked ``testbench: true``.
+    """Prepare a separate invocation for an explicit top or each target top."""
+    from .._internal.rtl.inputs import resolve_testbenches
 
-    Omitting the module selects all testbenches in name order. Each gets an
-    independent source list using the same resolved Conan dependencies.
-    """
-    from .._internal.rtl_sources import resolve_testbenches
-
-    return resolve_testbenches(catalog, project, module, targets=targets)
-
-
-def macro_artifacts(
-    catalog: Catalog, sources: SourceList, artifact_type: str
-) -> tuple[Record, ...]:
-    """Fetch one artifact package per macro in the source list.
-
-    Match the artifact type and exact primary reference. A compiled memory can
-    supply the requested type directly from its primary package.
-    Packaged files are downloaded individually. Paths to packaged and external
-    files, including NFS paths, are available through Record.files.
-    """
-    from .._internal.rtl_sources import resolve_macro_artifacts
-
-    return resolve_macro_artifacts(catalog, sources, artifact_type)
+    return resolve_testbenches(project._resolve(catalog), project, module, target)
 
 
 __all__ = [
-    "RtlKind",
     "RtlMetadata",
     "RtlPackage",
     "SourceList",
-    "macro_artifacts",
     "source_list",
     "testbench_sources",
 ]

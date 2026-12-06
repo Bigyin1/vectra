@@ -7,12 +7,13 @@ from pathlib import Path
 
 import pytest
 
-from vectra._internal.dependency_graph import Graph
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish, registry_refs
+from tests.graph_helpers import Graph
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
-from vectra.api.query import SearchQuery
-from vectra.api.records import LocalRecord, Ref
+from vectra.api.records import Ref
 from vectra.testing import local_server
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 @pytest.fixture
@@ -25,14 +26,14 @@ def test_one_reference_can_be_used_with_distinct_catalogs(
     catalog: Catalog, other_catalog: Catalog
 ) -> None:
     ref = Ref("soc.cpu.rtl.default/1.0")
-    first = catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, {"origin": "first"}))
-    second = other_catalog.publish(FIXTURE_RECIPE, LocalRecord(ref, {"origin": "second"}))
+    first = publish(catalog, FIXTURE_RECIPE, PackageInput(ref, {"origin": "first"}))
+    second = publish(other_catalog, FIXTURE_RECIPE, PackageInput(ref, {"origin": "second"}))
     assert catalog.info(ref).payload == {"origin": "first"}
     assert other_catalog.get(ref).payload == {"origin": "second"}
     assert Graph(catalog, ref).record.ref == first.ref
     assert Graph(other_catalog, ref).record.ref == second.ref
-    assert catalog.search(SearchQuery())[0].ref == first.ref
-    assert other_catalog.search_refs(SearchQuery()) == (second.ref,)
+    assert registry_refs(catalog)[0] == first.ref
+    assert registry_refs(other_catalog) == (second.ref,)
     assert ref == Ref(str(ref)) and hash(ref) == hash(Ref(str(ref)))
 
 

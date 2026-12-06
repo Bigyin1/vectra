@@ -10,11 +10,13 @@ from typing import Literal
 
 from dulwich import porcelain
 
-from vectra._internal.dependency_graph import Graph
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish
+from tests.graph_helpers import Graph
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
-from vectra.api.records import LocalRecord, Record, Ref
+from vectra.api.records import Record, Ref
 from vectra.testing import LocalServer
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 Shape = Literal["chain", "wide", "shared"]
 Content = Literal["metadata", "files", "scm", "mixed"]
@@ -28,7 +30,7 @@ class Dataset:
     edges: tuple[tuple[Ref, Ref], ...]
 
     def resolve(self, catalog: Catalog, *, lockfile: Path | None = None) -> Graph:
-        root = LocalRecord(Ref(f"{self.namespace}.local.rtl.default/1.0"))
+        root = PackageInput(Ref(f"{self.namespace}.local.rtl.default/1.0"))
         return Graph(
             catalog,
             root,
@@ -40,7 +42,7 @@ class Dataset:
         assert {record.ref for record in graph.records if record.ref.revision} == {
             record.ref for record in self.records
         }
-        expected = {*self.edges, *((graph.record.ref, ref) for ref in self.roots)}
+        expected = {*self.edges, *((graph.root_ref, ref) for ref in self.roots)}
         assert set(graph.edges) == expected
 
 
@@ -80,7 +82,8 @@ class Registry:
             edges: list[tuple[Ref, Ref]] = []
             for index in range(size):
                 requirements = self._requirements(shape, records)
-                record = self.publisher.publish(
+                record = publish(
+                    self.publisher,
                     FIXTURE_RECIPE,
                     self._record(namespace, index, content),
                     dependencies=requirements,
@@ -91,9 +94,9 @@ class Registry:
             self.datasets[key] = Dataset(namespace, tuple(records), roots, tuple(edges))
         return self.datasets[key]
 
-    def _record(self, namespace: str, index: int, content: Content) -> LocalRecord:
+    def _record(self, namespace: str, index: int, content: Content) -> PackageInput:
         kind = ("files", "scm", "both")[index % 3] if content == "mixed" else content
-        return LocalRecord(
+        return PackageInput(
             Ref(f"{namespace}.node{index:03}.rtl.default/1.0"),
             payload={"index": index},
             source=self.source if kind in {"scm", "both"} else None,

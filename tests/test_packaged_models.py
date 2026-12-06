@@ -1,18 +1,23 @@
 """Resolve RTL models embedded in a component package or available on shared storage."""
 
-import json
 from pathlib import Path
 
 import pytest
+import yaml  # type: ignore[import-untyped]
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_git import git_repository, git_upstream
+from tests.fixture_publication import publish
+from tests.graph_helpers import Graph
 from tests.helpers import locked_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
-from vectra._internal.dependency_graph import Graph
+from tests.sandbox import Sandbox
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
-from vectra.api.records import ComponentKind, LocalRecord, Ref
-from vectra.api.rtl import RtlMetadata, RtlPackage, source_list
-from vectra.testing import LocalServer, Sandbox, git_repository, git_upstream
+from vectra.api.records import ComponentKind, Ref
+from vectra.api.rtl import RtlPackage, source_list
+from vectra.testing import LocalServer
 
 _TECH = Ref("demo.techlib.tech.library/1.0")
 
@@ -22,46 +27,38 @@ def _publish_techlib(catalog: Catalog, directory: Path, shared: Path) -> Ref:
         directory,
         _TECH,
         "    track_sources = False\n"
-        "    rtl = RtlMetadata(RtlKind.TECHLIB)\n"
+        "    component_kind = ComponentKind.TECHLIB\n"
         "    artifacts = {\n"
-        "        'rtl/modules.yml': 'rtl/modules.yml',\n"
         "        'rtl/support.sv': 'rtl/support.sv',\n"
         "    }\n",
     )
     rtl = directory / "rtl"
     rtl.mkdir()
-    (rtl / "modules.yml").write_text(f"""modules:
-  stdcells:
-    exported: true
-    rtl_src:
-      - support.sv
-      - {{path: '{shared / "stdcells.sv"}', when: SIM}}
-    incdirs: ['{shared / "include"}']
+    (rtl / "sources.yaml").write_text(f"""sources: [support.sv, '{shared / "stdcells.sv"}']
+incdirs: ['{shared / "include"}']
 """)
     (rtl / "support.sv").write_text("module support; endmodule\n")
 
     recipe = locked_recipe(catalog, path)
-    record = recipe.record
-    record.files.update(
-        {"rtl/stdcells.sv": shared / "stdcells.sv", "stdcells.gds": shared / "stdcells.gds"}
-    )
-    record.external_names = frozenset({"rtl/stdcells.sv", "stdcells.gds"})
-    return recipe.publish(catalog, record=record).ref
+    external = {"rtl/stdcells.sv": shared / "stdcells.sv", "stdcells.gds": shared / "stdcells.gds"}
+    return recipe.publish(
+        catalog, files={**recipe._declared_files(), **external}, external_names=frozenset(external)
+    ).ref
 
 
 @pytest.mark.conan_remote
-def test_external_library_models_use_the_standard_modules_import(
+def test_external_library_models_participate_in_the_source_list(
     catalog: Catalog, conan_server: LocalServer, tmp_path: Path
 ) -> None:
     shared = tmp_path / "shared"
     (shared / "include").mkdir(parents=True)
-    (shared / "stdcells.sv").write_text("module stdcells; endmodule\n")
+    (shared / "stdcells.sv").write_text("module stdcells; support cells(); endmodule\n")
     (shared / "stdcells.gds").write_bytes(b"shared layout")
     techlib = _publish_techlib(catalog, tmp_path / "techlib", shared)
 
-    exported = catalog._client.cache_path(str(techlib)) / "record.json"
-    assert set(json.loads(exported.read_text())["file_digests"]) == {
-        "rtl/modules.yml",
+    exported = catalog._client.cache_path(str(techlib)) / "conandata.yml"
+    assert set(yaml.safe_load(exported.read_text())["vectra"]["files"]) == {
+        "rtl/sources.yaml",
         "rtl/support.sv",
     }
 
@@ -70,21 +67,20 @@ def test_external_library_models_use_the_standard_modules_import(
     path = write_rtl_recipe(
         root, Ref("demo.test/1.0"), '    requires_packages = ("demo.techlib.tech.library/1.0",)\n'
     )
-    (root / "modules.yml").write_text("""modules:
-  top:
-    deps:
-      external:
-        - {name: demo.techlib, imports: [stdcells], targets: [SIM]}
-""")
+    (root / "top.sv").write_text("module top; stdcells cells(); endmodule\n")
     project = locked_recipe(reader, path)
-    package = reader.get_result(techlib, "library")
-    assert RtlPackage(package).metadata == RtlMetadata(ComponentKind.TECHLIB)
+    package = reader.get_result(techlib, techlib.without_revision())
+    assert RtlPackage(package).component_kind is ComponentKind.TECHLIB
     assert package.source is None
     assert package.files["rtl/stdcells.sv"] == shared / "stdcells.sv"
     assert package.files["stdcells.gds"] == shared / "stdcells.gds"
 
     sources = source_list(reader, project, "top", exclude_macros=True)
-    assert sources.files == (package.files["rtl/support.sv"], shared / "stdcells.sv")
+    assert sources.files == (
+        package.files["rtl/support.sv"],
+        shared / "stdcells.sv",
+        root / "top.sv",
+    )
     assert sources.incdirs == (shared / "include",)
     assert sources.macros == ()
 
@@ -98,12 +94,15 @@ def test_external_library_models_use_the_standard_modules_import(
     ("coordinates", "fields"),
     [
         pytest.param(
-            "demo.soc/1.0", "    rtl = RtlMetadata(RtlKind.HARD_MACRO, top='soc')\n", id="rtl"
+            "demo.soc/1.0",
+            "    component_kind = ComponentKind.HARD_MACRO\n    rtl = RtlMetadata(top='soc')\n",
+            id="rtl",
         ),
         pytest.param(
             "demo.sram.mem.result/1.0",
             "    track_sources = False\n"
-            "    rtl = RtlMetadata(RtlKind.COMPILED_MEMORY, top='sram')\n",
+            "    component_kind = ComponentKind.COMPILED_MEMORY\n"
+            "    rtl = RtlMetadata(top='sram')\n",
             id="memory",
         ),
     ],
@@ -120,7 +119,10 @@ def test_primary_pins_its_technology_library_from_its_lockfile(
     recipe = locked_recipe(catalog, path)
     if recipe.track_sources:
         git_upstream(git_repository(path.parent), tmp_path / "origin.git")
-    newer = _publish_techlib(catalog, tmp_path / "new-library", tmp_path / "shared-new")
+    library = PackageInput(
+        Ref("demo.techlib.tech.library/2.0"), component_kind=ComponentKind.TECHLIB
+    )
+    newer = publish(catalog, FIXTURE_RECIPE, library).ref
     assert original != newer
 
     for dependencies in ((), (original, Ref("demo.undeclared/1.0"))):
@@ -135,7 +137,7 @@ def test_primary_pins_its_technology_library_from_its_lockfile(
     with pytest.raises(Conflict):
         Graph(
             catalog,
-            LocalRecord(Ref("demo.consumer/1.0")),
+            PackageInput(Ref("demo.consumer/1.0")),
             dependencies=(primary.ref, newer),
         )
 
@@ -161,3 +163,27 @@ def test_component_dependencies_download_only_matching_packages(
     assert selected.files["technology.lef"].read_text() == "library"
     assert trace.package_downloads == 1
     assert trace.source_clones == 0
+
+
+@pytest.mark.conan_remote
+def test_external_memory_model_needs_no_source_manifest(catalog: Catalog, tmp_path: Path) -> None:
+    compiled = tmp_path / "compiler-output"
+    compiled.mkdir()
+    model = compiled / "model.sv"
+    model.write_text("module memory; endmodule\n")
+    (compiled / "unpublished.sv").write_text("module memory; endmodule\n")
+    recipe = locked_recipe(
+        catalog,
+        write_rtl_recipe(
+            tmp_path / "memory",
+            Ref("demo.memory.mem.result/1.0"),
+            "    track_sources = False\n"
+            "    component_kind = ComponentKind.COMPILED_MEMORY\n"
+            "    rtl = RtlMetadata(top='memory')\n",
+        ),
+    )
+    published = recipe.publish(
+        catalog, files={"rtl/memory.sv": model}, external_names=frozenset({"rtl/memory.sv"})
+    )
+    assert published.file_names == ("rtl/memory.sv",)
+    assert RtlPackage(published).sources(catalog).files == (model,)

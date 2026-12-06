@@ -13,7 +13,10 @@ jobs:
         with:
           version: "0.13.4"
       - run: uv sync --frozen
-      - run: make check unit build
+      - run: uv run --frozen ruff check .
+      - run: uv run --frozen ruff format --check .
+      - run: uv run --frozen mypy
+      - run: uv build
   integration:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -23,8 +26,7 @@ jobs:
         with:
           version: "0.13.4"
       - run: uv sync --frozen
-      - run: uv run --frozen pytest -m 'not conan_remote and not performance' --cov=vectra
-      - run: uv run --frozen pytest -m 'conan_remote and not performance' --cov=vectra --cov-append --cov-fail-under=95
+      - run: uv run --frozen pytest --cov=vectra --cov-fail-under=95
   performance:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -34,7 +36,8 @@ jobs:
         with:
           version: "0.13.4"
       - run: uv sync --frozen
-      - run: make performance
+      - run: mkdir -p .benchmarks
+      - run: uv run --frozen pytest tests/performance -m performance --benchmark-json=.benchmarks/results.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -7,42 +7,46 @@ from pathlib import Path
 
 import pytest
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish
+from tests.graph_helpers import Graph
 from tests.helpers import local_record
-from vectra._internal.dependency_graph import Graph
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage
-from vectra.api.records import LocalRecord, Record, Ref
-from vectra.testing.catalog import FIXTURE_RECIPE
+from vectra.api.records import Record, Ref
 
 
 def test_project_lock_pins_publication_and_installation(
     tmp_path: Path, *, catalog: Catalog
 ) -> None:
     catalog = Catalog(catalog._client.home)
-    dependency = catalog.publish(
-        FIXTURE_RECIPE, local_record(Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0")))
+    dependency = publish(
+        catalog,
+        FIXTURE_RECIPE,
+        local_record(Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))),
     )
     artifact = tmp_path / "cpu.lib"
     artifact.write_text("library(cpu) {}")
     project = Graph(
         catalog,
-        LocalRecord(Ref.from_fields("soc", "cpu", "be", "lib-lef", "4.0")),
+        PackageInput(Ref.from_fields("soc", "cpu", "be", "lib-lef", "4.0")),
         dependencies=(dependency.ref,),
     )
     lockfile = project.create_lockfile(tmp_path / "project/conan.lock")
     original_lock = lockfile.read_bytes()
-    local = project.record
-    assert isinstance(local, LocalRecord)
-    record = catalog.publish(
+    local = PackageInput(project.root_ref)
+    record = publish(
+        catalog,
         FIXTURE_RECIPE,
         replace(local, files={"cpu.lib": artifact}),
         dependencies=project.requirements,
         lockfile=lockfile,
     )
     assert tuple(record.files) == ("cpu.lib",)
-    recipe = catalog._package(project.record.ref).recipe().directory
+    recipe = catalog._package(project.root_ref).recipe().directory
     assert not (recipe / "conan.lock").exists()
-    assert tuple(sorted(project.edges)) == ((project.record.ref, dependency.ref),)
+    assert tuple(sorted(project.edges)) == ((project.root_ref, dependency.ref),)
     installed = catalog.get(record.ref)
     assert installed.files["cpu.lib"].read_text() == artifact.read_text()
     assert "conan.lock" not in installed.files
@@ -59,10 +63,13 @@ def test_conan_validates_the_supplied_project_lockfile(
     tmp_path: Path, damage: str, exception: type[Exception], *, catalog: Catalog
 ) -> None:
     catalog = Catalog(catalog._client.home)
-    rtl = catalog.publish(
-        FIXTURE_RECIPE, local_record(Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0")))
+    rtl = publish(
+        catalog,
+        FIXTURE_RECIPE,
+        local_record(Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))),
     )
-    macro = catalog.publish(
+    macro = publish(
+        catalog,
         FIXTURE_RECIPE,
         local_record(Record(Ref.from_fields("soc", "cpu", "be", "lib-lef", "4.0"))),
         dependencies=(rtl.ref,),
@@ -81,8 +88,7 @@ def test_conan_validates_the_supplied_project_lockfile(
         )
     else:
         lockfile.write_text("not a Conan lockfile\n")
-    local = project.record
-    assert isinstance(local, LocalRecord)
+    local = PackageInput(project.root_ref)
     with pytest.raises(exception):
         Graph(catalog, local, dependencies=project.requirements, lockfile=lockfile)
     assert catalog.get(macro.ref) == macro
@@ -94,8 +100,8 @@ def test_empty_project_lockfile(tmp_path: Path, *, catalog: Catalog) -> None:
     project = Graph(catalog, local_record(root))
     lockfile = project.create_lockfile(tmp_path / "empty/conan.lock")
     empty_lock = lockfile.read_bytes()
-    root = catalog.publish(FIXTURE_RECIPE, local_record(root), lockfile=lockfile)
-    assert project.records == (local_record(root),)
+    root = publish(catalog, FIXTURE_RECIPE, local_record(root), lockfile=lockfile)
+    assert project.root_ref == root.ref.without_revision() and project.records == ()
     consumer = Record(Ref.from_fields("soc", "consumer", "rtl", "default", "1.0"))
     Graph(catalog, local_record(consumer), dependencies=(root.ref,)).create_lockfile(lockfile)
     project.create_lockfile(lockfile)
@@ -104,9 +110,9 @@ def test_empty_project_lockfile(tmp_path: Path, *, catalog: Catalog) -> None:
 
 @pytest.mark.parametrize("published", [False, True])
 def test_explicit_lockfile_must_exist(catalog: Catalog, tmp_path: Path, published: bool) -> None:
-    dependency = LocalRecord(Ref("soc.cpu.rtl.default/1.0"))
-    first = catalog.publish(FIXTURE_RECIPE, dependency)
-    root = dependency.ref if published else LocalRecord(Ref("soc.top.rtl.default/1.0"))
+    dependency = PackageInput(Ref("soc.cpu.rtl.default/1.0"))
+    first = publish(catalog, FIXTURE_RECIPE, dependency)
+    root = dependency.ref if published else PackageInput(Ref("soc.top.rtl.default/1.0"))
     requirements = () if published else (dependency.ref,)
     path = tmp_path / "new-project/project.lock"
     with pytest.raises(InvalidPackage, match="Lockfile doesn't exist"):
@@ -114,7 +120,7 @@ def test_explicit_lockfile_must_exist(catalog: Catalog, tmp_path: Path, publishe
     assert not path.exists()
     Graph(catalog, root, dependencies=requirements).create_lockfile(path)
     dependency.payload = {"generation": 2}
-    second = catalog.publish(FIXTURE_RECIPE, dependency)
+    second = publish(catalog, FIXTURE_RECIPE, dependency, seed=True)
     assert second.ref != first.ref
     assert (
         Graph(catalog, root, dependencies=requirements, lockfile=path).info(dependency.ref).ref
@@ -126,4 +132,4 @@ def test_an_existing_directory_cannot_be_ignored_as_a_missing_lockfile(
     catalog: Catalog, tmp_path: Path
 ) -> None:
     with pytest.raises(CatalogError):
-        Graph(catalog, LocalRecord(Ref("soc.top.rtl.default/1.0")), lockfile=tmp_path)
+        Graph(catalog, PackageInput(Ref("soc.top.rtl.default/1.0")), lockfile=tmp_path)

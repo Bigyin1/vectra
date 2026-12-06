@@ -2,51 +2,30 @@
 
 from __future__ import annotations
 
-from abc import abstractmethod
-from dataclasses import dataclass
-from functools import cached_property
 from pathlib import Path
+from typing import ClassVar
 
-from vectra.api.records import JSON, Ref
-from vectra.api.rtl import RtlPackage, macro_artifacts
+from vectra.api.records import JSON
+from vectra.api.rtl import RtlPackage
 
-from ..packages import ArtifactType, TechnologyLibrary
+from ..packages import TechnologyLibrary
 from ..runtime import StageContext, input_summary
-from .packages import MacroLayout, macro_layout
-
-
-@dataclass(frozen=True)
-class MacroInput:
-    """Physical files of a resolved hard macro available to a stage."""
-
-    ref: Ref
-    liberty: Path
-    lef: Path
-    gds: Path | None = None
-
-    @property
-    def files(self) -> dict[str, Path]:
-        paths: tuple[Path, ...] = (self.liberty, self.lef)
-        if self.gds is not None:
-            paths = (*paths, self.gds)
-        return {path.name: path for path in paths}
+from .packages import MacroLayout, macro_layouts
 
 
 class BackendStage(StageContext):
-    """Provide the physical views of macros used by the upstream RTL release."""
+    """Provide the physical views used by a backend tool."""
 
-    @property
-    @abstractmethod
-    def macro_inputs(self) -> tuple[MacroInput, ...]:
-        """Return the physical files this stage uses for each macro."""
+    include_gds: ClassVar[bool] = False
 
     def _extra_input_metadata(self) -> dict[str, JSON]:
+        macros, _ = self._physical_inputs(include_technology=False)
         return {
             "macros": {
                 f"{macro.ref.namespace}.{macro.ref.component}": input_summary(
-                    macro.ref, macro.files
+                    macro.ref, (path.name for path in self._views(macro).values())
                 )
-                for macro in self.macro_inputs
+                for macro in macros
             }
         }
 
@@ -60,25 +39,27 @@ class BackendStage(StageContext):
             if path.suffix == ".tcl"
         )
 
-    @cached_property
-    def _rtl(self) -> RtlPackage:
-        return RtlPackage(self._catalog.info(self.rtl_ref))
+    def _physical_inputs(
+        self, *, include_technology: bool = True
+    ) -> tuple[tuple[MacroLayout, ...], tuple[TechnologyLibrary, ...]]:
+        rtl = RtlPackage(self._catalog.info(self.rtl_ref))
+        macros, libraries = rtl.physical_dependencies(
+            self._catalog, lockfile=self.lockfile, include_technology=include_technology
+        )
+        return macro_layouts(self._catalog, macros), tuple(map(TechnologyLibrary, libraries))
 
-    def _macro_layouts(self) -> tuple[MacroLayout, ...]:
-        """Resolve the layout packages for macros used by the upstream RTL."""
-        sources = self._rtl.sources(self._catalog, exclude_macros=True, lockfile=self.lockfile)
-        records = macro_artifacts(self._catalog, sources, ArtifactType.BACKEND_RESULT.value)
-        return tuple(macro_layout(record) for record in records)
+    def _views(self, package: MacroLayout | TechnologyLibrary) -> dict[str, Path]:
+        views = {"liberty": package.liberty, "lef": package.lef}
+        if self.include_gds:
+            views["gds"] = package.gds
+        return views
 
-    def _technology_inputs(self, *, include_gds: bool = False) -> dict[str, tuple[Path, ...]]:
-        """Select the technology views needed by this tool."""
-        libraries = TechnologyLibrary.for_rtl(self._catalog, self._rtl, lockfile=self.lockfile)
-        if not libraries:
-            return {}
-        inputs = {
-            "techlib_liberty": tuple(library.liberty for library in libraries),
-            "techlib_lef": tuple(library.lef for library in libraries),
-        }
-        if include_gds:
-            inputs["techlib_gds"] = tuple(library.gds for library in libraries)
+    def _tool_inputs(self) -> dict[str, tuple[Path, ...]]:
+        macros, libraries = self._physical_inputs()
+        inputs = {"backend_scripts": self.backend_scripts}
+        for prefix, packages in (("macro", macros), ("techlib", libraries)):
+            views = [self._views(package) for package in packages]
+            for name in ("liberty", "lef", "gds") if self.include_gds else ("liberty", "lef"):
+                if views or prefix == "macro":
+                    inputs[f"{prefix}_{name}"] = tuple(view[name] for view in views)
         return inputs

@@ -4,18 +4,26 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from pathlib import Path
 from textwrap import dedent
 
+from tests.fixture_publication import create_lockfile
 from vectra.api.catalog import Catalog
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 
-def test_public_models_import_independently_of_conan(catalog: Catalog) -> None:
+def test_public_models_import_independently_of_conan(catalog: Catalog, tmp_path: Path) -> None:
+    recipe = tmp_path / "conanfile.py"
+    recipe.write_text(
+        "from vectra.api.recipes import PackageRecipe\nclass Project(PackageRecipe):\n"
+        '    name = "public.rtl.rtl.default"\n    version = "v1"\n'
+    )
+    create_lockfile(catalog, tmp_path)
     code = dedent("""
         import sys
         from importlib.util import find_spec
         from pathlib import Path
 
+        sys.path.insert(0, sys.argv[3])
         from vectra import api
 
         assert "pydantic" not in sys.modules
@@ -37,31 +45,25 @@ def test_public_models_import_independently_of_conan(catalog: Catalog) -> None:
         assert str(offline) == "public.offline.rtl.default/v1"
         assert "conan" not in sys.modules
 
-        from vectra.api.rtl import macro_artifacts, source_list
+        from vectra.api.rtl import RtlPackage, source_list
 
         assert "networkx" not in sys.modules
         assert "pydantic" not in sys.modules
-        assert callable(source_list) and callable(macro_artifacts)
+        assert callable(source_list) and callable(RtlPackage.physical_dependencies)
         assert find_spec("vectra.api.graph") is None
         assert not hasattr(records, "InstalledRecord")
         assert "conan" not in sys.modules
 
         from vectra.api import catalog
-        from vectra.api import query
 
         manifest: dict[str, records.JSON] = {"views": ["rtl", "timing"]}
         instance = catalog.Catalog(Path(sys.argv[1]))
-        local = records.LocalRecord(
-            ref=records.Ref("public.rtl.rtl.default/v1"),
-            payload=manifest,
-        )
-        record = instance.publish(Path(sys.argv[2]), record=local)
+        recipe = instance.read_recipe(Path(sys.argv[2]))
+        record = recipe.publish(instance, payload=manifest)
         stored = instance.get(record.ref)
         assert stored.ref == record.ref
         assert stored.payload["views"] == ("rtl", "timing")
-        assert instance.search(query.SearchQuery()) == (stored,)
-        assert local.payload is manifest
-        assert local.payload == {"views": ["rtl", "timing"]}
+        assert manifest == {"views": ["rtl", "timing"]}
         try:
             instance.get(records.Ref("public.absent.rtl.default/v1"))
         except errors.NotFound:
@@ -72,7 +74,15 @@ def test_public_models_import_independently_of_conan(catalog: Catalog) -> None:
         assert "dulwich" not in sys.modules, "Conan source retrieval uses its native Git helper"
     """)
     result = subprocess.run(  # noqa: S603 - fixed script with the current Python interpreter
-        [sys.executable, "-I", "-c", code, str(catalog._client.home), str(FIXTURE_RECIPE)],
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            code,
+            str(catalog._client.home),
+            str(recipe),
+            str(Path(__file__).resolve().parents[1] / "src"),
+        ],
         capture_output=True,
         text=True,
         check=False,

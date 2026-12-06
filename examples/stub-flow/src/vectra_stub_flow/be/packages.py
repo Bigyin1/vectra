@@ -3,7 +3,8 @@
 from pathlib import Path
 from typing import TypeAlias
 
-from vectra.api.records import ComponentKind, Record
+from vectra.api.catalog import Catalog
+from vectra.api.records import ComponentKind, Ref
 
 from ..packages import CompiledMemoryPackage, OutputKind, StageName, ToolPackage
 
@@ -21,8 +22,7 @@ class BackendOutput(OutputKind):
 
 class NetlistPackage(ToolPackage):
     stage = StageName.SYNTH
-    team = stage.team
-    artifact_type = stage.artifact_type
+    required_outputs = frozenset({BackendOutput.NETLIST})
 
     @property
     def netlist(self) -> Path:
@@ -31,8 +31,15 @@ class NetlistPackage(ToolPackage):
 
 class BackendResultPackage(ToolPackage):
     stage = StageName.ROUTE
-    team = stage.team
-    artifact_type = stage.artifact_type
+    required_outputs = frozenset(
+        {
+            BackendOutput.GDS,
+            BackendOutput.LIBERTY,
+            BackendOutput.LEF,
+            BackendOutput.ROUTED_NETLIST,
+            BackendOutput.ATPG_SIMULATION_DATA,
+        }
+    )
 
     @property
     def gds(self) -> Path:
@@ -59,8 +66,15 @@ class BackendResultPackage(ToolPackage):
 MacroLayout: TypeAlias = BackendResultPackage | CompiledMemoryPackage
 
 
-def macro_layout(record: Record) -> MacroLayout:
-    """Access a macro's physical files from its resolved result package."""
-    if record.component_kind is ComponentKind.COMPILED_MEMORY:
-        return CompiledMemoryPackage(record)
-    return BackendResultPackage(record)
+def macro_layouts(catalog: Catalog, macros: tuple[Ref, ...]) -> tuple[MacroLayout, ...]:
+    """Get each macro's physical package using this flow's stage coordinates."""
+    layouts: list[MacroLayout] = []
+    for primary in macros:
+        if catalog.info(primary).component_kind is ComponentKind.COMPILED_MEMORY:
+            layouts.append(CompiledMemoryPackage(catalog.get_result(primary, primary)))
+        else:
+            result = StageName.ROUTE.ref(
+                primary.namespace, primary.component, version=primary.version
+            )
+            layouts.append(BackendResultPackage(catalog.get_result(primary, result)))
+    return tuple(layouts)

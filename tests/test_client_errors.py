@@ -10,7 +10,7 @@ from conan.errors import ConanException  # type: ignore[import-untyped]
 
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage, NotFound
-from vectra.testing import configured_home
+from vectra.testing.configuration import configured_home
 
 
 @pytest.mark.parametrize(

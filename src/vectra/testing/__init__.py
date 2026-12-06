@@ -1,23 +1,6 @@
-"""Optional integration-test helpers; install with ``vectra[testing]``.
+"""Disposable test registry and independent Conan clients."""
 
-Directories and lifetimes belong to the caller (for example pytest's tmp_path).
-Importing this module never starts a server or changes ambient Conan settings.
-Dulwich is loaded only when a Git operation is requested.
-"""
-
-from .configuration import configured_home
-from .git import FixtureFile, git_commit, git_repository, git_upstream
-from .sandbox import Sandbox, environment
+from .sandbox import TestEnvironment, environment
 from .server import LocalServer, local_server
 
-__all__ = [
-    "FixtureFile",
-    "LocalServer",
-    "Sandbox",
-    "configured_home",
-    "environment",
-    "git_commit",
-    "git_repository",
-    "git_upstream",
-    "local_server",
-]
+__all__ = ["LocalServer", "TestEnvironment", "environment", "local_server"]

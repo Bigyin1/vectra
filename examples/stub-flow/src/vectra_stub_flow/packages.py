@@ -66,8 +66,7 @@ class ToolPackage:
     """A tool stage result with typed access to its published files."""
 
     stage: ClassVar[StageName]
-    team: ClassVar[Team]
-    artifact_type: ClassVar[ArtifactType | None]
+    required_outputs: ClassVar[frozenset[OutputKind]]
     external_outputs: ClassVar[frozenset[OutputKind]] = frozenset()
 
     def __init__(self, record: Record) -> None:
@@ -76,10 +75,7 @@ class ToolPackage:
             raise InvalidPackage(f"{record.ref} is not a result of stage {self.stage.value!r}")
         primary = record.primary_ref
         if primary is None:
-            anchor = payload.get("rtl_anchor")
-            if not isinstance(anchor, str):
-                raise InvalidPackage(f"{record.ref} is missing the RTL reference")
-            primary = Ref(anchor)
+            raise InvalidPackage(f"{record.ref} is missing the RTL reference")
         self._record = record
         self.rtl_ref = primary
         outputs = payload.get("outputs", {})

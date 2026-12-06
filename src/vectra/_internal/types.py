@@ -85,6 +85,9 @@ class NativePackage(Protocol):
 
 class NativeNode(Protocol):
     @property
+    def pref(self) -> NativeBinaryReference: ...
+
+    @property
     def recipe(self) -> str: ...
 
     @property
@@ -111,5 +114,5 @@ def declared_requirements(recipe: NativePackage) -> tuple[str, ...]:
         return (declared,)
     if declared is not None:
         return tuple(declared)
-    # Older published recipes and manifest-aware editables declare requires via conan_data.
+    # Vectra recipes declare their requirements via conan_data.
     return tuple(cast(Iterable[str], (recipe.conan_data or {}).get("requires", ())))

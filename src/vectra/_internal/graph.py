@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from functools import cached_property
 
 from ..api.errors import InvalidPackage
-from ..api.records import LocalRecord, Record, Ref
+from ..api.records import Ref
 from .types import NativeGraph, NativePackage, declared_requirements
-
-GraphData = tuple[tuple[LocalRecord | Record, ...], tuple[tuple[Ref, Ref], ...]]
 
 
 class ResolvedConanGraph:
@@ -54,37 +51,15 @@ class ResolvedConanGraph:
         """Use Conan's binary selection for a package already in this graph."""
         return self.package(ref).pref.repr_notime()
 
-    def result(self, root: LocalRecord | Record, dependencies: tuple[Record, ...]) -> GraphData:
-        package = self.native.root.conanfile
+    def validate_root(self, ref: Ref) -> None:
         native_ref = self.native.root.ref
         if native_ref is not None and native_ref.name is not None:
-            if str(package.ref) != str(root.ref.without_revision()):
+            package = self.native.root.conanfile
+            if str(package.ref) != str(ref):
                 raise InvalidPackage("Conan graph root differs from the requested reference")
             self._validate_package(package)
-        elif isinstance(root, LocalRecord) and any(
-            record.ref.package_name == root.ref.package_name for record in dependencies
-        ):
-            raise InvalidPackage(f"Dependency cycle through the local root {root.ref}")
-        records = {str(record.ref.without_revision()): record for record in (root, *dependencies)}
-        return (
-            tuple(sorted(records.values(), key=lambda record: record.ref)),
-            self._edges(records, root),
-        )
-
-    def _edges(
-        self, records: Mapping[str, LocalRecord | Record], root: LocalRecord | Record
-    ) -> tuple[tuple[Ref, Ref], ...]:
-        edges: set[tuple[Ref, Ref]] = set()
-        packages = tuple((str(package.ref), package) for package in self._packages)
-        if isinstance(root, LocalRecord):
-            packages = ((str(root.ref), self.native.root.conanfile), *packages)
-        for source, package in packages:
-            for target in package.dependencies.direct_host.values():
-                destination = str(target.ref)
-                if source not in records or destination not in records:
-                    raise InvalidPackage("Conan graph contains an unknown endpoint")
-                edges.add((records[source].ref, records[destination].ref))
-        return tuple(sorted(edges))
+        elif any(package.ref.name == ref.package_name for package in self._packages):
+            raise InvalidPackage(f"Dependency cycle through the local root {ref}")
 
     @staticmethod
     def _validate_package(package: NativePackage) -> None:

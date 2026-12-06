@@ -14,7 +14,7 @@ _MAX_NAME_LENGTH = 101
 _MAX_REFERENCE_LENGTH = 200
 
 
-def parse_package_name(name: str) -> list[str]:
+def _validate_package_name(name: str) -> None:
     fields = name.split(".")
     if len(fields) not in (2, 4):
         raise InvalidPackage("Expected two or four package name fields")
@@ -22,22 +22,16 @@ def parse_package_name(name: str) -> list[str]:
         raise InvalidPackage("Package name requires lowercase tokens separated by dots")
     if len(name) > _MAX_NAME_LENGTH:
         raise InvalidPackage("Reference exceeds Conan name constraints")
-    return fields
 
 
-def to_conan_reference(ref: Ref) -> str:
-    """Encode an exact canonical reference."""
-    if not isinstance(ref, Ref):
-        raise InvalidPackage("This operation requires a Ref with an exact version")
-    if len(f"{ref.package_name}/{ref.version}") > _MAX_REFERENCE_LENGTH or not VERSION.fullmatch(
-        ref.version
-    ):
+def validate_reference(reference: str) -> None:
+    logical, separator, revision = reference.partition("#")
+    name, version = logical.split("/")
+    _validate_package_name(name)
+    if len(logical) > _MAX_REFERENCE_LENGTH or not VERSION.fullmatch(version):
         raise InvalidPackage("Reference exceeds Conan name/version constraints")
-    if ref.revision is not None and (
-        not REVISION.fullmatch(ref.revision) or ref.revision == "latest"
-    ):
-        raise InvalidPackage(f"Invalid concrete recipe revision: {ref.revision!r}")
-    return str(ref)
+    if separator and (not REVISION.fullmatch(revision) or revision == "latest"):
+        raise InvalidPackage(f"Invalid concrete recipe revision: {revision!r}")
 
 
 def from_conan_reference(value: str) -> Ref:

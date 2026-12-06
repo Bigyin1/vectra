@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Mapping
 from copy import copy
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import ClassVar, Protocol, TypeAlias, runtime_checkable
+from typing import TypeAlias
 
 from frozendict import deepfreeze, frozendict
 
@@ -19,13 +19,6 @@ JSON: TypeAlias = (
 )
 
 
-@runtime_checkable
-class JSONSerializable(Protocol):
-    """A consumer-owned payload that can serialize itself to a JSON document."""
-
-    def to_json(self) -> str: ...
-
-
 class ComponentKind(str, Enum):
     """Kinds of primary hardware component packages."""
 
@@ -34,30 +27,58 @@ class ComponentKind(str, Enum):
     TECHLIB = "techlib"
     COMPILED_MEMORY = "compiled-memory"
 
+    @property
+    def is_macro(self) -> bool:
+        """Whether the component supplies a fixed physical implementation."""
+        return self in (ComponentKind.HARD_MACRO, ComponentKind.COMPILED_MEMORY)
 
+
+@dataclass(frozen=True)
 class Ref:
-    """Package coordinates independent of any client, cache or registry."""
+    """An exact Conan recipe reference with Vectra component and stage coordinates."""
 
-    _team: str | None
-    _type: str | None
+    reference: str
 
-    def __init__(self, reference: str) -> None:
-        from .._internal.references import parse_package_name, to_conan_reference
+    def __post_init__(self) -> None:
+        from .._internal.references import validate_reference
 
         try:
-            logical, _, revision = reference.partition("#")
-            name, self._version = logical.split("/")
-            fields = parse_package_name(name)
-            self._namespace, self._component, *representation = fields
-            self._team, self._type = representation or (None, None)
-            self._package_name = name
-            self._revision = revision or None
-            if to_conan_reference(self) != reference:
-                raise ValueError("Noncanonical coordinates")
+            validate_reference(self.reference)
         except (ValueError, InvalidPackage) as error:
             raise InvalidPackage(
-                f"Expected namespace.component[.team.type]/version[#revision], got {reference!r}"
+                f"Expected namespace.component[.team.type]/version[#revision], "
+                f"got {self.reference!r}"
             ) from error
+
+    @property
+    def package_name(self) -> str:
+        return self.reference.partition("/")[0]
+
+    @property
+    def namespace(self) -> str:
+        return self.package_name.split(".", 1)[0]
+
+    @property
+    def component(self) -> str:
+        return self.package_name.split(".", 2)[1]
+
+    @property
+    def team(self) -> str | None:
+        stage = self.package_name.split(".")[2:]
+        return stage[0] if stage else None
+
+    @property
+    def type(self) -> str | None:
+        stage = self.package_name.split(".")[2:]
+        return stage[1] if stage else None
+
+    @property
+    def version(self) -> str:
+        return self.reference.partition("#")[0].partition("/")[2]
+
+    @property
+    def revision(self) -> str | None:
+        return self.reference.partition("#")[2] or None
 
     @classmethod
     def from_fields(  # noqa: PLR0913, PLR0917 - One argument per coordinate.
@@ -88,30 +109,6 @@ class Ref:
         return ref
 
     @property
-    def namespace(self) -> str:
-        return self._namespace
-
-    @property
-    def component(self) -> str:
-        return self._component
-
-    @property
-    def team(self) -> str | None:
-        return self._team
-
-    @property
-    def type(self) -> str | None:
-        return self._type
-
-    @property
-    def version(self) -> str:
-        return self._version
-
-    @property
-    def revision(self) -> str | None:
-        return self._revision
-
-    @property
     def _identity(self) -> tuple[str, str, str | None, str | None, str, str | None]:
         return (
             self.namespace,
@@ -122,25 +119,11 @@ class Ref:
             self.revision,
         )
 
-    def __eq__(self, other: object) -> bool:
-        if not isinstance(other, Ref):
-            return NotImplemented
-        return self._identity == other._identity
-
-    def __hash__(self) -> int:
-        return hash(self._identity)
-
     def __repr__(self) -> str:
         return f"Ref({str(self)!r})"
 
-    @property
-    def package_name(self) -> str:
-        """The Conan recipe name without a version."""
-        return self._package_name
-
     def __str__(self) -> str:
-        value = f"{self.package_name}/{self.version}"
-        return f"{value}#{self.revision}" if self.revision is not None else value
+        return self.reference
 
     def __lt__(self, other: Ref) -> bool:
         if not isinstance(other, Ref):
@@ -176,7 +159,7 @@ class Ref:
 
     def without_revision(self) -> Ref:
         """Return logical coordinates without a recipe revision."""
-        return Ref(str(self).partition("#")[0])
+        return Ref(self.reference.partition("#")[0])
 
 
 def _validate_lineage(
@@ -212,62 +195,13 @@ def _validate_external_files(files: Mapping[str, Path], embedded: Iterable[str])
             raise InvalidPackage(f"External artifact {name!r} requires an absolute path")
 
 
-@dataclass
-class LocalRecord:
-    """Mutable metadata and file paths prepared during one CLI command."""
-
-    _format: ClassVar[int] = 7
-    ref: Ref
-    payload: JSON | JSONSerializable = None
-    source: Path | None = None
-    files: dict[str, Path] = field(default_factory=dict)
-    external_names: frozenset[str] = frozenset()
-    component_kind: ComponentKind | None = None
-    primary_ref: Ref | None = None
-
-    @property
-    def _packaged_files(self) -> dict[str, Path]:
-        return {name: path for name, path in self.files.items() if name not in self.external_names}
-
-    def _lineage_metadata(self) -> dict[str, JSON]:
-        _validate_lineage(self.ref, self.component_kind, self.primary_ref)
-        metadata: dict[str, JSON] = {}
-        if self.component_kind is not None:
-            metadata["component_kind"] = self.component_kind.value
-        if self.primary_ref is not None:
-            metadata["primary_ref"] = str(self.primary_ref)
-        return metadata
-
-    def to_json(self) -> str:
-        """Serialize package metadata and paths to external artifacts."""
-        if self.external_names - self.files.keys():
-            raise InvalidPackage("External artifact names refer to undeclared files")
-        packaged = self._packaged_files
-        external = {name: self.files[name] for name in self.external_names}
-        _validate_external_files(external, packaged)
-        payload = self.payload
-        if isinstance(payload, JSONSerializable):
-            payload = json.loads(payload.to_json())
-        value: dict[str, JSON] = {
-            "format": self._format,
-            "ref": self.ref.without_revision().to_dict(),
-            "payload": payload,
-            **self._lineage_metadata(),
-        }
-        if packaged:
-            value["files"] = tuple(sorted(packaged))
-        if external:
-            value["external_files"] = {name: str(path) for name, path in external.items()}
-        return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
-
-
 class Record:
     """Package metadata and, when fetched, its local files and source checkout."""
 
     def __init__(  # noqa: PLR0913 - Explicit keyword-only record metadata.
         self,
         ref: Ref,
-        payload: JSON | JSONSerializable = None,
+        payload: JSON = None,
         *,
         file_names: tuple[str, ...] = (),
         has_source: bool = False,
@@ -279,8 +213,6 @@ class Record:
         _validate_lineage(ref, component_kind, primary_ref)
         self._component_kind = component_kind
         self._primary_ref = primary_ref
-        if isinstance(payload, JSONSerializable):
-            payload = json.loads(payload.to_json())
         self._ref = ref
         self._payload: JSON = deepfreeze(json.loads(json.dumps(payload, allow_nan=False)))
         self._packaged_names = tuple(sorted(file_names))
@@ -290,6 +222,7 @@ class Record:
         self._has_source = has_source
         self._files: Mapping[str, Path] | None = None
         self._source: Path | None = None
+        self._binary_ref: str | None = None
         self._is_editable = _is_editable
 
     @property
@@ -343,13 +276,17 @@ class Record:
             return NotImplemented
         return self._identity() == other._identity()
 
-    def __hash__(self) -> int:
-        return hash(self._identity())
+    __hash__ = None  # type: ignore[assignment]
 
     @property
     def source(self) -> Path | None:
         """The available checkout, including a working directory selected by Conan."""
         return self._source
+
+    @property
+    def binary_ref(self) -> str | None:
+        """The full Conan reference for fetched artifacts, including the binary revision."""
+        return self._binary_ref
 
     @property
     def files(self) -> Mapping[str, Path]:
@@ -367,6 +304,7 @@ class Record:
         files: Mapping[str, Path] | None = None,
         source: Path | None = None,
         is_editable: bool = False,
+        binary_ref: str | None = None,
     ) -> Record:
         paths = files or {}
         if set(self._packaged_names) != paths.keys():
@@ -377,6 +315,7 @@ class Record:
         record._files = frozendict({**paths, **self._external_files})
         record._source = source
         record._is_editable = is_editable
+        record._binary_ref = binary_ref
         return record
 
     def to_dict(self) -> dict[str, JSON]:
@@ -394,6 +333,8 @@ class Record:
         if self._files is not None:
             result["files"] = {name: str(path) for name, path in self._files.items()}
             result["is_editable"] = self.is_editable
+        if self.binary_ref is not None:
+            result["binary_ref"] = self.binary_ref
         if self.source is not None:
             result["source"] = str(self.source)
         return result
@@ -402,8 +343,6 @@ class Record:
 __all__ = [
     "JSON",
     "ComponentKind",
-    "JSONSerializable",
-    "LocalRecord",
     "Record",
     "Ref",
 ]

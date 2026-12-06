@@ -6,17 +6,26 @@ publishes stage outputs for downstream teams.
 
 The RTL package sets the component version and points to a Git commit.
 DFT and backend teams can work in separate repositories and publish packages
-under the same version. Conan fetches packages and resolves dependencies from
+under the same version as each stage becomes available. Each package name
+and version identifies one immutable result. Conan fetches packages and resolves dependencies from
 lockfiles. Your flow defines the stages, runs the EDA tools, and selects the
 artifacts to pass downstream.
 
 Declare shared dependencies in the component's primary package. Downstream
 stages inherit them through `upstream` and declare their own inputs in their
 recipes. Technology libraries and compiled memory configurations have their own
-primary packages. Import their RTL models through `modules.yml`. Physical views
-can be stored on NFS.
+primary packages. Their RTL models and physical views can be packaged or
+stored on NFS.
 
 ```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    curve: linear
+  elk:
+    lineHops: arc
+---
 flowchart LR
     soft["Soft IP"]
     memory["Compiled SRAM"]
@@ -36,8 +45,8 @@ flowchart LR
 
 ## Build your own flow
 
-1. Define the RTL component in `conanfile.py`. Use `modules.yml` to declare
-   modules, source order, and targets for simulation, synthesis, and linting.
+1. Define the RTL component in `conanfile.py`. Use `sources.yaml` to list
+   common HDL inputs and any target-specific files, defines, or tops.
 2. Declare the outputs of previous stages in `upstream` and add stage-specific
    dependencies such as shared Tcl scripts.
 3. Resolve inputs with Vectra in your Python CLI and pass them to the tools.
@@ -50,7 +59,8 @@ Working from this repository requires Python 3.10 or later, uv, and a configured
 profile for Conan 2.35. Run `uv sync --frozen` to install the dependencies and
 configure a Conan remote for publishing.
 
+- [Project plan and architecture](docs/plan.md)
 - [Organizing a flow with Vectra](docs/flow-design.md)
-- [The modules.yml format](docs/modules-yml.md)
+- [RTL source lists](docs/sources-yaml.md)
 - [Experimental stub flow with diagrams](docs/stub-flow.md)
 - [Vectra development and verification](docs/development.md)

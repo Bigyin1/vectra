@@ -6,12 +6,13 @@ from pathlib import Path
 
 import pytest
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish
+from tests.graph_helpers import Graph
 from tests.helpers import local_record
-from vectra._internal.dependency_graph import Graph
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.records import Record, Ref
-from vectra.testing.catalog import FIXTURE_RECIPE
 
 
 def test_failed_lock_creation_preserves_previous_scope(catalog: Catalog, tmp_path: Path) -> None:
@@ -33,7 +34,8 @@ def test_failed_lock_creation_preserves_previous_scope(catalog: Catalog, tmp_pat
 def test_lockfile_uses_the_resolved_snapshot_without_more_conan_commands(
     catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    dependency = catalog.publish(
+    dependency = publish(
+        catalog,
         FIXTURE_RECIPE,
         local_record(Record(Ref.from_fields("soc", "leaf", "rtl", "default", "1.0"))),
     )
@@ -48,4 +50,5 @@ def test_lockfile_uses_the_resolved_snapshot_without_more_conan_commands(
         patch.setattr(catalog._client, "run", reject)
         lockfile = graph.create_lockfile(tmp_path / "conan.lock")
     assert graph.records == records and graph.edges is topology
-    assert Graph(catalog, local, dependencies=(dependency.ref,), lockfile=lockfile) == graph
+    locked = Graph(catalog, local, dependencies=(dependency.ref,), lockfile=lockfile)
+    assert locked.records == graph.records and locked.edges == graph.edges

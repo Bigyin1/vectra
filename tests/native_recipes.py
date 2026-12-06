@@ -7,14 +7,12 @@ import yaml  # type: ignore[import-untyped]
 from conan.tools.files import copy  # type: ignore[import-untyped]
 from conan.tools.scm import Git  # type: ignore[import-untyped]
 
-from vectra.api.records import LocalRecord
-from vectra.testing._record_recipe import FixtureRecipe
+from tests._record_recipe import FixtureRecipe
+from vectra._internal.publication import PackageInput
 
 
 class SeedRecipe(FixtureRecipe):
     """Export a synthetic cache fixture assembled on disk by a test."""
-
-    exports = "record.json"
 
     def export(self) -> None:
         directory = Path(self.recipe_folder)
@@ -34,7 +32,7 @@ class SeedRecipe(FixtureRecipe):
 class LocalRecipe:
     """A local package description ready to be written into a staging directory."""
 
-    def __init__(self, record: LocalRecord, requirements: tuple[str, ...] = ()) -> None:
+    def __init__(self, record: PackageInput, requirements: tuple[str, ...] = ()) -> None:
         self.record = record
         self.requirements = tuple(sorted(set(requirements)))
 
@@ -44,9 +42,12 @@ class LocalRecipe:
         (directory / "conanfile.py").write_text(
             "from tests.native_recipes import SeedRecipe\n\nclass Recipe(SeedRecipe):\n    pass\n"
         )
-        data = {"ref": str(self.record.ref.without_revision()), "requires": list(self.requirements)}
+        data = {
+            "ref": str(self.record.ref.without_revision()),
+            "requires": list(self.requirements),
+            "vectra": self.record._metadata(),
+        }
         (directory / "conandata.yml").write_text(yaml.safe_dump(data), encoding="utf-8")
 
-        (directory / "record.json").write_text(self.record.to_json())
         if self.record.source is not None:
             (directory / "source-path.txt").write_text(str(self.record.source))
