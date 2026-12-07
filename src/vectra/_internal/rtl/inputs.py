@@ -204,9 +204,9 @@ def _source_inputs(
     models: tuple[Path, ...],
     selected: Target,
 ) -> tuple[tuple[Path, ...], SourceList]:
-    packages = order_package_files(manifest.package_files(root, selected))
-    return packages, SourceList(
-        files=models or manifest.compilation_files(root, selected),
+    files = models or manifest.compilation_files(root, selected)
+    return order_package_files(files), SourceList(
+        files=files,
         incdirs=manifest.include_dirs(root, selected),
         defines=tuple(manifest.defines + selected.defines),
         tops=tuple(dict.fromkeys(selected.tops)),

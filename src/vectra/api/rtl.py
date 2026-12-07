@@ -19,8 +19,8 @@ if TYPE_CHECKING:
 class SourceList:
     """HDL paths and compiler options prepared for an EDA tool.
 
-    ``files`` starts with the SystemVerilog package files. Within each
-    component, referenced packages precede the files that use them.
+    ``files`` starts with source files that declare SystemVerilog packages.
+    Within each component, referenced packages precede the files that use them.
     The tool selects the design from these files using the requested ``tops``.
     """
 

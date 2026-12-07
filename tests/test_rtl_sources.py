@@ -19,21 +19,16 @@ from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
 _MANIFEST = """\
-sources: [rtl]
+sources: [rtl, pkg]
 exclude: [rtl/model.sv]
 incdirs: [headers, common/include]
-packages: [pkg/z_pkg.sv, pkg/a_pkg.sv]
 defines: [COMMON]
 targets:
   sim:
     sources:
-      prepend: [rtl/model.sv]
-      add: [tb]
-      exclude: [rtl/implementation.sv, tb/unused.sv]
-    packages:
-      prepend: [extras/first_pkg.sv]
-      add: [extras/sim_pkg.sv]
-      exclude: [pkg/a_pkg.sv]
+      prepend: [rtl/model.sv, extras/first_pkg.sv]
+      add: [tb, extras/sim_pkg.sv]
+      exclude: [rtl/implementation.sv, tb/unused.sv, pkg/a_pkg.sv]
     incdirs:
       prepend: [sim/prelude]
       add: [sim/include]
@@ -41,11 +36,12 @@ targets:
     defines: [SIM]
     tops: [tb_b, tb_a]
   minimal:
-    sources: [rtl/model.sv]
-    packages: [extras/sim_pkg.sv]
+    sources: [rtl/model.sv, extras/sim_pkg.sv]
     incdirs: []
     tops: [model]
   packages-only:
+    sources: [pkg]
+  empty:
     sources: []
 """
 
@@ -70,7 +66,7 @@ def project(tmp_path: Path) -> tuple[Catalog, RtlRecipe]:
             "pkg/a_pkg.sv": "package a_pkg; import z_pkg::*; endpackage\n",
             "rtl/implementation.sv": "module implementation; endmodule\n",
             "rtl/model.sv": "module model; endmodule\n",
-            "rtl/unrelated.sv": "a candidate that Vectra does not parse\n",
+            "rtl/unrelated.sv": b"// Caf\xe9.\nmodule unrelated; endmodule\n",
             "tb/tb_a.sv": "module tb_a; endmodule\n",
             "tb/tb_b.sv": "module tb_b; endmodule\n",
             "tb/unused.sv": "module unused; endmodule\n",
@@ -109,8 +105,15 @@ def test_literal_paths_and_globs_keep_their_declared_order(tmp_path: Path) -> No
         root,
         {
             "sources.yaml": f"""\
-sources: [rtl/z_init.SVH, 'rtl/prelude/*.svh', rtl/b_config.sv, 'rtl/*.sv', tail.sv]
-packages: ['pkg/z[1].sv', 'pkg/*', end_pkg.sv]
+sources:
+  - rtl/z_init.SVH
+  - 'rtl/prelude/*.svh'
+  - rtl/b_config.sv
+  - 'rtl/*.sv'
+  - tail.sv
+  - 'pkg/z[1].sv'
+  - 'pkg/*.sv'
+  - end_pkg.sv
 incdirs: [include/z, '{(root / "include").as_posix()}/*', headers]
 """,
             "rtl/z_init.SVH": "`define WIDTH 4\n",
@@ -174,7 +177,7 @@ def test_target_edits_sources_and_can_provide_multiple_tops(
         rtl.testbench_sources(catalog, recipe)
 
 
-def test_target_can_replace_the_sources_and_keep_the_packages(
+def test_target_replacement_controls_discovered_packages(
     project: tuple[Catalog, RtlRecipe],
 ) -> None:
     catalog, recipe = project
@@ -184,6 +187,7 @@ def test_target_can_replace_the_sources_and_keep_the_packages(
     only = rtl.source_list(catalog, recipe, target="packages-only")
     assert tuple(path.name for path in only.files) == ("z_pkg.sv", "a_pkg.sv")
     assert only.tops == ()
+    assert rtl.source_list(catalog, recipe, target="empty").files == ()
     assert minimal.incdirs == ()
     assert only.incdirs == (
         recipe.lockfile.parent / "headers",
@@ -230,14 +234,14 @@ def test_conflicting_defines_warn_and_preserve_tool_arguments(
     ]
 
 
-def test_selected_packages_are_sorted_by_their_systemverilog_references(tmp_path: Path) -> None:
+def test_discovered_packages_are_sorted_by_their_systemverilog_references(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
     write_files(
         root,
         {
-            "sources.yaml": "sources: [top.sv]\npackages: [z.sv, a.sv, q.sv, b.sv, n.sv]\n",
+            "sources.yaml": "sources: [top.sv, z.sv, a.sv, q.sv, b.sv, n.sv]\n",
             "z.sv": r"""
 package automatic consumer;
   import deps::*, \board.types ::FEATURE, std::*;
@@ -261,7 +265,14 @@ endpackage
             "q.sv": "package deps; import constants::*; endpackage\n",
             "b.sv": "package static base; endpackage\n",
             "n.sv": "package tail; import consumer::*; endpackage\n",
-            "top.sv": "module top; endmodule\n",
+            "top.sv": """\
+// package consumer;
+/* package constants; endpackage */
+`define FAKE_PACKAGE package deps; endpackage
+module top;
+  initial $display("package consumer;");
+endmodule
+""",
         },
     )
     files = rtl.source_list(catalog, locked_recipe(catalog, path)).files
@@ -286,7 +297,7 @@ def test_package_order_errors_identify_the_files(tmp_path: Path, second: str, me
     write_files(
         root,
         {
-            "sources.yaml": "sources: []\npackages: [first.sv, second.sv]\n",
+            "sources.yaml": "sources: [first.sv, second.sv]\n",
             "first.sv": "package first; import second::*; endpackage\n",
             "second.sv": second,
         },
@@ -306,7 +317,6 @@ def test_dependency_packages_and_local_packages_precede_other_rtl(
         env.package(
             Ref("ip.library/1.0"),
             sources={
-                "sources.yaml": "sources: [.]\npackages: [library_pkg.sv, library_types.sv]\n",
                 "library_pkg.sv": """
 package library_pkg;
   import library_types::*;
@@ -327,7 +337,7 @@ endpackage
     write_files(
         root,
         {
-            "sources.yaml": "sources: [.]\npackages: [local_pkg.sv, local_types.sv]\n",
+            "sources.yaml": "sources: [.]\n",
             "local_pkg.sv": (
                 "package local_pkg; import library_pkg::*, local_types::*; endpackage\n"
             ),

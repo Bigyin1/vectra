@@ -19,36 +19,34 @@ sources:
   - rtl/config.sv
   - 'rtl/**/*.sv'
 exclude: [rtl/prototypes]
-packages: [rtl/config_pkg.sv, 'rtl/pkg/*_pkg.sv']
 incdirs: [include, 'vendor/*/include']
 defines: [PROJECT_IP]
 ```
 
-`sources`, `packages`, and `incdirs` combine explicit paths and glob patterns.
+`sources` and `incdirs` combine explicit paths and glob patterns.
 Vectra reads each list in order, expands each glob in sorted path order at
 its position, and keeps the first occurrence of each resolved path. The
-example puts the two explicitly listed RTL files before the glob's remaining
+example lists two non-package files before the glob's remaining non-package
 files. The same ordering applies to path lists inside targets.
 
 All relative paths, including those in targets and globs, start in the
 directory containing `sources.yaml`. Absolute paths and globs can point to
-shared models and include directories. Package
-globs select files and include directory globs select directories.
+shared models and include directories. Include directory globs select directories.
 
 ## SystemVerilog package order
 
-List SystemVerilog package files in the `packages` field. Vectra places them before
-the remaining HDL files. Within each Conan component, Vectra uses package
-declarations and literal references such as `import types_pkg::*` and `types_pkg::word_t` to put each
-provider before its users. When several files are ready, the order in `packages`
-breaks the tie. Conan dependency order determines the order of the component
-groups.
+Vectra discovers SystemVerilog `package` declarations in the files selected
+by `sources` after applying the target and exclusions. It places files that
+declare packages before the remaining HDL files. Within each Conan component,
+literal references such as `import types_pkg::*` and `types_pkg::word_t`
+put each provider before its users. The order in `sources` breaks ties.
+Conan dependency order determines the order of the component groups.
 
-This scan reads the selected package files directly. The EDA tool handles
-preprocessing, including conditional branches, includes, and references it
-supplies itself. Use targets to select different package files when configurations
-declare alternative packages. Vectra reports duplicate declarations in
-different files of the same group and cycles between its files.
+The scan ignores comments, strings, and macro definitions. It reads the
+selected files directly, including declarations inside conditional branches.
+The EDA tool handles preprocessing and includes. Use targets to select
+different files when configurations declare alternative packages. Vectra
+reports duplicates and cycles within the same component.
 
 ## Models on shared storage
 
@@ -60,7 +58,6 @@ technology library whose models are on NFS, put the following in
 sources:
   - /nfs/pdk/rev42/verilog/stdcells.v
   - '/nfs/pdk/rev42/verilog/io/*.sv'
-packages:
   - /nfs/pdk/rev42/verilog/cell_types.sv
 incdirs:
   - /nfs/pdk/rev42/verilog/include
@@ -75,13 +72,11 @@ model under `rtl/` and use the default source discovery.
 
 ## Targets
 
-Targets are optional. Each target can change `sources`, `packages`, and
-`incdirs` independently, add compiler defines, and suggest one or more tops.
+Targets are optional. Each target can change `sources` and `incdirs` independently, add compiler defines, and suggest one or more tops.
 A simulation target can name several testbench tops.
 
 ```yaml
 sources: [rtl]
-packages: [rtl/config_pkg.sv, rtl/types_pkg.sv]
 incdirs: [include]
 default_target: synth
 targets:
@@ -93,16 +88,13 @@ targets:
       prepend: [rtl/sim_defines.svh]
       add: [tb, models/behavioral.sv]
       exclude: [rtl/physical_model.sv]
-    packages:
-      add: ['tb/pkg/*_pkg.sv']
     incdirs:
       prepend: [tb/include]
       exclude: [include]
     defines: [SIMULATION]
     tops: [soc_tb, bus_tb]
   minimal:
-    sources: [rtl/minimal]
-    packages: [rtl/config_pkg.sv]
+    sources: [rtl/minimal, rtl/config_pkg.sv]
     incdirs: []
     tops: [soc_min]
 ```

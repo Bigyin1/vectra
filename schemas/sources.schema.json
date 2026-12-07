@@ -55,25 +55,6 @@
           "default": null,
           "title": "Sources"
         },
-        "packages": {
-          "anyOf": [
-            {
-              "items": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "$ref": "#/$defs/PathChanges"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Packages"
-        },
         "incdirs": {
           "anyOf": [
             {
@@ -140,14 +121,6 @@
         "type": "string"
       },
       "title": "Incdirs",
-      "type": "array"
-    },
-    "packages": {
-      "items": {
-        "minLength": 1,
-        "type": "string"
-      },
-      "title": "Packages",
       "type": "array"
     },
     "defines": {

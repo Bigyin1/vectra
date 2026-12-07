@@ -38,7 +38,6 @@ class Target(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     sources: list[Name] | PathChanges | None = None
-    packages: list[Name] | PathChanges | None = None
     incdirs: list[Name] | PathChanges | None = None
     defines: list[Name] = Field(default_factory=list)
     tops: list[Name] = Field(default_factory=list)
@@ -57,7 +56,6 @@ class SourcesManifest(BaseModel):
     sources: list[Name] = Field(default_factory=lambda: ["."])
     exclude: list[Name] = Field(default_factory=list)
     incdirs: list[Name] = Field(default_factory=list)
-    packages: list[Name] = Field(default_factory=list)
     defines: list[Name] = Field(default_factory=list)
     targets: dict[Name, Target] = Field(default_factory=dict)
     default_target: Name | None = None
@@ -87,14 +85,10 @@ class SourcesManifest(BaseModel):
         return self.targets[name]
 
     def compilation_files(self, root: Path, target: Target) -> tuple[Path, ...]:
-        """Resolve ordinary HDL files for the selected target."""
+        """Resolve HDL files for the selected target."""
         return _target_paths(
             root, self.sources, target.sources, _source_files, exclude=self.exclude
         )
-
-    def package_files(self, root: Path, target: Target) -> tuple[Path, ...]:
-        """Resolve ordered package files for the selected target."""
-        return _target_paths(root, self.packages, target.packages, _package_files)
 
     def include_dirs(self, root: Path, target: Target) -> tuple[Path, ...]:
         """Resolve the include search path for the selected target."""
@@ -120,13 +114,6 @@ def _target_paths(
     paths = (*expand(root, target.prepend), *base, *expand(root, target.add))
     excluded = tuple(_paths(root, target.exclude, optional=True))
     return tuple(path for path in dict.fromkeys(paths) if _kept(path, excluded))
-
-
-def _package_files(root: Path, entries: Iterable[str]) -> tuple[Path, ...]:
-    paths = tuple(_paths(root, entries, glob_filter=Path.is_file))
-    if any(not path.is_file() for path in paths):
-        raise InvalidPackage(f"HDL packages must name existing files in {root / SOURCES_MANIFEST}")
-    return paths
 
 
 def _include_dirs(root: Path, entries: Iterable[str]) -> tuple[Path, ...]:
