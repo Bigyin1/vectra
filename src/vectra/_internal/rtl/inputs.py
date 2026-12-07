@@ -23,12 +23,11 @@ from .manifest import (
     SourcesManifest,
     Target,
 )
-from .metadata import is_packaged_rtl, read_rtl_metadata
+from .metadata import has_rtl_inputs, is_rtl_model_package, read_rtl_metadata
 from .package_order import order_package_files
 
 if TYPE_CHECKING:
     from ...api.recipes import PackageRecipe
-    from ..types import NativePackage
 
 
 def resolve_sources(
@@ -69,11 +68,10 @@ def _collect_sources(
     dependencies, macros = _rtl_dependencies(graph, exclude_macros=exclude_macros)
     materialized = _fetch_sources(graph, dependencies, include_root=recipe is None)
     selections = {
-        record.ref: _declared_sources(materialized[record.ref], graph.loaded_recipe(record.ref))
-        for record in dependencies
+        record.ref: _declared_sources(graph, materialized[record.ref]) for record in dependencies
     }
     selections[graph.root_ref] = (
-        _declared_sources(materialized[graph.root_ref], graph.loaded_recipe(graph.root_ref), target)
+        _declared_sources(graph, materialized[graph.root_ref], target)
         if recipe is None
         else _working_sources(recipe, target)
     )
@@ -132,13 +130,9 @@ def _merge_defines(groups: Mapping[Ref, tuple[str, ...]]) -> tuple[str, ...]:
 def _fetch_sources(
     graph: Graph, dependencies: tuple[Record, ...], *, include_root: bool
 ) -> dict[Ref, Record]:
-    git_sources = tuple(record.ref for record in dependencies if not is_packaged_rtl(record))
-    models = tuple(record.ref for record in dependencies if is_packaged_rtl(record))
-    if include_root:
-        if is_packaged_rtl(graph.record):
-            models += (graph.root_ref,)
-        else:
-            git_sources += (graph.root_ref,)
+    records = (*dependencies, graph.record) if include_root else dependencies
+    git_sources = tuple(record.ref for record in records if record.has_source)
+    models = tuple(record.ref for record in records if not record.has_source)
     return {
         record.ref: record for record in (*graph.get(models), *graph.get_with_sources(git_sources))
     }
@@ -168,11 +162,7 @@ def _rtl_dependencies(
 
 
 def _rtl_children(graph: Graph, ref: Ref) -> tuple[Record, ...]:
-    return tuple(
-        child
-        for child in graph.dependencies(ref)
-        if is_packaged_rtl(child) or (child.has_source and child.ref.team in (None, "rtl"))
-    )
+    return tuple(child for child in graph.dependencies(ref) if has_rtl_inputs(child))
 
 
 def _working_sources(recipe: PackageRecipe, target: str | None) -> _SourceSelection:
@@ -195,19 +185,22 @@ def _working_sources(recipe: PackageRecipe, target: str | None) -> _SourceSelect
     )
 
 
-def _declared_sources(
-    record: Record, recipe: NativePackage, target: str | None = None
-) -> _SourceSelection:
+def _declared_sources(graph: Graph, record: Record, target: str | None = None) -> _SourceSelection:
+    native_recipe = graph.loaded_recipe(record.ref)
+    recipe = native_recipe if isinstance(native_recipe, RtlRecipe) else None
+    from_checkout = record.has_source
+    if record.is_editable:
+        from_checkout = (
+            recipe.track_sources if recipe is not None else not is_rtl_model_package(record)
+        )
     configuration = read_rtl_metadata(record.payload)
     default = configuration.target if configuration is not None else None
     if target is not None and _is_macro_primary(record) and target != default:
         raise InvalidPackage(f"Hard macro {record.ref} fixes RTL target {default!r}")
-    if is_packaged_rtl(record):
+    if not from_checkout:
         root, manifest, models = _packaged_sources(record.ref, record.files)
     else:
-        if record.source is None:
-            raise InvalidPackage(f"RTL component has no source checkout: {record.ref}")
-        root = record.source.resolve()
+        root = graph.recipe_source_directory(record)
         manifest, models = SourcesManifest.load(root), ()
     selected = _select_target(
         manifest,
@@ -215,9 +208,7 @@ def _declared_sources(
         record.ref,
         fixed=record.component_kind is ComponentKind.HARD_MACRO,
     )
-    return _SourceSelection(
-        root, manifest, selected, models, recipe if isinstance(recipe, RtlRecipe) else None
-    )
+    return _SourceSelection(root, manifest, selected, models, recipe)
 
 
 def _select_target(

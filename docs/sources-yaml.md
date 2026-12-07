@@ -171,7 +171,15 @@ class Recipe(RtlRecipe):
 With this recipe, `rtl/sources.yaml` can use `${GENUS_HOME}` directly.
 Set `genus/site-version` to the module name at your site.
 
-## Models on shared storage
+## Technology library models
+
+A technology library can set `track_sources = True` to resolve its RTL from
+the published Git commit. Put `sources.yaml` next to `conanfile.py` and declare
+the RTL model paths there. Liberty, LEF, and GDS can still be shipped in the
+Conan package or referenced on shared storage.
+
+With `track_sources = False`, use `rtl/sources.yaml` in the package to describe
+packaged or external RTL models.
 
 An absolute path is used on the machine generating the source list. For a
 technology library whose models are on NFS, put the following in

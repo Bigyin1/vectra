@@ -394,6 +394,7 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
         repositories=(
             "stdlib/rtl",
             "irq-router/rtl",
+            "techlib",
             "cpu/rtl",
             "cpu/dft",
             "cpu/backend",
@@ -405,7 +406,7 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
     for relative in ("stdlib/rtl", "irq-router/rtl", "techlib", *_SRAM_NAMES):
         recipe = projects / relative / "conanfile.py"
         home = conan_server.configure(tmp_path / "publish" / relative)
-        locked_recipe(Catalog(home), recipe, commit=relative.endswith("/rtl"))
+        locked_recipe(Catalog(home), recipe, commit=relative not in _SRAM_NAMES)
         _call(stub_clis["rtl"], home, "publish", recipe)
     catalog = sandbox.catalog
     locked_recipe(catalog, projects / "backend-scripts/conanfile.py").publish(catalog)
