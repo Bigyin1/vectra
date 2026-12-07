@@ -7,9 +7,11 @@ from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
+from subprocess import SubprocessError
 from typing import TYPE_CHECKING
 
 from ...api.errors import InvalidPackage
+from ...api.recipes import RtlRecipe
 from ...api.records import ComponentKind, Record, Ref
 from ...api.rtl import SourceList
 from ..dependency_graph import Graph
@@ -17,6 +19,7 @@ from .manifest import (
     HDL_SUFFIXES,
     HEADER_SUFFIXES,
     PACKAGED_SOURCES_MANIFEST,
+    SourcePaths,
     SourcesManifest,
     Target,
 )
@@ -25,6 +28,7 @@ from .package_order import order_package_files
 
 if TYPE_CHECKING:
     from ...api.recipes import PackageRecipe
+    from ..types import NativePackage
 
 
 def resolve_sources(
@@ -65,24 +69,27 @@ def _collect_sources(
     dependencies, macros = _rtl_dependencies(graph, exclude_macros=exclude_macros)
     materialized = _fetch_sources(graph, dependencies, include_root=recipe is None)
     selections = {
-        record.ref: _declared_sources(materialized[record.ref]) for record in dependencies
+        record.ref: _declared_sources(materialized[record.ref], graph.loaded_recipe(record.ref))
+        for record in dependencies
     }
     selections[graph.root_ref] = (
-        _declared_sources(materialized[graph.root_ref], target)
+        _declared_sources(materialized[graph.root_ref], graph.loaded_recipe(graph.root_ref), target)
         if recipe is None
         else _working_sources(recipe, target)
     )
-    return _merge_sources(selections, graph.root_ref, macros)
+    return _merge_sources(selections, selections[graph.root_ref], macros)
 
 
 def _merge_sources(
-    selections: Mapping[Ref, _SourceSelection], root_ref: Ref, macros: tuple[Ref, ...]
+    selections: Mapping[Ref, _SourceSelection],
+    project: _SourceSelection,
+    macros: tuple[Ref, ...],
 ) -> SourceList:
-    project = selections[root_ref]
     leading_files: list[Path] = []
     files: list[Path] = []
     package_files: list[Path] = []
     incdirs: list[Path] = []
+    vlibs: list[Path] = []
     defines: dict[Ref, tuple[str, ...]] = {}
     for ref, selection in selections.items():
         leading, sources = selection.resolve(single_unit=project.manifest.single_unit)
@@ -90,6 +97,7 @@ def _merge_sources(
         files.extend(sources.files)
         package_files.extend(sources.package_files)
         incdirs.extend(sources.incdirs)
+        vlibs.extend(sources.vlibs)
         defines[ref] = sources.defines
     return SourceList(
         files=tuple(dict.fromkeys((*leading_files, *files))),
@@ -99,6 +107,7 @@ def _merge_sources(
         tops=tuple(dict.fromkeys(project.target.tops)),
         single_unit=project.manifest.single_unit,
         package_files=tuple(dict.fromkeys(package_files)),
+        vlibs=tuple(dict.fromkeys(vlibs)),
     )
 
 
@@ -181,10 +190,14 @@ def _working_sources(recipe: PackageRecipe, target: str | None) -> _SourceSelect
         recipe._package_ref,
         fixed=recipe.component_kind is ComponentKind.HARD_MACRO,
     )
-    return _SourceSelection(root, manifest, selected, models)
+    return _SourceSelection(
+        root, manifest, selected, models, recipe if isinstance(recipe, RtlRecipe) else None
+    )
 
 
-def _declared_sources(record: Record, target: str | None = None) -> _SourceSelection:
+def _declared_sources(
+    record: Record, recipe: NativePackage, target: str | None = None
+) -> _SourceSelection:
     configuration = read_rtl_metadata(record.payload)
     default = configuration.target if configuration is not None else None
     if target is not None and _is_macro_primary(record) and target != default:
@@ -202,7 +215,9 @@ def _declared_sources(record: Record, target: str | None = None) -> _SourceSelec
         record.ref,
         fixed=record.component_kind is ComponentKind.HARD_MACRO,
     )
-    return _SourceSelection(root, manifest, selected, models)
+    return _SourceSelection(
+        root, manifest, selected, models, recipe if isinstance(recipe, RtlRecipe) else None
+    )
 
 
 def _select_target(
@@ -219,10 +234,27 @@ class _SourceSelection:
     manifest: SourcesManifest
     target: Target
     models: tuple[Path, ...]
+    recipe: RtlRecipe | None
+
+    def _source_variables(self) -> Mapping[str, str]:
+        if self.recipe is None:
+            return {}
+        try:
+            values = self.recipe.source_variables(self.root)
+        except (OSError, ValueError, SubprocessError) as error:
+            raise InvalidPackage(
+                f"Could not prepare source variables for {self.root}: {error}"
+            ) from error
+        if not isinstance(values, Mapping) or any(
+            not isinstance(key, str) or not isinstance(value, str) for key, value in values.items()
+        ):
+            raise InvalidPackage(f"Source variables for {self.root} must be a mapping of strings")
+        return values
 
     def resolve(self, *, single_unit: bool) -> tuple[tuple[Path, ...], SourceList]:
-        manifest, root, target = self.manifest, self.root, self.target
-        files = self.models or manifest.compilation_files(root, target)
+        manifest, target = self.manifest, self.target
+        paths = SourcePaths(self.root, self._source_variables())
+        files = self.models or manifest.compilation_files(paths, target)
         leading = (
             tuple(path for path in files if path.suffix in HEADER_SUFFIXES) if single_unit else ()
         )
@@ -230,8 +262,9 @@ class _SourceSelection:
         return (*leading, *package_files), SourceList(
             files=files,
             package_files=package_files,
-            incdirs=manifest.include_dirs(root, target, models=self.models),
+            incdirs=manifest.include_dirs(paths, target, models=self.models),
             defines=tuple(manifest.defines + target.defines),
+            vlibs=manifest.verilog_libraries(paths, target),
         )
 
 

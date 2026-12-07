@@ -40,4 +40,5 @@ def _source_report(sources: SourceList) -> dict[str, JSON]:
         "sources": [file.name for file in sources.files],
         "defines": list(sources.defines),
         "incdirs": [str(path) for path in sources.incdirs],
+        "vlibs": [str(path) for path in sources.vlibs],
     }

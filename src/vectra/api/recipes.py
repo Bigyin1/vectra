@@ -281,6 +281,15 @@ class RtlRecipe(PackageRecipe):
     track_sources = True
     component_kind = ComponentKind.SOFT_IP
 
+    def source_variables(self, _root: Path) -> Mapping[str, str]:
+        """Provide path variable overrides for this component's source manifest.
+
+        Called when the flow resolves RTL inputs. The root is the directory
+        containing the manifest in the checkout or Conan package. The returned
+        values take precedence over the process environment for this component.
+        """
+        return {}
+
     def _artifact_paths(self) -> Mapping[str, str]:
         manifest = PACKAGED_SOURCES_MANIFEST
         if not self.track_sources and (Path(self.recipe_folder) / manifest).is_file():

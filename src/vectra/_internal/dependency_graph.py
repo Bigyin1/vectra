@@ -12,6 +12,7 @@ from ..api.records import Record, Ref
 from .graph import ResolvedConanGraph
 from .recipe import StoredRecipe
 from .references import from_conan_reference
+from .types import NativePackage
 
 if TYPE_CHECKING:
     from ..api.catalog import Catalog
@@ -96,6 +97,10 @@ class Graph:
 
     def info(self, ref: Ref) -> Record:
         return self._recipes[self.resolve_ref(ref)].record
+
+    def loaded_recipe(self, ref: Ref) -> NativePackage:
+        """Return the recipe instance from the selected Conan graph."""
+        return self._native.loaded_recipes[str(self.resolve_ref(ref))]
 
     def dependencies(self, ref: Ref | None = None) -> tuple[Record, ...]:
         selected = self.root_ref if ref is None else ref

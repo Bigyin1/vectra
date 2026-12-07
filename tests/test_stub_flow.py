@@ -305,6 +305,7 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
         "rtl_sources": [path.name for path in sources.files],
         "tops": ["soc"],
         "include_dirs": [],
+        "vlibs": [],
         "defines": ["SOC_SYN"],
     }
     layouts = backend.macro_layouts(reader, sources.macros)
@@ -646,7 +647,13 @@ def test_rtl_simulation_accepts_an_explicit_top_without_target_tops(
     assert "Select a testbench top" in result.stderr
     explicit = _call(stub_clis["rtl"], home, "simulate", recipe, "--module", "util")
     assert explicit["testbenches"] == {
-        "util": {"tops": ["util"], "sources": ["util.sv"], "defines": [], "incdirs": []},
+        "util": {
+            "tops": ["util"],
+            "sources": ["util.sv"],
+            "defines": [],
+            "incdirs": [],
+            "vlibs": [],
+        },
     }
 
 
@@ -662,6 +669,7 @@ def test_rtl_sources_prints_the_target_as_yaml_in_compilation_order(
             "sources.yaml": """\
 single_unit: true
 sources: [rtl]
+vlibs: [library]
 defines: [BASE]
 targets:
   sim:
@@ -675,6 +683,7 @@ targets:
     sources: []
 """,
             "rtl/include/params.svh": "",
+            "library/vendor_cell.v": "module vendor_cell; endmodule\n",
             "rtl/prelude/config.vh": "",
             "rtl/prelude/defines.svh": "",
             "rtl/constants.sv": "package constants; endpackage\n",
@@ -696,6 +705,7 @@ targets:
         "single_unit": True,
         "defines": ["BASE", "SIM"],
         "incdirs": [str(project / "rtl/prelude"), str(project / "rtl/include")],
+        "vlibs": [str(project / "library")],
         "files": [
             str(project / filename)
             for filename in (

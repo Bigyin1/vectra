@@ -6,7 +6,7 @@ import pytest
 import yaml  # type: ignore[import-untyped]
 
 from tests.fixture_catalog import FIXTURE_RECIPE
-from tests.fixture_git import git_repository, git_upstream
+from tests.fixture_git import git_repository, git_upstream, write_files
 from tests.fixture_publication import publish
 from tests.graph_helpers import Graph
 from tests.helpers import locked_recipe, write_rtl_recipe
@@ -17,6 +17,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.records import ComponentKind, Ref
 from vectra.api.rtl import RtlPackage, source_list
+from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 
 _TECH = Ref("demo.techlib.tech.library/1.0")
@@ -219,3 +220,62 @@ targets:
     assert sources.defines == ("MEMORY_SYNTH",)
     assert sources.single_unit is True
     assert sources.incdirs == (compiled,)
+
+
+@pytest.mark.conan_remote
+def test_thin_verilog_library_prepares_its_own_path_variables(
+    catalog: Catalog, conan_server: LocalServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ref = Ref("demo.designware/1.0")
+    path = write_rtl_recipe(
+        tmp_path / "designware",
+        ref,
+        """    track_sources = False
+
+    def source_variables(self, root):
+        from subprocess import check_output
+        from sys import executable
+
+        command = "import os; print(os.environ['VECTRA_TEST_DC_HOME'])"
+        home = check_output([executable, "-c", command], text=True).strip()
+        return {"VECTRA_TEST_EDA_HOME": home}
+""",
+    )
+    monkeypatch.delenv("VECTRA_TEST_DC_HOME", raising=False)
+    write_files(
+        path.parent,
+        {"rtl/sources.yaml": "sources: []\nvlibs: ['${VECTRA_TEST_EDA_HOME}/models']\n"},
+    )
+    published = locked_recipe(catalog, path).publish(catalog)
+    assert published.file_names == ("rtl/sources.yaml",)
+    assert not published.has_source
+
+    reader = Catalog(conan_server.configure(tmp_path / "reader"))
+    root = tmp_path / "consumer"
+    path = write_rtl_recipe(
+        root, Ref("demo.soc/1.0"), '    requires_packages = ("demo.designware/1.0",)\n'
+    )
+    write_files(
+        root,
+        {
+            "sources.yaml": "sources: [top.sv]\nvlibs: ['${VECTRA_TEST_EDA_HOME}/models']\n",
+            "top.sv": "module top; leaf dut(); endmodule\n",
+            "models/local.v": "module local_model; endmodule\n",
+        },
+    )
+    monkeypatch.setenv("VECTRA_TEST_EDA_HOME", str(root))
+    recipe = locked_recipe(reader, path)
+    for worker in ("worker-a", "worker-b"):
+        installation = tmp_path / worker
+        write_files(installation, {"models/leaf.v": "module leaf; endmodule\n"})
+        monkeypatch.setenv("VECTRA_TEST_DC_HOME", str(installation))
+        sources = source_list(reader, recipe, "top")
+        assert sources.files == (root / "top.sv",)
+        assert sources.vlibs == (installation / "models", root / "models")
+        assert sources.package_files == ()
+
+    workspace = Workspace(reader, tmp_path / "workspace/conanws.yml")
+    workspace.add(tmp_path / "designware")
+    monkeypatch.chdir(workspace.path.parent)
+    recipe = locked_recipe(reader, path)
+    assert source_list(reader, recipe, "top").vlibs == sources.vlibs

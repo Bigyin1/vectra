@@ -26,6 +26,7 @@ def source_list_yaml(sources: SourceList) -> str:
             "single_unit": sources.single_unit,
             "defines": list(sources.defines),
             "incdirs": [str(path) for path in sources.incdirs],
+            "vlibs": [str(path) for path in sources.vlibs],
         },
         sort_keys=False,
         allow_unicode=True,

@@ -507,6 +507,60 @@ targets:
     assert selected.tops == ["tb"]
 
 
+def test_target_vlibs_and_environment_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    installation = tmp_path / "tool installation"
+    monkeypatch.setenv("VECTRA_TEST_TOOL_HOME", str(installation))
+    monkeypatch.delenv("VECTRA_TEST_UNSET", raising=False)
+    write_files(
+        installation,
+        {
+            "design.sv": "module top; endmodule\n",
+            "include/macros.vh": "",
+            "models/leaf.v": "module leaf; endmodule\n",
+            "preferred/leaf.v": "module leaf; endmodule\n",
+        },
+    )
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+sources: ['${VECTRA_TEST_TOOL_HOME}/design.sv']
+incdirs: ['${VECTRA_TEST_TOOL_HOME}/include']
+vlibs: [cells.v, '${VECTRA_TEST_TOOL_HOME}/models']
+targets:
+  sim:
+    vlibs:
+      prepend: ['${VECTRA_TEST_TOOL_HOME}/preferred']
+      add: [cells.v]
+      exclude: ['${VECTRA_TEST_TOOL_HOME}/models']
+  no-libraries:
+    vlibs: []
+  missing:
+    vlibs: ['${VECTRA_TEST_UNSET}/models']
+""",
+            "cells.v": "module cell_model; endmodule\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+
+    common = rtl.source_list(catalog, recipe)
+    assert common.files == (installation / "design.sv",)
+    assert common.incdirs == (installation / "include",)
+    assert common.vlibs == (root / "cells.v", installation / "models")
+
+    sim = rtl.source_list(catalog, recipe, target="sim")
+    assert sim.files == common.files
+    assert sim.vlibs == (installation / "preferred", root / "cells.v")
+    assert rtl.source_list(catalog, recipe, target="no-libraries").vlibs == ()
+    with pytest.raises(InvalidPackage, match=r"VECTRA_TEST_UNSET.*sources\.yaml"):
+        rtl.source_list(catalog, recipe, target="missing")
+
+
 def test_sources_schema_matches_manifest() -> None:
     schema = Path(__file__).resolve().parents[1] / "schemas/sources.schema.json"
     assert json.loads(schema.read_text()) == SourcesManifest.model_json_schema()

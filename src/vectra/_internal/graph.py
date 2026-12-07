@@ -40,6 +40,15 @@ class ResolvedConanGraph:
         return package
 
     @cached_property
+    def loaded_recipes(self) -> dict[str, NativePackage]:
+        """Get the recipe instances already loaded by Conan for dependencies."""
+        return {
+            node.ref.repr_notime(): node.conanfile
+            for node in self.native.nodes
+            if node is not self.native.root and node.ref is not None
+        }
+
+    @cached_property
     def editable_references(self) -> frozenset[str]:
         return frozenset(
             node.conanfile.ref.repr_notime()

@@ -26,6 +26,7 @@ class SourceList:
     the manifest leaves it unspecified. The tool elaborates the requested ``tops``.
     ``single_unit`` is the root project's compilation mode for the complete file list.
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
+    ``vlibs`` lists library files and directories for module lookup in tool order.
     """
 
     files: tuple[Path, ...]
@@ -35,6 +36,7 @@ class SourceList:
     tops: tuple[str, ...] = ()
     single_unit: bool = False
     package_files: tuple[Path, ...] = ()
+    vlibs: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)
