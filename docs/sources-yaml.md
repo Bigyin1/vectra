@@ -109,7 +109,77 @@ The EDA tool handles preprocessing and includes. Use targets to select
 different files when configurations declare alternative packages. Vectra
 reports duplicates and cycles within the same component.
 
-## Models on shared storage
+## Verilog libraries
+
+Use `vlibs` for library search directories and library files. Vectra returns
+these paths in `SourceList.vlibs` in dependency and declaration order.
+It leaves the contents of library directories for the EDA tool to look up.
+Put the files you want to compile eagerly in `sources`. Keep library
+directories outside the directory trees selected by `sources` to avoid
+including their files eagerly.
+
+Pass the paths to the tool with its Verilog library options. Icarus Verilog
+uses `-y` for search directories and `-l` for library files.
+[Icarus Verilog command-line flags](https://steveicarus.github.io/iverilog/usage/command_line_flags.html)
+
+A thin package can carry just `rtl/sources.yaml`. Declare a versioned
+`RtlRecipe` with `track_sources = False` and add it to the consumer's Conan
+requirements. For example, a DesignWare package can declare the following.
+
+```yaml
+sources: []
+vlibs:
+  - '${DC_HOME}/dw/sim_ver'
+```
+
+Vectra expands `${NAME}` in source paths, exclusions, include directories, and
+library paths when it generates a source list. Each worker uses the variables
+in its own process environment. Load your site's EDA module or export the
+required variables before invoking the flow. A missing or empty variable in
+an applied path fails with the variable name and manifest path. Conan
+publication stores the manifest with the variable references, so the same
+package release can use different installation paths on different workers.
+
+An RTL recipe can compute the bindings in `source_variables_hook(root)`.
+Vectra calls the hook before expanding paths in that component's manifest.
+It receives the directory containing the manifest and returns a dictionary of
+strings. The bindings override the corresponding environment values for that
+component.
+For example, the recipe can load a site-specific Genus module in a child
+process and return the installation path.
+
+```python
+from pathlib import Path
+from subprocess import check_output
+
+from vectra.api.recipes import RtlRecipe
+
+
+class Recipe(RtlRecipe):
+    name = "eda.genus_models"
+    version = "1.0"
+    track_sources = False
+
+    def source_variables_hook(self, _root: Path) -> dict[str, str]:
+        command = 'module load "$1" >&2 && printf "%s" "$GENUS_HOME"'
+        home = check_output(
+            ["bash", "-lc", command, "vectra", "genus/site-version"], text=True
+        ).strip()
+        return {"GENUS_HOME": home}
+```
+
+With this recipe, `rtl/sources.yaml` can use `${GENUS_HOME}` directly.
+Set `genus/site-version` to the module name at your site.
+
+## Technology library models
+
+A technology library can set `track_sources = True` to resolve its RTL from
+the published Git commit. Put `sources.yaml` next to `conanfile.py` and declare
+the RTL model paths there. Liberty, LEF, and GDS can still be shipped in the
+Conan package or referenced on shared storage.
+
+With `track_sources = False`, use `rtl/sources.yaml` in the package to describe
+packaged or external RTL models.
 
 An absolute path is used on the machine generating the source list. For a
 technology library whose models are on NFS, put the following in
@@ -135,8 +205,9 @@ and use the default source discovery.
 
 ## Targets
 
-Targets are optional. Each target can change `sources` and `incdirs` independently, add compiler defines, and suggest one or more tops.
-A simulation target can name several testbench tops.
+Targets are optional. Each target can change `sources`, `incdirs`, and `vlibs`
+independently, add compiler defines, and suggest one or more tops. A simulation
+target can name several testbench tops.
 
 ```yaml
 sources: [rtl]
@@ -198,7 +269,7 @@ sources = source_list(catalog, recipe, target="sim")
 hdl_arguments = [str(path) for path in sources.files]
 ```
 
-Pass `sources.incdirs`, `sources.defines`, and the selected top to the tool.
+Pass `sources.incdirs`, `sources.defines`, `sources.vlibs`, and the selected top to the tool.
 Use `sources.single_unit` when selecting the tool's compilation mode.
 `sources.tops` gives the target's suggested tops. The caller can supply a
 top explicitly while using the same file list.
@@ -217,7 +288,7 @@ vectra-stub-rtl sources --target sim --output sim-sources.yaml
 Run it from the recipe directory or pass the path to `conanfile.py`. Use
 `--output` or `-o` to write the report to a file. The YAML
 report includes the tops, compilation mode, defines, include directories,
-and full file paths. Comments in `files` mark SystemVerilog package files,
+Verilog libraries, and full file paths. Comments in `files` mark SystemVerilog package files,
 headers, and the other Verilog and SystemVerilog sources. A file type can
 appear in several blocks to preserve compilation order.
 

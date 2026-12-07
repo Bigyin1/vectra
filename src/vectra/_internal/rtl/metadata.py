@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from ...api.errors import InvalidPackage
 from ...api.records import ComponentKind, Record
 from ...api.rtl import RtlMetadata
+from .manifest import PACKAGED_SOURCES_MANIFEST
 
 
 def read_rtl_metadata(payload: object) -> RtlMetadata | None:
@@ -18,8 +19,19 @@ def read_rtl_metadata(payload: object) -> RtlMetadata | None:
         raise InvalidPackage(f"Invalid RTL package configuration: {error}") from error
 
 
-def is_packaged_rtl(record: Record) -> bool:
-    """Identify a technology or memory primary with models distributed as artifacts."""
-    if record.component_kind not in (ComponentKind.TECHLIB, ComponentKind.COMPILED_MEMORY):
+def has_rtl_inputs(record: Record) -> bool:
+    """Identify a package that can contribute to an RTL source list."""
+    return (record.has_source and record.ref.team in (None, "rtl")) or is_rtl_model_package(record)
+
+
+def is_rtl_model_package(record: Record) -> bool:
+    """Identify primary packages that can supply RTL models as artifacts."""
+    if record.primary_ref != record.ref:
         return False
-    return record.primary_ref == record.ref
+    if record.component_kind in (ComponentKind.TECHLIB, ComponentKind.COMPILED_MEMORY):
+        return True
+    return (
+        record.component_kind is ComponentKind.SOFT_IP
+        and (record.is_editable or not record.has_source)
+        and PACKAGED_SOURCES_MANIFEST in record.file_names
+    )

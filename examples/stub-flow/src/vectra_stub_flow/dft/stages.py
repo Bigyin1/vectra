@@ -35,6 +35,7 @@ class DftInsertionStage(StageContext):
             rtl_sources=sources.files,
             tops=sources.tops,
             include_dirs=sources.incdirs,
+            vlibs=tuple(map(str, sources.vlibs)),
             defines=sources.defines,
         )
 

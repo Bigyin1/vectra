@@ -182,7 +182,9 @@ conan lock create . --lockfile="" --lockfile-out=conan.lock --update
 ```
 
 Publish the technology library first, then prepare the SRAM lockfiles so they
-pin its published revision. Run these commands from the Vectra repository root.
+pin its published revision. The technology example uses `track_sources = True`.
+Commit its `sources.yaml`, RTL models, and lockfile to a Git checkout with a
+reachable upstream. Run these commands from the Vectra repository root.
 
 ```sh
 projects=examples/stub-flow/projects
@@ -191,8 +193,9 @@ vectra-stub-rtl --conan-home path/to/conan-home publish "$projects/sram-256x32/c
 vectra-stub-rtl --conan-home path/to/conan-home publish "$projects/sram-512x64/conanfile.py"
 ```
 
-The CLI calls `PackageRecipe.publish()` to package the prepared RTL models,
-Liberty, LEF, and GDS files.
+The CLI calls `PackageRecipe.publish()` to package Liberty, LEF, and GDS. The
+technology library points to its RTL models in Git. The SRAM packages ship
+their prepared RTL models with the physical views.
 
 Use a Git checkout with a reachable upstream to publish `stdlib`,
 `irq-router`, and the CPU and SoC RTL packages. Publish the soft IP packages

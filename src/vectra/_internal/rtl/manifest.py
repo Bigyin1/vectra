@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+import re
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from glob import escape
+from os import environ
 from pathlib import Path
 from typing import Annotated
 
@@ -20,6 +23,7 @@ PACKAGED_SOURCES_MANIFEST = f"rtl/{SOURCES_MANIFEST}"
 
 HDL_SUFFIXES = {".sv", ".v"}
 HEADER_SUFFIXES = {".svh", ".vh"}
+_ENVIRONMENT_NAME = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):  # type: ignore[misc]
@@ -60,6 +64,7 @@ class Target(BaseModel):
 
     sources: list[Name] | PathChanges | None = None
     incdirs: list[Name] | PathChanges | None = None
+    vlibs: list[Name] | PathChanges | None = None
     defines: list[Name] = Field(default_factory=list)
     tops: list[Name] = Field(default_factory=list)
 
@@ -78,6 +83,7 @@ class SourcesManifest(BaseModel):
     sources: list[Name] = Field(default_factory=lambda: ["."])
     exclude: list[Name] = Field(default_factory=list)
     incdirs: list[Name] | None = None
+    vlibs: list[Name] = Field(default_factory=list)
     single_unit: bool = Field(
         default=False,
         description="Place selected headers first in each RTL component.",
@@ -112,61 +118,72 @@ class SourcesManifest(BaseModel):
             raise InvalidPackage(f"Unknown RTL target {name!r} in {description}")
         return self.targets[name]
 
-    def compilation_files(self, root: Path, target: Target) -> tuple[Path, ...]:
+    def compilation_files(self, paths: SourcePaths, target: Target) -> tuple[Path, ...]:
         """Resolve HDL files for the selected target."""
         return _target_paths(
-            root, self.sources, target.sources, _source_files, exclude=self.exclude
+            paths, self.sources, target.sources, _source_files, exclude=self.exclude
         )
 
     def include_dirs(
-        self, root: Path, target: Target, *, models: tuple[Path, ...] = ()
+        self, paths: SourcePaths, target: Target, *, models: tuple[Path, ...] = ()
     ) -> tuple[Path, ...]:
         """Resolve explicit include directories or discover them from the sources."""
         common = self.incdirs
         if common is None and not isinstance(target.incdirs, list):
             headers = _target_paths(
-                root,
+                paths,
                 tuple(map(str, models)) if models else self.sources,
                 target.sources,
                 _header_files,
                 exclude=self.exclude,
             )
             common = [str(header.parent) for header in headers]
-        return _target_paths(root, common or (), target.incdirs, _include_dirs)
+        return _target_paths(paths, common or (), target.incdirs, _include_dirs)
+
+    def verilog_libraries(self, paths: SourcePaths, target: Target) -> tuple[Path, ...]:
+        """Resolve library files and search directories in their declared order."""
+        return _target_paths(paths, self.vlibs, target.vlibs, _library_paths)
 
 
 def _target_paths(
-    root: Path,
+    paths: SourcePaths,
     common: Iterable[str],
     target: list[str] | PathChanges | None,
-    expand: Callable[[Path, Iterable[str]], Iterable[Path]],
+    expand: Callable[[SourcePaths, Iterable[str]], Iterable[Path]],
     *,
     exclude: Iterable[str] = (),
 ) -> tuple[Path, ...]:
     if isinstance(target, list):
-        return tuple(dict.fromkeys(expand(root, target)))
+        return tuple(dict.fromkeys(expand(paths, target)))
 
-    excluded = tuple(_paths(root, exclude, optional=True))
-    base = tuple(path for path in expand(root, common) if _kept(path, excluded))
+    excluded = tuple(paths.resolve(exclude, optional=True))
+    base = tuple(path for path in expand(paths, common) if _kept(path, excluded))
     if target is None:
         return tuple(dict.fromkeys(base))
 
-    paths = (*expand(root, target.prepend), *base, *expand(root, target.add))
-    excluded = tuple(_paths(root, target.exclude, optional=True))
-    return tuple(path for path in dict.fromkeys(paths) if _kept(path, excluded))
+    edited = (*expand(paths, target.prepend), *base, *expand(paths, target.add))
+    excluded = tuple(paths.resolve(target.exclude, optional=True))
+    return tuple(path for path in dict.fromkeys(edited) if _kept(path, excluded))
 
 
-def _include_dirs(root: Path, entries: Iterable[str]) -> tuple[Path, ...]:
-    directories = tuple(_paths(root, entries, glob_filter=Path.is_dir))
+def _include_dirs(paths: SourcePaths, entries: Iterable[str]) -> tuple[Path, ...]:
+    directories = tuple(paths.resolve(entries, glob_filter=Path.is_dir))
     if any(not path.is_dir() for path in directories):
-        raise InvalidPackage(f"Include paths must be directories in {root}")
+        raise InvalidPackage(f"Include paths must be directories in {paths.root}")
     return directories
 
 
-def _header_files(root: Path, entries: Iterable[str]) -> Iterable[Path]:
+def _library_paths(paths: SourcePaths, entries: Iterable[str]) -> tuple[Path, ...]:
+    libraries = tuple(paths.resolve(entries))
+    if any(not (path.is_dir() or path.is_file()) for path in libraries):
+        raise InvalidPackage(f"Verilog libraries must be files or directories in {paths.root}")
+    return libraries
+
+
+def _header_files(paths: SourcePaths, entries: Iterable[str]) -> Iterable[Path]:
     """Find headers in selected trees and alongside selected HDL files."""
     scopes: dict[Path, bool] = {}
-    for path in _paths(root, entries):
+    for path in paths.resolve(entries):
         if ".git" in path.parts:
             continue
         if path.is_dir():
@@ -183,9 +200,10 @@ def _header_files(root: Path, entries: Iterable[str]) -> Iterable[Path]:
         )
 
 
-def _source_files(root: Path, sources: Iterable[str]) -> tuple[Path, ...]:
+def _source_files(paths: SourcePaths, sources: Iterable[str]) -> tuple[Path, ...]:
+    root = paths.root
     files = []
-    for path in _paths(root, sources):
+    for path in paths.resolve(sources):
         if ".git" in path.parts:
             continue
         is_directory = path.is_dir()
@@ -205,28 +223,52 @@ def _kept(path: Path, excluded: tuple[Path, ...]) -> bool:
     return ".git" not in path.parts and not any(path.is_relative_to(parent) for parent in excluded)
 
 
-def _paths(
-    root: Path,
-    entries: Iterable[str],
-    *,
-    optional: bool = False,
-    glob_filter: Callable[[Path], bool] | None = None,
-) -> Iterable[Path]:
-    for entry in entries:
-        path = Path(entry)
-        if (root / path).exists():
-            yield _absolute(root, path)
-        elif escape(entry) != entry:
-            base = Path(path.anchor) if path.is_absolute() else root
-            pattern = path.relative_to(base) if path.is_absolute() else path
-            yield from (
-                _resolve(match, None if path.is_absolute() else root)
-                for match in sorted(base.glob(str(pattern)))
-                if glob_filter is None or glob_filter(match)
-            )
-        elif not optional:
-            resolved = _absolute(root, path)
-            raise InvalidPackage(f"Missing source path in {root / SOURCES_MANIFEST}: {resolved}")
+@dataclass(frozen=True)
+class SourcePaths:
+    """Resolve paths for one component from its manifest and variable bindings."""
+
+    root: Path
+    variables: Mapping[str, str]
+
+    def resolve(
+        self,
+        entries: Iterable[str],
+        *,
+        optional: bool = False,
+        glob_filter: Callable[[Path], bool] | None = None,
+    ) -> Iterable[Path]:
+        root = self.root
+        for template in entries:
+            entry = self._expand_variables(template)
+            path = Path(entry)
+            if (root / path).exists():
+                yield _absolute(root, path)
+            elif escape(entry) != entry:
+                base = Path(path.anchor) if path.is_absolute() else root
+                pattern = path.relative_to(base) if path.is_absolute() else path
+                yield from (
+                    _resolve(match, None if path.is_absolute() else root)
+                    for match in sorted(base.glob(str(pattern)))
+                    if glob_filter is None or glob_filter(match)
+                )
+            elif not optional:
+                resolved = _absolute(root, path)
+                raise InvalidPackage(
+                    f"Missing source path in {root / SOURCES_MANIFEST}: {resolved}"
+                )
+
+    def _expand_variables(self, path: str) -> str:
+        def lookup(match: re.Match[str]) -> str:
+            name = match[1]
+            value = self.variables.get(name, environ.get(name))
+            if not value:
+                raise InvalidPackage(
+                    f"Set environment variable {name} to resolve {path!r} "
+                    f"in {self.root / SOURCES_MANIFEST}"
+                )
+            return value
+
+        return _ENVIRONMENT_NAME.sub(lookup, path)
 
 
 def _absolute(root: Path, path: Path) -> Path:

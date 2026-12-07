@@ -74,6 +74,25 @@
           "default": null,
           "title": "Incdirs"
         },
+        "vlibs": {
+          "anyOf": [
+            {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/PathChanges"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Vlibs"
+        },
         "defines": {
           "items": {
             "minLength": 1,
@@ -143,6 +162,14 @@
       ],
       "default": null,
       "title": "Incdirs"
+    },
+    "vlibs": {
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Vlibs",
+      "type": "array"
     },
     "single_unit": {
       "default": false,

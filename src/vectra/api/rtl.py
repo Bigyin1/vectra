@@ -26,6 +26,7 @@ class SourceList:
     the manifest leaves it unspecified. The tool elaborates the requested ``tops``.
     ``single_unit`` is the root project's compilation mode for the complete file list.
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
+    ``vlibs`` lists library files and directories for module lookup in tool order.
     """
 
     files: tuple[Path, ...]
@@ -35,6 +36,7 @@ class SourceList:
     tops: tuple[str, ...] = ()
     single_unit: bool = False
     package_files: tuple[Path, ...] = ()
+    vlibs: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -62,10 +64,9 @@ class RtlPackage:
     """
 
     def __init__(self, record: Record) -> None:
-        from .._internal.rtl.metadata import is_packaged_rtl, read_rtl_metadata
+        from .._internal.rtl.metadata import has_rtl_inputs, read_rtl_metadata
 
-        git_rtl = record.ref.team in (None, "rtl") and record.has_source
-        if not (git_rtl or is_packaged_rtl(record)):
+        if not has_rtl_inputs(record):
             raise InvalidPackage(f"{record.ref} is not an RTL source package")
         self._record = record
         self._metadata = read_rtl_metadata(record.payload)
