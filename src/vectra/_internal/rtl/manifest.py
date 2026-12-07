@@ -58,7 +58,7 @@ class SourcesManifest(BaseModel):
     incdirs: list[Name] | None = None
     single_unit: bool = Field(
         default=False,
-        description="Compile discovered headers in the root project and all RTL dependencies.",
+        description="Place selected headers first in each RTL component.",
     )
     defines: list[Name] = Field(default_factory=list)
     targets: dict[Name, Target] = Field(default_factory=dict)
@@ -94,28 +94,21 @@ class SourcesManifest(BaseModel):
             root, self.sources, target.sources, _source_files, exclude=self.exclude
         )
 
-    def header_files(
-        self, root: Path, target: Target, *, models: tuple[Path, ...], single_unit: bool
-    ) -> tuple[Path, ...]:
-        """Discover headers needed for compilation or include directory inference."""
-        if not single_unit and (self.incdirs is not None or isinstance(target.incdirs, list)):
-            return ()
-        return _target_paths(
-            root,
-            tuple(map(str, models)) if models else self.sources,
-            target.sources,
-            _header_files,
-            exclude=self.exclude,
-        )
-
     def include_dirs(
-        self, root: Path, target: Target, *, headers: tuple[Path, ...]
+        self, root: Path, target: Target, *, models: tuple[Path, ...] = ()
     ) -> tuple[Path, ...]:
-        """Resolve the selected include search path."""
+        """Resolve explicit include directories or discover them from the sources."""
         common = self.incdirs
-        if common is None:
+        if common is None and not isinstance(target.incdirs, list):
+            headers = _target_paths(
+                root,
+                tuple(map(str, models)) if models else self.sources,
+                target.sources,
+                _header_files,
+                exclude=self.exclude,
+            )
             common = [str(header.parent) for header in headers]
-        return _target_paths(root, common, target.incdirs, _include_dirs)
+        return _target_paths(root, common or (), target.incdirs, _include_dirs)
 
 
 def _target_paths(

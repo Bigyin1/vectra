@@ -133,7 +133,7 @@
     },
     "single_unit": {
       "default": false,
-      "description": "Compile discovered headers in the root project and all RTL dependencies.",
+      "description": "Place selected headers first in each RTL component.",
       "title": "Single Unit",
       "type": "boolean"
     },

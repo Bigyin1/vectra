@@ -92,6 +92,7 @@ def test_common_sources_include_the_full_candidate_set(project: tuple[Catalog, R
     )
     assert common.defines == ("COMMON",)
     assert common.tops == ()
+    assert common.single_unit is False
     overridden = rtl.source_list(catalog, recipe, "any_top")
     assert overridden.tops == ("any_top",)
     assert overridden.files == common.files
@@ -199,7 +200,7 @@ def test_single_unit_puts_selected_headers_before_systemverilog_packages(tmp_pat
         {
             "sources.yaml": """\
 single_unit: true
-sources: [rtl/z_base.vh, rtl/a_config.svh, rtl]
+sources: [rtl/z_base.vh, 'rtl/*_config.svh', rtl]
 exclude: [rtl/unused.vh]
 targets:
   sim:
@@ -218,20 +219,23 @@ targets:
         },
     )
     recipe = locked_recipe(catalog, path)
+    assert isinstance(recipe, RtlRecipe)
 
     common = rtl.source_list(catalog, recipe)
     assert common.files == (
         root / "rtl/z_base.vh",
         root / "rtl/a_config.svh",
-        root / "rtl/include/local.vh",
         root / "rtl/constants.sv",
         root / "rtl/top.sv",
     )
     assert common.incdirs == (root / "rtl", root / "rtl/include")
+    assert common.single_unit is True
 
     sim = rtl.source_list(catalog, recipe, target="sim")
-    assert sim.files == (root / "tb/options.svh", *common.files[:2], *common.files[3:])
+    assert sim.files == (root / "tb/options.svh", *common.files)
     assert sim.incdirs == ()
+    benches = rtl.testbench_sources(catalog, recipe, module="top", target="sim")
+    assert benches["top"].single_unit is True
 
 
 def test_target_edits_sources_and_can_provide_multiple_tops(
@@ -405,6 +409,7 @@ def test_dependency_packages_and_local_packages_precede_other_rtl(
         env.package(
             Ref("ip.library/1.0"),
             sources={
+                "sources.yaml": "sources: [library_config.vh, .]\nsingle_unit: true\n",
                 "library_pkg.sv": """
 package library_pkg;
   import library_types::*;
@@ -416,6 +421,7 @@ endpackage
                 "library_types.sv": "package library_types; endpackage\n",
                 "leaf.sv": "module leaf; endmodule\n",
                 "library_config.vh": "",
+                "include/fragment.svh": "",
             },
         )
     )
@@ -441,12 +447,14 @@ endpackage
         "library_pkg.sv",
         "local_types.sv",
         "local_pkg.sv",
+        "library_config.vh",
         "leaf.sv",
         "top.sv",
     )
     assert library.ref.revision is not None
+    assert sources.single_unit is False
 
-    (root / "sources.yaml").write_text("sources: [.]\nsingle_unit: true\n")
+    (root / "sources.yaml").write_text("sources: [local_config.svh, .]\nsingle_unit: true\n")
     single_unit = rtl.source_list(env.catalog, locked_recipe(env.catalog, path))
     assert tuple(file.name for file in single_unit.files) == (
         "library_config.vh",
@@ -458,6 +466,10 @@ endpackage
         "leaf.sv",
         "top.sv",
     )
+    library_sources = single_unit.files[0].parent
+    assert library_sources / "include" in single_unit.incdirs
+    assert single_unit.incdirs == sources.incdirs
+    assert single_unit.single_unit is True
 
 
 def test_sources_schema_matches_manifest() -> None:

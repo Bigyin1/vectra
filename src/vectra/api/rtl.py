@@ -20,10 +20,11 @@ class SourceList:
     """HDL paths and compiler options prepared for an EDA tool.
 
     ``files`` starts with the components' SystemVerilog package files and any
-    headers selected for single-unit compilation. Within each component, those
-    headers come first and package providers precede their users.
+    explicitly selected headers in single-unit mode. Within each component,
+    those headers come first and package providers precede their users.
     ``incdirs`` contains the include search path, discovered from headers when
     the manifest leaves it unspecified. The tool elaborates the requested ``tops``.
+    ``single_unit`` is the root project's compilation mode for the complete file list.
     """
 
     files: tuple[Path, ...]
@@ -31,6 +32,7 @@ class SourceList:
     defines: tuple[str, ...] = ()
     macros: tuple[Ref, ...] = ()
     tops: tuple[str, ...] = ()
+    single_unit: bool = False
 
 
 @dataclass(frozen=True)

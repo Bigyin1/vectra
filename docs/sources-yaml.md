@@ -51,11 +51,12 @@ directories.
 
 ## Single compilation unit
 
-Set `single_unit: true` in the root project's `sources.yaml` to compile
-the `.svh` and `.vh` headers discovered in the project and its RTL
-dependencies. Each component's headers precede its SystemVerilog package
-files and other HDL inputs. List headers explicitly in its `sources` to
-control their relative order. The remaining discovered headers follow them.
+Set `single_unit: true` in the root project's `sources.yaml` to place
+each component's selected `.svh` and `.vh` files before its SystemVerilog
+package files and other HDL inputs. This applies to the project and all its
+RTL dependencies. Select headers for compilation through explicit file paths
+or matching globs in the component's `sources`. Their relative order follows
+that list. Directory entries contribute headers to include directory discovery.
 
 ```yaml
 single_unit: true
@@ -65,9 +66,9 @@ sources:
   - rtl
 ```
 
-Source targets and exclusions apply to these headers. An explicit `incdirs`
-list sets the include search path independently. Configure the EDA tool to
-compile the returned files as a single unit.
+Source targets and exclusions apply to header selection. An explicit `incdirs`
+list sets the include search path independently. Use `SourceList.single_unit`
+to configure the EDA tool's compilation mode.
 
 ## SystemVerilog package order
 
@@ -172,6 +173,7 @@ hdl_arguments = [str(path) for path in sources.files]
 ```
 
 Pass `sources.incdirs`, `sources.defines`, and the selected top to the tool.
+Use `sources.single_unit` when selecting the tool's compilation mode.
 `sources.tops` gives the target's suggested tops. The caller can supply a
 top explicitly while using the same file list.
 

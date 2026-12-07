@@ -95,6 +95,7 @@ def _merge_sources(
         defines=_merge_defines(defines),
         macros=macros,
         tops=tuple(dict.fromkeys(project.target.tops)),
+        single_unit=project.manifest.single_unit,
     )
 
 
@@ -219,15 +220,12 @@ class _SourceSelection:
     def resolve(self, *, single_unit: bool) -> tuple[tuple[Path, ...], SourceList]:
         manifest, root, target = self.manifest, self.root, self.target
         files = self.models or manifest.compilation_files(root, target)
-        headers = manifest.header_files(root, target, models=self.models, single_unit=single_unit)
-        leading: tuple[Path, ...] = ()
-        if single_unit:
-            explicit_headers = (path for path in files if path.suffix in HEADER_SUFFIXES)
-            leading = (*explicit_headers, *(path.resolve() for path in headers))
-            files = tuple(dict.fromkeys((*leading, *files)))
+        leading = (
+            tuple(path for path in files if path.suffix in HEADER_SUFFIXES) if single_unit else ()
+        )
         return (*leading, *order_package_files(files)), SourceList(
             files=files,
-            incdirs=manifest.include_dirs(root, target, headers=headers),
+            incdirs=manifest.include_dirs(root, target, models=self.models),
             defines=tuple(manifest.defines + target.defines),
         )
 
