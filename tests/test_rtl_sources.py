@@ -106,7 +106,7 @@ def test_literal_paths_and_globs_keep_their_declared_order(tmp_path: Path) -> No
         {
             "sources.yaml": f"""\
 sources:
-  - rtl/z_init.svh
+  - rtl/z_init.vh
   - 'rtl/prelude/*.svh'
   - rtl/b_config.sv
   - 'rtl/*.sv'
@@ -116,7 +116,7 @@ sources:
   - end_pkg.sv
 incdirs: [include/z, '{(root / "include").as_posix()}/*', headers]
 """,
-            "rtl/z_init.svh": "`define WIDTH 4\n",
+            "rtl/z_init.vh": "`define WIDTH 4\n",
             "rtl/prelude/offset.svh": "`define OFFSET 1\n",
             "rtl/b_config.sv": "typedef logic [`WIDTH+`OFFSET-1:0] bus_t;\n",
             "rtl/a_top.sv": "module top; bus_t bus; endmodule\n",
@@ -137,7 +137,7 @@ incdirs: [include/z, '{(root / "include").as_posix()}/*', headers]
         "pkg/z[1].sv",
         "pkg/a_pkg.sv",
         "end_pkg.sv",
-        "rtl/z_init.svh",
+        "rtl/z_init.vh",
         "rtl/prelude/offset.svh",
         "rtl/b_config.sv",
         "rtl/a_top.sv",
@@ -188,6 +188,50 @@ targets:
     assert sim.incdirs == (root / "manual", root / "tb/headers")
     assert rtl.source_list(catalog, recipe, target="explicit").incdirs == (root / "manual",)
     assert rtl.source_list(catalog, recipe, target="empty").incdirs == ()
+
+
+def test_single_unit_puts_selected_headers_before_systemverilog_packages(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+single_unit: true
+sources: [rtl/z_base.vh, rtl/a_config.svh, rtl]
+exclude: [rtl/unused.vh]
+targets:
+  sim:
+    sources:
+      prepend: [tb/options.svh]
+      exclude: [rtl/include]
+    incdirs: []
+""",
+            "rtl/z_base.vh": "",
+            "rtl/a_config.svh": "",
+            "rtl/include/local.vh": "",
+            "rtl/unused.vh": "",
+            "rtl/constants.sv": "package constants; endpackage\n",
+            "rtl/top.sv": "module top; endmodule\n",
+            "tb/options.svh": "",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+
+    common = rtl.source_list(catalog, recipe)
+    assert common.files == (
+        root / "rtl/z_base.vh",
+        root / "rtl/a_config.svh",
+        root / "rtl/include/local.vh",
+        root / "rtl/constants.sv",
+        root / "rtl/top.sv",
+    )
+    assert common.incdirs == (root / "rtl", root / "rtl/include")
+
+    sim = rtl.source_list(catalog, recipe, target="sim")
+    assert sim.files == (root / "tb/options.svh", *common.files[:2], *common.files[3:])
+    assert sim.incdirs == ()
 
 
 def test_target_edits_sources_and_can_provide_multiple_tops(
@@ -371,6 +415,7 @@ endpackage
 """,
                 "library_types.sv": "package library_types; endpackage\n",
                 "leaf.sv": "module leaf; endmodule\n",
+                "library_config.vh": "",
             },
         )
     )
@@ -387,6 +432,7 @@ endpackage
             ),
             "local_types.sv": "package local_types; endpackage\n",
             "top.sv": "module top; leaf u(); endmodule\n",
+            "local_config.svh": "",
         },
     )
     sources = rtl.source_list(env.catalog, locked_recipe(env.catalog, path))
@@ -399,6 +445,19 @@ endpackage
         "top.sv",
     )
     assert library.ref.revision is not None
+
+    (root / "sources.yaml").write_text("sources: [.]\nsingle_unit: true\n")
+    single_unit = rtl.source_list(env.catalog, locked_recipe(env.catalog, path))
+    assert tuple(file.name for file in single_unit.files) == (
+        "library_config.vh",
+        "library_types.sv",
+        "library_pkg.sv",
+        "local_config.svh",
+        "local_types.sv",
+        "local_pkg.sv",
+        "leaf.sv",
+        "top.sv",
+    )
 
 
 def test_sources_schema_matches_manifest() -> None:

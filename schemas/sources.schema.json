@@ -131,6 +131,12 @@
       "default": null,
       "title": "Incdirs"
     },
+    "single_unit": {
+      "default": false,
+      "description": "Compile discovered headers in the root project and all RTL dependencies.",
+      "title": "Single Unit",
+      "type": "boolean"
+    },
     "defines": {
       "items": {
         "minLength": 1,

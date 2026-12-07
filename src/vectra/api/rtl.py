@@ -19,8 +19,9 @@ if TYPE_CHECKING:
 class SourceList:
     """HDL paths and compiler options prepared for an EDA tool.
 
-    ``files`` starts with source files that declare SystemVerilog packages.
-    Within each component, referenced packages precede the files that use them.
+    ``files`` starts with the components' SystemVerilog package files and any
+    headers selected for single-unit compilation. Within each component, those
+    headers come first and package providers precede their users.
     ``incdirs`` contains the include search path, discovered from headers when
     the manifest leaves it unspecified. The tool elaborates the requested ``tops``.
     """

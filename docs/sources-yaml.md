@@ -9,9 +9,9 @@ selects the design when it elaborates a top.
 
 A repository containing only HDL sources can use `sources: [.]`. The
 `sources` field accepts files, directories, and glob patterns. Directory
-entries such as `rtl` and `.` collect `.v` and `.sv` files recursively. Use an explicit path or a
-matching glob to compile a `.svh` header as an ordered input. When `sources`
-is omitted, Vectra uses the recipe directory.
+entries such as `rtl` and `.` collect `.v` and `.sv` files recursively. Use an
+explicit path or a matching glob to compile a `.svh` or `.vh` header as an
+ordered input. When `sources` is omitted, Vectra uses the recipe directory.
 
 ```yaml
 sources:
@@ -42,13 +42,32 @@ or by a glob. Source targets and exclusions also apply to header discovery.
 
 For example, `sources: [rtl, include]` finds headers in both trees and
 compiles the `.sv` and `.v` files. An include directory can contain only
-headers. A `.svh` file becomes a compilation input when explicitly selected
-by a file path or a matching glob.
+headers.
 
 Set `incdirs` explicitly to choose the exact search path and its order.
 An empty list disables discovery. Target `incdirs` edits can prepend,
 append, or exclude paths from the common search path, including discovered
 directories.
+
+## Single compilation unit
+
+Set `single_unit: true` in the root project's `sources.yaml` to compile
+the `.svh` and `.vh` headers discovered in the project and its RTL
+dependencies. Each component's headers precede its SystemVerilog package
+files and other HDL inputs. List headers explicitly in its `sources` to
+control their relative order. The remaining discovered headers follow them.
+
+```yaml
+single_unit: true
+sources:
+  - rtl/include/config.vh
+  - rtl/include/types.svh
+  - rtl
+```
+
+Source targets and exclusions apply to these headers. An explicit `incdirs`
+list sets the include search path independently. Configure the EDA tool to
+compile the returned files as a single unit.
 
 ## SystemVerilog package order
 
