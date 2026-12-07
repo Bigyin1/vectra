@@ -151,7 +151,7 @@ for library in libraries:
 ```
 
 Memory packages provide the same properties. `memory.sources(catalog)` returns
-the source list for the top declared in its recipe.
+the source list for the top in its packaged `rtl/sources.yaml`.
 
 ## Running the example
 
