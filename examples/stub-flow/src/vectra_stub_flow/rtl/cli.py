@@ -19,7 +19,7 @@ from . import checks, stage
 from .context import RtlContext
 
 app = team_app("Publish RTL, a technology library or compiled memory, or run developer checks.")
-add_sources_command(app)
+add_sources_command(app, macro_views=checks.macro_views)
 RtlTarget = Annotated[str | None, typer.Option(help="RTL target from sources.yaml.")]
 _ROOT_RECIPE = Path("conanfile.py")
 

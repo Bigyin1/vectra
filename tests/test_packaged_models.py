@@ -3,7 +3,9 @@
 from pathlib import Path
 
 import pytest
+import typer
 import yaml  # type: ignore[import-untyped]
+from typer.testing import CliRunner
 
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_git import git_commit, git_repository, git_upstream, write_files
@@ -19,8 +21,22 @@ from vectra.api.records import ComponentKind, Ref
 from vectra.api.rtl import RtlPackage, source_list
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
+from vectra.tools.cli import add_sources_command
 
 _TECH = Ref("demo.techlib.tech.library/1.0")
+
+
+def _check_library_origin(
+    catalog: Catalog, project: Path, ref: Ref, models: Path, *, storage: str
+) -> None:
+    app = typer.Typer()
+    add_sources_command(app, catalog_factory=lambda _: catalog)
+    result = CliRunner().invoke(app, [str(project), "--origins"])
+    assert result.exit_code == 0, (result.output, result.exception)
+    origin = yaml.safe_load(result.stdout)["origins"][str(ref)]
+    assert origin["storage"] == storage
+    assert origin["vlibs"] == [str(models)]
+    assert origin["external_paths"] == [str(models)]
 
 
 def _publish_techlib(catalog: Catalog, directory: Path, shared: Path) -> Ref:
@@ -322,8 +338,10 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
         assert sources.vlibs == (installation / "models", root / "models")
         assert sources.package_files == ()
 
+    _check_library_origin(reader, path, published.ref, sources.vlibs[0], storage="conan")
     workspace = Workspace(reader, tmp_path / "workspace/conanws.yml")
     workspace.add(tmp_path / "designware")
     monkeypatch.chdir(workspace.path.parent)
     recipe = locked_recipe(reader, path)
     assert source_list(reader, recipe, "top").vlibs == sources.vlibs
+    _check_library_origin(reader, path, ref, sources.vlibs[0], storage="workspace")

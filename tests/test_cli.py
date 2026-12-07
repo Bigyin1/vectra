@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 import typer
+import yaml  # type: ignore[import-untyped]
 from typer.testing import CliRunner
 
 from tests.fixture_git import git_commit
@@ -14,6 +15,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.records import Record, Ref
 from vectra.api.workspace import Workspace
+from vectra.testing.configuration import configured_home
 from vectra.tools.cli import add_sources_command, create_workspace_app
 
 runner = CliRunner()
@@ -65,6 +67,31 @@ def test_workspace_selects_remote_with_an_explicit_home(tmp_path: Path) -> None:
     result = runner.invoke(app, args)
     assert result.exit_code == 0, result.output
     assert (project / "conanws.yml").is_file()
+
+
+def test_sources_lists_targets_without_a_lockfile(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    recipe = write_rtl_recipe(
+        tmp_path,
+        Ref("demo.cpu/1.0"),
+        "    component_kind = ComponentKind.HARD_MACRO\n"
+        "    requires_packages = ('demo.unavailable/1.0',)\n",
+    )
+    (tmp_path / "sources.yaml").write_text(
+        "top: cpu\nsources: [not-available.sv]\ntargets:\n  sim:\n    tops: [cpu_tb]\n"
+    )
+    app = typer.Typer()
+    add_sources_command(app, catalog_factory=lambda _: catalog)
+
+    result = runner.invoke(app, [str(recipe), "--list-targets"])
+
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert yaml.safe_load(result.stdout) == {
+        "default_target": "synth",
+        "top": "cpu",
+        "targets": {"sim": {"tops": ["cpu_tb"]}, "synth": {"tops": []}},
+    }
+    assert not (tmp_path / "conan.lock").exists()
 
 
 @pytest.mark.conan_remote

@@ -203,6 +203,7 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
         for component in ("cpu", *_SRAM_NAMES)
         for extension in ("lef", "lib")
     }
+    _check_physical_sources(apps["rtl"], home, rtl_recipe_path, physical)
     upstream = synth_lint["upstream"]
     assert isinstance(upstream, dict)
     assert "dft.sv" in upstream["dft-rtl"]["files"]
@@ -219,6 +220,30 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
         == "scan-tcl"
     )
     assert registry_refs(reader) == before_lint
+
+
+def _check_physical_sources(app: Typer, home: Path, recipe: Path, lint: dict[str, object]) -> None:
+    args = ["--conan-home", str(home), "sources", str(recipe)]
+    result = CliRunner().invoke(
+        app, [*args, "--module", "soc", "--target", "trace", "--physical", "--origins"]
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    report = yaml.safe_load(result.stdout)
+    assert [Path(path).name for path in report["files"]] == lint["sources"]
+    assert report["defines"] == lint["defines"]
+    assert report["tops"] == lint["tops"]
+    assert len(report["macros"]) == len(report["macro_views"]) == 3
+    assert all(Ref(value).revision for value in report["macros"])
+    assert [
+        Path(path).name for views in report["macro_views"].values() for path in views.values()
+    ] == lint["macro_files"]
+    assert set(report["macros"]).isdisjoint(report["origins"])
+    assert report["origins"]["demo.soc/1.0"]["storage"] == "project"
+    tech = next(
+        origin for ref, origin in report["origins"].items() if Ref(ref).component == "techlib"
+    )
+    assert tech["storage"] == "git"
+    assert [Path(path).name for path in tech["files"]] == ["stdcells.sv"]
 
 
 def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
@@ -739,3 +764,87 @@ targets:
     empty = runner.invoke(stub_clis["rtl"], [*args, "empty"])
     assert empty.exit_code == 0, (empty.output, empty.exception)
     assert yaml.safe_load(empty.stdout)["files"] == []
+
+
+def test_sources_diff_reports_additions_removals_and_reordering(
+    stub_clis: dict[str, Typer], tmp_path: Path
+) -> None:
+    home = configured_home(tmp_path / "conan")
+    root = tmp_path / "project"
+    recipe = write_rtl_recipe(root, Ref("demo.sources/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+top: top
+sources: [a.v, b.v, synth.v]
+incdirs: [include/a, include/b]
+vlibs: [lib/a, lib/b]
+default_target: synth
+targets:
+  synth:
+    defines: [SYNTH]
+  sim:
+    sources: [b.v, a.v, testbench.v]
+    incdirs: [include/b, include/a]
+    vlibs: [lib/b, lib/c, lib/a]
+    defines: [SIM]
+    tops: [testbench]
+""",
+            "a.v": "module a; endmodule\n",
+            "b.v": "module b; endmodule\n",
+            "synth.v": "module top; endmodule\n",
+            "testbench.v": "module testbench; endmodule\n",
+            "include/a/a.vh": "",
+            "include/b/b.vh": "",
+            "lib/a/a.v": "",
+            "lib/b/b.v": "",
+            "lib/c/c.v": "",
+        },
+    )
+    locked_recipe(Catalog(home), recipe)
+    args = ["--conan-home", str(home), "sources", str(recipe), "--diff", "synth"]
+    runner = CliRunner()
+    result = runner.invoke(stub_clis["rtl"], [*args, "--target", "sim", "--origins"])
+
+    assert result.exit_code == 0, (result.output, result.exception)
+    report = yaml.safe_load(result.stdout)
+    assert report["from_target"] == "synth"
+    assert report["to_target"] == "sim"
+    assert report["changes"] == {
+        "tops": {"added": ["testbench"], "removed": ["top"]},
+        "defines": {"added": ["SIM"], "removed": ["SYNTH"]},
+        "incdirs": {
+            "added": [],
+            "removed": [],
+            "order": {
+                "before": [str(root / "include/a"), str(root / "include/b")],
+                "after": [str(root / "include/b"), str(root / "include/a")],
+            },
+        },
+        "vlibs": {
+            "added": [str(root / "lib/c")],
+            "removed": [],
+            "order": {
+                "before": [str(root / "lib/a"), str(root / "lib/b")],
+                "after": [str(root / "lib/b"), str(root / "lib/a")],
+            },
+        },
+        "files": {
+            "added": [str(root / "testbench.v")],
+            "removed": [str(root / "synth.v")],
+            "order": {
+                "before": [str(root / "a.v"), str(root / "b.v")],
+                "after": [str(root / "b.v"), str(root / "a.v")],
+            },
+        },
+    }
+    assert report["origins"]["before"]["demo.sources/1.0"]["defines"] == ["SYNTH"]
+    assert report["origins"]["after"]["demo.sources/1.0"]["defines"] == ["SIM"]
+    unchanged = runner.invoke(stub_clis["rtl"], args)
+    assert unchanged.exit_code == 0, (unchanged.output, unchanged.exception)
+    assert yaml.safe_load(unchanged.stdout) == {
+        "from_target": "synth",
+        "to_target": "synth",
+        "changes": {},
+    }

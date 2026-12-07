@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
-from vectra.api.records import JSON
+from pathlib import Path
+
+from vectra.api.catalog import Catalog
+from vectra.api.records import JSON, Ref
 from vectra.api.rtl import SourceList
 
+from ..be.packages import macro_layouts
 from .context import RtlContext
 
 
@@ -31,6 +35,14 @@ def simulate(context: RtlContext, *, module: str | None, target: str | None) -> 
     return {
         "check": "simulate",
         "testbenches": {name: _source_report(sources) for name, sources in benches.items()},
+    }
+
+
+def macro_views(catalog: Catalog, macros: tuple[Ref, ...]) -> dict[Ref, dict[str, Path]]:
+    """Report the Liberty and LEF inputs also selected for physical lint."""
+    return {
+        layout.ref: {"liberty": layout.liberty, "lef": layout.lef}
+        for layout in macro_layouts(catalog, macros)
     }
 
 

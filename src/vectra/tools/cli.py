@@ -2,21 +2,33 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import Annotated, cast
+from typing import TYPE_CHECKING, Annotated, cast
 
 import typer
 
-from .._internal.rtl.report import source_list_yaml
+from .._internal.rtl.inputs import resolve_sources
+from .._internal.rtl.report import (
+    report_yaml,
+    source_changes,
+    source_list_yaml,
+    source_origins,
+    source_targets,
+)
 from ..api.catalog import Catalog
 from ..api.errors import CatalogError, InvalidPackage
 from ..api.recipes import RtlRecipe
-from ..api.records import Ref
-from ..api.rtl import source_list
+from ..api.records import JSON, Ref
 from ..api.workspace import Workspace
+
+if TYPE_CHECKING:
+    from .._internal.dependency_graph import Graph
+    from .._internal.rtl.inputs import SourceContribution
+    from ..api.rtl import SourceList
 
 ProjectDir = Annotated[Path, typer.Option(help="Project containing conanws.yml.")]
 SourceDirectory = Annotated[
@@ -30,6 +42,16 @@ _SourceOutput = Annotated[
     Path | None,
     typer.Option("--output", "-o", dir_okay=False, writable=True, help="Write YAML to this file."),
 ]
+_MacroViews = Callable[[Catalog, tuple[Ref, ...]], Mapping[Ref, Mapping[str, Path]]]
+
+
+@dataclass(frozen=True)
+class _SourceOptions:
+    module: str | None
+    target: str | None
+    physical: bool
+    origins: bool
+    diff: str | None
 
 
 @contextmanager
@@ -89,32 +111,109 @@ def _list(ctx: typer.Context, project_dir: ProjectDir = Path(".")) -> None:
             typer.echo(f"{ref}\t{path}")
 
 
+def _resolve_source_view(
+    graph: Graph, recipe: RtlRecipe, options: _SourceOptions, target: str | None
+) -> tuple[SourceList, dict[str, JSON] | None]:
+    contributions: dict[Ref, SourceContribution] | None = {} if options.origins else None
+    sources = resolve_sources(
+        graph,
+        options.module,
+        target,
+        exclude_macros=options.physical,
+        recipe=recipe,
+        origins=contributions,
+    )
+    return sources, source_origins(contributions) if contributions is not None else None
+
+
+def _physical_details(
+    catalog: Catalog, macros: tuple[Ref, ...], macro_views: _MacroViews | None
+) -> dict[str, JSON]:
+    result: dict[str, JSON] = {"macros": tuple(map(str, macros))}
+    if macro_views is not None:
+        result["macro_views"] = {
+            str(ref): {role: str(path) for role, path in paths.items()}
+            for ref, paths in macro_views(catalog, macros).items()
+        }
+    return result
+
+
+def _source_report(
+    catalog: Catalog, recipe: RtlRecipe, options: _SourceOptions, macro_views: _MacroViews | None
+) -> str:
+    graph = recipe._resolve(catalog)
+    sources, origins = _resolve_source_view(graph, recipe, options, options.target)
+    details = _physical_details(catalog, sources.macros, macro_views) if options.physical else {}
+    if options.diff is None:
+        if origins is not None:
+            details["origins"] = origins
+        return source_list_yaml(sources, details=details)
+
+    baseline, baseline_origins = _resolve_source_view(graph, recipe, options, options.diff)
+    if origins is not None:
+        details["origins"] = {"before": baseline_origins, "after": origins}
+    return report_yaml(
+        {
+            "from_target": options.diff,
+            "to_target": options.target or recipe._release_target(recipe._release_sources()),
+            "changes": source_changes(baseline, sources),
+            **details,
+        }
+    )
+
+
 def add_sources_command(
-    app: typer.Typer, *, catalog_factory: Callable[[typer.Context], Catalog] = _catalog
+    app: typer.Typer,
+    *,
+    catalog_factory: Callable[[typer.Context], Catalog] = _catalog,
+    macro_views: _MacroViews | None = None,
 ) -> None:
     """Register ``sources`` on a flow's CLI.
 
     The default uses the catalog factory in ``ctx.obj`` or the standard Conan
     configuration. Supply a factory to use a different context convention.
+    A flow can supply ``macro_views`` to resolve the physical files for the
+    selected macro references. Return the file paths by artifact role and
+    key each set by the reference of the physical package that supplies it.
     """
 
     @app.command()
-    def sources(
+    def sources(  # noqa: PLR0913 - Typer exposes each CLI option in the signature.
         ctx: typer.Context,
         path: _RecipePath = Path("conanfile.py"),
         *,
         module: str | None = None,
         target: _RtlTarget = None,
         output: _SourceOutput = None,
+        physical: Annotated[
+            bool, typer.Option("--physical", help="Use the RTL inputs for physical lint.")
+        ] = False,
+        origins: Annotated[
+            bool, typer.Option("--origins", help="Show inputs by contributing component.")
+        ] = False,
+        diff: Annotated[str | None, typer.Option(help="Compare against this RTL target.")] = None,
+        list_targets: Annotated[
+            bool, typer.Option("--list-targets", help="List available targets from sources.yaml.")
+        ] = False,
     ) -> None:
         """Show the resolved RTL source list as YAML."""
+        if list_targets and any(
+            (module is not None, target is not None, diff is not None, physical, origins)
+        ):
+            raise typer.BadParameter(
+                "Specify just the recipe and optional --output.", param_hint="--list-targets"
+            )
         with _command_errors():
             catalog = catalog_factory(ctx)
             recipe = catalog.read_recipe(path)
             if not isinstance(recipe, RtlRecipe):
                 raise InvalidPackage(f"{path} must inherit from RtlRecipe")
-            resolved = source_list(catalog, recipe, module, target=target)
-            report = source_list_yaml(resolved)
+            if list_targets:
+                manifest = recipe._release_sources()
+                report = report_yaml(source_targets(manifest, recipe._release_target(manifest)))
+            else:
+                options = _SourceOptions(module, target, physical, origins, diff)
+                report = _source_report(catalog, recipe, options, macro_views)
             if output is None:
                 typer.echo(report, nl=False)
             else:

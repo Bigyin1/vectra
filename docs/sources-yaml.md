@@ -283,6 +283,10 @@ Use `sources` to inspect the effective inputs for a target without running a too
 ```sh
 vectra-stub-rtl sources --target sim
 vectra-stub-rtl sources --target sim --output sim-sources.yaml
+vectra-stub-rtl sources --target synth --physical
+vectra-stub-rtl sources --target sim --origins
+vectra-stub-rtl sources --target sim --diff synth
+vectra-stub-rtl sources --list-targets
 ```
 
 Run it from the recipe directory or pass the path to `conanfile.py`. Use
@@ -292,8 +296,27 @@ Verilog libraries, and full file paths. Comments in `files` mark SystemVerilog p
 headers, and the other Verilog and SystemVerilog sources. A file type can
 appear in several blocks to preserve compilation order.
 
+`--physical` excludes macro RTL and lists the selected primary package
+references under `macros`. The stub flow also reports the resolved Liberty and
+LEF paths under `macro_views`, keyed by the exact physical package reference.
+It uses the same package lookup as `lint --physical`.
+
+`--origins` adds the contributions of each component, keyed by its selected
+recipe reference. Each entry shows its source root and whether the inputs came
+from the working project, a workspace checkout, a published Git checkout, or
+a Conan package. `external_paths` marks inputs kept outside that storage, such
+as library paths on NFS. The main `files` list keeps the compiler order.
+
+`--diff` compares a baseline target against the selected target or the
+default. `changes` shows additions and removals. An `order` entry gives the
+before and after order of inputs present in both targets. With `--origins`, the
+comparison includes provenance for both selections. `--list-targets` reads
+the available targets and tops from the recipe's manifest without resolving
+its dependencies or requiring a lockfile.
+
 Register this command in a flow's Typer application with
-`vectra.tools.cli.add_sources_command(app)`.
+`vectra.tools.cli.add_sources_command(app)`. Pass a `macro_views` callback to
+include the flow's actual physical package results in `--physical` reports.
 
 Use the [JSON Schema](../schemas/sources.schema.json) in an editor that
 supports YAML schemas.

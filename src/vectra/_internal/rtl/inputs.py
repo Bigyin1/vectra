@@ -30,15 +30,27 @@ if TYPE_CHECKING:
     from ...api.recipes import PackageRecipe
 
 
-def resolve_sources(
+@dataclass(frozen=True)
+class SourceContribution:
+    """The inputs one component supplied before merging the compiler lists."""
+
+    root: Path
+    sources: SourceList
+    record: Record | None
+
+
+def resolve_sources(  # noqa: PLR0913 - The internal report optionally collects component inputs.
     graph: Graph,
     top: str | None,
     target: str | None,
     *,
     exclude_macros: bool,
     recipe: PackageRecipe | None = None,
+    origins: dict[Ref, SourceContribution] | None = None,
 ) -> SourceList:
-    sources = _collect_sources(graph, target, exclude_macros=exclude_macros, recipe=recipe)
+    sources = _collect_sources(
+        graph, target, exclude_macros=exclude_macros, recipe=recipe, origins=origins
+    )
     payload = recipe._package_payload() if recipe is not None else graph.record.payload
     configuration = read_rtl_metadata(payload)
     default = configuration.top if configuration is not None else None
@@ -63,7 +75,12 @@ def resolve_testbenches(
 
 
 def _collect_sources(
-    graph: Graph, target: str | None, *, exclude_macros: bool, recipe: PackageRecipe | None
+    graph: Graph,
+    target: str | None,
+    *,
+    exclude_macros: bool,
+    recipe: PackageRecipe | None,
+    origins: dict[Ref, SourceContribution] | None = None,
 ) -> SourceList:
     dependencies, macros = _rtl_dependencies(graph, exclude_macros=exclude_macros)
     materialized = _fetch_sources(graph, dependencies, include_root=recipe is None)
@@ -75,13 +92,14 @@ def _collect_sources(
         if recipe is None
         else _working_sources(recipe, target)
     )
-    return _merge_sources(selections, selections[graph.root_ref], macros)
+    return _merge_sources(selections, selections[graph.root_ref], macros, origins)
 
 
 def _merge_sources(
     selections: Mapping[Ref, _SourceSelection],
     project: _SourceSelection,
     macros: tuple[Ref, ...],
+    origins: dict[Ref, SourceContribution] | None,
 ) -> SourceList:
     leading_files: list[Path] = []
     files: list[Path] = []
@@ -91,6 +109,8 @@ def _merge_sources(
     defines: dict[Ref, tuple[str, ...]] = {}
     for ref, selection in selections.items():
         leading, sources = selection.resolve(single_unit=project.manifest.single_unit)
+        if origins is not None:
+            origins[ref] = SourceContribution(selection.root, sources, selection.record)
         leading_files.extend(leading)
         files.extend(sources.files)
         package_files.extend(sources.package_files)
@@ -208,7 +228,7 @@ def _declared_sources(graph: Graph, record: Record, target: str | None = None) -
         record.ref,
         fixed=record.component_kind is ComponentKind.HARD_MACRO,
     )
-    return _SourceSelection(root, manifest, selected, models, recipe)
+    return _SourceSelection(root, manifest, selected, models, recipe, record)
 
 
 def _select_target(
@@ -226,6 +246,7 @@ class _SourceSelection:
     target: Target
     models: tuple[Path, ...]
     recipe: RtlRecipe | None
+    record: Record | None = None
 
     def _source_variables(self) -> Mapping[str, str]:
         if self.recipe is None:
