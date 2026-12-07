@@ -124,8 +124,10 @@ incdirs:
   - /nfs/pdk/rev42/verilog/include
 ```
 
-The Conan package ships the manifest. The source list points to the models
-on NFS, so mount the same path on each machine that generates a source list.
+The Conan package ships the declared manifest, including when
+`publish(files=…)` supplies the model artifacts. The source list points to
+the models on NFS, so mount the same path on each machine that generates a
+source list.
 Use release-specific directories to keep each published version tied to its
 models. Relative paths in the same manifest still point to files next to it.
 A technology package can also supply a single packaged model under `rtl/`

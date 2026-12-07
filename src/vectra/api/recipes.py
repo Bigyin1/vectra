@@ -131,11 +131,10 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
 
         Names in ``external_names`` point to files on shared storage. Pass the
         exact references used by the tool to check them against the lockfile.
+        Packaged RTL retains its declared source manifest with supplied outputs.
         """
         record = self._publication_input(payload)
-        if files is not None:
-            record.files = dict(files)
-        record.external_names = external_names
+        self._set_publication_files(record, files, external_names)
         declared = self._references
         inputs = self._locked_inputs(catalog, declared) if declared else ()
         requirements = _pin_locked_refs(
@@ -150,6 +149,16 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             dependencies=requirements,
             lockfile=self.lockfile,
         )
+
+    def _set_publication_files(
+        self,
+        record: PackageInput,
+        files: Mapping[str, Path] | None,
+        external_names: frozenset[str],
+    ) -> None:
+        if files is not None:
+            record.files = dict(files)
+        record.external_names = external_names
 
     def _result_publication(
         self, record: PackageInput, upstream: tuple[Record, ...]
@@ -277,6 +286,30 @@ class RtlRecipe(PackageRecipe):
         if not self.track_sources and (Path(self.recipe_folder) / manifest).is_file():
             return {manifest: manifest, **self.artifacts}
         return self.artifacts
+
+    def _set_publication_files(
+        self,
+        record: PackageInput,
+        files: Mapping[str, Path] | None,
+        external_names: frozenset[str],
+    ) -> None:
+        name = PACKAGED_SOURCES_MANIFEST
+        manifest = record.files.get(name)
+        super()._set_publication_files(record, files, external_names)
+        if self.track_sources:
+            return
+
+        supplied = record.files.get(name)
+        if (
+            supplied is not None
+            and supplied != manifest
+            and (manifest is None or supplied.expanduser().resolve() != manifest.resolve())
+        ):
+            raise InvalidPackage(f"Publication must use the declared {name}")
+        if manifest is not None:
+            if name in external_names:
+                raise InvalidPackage(f"{name} must be included in the Conan package")
+            record.files[name] = manifest
 
     def _package_payload(self, payload: JSON = None) -> JSON:
         data = super()._package_payload(payload)
