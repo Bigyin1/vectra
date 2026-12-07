@@ -10,15 +10,25 @@ from typing import Annotated, cast
 
 import typer
 
+from .._internal.rtl.report import source_list_yaml
 from ..api.catalog import Catalog
-from ..api.errors import CatalogError
+from ..api.errors import CatalogError, InvalidPackage
+from ..api.recipes import RtlRecipe
 from ..api.records import Ref
+from ..api.rtl import source_list
 from ..api.workspace import Workspace
 
 ProjectDir = Annotated[Path, typer.Option(help="Project containing conanws.yml.")]
 SourceDirectory = Annotated[
     Path | None,
     typer.Option(help="Git checkout root. The package supplies the recipe subdirectory."),
+]
+
+_RecipePath = Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)]
+_RtlTarget = Annotated[str | None, typer.Option(help="RTL target from sources.yaml.")]
+_SourceOutput = Annotated[
+    Path | None,
+    typer.Option("--output", "-o", dir_okay=False, writable=True, help="Write YAML to this file."),
 ]
 
 
@@ -31,9 +41,13 @@ def _command_errors() -> Iterator[None]:
         raise typer.Exit(1) from error
 
 
+def _catalog(ctx: typer.Context) -> Catalog:
+    factory = Catalog if ctx.obj is None else cast(Callable[[], Catalog], ctx.obj)
+    return factory()
+
+
 def _workspace(ctx: typer.Context, project_dir: Path) -> Workspace:
-    factory = cast(Callable[[], Catalog], ctx.obj)
-    return Workspace(factory(), project_dir / "conanws.yml")
+    return Workspace(_catalog(ctx), project_dir / "conanws.yml")
 
 
 def _init(ctx: typer.Context, project_dir: ProjectDir = Path(".")) -> None:
@@ -75,6 +89,38 @@ def _list(ctx: typer.Context, project_dir: ProjectDir = Path(".")) -> None:
             typer.echo(f"{ref}\t{path}")
 
 
+def add_sources_command(
+    app: typer.Typer, *, catalog_factory: Callable[[typer.Context], Catalog] = _catalog
+) -> None:
+    """Register ``sources`` on a flow's CLI.
+
+    The default uses the catalog factory in ``ctx.obj`` or the standard Conan
+    configuration. Supply a factory to use a different context convention.
+    """
+
+    @app.command()
+    def sources(
+        ctx: typer.Context,
+        path: _RecipePath = Path("conanfile.py"),
+        *,
+        module: str | None = None,
+        target: _RtlTarget = None,
+        output: _SourceOutput = None,
+    ) -> None:
+        """Show the resolved RTL source list as YAML."""
+        with _command_errors():
+            catalog = catalog_factory(ctx)
+            recipe = catalog.read_recipe(path)
+            if not isinstance(recipe, RtlRecipe):
+                raise InvalidPackage(f"{path} must inherit from RtlRecipe")
+            resolved = source_list(catalog, recipe, module, target=target)
+            report = source_list_yaml(resolved)
+            if output is None:
+                typer.echo(report, nl=False)
+            else:
+                output.write_text(report, encoding="utf-8")
+
+
 def create_workspace_app(*, catalog_factory: Callable[[], Catalog] = Catalog) -> typer.Typer:
     """Build a workspace group for app.add_typer(..., name="workspace").
 
@@ -104,4 +150,4 @@ def create_workspace_app(*, catalog_factory: Callable[[], Catalog] = Catalog) ->
     return app
 
 
-__all__ = ["create_workspace_app"]
+__all__ = ["add_sources_command", "create_workspace_app"]

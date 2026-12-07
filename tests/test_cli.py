@@ -1,4 +1,4 @@
-"""Embeddable workspace commands use the SDK and native Conan registration."""
+"""Embeddable CLI commands use the SDK and native Conan registration."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.records import Record, Ref
 from vectra.api.workspace import Workspace
-from vectra.tools.cli import create_workspace_app
+from vectra.tools.cli import add_sources_command, create_workspace_app
 
 runner = CliRunner()
 
@@ -23,9 +23,10 @@ def unavailable_catalog() -> Catalog:
     raise CatalogError("Unavailable test catalog")
 
 
-def test_help_and_invalid_arguments_do_not_initialize_conan() -> None:
+def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> None:
     app = typer.Typer()
     app.add_typer(create_workspace_app(catalog_factory=unavailable_catalog), name="workspace")
+    add_sources_command(app, catalog_factory=lambda _: unavailable_catalog())
 
     @app.command()
     def simulate() -> None:
@@ -41,6 +42,14 @@ def test_help_and_invalid_arguments_do_not_initialize_conan() -> None:
     assert result.exit_code == 1
     assert "Error: Unavailable test catalog" in result.stderr
     assert "Traceback" not in result.output
+
+    assert runner.invoke(app, ["sources", "--help"]).exit_code == 0
+    recipe = tmp_path / "conanfile.py"
+    recipe.touch()
+    sources = runner.invoke(app, ["sources", str(recipe)])
+    assert sources.exit_code == 1
+    assert "Error: Unavailable test catalog" in sources.stderr
+    assert sources.stdout == ""
 
 
 def test_workspace_selects_remote_with_an_explicit_home(tmp_path: Path) -> None:

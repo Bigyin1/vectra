@@ -181,6 +181,23 @@ The stub RTL CLI accepts `--target` and `--module`. Its simulation command
 uses each of the target's tops for a separate invocation, or uses the
 explicit module selected by the caller.
 
+Use `sources` to inspect the effective inputs for a target without running a tool.
+
+```sh
+vectra-stub-rtl sources --target sim
+vectra-stub-rtl sources --target sim --output sim-sources.yaml
+```
+
+Run it from the recipe directory or pass the path to `conanfile.py`. Use
+`--output` or `-o` to write the report to a file. The YAML
+report includes the tops, compilation mode, defines, include directories,
+and full file paths. Comments in `files` mark SystemVerilog package files,
+headers, and the other Verilog and SystemVerilog sources. A file type can
+appear in several blocks to preserve compilation order.
+
+Register this command in a flow's Typer application with
+`vectra.tools.cli.add_sources_command(app)`.
+
 Use the [JSON Schema](../schemas/sources.schema.json) in an editor that
 supports YAML schemas.
 

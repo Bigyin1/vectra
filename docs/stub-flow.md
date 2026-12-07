@@ -204,7 +204,7 @@ backend stages of SoC, publish the shared Tcl package with
 
 | CLI | Commands |
 |---|---|
-| `vectra-stub-rtl` | `publish`, `lint`, `simulate` |
+| `vectra-stub-rtl` | `publish`, `lint`, `simulate`, `sources` |
 | `vectra-stub-dft` | `dft-rtl`, `scan-tcl`, `dft-sim`, `lint` |
 | `vectra-stub-be` | `synth`, `route`, `lint` |
 | `vectra-stub-workspace` | `open`, `add`, `list`, `remove`, `init` |

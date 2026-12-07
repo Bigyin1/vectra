@@ -25,6 +25,7 @@ class SourceList:
     ``incdirs`` contains the include search path, discovered from headers when
     the manifest leaves it unspecified. The tool elaborates the requested ``tops``.
     ``single_unit`` is the root project's compilation mode for the complete file list.
+    ``package_files`` identifies the inputs that declare SystemVerilog packages.
     """
 
     files: tuple[Path, ...]
@@ -33,6 +34,7 @@ class SourceList:
     macros: tuple[Ref, ...] = ()
     tops: tuple[str, ...] = ()
     single_unit: bool = False
+    package_files: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)

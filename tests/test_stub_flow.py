@@ -9,13 +9,14 @@ from shutil import copytree
 from unittest.mock import patch
 
 import pytest
+import yaml  # type: ignore[import-untyped]
 from typer import Typer
 from typer.testing import CliRunner
 
 from tests.fixture_catalog import FIXTURE_RECIPE
-from tests.fixture_git import git_commit
+from tests.fixture_git import git_commit, write_files
 from tests.fixture_publication import publish, registry_refs
-from tests.helpers import locked_recipe, resolve_published
+from tests.helpers import locked_recipe, resolve_published, write_rtl_recipe
 from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
 from vectra._internal.publication import PackageInput
@@ -647,3 +648,83 @@ def test_rtl_simulation_accepts_an_explicit_top_without_target_tops(
     assert explicit["testbenches"] == {
         "util": {"tops": ["util"], "sources": ["util.sv"], "defines": [], "incdirs": []},
     }
+
+
+def test_rtl_sources_prints_the_target_as_yaml_in_compilation_order(
+    stub_clis: dict[str, Typer], tmp_path: Path
+) -> None:
+    home = configured_home(tmp_path / "conan")
+    project = tmp_path / "project"
+    recipe = write_rtl_recipe(project, Ref("demo.sources/1.0"))
+    write_files(
+        project,
+        {
+            "sources.yaml": """\
+single_unit: true
+sources: [rtl]
+defines: [BASE]
+targets:
+  sim:
+    sources:
+      prepend: [rtl/prelude/config.vh, rtl/prelude/defines.svh]
+      add: [tb.sv]
+      exclude: [rtl/unused.sv]
+    defines: [SIM]
+    tops: [tb]
+  empty:
+    sources: []
+""",
+            "rtl/include/params.svh": "",
+            "rtl/prelude/config.vh": "",
+            "rtl/prelude/defines.svh": "",
+            "rtl/constants.sv": "package constants; endpackage\n",
+            "rtl/first.v": "module first; endmodule\n",
+            "rtl/middle # model.sv": "module middle; endmodule\n",
+            "rtl/unused.sv": "module unused; endmodule\n",
+            "rtl/z_last.v": "module last; endmodule\n",
+            "tb.sv": "module tb; endmodule\n",
+        },
+    )
+    locked_recipe(Catalog(home), recipe)
+    args = ["--conan-home", str(home), "sources", str(recipe), "--target"]
+    runner = CliRunner()
+    result = runner.invoke(stub_clis["rtl"], [*args, "sim"])
+
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert yaml.safe_load(result.stdout) == {
+        "tops": ["tb"],
+        "single_unit": True,
+        "defines": ["BASE", "SIM"],
+        "incdirs": [str(project / "rtl/prelude"), str(project / "rtl/include")],
+        "files": [
+            str(project / filename)
+            for filename in (
+                "rtl/prelude/config.vh",
+                "rtl/prelude/defines.svh",
+                "rtl/constants.sv",
+                "rtl/first.v",
+                "rtl/middle # model.sv",
+                "rtl/z_last.v",
+                "tb.sv",
+            )
+        ],
+    }
+    assert [line.strip() for line in result.stdout.splitlines() if line.startswith("  # ")] == [
+        "# Verilog headers (.vh)",
+        "# SystemVerilog headers (.svh)",
+        "# SystemVerilog package files",
+        "# Verilog sources (.v)",
+        "# SystemVerilog sources (.sv)",
+        "# Verilog sources (.v)",
+        "# SystemVerilog sources (.sv)",
+    ]
+
+    output = tmp_path / "source list.yaml"
+    saved = runner.invoke(stub_clis["rtl"], [*args, "sim", "-o", str(output)])
+    assert saved.exit_code == 0, (saved.output, saved.exception)
+    assert saved.stdout == ""
+    assert output.read_text(encoding="utf-8") == result.stdout
+
+    empty = runner.invoke(stub_clis["rtl"], [*args, "empty"])
+    assert empty.exit_code == 0, (empty.output, empty.exception)
+    assert yaml.safe_load(empty.stdout)["files"] == []

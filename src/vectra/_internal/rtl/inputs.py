@@ -81,12 +81,14 @@ def _merge_sources(
     project = selections[root_ref]
     leading_files: list[Path] = []
     files: list[Path] = []
+    package_files: list[Path] = []
     incdirs: list[Path] = []
     defines: dict[Ref, tuple[str, ...]] = {}
     for ref, selection in selections.items():
         leading, sources = selection.resolve(single_unit=project.manifest.single_unit)
         leading_files.extend(leading)
         files.extend(sources.files)
+        package_files.extend(sources.package_files)
         incdirs.extend(sources.incdirs)
         defines[ref] = sources.defines
     return SourceList(
@@ -96,6 +98,7 @@ def _merge_sources(
         macros=macros,
         tops=tuple(dict.fromkeys(project.target.tops)),
         single_unit=project.manifest.single_unit,
+        package_files=tuple(dict.fromkeys(package_files)),
     )
 
 
@@ -223,8 +226,10 @@ class _SourceSelection:
         leading = (
             tuple(path for path in files if path.suffix in HEADER_SUFFIXES) if single_unit else ()
         )
-        return (*leading, *order_package_files(files)), SourceList(
+        package_files = order_package_files(files)
+        return (*leading, *package_files), SourceList(
             files=files,
+            package_files=package_files,
             incdirs=manifest.include_dirs(root, target, models=self.models),
             defines=tuple(manifest.defines + target.defines),
         )
