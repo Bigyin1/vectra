@@ -140,10 +140,11 @@ an applied path fails with the variable name and manifest path. Conan
 publication stores the manifest with the variable references, so the same
 package release can use different installation paths on different workers.
 
-An RTL recipe can compute the bindings in `source_variables(root)`. The hook
-runs when the flow resolves that component's sources. It receives the
-directory containing its manifest and returns a dictionary of strings. The
-bindings override the corresponding environment values for that component.
+An RTL recipe can compute the bindings in `source_variables_hook(root)`.
+Vectra calls the hook before expanding paths in that component's manifest.
+It receives the directory containing the manifest and returns a dictionary of
+strings. The bindings override the corresponding environment values for that
+component.
 For example, the recipe can load a site-specific Genus module in a child
 process and return the installation path.
 
@@ -159,7 +160,7 @@ class Recipe(RtlRecipe):
     version = "1.0"
     track_sources = False
 
-    def source_variables(self, _root: Path) -> dict[str, str]:
+    def source_variables_hook(self, _root: Path) -> dict[str, str]:
         command = 'module load "$1" >&2 && printf "%s" "$GENUS_HOME"'
         home = check_output(
             ["bash", "-lc", command, "vectra", "genus/site-version"], text=True

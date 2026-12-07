@@ -232,7 +232,7 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
         ref,
         """    track_sources = False
 
-    def source_variables(self, root):
+    def source_variables_hook(self, root):
         from subprocess import check_output
         from sys import executable
 

@@ -240,7 +240,7 @@ class _SourceSelection:
         if self.recipe is None:
             return {}
         try:
-            values = self.recipe.source_variables(self.root)
+            values = self.recipe.source_variables_hook(self.root)
         except (OSError, ValueError, SubprocessError) as error:
             raise InvalidPackage(
                 f"Could not prepare source variables for {self.root}: {error}"

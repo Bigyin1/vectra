@@ -281,7 +281,7 @@ class RtlRecipe(PackageRecipe):
     track_sources = True
     component_kind = ComponentKind.SOFT_IP
 
-    def source_variables(self, _root: Path) -> Mapping[str, str]:
+    def source_variables_hook(self, _root: Path) -> Mapping[str, str]:
         """Provide path variable overrides for this component's source manifest.
 
         Called when the flow resolves RTL inputs. The root is the directory
