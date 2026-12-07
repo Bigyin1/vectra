@@ -33,6 +33,23 @@ All relative paths, including those in targets and globs, start in the
 directory containing `sources.yaml`. Absolute paths and globs can point to
 shared models and include directories. Include directory globs select directories.
 
+## Include directories
+
+When `incdirs` is omitted, Vectra adds each directory containing a
+`.svh` or `.vh` file to the include search path. It looks recursively
+inside directories selected by `sources` and beside files selected directly
+or by a glob. Source targets and exclusions also apply to header discovery.
+
+For example, `sources: [rtl, include]` finds headers in both trees and
+compiles the `.sv` and `.v` files. An include directory can contain only
+headers. A `.svh` file becomes a compilation input when explicitly selected
+by a file path or a matching glob.
+
+Set `incdirs` explicitly to choose the exact search path and its order.
+An empty list disables discovery. Target `incdirs` edits can prepend,
+append, or exclude paths from the common search path, including discovered
+directories.
+
 ## SystemVerilog package order
 
 Vectra discovers SystemVerilog `package` declarations in the files selected

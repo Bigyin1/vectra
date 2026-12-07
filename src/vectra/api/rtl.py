@@ -21,7 +21,8 @@ class SourceList:
 
     ``files`` starts with source files that declare SystemVerilog packages.
     Within each component, referenced packages precede the files that use them.
-    The tool selects the design from these files using the requested ``tops``.
+    ``incdirs`` contains the include search path, discovered from headers when
+    the manifest leaves it unspecified. The tool elaborates the requested ``tops``.
     """
 
     files: tuple[Path, ...]

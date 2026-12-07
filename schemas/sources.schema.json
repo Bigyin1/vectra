@@ -116,12 +116,20 @@
       "type": "array"
     },
     "incdirs": {
-      "items": {
-        "minLength": 1,
-        "type": "string"
-      },
-      "title": "Incdirs",
-      "type": "array"
+      "anyOf": [
+        {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Incdirs"
     },
     "defines": {
       "items": {

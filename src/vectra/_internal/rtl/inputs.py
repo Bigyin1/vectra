@@ -207,7 +207,7 @@ def _source_inputs(
     files = models or manifest.compilation_files(root, selected)
     return order_package_files(files), SourceList(
         files=files,
-        incdirs=manifest.include_dirs(root, selected),
+        incdirs=manifest.include_dirs(root, selected, models=models),
         defines=tuple(manifest.defines + selected.defines),
         tops=tuple(dict.fromkeys(selected.tops)),
     )

@@ -172,6 +172,7 @@ def test_external_memory_model_needs_no_source_manifest(catalog: Catalog, tmp_pa
     model = compiled / "model.sv"
     model.write_text("module memory; endmodule\n")
     (compiled / "unpublished.sv").write_text("module memory; endmodule\n")
+    (compiled / "timing.vh").write_text("`define LATENCY 1\n")
     recipe = locked_recipe(
         catalog,
         write_rtl_recipe(
@@ -186,4 +187,6 @@ def test_external_memory_model_needs_no_source_manifest(catalog: Catalog, tmp_pa
         catalog, files={"rtl/memory.sv": model}, external_names=frozenset({"rtl/memory.sv"})
     )
     assert published.file_names == ("rtl/memory.sv",)
-    assert RtlPackage(published).sources(catalog).files == (model,)
+    sources = RtlPackage(published).sources(catalog)
+    assert sources.files == (model,)
+    assert sources.incdirs == (compiled,)

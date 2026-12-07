@@ -106,7 +106,7 @@ def test_literal_paths_and_globs_keep_their_declared_order(tmp_path: Path) -> No
         {
             "sources.yaml": f"""\
 sources:
-  - rtl/z_init.SVH
+  - rtl/z_init.svh
   - 'rtl/prelude/*.svh'
   - rtl/b_config.sv
   - 'rtl/*.sv'
@@ -116,7 +116,7 @@ sources:
   - end_pkg.sv
 incdirs: [include/z, '{(root / "include").as_posix()}/*', headers]
 """,
-            "rtl/z_init.SVH": "`define WIDTH 4\n",
+            "rtl/z_init.svh": "`define WIDTH 4\n",
             "rtl/prelude/offset.svh": "`define OFFSET 1\n",
             "rtl/b_config.sv": "typedef logic [`WIDTH+`OFFSET-1:0] bus_t;\n",
             "rtl/a_top.sv": "module top; bus_t bus; endmodule\n",
@@ -137,13 +137,57 @@ incdirs: [include/z, '{(root / "include").as_posix()}/*', headers]
         "pkg/z[1].sv",
         "pkg/a_pkg.sv",
         "end_pkg.sv",
-        "rtl/z_init.SVH",
+        "rtl/z_init.svh",
         "rtl/prelude/offset.svh",
         "rtl/b_config.sv",
         "rtl/a_top.sv",
         "tail.sv",
     )
     assert sources.incdirs == (relative / "include/z", relative / "include/a", relative / "headers")
+
+
+def test_header_directories_follow_the_selected_sources(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+sources: [rtl, 'vendor/*.v']
+exclude: [rtl/unused]
+targets:
+  sim:
+    sources:
+      add: [tb]
+      exclude: [rtl/include]
+    incdirs:
+      prepend: [manual]
+      exclude: [vendor]
+  explicit:
+    incdirs: [manual]
+  empty:
+    incdirs: []
+""",
+            "rtl/top.sv": "module top; endmodule\n",
+            "rtl/include/params.svh": "",
+            "rtl/include/macros.vh": "",
+            "rtl/unused/skip.vh": "",
+            "vendor/leaf.v": "module leaf; endmodule\n",
+            "vendor/config.vh": "",
+            "tb/headers/bench.svh": "",
+            "manual/control.f": "",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    common = rtl.source_list(catalog, recipe)
+    assert common.files == (root / "rtl/top.sv", root / "vendor/leaf.v")
+    assert common.incdirs == (root / "rtl/include", root / "vendor")
+    sim = rtl.source_list(catalog, recipe, target="sim")
+    assert sim.files == common.files
+    assert sim.incdirs == (root / "manual", root / "tb/headers")
+    assert rtl.source_list(catalog, recipe, target="explicit").incdirs == (root / "manual",)
+    assert rtl.source_list(catalog, recipe, target="empty").incdirs == ()
 
 
 def test_target_edits_sources_and_can_provide_multiple_tops(
