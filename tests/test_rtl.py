@@ -35,12 +35,20 @@ def test_published_rtl_metadata_rejects_malformed_fields(data: JSON) -> None:
         RtlPackage(record)
 
 
-def test_rtl_recipe_requires_a_macro_top(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("manifest", "message"),
+    [
+        ("targets: {synth: {tops: [macro]}}\n", "requires a fixed RTL top in sources.yaml"),
+        ("top: macro\ntargets: {synth: {tops: [other]}}\n", "Release target 'synth' must use top"),
+    ],
+)
+def test_rtl_recipe_validates_its_macro_top(tmp_path: Path, manifest: str, message: str) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     path = write_rtl_recipe(
         tmp_path, Ref("ip.dev/1.0"), "    component_kind = ComponentKind.HARD_MACRO\n"
     )
-    with pytest.raises(CatalogError, match="requires a fixed RTL top"):
+    (tmp_path / "sources.yaml").write_text(manifest)
+    with pytest.raises(CatalogError, match=message):
         catalog.read_recipe(path)
 
 
@@ -54,14 +62,14 @@ def test_published_rtl_source_lists_use_recipe_dependencies(
             "conanfile.py": rtl_recipe(
                 Ref("ip.macro/1.0"), "    component_kind = ComponentKind.HARD_MACRO\n"
             ),
-            "sources.yaml": (
-                "sources: [rtl]\ndefault_target: synth\ntargets: {synth: {tops: [macro]}}\n"
-            ),
+            "sources.yaml": "top: macro\nsources: [rtl]\n",
             "rtl/macro_impl.sv": "module macro; endmodule\n",
         },
     )
     git_upstream(macro, tmp_path / "macro.git")
-    published = locked_recipe(catalog, macro / "conanfile.py", commit=True).publish(catalog)
+    recipe = locked_recipe(catalog, macro / "conanfile.py", commit=True)
+    assert source_list(catalog, recipe).tops == ("macro",)
+    published = recipe.publish(catalog)
     rtl = RtlPackage(catalog.info(published.ref))
     assert rtl.ref == published.ref and rtl.source is None
     assert rtl.component_kind is ComponentKind.HARD_MACRO
@@ -103,11 +111,13 @@ def test_macro_model_and_parameterized_soft_ip_under_consumer_mode_flags(
         {
             "conanfile.py": rtl_recipe(
                 Ref("ip.cpu/1.0"),
-                '    component_kind = ComponentKind.HARD_MACRO\n    rtl = RtlMetadata(top="cpu")\n',
+                "    component_kind = ComponentKind.HARD_MACRO\n",
             ),
             "model.sv": "module cpu(output wire ready); assign ready = 1'b1; endmodule\n",
             "test_model.sv": "module cpu(output wire ready); assign ready = 1'b0; endmodule\n",
-            "sources.yaml": "sources: [model.sv]\ntargets: {sim: {sources: [test_model.sv]}}\n",
+            "sources.yaml": (
+                "top: cpu\nsources: [model.sv]\ntargets: {sim: {sources: [test_model.sv]}}\n"
+            ),
         },
     )
     soft = git_repository(

@@ -95,14 +95,12 @@ def test_external_library_models_participate_in_the_source_list(
     [
         pytest.param(
             "demo.soc/1.0",
-            "    component_kind = ComponentKind.HARD_MACRO\n    rtl = RtlMetadata(top='soc')\n",
+            "    component_kind = ComponentKind.HARD_MACRO\n",
             id="rtl",
         ),
         pytest.param(
             "demo.sram.mem.result/1.0",
-            "    track_sources = False\n"
-            "    component_kind = ComponentKind.COMPILED_MEMORY\n"
-            "    rtl = RtlMetadata(top='sram')\n",
+            "    track_sources = False\n    component_kind = ComponentKind.COMPILED_MEMORY\n",
             id="memory",
         ),
     ],
@@ -116,6 +114,9 @@ def test_primary_pins_its_technology_library_from_its_lockfile(
         Ref(coordinates),
         fields + "    requires_packages = ('demo.techlib.tech.library/1.0',)\n",
     )
+    source_dir = path.parent / "rtl" if "COMPILED_MEMORY" in fields else path.parent
+    source_dir.mkdir(exist_ok=True)
+    (source_dir / "sources.yaml").write_text("top: design\n")
     recipe = locked_recipe(catalog, path)
     if recipe.track_sources:
         git_upstream(git_repository(path.parent), tmp_path / "origin.git")
@@ -166,24 +167,55 @@ def test_component_dependencies_download_only_matching_packages(
 
 
 @pytest.mark.conan_remote
-def test_external_memory_model_needs_no_source_manifest(catalog: Catalog, tmp_path: Path) -> None:
+def test_external_memory_model_with_a_manifest(
+    catalog: Catalog, conan_server: LocalServer, tmp_path: Path
+) -> None:
     compiled = tmp_path / "compiler-output"
     compiled.mkdir()
     model = compiled / "model.sv"
     model.write_text("module memory; endmodule\n")
     (compiled / "unpublished.sv").write_text("module memory; endmodule\n")
-    recipe = locked_recipe(
-        catalog,
-        write_rtl_recipe(
-            tmp_path / "memory",
-            Ref("demo.memory.mem.result/1.0"),
-            "    track_sources = False\n"
-            "    component_kind = ComponentKind.COMPILED_MEMORY\n"
-            "    rtl = RtlMetadata(top='memory')\n",
-        ),
+    (compiled / "timing.vh").write_text("`define LATENCY 1\n")
+    path = write_rtl_recipe(
+        tmp_path / "memory",
+        Ref("demo.memory.mem.result/1.0"),
+        "    track_sources = False\n"
+        "    component_kind = ComponentKind.COMPILED_MEMORY\n"
+        "    artifacts = {'report.txt': 'report.txt'}\n",
     )
-    published = recipe.publish(
-        catalog, files={"rtl/memory.sv": model}, external_names=frozenset({"rtl/memory.sv"})
-    )
-    assert published.file_names == ("rtl/memory.sv",)
-    assert RtlPackage(published).sources(catalog).files == (model,)
+    (path.parent / "report.txt").write_text("Optional publication output")
+    manifest = path.parent / "rtl/sources.yaml"
+    manifest.parent.mkdir()
+    manifest.write_text(f"""top: memory
+sources: ['{model}']
+single_unit: true
+default_target: synth
+targets:
+  synth:
+    defines: [MEMORY_SYNTH]
+""")
+    recipe = locked_recipe(catalog, path)
+    files = {"rtl/memory.sv": model}
+    other_manifest = tmp_path / "other.yaml"
+    other_manifest.write_text("top: other\n")
+    with pytest.raises(
+        InvalidPackage, match=r"Publication must use the declared rtl/sources\.yaml"
+    ):
+        recipe.publish(
+            catalog,
+            files={**files, "rtl/sources.yaml": other_manifest},
+            external_names=frozenset(files),
+        )
+    with pytest.raises(InvalidPackage, match=r"rtl/sources\.yaml must be included"):
+        recipe.publish(catalog, files=files, external_names=frozenset({*files, "rtl/sources.yaml"}))
+
+    published = recipe.publish(catalog, files=files, external_names=frozenset(files))
+    assert files == {"rtl/memory.sv": model}
+    assert set(published.file_names) == {"rtl/memory.sv", "rtl/sources.yaml"}
+    reader = Catalog(conan_server.configure(tmp_path / "reader"))
+    sources = RtlPackage(reader.info(published.ref)).sources(reader)
+    assert sources.files == (model,)
+    assert sources.tops == ("memory",)
+    assert sources.defines == ("MEMORY_SYNTH",)
+    assert sources.single_unit is True
+    assert sources.incdirs == (compiled,)

@@ -19,21 +19,16 @@ from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
 _MANIFEST = """\
-sources: [rtl]
+sources: [rtl, pkg]
 exclude: [rtl/model.sv]
 incdirs: [headers, common/include]
-packages: [pkg/z_pkg.sv, pkg/a_pkg.sv]
 defines: [COMMON]
 targets:
   sim:
     sources:
-      prepend: [rtl/model.sv]
-      add: [tb]
-      exclude: [rtl/implementation.sv, tb/unused.sv]
-    packages:
-      prepend: [extras/first_pkg.sv]
-      add: [extras/sim_pkg.sv]
-      exclude: [pkg/a_pkg.sv]
+      prepend: [rtl/model.sv, extras/first_pkg.sv]
+      add: [tb, extras/sim_pkg.sv]
+      exclude: [rtl/implementation.sv, tb/unused.sv, pkg/a_pkg.sv]
     incdirs:
       prepend: [sim/prelude]
       add: [sim/include]
@@ -41,11 +36,12 @@ targets:
     defines: [SIM]
     tops: [tb_b, tb_a]
   minimal:
-    sources: [rtl/model.sv]
-    packages: [extras/sim_pkg.sv]
+    sources: [rtl/model.sv, extras/sim_pkg.sv]
     incdirs: []
     tops: [model]
   packages-only:
+    sources: [pkg]
+  empty:
     sources: []
 """
 
@@ -70,7 +66,7 @@ def project(tmp_path: Path) -> tuple[Catalog, RtlRecipe]:
             "pkg/a_pkg.sv": "package a_pkg; import z_pkg::*; endpackage\n",
             "rtl/implementation.sv": "module implementation; endmodule\n",
             "rtl/model.sv": "module model; endmodule\n",
-            "rtl/unrelated.sv": "a candidate that Vectra does not parse\n",
+            "rtl/unrelated.sv": b"// Caf\xe9.\nmodule unrelated; endmodule\n",
             "tb/tb_a.sv": "module tb_a; endmodule\n",
             "tb/tb_b.sv": "module tb_b; endmodule\n",
             "tb/unused.sv": "module unused; endmodule\n",
@@ -96,6 +92,7 @@ def test_common_sources_include_the_full_candidate_set(project: tuple[Catalog, R
     )
     assert common.defines == ("COMMON",)
     assert common.tops == ()
+    assert common.single_unit is False
     overridden = rtl.source_list(catalog, recipe, "any_top")
     assert overridden.tops == ("any_top",)
     assert overridden.files == common.files
@@ -109,11 +106,18 @@ def test_literal_paths_and_globs_keep_their_declared_order(tmp_path: Path) -> No
         root,
         {
             "sources.yaml": f"""\
-sources: [rtl/z_init.SVH, 'rtl/prelude/*.svh', rtl/b_config.sv, 'rtl/*.sv', tail.sv]
-packages: ['pkg/z[1].sv', 'pkg/*', end_pkg.sv]
+sources:
+  - rtl/z_init.vh
+  - 'rtl/prelude/*.svh'
+  - rtl/b_config.sv
+  - 'rtl/*.sv'
+  - tail.sv
+  - 'pkg/z[1].sv'
+  - 'pkg/*.sv'
+  - end_pkg.sv
 incdirs: [include/z, '{(root / "include").as_posix()}/*', headers]
 """,
-            "rtl/z_init.SVH": "`define WIDTH 4\n",
+            "rtl/z_init.vh": "`define WIDTH 4\n",
             "rtl/prelude/offset.svh": "`define OFFSET 1\n",
             "rtl/b_config.sv": "typedef logic [`WIDTH+`OFFSET-1:0] bus_t;\n",
             "rtl/a_top.sv": "module top; bus_t bus; endmodule\n",
@@ -134,13 +138,104 @@ incdirs: [include/z, '{(root / "include").as_posix()}/*', headers]
         "pkg/z[1].sv",
         "pkg/a_pkg.sv",
         "end_pkg.sv",
-        "rtl/z_init.SVH",
+        "rtl/z_init.vh",
         "rtl/prelude/offset.svh",
         "rtl/b_config.sv",
         "rtl/a_top.sv",
         "tail.sv",
     )
     assert sources.incdirs == (relative / "include/z", relative / "include/a", relative / "headers")
+
+
+def test_header_directories_follow_the_selected_sources(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+sources: [rtl, 'vendor/*.v']
+exclude: [rtl/unused]
+targets:
+  sim:
+    sources:
+      add: [tb]
+      exclude: [rtl/include]
+    incdirs:
+      prepend: [manual]
+      exclude: [vendor]
+  explicit:
+    incdirs: [manual]
+  empty:
+    incdirs: []
+""",
+            "rtl/top.sv": "module top; endmodule\n",
+            "rtl/include/params.svh": "",
+            "rtl/include/macros.vh": "",
+            "rtl/unused/skip.vh": "",
+            "vendor/leaf.v": "module leaf; endmodule\n",
+            "vendor/config.vh": "",
+            "tb/headers/bench.svh": "",
+            "manual/control.f": "",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    common = rtl.source_list(catalog, recipe)
+    assert common.files == (root / "rtl/top.sv", root / "vendor/leaf.v")
+    assert common.incdirs == (root / "rtl/include", root / "vendor")
+    sim = rtl.source_list(catalog, recipe, target="sim")
+    assert sim.files == common.files
+    assert sim.incdirs == (root / "manual", root / "tb/headers")
+    assert rtl.source_list(catalog, recipe, target="explicit").incdirs == (root / "manual",)
+    assert rtl.source_list(catalog, recipe, target="empty").incdirs == ()
+
+
+def test_single_unit_puts_selected_headers_before_systemverilog_packages(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+single_unit: true
+sources: [rtl/z_base.vh, 'rtl/*_config.svh', rtl]
+exclude: [rtl/unused.vh]
+targets:
+  sim:
+    sources:
+      prepend: [tb/options.svh]
+      exclude: [rtl/include]
+    incdirs: []
+""",
+            "rtl/z_base.vh": "",
+            "rtl/a_config.svh": "",
+            "rtl/include/local.vh": "",
+            "rtl/unused.vh": "",
+            "rtl/constants.sv": "package constants; endpackage\n",
+            "rtl/top.sv": "module top; endmodule\n",
+            "tb/options.svh": "",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    assert isinstance(recipe, RtlRecipe)
+
+    common = rtl.source_list(catalog, recipe)
+    assert common.files == (
+        root / "rtl/z_base.vh",
+        root / "rtl/a_config.svh",
+        root / "rtl/constants.sv",
+        root / "rtl/top.sv",
+    )
+    assert common.incdirs == (root / "rtl", root / "rtl/include")
+    assert common.single_unit is True
+
+    sim = rtl.source_list(catalog, recipe, target="sim")
+    assert sim.files == (root / "tb/options.svh", *common.files)
+    assert sim.incdirs == ()
+    benches = rtl.testbench_sources(catalog, recipe, module="top", target="sim")
+    assert benches["top"].single_unit is True
 
 
 def test_target_edits_sources_and_can_provide_multiple_tops(
@@ -174,7 +269,7 @@ def test_target_edits_sources_and_can_provide_multiple_tops(
         rtl.testbench_sources(catalog, recipe)
 
 
-def test_target_can_replace_the_sources_and_keep_the_packages(
+def test_target_replacement_controls_discovered_packages(
     project: tuple[Catalog, RtlRecipe],
 ) -> None:
     catalog, recipe = project
@@ -184,6 +279,7 @@ def test_target_can_replace_the_sources_and_keep_the_packages(
     only = rtl.source_list(catalog, recipe, target="packages-only")
     assert tuple(path.name for path in only.files) == ("z_pkg.sv", "a_pkg.sv")
     assert only.tops == ()
+    assert rtl.source_list(catalog, recipe, target="empty").files == ()
     assert minimal.incdirs == ()
     assert only.incdirs == (
         recipe.lockfile.parent / "headers",
@@ -230,14 +326,14 @@ def test_conflicting_defines_warn_and_preserve_tool_arguments(
     ]
 
 
-def test_selected_packages_are_sorted_by_their_systemverilog_references(tmp_path: Path) -> None:
+def test_discovered_packages_are_sorted_by_their_systemverilog_references(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
     write_files(
         root,
         {
-            "sources.yaml": "sources: [top.sv]\npackages: [z.sv, a.sv, q.sv, b.sv, n.sv]\n",
+            "sources.yaml": "sources: [top.sv, z.sv, a.sv, q.sv, b.sv, n.sv]\n",
             "z.sv": r"""
 package automatic consumer;
   import deps::*, \board.types ::FEATURE, std::*;
@@ -261,7 +357,14 @@ endpackage
             "q.sv": "package deps; import constants::*; endpackage\n",
             "b.sv": "package static base; endpackage\n",
             "n.sv": "package tail; import consumer::*; endpackage\n",
-            "top.sv": "module top; endmodule\n",
+            "top.sv": """\
+// package consumer;
+/* package constants; endpackage */
+`define FAKE_PACKAGE package deps; endpackage
+module top;
+  initial $display("package consumer;");
+endmodule
+""",
         },
     )
     files = rtl.source_list(catalog, locked_recipe(catalog, path)).files
@@ -286,7 +389,7 @@ def test_package_order_errors_identify_the_files(tmp_path: Path, second: str, me
     write_files(
         root,
         {
-            "sources.yaml": "sources: []\npackages: [first.sv, second.sv]\n",
+            "sources.yaml": "sources: [first.sv, second.sv]\n",
             "first.sv": "package first; import second::*; endpackage\n",
             "second.sv": second,
         },
@@ -306,7 +409,7 @@ def test_dependency_packages_and_local_packages_precede_other_rtl(
         env.package(
             Ref("ip.library/1.0"),
             sources={
-                "sources.yaml": "sources: [.]\npackages: [library_pkg.sv, library_types.sv]\n",
+                "sources.yaml": "sources: [library_config.vh, .]\nsingle_unit: true\n",
                 "library_pkg.sv": """
 package library_pkg;
   import library_types::*;
@@ -317,6 +420,8 @@ endpackage
 """,
                 "library_types.sv": "package library_types; endpackage\n",
                 "leaf.sv": "module leaf; endmodule\n",
+                "library_config.vh": "",
+                "include/fragment.svh": "",
             },
         )
     )
@@ -327,12 +432,13 @@ endpackage
     write_files(
         root,
         {
-            "sources.yaml": "sources: [.]\npackages: [local_pkg.sv, local_types.sv]\n",
+            "sources.yaml": "sources: [.]\n",
             "local_pkg.sv": (
                 "package local_pkg; import library_pkg::*, local_types::*; endpackage\n"
             ),
             "local_types.sv": "package local_types; endpackage\n",
             "top.sv": "module top; leaf u(); endmodule\n",
+            "local_config.svh": "",
         },
     )
     sources = rtl.source_list(env.catalog, locked_recipe(env.catalog, path))
@@ -341,10 +447,64 @@ endpackage
         "library_pkg.sv",
         "local_types.sv",
         "local_pkg.sv",
+        "library_config.vh",
         "leaf.sv",
         "top.sv",
     )
     assert library.ref.revision is not None
+    assert sources.single_unit is False
+
+    (root / "sources.yaml").write_text("sources: [local_config.svh, .]\nsingle_unit: true\n")
+    single_unit = rtl.source_list(env.catalog, locked_recipe(env.catalog, path))
+    assert tuple(file.name for file in single_unit.files) == (
+        "library_config.vh",
+        "library_types.sv",
+        "library_pkg.sv",
+        "local_config.svh",
+        "local_types.sv",
+        "local_pkg.sv",
+        "leaf.sv",
+        "top.sv",
+    )
+    library_sources = single_unit.files[0].parent
+    assert library_sources / "include" in single_unit.incdirs
+    assert single_unit.incdirs == sources.incdirs
+    assert single_unit.single_unit is True
+
+
+@pytest.mark.parametrize(
+    ("manifest", "key", "line"),
+    [
+        ("top: first\ntop: second\n", "top", 2),
+        ("targets:\n  sim: {defines: [SIM]}\n  'sim': {tops: [tb]}\n", "sim", 3),
+        ("targets:\n  sim:\n    sources: {add: [a.sv], add: [b.sv]}\n", "add", 3),
+    ],
+)
+def test_sources_manifest_rejects_duplicate_keys(
+    tmp_path: Path, manifest: str, key: str, line: int
+) -> None:
+    path = tmp_path / "sources.yaml"
+    path.write_text(manifest)
+
+    with pytest.raises(InvalidPackage, match=f"duplicate key {key!r}") as error:
+        SourcesManifest.load(tmp_path)
+    assert str(path) in str(error.value)
+    assert f"line {line}, column " in str(error.value)
+
+
+def test_sources_manifest_allows_a_target_to_override_a_yaml_merge(tmp_path: Path) -> None:
+    (tmp_path / "sources.yaml").write_text("""
+targets:
+  common: &common
+    defines: [COMMON]
+    tops: [tb]
+  sim:
+    <<: *common
+    defines: [SIM]
+""")
+    selected = SourcesManifest.load(tmp_path).targets["sim"]
+    assert selected.defines == ["SIM"]
+    assert selected.tops == ["tb"]
 
 
 def test_sources_schema_matches_manifest() -> None:

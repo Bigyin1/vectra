@@ -1,4 +1,5 @@
 # yaml-language-server: $schema=../../../../../schemas/sources.schema.json
+top: soc
 sources: [.]
 exclude: [soc_tb.sv, soc_trace_tb.sv]
 default_target: synth

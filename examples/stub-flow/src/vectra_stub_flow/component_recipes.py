@@ -8,7 +8,6 @@ from typing import ClassVar
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import ComponentKind, Ref
-from vectra.api.rtl import RtlMetadata
 
 
 class PhysicalView(str, Enum):
@@ -33,8 +32,6 @@ class PhysicalComponentRecipe(RtlRecipe):
     """Publish a primary package with RTL models and physical views."""
 
     track_sources = False
-    top: ClassVar[str | None] = None
-    rtl_target: ClassVar[str | None] = None
     rtl_models: ClassVar[tuple[str, ...]] = ()
     views: ClassVar[PhysicalViews | None] = None
     external_names: ClassVar[frozenset[str]] = frozenset()
@@ -59,7 +56,6 @@ class PhysicalComponentRecipe(RtlRecipe):
                 raise InvalidPackage(f"External {view.name} requires an absolute path")
         cls.external_names = frozenset(names[view] for view in views.external)
         models = tuple(f"rtl/{model}" for model in cls.rtl_models)
-        cls.rtl = RtlMetadata(top=cls.top, target=cls.rtl_target)
         cls.artifacts = {
             **{path: path for path in models},
             **{names[view]: path for view, path in physical_files.items()},

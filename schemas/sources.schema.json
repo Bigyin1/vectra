@@ -55,25 +55,6 @@
           "default": null,
           "title": "Sources"
         },
-        "packages": {
-          "anyOf": [
-            {
-              "items": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "$ref": "#/$defs/PathChanges"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Packages"
-        },
         "incdirs": {
           "anyOf": [
             {
@@ -118,6 +99,19 @@
   "additionalProperties": false,
   "description": "Common compile inputs and the targets available in a repository.",
   "properties": {
+    "top": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Top"
+    },
     "sources": {
       "items": {
         "minLength": 1,
@@ -135,20 +129,26 @@
       "type": "array"
     },
     "incdirs": {
-      "items": {
-        "minLength": 1,
-        "type": "string"
-      },
-      "title": "Incdirs",
-      "type": "array"
+      "anyOf": [
+        {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Incdirs"
     },
-    "packages": {
-      "items": {
-        "minLength": 1,
-        "type": "string"
-      },
-      "title": "Packages",
-      "type": "array"
+    "single_unit": {
+      "default": false,
+      "description": "Place selected headers first in each RTL component.",
+      "title": "Single Unit",
+      "type": "boolean"
     },
     "defines": {
       "items": {

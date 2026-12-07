@@ -13,10 +13,9 @@ from conan.tools.scm import Git  # type: ignore[import-untyped]
 
 from .._internal.dependency_graph import Graph
 from .._internal.publication import PackageInput, publication_for, publish
-from .._internal.rtl.manifest import PACKAGED_SOURCES_MANIFEST, SourcesManifest, Target
+from .._internal.rtl.manifest import PACKAGED_SOURCES_MANIFEST, SourcesManifest
 from .errors import InvalidPackage
 from .records import JSON, ComponentKind, Record, Ref
-from .rtl import RtlMetadata
 
 if TYPE_CHECKING:
     from .catalog import Catalog
@@ -132,11 +131,10 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
 
         Names in ``external_names`` point to files on shared storage. Pass the
         exact references used by the tool to check them against the lockfile.
+        Packaged RTL retains its declared source manifest with supplied outputs.
         """
         record = self._publication_input(payload)
-        if files is not None:
-            record.files = dict(files)
-        record.external_names = external_names
+        self._set_publication_files(record, files, external_names)
         declared = self._references
         inputs = self._locked_inputs(catalog, declared) if declared else ()
         requirements = _pin_locked_refs(
@@ -151,6 +149,16 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             dependencies=requirements,
             lockfile=self.lockfile,
         )
+
+    def _set_publication_files(
+        self,
+        record: PackageInput,
+        files: Mapping[str, Path] | None,
+        external_names: frozenset[str],
+    ) -> None:
+        if files is not None:
+            record.files = dict(files)
+        record.external_names = external_names
 
     def _result_publication(
         self, record: PackageInput, upstream: tuple[Record, ...]
@@ -272,7 +280,6 @@ class RtlRecipe(PackageRecipe):
     stage = "rtl"
     track_sources = True
     component_kind = ComponentKind.SOFT_IP
-    rtl: ClassVar[RtlMetadata | None] = None
 
     def _artifact_paths(self) -> Mapping[str, str]:
         manifest = PACKAGED_SOURCES_MANIFEST
@@ -280,45 +287,66 @@ class RtlRecipe(PackageRecipe):
             return {manifest: manifest, **self.artifacts}
         return self.artifacts
 
+    def _set_publication_files(
+        self,
+        record: PackageInput,
+        files: Mapping[str, Path] | None,
+        external_names: frozenset[str],
+    ) -> None:
+        name = PACKAGED_SOURCES_MANIFEST
+        manifest = record.files.get(name)
+        super()._set_publication_files(record, files, external_names)
+        if self.track_sources:
+            return
+
+        supplied = record.files.get(name)
+        if (
+            supplied is not None
+            and supplied != manifest
+            and (manifest is None or supplied.expanduser().resolve() != manifest.resolve())
+        ):
+            raise InvalidPackage(f"Publication must use the declared {name}")
+        if manifest is not None:
+            if name in external_names:
+                raise InvalidPackage(f"{name} must be included in the Conan package")
+            record.files[name] = manifest
+
     def _package_payload(self, payload: JSON = None) -> JSON:
         data = super()._package_payload(payload)
+        sources = self._release_sources()
+        target = (
+            "synth" if self.component_kind is ComponentKind.HARD_MACRO else sources.default_target
+        )
         kind = self.component_kind
-        macro = kind is not None and kind.is_macro
-        if self.rtl is None and not macro:
+        if kind is not None and kind.is_macro:
+            self._validate_release_top(sources, target)
+        if sources.top is None and target is None:
             return data
-        rtl = self._rtl_payload(self.rtl or RtlMetadata(), macro=macro)
+        rtl: dict[str, JSON] = {"target": target}
+        if sources.top is not None:
+            rtl["top"] = sources.top
         return {**cast(Mapping[str, JSON], data), "rtl": rtl}
 
-    def _rtl_payload(self, metadata: RtlMetadata, *, macro: bool) -> dict[str, JSON]:
-        top, target = metadata.top, metadata.target
-        if macro:
-            sources = self._release_sources()
-            target, selected = self._release_target(sources, target)
-            if top is None and len(selected.tops) == 1:
-                top = selected.tops[0]
-            if top is None:
-                raise InvalidPackage("A hard macro requires a fixed RTL top")
-        rtl: dict[str, JSON] = {"target": target}
-        if top is not None:
-            rtl["top"] = top
-        return rtl
-
-    def _release_target(
-        self, sources: SourcesManifest, target: str | None
-    ) -> tuple[str | None, Target]:
-        if self.component_kind is not ComponentKind.HARD_MACRO:
-            return target or sources.default_target, sources.select(target, self.name)
-        if target not in (None, "synth"):
-            raise InvalidPackage("A hard macro release uses the synth RTL target")
-        return "synth", sources.targets.get("synth", Target())
+    def _validate_release_top(self, sources: SourcesManifest, target: str | None) -> None:
+        if sources.top is None:
+            raise InvalidPackage(
+                "A hard macro or compiled memory requires a fixed RTL top in sources.yaml"
+            )
+        selected = sources.targets.get(target) if target is not None else None
+        if selected is not None and selected.tops and selected.tops != [sources.top]:
+            raise InvalidPackage(
+                f"Release target {target!r} must use top {sources.top!r} from sources.yaml"
+            )
 
     def _release_sources(self) -> SourcesManifest:
         root = Path(self.recipe_folder).resolve()
+        if self.track_sources:
+            return SourcesManifest.load(root)
         manifest = self._artifact_paths().get(PACKAGED_SOURCES_MANIFEST)
-        if not self.track_sources and manifest is not None:
-            path = root / manifest
-            return SourcesManifest.load(path.parent.resolve(), manifest_path=path)
-        return SourcesManifest.load(root)
+        if manifest is None:
+            return SourcesManifest()
+        path = root / manifest
+        return SourcesManifest.load(path.parent.resolve(), manifest_path=path)
 
 
 __all__ = ["PackageRecipe", "RtlRecipe"]

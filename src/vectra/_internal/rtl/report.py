@@ -1,0 +1,49 @@
+"""Render the resolved RTL source list for inspection."""
+
+from __future__ import annotations
+
+from itertools import groupby
+from pathlib import Path
+from textwrap import indent
+
+import yaml  # type: ignore[import-untyped]
+
+from ...api.rtl import SourceList
+
+_FILE_SECTIONS = {
+    ".svh": "SystemVerilog headers (.svh)",
+    ".vh": "Verilog headers (.vh)",
+    ".sv": "SystemVerilog sources (.sv)",
+    ".v": "Verilog sources (.v)",
+}
+
+
+def source_list_yaml(sources: SourceList) -> str:
+    """Show file types in comments and keep the original compiler order."""
+    options: str = yaml.safe_dump(
+        {
+            "tops": list(sources.tops),
+            "single_unit": sources.single_unit,
+            "defines": list(sources.defines),
+            "incdirs": [str(path) for path in sources.incdirs],
+        },
+        sort_keys=False,
+        allow_unicode=True,
+    )
+    if not sources.files:
+        return options + "files: []\n"
+
+    package_files = set(sources.package_files)
+    blocks = [options, "files:\n"]
+    for section, files in groupby(
+        sources.files, key=lambda path: _file_section(path, package_files)
+    ):
+        items = yaml.safe_dump([str(path) for path in files], allow_unicode=True)
+        blocks.extend((f"  # {section}\n", indent(items, "  ")))
+    return "".join(blocks)
+
+
+def _file_section(path: Path, package_files: set[Path]) -> str:
+    if path in package_files:
+        return "SystemVerilog package files"
+    return _FILE_SECTIONS.get(path.suffix.lower(), "Other sources")

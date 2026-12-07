@@ -107,8 +107,8 @@ can access files on shared storage through the same `Record.files` interface.
 
 `vectra_stub_flow.component_recipes` provides `TechnologyLibraryRecipe` and
 `CompiledMemoryRecipe`. List the model files relative to `rtl/` in
-`rtl_models`. For SRAM, `top` fixes the model's top-level module. Each example
-has a single RTL model and uses the default source discovery.
+`rtl_models`. Each SRAM example sets the model's `top` in `rtl/sources.yaml`
+and supplies a single RTL model.
 
 When the models live on NFS, list their absolute paths in `rtl/sources.yaml`.
 List only the model files you want to embed in `rtl_models`. Leave it empty
@@ -121,7 +121,6 @@ from vectra_stub_flow.component_recipes import CompiledMemoryRecipe
 class Recipe(CompiledMemoryRecipe):
     name = "demo.sram-256x32.mem.result"
     version = "1.0"
-    top = "sram_256x32"
     rtl_models = ("sram_256x32.sv",)
     requires_packages = ("demo.techlib.tech.library/1.0",)
 ```
@@ -152,7 +151,7 @@ for library in libraries:
 ```
 
 Memory packages provide the same properties. `memory.sources(catalog)` returns
-the source list for the top declared in its recipe.
+the source list for the top in its packaged `rtl/sources.yaml`.
 
 ## Running the example
 
@@ -204,7 +203,7 @@ backend stages of SoC, publish the shared Tcl package with
 
 | CLI | Commands |
 |---|---|
-| `vectra-stub-rtl` | `publish`, `lint`, `simulate` |
+| `vectra-stub-rtl` | `publish`, `lint`, `simulate`, `sources` |
 | `vectra-stub-dft` | `dft-rtl`, `scan-tcl`, `dft-sim`, `lint` |
 | `vectra-stub-be` | `synth`, `route`, `lint` |
 | `vectra-stub-workspace` | `open`, `add`, `list`, `remove`, `init` |

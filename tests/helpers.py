@@ -98,7 +98,7 @@ def rtl_recipe(ref: Ref, fields: str = "") -> str:
     return (
         "from vectra.api.recipes import RtlRecipe\n"
         "from vectra.api.records import ComponentKind\n"
-        "from vectra.api.rtl import RtlMetadata\n\n"
+        "\n"
         "class Recipe(RtlRecipe):\n"
         f"    name = {ref.package_name!r}\n"
         f"    version = {ref.version!r}\n"

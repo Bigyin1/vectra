@@ -2,7 +2,6 @@ from vectra_stub_flow.packages import StageName
 
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import ComponentKind
-from vectra.api.rtl import RtlMetadata
 
 
 class Recipe(RtlRecipe):
@@ -10,7 +9,6 @@ class Recipe(RtlRecipe):
     version = "1.0"
     stage = StageName.RTL
     component_kind = ComponentKind.HARD_MACRO
-    rtl = RtlMetadata(top="soc")
     requires_packages = (
         "demo.cpu/1.0",
         "demo.stdlib/1.0",

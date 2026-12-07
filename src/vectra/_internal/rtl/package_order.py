@@ -1,4 +1,4 @@
-"""Order the explicitly selected SystemVerilog package files of one component."""
+"""Find and order SystemVerilog package files within one component."""
 
 from __future__ import annotations
 
@@ -19,9 +19,11 @@ _TOKENS = re.compile(
 
 def _declared_and_referenced(path: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
     try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeError) as error:
-        raise InvalidPackage(f"Cannot read SystemVerilog package file {path}") from error
+        text = path.read_text(encoding="utf-8", errors="surrogateescape")
+    except OSError as error:
+        raise InvalidPackage(f"Cannot read RTL source file {path}") from error
+    if "package" not in text:
+        return (), ()
 
     tokens = tuple(match.group() for match in _TOKENS.finditer(text) if match.lastgroup != "skip")
     declarations = tuple(
@@ -29,6 +31,8 @@ def _declared_and_referenced(path: Path) -> tuple[tuple[str, ...], tuple[str, ..
         for first, second, third in zip(tokens, tokens[1:], tokens[2:], strict=False)
         if first == "package"
     )
+    if not declarations:
+        return (), ()
     references = tuple(
         name.removeprefix("\\")
         for previous, name, following in zip(("", *tokens), tokens, tokens[1:], strict=False)
@@ -38,20 +42,23 @@ def _declared_and_referenced(path: Path) -> tuple[tuple[str, ...], tuple[str, ..
 
 
 def order_package_files(files: tuple[Path, ...]) -> tuple[Path, ...]:
-    """Place files containing referenced packages before the files that use them."""
-    if len(files) <= 1:
-        return files
-
+    """Select package files from the sources and place providers before their users."""
     providers: dict[str, Path] = {}
     references: dict[Path, tuple[str, ...]] = {}
     for path in files:
-        declarations, references[path] = _declared_and_referenced(path)
+        declarations, used = _declared_and_referenced(path)
+        if not declarations:
+            continue
+        references[path] = used
         for package in declarations:
             provider = providers.setdefault(package, path)
             if provider != path:
                 raise InvalidPackage(
                     f"SystemVerilog package {package!r} is in {provider} and {path}"
                 )
+
+    if len(references) <= 1:
+        return tuple(references)
 
     dependencies = {
         path: tuple(

@@ -12,12 +12,14 @@ import typer
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
+from vectra.tools.cli import add_sources_command
 
 from .._cli import RecipePath, recipe_command, team_app
 from . import checks, stage
 from .context import RtlContext
 
 app = team_app("Publish RTL, a technology library or compiled memory, or run developer checks.")
+add_sources_command(app)
 RtlTarget = Annotated[str | None, typer.Option(help="RTL target from sources.yaml.")]
 _ROOT_RECIPE = Path("conanfile.py")
 

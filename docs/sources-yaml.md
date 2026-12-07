@@ -5,13 +5,16 @@ A repository can describe its HDL inputs in `sources.yaml` next to
 gathers the files declared by the project and its dependencies. The EDA tool
 selects the design when it elaborates a top.
 
+Use unique YAML keys within each mapping. Vectra reports the repeated key
+and its location in the manifest.
+
 ## Common inputs
 
 A repository containing only HDL sources can use `sources: [.]`. The
 `sources` field accepts files, directories, and glob patterns. Directory
-entries such as `rtl` and `.` collect `.v` and `.sv` files recursively. Use an explicit path or a
-matching glob to compile a `.svh` header as an ordered input. When `sources`
-is omitted, Vectra uses the recipe directory.
+entries such as `rtl` and `.` collect `.v` and `.sv` files recursively. Use an
+explicit path or a matching glob to compile a `.svh` or `.vh` header as an
+ordered input. When `sources` is omitted, Vectra uses the recipe directory.
 
 ```yaml
 sources:
@@ -19,36 +22,92 @@ sources:
   - rtl/config.sv
   - 'rtl/**/*.sv'
 exclude: [rtl/prototypes]
-packages: [rtl/config_pkg.sv, 'rtl/pkg/*_pkg.sv']
 incdirs: [include, 'vendor/*/include']
 defines: [PROJECT_IP]
 ```
 
-`sources`, `packages`, and `incdirs` combine explicit paths and glob patterns.
+`sources` and `incdirs` combine explicit paths and glob patterns.
 Vectra reads each list in order, expands each glob in sorted path order at
 its position, and keeps the first occurrence of each resolved path. The
-example puts the two explicitly listed RTL files before the glob's remaining
+example lists two non-package files before the glob's remaining non-package
 files. The same ordering applies to path lists inside targets.
 
 All relative paths, including those in targets and globs, start in the
 directory containing `sources.yaml`. Absolute paths and globs can point to
-shared models and include directories. Package
-globs select files and include directory globs select directories.
+shared models and include directories. Include directory globs select directories.
+
+## Top module
+
+Set `top` at the root of `sources.yaml` to name the default design top.
+A hard macro requires it in its working source manifest. A compiled memory
+requires it in the packaged `rtl/sources.yaml`. Vectra records the name in
+the published RTL metadata for downstream stages. If the release target
+also declares `tops`, it must list that same top alone.
+
+```yaml
+top: soc
+sources: [rtl]
+targets:
+  sim:
+    sources:
+      add: [tb]
+    tops: [soc_tb, bus_tb]
+```
+
+Soft IP and technology libraries can omit `top`. Target `tops` selects
+testbenches for simulation. The EDA tool resolves module declarations.
+
+## Include directories
+
+When `incdirs` is omitted, Vectra adds each directory containing a
+`.svh` or `.vh` file to the include search path. It looks recursively
+inside directories selected by `sources` and beside files selected directly
+or by a glob. Source targets and exclusions also apply to header discovery.
+
+For example, `sources: [rtl, include]` finds headers in both trees and
+compiles the `.sv` and `.v` files. An include directory can contain only
+headers.
+
+Set `incdirs` explicitly to choose the exact search path and its order.
+An empty list disables discovery. Target `incdirs` edits can prepend,
+append, or exclude paths from the common search path, including discovered
+directories.
+
+## Single compilation unit
+
+Set `single_unit: true` in the root project's `sources.yaml` to place
+each component's selected `.svh` and `.vh` files before its SystemVerilog
+package files and other HDL inputs. This applies to the project and all its
+RTL dependencies. Select headers for compilation through explicit file paths
+or matching globs in the component's `sources`. Their relative order follows
+that list. Directory entries contribute headers to include directory discovery.
+
+```yaml
+single_unit: true
+sources:
+  - rtl/include/config.vh
+  - rtl/include/types.svh
+  - rtl
+```
+
+Source targets and exclusions apply to header selection. An explicit `incdirs`
+list sets the include search path independently. Use `SourceList.single_unit`
+to configure the EDA tool's compilation mode.
 
 ## SystemVerilog package order
 
-List SystemVerilog package files in the `packages` field. Vectra places them before
-the remaining HDL files. Within each Conan component, Vectra uses package
-declarations and literal references such as `import types_pkg::*` and `types_pkg::word_t` to put each
-provider before its users. When several files are ready, the order in `packages`
-breaks the tie. Conan dependency order determines the order of the component
-groups.
+Vectra discovers SystemVerilog `package` declarations in the files selected
+by `sources` after applying the target and exclusions. It places files that
+declare packages before the remaining HDL files. Within each Conan component,
+literal references such as `import types_pkg::*` and `types_pkg::word_t`
+put each provider before its users. The order in `sources` breaks ties.
+Conan dependency order determines the order of the component groups.
 
-This scan reads the selected package files directly. The EDA tool handles
-preprocessing, including conditional branches, includes, and references it
-supplies itself. Use targets to select different package files when configurations
-declare alternative packages. Vectra reports duplicate declarations in
-different files of the same group and cycles between its files.
+The scan ignores comments, strings, and macro definitions. It reads the
+selected files directly, including declarations inside conditional branches.
+The EDA tool handles preprocessing and includes. Use targets to select
+different files when configurations declare alternative packages. Vectra
+reports duplicates and cycles within the same component.
 
 ## Models on shared storage
 
@@ -60,28 +119,27 @@ technology library whose models are on NFS, put the following in
 sources:
   - /nfs/pdk/rev42/verilog/stdcells.v
   - '/nfs/pdk/rev42/verilog/io/*.sv'
-packages:
   - /nfs/pdk/rev42/verilog/cell_types.sv
 incdirs:
   - /nfs/pdk/rev42/verilog/include
 ```
 
-The Conan package ships the manifest. The source list points to the models
-on NFS, so mount the same path on each machine that generates a source list.
+The Conan package ships the declared manifest, including when
+`publish(files=…)` supplies the model artifacts. The source list points to
+the models on NFS, so mount the same path on each machine that generates a
+source list.
 Use release-specific directories to keep each published version tied to its
 models. Relative paths in the same manifest still point to files next to it.
-A compiled memory or technology package can also supply a single packaged
-model under `rtl/` and use the default source discovery.
+A technology package can also supply a single packaged model under `rtl/`
+and use the default source discovery.
 
 ## Targets
 
-Targets are optional. Each target can change `sources`, `packages`, and
-`incdirs` independently, add compiler defines, and suggest one or more tops.
+Targets are optional. Each target can change `sources` and `incdirs` independently, add compiler defines, and suggest one or more tops.
 A simulation target can name several testbench tops.
 
 ```yaml
 sources: [rtl]
-packages: [rtl/config_pkg.sv, rtl/types_pkg.sv]
 incdirs: [include]
 default_target: synth
 targets:
@@ -93,16 +151,13 @@ targets:
       prepend: [rtl/sim_defines.svh]
       add: [tb, models/behavioral.sv]
       exclude: [rtl/physical_model.sv]
-    packages:
-      add: ['tb/pkg/*_pkg.sv']
     incdirs:
       prepend: [tb/include]
       exclude: [include]
     defines: [SIMULATION]
     tops: [soc_tb, bus_tb]
   minimal:
-    sources: [rtl/minimal]
-    packages: [rtl/config_pkg.sv]
+    sources: [rtl/minimal, rtl/config_pkg.sv]
     incdirs: []
     tops: [soc_min]
 ```
@@ -144,12 +199,30 @@ hdl_arguments = [str(path) for path in sources.files]
 ```
 
 Pass `sources.incdirs`, `sources.defines`, and the selected top to the tool.
+Use `sources.single_unit` when selecting the tool's compilation mode.
 `sources.tops` gives the target's suggested tops. The caller can supply a
 top explicitly while using the same file list.
 
 The stub RTL CLI accepts `--target` and `--module`. Its simulation command
 uses each of the target's tops for a separate invocation, or uses the
 explicit module selected by the caller.
+
+Use `sources` to inspect the effective inputs for a target without running a tool.
+
+```sh
+vectra-stub-rtl sources --target sim
+vectra-stub-rtl sources --target sim --output sim-sources.yaml
+```
+
+Run it from the recipe directory or pass the path to `conanfile.py`. Use
+`--output` or `-o` to write the report to a file. The YAML
+report includes the tops, compilation mode, defines, include directories,
+and full file paths. Comments in `files` mark SystemVerilog package files,
+headers, and the other Verilog and SystemVerilog sources. A file type can
+appear in several blocks to preserve compilation order.
+
+Register this command in a flow's Typer application with
+`vectra.tools.cli.add_sources_command(app)`.
 
 Use the [JSON Schema](../schemas/sources.schema.json) in an editor that
 supports YAML schemas.

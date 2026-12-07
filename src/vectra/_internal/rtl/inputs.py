@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections import defaultdict
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -13,7 +13,13 @@ from ...api.errors import InvalidPackage
 from ...api.records import ComponentKind, Record, Ref
 from ...api.rtl import SourceList
 from ..dependency_graph import Graph
-from .manifest import HDL_SUFFIXES, PACKAGED_SOURCES_MANIFEST, SourcesManifest, Target
+from .manifest import (
+    HDL_SUFFIXES,
+    HEADER_SUFFIXES,
+    PACKAGED_SOURCES_MANIFEST,
+    SourcesManifest,
+    Target,
+)
 from .metadata import is_packaged_rtl, read_rtl_metadata
 from .package_order import order_package_files
 
@@ -58,28 +64,41 @@ def _collect_sources(
 ) -> SourceList:
     dependencies, macros = _rtl_dependencies(graph, exclude_macros=exclude_macros)
     materialized = _fetch_sources(graph, dependencies, include_root=recipe is None)
-    packages: list[Path] = []
-    files: list[Path] = []
-    incdirs: list[Path] = []
-    defines: dict[Ref, tuple[str, ...]] = {}
-    for record in dependencies:
-        package_files, sources = _declared_sources(materialized[record.ref])
-        packages.extend(package_files)
-        files.extend(sources.files)
-        incdirs.extend(sources.incdirs)
-        defines[record.ref] = sources.defines
-    package_files, root = (
+    selections = {
+        record.ref: _declared_sources(materialized[record.ref]) for record in dependencies
+    }
+    selections[graph.root_ref] = (
         _declared_sources(materialized[graph.root_ref], target)
         if recipe is None
         else _working_sources(recipe, target)
     )
-    defines[graph.root_ref] = root.defines
+    return _merge_sources(selections, graph.root_ref, macros)
+
+
+def _merge_sources(
+    selections: Mapping[Ref, _SourceSelection], root_ref: Ref, macros: tuple[Ref, ...]
+) -> SourceList:
+    project = selections[root_ref]
+    leading_files: list[Path] = []
+    files: list[Path] = []
+    package_files: list[Path] = []
+    incdirs: list[Path] = []
+    defines: dict[Ref, tuple[str, ...]] = {}
+    for ref, selection in selections.items():
+        leading, sources = selection.resolve(single_unit=project.manifest.single_unit)
+        leading_files.extend(leading)
+        files.extend(sources.files)
+        package_files.extend(sources.package_files)
+        incdirs.extend(sources.incdirs)
+        defines[ref] = sources.defines
     return SourceList(
-        files=tuple(dict.fromkeys((*packages, *package_files, *files, *root.files))),
-        incdirs=tuple(dict.fromkeys((*incdirs, *root.incdirs))),
+        files=tuple(dict.fromkeys((*leading_files, *files))),
+        incdirs=tuple(dict.fromkeys(incdirs)),
         defines=_merge_defines(defines),
         macros=macros,
-        tops=root.tops,
+        tops=tuple(dict.fromkeys(project.target.tops)),
+        single_unit=project.manifest.single_unit,
+        package_files=tuple(dict.fromkeys(package_files)),
     )
 
 
@@ -147,9 +166,7 @@ def _rtl_children(graph: Graph, ref: Ref) -> tuple[Record, ...]:
     )
 
 
-def _working_sources(
-    recipe: PackageRecipe, target: str | None
-) -> tuple[tuple[Path, ...], SourceList]:
+def _working_sources(recipe: PackageRecipe, target: str | None) -> _SourceSelection:
     configuration = read_rtl_metadata(recipe._package_payload())
     name = target if target is not None else configuration.target if configuration else None
     models: tuple[Path, ...]
@@ -164,12 +181,10 @@ def _working_sources(
         recipe._package_ref,
         fixed=recipe.component_kind is ComponentKind.HARD_MACRO,
     )
-    return _source_inputs(root, manifest, models, selected)
+    return _SourceSelection(root, manifest, selected, models)
 
 
-def _declared_sources(
-    record: Record, target: str | None = None
-) -> tuple[tuple[Path, ...], SourceList]:
+def _declared_sources(record: Record, target: str | None = None) -> _SourceSelection:
     configuration = read_rtl_metadata(record.payload)
     default = configuration.target if configuration is not None else None
     if target is not None and _is_macro_primary(record) and target != default:
@@ -187,7 +202,7 @@ def _declared_sources(
         record.ref,
         fixed=record.component_kind is ComponentKind.HARD_MACRO,
     )
-    return _source_inputs(root, manifest, models, selected)
+    return _SourceSelection(root, manifest, selected, models)
 
 
 def _select_target(
@@ -198,19 +213,26 @@ def _select_target(
     return manifest.select(target, ref)
 
 
-def _source_inputs(
-    root: Path,
-    manifest: SourcesManifest,
-    models: tuple[Path, ...],
-    selected: Target,
-) -> tuple[tuple[Path, ...], SourceList]:
-    packages = order_package_files(manifest.package_files(root, selected))
-    return packages, SourceList(
-        files=models or manifest.compilation_files(root, selected),
-        incdirs=manifest.include_dirs(root, selected),
-        defines=tuple(manifest.defines + selected.defines),
-        tops=tuple(dict.fromkeys(selected.tops)),
-    )
+@dataclass(frozen=True)
+class _SourceSelection:
+    root: Path
+    manifest: SourcesManifest
+    target: Target
+    models: tuple[Path, ...]
+
+    def resolve(self, *, single_unit: bool) -> tuple[tuple[Path, ...], SourceList]:
+        manifest, root, target = self.manifest, self.root, self.target
+        files = self.models or manifest.compilation_files(root, target)
+        leading = (
+            tuple(path for path in files if path.suffix in HEADER_SUFFIXES) if single_unit else ()
+        )
+        package_files = order_package_files(files)
+        return (*leading, *package_files), SourceList(
+            files=files,
+            package_files=package_files,
+            incdirs=manifest.include_dirs(root, target, models=self.models),
+            defines=tuple(manifest.defines + target.defines),
+        )
 
 
 def _packaged_sources(
