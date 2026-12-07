@@ -472,6 +472,41 @@ endpackage
     assert single_unit.single_unit is True
 
 
+@pytest.mark.parametrize(
+    ("manifest", "key", "line"),
+    [
+        ("top: first\ntop: second\n", "top", 2),
+        ("targets:\n  sim: {defines: [SIM]}\n  'sim': {tops: [tb]}\n", "sim", 3),
+        ("targets:\n  sim:\n    sources: {add: [a.sv], add: [b.sv]}\n", "add", 3),
+    ],
+)
+def test_sources_manifest_rejects_duplicate_keys(
+    tmp_path: Path, manifest: str, key: str, line: int
+) -> None:
+    path = tmp_path / "sources.yaml"
+    path.write_text(manifest)
+
+    with pytest.raises(InvalidPackage, match=f"duplicate key {key!r}") as error:
+        SourcesManifest.load(tmp_path)
+    assert str(path) in str(error.value)
+    assert f"line {line}, column " in str(error.value)
+
+
+def test_sources_manifest_allows_a_target_to_override_a_yaml_merge(tmp_path: Path) -> None:
+    (tmp_path / "sources.yaml").write_text("""
+targets:
+  common: &common
+    defines: [COMMON]
+    tops: [tb]
+  sim:
+    <<: *common
+    defines: [SIM]
+""")
+    selected = SourcesManifest.load(tmp_path).targets["sim"]
+    assert selected.defines == ["SIM"]
+    assert selected.tops == ["tb"]
+
+
 def test_sources_schema_matches_manifest() -> None:
     schema = Path(__file__).resolve().parents[1] / "schemas/sources.schema.json"
     assert json.loads(schema.read_text()) == SourcesManifest.model_json_schema()

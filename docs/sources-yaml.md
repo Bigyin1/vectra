@@ -5,6 +5,9 @@ A repository can describe its HDL inputs in `sources.yaml` next to
 gathers the files declared by the project and its dependencies. The EDA tool
 selects the design when it elaborates a top.
 
+Use unique YAML keys within each mapping. Vectra reports the repeated key
+and its location in the manifest.
+
 ## Common inputs
 
 A repository containing only HDL sources can use `sources: [.]`. The

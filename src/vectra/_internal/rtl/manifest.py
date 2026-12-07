@@ -22,6 +22,27 @@ HDL_SUFFIXES = {".sv", ".v"}
 HEADER_SUFFIXES = {".svh", ".vh"}
 
 
+class _UniqueKeyLoader(yaml.SafeLoader):  # type: ignore[misc]
+    """Reject repeated keys in source manifest mappings."""
+
+    def compose_mapping_node(self, anchor: str | None) -> yaml.MappingNode:
+        mapping: yaml.MappingNode = super().compose_mapping_node(anchor)
+        seen: set[tuple[str, str]] = set()
+        for key, _ in mapping.value:
+            if not isinstance(key, yaml.ScalarNode):
+                continue
+            identity = (key.tag, key.value)
+            if identity in seen:
+                raise yaml.constructor.ConstructorError(
+                    "while reading a mapping",
+                    mapping.start_mark,
+                    f"duplicate key {key.value!r}",
+                    key.start_mark,
+                )
+            seen.add(identity)
+        return mapping
+
+
 class PathChanges(BaseModel):
     """Add and exclude paths relative to a target's common input list."""
 
@@ -73,7 +94,9 @@ class SourcesManifest(BaseModel):
         if not path.resolve().is_relative_to(root):
             raise InvalidPackage(f"Source manifest escapes the source tree: {path}")
         try:
-            manifest = cls.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
+            with path.open(encoding="utf-8") as stream:
+                data = yaml.load(stream, Loader=_UniqueKeyLoader)  # noqa: S506 - safe loader subclass
+            manifest = cls.model_validate(data)
         except (OSError, ValueError, yaml.YAMLError) as error:
             raise InvalidPackage(f"Invalid source manifest {path}: {error}") from error
         if manifest.default_target is not None:
