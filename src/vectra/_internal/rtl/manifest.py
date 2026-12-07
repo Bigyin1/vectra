@@ -53,6 +53,7 @@ class SourcesManifest(BaseModel):
         json_schema_extra={"$schema": "https://json-schema.org/draft/2020-12/schema"},
     )
 
+    top: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] | None = None
     sources: list[Name] = Field(default_factory=lambda: ["."])
     exclude: list[Name] = Field(default_factory=list)
     incdirs: list[Name] | None = None

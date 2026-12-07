@@ -25,14 +25,12 @@ from vectra.testing.configuration import configured_home
 _RTL = """\
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import ComponentKind
-from vectra.api.rtl import RtlMetadata
 
 
 class Design(RtlRecipe):
     name = "demo.design"
     version = "1.2"
     component_kind = ComponentKind.HARD_MACRO
-    rtl = RtlMetadata(top="design_top")
 """
 
 
@@ -44,7 +42,7 @@ def test_authored_rtl_recipe_is_exported_verbatim_and_reused_as_editable(
         tmp_path / "design",
         {
             "conanfile.py": _RTL,
-            "sources.yaml": "sources: [design.sv]\n",
+            "sources.yaml": "top: design_top\nsources: [design.sv]\n",
             "design.sv": "module design_top; endmodule\n",
         },
     )

@@ -33,6 +33,27 @@ All relative paths, including those in targets and globs, start in the
 directory containing `sources.yaml`. Absolute paths and globs can point to
 shared models and include directories. Include directory globs select directories.
 
+## Top module
+
+Set `top` at the root of `sources.yaml` to name the default design top.
+A hard macro requires it in its working source manifest. A compiled memory
+requires it in the packaged `rtl/sources.yaml`. Vectra records the name in
+the published RTL metadata for downstream stages. If the release target
+also declares `tops`, it must list that same top alone.
+
+```yaml
+top: soc
+sources: [rtl]
+targets:
+  sim:
+    sources:
+      add: [tb]
+    tops: [soc_tb, bus_tb]
+```
+
+Soft IP and technology libraries can omit `top`. Target `tops` selects
+testbenches for simulation. The EDA tool resolves module declarations.
+
 ## Include directories
 
 When `incdirs` is omitted, Vectra adds each directory containing a
@@ -104,8 +125,8 @@ The Conan package ships the manifest. The source list points to the models
 on NFS, so mount the same path on each machine that generates a source list.
 Use release-specific directories to keep each published version tied to its
 models. Relative paths in the same manifest still point to files next to it.
-A compiled memory or technology package can also supply a single packaged
-model under `rtl/` and use the default source discovery.
+A technology package can also supply a single packaged model under `rtl/`
+and use the default source discovery.
 
 ## Targets
 

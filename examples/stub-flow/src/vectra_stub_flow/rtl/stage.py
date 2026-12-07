@@ -9,7 +9,4 @@ from .context import RtlContext
 
 def publish(context: RtlContext) -> Record:
     """Validate the release top and publish the primary package."""
-    metadata = context.metadata
-    if metadata is not None and metadata.top is not None:
-        context.sources()
     return context.publish()

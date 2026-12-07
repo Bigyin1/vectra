@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from vectra.api.catalog import Catalog
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Record
-from vectra.api.rtl import RtlMetadata, SourceList, source_list, testbench_sources
+from vectra.api.rtl import SourceList, source_list, testbench_sources
 
 from ..be.packages import MacroLayout, macro_layouts
 from ..component_recipes import PhysicalComponentRecipe
@@ -19,11 +19,6 @@ class RtlContext:
 
     _catalog: Catalog
     _recipe: RtlRecipe
-
-    @property
-    def metadata(self) -> RtlMetadata | None:
-        """Return the release kind, default top module and target."""
-        return self._recipe.rtl
 
     def sources(
         self,
@@ -50,6 +45,9 @@ class RtlContext:
     def publish(self) -> Record:
         """Publish the primary package with its selected dependencies."""
         recipe = self._recipe
+        kind = self._recipe.component_kind
+        if kind is not None and kind.is_macro:
+            self.sources()
         external = (
             recipe.external_names if isinstance(recipe, PhysicalComponentRecipe) else frozenset()
         )

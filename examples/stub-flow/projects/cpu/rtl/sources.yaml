@@ -1,2 +1,3 @@
 # yaml-language-server: $schema=../../../../../schemas/sources.schema.json
+top: cpu
 sources: [.]

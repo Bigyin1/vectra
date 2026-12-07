@@ -95,14 +95,12 @@ def test_external_library_models_participate_in_the_source_list(
     [
         pytest.param(
             "demo.soc/1.0",
-            "    component_kind = ComponentKind.HARD_MACRO\n    rtl = RtlMetadata(top='soc')\n",
+            "    component_kind = ComponentKind.HARD_MACRO\n",
             id="rtl",
         ),
         pytest.param(
             "demo.sram.mem.result/1.0",
-            "    track_sources = False\n"
-            "    component_kind = ComponentKind.COMPILED_MEMORY\n"
-            "    rtl = RtlMetadata(top='sram')\n",
+            "    track_sources = False\n    component_kind = ComponentKind.COMPILED_MEMORY\n",
             id="memory",
         ),
     ],
@@ -116,6 +114,9 @@ def test_primary_pins_its_technology_library_from_its_lockfile(
         Ref(coordinates),
         fields + "    requires_packages = ('demo.techlib.tech.library/1.0',)\n",
     )
+    source_dir = path.parent / "rtl" if "COMPILED_MEMORY" in fields else path.parent
+    source_dir.mkdir(exist_ok=True)
+    (source_dir / "sources.yaml").write_text("top: design\n")
     recipe = locked_recipe(catalog, path)
     if recipe.track_sources:
         git_upstream(git_repository(path.parent), tmp_path / "origin.git")
@@ -166,27 +167,29 @@ def test_component_dependencies_download_only_matching_packages(
 
 
 @pytest.mark.conan_remote
-def test_external_memory_model_needs_no_source_manifest(catalog: Catalog, tmp_path: Path) -> None:
+def test_external_memory_model_with_a_manifest(catalog: Catalog, tmp_path: Path) -> None:
     compiled = tmp_path / "compiler-output"
     compiled.mkdir()
     model = compiled / "model.sv"
     model.write_text("module memory; endmodule\n")
     (compiled / "unpublished.sv").write_text("module memory; endmodule\n")
     (compiled / "timing.vh").write_text("`define LATENCY 1\n")
-    recipe = locked_recipe(
-        catalog,
-        write_rtl_recipe(
-            tmp_path / "memory",
-            Ref("demo.memory.mem.result/1.0"),
-            "    track_sources = False\n"
-            "    component_kind = ComponentKind.COMPILED_MEMORY\n"
-            "    rtl = RtlMetadata(top='memory')\n",
-        ),
+    path = write_rtl_recipe(
+        tmp_path / "memory",
+        Ref("demo.memory.mem.result/1.0"),
+        "    track_sources = False\n    component_kind = ComponentKind.COMPILED_MEMORY\n",
     )
+    manifest = path.parent / "rtl/sources.yaml"
+    manifest.parent.mkdir()
+    manifest.write_text(f"top: memory\nsources: ['{model}']\n")
+    recipe = locked_recipe(catalog, path)
     published = recipe.publish(
-        catalog, files={"rtl/memory.sv": model}, external_names=frozenset({"rtl/memory.sv"})
+        catalog,
+        files={"rtl/sources.yaml": manifest, "rtl/memory.sv": model},
+        external_names=frozenset({"rtl/memory.sv"}),
     )
-    assert published.file_names == ("rtl/memory.sv",)
+    assert set(published.file_names) == {"rtl/memory.sv", "rtl/sources.yaml"}
     sources = RtlPackage(published).sources(catalog)
     assert sources.files == (model,)
+    assert sources.tops == ("memory",)
     assert sources.incdirs == (compiled,)
