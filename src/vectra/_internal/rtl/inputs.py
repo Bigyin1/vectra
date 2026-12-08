@@ -83,22 +83,20 @@ def _merge_sources(
     project: _SourceSelection,
     macros: tuple[Ref, ...],
 ) -> SourceList:
-    leading_files: list[Path] = []
     files: list[Path] = []
     package_files: list[Path] = []
     incdirs: list[Path] = []
     vlibs: list[Path] = []
     defines: dict[Ref, tuple[str, ...]] = {}
     for ref, selection in selections.items():
-        leading, sources = selection.resolve(single_unit=project.manifest.single_unit)
-        leading_files.extend(leading)
+        sources = selection.resolve(single_unit=project.manifest.single_unit)
         files.extend(sources.files)
         package_files.extend(sources.package_files)
         incdirs.extend(sources.incdirs)
         vlibs.extend(sources.vlibs)
         defines[ref] = sources.defines
     return SourceList(
-        files=tuple(dict.fromkeys((*leading_files, *files))),
+        files=tuple(dict.fromkeys(files)),
         incdirs=tuple(dict.fromkeys(incdirs)),
         defines=_merge_defines(defines),
         macros=macros,
@@ -242,7 +240,7 @@ class _SourceSelection:
             raise InvalidPackage(f"Source variables for {self.root} must be a mapping of strings")
         return values
 
-    def resolve(self, *, single_unit: bool) -> tuple[tuple[Path, ...], SourceList]:
+    def resolve(self, *, single_unit: bool) -> SourceList:
         manifest, target = self.manifest, self.target
         paths = SourcePaths(self.root, self._source_variables())
         files = self.models or manifest.compilation_files(paths, target)
@@ -257,8 +255,8 @@ class _SourceSelection:
             if single_unit
             else ()
         )
-        return (*leading, *package_files), SourceList(
-            files=files,
+        return SourceList(
+            files=tuple(dict.fromkeys((*leading, *package_files, *files))),
             package_files=package_files,
             incdirs=manifest.include_dirs(paths, target, models=self.models),
             defines=tuple(manifest.defines + target.defines),

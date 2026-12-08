@@ -19,9 +19,9 @@ if TYPE_CHECKING:
 class SourceList:
     """HDL paths and compiler options prepared for an EDA tool.
 
-    ``files`` starts with the components' SystemVerilog package files and any
-    explicitly selected headers in single-unit mode. Within each component,
-    those headers come first and package providers precede their users.
+    ``files`` lists each dependency's sources before its consumers' sources.
+    Within each component, SystemVerilog package providers precede their users.
+    In single-unit mode, selected headers without packages come first in that block.
     ``incdirs`` contains the include search path, discovered from headers when
     the manifest leaves it unspecified. The tool elaborates the requested ``tops``.
     ``single_unit`` is the root project's compilation mode for the complete file list.

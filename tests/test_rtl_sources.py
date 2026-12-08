@@ -433,7 +433,7 @@ def test_package_order_errors_identify_the_files(tmp_path: Path, second: str, me
 
 
 @pytest.mark.conan_remote
-def test_dependency_packages_and_local_packages_precede_other_rtl(
+def test_dependency_source_blocks_precede_the_consumer(
     conan_server: LocalServer, tmp_path: Path
 ) -> None:
     env = Sandbox(conan_server, tmp_path / "sandbox")
@@ -477,10 +477,10 @@ endpackage
     assert tuple(file.name for file in sources.files) == (
         "library_types.sv",
         "library_pkg.sv",
-        "local_types.sv",
-        "local_pkg.sv",
         "library_config.vh",
         "leaf.sv",
+        "local_types.sv",
+        "local_pkg.sv",
         "top.sv",
     )
     assert library.ref.revision is not None
@@ -492,10 +492,10 @@ endpackage
         "library_config.vh",
         "library_types.sv",
         "library_pkg.sv",
+        "leaf.sv",
         "local_config.svh",
         "local_types.sv",
         "local_pkg.sv",
-        "leaf.sv",
         "top.sv",
     )
     library_sources = single_unit.files[0].parent
