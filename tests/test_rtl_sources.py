@@ -371,6 +371,38 @@ endmodule
     assert tuple(file.name for file in files) == ("a.sv", "q.sv", "z.sv", "b.sv", "n.sv", "top.sv")
 
 
+@pytest.mark.parametrize("single_unit", [False, True])
+def test_selected_svh_packages_follow_package_order(tmp_path: Path, single_unit: bool) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": (
+                f"single_unit: {str(single_unit).lower()}\n"
+                "sources: [top.sv, packages/consumer.svh, 'packages/*_pkg.svh', config.svh, .]\n"
+            ),
+            "packages/consumer.svh": "package consumer; import mid::*; endpackage\n",
+            "packages/base_pkg.svh": "package base; endpackage\n",
+            "mid.sv": "package mid; import base::*; endpackage\n",
+            "config.svh": "`define ENABLED 1\n",
+            "include/other.svh": "package include_only; endpackage\n",
+            "top.sv": "module top; import consumer::*; endmodule\n",
+        },
+    )
+
+    sources = rtl.source_list(catalog, locked_recipe(catalog, path))
+    packages = (root / "packages/base_pkg.svh", root / "mid.sv", root / "packages/consumer.svh")
+    top, config = root / "top.sv", root / "config.svh"
+    if single_unit:
+        assert sources.files == (config, *packages, top)
+    else:
+        assert sources.files == (*packages, top, config)
+    assert sources.package_files == packages
+    assert root / "include" in sources.incdirs
+
+
 @pytest.mark.parametrize(
     ("second", "message"),
     [

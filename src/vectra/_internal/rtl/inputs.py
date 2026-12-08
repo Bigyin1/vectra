@@ -246,10 +246,17 @@ class _SourceSelection:
         manifest, target = self.manifest, self.target
         paths = SourcePaths(self.root, self._source_variables())
         files = self.models or manifest.compilation_files(paths, target)
-        leading = (
-            tuple(path for path in files if path.suffix in HEADER_SUFFIXES) if single_unit else ()
-        )
         package_files = order_package_files(files)
+        package_paths = set(package_files)
+        leading = (
+            tuple(
+                path
+                for path in files
+                if path.suffix in HEADER_SUFFIXES and path not in package_paths
+            )
+            if single_unit
+            else ()
+        )
         return (*leading, *package_files), SourceList(
             files=files,
             package_files=package_files,

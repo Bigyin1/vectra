@@ -76,11 +76,12 @@ directories.
 ## Single compilation unit
 
 Set `single_unit: true` in the root project's `sources.yaml` to place
-each component's selected `.svh` and `.vh` files before its SystemVerilog
-package files and other HDL inputs. This applies to the project and all its
-RTL dependencies. Select headers for compilation through explicit file paths
-or matching globs in the component's `sources`. Their relative order follows
-that list. Directory entries contribute headers to include directory discovery.
+selected `.svh` and `.vh` files without package declarations before SystemVerilog
+packages and other HDL inputs. This applies to the project and all its RTL
+dependencies. Select headers for compilation through explicit file paths or
+matching globs in the component's `sources`. The relative order of non-package
+headers follows that list. Directory entries contribute headers to include
+directory discovery.
 
 ```yaml
 single_unit: true
@@ -102,6 +103,9 @@ declare packages before the remaining HDL files. Within each Conan component,
 literal references such as `import types_pkg::*` and `types_pkg::word_t`
 put each provider before its users. The order in `sources` breaks ties.
 Conan dependency order determines the order of the component groups.
+An explicitly selected `.svh` that declares a package follows this order in both
+compilation modes. Headers reached only through the include search path are
+handled by the EDA tool when it processes the include directive.
 
 The scan ignores comments, strings, and macro definitions. It reads the
 selected files directly, including declarations inside conditional branches.
