@@ -699,7 +699,7 @@ targets:
     )
     locked_recipe(Catalog(home), recipe)
     command = ["--conan-home", str(home), "sources"]
-    args = [*command, "--path", str(recipe), "--target"]
+    args = [*command, "--recipe", str(recipe), "--target"]
     runner = CliRunner()
     result = runner.invoke(stub_clis["rtl"], [*args, "sim"])
 

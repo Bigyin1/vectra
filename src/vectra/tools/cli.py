@@ -26,7 +26,7 @@ SourceDirectory = Annotated[
 
 _RecipePath = Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)]
 _SourceRecipePath = Annotated[
-    Path, typer.Option("--path", exists=True, dir_okay=False, readable=True, help="Recipe file.")
+    Path, typer.Option("--recipe", exists=True, dir_okay=False, readable=True, help="Recipe file.")
 ]
 _RtlTarget = Annotated[str | None, typer.Option(help="RTL target from sources.yaml.")]
 _SourceOutput = Annotated[
