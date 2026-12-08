@@ -54,7 +54,9 @@ def order_package_files(files: tuple[Path, ...]) -> tuple[Path, ...]:
             provider = providers.setdefault(package, path)
             if provider != path:
                 raise InvalidPackage(
-                    f"SystemVerilog package {package!r} is in {provider} and {path}"
+                    f"SystemVerilog package {package!r} is declared in both {provider} and {path}. "
+                    "Put alternative definitions in separate targets in sources.yaml. "
+                    "Use targets.<name>.sources.exclude to keep one definition per target."
                 )
 
     if len(references) <= 1:

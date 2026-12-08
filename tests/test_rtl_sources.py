@@ -403,18 +403,7 @@ def test_selected_svh_packages_follow_package_order(tmp_path: Path, single_unit:
     assert root / "include" in sources.incdirs
 
 
-@pytest.mark.parametrize(
-    ("second", "message"),
-    [
-        (
-            "package second; import first::*; endpackage",
-            "Cycle between SystemVerilog package files",
-        ),
-        ("package first; endpackage", "SystemVerilog package 'first' is in"),
-    ],
-    ids=("cycle", "duplicate-declaration"),
-)
-def test_package_order_errors_identify_the_files(tmp_path: Path, second: str, message: str) -> None:
+def test_package_order_cycle_identifies_the_files(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
@@ -423,13 +412,46 @@ def test_package_order_errors_identify_the_files(tmp_path: Path, second: str, me
         {
             "sources.yaml": "sources: [first.sv, second.sv]\n",
             "first.sv": "package first; import second::*; endpackage\n",
-            "second.sv": second,
+            "second.sv": "package second; import first::*; endpackage\n",
         },
     )
-    with pytest.raises(InvalidPackage, match=message) as error:
+    with pytest.raises(InvalidPackage, match="Cycle between SystemVerilog package files") as error:
         rtl.source_list(catalog, locked_recipe(catalog, path))
     assert "first.sv" in str(error.value)
     assert "second.sv" in str(error.value)
+
+
+def test_duplicate_package_suggests_separate_targets(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+sources: [sim.svh, synth.sv]
+targets:
+  sim:
+    sources:
+      exclude: [synth.sv]
+  synth:
+    sources:
+      exclude: [sim.svh]
+""",
+            "sim.svh": "package config_pkg; endpackage\n",
+            "synth.sv": "package config_pkg; endpackage\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    with pytest.raises(InvalidPackage, match="SystemVerilog package 'config_pkg'") as error:
+        rtl.source_list(catalog, recipe)
+    message = str(error.value)
+    assert str(root / "sim.svh") in message and str(root / "synth.sv") in message
+    assert "separate targets in sources.yaml" in message
+    assert "targets.<name>.sources.exclude" in message
+
+    assert rtl.source_list(catalog, recipe, target="sim").package_files == (root / "sim.svh",)
+    assert rtl.source_list(catalog, recipe, target="synth").package_files == (root / "synth.sv",)
 
 
 @pytest.mark.conan_remote
