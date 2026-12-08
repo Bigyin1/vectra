@@ -15,18 +15,7 @@ from vectra.api.records import Record, Ref
 
 
 def create_lockfile(catalog: Catalog, directory: Path) -> None:
-    client = catalog._client
-    client.run(
-        "lock",
-        "create",
-        str(directory / "conanfile.py"),
-        "--lockfile",
-        "",
-        *(("--update",) if client.remote else ()),
-        "--lockfile-out",
-        str(directory / "conan.lock"),
-        *client.source_args,
-    )
+    catalog._client.create_lockfile(directory / "conanfile.py")
 
 
 def export_recipe(catalog: Catalog, directory: Path) -> str:

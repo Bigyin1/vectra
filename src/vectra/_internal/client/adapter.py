@@ -100,6 +100,21 @@ class ConanClient(ConanCommands):
     def workspace_members(self, directory: Path) -> dict[str, Path]:
         return workspace.workspace_members(self, directory)
 
+    def create_lockfile(self, recipe: Path) -> Path:
+        """Resolve the recipe afresh and write its native lockfile alongside it."""
+        output = recipe.with_name("conan.lock")
+        self.run(
+            "lock",
+            "create",
+            str(recipe),
+            "--lockfile=",
+            "--lockfile-out",
+            str(output),
+            *(("--update",) if self.remote else ()),
+            *self.source_args,
+        )
+        return output
+
     def save_lockfile(self, graph: NativeGraph, output: Path) -> None:
         """Let Conan create an opaque lockfile from an already resolved graph."""
         level = ConanOutput.get_output_level()

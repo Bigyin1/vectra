@@ -91,7 +91,7 @@ def _publish_route(
     for team, command, path in route:
         home = server.configure(sandbox.root / f"{component}-{command}")
         recipe = sandbox.projects / component / path
-        _commit_stage_lock(Catalog(home), recipe, team)
+        _commit_stage_lock(apps[team], home, recipe, team)
         flags = () if team == "rtl" else ("--publish",)
         if flags and component == "soc":
             _check_local_stage(apps[team], home, command, recipe)
@@ -154,8 +154,10 @@ def _check_incomplete_result(app: Typer, home: Path, recipe: Path) -> None:
             assert not any(args[0] == "export-pkg" for args in trace.commands)
 
 
-def _commit_stage_lock(catalog: Catalog, recipe: Path, team: str) -> None:
-    lockfile = locked_recipe(catalog, recipe).lockfile
+def _commit_stage_lock(app: Typer, home: Path, recipe: Path, team: str) -> None:
+    result = CliRunner().invoke(app, ["--conan-home", str(home), "lock", str(recipe)])
+    assert result.exit_code == 0, (result.output, result.exception)
+    lockfile = recipe.with_name("conan.lock")
     checkout = recipe.parent if team == "rtl" else recipe.parent.parent
     git_commit(checkout, {str(lockfile.relative_to(checkout)): lockfile.read_bytes()}, push=True)
 

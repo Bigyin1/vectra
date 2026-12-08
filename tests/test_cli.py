@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 import typer
 from typer.testing import CliRunner
 
-from tests.fixture_git import git_commit
+from tests.fixture_git import git_commit, write_files
+from tests.fixture_publication import export_recipe
 from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.records import Record, Ref
 from vectra.api.workspace import Workspace
-from vectra.tools.cli import add_sources_command, create_workspace_app
+from vectra.testing.configuration import configured_home
+from vectra.tools.cli import add_lock_command, add_sources_command, create_workspace_app
 
 runner = CliRunner()
 
@@ -27,6 +30,7 @@ def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> N
     app = typer.Typer()
     app.add_typer(create_workspace_app(catalog_factory=unavailable_catalog), name="workspace")
     add_sources_command(app, catalog_factory=lambda _: unavailable_catalog())
+    add_lock_command(app, catalog_factory=lambda _: unavailable_catalog())
 
     @app.command()
     def simulate() -> None:
@@ -44,6 +48,8 @@ def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> N
     assert "Traceback" not in result.output
 
     assert runner.invoke(app, ["sources", "--help"]).exit_code == 0
+    assert runner.invoke(app, ["lock", "--help"]).exit_code == 0
+    assert runner.invoke(app, ["lock", str(tmp_path / "missing.py")]).exit_code == 2
     recipe = tmp_path / "conanfile.py"
     recipe.touch()
     sources = runner.invoke(app, ["sources", str(recipe)])
@@ -52,9 +58,47 @@ def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> N
     assert sources.stdout == ""
 
 
-def test_workspace_selects_remote_with_an_explicit_home(tmp_path: Path) -> None:
-    from vectra.testing.configuration import configured_home
+def test_lock_command_refreshes_native_lockfile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    dependency = tmp_path / "library"
+    write_files(
+        dependency,
+        {
+            "conanfile.py": """\
+from conan import ConanFile
 
+class Library(ConanFile):
+    name = 'ip.library'
+    version = '1.0'
+""",
+        },
+    )
+    reference = export_recipe(catalog, dependency)
+    project = tmp_path / "project"
+    recipe = write_rtl_recipe(
+        project, Ref("ip.top/1.0"), '    requires_packages = ("ip.library/1.0",)\n'
+    )
+    monkeypatch.chdir(project)
+    app = typer.Typer(callback=lambda: None)
+    add_lock_command(app, catalog_factory=lambda _: catalog)
+
+    output = recipe.with_name("conan.lock")
+    created = runner.invoke(app, ["lock"])
+    assert created.exit_code == 0, created.output
+    assert created.stdout.strip() == str(output)
+    assert [entry.partition("%")[0] for entry in json.loads(output.read_text())["requires"]] == [
+        reference
+    ]
+
+    write_rtl_recipe(project, Ref("ip.top/1.0"))
+    refreshed = runner.invoke(app, ["lock", str(recipe)])
+    assert refreshed.exit_code == 0, refreshed.output
+    assert json.loads(output.read_text())["requires"] == []
+
+
+def test_workspace_selects_remote_with_an_explicit_home(tmp_path: Path) -> None:
     home = configured_home(tmp_path / "conan")
     catalog = Catalog(home)
     for name, port in (("first", 1), ("second", 2)):

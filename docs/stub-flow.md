@@ -172,14 +172,19 @@ source .venv/bin/activate
 ```
 
 Use a Conan home with a configured remote. When several remotes are enabled,
-pass `--remote <name>` before the command in any of the four CLIs. Prepare a
-`conan.lock` next to each
-recipe once its inputs are available. Create or refresh the lockfile from the
-recipe directory and commit the selected lockfile with the recipe.
+pass `--remote <name>` before the command. Run `lock` once the recipe's inputs
+are available and commit the resulting `conan.lock` alongside the recipe.
+From a recipe directory, omit the path to use `./conanfile.py`.
 
 ```sh
-conan lock create . --lockfile="" --lockfile-out=conan.lock --update
+vectra-stub-rtl lock
+vectra-stub-be lock examples/stub-flow/projects/soc/backend/synth/conanfile.py
 ```
+
+`lock` runs Conan's `lock create` with the Flow's Conan home, default profiles,
+and selected remote. It resolves the recipe afresh and writes `conan.lock`
+next to it. A configured remote is checked for current revisions. A Flow can
+register the same command with `vectra.tools.cli.add_lock_command(app)`.
 
 Publish the technology library first, then prepare the SRAM lockfiles so they
 pin its published revision. The technology example uses `track_sources = True`.
@@ -206,9 +211,9 @@ backend stages of SoC, publish the shared Tcl package with
 
 | CLI | Commands |
 |---|---|
-| `vectra-stub-rtl` | `publish`, `lint`, `simulate`, `sources` |
-| `vectra-stub-dft` | `dft-rtl`, `scan-tcl`, `dft-sim`, `lint` |
-| `vectra-stub-be` | `synth`, `route`, `lint` |
+| `vectra-stub-rtl` | `lock`, `publish`, `lint`, `simulate`, `sources` |
+| `vectra-stub-dft` | `lock`, `dft-rtl`, `scan-tcl`, `dft-sim`, `lint` |
+| `vectra-stub-be` | `lock`, `synth`, `route`, `lint` |
 | `vectra-stub-workspace` | `open`, `add`, `list`, `remove`, `init` |
 
 DFT and backend stage commands run locally by default. Each run gets a

@@ -89,6 +89,19 @@ def _list(ctx: typer.Context, project_dir: ProjectDir = Path(".")) -> None:
             typer.echo(f"{ref}\t{path}")
 
 
+def add_lock_command(
+    app: typer.Typer, *, catalog_factory: Callable[[typer.Context], Catalog] = _catalog
+) -> None:
+    """Register ``lock`` with the flow's catalog and native Conan lockfile format."""
+
+    @app.command()
+    def lock(ctx: typer.Context, path: _RecipePath = Path("conanfile.py")) -> None:
+        """Create or refresh conan.lock next to the recipe."""
+        with _command_errors():
+            catalog = catalog_factory(ctx)
+            typer.echo(catalog._client.create_lockfile(path.resolve()))
+
+
 def add_sources_command(
     app: typer.Typer, *, catalog_factory: Callable[[typer.Context], Catalog] = _catalog
 ) -> None:
@@ -150,4 +163,4 @@ def create_workspace_app(*, catalog_factory: Callable[[], Catalog] = Catalog) ->
     return app
 
 
-__all__ = ["add_sources_command", "create_workspace_app"]
+__all__ = ["add_lock_command", "add_sources_command", "create_workspace_app"]
