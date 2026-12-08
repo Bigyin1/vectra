@@ -55,7 +55,11 @@ targets:
 ```
 
 Soft IP and technology libraries can omit `top`. Target `tops` selects
-testbenches for simulation. The EDA tool resolves module declarations.
+testbenches for simulation. When resolving a source list, Vectra checks the
+selected target's `tops`, or the default `top`, against that component's
+selected files. It also checks literal includes, explicit `vlibs` files and
+`<top>.v` or `<top>.sv` in `vlibs` directories. This check looks for literal
+declarations. The EDA tool evaluates macros and elaborates the design.
 
 ## Include directories
 

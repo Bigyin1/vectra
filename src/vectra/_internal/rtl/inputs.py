@@ -19,12 +19,14 @@ from .manifest import (
     HDL_SUFFIXES,
     HEADER_SUFFIXES,
     PACKAGED_SOURCES_MANIFEST,
+    SOURCES_MANIFEST,
     SourcePaths,
     SourcesManifest,
     Target,
 )
 from .metadata import has_rtl_inputs, is_rtl_model_package, read_rtl_metadata
 from .package_order import order_package_files
+from .tops import validate_tops
 
 if TYPE_CHECKING:
     from ...api.recipes import PackageRecipe
@@ -90,6 +92,7 @@ def _merge_sources(
     defines: dict[Ref, tuple[str, ...]] = {}
     for ref, selection in selections.items():
         sources = selection.resolve(single_unit=project.manifest.single_unit)
+        validate_tops(sources, ref, selection.root / SOURCES_MANIFEST)
         files.extend(sources.files)
         package_files.extend(sources.package_files)
         incdirs.extend(sources.incdirs)
@@ -179,7 +182,12 @@ def _working_sources(recipe: PackageRecipe, target: str | None) -> _SourceSelect
         fixed=recipe.component_kind is ComponentKind.HARD_MACRO,
     )
     return _SourceSelection(
-        root, manifest, selected, models, recipe if isinstance(recipe, RtlRecipe) else None
+        root,
+        manifest,
+        selected,
+        models,
+        recipe if isinstance(recipe, RtlRecipe) else None,
+        manifest.top,
     )
 
 
@@ -206,7 +214,8 @@ def _declared_sources(graph: Graph, record: Record, target: str | None = None) -
         record.ref,
         fixed=record.component_kind is ComponentKind.HARD_MACRO,
     )
-    return _SourceSelection(root, manifest, selected, models, recipe)
+    top = configuration.top if configuration and configuration.top is not None else manifest.top
+    return _SourceSelection(root, manifest, selected, models, recipe, top)
 
 
 def _select_target(
@@ -224,6 +233,7 @@ class _SourceSelection:
     target: Target
     models: tuple[Path, ...]
     recipe: RtlRecipe | None
+    top: str | None
 
     def _source_variables(self) -> Mapping[str, str]:
         if self.recipe is None:
@@ -260,6 +270,7 @@ class _SourceSelection:
             package_files=package_files,
             incdirs=manifest.include_dirs(paths, target, models=self.models),
             defines=tuple(manifest.defines + target.defines),
+            tops=tuple(dict.fromkeys(target.tops)) or ((self.top,) if self.top else ()),
             vlibs=manifest.verilog_libraries(paths, target),
         )
 

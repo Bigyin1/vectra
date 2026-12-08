@@ -97,6 +97,10 @@ def test_published_rtl_source_lists_use_recipe_dependencies(
     assert tuple(path.name for path in selected.files) == ("macro_impl.sv", "soc.sv")
     assert selected.defines == ("SIM",)
 
+    (consumer / "sources.yaml").write_text("top: macro\n")
+    with pytest.raises(InvalidPackage, match=r"No RTL declarations for 'macro'.*ip\.soc/1\.0"):
+        source_list(catalog, project)
+
 
 @pytest.mark.conan_remote
 def test_macro_model_and_parameterized_soft_ip_under_consumer_mode_flags(

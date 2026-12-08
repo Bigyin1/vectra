@@ -289,6 +289,69 @@ def test_target_replacement_controls_discovered_packages(
         rtl.source_list(catalog, recipe, target="missing")
 
 
+def test_declared_tops_must_be_in_the_selected_sources(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+top: design
+sources: [design.sv]
+incdirs: [include]
+targets:
+  sim:
+    sources: [bench.sv]
+    tops: [bench, design, unused]
+""",
+            "design.sv": "module design; endmodule\n",
+            "bench.sv": """\
+// module design; endmodule
+extern module unused;
+`define UNUSED module unused; endmodule
+program bench;
+  string example = "module design; endmodule";
+endprogram
+""",
+            "include/unused.svh": "module unused; endmodule\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    assert isinstance(recipe, RtlRecipe)
+    assert rtl.source_list(catalog, recipe).tops == ("design",)
+    with pytest.raises(InvalidPackage, match="No RTL declarations for 'design', 'unused'"):
+        rtl.testbench_sources(catalog, recipe, target="sim")
+
+
+def test_declared_tops_in_headers_and_verilog_libraries(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+sources: [wrapper.sv, selected.svh]
+incdirs: [include]
+vlibs: [vendor/bundle.v, models]
+default_target: sim
+targets:
+  sim:
+    tops: [selected, included, bundled, model]
+""",
+            "wrapper.sv": '`include "header.svh"\n',
+            "selected.svh": "module selected; endmodule\n",
+            "include/header.svh": "module automatic included; endmodule\n",
+            "vendor/bundle.v": "macromodule bundled; endmodule\n",
+            "models/model.sv": "module model; endmodule\n",
+        },
+    )
+    sources = rtl.source_list(catalog, locked_recipe(catalog, path))
+    assert sources.tops == ("selected", "included", "bundled", "model")
+    assert sources.files == (root / "wrapper.sv", root / "selected.svh")
+
+
 def test_conflicting_defines_warn_and_preserve_tool_arguments(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

@@ -269,6 +269,10 @@ targets:
     assert sources.single_unit is True
     assert sources.incdirs == (compiled,)
 
+    model.write_text("module other; endmodule\n")
+    with pytest.raises(InvalidPackage, match="No RTL declarations for 'memory'"):
+        RtlPackage(reader.info(published.ref)).sources(reader)
+
 
 @pytest.mark.conan_remote
 def test_thin_verilog_library_prepares_its_own_path_variables(
