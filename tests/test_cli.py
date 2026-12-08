@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 import typer
+from conan.api.output import LEVEL_WARNING, ConanOutput  # type: ignore[import-untyped]
 from typer.testing import CliRunner
 
 from tests.fixture_git import git_commit, write_files
@@ -110,6 +111,31 @@ def test_workspace_selects_remote_with_an_explicit_home(tmp_path: Path) -> None:
     result = runner.invoke(app, args)
     assert result.exit_code == 0, result.output
     assert (project / "conanws.yml").is_file()
+
+
+def test_dotted_editable_names_are_quiet_during_workspace_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    package = tmp_path / "rtl"
+    ref = Ref("demo.design/1.0")
+    write_rtl_recipe(package, ref)
+    project = tmp_path / "workspace"
+    workspace = Workspace(catalog, project / "conanws.yml")
+    workspace.add(package)
+    monkeypatch.setattr(ConanOutput, "_conan_output_level", LEVEL_WARNING)
+    monkeypatch.chdir(project)
+
+    app = create_workspace_app(catalog_factory=lambda: catalog)
+    result = runner.invoke(app, ["list"])
+    assert result.exit_code == 0, result.output
+    assert result.stdout == f"{ref}\t{package}\n"
+    assert "Name containing special chars" not in result.stderr
+
+    capsys.readouterr()
+    assert catalog.get_with_sources(ref).is_editable
+    assert "Name containing special chars" not in capsys.readouterr().err
+    assert ConanOutput.get_output_level() == LEVEL_WARNING
 
 
 @pytest.mark.conan_remote
