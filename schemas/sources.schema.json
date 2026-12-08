@@ -195,6 +195,32 @@
       "title": "Targets",
       "type": "object"
     },
+    "release_target": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Release Target"
+    },
+    "sim_target": {
+      "anyOf": [
+        {
+          "minLength": 1,
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Sim Target"
+    },
     "default_target": {
       "anyOf": [
         {
@@ -206,6 +232,7 @@
         }
       ],
       "default": null,
+      "description": "Legacy target selection.",
       "title": "Default Target"
     }
   },

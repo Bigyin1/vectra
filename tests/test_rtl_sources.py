@@ -347,9 +347,12 @@ targets:
             "models/model.sv": "module model; endmodule\n",
         },
     )
-    sources = rtl.source_list(catalog, locked_recipe(catalog, path))
+    recipe = locked_recipe(catalog, path)
+    assert isinstance(recipe, RtlRecipe)
+    sources = rtl.source_list(catalog, recipe)
     assert sources.tops == ("selected", "included", "bundled", "model")
     assert sources.files == (root / "wrapper.sv", root / "selected.svh")
+    assert tuple(rtl.testbench_sources(catalog, recipe)) == sources.tops
 
 
 def test_conflicting_defines_warn_and_preserve_tool_arguments(
@@ -607,6 +610,14 @@ def test_sources_manifest_rejects_duplicate_keys(
         SourcesManifest.load(tmp_path)
     assert str(path) in str(error.value)
     assert f"line {line}, column " in str(error.value)
+
+
+@pytest.mark.parametrize("field", ["release_target", "sim_target"])
+def test_sources_manifest_rejects_unknown_role_targets(tmp_path: Path, field: str) -> None:
+    (tmp_path / "sources.yaml").write_text(f"{field}: missing\n")
+
+    with pytest.raises(InvalidPackage, match=rf"Unknown RTL target 'missing' for {field}"):
+        SourcesManifest.load(tmp_path)
 
 
 def test_sources_manifest_allows_a_target_to_override_a_yaml_merge(tmp_path: Path) -> None:

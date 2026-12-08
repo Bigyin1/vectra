@@ -238,7 +238,7 @@ def test_external_memory_model_with_a_manifest(
     manifest.write_text(f"""top: memory
 sources: ['{model}']
 single_unit: true
-default_target: synth
+release_target: synth
 targets:
   synth:
     defines: [MEMORY_SYNTH]

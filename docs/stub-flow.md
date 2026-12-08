@@ -246,9 +246,10 @@ vectra-stub-rtl --conan-home path/to/conan-home lint \
     examples/stub-flow/projects/soc/rtl/conanfile.py --physical --module soc
 ```
 
-For RTL simulation, pass `--target sim` to select the SoC simulation files
-and defines. The CLI uses both tops declared by that target. Add
-`--module soc_tb` to select one testbench.
+For RTL simulation, the SoC recipe sets `sim_target: sim` in `sources.yaml`.
+`simulate` uses that target's files, defines, and both testbench tops. Add
+`--module soc_tb` to select one testbench or `--target trace` to select the
+trace configuration.
 
 The DFT and backend `lint` commands inspect the inputs of the selected
 stage. Each tool stub receives inputs from its stage context and returns

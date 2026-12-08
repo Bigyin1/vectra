@@ -232,7 +232,7 @@ def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
     _assert_source_names(lint, _SOC_SOURCES | {"soc_trace_tb.sv"})
     assert lint["tops"] == ["soc"]
     assert lint["defines"] == ["SOC_SIM", "SOC_TRACE"]
-    ci_lint = _call(app, home, "lint", None, "--module", "soc", "--target", "synth")
+    ci_lint = _call(app, home, "lint", None, "--module", "soc")
     assert ci_lint["tops"] == ["soc"]
     assert ci_lint["defines"] == ["SOC_SYN"]
     arbitrary_top = _call(app, home, "lint", None, "--module", "soc_trace_tb", "--target", "trace")
@@ -245,7 +245,7 @@ def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
     assert isinstance(one_bench, dict)
     assert tuple(one_bench) == ("soc_trace_tb",)
     _check_testbench(one_bench["soc_trace_tb"], "soc_trace_tb", "SOC_SIM", "SOC_TRACE")
-    all_benches = _call(app, home, "simulate", None, "--target", "sim")["testbenches"]
+    all_benches = _call(app, home, "simulate")["testbenches"]
     assert isinstance(all_benches, dict)
     assert tuple(all_benches) == ("soc_tb", "soc_trace_tb")
     for name, result in all_benches.items():
@@ -296,7 +296,7 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
     dft = import_module("vectra_stub_flow.dft.packages")
     rtl = RtlPackage(reader.info(soc["rtl"]))
     assert rtl.component_kind is ComponentKind.HARD_MACRO
-    assert rtl.metadata == RtlMetadata(top="soc", target="synth")
+    assert rtl.metadata == RtlMetadata(top="soc", release_target="synth", sim_target="sim")
     sources = rtl.sources(reader, exclude_macros=True)
     assert {path.name for path in sources.files} == _SOC_PHYSICAL
     assert sources.macros[0] == cpu["rtl"]

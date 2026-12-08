@@ -57,7 +57,7 @@ def resolve_sources(
 def resolve_testbenches(
     graph: Graph, recipe: PackageRecipe, module: str | None, target: str | None
 ) -> dict[str, SourceList]:
-    sources = _collect_sources(graph, target, exclude_macros=False, recipe=recipe)
+    sources = _collect_sources(graph, target, exclude_macros=False, recipe=recipe, simulation=True)
     names = (module,) if module is not None else sources.tops
     if not names:
         raise InvalidPackage(f"Select a testbench top for {graph.root_ref}")
@@ -65,7 +65,12 @@ def resolve_testbenches(
 
 
 def _collect_sources(
-    graph: Graph, target: str | None, *, exclude_macros: bool, recipe: PackageRecipe | None
+    graph: Graph,
+    target: str | None,
+    *,
+    exclude_macros: bool,
+    recipe: PackageRecipe | None,
+    simulation: bool = False,
 ) -> SourceList:
     dependencies, macros = _rtl_dependencies(graph, exclude_macros=exclude_macros)
     materialized = _fetch_sources(graph, dependencies, include_root=recipe is None)
@@ -75,7 +80,7 @@ def _collect_sources(
     selections[graph.root_ref] = (
         _declared_sources(graph, materialized[graph.root_ref], target)
         if recipe is None
-        else _working_sources(recipe, target)
+        else _working_sources(recipe, target, simulation=simulation)
     )
     return _merge_sources(selections, selections[graph.root_ref], macros)
 
@@ -166,9 +171,13 @@ def _rtl_children(graph: Graph, ref: Ref) -> tuple[Record, ...]:
     return tuple(child for child in graph.dependencies(ref) if has_rtl_inputs(child))
 
 
-def _working_sources(recipe: PackageRecipe, target: str | None) -> _SourceSelection:
+def _working_sources(
+    recipe: PackageRecipe, target: str | None, *, simulation: bool
+) -> _SourceSelection:
     configuration = read_rtl_metadata(recipe._package_payload())
-    name = target if target is not None else configuration.target if configuration else None
+    if target is None and configuration is not None:
+        target = configuration.sim_target if simulation else None
+        target = target or configuration.release_target
     models: tuple[Path, ...]
     if recipe.track_sources:
         root = Path(recipe.recipe_folder).resolve()
@@ -177,7 +186,7 @@ def _working_sources(recipe: PackageRecipe, target: str | None) -> _SourceSelect
         root, manifest, models = _packaged_sources(recipe._package_ref, recipe._declared_files())
     selected = _select_target(
         manifest,
-        name,
+        target,
         recipe._package_ref,
         fixed=recipe.component_kind is ComponentKind.HARD_MACRO,
     )
@@ -200,7 +209,7 @@ def _declared_sources(graph: Graph, record: Record, target: str | None = None) -
             recipe.track_sources if recipe is not None else not is_rtl_model_package(record)
         )
     configuration = read_rtl_metadata(record.payload)
-    default = configuration.target if configuration is not None else None
+    default = configuration.release_target if configuration is not None else None
     if target is not None and _is_macro_primary(record) and target != default:
         raise InvalidPackage(f"Hard macro {record.ref} fixes RTL target {default!r}")
     if not from_checkout:

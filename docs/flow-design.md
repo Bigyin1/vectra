@@ -5,7 +5,7 @@
 ## One component release across repositories
 
 Start with an `RtlRecipe` in the primary component's `conanfile.py`. Set
-`component_kind` there. Set `top` and any `default_target` in
+`component_kind` there. Set `top` and any `release_target` or `sim_target` in
 `sources.yaml`. In each downstream recipe, put the stage results the tool
 consumes in `upstream`.
 [Primary RTL recipe](../examples/stub-flow/projects/soc/rtl/conanfile.py) ·
@@ -46,10 +46,10 @@ retrieve the corresponding Liberty and LEF views. Shared RTL still contributes
 files when reachable through another branch. Physical implementation can
 retrieve the same macros' GDS views. Use `RtlPackage.physical_dependencies()`
 to identify macro releases from Conan metadata and fetch the direct technology
-libraries together. Each published hard macro uses its `synth` target, with the
-common source list as its default when the target is absent. Run release
-lint on `--target synth` to use the top declared in `sources.yaml`.
-Local lint can select a top with `--module`.
+libraries together. Each published hard macro uses its recorded release target.
+It defaults to `synth`, with the common source list available when no `synth`
+target is declared. Lint uses the configured release target by default. Local
+lint can select a top with `--module`.
 
 ```mermaid
 ---

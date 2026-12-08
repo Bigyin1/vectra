@@ -90,7 +90,9 @@ class SourcesManifest(BaseModel):
     )
     defines: list[Name] = Field(default_factory=list)
     targets: dict[Name, Target] = Field(default_factory=dict)
-    default_target: Name | None = None
+    release_target: Name | None = None
+    sim_target: Name | None = None
+    default_target: Name | None = Field(default=None, description="Legacy target selection.")
 
     @classmethod
     def load(cls, root: Path, *, manifest_path: Path | None = None) -> Self:
@@ -105,13 +107,18 @@ class SourcesManifest(BaseModel):
             manifest = cls.model_validate(data)
         except (OSError, ValueError, yaml.YAMLError) as error:
             raise InvalidPackage(f"Invalid source manifest {path}: {error}") from error
-        if manifest.default_target is not None:
-            manifest.select(manifest.default_target, path)
+        for field, name in (
+            ("release_target", manifest.release_target),
+            ("sim_target", manifest.sim_target),
+            ("default_target", manifest.default_target),
+        ):
+            if name is not None and name not in manifest.targets:
+                raise InvalidPackage(f"Unknown RTL target {name!r} for {field} in {path}")
         return manifest
 
     def select(self, target: str | None, description: object) -> Target:
-        """Use the declared default target or the common inputs when none is selected."""
-        name = self.default_target if target is None else target
+        """Use the release target or common inputs when none is selected."""
+        name = (self.release_target or self.default_target) if target is None else target
         if name is None:
             return Target()
         if name not in self.targets:

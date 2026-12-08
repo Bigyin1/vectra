@@ -47,6 +47,7 @@ also declares `tops`, it must list that same top alone.
 ```yaml
 top: soc
 sources: [rtl]
+sim_target: sim
 targets:
   sim:
     sources:
@@ -220,7 +221,8 @@ target can name several testbench tops.
 ```yaml
 sources: [rtl]
 incdirs: [include]
-default_target: synth
+release_target: synth
+sim_target: sim
 targets:
   synth:
     defines: [SYNTHESIS]
@@ -250,11 +252,18 @@ targets:
   individually.
 - Target `defines` join the common defines.
 
-- Dependencies use their own default or published target. A target selected
-  in a consumer controls that consumer's files.
+`release_target` selects the inputs for the RTL release, lint, and ordinary
+source lists. Hard macros default to `synth`, which uses the common sources
+when the manifest has no `synth` target. Other components use the common
+sources when there is no release target.
 
-Set `default_target` to select a target when the caller omits one. Without a
-default, the common sources are available directly.
+`sim_target` selects the root project's target for `simulate`. When omitted,
+simulation uses the release selection. An explicit `--target` overrides the
+default for a local invocation. Each dependency uses its own release inputs,
+including when the consumer runs a simulation.
+
+Vectra records both target names in the RTL package metadata when they are
+set. Existing manifests can still use `default_target` as a fallback.
 
 Defines apply to the entire tool invocation. Vectra keeps the first occurrence
 of each distinct definition. When several components or target settings give

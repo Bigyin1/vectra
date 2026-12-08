@@ -323,18 +323,22 @@ class RtlRecipe(PackageRecipe):
     def _package_payload(self, payload: JSON = None) -> JSON:
         data = super()._package_payload(payload)
         sources = self._release_sources()
-        target = (
+        release_target = sources.release_target or (
             "synth" if self.component_kind is ComponentKind.HARD_MACRO else sources.default_target
         )
         kind = self.component_kind
         if kind is not None and kind.is_macro:
-            self._validate_release_top(sources, target)
-        if sources.top is None and target is None:
-            return data
-        rtl: dict[str, JSON] = {"target": target}
-        if sources.top is not None:
-            rtl["top"] = sources.top
-        return {**cast(Mapping[str, JSON], data), "rtl": rtl}
+            self._validate_release_top(sources, release_target)
+        rtl: dict[str, JSON] = {
+            name: value
+            for name, value in (
+                ("top", sources.top),
+                ("release_target", release_target),
+                ("sim_target", sources.sim_target),
+            )
+            if value is not None
+        }
+        return {**cast(Mapping[str, JSON], data), "rtl": rtl} if rtl else data
 
     def _validate_release_top(self, sources: SourcesManifest, target: str | None) -> None:
         if sources.top is None:
