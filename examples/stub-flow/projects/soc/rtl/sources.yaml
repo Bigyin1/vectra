@@ -2,7 +2,8 @@
 top: soc
 sources: [.]
 exclude: [soc_tb.sv, soc_trace_tb.sv]
-default_target: synth
+release_target: synth
+sim_target: sim
 
 targets:
   synth:

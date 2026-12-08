@@ -289,6 +289,72 @@ def test_target_replacement_controls_discovered_packages(
         rtl.source_list(catalog, recipe, target="missing")
 
 
+def test_declared_tops_must_be_in_the_selected_sources(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+top: design
+sources: [design.sv]
+incdirs: [include]
+targets:
+  sim:
+    sources: [bench.sv]
+    tops: [bench, design, unused]
+""",
+            "design.sv": "module design; endmodule\n",
+            "bench.sv": """\
+// module design; endmodule
+extern module unused;
+`define UNUSED module unused; endmodule
+program bench;
+  string example = "module design; endmodule";
+endprogram
+""",
+            "include/unused.svh": "module unused; endmodule\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    assert isinstance(recipe, RtlRecipe)
+    assert rtl.source_list(catalog, recipe).tops == ("design",)
+    with pytest.raises(InvalidPackage, match="No RTL declarations for 'design', 'unused'"):
+        rtl.testbench_sources(catalog, recipe, target="sim")
+
+
+def test_declared_tops_in_headers_and_verilog_libraries(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+sources: [wrapper.sv, selected.svh]
+incdirs: [include]
+vlibs: [vendor/bundle.v, models]
+default_target: sim
+targets:
+  sim:
+    tops: [selected, included, bundled, model]
+""",
+            "wrapper.sv": '`include "header.svh"\n',
+            "selected.svh": "module selected; endmodule\n",
+            "include/header.svh": "module automatic included; endmodule\n",
+            "vendor/bundle.v": "macromodule bundled; endmodule\n",
+            "models/model.sv": "module model; endmodule\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    assert isinstance(recipe, RtlRecipe)
+    sources = rtl.source_list(catalog, recipe)
+    assert sources.tops == ("selected", "included", "bundled", "model")
+    assert sources.files == (root / "wrapper.sv", root / "selected.svh")
+    assert tuple(rtl.testbench_sources(catalog, recipe)) == sources.tops
+
+
 def test_conflicting_defines_warn_and_preserve_tool_arguments(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -371,18 +437,39 @@ endmodule
     assert tuple(file.name for file in files) == ("a.sv", "q.sv", "z.sv", "b.sv", "n.sv", "top.sv")
 
 
-@pytest.mark.parametrize(
-    ("second", "message"),
-    [
-        (
-            "package second; import first::*; endpackage",
-            "Cycle between SystemVerilog package files",
-        ),
-        ("package first; endpackage", "SystemVerilog package 'first' is in"),
-    ],
-    ids=("cycle", "duplicate-declaration"),
-)
-def test_package_order_errors_identify_the_files(tmp_path: Path, second: str, message: str) -> None:
+@pytest.mark.parametrize("single_unit", [False, True])
+def test_selected_svh_packages_follow_package_order(tmp_path: Path, single_unit: bool) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": (
+                f"single_unit: {str(single_unit).lower()}\n"
+                "sources: [top.sv, packages/consumer.svh, 'packages/*_pkg.svh', config.svh, .]\n"
+            ),
+            "packages/consumer.svh": "package consumer; import mid::*; endpackage\n",
+            "packages/base_pkg.svh": "package base; endpackage\n",
+            "mid.sv": "package mid; import base::*; endpackage\n",
+            "config.svh": "`define ENABLED 1\n",
+            "include/other.svh": "package include_only; endpackage\n",
+            "top.sv": "module top; import consumer::*; endmodule\n",
+        },
+    )
+
+    sources = rtl.source_list(catalog, locked_recipe(catalog, path))
+    packages = (root / "packages/base_pkg.svh", root / "mid.sv", root / "packages/consumer.svh")
+    top, config = root / "top.sv", root / "config.svh"
+    if single_unit:
+        assert sources.files == (config, *packages, top)
+    else:
+        assert sources.files == (*packages, top, config)
+    assert sources.package_files == packages
+    assert root / "include" in sources.incdirs
+
+
+def test_package_order_cycle_identifies_the_files(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
@@ -391,17 +478,50 @@ def test_package_order_errors_identify_the_files(tmp_path: Path, second: str, me
         {
             "sources.yaml": "sources: [first.sv, second.sv]\n",
             "first.sv": "package first; import second::*; endpackage\n",
-            "second.sv": second,
+            "second.sv": "package second; import first::*; endpackage\n",
         },
     )
-    with pytest.raises(InvalidPackage, match=message) as error:
+    with pytest.raises(InvalidPackage, match="Cycle between SystemVerilog package files") as error:
         rtl.source_list(catalog, locked_recipe(catalog, path))
     assert "first.sv" in str(error.value)
     assert "second.sv" in str(error.value)
 
 
+def test_duplicate_package_suggests_separate_targets(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+sources: [sim.svh, synth.sv]
+targets:
+  sim:
+    sources:
+      exclude: [synth.sv]
+  synth:
+    sources:
+      exclude: [sim.svh]
+""",
+            "sim.svh": "package config_pkg; endpackage\n",
+            "synth.sv": "package config_pkg; endpackage\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    with pytest.raises(InvalidPackage, match="SystemVerilog package 'config_pkg'") as error:
+        rtl.source_list(catalog, recipe)
+    message = str(error.value)
+    assert str(root / "sim.svh") in message and str(root / "synth.sv") in message
+    assert "separate targets in sources.yaml" in message
+    assert "targets.<name>.sources.exclude" in message
+
+    assert rtl.source_list(catalog, recipe, target="sim").package_files == (root / "sim.svh",)
+    assert rtl.source_list(catalog, recipe, target="synth").package_files == (root / "synth.sv",)
+
+
 @pytest.mark.conan_remote
-def test_dependency_packages_and_local_packages_precede_other_rtl(
+def test_dependency_source_blocks_precede_the_consumer(
     conan_server: LocalServer, tmp_path: Path
 ) -> None:
     env = Sandbox(conan_server, tmp_path / "sandbox")
@@ -445,10 +565,10 @@ endpackage
     assert tuple(file.name for file in sources.files) == (
         "library_types.sv",
         "library_pkg.sv",
-        "local_types.sv",
-        "local_pkg.sv",
         "library_config.vh",
         "leaf.sv",
+        "local_types.sv",
+        "local_pkg.sv",
         "top.sv",
     )
     assert library.ref.revision is not None
@@ -460,10 +580,10 @@ endpackage
         "library_config.vh",
         "library_types.sv",
         "library_pkg.sv",
+        "leaf.sv",
         "local_config.svh",
         "local_types.sv",
         "local_pkg.sv",
-        "leaf.sv",
         "top.sv",
     )
     library_sources = single_unit.files[0].parent
@@ -490,6 +610,14 @@ def test_sources_manifest_rejects_duplicate_keys(
         SourcesManifest.load(tmp_path)
     assert str(path) in str(error.value)
     assert f"line {line}, column " in str(error.value)
+
+
+@pytest.mark.parametrize("field", ["release_target", "sim_target"])
+def test_sources_manifest_rejects_unknown_role_targets(tmp_path: Path, field: str) -> None:
+    (tmp_path / "sources.yaml").write_text(f"{field}: missing\n")
+
+    with pytest.raises(InvalidPackage, match=rf"Unknown RTL target 'missing' for {field}"):
+        SourcesManifest.load(tmp_path)
 
 
 def test_sources_manifest_allows_a_target_to_override_a_yaml_merge(tmp_path: Path) -> None:

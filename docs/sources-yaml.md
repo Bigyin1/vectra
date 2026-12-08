@@ -47,6 +47,7 @@ also declares `tops`, it must list that same top alone.
 ```yaml
 top: soc
 sources: [rtl]
+sim_target: sim
 targets:
   sim:
     sources:
@@ -55,7 +56,11 @@ targets:
 ```
 
 Soft IP and technology libraries can omit `top`. Target `tops` selects
-testbenches for simulation. The EDA tool resolves module declarations.
+testbenches for simulation. When resolving a source list, Vectra checks the
+selected target's `tops`, or the default `top`, against that component's
+selected files. It also checks literal includes, explicit `vlibs` files and
+`<top>.v` or `<top>.sv` in `vlibs` directories. This check looks for literal
+declarations. The EDA tool evaluates macros and elaborates the design.
 
 ## Include directories
 
@@ -76,11 +81,12 @@ directories.
 ## Single compilation unit
 
 Set `single_unit: true` in the root project's `sources.yaml` to place
-each component's selected `.svh` and `.vh` files before its SystemVerilog
-package files and other HDL inputs. This applies to the project and all its
-RTL dependencies. Select headers for compilation through explicit file paths
-or matching globs in the component's `sources`. Their relative order follows
-that list. Directory entries contribute headers to include directory discovery.
+each component's selected `.svh` and `.vh` files without package declarations
+before its SystemVerilog packages and other HDL inputs. This applies to the
+project and all its RTL dependencies. Select headers for compilation through
+explicit file paths or matching globs in the component's `sources`. The relative
+order of non-package headers follows that list. Directory entries contribute
+headers to include directory discovery.
 
 ```yaml
 single_unit: true
@@ -97,11 +103,14 @@ to configure the EDA tool's compilation mode.
 ## SystemVerilog package order
 
 Vectra discovers SystemVerilog `package` declarations in the files selected
-by `sources` after applying the target and exclusions. It places files that
-declare packages before the remaining HDL files. Within each Conan component,
-literal references such as `import types_pkg::*` and `types_pkg::word_t`
-put each provider before its users. The order in `sources` breaks ties.
-Conan dependency order determines the order of the component groups.
+by `sources` after applying the target and exclusions. Each Conan dependency's
+complete source block precedes those of its consumers. Within a block, Vectra
+places package declarations before ordinary HDL sources. Literal references
+such as `import types_pkg::*` and `types_pkg::word_t` put each provider before
+its users. The order in `sources` breaks ties.
+An explicitly selected `.svh` that declares a package follows this order in both
+compilation modes. Headers reached only through the include search path are
+handled by the EDA tool when it processes the include directive.
 
 The scan ignores comments, strings, and macro definitions. It reads the
 selected files directly, including declarations inside conditional branches.
@@ -212,7 +221,8 @@ target can name several testbench tops.
 ```yaml
 sources: [rtl]
 incdirs: [include]
-default_target: synth
+release_target: synth
+sim_target: sim
 targets:
   synth:
     defines: [SYNTHESIS]
@@ -242,11 +252,18 @@ targets:
   individually.
 - Target `defines` join the common defines.
 
-- Dependencies use their own default or published target. A target selected
-  in a consumer controls that consumer's files.
+`release_target` selects the inputs for the RTL release, lint, and ordinary
+source lists. Hard macros default to `synth`, which uses the common sources
+when the manifest has no `synth` target. Other components use the common
+sources when there is no release target.
 
-Set `default_target` to select a target when the caller omits one. Without a
-default, the common sources are available directly.
+`sim_target` selects the root project's target for `simulate`. When omitted,
+simulation uses the release selection. An explicit `--target` overrides the
+default for a local invocation. Each dependency uses its own release inputs,
+including when the consumer runs a simulation.
+
+Vectra records both target names in the RTL package metadata when they are
+set. Existing manifests can still use `default_target` as a fallback.
 
 Defines apply to the entire tool invocation. Vectra keeps the first occurrence
 of each distinct definition. When several components or target settings give
@@ -282,11 +299,11 @@ Use `sources` to inspect the effective inputs for a target without running a too
 
 ```sh
 vectra-stub-rtl sources --target sim
-vectra-stub-rtl sources --target sim --output sim-sources.yaml
+vectra-stub-rtl sources --recipe rtl/conanfile.py --target sim --output sim-sources.yaml
 ```
 
-Run it from the recipe directory or pass the path to `conanfile.py`. Use
-`--output` or `-o` to write the report to a file. The YAML
+Select a recipe with `--recipe`. The default is `./conanfile.py`. Write the report
+to a file with `--output` or `-o`. The YAML
 report includes the tops, compilation mode, defines, include directories,
 Verilog libraries, and full file paths. Comments in `files` mark SystemVerilog package files,
 headers, and the other Verilog and SystemVerilog sources. A file type can

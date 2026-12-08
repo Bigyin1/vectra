@@ -238,7 +238,7 @@ def test_external_memory_model_with_a_manifest(
     manifest.write_text(f"""top: memory
 sources: ['{model}']
 single_unit: true
-default_target: synth
+release_target: synth
 targets:
   synth:
     defines: [MEMORY_SYNTH]
@@ -268,6 +268,10 @@ targets:
     assert sources.defines == ("MEMORY_SYNTH",)
     assert sources.single_unit is True
     assert sources.incdirs == (compiled,)
+
+    model.write_text("module other; endmodule\n")
+    with pytest.raises(InvalidPackage, match="No RTL declarations for 'memory'"):
+        RtlPackage(reader.info(published.ref)).sources(reader)
 
 
 @pytest.mark.conan_remote

@@ -12,9 +12,10 @@ from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
 from tests.sandbox import Sandbox
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage, NotFound
-from vectra.api.recipes import PackageRecipe
+from vectra.api.recipes import PackageRecipe, RtlRecipe
 from vectra.api.records import JSON, ComponentKind, Record, Ref
 from vectra.api.rtl import RtlMetadata, RtlPackage, source_list
+from vectra.api.rtl import testbench_sources as resolve_benches
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
@@ -28,11 +29,21 @@ def test_rtl_package_rejects_non_rtl_records(ref: str, has_source: bool) -> None
         RtlPackage(Record(Ref(ref), has_source=has_source))
 
 
-@pytest.mark.parametrize("data", [{"top": ""}, {"target": 123}, {"variant": "debug"}, None])
+@pytest.mark.parametrize(
+    "data", [{"top": ""}, {"target": 123}, {"sim_target": ""}, {"variant": "debug"}, None]
+)
 def test_published_rtl_metadata_rejects_malformed_fields(data: JSON) -> None:
     record = Record(Ref("ip.cpu/1.0"), {"rtl": data}, has_source=True)
     with pytest.raises(InvalidPackage, match="RTL"):
         RtlPackage(record)
+
+
+def test_published_rtl_metadata_reads_legacy_target() -> None:
+    record = Record(Ref("ip.cpu/1.0"), {"rtl": {"top": "cpu", "target": "synth"}}, has_source=True)
+    metadata = RtlPackage(record).metadata
+    assert metadata is not None
+    assert metadata == RtlMetadata(top="cpu", release_target="synth")
+    assert metadata.target == "synth"
 
 
 @pytest.mark.parametrize(
@@ -62,19 +73,36 @@ def test_published_rtl_source_lists_use_recipe_dependencies(
             "conanfile.py": rtl_recipe(
                 Ref("ip.macro/1.0"), "    component_kind = ComponentKind.HARD_MACRO\n"
             ),
-            "sources.yaml": "top: macro\nsources: [rtl]\n",
+            "sources.yaml": """\
+top: macro
+sources: [rtl]
+release_target: production
+sim_target: sim
+targets:
+  production:
+    defines: [MACRO_RELEASE]
+  sim:
+    sources: [tb.sv]
+    tops: [macro_tb]
+""",
             "rtl/macro_impl.sv": "module macro; endmodule\n",
+            "tb.sv": "module macro_tb; endmodule\n",
         },
     )
     git_upstream(macro, tmp_path / "macro.git")
     recipe = locked_recipe(catalog, macro / "conanfile.py", commit=True)
+    assert isinstance(recipe, RtlRecipe)
     assert source_list(catalog, recipe).tops == ("macro",)
+    assert resolve_benches(catalog, recipe)["macro_tb"].files == (macro / "tb.sv",)
     published = recipe.publish(catalog)
     rtl = RtlPackage(catalog.info(published.ref))
     assert rtl.ref == published.ref and rtl.source is None
     assert rtl.component_kind is ComponentKind.HARD_MACRO
-    assert rtl.metadata == RtlMetadata(top="macro", target="synth")
-    assert published.payload == {"stage": "rtl", "rtl": {"top": "macro", "target": "synth"}}
+    assert rtl.metadata == RtlMetadata(top="macro", release_target="production", sim_target="sim")
+    assert published.payload == {
+        "stage": "rtl",
+        "rtl": {"top": "macro", "release_target": "production", "sim_target": "sim"},
+    }
     assert rtl.sources(catalog).files[0].name == "macro_impl.sv"
     with pytest.raises(InvalidPackage, match="fixes RTL target"):
         rtl.sources(catalog, target="sim")
@@ -95,7 +123,11 @@ def test_published_rtl_source_lists_use_recipe_dependencies(
     (consumer / "sources.yaml").write_text("sources: [.]\ntargets: {sim: {defines: [SIM]}}\n")
     selected = source_list(catalog, project, "soc", target="sim")
     assert tuple(path.name for path in selected.files) == ("macro_impl.sv", "soc.sv")
-    assert selected.defines == ("SIM",)
+    assert selected.defines == ("MACRO_RELEASE", "SIM")
+
+    (consumer / "sources.yaml").write_text("top: macro\n")
+    with pytest.raises(InvalidPackage, match=r"No RTL declarations for 'macro'.*ip\.soc/1\.0"):
+        source_list(catalog, project)
 
 
 @pytest.mark.conan_remote

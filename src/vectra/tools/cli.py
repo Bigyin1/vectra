@@ -25,6 +25,9 @@ SourceDirectory = Annotated[
 ]
 
 _RecipePath = Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)]
+_SourceRecipePath = Annotated[
+    Path, typer.Option("--recipe", exists=True, dir_okay=False, readable=True, help="Recipe file.")
+]
 _RtlTarget = Annotated[str | None, typer.Option(help="RTL target from sources.yaml.")]
 _SourceOutput = Annotated[
     Path | None,
@@ -89,6 +92,19 @@ def _list(ctx: typer.Context, project_dir: ProjectDir = Path(".")) -> None:
             typer.echo(f"{ref}\t{path}")
 
 
+def add_lock_command(
+    app: typer.Typer, *, catalog_factory: Callable[[typer.Context], Catalog] = _catalog
+) -> None:
+    """Register ``lock`` with the flow's catalog and native Conan lockfile format."""
+
+    @app.command()
+    def lock(ctx: typer.Context, path: _RecipePath = Path("conanfile.py")) -> None:
+        """Create or refresh conan.lock next to the recipe."""
+        with _command_errors():
+            catalog = catalog_factory(ctx)
+            typer.echo(catalog._client.create_lockfile(path.resolve()))
+
+
 def add_sources_command(
     app: typer.Typer, *, catalog_factory: Callable[[typer.Context], Catalog] = _catalog
 ) -> None:
@@ -101,8 +117,8 @@ def add_sources_command(
     @app.command()
     def sources(
         ctx: typer.Context,
-        path: _RecipePath = Path("conanfile.py"),
         *,
+        path: _SourceRecipePath = Path("conanfile.py"),
         module: str | None = None,
         target: _RtlTarget = None,
         output: _SourceOutput = None,
@@ -150,4 +166,4 @@ def create_workspace_app(*, catalog_factory: Callable[[], Catalog] = Catalog) ->
     return app
 
 
-__all__ = ["add_sources_command", "create_workspace_app"]
+__all__ = ["add_lock_command", "add_sources_command", "create_workspace_app"]

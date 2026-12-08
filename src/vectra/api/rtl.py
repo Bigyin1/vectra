@@ -19,9 +19,9 @@ if TYPE_CHECKING:
 class SourceList:
     """HDL paths and compiler options prepared for an EDA tool.
 
-    ``files`` starts with the components' SystemVerilog package files and any
-    explicitly selected headers in single-unit mode. Within each component,
-    those headers come first and package providers precede their users.
+    ``files`` lists each dependency's sources before its consumers' sources.
+    Within each component, SystemVerilog package providers precede their users.
+    In single-unit mode, selected headers without packages come first in that block.
     ``incdirs`` contains the include search path, discovered from headers when
     the manifest leaves it unspecified. The tool elaborates the requested ``tops``.
     ``single_unit`` is the root project's compilation mode for the complete file list.
@@ -41,19 +41,29 @@ class SourceList:
 
 @dataclass(frozen=True)
 class RtlMetadata:
-    """Default RTL top module and target.
+    """Default RTL top and target names for release and simulation.
 
-    A published hard macro or compiled memory fixes its top and target to match its layout.
-    A local recipe or a soft IP package allows callers to choose them per source list.
+    A published hard macro or compiled memory fixes its top and release target
+    to match its layout. The simulation target is for the component's own checks.
     """
 
     top: str | None = None
-    target: str | None = None
+    release_target: str | None = None
+    sim_target: str | None = None
 
     def __post_init__(self) -> None:
-        for name, value in (("top", self.top), ("target", self.target)):
+        for name, value in (
+            ("top", self.top),
+            ("release_target", self.release_target),
+            ("sim_target", self.sim_target),
+        ):
             if value is not None and (not isinstance(value, str) or not value):
                 raise InvalidPackage(f"RTL {name} must be a non-empty string")
+
+    @property
+    def target(self) -> str | None:
+        """Alias for the release target exposed by earlier versions."""
+        return self.release_target
 
 
 class RtlPackage:
@@ -168,7 +178,7 @@ def source_list(
     """Generate the source list of a local recipe or published RTL package.
 
     Working recipes require their checked-in lockfile. The selected target
-    changes the working component's declared files and compiler options. An
+    defaults to the release target and controls the files and compiler options. An
     explicit top overrides the suggested tops and leaves the files intact.
 
     With ``exclude_macros``, macro branches contribute their exact references.
@@ -192,7 +202,7 @@ def testbench_sources(
     *,
     target: str | None = None,
 ) -> dict[str, SourceList]:
-    """Prepare a separate invocation for an explicit top or each target top."""
+    """Prepare one invocation per top, using the project's simulation target by default."""
     from .._internal.rtl.inputs import resolve_testbenches
 
     return resolve_testbenches(project._resolve(catalog), project, module, target)

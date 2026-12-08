@@ -91,7 +91,7 @@ def _publish_route(
     for team, command, path in route:
         home = server.configure(sandbox.root / f"{component}-{command}")
         recipe = sandbox.projects / component / path
-        _commit_stage_lock(Catalog(home), recipe, team)
+        _commit_stage_lock(apps[team], home, recipe, team)
         flags = () if team == "rtl" else ("--publish",)
         if flags and component == "soc":
             _check_local_stage(apps[team], home, command, recipe)
@@ -154,8 +154,10 @@ def _check_incomplete_result(app: Typer, home: Path, recipe: Path) -> None:
             assert not any(args[0] == "export-pkg" for args in trace.commands)
 
 
-def _commit_stage_lock(catalog: Catalog, recipe: Path, team: str) -> None:
-    lockfile = locked_recipe(catalog, recipe).lockfile
+def _commit_stage_lock(app: Typer, home: Path, recipe: Path, team: str) -> None:
+    result = CliRunner().invoke(app, ["--conan-home", str(home), "lock", str(recipe)])
+    assert result.exit_code == 0, (result.output, result.exception)
+    lockfile = recipe.with_name("conan.lock")
     checkout = recipe.parent if team == "rtl" else recipe.parent.parent
     git_commit(checkout, {str(lockfile.relative_to(checkout)): lockfile.read_bytes()}, push=True)
 
@@ -230,7 +232,7 @@ def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
     _assert_source_names(lint, _SOC_SOURCES | {"soc_trace_tb.sv"})
     assert lint["tops"] == ["soc"]
     assert lint["defines"] == ["SOC_SIM", "SOC_TRACE"]
-    ci_lint = _call(app, home, "lint", None, "--module", "soc", "--target", "synth")
+    ci_lint = _call(app, home, "lint", None, "--module", "soc")
     assert ci_lint["tops"] == ["soc"]
     assert ci_lint["defines"] == ["SOC_SYN"]
     arbitrary_top = _call(app, home, "lint", None, "--module", "soc_trace_tb", "--target", "trace")
@@ -243,7 +245,7 @@ def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
     assert isinstance(one_bench, dict)
     assert tuple(one_bench) == ("soc_trace_tb",)
     _check_testbench(one_bench["soc_trace_tb"], "soc_trace_tb", "SOC_SIM", "SOC_TRACE")
-    all_benches = _call(app, home, "simulate", None, "--target", "sim")["testbenches"]
+    all_benches = _call(app, home, "simulate")["testbenches"]
     assert isinstance(all_benches, dict)
     assert tuple(all_benches) == ("soc_tb", "soc_trace_tb")
     for name, result in all_benches.items():
@@ -294,7 +296,7 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
     dft = import_module("vectra_stub_flow.dft.packages")
     rtl = RtlPackage(reader.info(soc["rtl"]))
     assert rtl.component_kind is ComponentKind.HARD_MACRO
-    assert rtl.metadata == RtlMetadata(top="soc", target="synth")
+    assert rtl.metadata == RtlMetadata(top="soc", release_target="synth", sim_target="sim")
     sources = rtl.sources(reader, exclude_macros=True)
     assert {path.name for path in sources.files} == _SOC_PHYSICAL
     assert sources.macros[0] == cpu["rtl"]
@@ -659,7 +661,7 @@ def test_rtl_simulation_accepts_an_explicit_top_without_target_tops(
 
 
 def test_rtl_sources_prints_the_target_as_yaml_in_compilation_order(
-    stub_clis: dict[str, Typer], tmp_path: Path
+    stub_clis: dict[str, Typer], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = configured_home(tmp_path / "conan")
     project = tmp_path / "project"
@@ -696,7 +698,8 @@ targets:
         },
     )
     locked_recipe(Catalog(home), recipe)
-    args = ["--conan-home", str(home), "sources", str(recipe), "--target"]
+    command = ["--conan-home", str(home), "sources"]
+    args = [*command, "--recipe", str(recipe), "--target"]
     runner = CliRunner()
     result = runner.invoke(stub_clis["rtl"], [*args, "sim"])
 
@@ -731,7 +734,8 @@ targets:
     ]
 
     output = tmp_path / "source list.yaml"
-    saved = runner.invoke(stub_clis["rtl"], [*args, "sim", "-o", str(output)])
+    monkeypatch.chdir(project)
+    saved = runner.invoke(stub_clis["rtl"], [*command, "--target", "sim", "-o", str(output)])
     assert saved.exit_code == 0, (saved.output, saved.exception)
     assert saved.stdout == ""
     assert output.read_text(encoding="utf-8") == result.stdout

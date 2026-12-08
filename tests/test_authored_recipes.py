@@ -67,7 +67,7 @@ def test_authored_rtl_recipe_is_exported_verbatim_and_reused_as_editable(
         "vectra",
     }
     assert RtlPackage(catalog.info(record.ref)).metadata == RtlMetadata(
-        top="design_top", target="synth"
+        top="design_top", release_target="synth"
     )
     assert not (project / "record.json").exists()
     assert not (project / "conandata.yml").exists()
