@@ -25,6 +25,9 @@ SourceDirectory = Annotated[
 ]
 
 _RecipePath = Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)]
+_SourceRecipePath = Annotated[
+    Path, typer.Option("--path", exists=True, dir_okay=False, readable=True, help="Recipe file.")
+]
 _RtlTarget = Annotated[str | None, typer.Option(help="RTL target from sources.yaml.")]
 _SourceOutput = Annotated[
     Path | None,
@@ -114,8 +117,8 @@ def add_sources_command(
     @app.command()
     def sources(
         ctx: typer.Context,
-        path: _RecipePath = Path("conanfile.py"),
         *,
+        path: _SourceRecipePath = Path("conanfile.py"),
         module: str | None = None,
         target: _RtlTarget = None,
         output: _SourceOutput = None,

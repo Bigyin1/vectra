@@ -661,7 +661,7 @@ def test_rtl_simulation_accepts_an_explicit_top_without_target_tops(
 
 
 def test_rtl_sources_prints_the_target_as_yaml_in_compilation_order(
-    stub_clis: dict[str, Typer], tmp_path: Path
+    stub_clis: dict[str, Typer], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = configured_home(tmp_path / "conan")
     project = tmp_path / "project"
@@ -698,7 +698,8 @@ targets:
         },
     )
     locked_recipe(Catalog(home), recipe)
-    args = ["--conan-home", str(home), "sources", str(recipe), "--target"]
+    command = ["--conan-home", str(home), "sources"]
+    args = [*command, "--path", str(recipe), "--target"]
     runner = CliRunner()
     result = runner.invoke(stub_clis["rtl"], [*args, "sim"])
 
@@ -733,7 +734,8 @@ targets:
     ]
 
     output = tmp_path / "source list.yaml"
-    saved = runner.invoke(stub_clis["rtl"], [*args, "sim", "-o", str(output)])
+    monkeypatch.chdir(project)
+    saved = runner.invoke(stub_clis["rtl"], [*command, "--target", "sim", "-o", str(output)])
     assert saved.exit_code == 0, (saved.output, saved.exception)
     assert saved.stdout == ""
     assert output.read_text(encoding="utf-8") == result.stdout

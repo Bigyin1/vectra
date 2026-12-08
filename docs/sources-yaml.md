@@ -290,11 +290,11 @@ Use `sources` to inspect the effective inputs for a target without running a too
 
 ```sh
 vectra-stub-rtl sources --target sim
-vectra-stub-rtl sources --target sim --output sim-sources.yaml
+vectra-stub-rtl sources --path rtl/conanfile.py --target sim --output sim-sources.yaml
 ```
 
-Run it from the recipe directory or pass the path to `conanfile.py`. Use
-`--output` or `-o` to write the report to a file. The YAML
+Select a recipe with `--path`. The default is `./conanfile.py`. Write the report
+to a file with `--output` or `-o`. The YAML
 report includes the tops, compilation mode, defines, include directories,
 Verilog libraries, and full file paths. Comments in `files` mark SystemVerilog package files,
 headers, and the other Verilog and SystemVerilog sources. A file type can

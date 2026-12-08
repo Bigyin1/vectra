@@ -50,9 +50,10 @@ def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> N
     assert runner.invoke(app, ["sources", "--help"]).exit_code == 0
     assert runner.invoke(app, ["lock", "--help"]).exit_code == 0
     assert runner.invoke(app, ["lock", str(tmp_path / "missing.py")]).exit_code == 2
+    assert runner.invoke(app, ["sources", "--path", str(tmp_path / "missing.py")]).exit_code == 2
     recipe = tmp_path / "conanfile.py"
     recipe.touch()
-    sources = runner.invoke(app, ["sources", str(recipe)])
+    sources = runner.invoke(app, ["sources", "--path", str(recipe)])
     assert sources.exit_code == 1
     assert "Error: Unavailable test catalog" in sources.stderr
     assert sources.stdout == ""
