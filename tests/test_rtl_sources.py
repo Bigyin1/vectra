@@ -335,7 +335,7 @@ def test_declared_tops_in_headers_and_verilog_libraries(tmp_path: Path) -> None:
 sources: [wrapper.sv, selected.svh]
 incdirs: [include]
 vlibs: [vendor/bundle.v, models]
-default_target: sim
+release_target: sim
 targets:
   sim:
     tops: [selected, included, bundled, model]
@@ -687,6 +687,12 @@ targets:
     assert rtl.source_list(catalog, recipe, target="no-libraries").vlibs == ()
     with pytest.raises(InvalidPackage, match=r"VECTRA_TEST_UNSET.*sources\.yaml"):
         rtl.source_list(catalog, recipe, target="missing")
+
+
+def test_source_manifest_rejects_default_target(tmp_path: Path) -> None:
+    (tmp_path / "sources.yaml").write_text("default_target: synth\ntargets: {synth: {}}\n")
+    with pytest.raises(InvalidPackage, match=r"default_target\s+Extra inputs"):
+        SourcesManifest.load(tmp_path)
 
 
 def test_sources_schema_matches_manifest() -> None:

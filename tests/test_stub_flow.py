@@ -52,7 +52,7 @@ def stub_clis(monkeypatch: pytest.MonkeyPatch) -> dict[str, Typer]:
     [
         (["sources", "--target", "s"], ["sim", "synth"]),
         (["sources", ""], ["soc"]),
-        (["lint", "{recipe}", "--target", "trace", "soc_"], ["soc_trace_tb"]),
+        (["lint", "--recipe", "{recipe}", "--target", "trace", "soc_"], ["soc_trace_tb"]),
         (["simulate", "soc_"], ["soc_tb", "soc_trace_tb"]),
         (
             ["sources", "--recipe", "{recipe}", "--target", "trace", "soc_"],
@@ -223,22 +223,35 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
         package = reader.info(Ref(f"demo.{component}/1.0"))
         assert package.component_kind is ComponentKind.SOFT_IP
         assert package.payload == {"stage": "rtl"}
-    assert _call(apps["rtl"], home, "lint", projects / "stdlib/rtl/conanfile.py", "util")[
-        "sources"
-    ] == ["util.sv"]
     assert _call(
         apps["rtl"],
         home,
         "lint",
-        projects / "irq-router/rtl/conanfile.py",
+        None,
+        "--recipe",
+        str(projects / "stdlib/rtl/conanfile.py"),
+        "util",
+    )["sources"] == ["util.sv"]
+    assert _call(
+        apps["rtl"],
+        home,
+        "lint",
+        None,
+        "--recipe",
+        str(projects / "irq-router/rtl/conanfile.py"),
         "irq_router",
     )["sources"] == ["irq_router.sv"]
-    _assert_source_names(_call(apps["rtl"], home, "lint", rtl_recipe_path), _SOC_SOURCES)
+    _assert_source_names(
+        _call(apps["rtl"], home, "lint", None, "--recipe", str(rtl_recipe_path)),
+        _SOC_SOURCES,
+    )
     physical = _call(
         apps["rtl"],
         home,
         "lint",
-        rtl_recipe_path,
+        None,
+        "--recipe",
+        str(rtl_recipe_path),
         "--physical",
         "soc",
         "--target",
@@ -691,12 +704,12 @@ def test_rtl_simulation_accepts_an_explicit_top_without_target_tops(
     project = copytree(_EXAMPLE / "projects/stdlib/rtl", tmp_path / "stdlib")
     recipe = project / "conanfile.py"
     locked_recipe(Catalog(home), recipe)
-    args = ["--conan-home", str(home), "simulate", str(recipe)]
+    args = ["--conan-home", str(home), "simulate", "--recipe", str(recipe)]
     result = CliRunner().invoke(stub_clis["rtl"], args)
 
     assert result.exit_code == 1
     assert "Select a testbench top" in result.stderr
-    explicit = _call(stub_clis["rtl"], home, "simulate", recipe, "util")
+    explicit = _call(stub_clis["rtl"], home, "simulate", None, "--recipe", str(recipe), "util")
     assert explicit["testbenches"] == {
         "util": {
             "tops": ["util"],

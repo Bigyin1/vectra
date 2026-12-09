@@ -323,10 +323,10 @@ class RtlRecipe(PackageRecipe):
     def _package_payload(self, payload: JSON = None) -> JSON:
         data = super()._package_payload(payload)
         sources = self._release_sources()
-        release_target = sources.release_target or (
-            "synth" if self.component_kind is ComponentKind.HARD_MACRO else sources.default_target
-        )
         kind = self.component_kind
+        release_target = sources.release_target
+        if release_target is None and kind is ComponentKind.HARD_MACRO:
+            release_target = "synth"
         if kind is not None and kind.is_macro:
             self._validate_release_top(sources, release_target)
         rtl: dict[str, JSON] = {

@@ -263,7 +263,7 @@ default for a local invocation. Each dependency uses its own release inputs,
 including when the consumer runs a simulation.
 
 Vectra records both target names in the RTL package metadata when they are
-set. Existing manifests can still use `default_target` as a fallback.
+set.
 
 Defines apply to the entire tool invocation. Vectra keeps the first occurrence
 of each distinct definition. When several components or target settings give

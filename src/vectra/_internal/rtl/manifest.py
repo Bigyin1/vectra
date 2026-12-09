@@ -92,7 +92,6 @@ class SourcesManifest(BaseModel):
     targets: dict[Name, Target] = Field(default_factory=dict)
     release_target: Name | None = None
     sim_target: Name | None = None
-    default_target: Name | None = Field(default=None, description="Legacy target selection.")
 
     @classmethod
     def load(cls, root: Path, *, manifest_path: Path | None = None) -> Self:
@@ -110,7 +109,6 @@ class SourcesManifest(BaseModel):
         for field, name in (
             ("release_target", manifest.release_target),
             ("sim_target", manifest.sim_target),
-            ("default_target", manifest.default_target),
         ):
             if name is not None and name not in manifest.targets:
                 raise InvalidPackage(f"Unknown RTL target {name!r} for {field} in {path}")
@@ -118,7 +116,7 @@ class SourcesManifest(BaseModel):
 
     def select(self, target: str | None, description: object) -> Target:
         """Use the release target or common inputs when none is selected."""
-        name = (self.release_target or self.default_target) if target is None else target
+        name = self.release_target if target is None else target
         if name is None:
             return Target()
         if name not in self.targets:

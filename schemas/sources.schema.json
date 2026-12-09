@@ -220,20 +220,6 @@
       ],
       "default": null,
       "title": "Sim Target"
-    },
-    "default_target": {
-      "anyOf": [
-        {
-          "minLength": 1,
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "description": "Legacy target selection.",
-      "title": "Default Target"
     }
   },
   "title": "Vectra RTL sources",

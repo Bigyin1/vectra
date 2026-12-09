@@ -13,12 +13,8 @@ from .manifest import PACKAGED_SOURCES_MANIFEST
 def read_rtl_metadata(payload: object) -> RtlMetadata | None:
     if not isinstance(payload, Mapping) or "rtl" not in payload:
         return None
-    fields = payload["rtl"]
-    if isinstance(fields, Mapping) and "target" in fields:
-        fields = dict(fields)
-        fields.setdefault("release_target", fields.pop("target"))
     try:
-        return RtlMetadata(**fields)
+        return RtlMetadata(**payload["rtl"])
     except TypeError as error:
         raise InvalidPackage(f"Invalid RTL package configuration: {error}") from error
 

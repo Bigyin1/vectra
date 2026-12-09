@@ -26,7 +26,7 @@ SourceDirectory = Annotated[
 ]
 
 _RecipePath = Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)]
-_SourceRecipePath = Annotated[
+RecipeOption = Annotated[
     Path, typer.Option("--recipe", exists=True, dir_okay=False, readable=True, help="Recipe file.")
 ]
 _SourceOutput = Annotated[
@@ -119,7 +119,7 @@ def add_sources_command(
         ctx: typer.Context,
         top: RtlTopArgument = None,
         *,
-        path: _SourceRecipePath = Path("conanfile.py"),
+        path: RecipeOption = Path("conanfile.py"),
         target: RtlTarget = None,
         output: _SourceOutput = None,
     ) -> None:
@@ -167,6 +167,7 @@ def create_workspace_app(*, catalog_factory: Callable[[], Catalog] = Catalog) ->
 
 
 __all__ = [
+    "RecipeOption",
     "RtlTarget",
     "RtlTestbench",
     "RtlTestbenchArgument",

@@ -30,20 +30,20 @@ def test_rtl_package_rejects_non_rtl_records(ref: str, has_source: bool) -> None
 
 
 @pytest.mark.parametrize(
-    "data", [{"top": ""}, {"target": 123}, {"sim_target": ""}, {"variant": "debug"}, None]
+    "data",
+    [
+        {"top": ""},
+        {"release_target": 123},
+        {"sim_target": ""},
+        {"target": "synth"},
+        {"variant": "debug"},
+        None,
+    ],
 )
 def test_published_rtl_metadata_rejects_malformed_fields(data: JSON) -> None:
     record = Record(Ref("ip.cpu/1.0"), {"rtl": data}, has_source=True)
     with pytest.raises(InvalidPackage, match="RTL"):
         RtlPackage(record)
-
-
-def test_published_rtl_metadata_reads_legacy_target() -> None:
-    record = Record(Ref("ip.cpu/1.0"), {"rtl": {"top": "cpu", "target": "synth"}}, has_source=True)
-    metadata = RtlPackage(record).metadata
-    assert metadata is not None
-    assert metadata == RtlMetadata(top="cpu", release_target="synth")
-    assert metadata.target == "synth"
 
 
 @pytest.mark.parametrize(

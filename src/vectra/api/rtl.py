@@ -60,11 +60,6 @@ class RtlMetadata:
             if value is not None and (not isinstance(value, str) or not value):
                 raise InvalidPackage(f"RTL {name} must be a non-empty string")
 
-    @property
-    def target(self) -> str | None:
-        """Alias for the release target exposed by earlier versions."""
-        return self.release_target
-
 
 class RtlPackage:
     """Typed access to a published or editable RTL source package.

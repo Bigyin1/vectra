@@ -13,13 +13,9 @@ from ..api.errors import InvalidPackage
 
 
 def _manifest_for_completion(ctx: typer.Context) -> SourcesManifest | None:
-    recipe_params = ("recipe", "path", "recipe_or_top")
-    recipe = next((ctx.params[name] for name in recipe_params if ctx.params.get(name)), None)
-    if recipe is None and ctx.args and any(name in ctx.params for name in recipe_params):
-        # An incomplete option can leave the preceding positional recipe unparsed.
-        recipe = ctx.args[0]
+    recipe = ctx.params.get("recipe") or ctx.params.get("path") or "conanfile.py"
     try:
-        root = Path(recipe or "conanfile.py").expanduser().resolve().parent
+        root = Path(recipe).expanduser().resolve().parent
         packaged = root / PACKAGED_SOURCES_MANIFEST
         if not (root / SOURCES_MANIFEST).is_file() and packaged.is_file():
             return SourcesManifest.load(packaged.parent, manifest_path=packaged)
