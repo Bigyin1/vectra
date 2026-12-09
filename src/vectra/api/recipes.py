@@ -322,6 +322,8 @@ class RtlRecipe(PackageRecipe):
 
     def _package_payload(self, payload: JSON = None) -> JSON:
         data = super()._package_payload(payload)
+        if isinstance(data, Mapping) and "rtl" in data:
+            raise InvalidPackage("RtlRecipe reserves the 'rtl' payload field for sources.yaml")
         sources = self._release_sources()
         rtl: dict[str, JSON] = {
             name: value

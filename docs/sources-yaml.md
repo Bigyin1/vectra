@@ -274,7 +274,8 @@ checkout. Each dependency uses its own release inputs, including when the
 consumer runs a simulation.
 
 Vectra records both target names in the RTL package metadata when they are
-set.
+set. The `rtl` field in the package payload is reserved for metadata derived
+from the manifest.
 
 Defines apply to the entire tool invocation. Vectra keeps the first occurrence
 of each distinct definition. When several components or target settings give
@@ -327,8 +328,9 @@ Register this command in a flow's Typer application with
 Enable shell completion with `vectra-stub-rtl --install-completion`.
 The RTL commands offer declared `--target` values and top names for
 the selected target. By default, `sources` and `lint` use the release
-selection and `simulate` uses the simulation selection. Completion reads only
-the local manifest. Flow commands can use `RtlTarget` for `--target` and
+selection and `simulate` uses the simulation selection. Completion reads the
+local manifest when exactly one standard manifest is present next to the recipe
+or under its `rtl/` directory. Flow commands can use `RtlTarget` for `--target` and
 choose `RtlTopArgument` or `RtlTestbenchArgument` for a positional top.
 For a `--top` option, use `RtlTop` or `RtlTestbench`. All annotations are
 available from `vectra.tools.cli`. Name the recipe parameter `recipe` or

@@ -17,6 +17,7 @@ from typing_extensions import Self
 from ...api.errors import InvalidPackage
 
 Name = Annotated[str, StringConstraints(min_length=1)]
+TopName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 SOURCES_MANIFEST = "sources.yaml"
 PACKAGED_SOURCES_MANIFEST = f"rtl/{SOURCES_MANIFEST}"
@@ -66,7 +67,7 @@ class Target(BaseModel):
     incdirs: list[Name] | PathChanges | None = None
     vlibs: list[Name] | PathChanges | None = None
     defines: list[Name] = Field(default_factory=list)
-    tops: list[Name] = Field(default_factory=list)
+    tops: list[TopName] = Field(default_factory=list)
 
 
 class SourcesManifest(BaseModel):
