@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import pytest
 import yaml  # type: ignore[import-untyped]
+from rich.text import Text
 from typer import Typer
 from typer.testing import CliRunner
 
@@ -93,7 +94,7 @@ def test_stub_flow_selects_top_only_as_an_argument(
     monkeypatch.chdir(_EXAMPLE / "projects/soc/rtl")
     result = CliRunner().invoke(stub_clis["rtl"], [command, "--top", "soc"])
     assert result.exit_code == 2, result.output
-    assert "No such option: --top" in result.stderr
+    assert "No such option: --top" in Text.from_ansi(result.stderr).plain
 
 
 @pytest.mark.usefixtures("stub_clis")
