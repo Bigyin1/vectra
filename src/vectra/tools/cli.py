@@ -17,7 +17,7 @@ from ..api.recipes import RtlRecipe
 from ..api.records import Ref
 from ..api.rtl import source_list
 from ..api.workspace import Workspace
-from ._completion import RtlTarget, RtlTestbench, RtlTop
+from ._completion import RtlTarget, RtlTestbench, RtlTestbenchArgument, RtlTop, RtlTopArgument
 
 ProjectDir = Annotated[Path, typer.Option(help="Project containing conanws.yml.")]
 SourceDirectory = Annotated[
@@ -117,9 +117,9 @@ def add_sources_command(
     @app.command()
     def sources(
         ctx: typer.Context,
+        top: RtlTopArgument = None,
         *,
         path: _SourceRecipePath = Path("conanfile.py"),
-        top: RtlTop = None,
         target: RtlTarget = None,
         output: _SourceOutput = None,
     ) -> None:
@@ -169,7 +169,9 @@ def create_workspace_app(*, catalog_factory: Callable[[], Catalog] = Catalog) ->
 __all__ = [
     "RtlTarget",
     "RtlTestbench",
+    "RtlTestbenchArgument",
     "RtlTop",
+    "RtlTopArgument",
     "add_lock_command",
     "add_sources_command",
     "create_workspace_app",

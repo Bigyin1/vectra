@@ -291,14 +291,15 @@ Use `sources.single_unit` when selecting the tool's compilation mode.
 `sources.tops` gives the target's suggested tops. The caller can supply a
 top explicitly while using the same file list.
 
-The stub RTL CLI accepts `--target` and `--top`. Its simulation command
-uses each of the target's tops for a separate invocation, or uses the
-explicit module selected by the caller.
+The stub RTL CLI accepts `--target` and a positional top. Its simulation
+command runs once for each of the target's tops, or for the explicit top
+selected by the caller.
 
 Use `sources` to inspect the effective inputs for a target without running a tool.
 
 ```sh
 vectra-stub-rtl sources --target sim
+vectra-stub-rtl sources soc_tb --target sim
 vectra-stub-rtl sources --recipe rtl/conanfile.py --target sim --output sim-sources.yaml
 ```
 
@@ -313,12 +314,14 @@ Register this command in a flow's Typer application with
 `vectra.tools.cli.add_sources_command(app)`.
 
 Enable shell completion with `vectra-stub-rtl --install-completion`.
-The RTL commands offer declared `--target` values and `--top` values for
+The RTL commands offer declared `--target` values and top names for
 the selected target. By default, `sources` and `lint` use the release
 selection and `simulate` uses the simulation selection. Completion reads only
-the local manifest. Flow commands can reuse the `RtlTarget`, `RtlTop`,
-and `RtlTestbench` option annotations from `vectra.tools.cli`. Name the recipe
-parameter `recipe` or `path`, and the target parameter `target`.
+the local manifest. Flow commands can use `RtlTarget` for `--target` and
+choose `RtlTopArgument` or `RtlTestbenchArgument` for a positional top.
+For a `--top` option, use `RtlTop` or `RtlTestbench`. All annotations are
+available from `vectra.tools.cli`. Name the recipe parameter `recipe` or
+`path`, and the target parameter `target`.
 
 Use the [JSON Schema](../schemas/sources.schema.json) in an editor that
 supports YAML schemas.

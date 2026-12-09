@@ -49,7 +49,7 @@ to identify macro releases from Conan metadata and fetch the direct technology
 libraries together. Each published hard macro uses its recorded release target.
 It defaults to `synth`, with the common source list available when no `synth`
 target is declared. Lint uses the configured release target by default. Local
-lint can select a top with `--top`.
+lint accepts a top as a positional argument.
 
 ```mermaid
 ---

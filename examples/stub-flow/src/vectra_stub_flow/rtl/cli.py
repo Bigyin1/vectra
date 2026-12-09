@@ -11,7 +11,12 @@ import typer
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
-from vectra.tools.cli import RtlTarget, RtlTestbench, RtlTop, add_sources_command
+from vectra.tools.cli import (
+    RtlTarget,
+    RtlTestbenchArgument,
+    RtlTopArgument,
+    add_sources_command,
+)
 
 from .._cli import RecipePath, recipe_command, team_app
 from . import checks, stage
@@ -33,17 +38,18 @@ def publish(ctx: typer.Context, path: RecipePath = _ROOT_RECIPE) -> None:
 @app.command()
 def lint(
     ctx: typer.Context,
-    path: RecipePath = _ROOT_RECIPE,
+    recipe_or_top: RtlTopArgument = None,
+    top: RtlTopArgument = None,
     *,
     physical: bool = False,
-    top: RtlTop = None,
     target: RtlTarget = None,
 ) -> None:
     """Lint a module or the recipe top with optional macro abstracts."""
+    path, selected_top = _recipe_and_top(recipe_or_top, top)
     with _rtl_context(ctx, path) as context:
         report = checks.lint(
             context,
-            module=top,
+            module=selected_top,
             physical=physical,
             target=target,
         )
@@ -53,19 +59,35 @@ def lint(
 @app.command()
 def simulate(
     ctx: typer.Context,
-    path: RecipePath = _ROOT_RECIPE,
+    recipe_or_top: RtlTestbenchArgument = None,
+    top: RtlTestbenchArgument = None,
     *,
-    top: RtlTestbench = None,
     target: RtlTarget = None,
 ) -> None:
     """Simulate one testbench or all declared testbenches."""
+    path, selected_top = _recipe_and_top(recipe_or_top, top)
     with _rtl_context(ctx, path) as context:
         report = checks.simulate(
             context,
-            module=top,
+            module=selected_top,
             target=target,
         )
         typer.echo(json.dumps(report))
+
+
+def _recipe_and_top(
+    recipe_or_top: str | None, positional_top: str | None
+) -> tuple[Path, str | None]:
+    path = _ROOT_RECIPE
+    if recipe_or_top is not None and Path(recipe_or_top).name == _ROOT_RECIPE.name:
+        path = Path(recipe_or_top).expanduser()
+        if not path.is_file():
+            raise typer.BadParameter(f"Recipe file {path} does not exist.", param_hint="RECIPE")
+    elif recipe_or_top is not None:
+        if positional_top is not None:
+            raise typer.BadParameter("Only one positional top is allowed.", param_hint="TOP")
+        positional_top = recipe_or_top
+    return path, positional_top
 
 
 @contextmanager

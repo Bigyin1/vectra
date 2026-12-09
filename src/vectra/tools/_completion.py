@@ -13,8 +13,9 @@ from ..api.errors import InvalidPackage
 
 
 def _manifest_for_completion(ctx: typer.Context) -> SourcesManifest | None:
-    recipe = ctx.params.get("recipe") or ctx.params.get("path")
-    if recipe is None and ctx.args and ("recipe" in ctx.params or "path" in ctx.params):
+    recipe_params = ("recipe", "path", "recipe_or_top")
+    recipe = next((ctx.params[name] for name in recipe_params if ctx.params.get(name)), None)
+    if recipe is None and ctx.args and any(name in ctx.params for name in recipe_params):
         # An incomplete option can leave the preceding positional recipe unparsed.
         recipe = ctx.args[0]
     try:
@@ -69,4 +70,10 @@ RtlTop = Annotated[
 ]
 RtlTestbench = Annotated[
     str | None, typer.Option("--top", help="Testbench top.", autocompletion=_complete_testbench)
+]
+RtlTopArgument = Annotated[
+    str | None, typer.Argument(help="RTL top module.", autocompletion=_complete_top)
+]
+RtlTestbenchArgument = Annotated[
+    str | None, typer.Argument(help="Testbench top.", autocompletion=_complete_testbench)
 ]

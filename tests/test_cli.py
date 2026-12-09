@@ -18,13 +18,53 @@ from vectra.api.errors import CatalogError
 from vectra.api.records import Record, Ref
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
-from vectra.tools.cli import add_lock_command, add_sources_command, create_workspace_app
+from vectra.tools.cli import (
+    RtlTestbench,
+    RtlTop,
+    add_lock_command,
+    add_sources_command,
+    create_workspace_app,
+)
 
 runner = CliRunner()
 
 
 def unavailable_catalog() -> Catalog:
     raise CatalogError("Unavailable test catalog")
+
+
+def test_flow_can_choose_a_top_option(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "sources.yaml").write_text(
+        "top: design\nsim_target: sim\ntargets:\n  sim:\n    tops: [design_tb]\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    app = typer.Typer()
+
+    @app.command()
+    def lint(top: RtlTop = None) -> None:
+        typer.echo(top)
+
+    @app.command()
+    def simulate(top: RtlTestbench = None) -> None:
+        typer.echo(top)
+
+    for command, top in (("lint", "design"), ("simulate", "design_tb")):
+        result = runner.invoke(app, [command, "--top", top])
+        assert result.exit_code == 0, result.output
+        assert result.stdout.strip() == top
+        completed = runner.invoke(
+            app,
+            [],
+            prog_name="custom-flow",
+            env={
+                "_CUSTOM_FLOW_COMPLETE": "complete_bash",
+                "COMP_WORDS": f"custom-flow {command} --top des",
+                "COMP_CWORD": "3",
+            },
+        )
+        assert completed.exit_code == 0, completed.output
+        assert completed.stdout.strip() == top
 
 
 def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> None:
