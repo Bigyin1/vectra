@@ -27,7 +27,7 @@ def validate_tops(sources: SourceList, ref: Ref, manifest: Path) -> None:
     names = ", ".join(repr(top) for top in sources.tops if top.removeprefix("\\") in missing)
     raise InvalidPackage(
         f"No RTL declarations for {names} in the selected sources of {ref}. "
-        f"Check top, tops and source paths in {manifest}."
+        f"Check the selected target's tops and source paths in {manifest}."
     )
 
 

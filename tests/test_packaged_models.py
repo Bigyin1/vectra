@@ -165,7 +165,9 @@ def test_primary_pins_its_technology_library_from_its_lockfile(
     )
     source_dir = path.parent / "rtl" if "COMPILED_MEMORY" in fields else path.parent
     source_dir.mkdir(exist_ok=True)
-    (source_dir / "sources.yaml").write_text("top: design\n")
+    (source_dir / "sources.yaml").write_text(
+        "release_target: synth\ntargets: {synth: {tops: [design]}}\n"
+    )
     recipe = locked_recipe(catalog, path)
     if recipe.track_sources:
         git_upstream(git_repository(path.parent), tmp_path / "origin.git")
@@ -235,18 +237,18 @@ def test_external_memory_model_with_a_manifest(
     (path.parent / "report.txt").write_text("Optional publication output")
     manifest = path.parent / "rtl/sources.yaml"
     manifest.parent.mkdir()
-    manifest.write_text(f"""top: memory
-sources: ['{model}']
+    manifest.write_text(f"""sources: ['{model}']
 single_unit: true
 release_target: synth
 targets:
   synth:
     defines: [MEMORY_SYNTH]
+    tops: [memory]
 """)
     recipe = locked_recipe(catalog, path)
     files = {"rtl/memory.sv": model}
     other_manifest = tmp_path / "other.yaml"
-    other_manifest.write_text("top: other\n")
+    other_manifest.write_text("release_target: synth\ntargets: {synth: {tops: [other]}}\n")
     with pytest.raises(
         InvalidPackage, match=r"Publication must use the declared rtl/sources\.yaml"
     ):

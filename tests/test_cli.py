@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 import typer
+from conan.api.output import LEVEL_WARNING, ConanOutput  # type: ignore[import-untyped]
 from typer.testing import CliRunner
 
 from tests.fixture_git import git_commit, write_files
@@ -17,13 +18,59 @@ from vectra.api.errors import CatalogError
 from vectra.api.records import Record, Ref
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
-from vectra.tools.cli import add_lock_command, add_sources_command, create_workspace_app
+from vectra.tools.cli import (
+    RtlTestbench,
+    RtlTop,
+    add_lock_command,
+    add_sources_command,
+    create_workspace_app,
+)
 
 runner = CliRunner()
 
 
 def unavailable_catalog() -> Catalog:
     raise CatalogError("Unavailable test catalog")
+
+
+def test_flow_can_choose_a_top_option(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "sources.yaml").write_text(
+        """\
+release_target: synth
+sim_target: sim
+targets:
+  synth: {tops: [design]}
+  sim: {tops: [design_tb]}
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_path)
+    app = typer.Typer()
+
+    @app.command()
+    def lint(top: RtlTop = None) -> None:
+        typer.echo(top)
+
+    @app.command()
+    def simulate(top: RtlTestbench = None) -> None:
+        typer.echo(top)
+
+    for command, top in (("lint", "design"), ("simulate", "design_tb")):
+        result = runner.invoke(app, [command, "--top", top])
+        assert result.exit_code == 0, result.output
+        assert result.stdout.strip() == top
+        completed = runner.invoke(
+            app,
+            [],
+            prog_name="custom-flow",
+            env={
+                "_CUSTOM_FLOW_COMPLETE": "complete_bash",
+                "COMP_WORDS": f"custom-flow {command} --top des",
+                "COMP_CWORD": "3",
+            },
+        )
+        assert completed.exit_code == 0, completed.output
+        assert completed.stdout.strip() == top
 
 
 def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> None:
@@ -110,6 +157,31 @@ def test_workspace_selects_remote_with_an_explicit_home(tmp_path: Path) -> None:
     result = runner.invoke(app, args)
     assert result.exit_code == 0, result.output
     assert (project / "conanws.yml").is_file()
+
+
+def test_dotted_editable_names_are_quiet_during_workspace_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    package = tmp_path / "rtl"
+    ref = Ref("demo.design/1.0")
+    write_rtl_recipe(package, ref)
+    project = tmp_path / "workspace"
+    workspace = Workspace(catalog, project / "conanws.yml")
+    workspace.add(package)
+    monkeypatch.setattr(ConanOutput, "_conan_output_level", LEVEL_WARNING)
+    monkeypatch.chdir(project)
+
+    app = create_workspace_app(catalog_factory=lambda: catalog)
+    result = runner.invoke(app, ["list"])
+    assert result.exit_code == 0, result.output
+    assert result.stdout == f"{ref}\t{package}\n"
+    assert "Name containing special chars" not in result.stderr
+
+    capsys.readouterr()
+    assert catalog.get_with_sources(ref).is_editable
+    assert "Name containing special chars" not in capsys.readouterr().err
+    assert ConanOutput.get_output_level() == LEVEL_WARNING
 
 
 @pytest.mark.conan_remote

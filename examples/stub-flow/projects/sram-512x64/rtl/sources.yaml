@@ -1,1 +1,4 @@
-top: sram_512x64
+release_target: model
+targets:
+  model:
+    tops: [sram_512x64]

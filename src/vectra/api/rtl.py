@@ -41,10 +41,11 @@ class SourceList:
 
 @dataclass(frozen=True)
 class RtlMetadata:
-    """Default RTL top and target names for release and simulation.
+    """Release top and target names for release and simulation.
 
-    A published hard macro or compiled memory fixes its top and release target
-    to match its layout. The simulation target is for the component's own checks.
+    A published hard macro or compiled memory fixes its release target and its
+    single top to match its layout. The simulation target is for the component's
+    own checks.
     """
 
     top: str | None = None
@@ -59,11 +60,6 @@ class RtlMetadata:
         ):
             if value is not None and (not isinstance(value, str) or not value):
                 raise InvalidPackage(f"RTL {name} must be a non-empty string")
-
-    @property
-    def target(self) -> str | None:
-        """Alias for the release target exposed by earlier versions."""
-        return self.release_target
 
 
 class RtlPackage:
@@ -202,7 +198,10 @@ def testbench_sources(
     *,
     target: str | None = None,
 ) -> dict[str, SourceList]:
-    """Prepare one invocation per top, using the project's simulation target by default."""
+    """Prepare one invocation per top from the explicit or configured simulation target.
+
+    With no simulation target, an explicit module uses the common inputs.
+    """
     from .._internal.rtl.inputs import resolve_testbenches
 
     return resolve_testbenches(project._resolve(catalog), project, module, target)

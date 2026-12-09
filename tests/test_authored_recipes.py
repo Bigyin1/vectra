@@ -42,7 +42,13 @@ def test_authored_rtl_recipe_is_exported_verbatim_and_reused_as_editable(
         tmp_path / "design",
         {
             "conanfile.py": _RTL,
-            "sources.yaml": "top: design_top\nsources: [design.sv]\n",
+            "sources.yaml": """\
+sources: [design.sv]
+release_target: synth
+targets:
+  synth:
+    tops: [design_top]
+""",
             "design.sv": "module design_top; endmodule\n",
         },
     )

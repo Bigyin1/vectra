@@ -2,7 +2,7 @@
   "$defs": {
     "PathChanges": {
       "additionalProperties": false,
-      "description": "Add and exclude paths relative to a target's common input list.",
+      "description": "Prepend, append, and exclude paths in an input list.",
       "properties": {
         "prepend": {
           "items": {
@@ -118,34 +118,20 @@
   "additionalProperties": false,
   "description": "Common compile inputs and the targets available in a repository.",
   "properties": {
-    "top": {
+    "sources": {
       "anyOf": [
         {
-          "minLength": 1,
-          "type": "string"
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
         },
         {
-          "type": "null"
+          "$ref": "#/$defs/PathChanges"
         }
       ],
-      "default": null,
-      "title": "Top"
-    },
-    "sources": {
-      "items": {
-        "minLength": 1,
-        "type": "string"
-      },
-      "title": "Sources",
-      "type": "array"
-    },
-    "exclude": {
-      "items": {
-        "minLength": 1,
-        "type": "string"
-      },
-      "title": "Exclude",
-      "type": "array"
+      "title": "Sources"
     },
     "incdirs": {
       "anyOf": [
@@ -220,20 +206,6 @@
       ],
       "default": null,
       "title": "Sim Target"
-    },
-    "default_target": {
-      "anyOf": [
-        {
-          "minLength": 1,
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "description": "Legacy target selection.",
-      "title": "Default Target"
     }
   },
   "title": "Vectra RTL sources",

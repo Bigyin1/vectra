@@ -107,8 +107,8 @@ can access files on shared storage through the same `Record.files` interface.
 
 `vectra_stub_flow.component_recipes` provides `TechnologyLibraryRecipe` and
 `CompiledMemoryRecipe`. List the model files relative to `rtl/` in
-`rtl_models`. Each SRAM example sets the model's `top` in `rtl/sources.yaml`
-and supplies a single RTL model.
+`rtl_models`. In `rtl/sources.yaml`, each SRAM example names a release target
+and lists the model's top in that target's `tops`. It supplies a single RTL model.
 
 When the models live on NFS, list their absolute paths in `rtl/sources.yaml`.
 List only the model files you want to embed in `rtl_models`. Leave it empty
@@ -151,7 +151,8 @@ for library in libraries:
 ```
 
 Memory packages provide the same properties. `memory.sources(catalog)` returns
-the source list for the top in its packaged `rtl/sources.yaml`.
+the source list for the top recorded from the release target in its packaged
+`rtl/sources.yaml`.
 
 ## Running the example
 
@@ -243,13 +244,14 @@ the Vectra repository root. The command reads the SoC RTL recipe.
 
 ```sh
 vectra-stub-rtl --conan-home path/to/conan-home lint \
-    examples/stub-flow/projects/soc/rtl/conanfile.py --physical --module soc
+    --recipe examples/stub-flow/projects/soc/rtl/conanfile.py soc --physical
 ```
 
 For RTL simulation, the SoC recipe sets `sim_target: sim` in `sources.yaml`.
-`simulate` uses that target's files, defines, and both testbench tops. Add
-`--module soc_tb` to select one testbench or `--target trace` to select the
-trace configuration.
+`simulate` uses that target's files, defines, and both testbench tops. Use
+`simulate soc_tb` to select one testbench. Add
+`--target trace` to select the trace configuration. For a recipe outside the
+current directory, use `simulate --recipe path/to/conanfile.py soc_tb`.
 
 The DFT and backend `lint` commands inspect the inputs of the selected
 stage. Each tool stub receives inputs from its stage context and returns

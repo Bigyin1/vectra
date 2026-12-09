@@ -17,6 +17,7 @@ from ..api.recipes import RtlRecipe
 from ..api.records import Ref
 from ..api.rtl import source_list
 from ..api.workspace import Workspace
+from ._completion import RtlTarget, RtlTestbench, RtlTestbenchArgument, RtlTop, RtlTopArgument
 
 ProjectDir = Annotated[Path, typer.Option(help="Project containing conanws.yml.")]
 SourceDirectory = Annotated[
@@ -25,10 +26,9 @@ SourceDirectory = Annotated[
 ]
 
 _RecipePath = Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)]
-_SourceRecipePath = Annotated[
+RecipeOption = Annotated[
     Path, typer.Option("--recipe", exists=True, dir_okay=False, readable=True, help="Recipe file.")
 ]
-_RtlTarget = Annotated[str | None, typer.Option(help="RTL target from sources.yaml.")]
 _SourceOutput = Annotated[
     Path | None,
     typer.Option("--output", "-o", dir_okay=False, writable=True, help="Write YAML to this file."),
@@ -117,10 +117,10 @@ def add_sources_command(
     @app.command()
     def sources(
         ctx: typer.Context,
+        top: RtlTopArgument = None,
         *,
-        path: _SourceRecipePath = Path("conanfile.py"),
-        module: str | None = None,
-        target: _RtlTarget = None,
+        path: RecipeOption = Path("conanfile.py"),
+        target: RtlTarget = None,
         output: _SourceOutput = None,
     ) -> None:
         """Show the resolved RTL source list as YAML."""
@@ -129,7 +129,7 @@ def add_sources_command(
             recipe = catalog.read_recipe(path)
             if not isinstance(recipe, RtlRecipe):
                 raise InvalidPackage(f"{path} must inherit from RtlRecipe")
-            resolved = source_list(catalog, recipe, module, target=target)
+            resolved = source_list(catalog, recipe, top, target=target)
             report = source_list_yaml(resolved)
             if output is None:
                 typer.echo(report, nl=False)
@@ -166,4 +166,14 @@ def create_workspace_app(*, catalog_factory: Callable[[], Catalog] = Catalog) ->
     return app
 
 
-__all__ = ["add_lock_command", "add_sources_command", "create_workspace_app"]
+__all__ = [
+    "RecipeOption",
+    "RtlTarget",
+    "RtlTestbench",
+    "RtlTestbenchArgument",
+    "RtlTop",
+    "RtlTopArgument",
+    "add_lock_command",
+    "add_sources_command",
+    "create_workspace_app",
+]

@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 from importlib import import_module
 from pathlib import Path
+from shlex import join
 from shutil import copytree
 from unittest.mock import patch
 
 import pytest
 import yaml  # type: ignore[import-untyped]
+from rich.text import Text
 from typer import Typer
 from typer.testing import CliRunner
 
@@ -44,6 +46,55 @@ def stub_clis(monkeypatch: pytest.MonkeyPatch) -> dict[str, Typer]:
         assert isinstance(app, Typer)
         apps[team] = app
     return apps
+
+
+@pytest.mark.parametrize(
+    ("words", "expected"),
+    [
+        (["sources", "--target", "s"], ["sim", "synth"]),
+        (["sources", ""], ["soc"]),
+        (["lint", "--recipe", "{recipe}", "--target", "trace", "soc_"], ["soc_trace_tb"]),
+        (["simulate", "soc_"], ["soc_tb", "soc_trace_tb"]),
+        (
+            ["sources", "--recipe", "{recipe}", "--target", "trace", "soc_"],
+            ["soc_trace_tb"],
+        ),
+        (["simulate", "--target", "synth", ""], ["soc"]),
+        (["sources", "--target", "unknown", ""], []),
+    ],
+)
+def test_rtl_shell_completion(
+    stub_clis: dict[str, Typer],
+    monkeypatch: pytest.MonkeyPatch,
+    words: list[str],
+    expected: list[str],
+) -> None:
+    recipe = _EXAMPLE / "projects/soc/rtl/conanfile.py"
+    monkeypatch.chdir(_EXAMPLE if "{recipe}" in words else recipe.parent)
+    argv = ["vectra-stub-rtl", *(str(recipe) if word == "{recipe}" else word for word in words)]
+    result = CliRunner().invoke(
+        stub_clis["rtl"],
+        [],
+        prog_name=argv[0],
+        env={
+            "_VECTRA_STUB_RTL_COMPLETE": "complete_bash",
+            "COMP_WORDS": join(argv),
+            "COMP_CWORD": str(len(argv) - 1),
+        },
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert result.stdout.split() == expected
+    assert result.stderr == ""
+
+
+@pytest.mark.parametrize("command", ["sources", "lint", "simulate"])
+def test_stub_flow_selects_top_only_as_an_argument(
+    stub_clis: dict[str, Typer], monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    monkeypatch.chdir(_EXAMPLE / "projects/soc/rtl")
+    result = CliRunner().invoke(stub_clis["rtl"], [command, "--top", "soc"])
+    assert result.exit_code == 2, result.output
+    assert "No such option: --top" in Text.from_ansi(result.stderr).plain
 
 
 @pytest.mark.usefixtures("stub_clis")
@@ -174,24 +225,35 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
         assert package.component_kind is ComponentKind.SOFT_IP
         assert package.payload == {"stage": "rtl"}
     assert _call(
-        apps["rtl"], home, "lint", projects / "stdlib/rtl/conanfile.py", "--module", "util"
+        apps["rtl"],
+        home,
+        "lint",
+        None,
+        "--recipe",
+        str(projects / "stdlib/rtl/conanfile.py"),
+        "util",
     )["sources"] == ["util.sv"]
     assert _call(
         apps["rtl"],
         home,
         "lint",
-        projects / "irq-router/rtl/conanfile.py",
-        "--module",
+        None,
+        "--recipe",
+        str(projects / "irq-router/rtl/conanfile.py"),
         "irq_router",
     )["sources"] == ["irq_router.sv"]
-    _assert_source_names(_call(apps["rtl"], home, "lint", rtl_recipe_path), _SOC_SOURCES)
+    _assert_source_names(
+        _call(apps["rtl"], home, "lint", None, "--recipe", str(rtl_recipe_path)),
+        _SOC_SOURCES,
+    )
     physical = _call(
         apps["rtl"],
         home,
         "lint",
-        rtl_recipe_path,
+        None,
+        "--recipe",
+        str(rtl_recipe_path),
         "--physical",
-        "--module",
         "soc",
         "--target",
         "trace",
@@ -226,19 +288,19 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
 def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
     catalog = Catalog(home)
     published = registry_refs(catalog)
-    lint = _call(app, home, "lint", None, "--module", "soc", "--target", "trace")
+    lint = _call(app, home, "lint", None, "soc", "--target", "trace")
     assert lint["check"] == "lint"
     assert "stage" not in lint
     _assert_source_names(lint, _SOC_SOURCES | {"soc_trace_tb.sv"})
     assert lint["tops"] == ["soc"]
     assert lint["defines"] == ["SOC_SIM", "SOC_TRACE"]
-    ci_lint = _call(app, home, "lint", None, "--module", "soc")
+    ci_lint = _call(app, home, "lint", None, "soc")
     assert ci_lint["tops"] == ["soc"]
     assert ci_lint["defines"] == ["SOC_SYN"]
-    arbitrary_top = _call(app, home, "lint", None, "--module", "soc_trace_tb", "--target", "trace")
+    arbitrary_top = _call(app, home, "lint", None, "soc_trace_tb", "--target", "trace")
     assert arbitrary_top["tops"] == ["soc_trace_tb"]
 
-    one = _call(app, home, "simulate", None, "--module", "soc_trace_tb", "--target", "trace")
+    one = _call(app, home, "simulate", None, "soc_trace_tb", "--target", "trace")
     assert one["check"] == "simulate"
     assert "stage" not in one
     one_bench = one["testbenches"]
@@ -375,7 +437,7 @@ def _check_component_lock(reader: Catalog, projects: Path, rtl_ref: Ref) -> None
         assert reader.info(memory.ref).primary_ref == memory.ref
         top = memory.ref.component.replace("-", "_")
         assert memory.component_kind is ComponentKind.COMPILED_MEMORY
-        assert memory.metadata == RtlMetadata(top=top)
+        assert memory.metadata == RtlMetadata(top=top, release_target="model")
         assert tuple(path.name for path in memory.sources(reader).files) == (
             "stdcells.sv",
             f"{top}.sv",
@@ -643,12 +705,12 @@ def test_rtl_simulation_accepts_an_explicit_top_without_target_tops(
     project = copytree(_EXAMPLE / "projects/stdlib/rtl", tmp_path / "stdlib")
     recipe = project / "conanfile.py"
     locked_recipe(Catalog(home), recipe)
-    args = ["--conan-home", str(home), "simulate", str(recipe)]
+    args = ["--conan-home", str(home), "simulate", "--recipe", str(recipe)]
     result = CliRunner().invoke(stub_clis["rtl"], args)
 
     assert result.exit_code == 1
     assert "Select a testbench top" in result.stderr
-    explicit = _call(stub_clis["rtl"], home, "simulate", recipe, "--module", "util")
+    explicit = _call(stub_clis["rtl"], home, "simulate", None, "--recipe", str(recipe), "util")
     assert explicit["testbenches"] == {
         "util": {
             "tops": ["util"],
@@ -739,6 +801,10 @@ targets:
     assert saved.exit_code == 0, (saved.output, saved.exception)
     assert saved.stdout == ""
     assert output.read_text(encoding="utf-8") == result.stdout
+
+    result = runner.invoke(stub_clis["rtl"], [*args, "sim", "first"])
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert yaml.safe_load(result.stdout)["tops"] == ["first"]
 
     empty = runner.invoke(stub_clis["rtl"], [*args, "empty"])
     assert empty.exit_code == 0, (empty.output, empty.exception)
