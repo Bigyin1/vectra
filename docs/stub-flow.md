@@ -243,12 +243,12 @@ the Vectra repository root. The command reads the SoC RTL recipe.
 
 ```sh
 vectra-stub-rtl --conan-home path/to/conan-home lint \
-    examples/stub-flow/projects/soc/rtl/conanfile.py --physical --module soc
+    examples/stub-flow/projects/soc/rtl/conanfile.py --physical --top soc
 ```
 
 For RTL simulation, the SoC recipe sets `sim_target: sim` in `sources.yaml`.
 `simulate` uses that target's files, defines, and both testbench tops. Add
-`--module soc_tb` to select one testbench or `--target trace` to select the
+`--top soc_tb` to select one testbench or `--target trace` to select the
 trace configuration.
 
 The DFT and backend `lint` commands inspect the inputs of the selected

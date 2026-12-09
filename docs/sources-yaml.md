@@ -291,7 +291,7 @@ Use `sources.single_unit` when selecting the tool's compilation mode.
 `sources.tops` gives the target's suggested tops. The caller can supply a
 top explicitly while using the same file list.
 
-The stub RTL CLI accepts `--target` and `--module`. Its simulation command
+The stub RTL CLI accepts `--target` and `--top`. Its simulation command
 uses each of the target's tops for a separate invocation, or uses the
 explicit module selected by the caller.
 
@@ -311,6 +311,14 @@ appear in several blocks to preserve compilation order.
 
 Register this command in a flow's Typer application with
 `vectra.tools.cli.add_sources_command(app)`.
+
+Enable shell completion with `vectra-stub-rtl --install-completion`.
+The RTL commands offer declared `--target` values and `--top` values for
+the selected target. By default, `sources` and `lint` use the release
+selection and `simulate` uses the simulation selection. Completion reads only
+the local manifest. Flow commands can reuse the `RtlTarget`, `RtlTop`,
+and `RtlTestbench` option annotations from `vectra.tools.cli`. Name the recipe
+parameter `recipe` or `path`, and the target parameter `target`.
 
 Use the [JSON Schema](../schemas/sources.schema.json) in an editor that
 supports YAML schemas.
