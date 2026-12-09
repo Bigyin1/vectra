@@ -79,7 +79,6 @@ class SourcesManifest(BaseModel):
         json_schema_extra={"$schema": "https://json-schema.org/draft/2020-12/schema"},
     )
 
-    top: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] | None = None
     sources: list[Name] = Field(default_factory=lambda: ["."])
     exclude: list[Name] = Field(default_factory=list)
     incdirs: list[Name] | None = None
@@ -114,14 +113,17 @@ class SourcesManifest(BaseModel):
                 raise InvalidPackage(f"Unknown RTL target {name!r} for {field} in {path}")
         return manifest
 
-    def select(self, target: str | None, description: object) -> Target:
-        """Use the release target or common inputs when none is selected."""
-        name = self.release_target if target is None else target
-        if name is None:
+    def select(
+        self, target: str | None, description: object, *, simulation: bool = False
+    ) -> Target:
+        """Use the command's default target or common inputs when none is selected."""
+        if target is None:
+            target = self.sim_target if simulation else self.release_target
+        if target is None:
             return Target()
-        if name not in self.targets:
-            raise InvalidPackage(f"Unknown RTL target {name!r} in {description}")
-        return self.targets[name]
+        if target not in self.targets:
+            raise InvalidPackage(f"Unknown RTL target {target!r} in {description}")
+        return self.targets[target]
 
     def compilation_files(self, paths: SourcePaths, target: Target) -> tuple[Path, ...]:
         """Resolve HDL files for the selected target."""

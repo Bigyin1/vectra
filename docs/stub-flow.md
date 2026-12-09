@@ -107,8 +107,8 @@ can access files on shared storage through the same `Record.files` interface.
 
 `vectra_stub_flow.component_recipes` provides `TechnologyLibraryRecipe` and
 `CompiledMemoryRecipe`. List the model files relative to `rtl/` in
-`rtl_models`. Each SRAM example sets the model's `top` in `rtl/sources.yaml`
-and supplies a single RTL model.
+`rtl_models`. In `rtl/sources.yaml`, each SRAM example names a release target
+and lists the model's top in that target's `tops`. It supplies a single RTL model.
 
 When the models live on NFS, list their absolute paths in `rtl/sources.yaml`.
 List only the model files you want to embed in `rtl_models`. Leave it empty
@@ -151,7 +151,8 @@ for library in libraries:
 ```
 
 Memory packages provide the same properties. `memory.sources(catalog)` returns
-the source list for the top in its packaged `rtl/sources.yaml`.
+the source list for the top recorded from the release target in its packaged
+`rtl/sources.yaml`.
 
 ## Running the example
 

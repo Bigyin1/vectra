@@ -118,19 +118,6 @@
   "additionalProperties": false,
   "description": "Common compile inputs and the targets available in a repository.",
   "properties": {
-    "top": {
-      "anyOf": [
-        {
-          "minLength": 1,
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Top"
-    },
     "sources": {
       "items": {
         "minLength": 1,

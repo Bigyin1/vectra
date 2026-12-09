@@ -13,7 +13,7 @@ from conan.tools.scm import Git  # type: ignore[import-untyped]
 
 from .._internal.dependency_graph import Graph
 from .._internal.publication import PackageInput, publication_for, publish
-from .._internal.rtl.manifest import PACKAGED_SOURCES_MANIFEST, SourcesManifest
+from .._internal.rtl.manifest import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST, SourcesManifest
 from .errors import InvalidPackage
 from .records import JSON, ComponentKind, Record, Ref
 
@@ -323,33 +323,31 @@ class RtlRecipe(PackageRecipe):
     def _package_payload(self, payload: JSON = None) -> JSON:
         data = super()._package_payload(payload)
         sources = self._release_sources()
-        kind = self.component_kind
-        release_target = sources.release_target
-        if release_target is None and kind is ComponentKind.HARD_MACRO:
-            release_target = "synth"
-        if kind is not None and kind.is_macro:
-            self._validate_release_top(sources, release_target)
         rtl: dict[str, JSON] = {
             name: value
             for name, value in (
-                ("top", sources.top),
-                ("release_target", release_target),
+                ("top", self._release_top(sources)),
+                ("release_target", sources.release_target),
                 ("sim_target", sources.sim_target),
             )
             if value is not None
         }
         return {**cast(Mapping[str, JSON], data), "rtl": rtl} if rtl else data
 
-    def _validate_release_top(self, sources: SourcesManifest, target: str | None) -> None:
-        if sources.top is None:
-            raise InvalidPackage(
-                "A hard macro or compiled memory requires a fixed RTL top in sources.yaml"
-            )
-        selected = sources.targets.get(target) if target is not None else None
-        if selected is not None and selected.tops and selected.tops != [sources.top]:
-            raise InvalidPackage(
-                f"Release target {target!r} must use top {sources.top!r} from sources.yaml"
-            )
+    def _release_top(self, sources: SourcesManifest) -> str | None:
+        tops = sources.select(None, SOURCES_MANIFEST).tops
+        kind = self.component_kind
+        if kind is not None and kind.is_macro:
+            if sources.release_target is None:
+                raise InvalidPackage(
+                    f"A hard macro or compiled memory requires release_target in {SOURCES_MANIFEST}"
+                )
+            if len(tops) != 1:
+                raise InvalidPackage(
+                    f"Release target {sources.release_target!r} must declare exactly one RTL top "
+                    f"in {SOURCES_MANIFEST}"
+                )
+        return tops[0] if len(tops) == 1 else None
 
     def _release_sources(self) -> SourcesManifest:
         root = Path(self.recipe_folder).resolve()

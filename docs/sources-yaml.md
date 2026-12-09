@@ -36,31 +36,34 @@ All relative paths, including those in targets and globs, start in the
 directory containing `sources.yaml`. Absolute paths and globs can point to
 shared models and include directories. Include directory globs select directories.
 
-## Top module
+## Top modules
 
-Set `top` at the root of `sources.yaml` to name the default design top.
-A hard macro requires it in its working source manifest. A compiled memory
-requires it in the packaged `rtl/sources.yaml`. Vectra records the name in
-the published RTL metadata for downstream stages. If the release target
-also declares `tops`, it must list that same top alone.
+Declare tool entry points in each target's `tops` list. A hard macro names
+its `release_target` in the working source manifest. A compiled memory names
+it in the packaged `rtl/sources.yaml`. Each of these release targets must
+declare exactly one top. Vectra records that name as `rtl.top` in the published
+package metadata for downstream stages.
 
 ```yaml
-top: soc
 sources: [rtl]
+release_target: synth
 sim_target: sim
 targets:
+  synth:
+    tops: [soc]
   sim:
     sources:
       add: [tb]
     tops: [soc_tb, bus_tb]
 ```
 
-Soft IP and technology libraries can omit `top`. Target `tops` selects
-testbenches for simulation. When resolving a source list, Vectra checks the
-selected target's `tops`, or the default `top`, against that component's
-selected files. It also checks literal includes, explicit `vlibs` files and
-`<top>.v` or `<top>.sv` in `vlibs` directories. This check looks for literal
-declarations. The EDA tool evaluates macros and elaborates the design.
+Soft IP and technology libraries can omit `tops`. In this example,
+`lint` and `sources` use `soc`, and `simulate` runs each of `soc_tb`
+and `bus_tb` separately. When resolving a source list, Vectra checks the
+selected target's declared `tops` against that component's selected files.
+It also checks literal includes, explicit `vlibs` files and `<top>.v` or
+`<top>.sv` in `vlibs` directories. This check looks for literal declarations.
+The EDA tool evaluates macros and elaborates the design.
 
 ## Include directories
 
@@ -214,9 +217,9 @@ and use the default source discovery.
 
 ## Targets
 
-Targets are optional. Each target can change `sources`, `incdirs`, and `vlibs`
-independently, add compiler defines, and suggest one or more tops. A simulation
-target can name several testbench tops.
+Each target can change `sources`, `incdirs`, and `vlibs` independently, add
+compiler defines, and declare one or more tops. A simulation target can name
+several testbench tops.
 
 ```yaml
 sources: [rtl]
@@ -253,14 +256,15 @@ targets:
 - Target `defines` join the common defines.
 
 `release_target` selects the inputs for the RTL release, lint, and ordinary
-source lists. Hard macros default to `synth`, which uses the common sources
-when the manifest has no `synth` target. Other components use the common
-sources when there is no release target.
+source lists. Hard macros and compiled memories must name a release target.
+Other components use the common sources when there is no release target.
 
-`sim_target` selects the root project's target for `simulate`. When omitted,
-simulation uses the release selection. An explicit `--target` overrides the
-default for a local invocation. Each dependency uses its own release inputs,
-including when the consumer runs a simulation.
+`sim_target` selects the root project's default target for `simulate`.
+When it is omitted, choose a target with `--target`, or pass a positional top
+to simulate with the common inputs. Local `sources`, `lint`, and `simulate`
+accept any declared `--target`, including in a hard macro or compiled memory
+checkout. Each dependency uses its own release inputs, including when the
+consumer runs a simulation.
 
 Vectra records both target names in the RTL package metadata when they are
 set.
@@ -288,7 +292,7 @@ hdl_arguments = [str(path) for path in sources.files]
 
 Pass `sources.incdirs`, `sources.defines`, `sources.vlibs`, and the selected top to the tool.
 Use `sources.single_unit` when selecting the tool's compilation mode.
-`sources.tops` gives the target's suggested tops. The caller can supply a
+`sources.tops` gives the selected target's declared tops. The caller can supply a
 top explicitly while using the same file list.
 
 The stub RTL CLI accepts `--target` and a positional top. Its simulation

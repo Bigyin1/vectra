@@ -58,7 +58,7 @@ def stub_clis(monkeypatch: pytest.MonkeyPatch) -> dict[str, Typer]:
             ["sources", "--recipe", "{recipe}", "--target", "trace", "soc_"],
             ["soc_trace_tb"],
         ),
-        (["simulate", "--target", "synth", ""], []),
+        (["simulate", "--target", "synth", ""], ["soc"]),
         (["sources", "--target", "unknown", ""], []),
     ],
 )
@@ -436,7 +436,7 @@ def _check_component_lock(reader: Catalog, projects: Path, rtl_ref: Ref) -> None
         assert reader.info(memory.ref).primary_ref == memory.ref
         top = memory.ref.component.replace("-", "_")
         assert memory.component_kind is ComponentKind.COMPILED_MEMORY
-        assert memory.metadata == RtlMetadata(top=top)
+        assert memory.metadata == RtlMetadata(top=top, release_target="model")
         assert tuple(path.name for path in memory.sources(reader).files) == (
             "stdcells.sv",
             f"{top}.sv",

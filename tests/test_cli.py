@@ -35,7 +35,13 @@ def unavailable_catalog() -> Catalog:
 
 def test_flow_can_choose_a_top_option(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "sources.yaml").write_text(
-        "top: design\nsim_target: sim\ntargets:\n  sim:\n    tops: [design_tb]\n",
+        """\
+release_target: synth
+sim_target: sim
+targets:
+  synth: {tops: [design]}
+  sim: {tops: [design_tb]}
+""",
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)

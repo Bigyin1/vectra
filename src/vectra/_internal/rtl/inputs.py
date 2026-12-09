@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from ...api.errors import InvalidPackage
 from ...api.recipes import RtlRecipe
-from ...api.records import ComponentKind, Record, Ref
+from ...api.records import Record, Ref
 from ...api.rtl import SourceList
 from ..dependency_graph import Graph
 from .manifest import (
@@ -41,17 +41,14 @@ def resolve_sources(
     recipe: PackageRecipe | None = None,
 ) -> SourceList:
     sources = _collect_sources(graph, target, exclude_macros=exclude_macros, recipe=recipe)
-    payload = recipe._package_payload() if recipe is not None else graph.record.payload
-    configuration = read_rtl_metadata(payload)
-    default = configuration.top if configuration is not None else None
-    tops: tuple[str, ...]
-    if recipe is None and _is_macro_primary(graph.record):
-        if top is not None and top != default:
-            raise InvalidPackage(f"Hard macro {graph.root_ref} fixes RTL top {default!r}")
-        tops = (default,) if default is not None else ()
-    else:
-        tops = (top,) if top is not None else sources.tops or ((default,) if default else ())
-    return replace(sources, tops=tops)
+    if top is None:
+        return sources
+    if recipe is None and _is_macro_primary(graph.record) and sources.tops != (top,):
+        fixed_top = sources.tops[0]
+        raise InvalidPackage(
+            f"Hard macro or compiled memory {graph.root_ref} fixes RTL top {fixed_top!r}"
+        )
+    return replace(sources, tops=(top,))
 
 
 def resolve_testbenches(
@@ -108,7 +105,7 @@ def _merge_sources(
         incdirs=tuple(dict.fromkeys(incdirs)),
         defines=_merge_defines(defines),
         macros=macros,
-        tops=tuple(dict.fromkeys(project.target.tops)),
+        tops=project.tops,
         single_unit=project.manifest.single_unit,
         package_files=tuple(dict.fromkeys(package_files)),
         vlibs=tuple(dict.fromkeys(vlibs)),
@@ -174,29 +171,19 @@ def _rtl_children(graph: Graph, ref: Ref) -> tuple[Record, ...]:
 def _working_sources(
     recipe: PackageRecipe, target: str | None, *, simulation: bool
 ) -> _SourceSelection:
-    configuration = read_rtl_metadata(recipe._package_payload())
-    if target is None and configuration is not None:
-        target = configuration.sim_target if simulation else None
-        target = target or configuration.release_target
     models: tuple[Path, ...]
     if recipe.track_sources:
         root = Path(recipe.recipe_folder).resolve()
         manifest, models = SourcesManifest.load(root), ()
     else:
         root, manifest, models = _packaged_sources(recipe._package_ref, recipe._declared_files())
-    selected = _select_target(
-        manifest,
-        target,
-        recipe._package_ref,
-        fixed=recipe.component_kind is ComponentKind.HARD_MACRO,
-    )
+    selected = manifest.select(target, recipe._package_ref, simulation=simulation)
     return _SourceSelection(
         root,
         manifest,
         selected,
         models,
         recipe if isinstance(recipe, RtlRecipe) else None,
-        manifest.top,
     )
 
 
@@ -208,31 +195,33 @@ def _declared_sources(graph: Graph, record: Record, target: str | None = None) -
         from_checkout = (
             recipe.track_sources if recipe is not None else not is_rtl_model_package(record)
         )
-    configuration = read_rtl_metadata(record.payload)
-    default = configuration.release_target if configuration is not None else None
-    if target is not None and _is_macro_primary(record) and target != default:
-        raise InvalidPackage(f"Hard macro {record.ref} fixes RTL target {default!r}")
+    target, fixed_top = _published_target(record, target)
     if not from_checkout:
         root, manifest, models = _packaged_sources(record.ref, record.files)
     else:
         root = graph.recipe_source_directory(record)
         manifest, models = SourcesManifest.load(root), ()
-    selected = _select_target(
-        manifest,
-        target if target is not None else default,
-        record.ref,
-        fixed=record.component_kind is ComponentKind.HARD_MACRO,
-    )
-    top = configuration.top if configuration and configuration.top is not None else manifest.top
-    return _SourceSelection(root, manifest, selected, models, recipe, top)
+    selected = manifest.select(target, record.ref)
+    return _SourceSelection(root, manifest, selected, models, recipe, fixed_top)
 
 
-def _select_target(
-    manifest: SourcesManifest, target: str | None, ref: Ref, *, fixed: bool
-) -> Target:
-    if fixed and target == "synth":
-        return manifest.targets.get("synth", Target())
-    return manifest.select(target, ref)
+def _published_target(record: Record, target: str | None) -> tuple[str | None, str | None]:
+    configuration = read_rtl_metadata(record.payload)
+    if not _is_macro_primary(record):
+        if target is None and configuration is not None:
+            target = configuration.release_target
+        return target, None
+    if configuration is None or configuration.release_target is None or configuration.top is None:
+        raise InvalidPackage(
+            f"Hard macro or compiled memory {record.ref} requires a published RTL release "
+            "target and top"
+        )
+    if target is not None and target != configuration.release_target:
+        raise InvalidPackage(
+            f"Hard macro or compiled memory {record.ref} fixes RTL target "
+            f"{configuration.release_target!r}"
+        )
+    return configuration.release_target, configuration.top
 
 
 @dataclass(frozen=True)
@@ -242,7 +231,13 @@ class _SourceSelection:
     target: Target
     models: tuple[Path, ...]
     recipe: RtlRecipe | None
-    top: str | None
+    fixed_top: str | None = None
+
+    @property
+    def tops(self) -> tuple[str, ...]:
+        if self.fixed_top is not None:
+            return (self.fixed_top,)
+        return tuple(dict.fromkeys(self.target.tops))
 
     def _source_variables(self) -> Mapping[str, str]:
         if self.recipe is None:
@@ -279,7 +274,7 @@ class _SourceSelection:
             package_files=package_files,
             incdirs=manifest.include_dirs(paths, target, models=self.models),
             defines=tuple(manifest.defines + target.defines),
-            tops=tuple(dict.fromkeys(target.tops)) or ((self.top,) if self.top else ()),
+            tops=self.tops,
             vlibs=manifest.verilog_libraries(paths, target),
         )
 

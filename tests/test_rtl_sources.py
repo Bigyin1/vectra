@@ -289,6 +289,26 @@ def test_target_replacement_controls_discovered_packages(
         rtl.source_list(catalog, recipe, target="missing")
 
 
+def test_simulation_without_default_target_uses_common_inputs_for_an_explicit_top(
+    project: tuple[Catalog, RtlRecipe],
+) -> None:
+    catalog, recipe = project
+    (recipe.lockfile.parent / "sources.yaml").write_text(_MANIFEST + "release_target: minimal\n")
+    release = rtl.source_list(catalog, recipe)
+    assert release.tops == ("model",)
+    with pytest.raises(InvalidPackage, match="Select a testbench top"):
+        rtl.testbench_sources(catalog, recipe)
+    common = rtl.testbench_sources(catalog, recipe, "implementation")["implementation"]
+    assert common.tops == ("implementation",)
+    assert tuple(path.name for path in common.files) == (
+        "z_pkg.sv",
+        "a_pkg.sv",
+        "implementation.sv",
+        "unrelated.sv",
+    )
+    assert rtl.testbench_sources(catalog, recipe, target="minimal") == {"model": release}
+
+
 def test_declared_tops_must_be_in_the_selected_sources(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
@@ -297,10 +317,12 @@ def test_declared_tops_must_be_in_the_selected_sources(tmp_path: Path) -> None:
         root,
         {
             "sources.yaml": """\
-top: design
 sources: [design.sv]
 incdirs: [include]
+release_target: synth
 targets:
+  synth:
+    tops: [design]
   sim:
     sources: [bench.sv]
     tops: [bench, design, unused]
@@ -352,7 +374,9 @@ targets:
     sources = rtl.source_list(catalog, recipe)
     assert sources.tops == ("selected", "included", "bundled", "model")
     assert sources.files == (root / "wrapper.sv", root / "selected.svh")
-    assert tuple(rtl.testbench_sources(catalog, recipe)) == sources.tops
+    with pytest.raises(InvalidPackage, match="Select a testbench top"):
+        rtl.testbench_sources(catalog, recipe)
+    assert tuple(rtl.testbench_sources(catalog, recipe, target="sim")) == sources.tops
 
 
 def test_conflicting_defines_warn_and_preserve_tool_arguments(
@@ -595,7 +619,7 @@ endpackage
 @pytest.mark.parametrize(
     ("manifest", "key", "line"),
     [
-        ("top: first\ntop: second\n", "top", 2),
+        ("sources: [first.sv]\nsources: [second.sv]\n", "sources", 2),
         ("targets:\n  sim: {defines: [SIM]}\n  'sim': {tops: [tb]}\n", "sim", 3),
         ("targets:\n  sim:\n    sources: {add: [a.sv], add: [b.sv]}\n", "add", 3),
     ],
@@ -689,9 +713,10 @@ targets:
         rtl.source_list(catalog, recipe, target="missing")
 
 
-def test_source_manifest_rejects_default_target(tmp_path: Path) -> None:
-    (tmp_path / "sources.yaml").write_text("default_target: synth\ntargets: {synth: {}}\n")
-    with pytest.raises(InvalidPackage, match=r"default_target\s+Extra inputs"):
+@pytest.mark.parametrize(("field", "value"), [("default_target", "synth"), ("top", "design")])
+def test_source_manifest_rejects_legacy_fields(tmp_path: Path, field: str, value: str) -> None:
+    (tmp_path / "sources.yaml").write_text(f"{field}: {value}\ntargets: {{synth: {{}}}}\n")
+    with pytest.raises(InvalidPackage, match=rf"{field}\s+Extra inputs"):
         SourcesManifest.load(tmp_path)
 
 

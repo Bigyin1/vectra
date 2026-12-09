@@ -39,15 +39,11 @@ def _top_names(ctx: typer.Context, *, simulation: bool) -> list[str]:
     if manifest is None:
         return []
     target = ctx.params.get("target")
-    if target is None and simulation:
-        target = manifest.sim_target
     try:
-        selected = manifest.select(target, SOURCES_MANIFEST)
+        selected = manifest.select(target, SOURCES_MANIFEST, simulation=simulation)
     except InvalidPackage:
         return []
-    if selected.tops:
-        return selected.tops
-    return [manifest.top] if not simulation and manifest.top is not None else []
+    return selected.tops
 
 
 def _complete_top(ctx: typer.Context, incomplete: str) -> list[str]:

@@ -1,1 +1,4 @@
-top: sram_256x32
+release_target: model
+targets:
+  model:
+    tops: [sram_256x32]
