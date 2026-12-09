@@ -45,8 +45,8 @@ flowchart LR
 
 ## Build your own flow
 
-1. Define the RTL component in `conanfile.py`. Use `sources.yaml` to list
-   common HDL inputs and any target-specific files, defines, or tops.
+1. Define the RTL component in `conanfile.py`. Use `sources.yaml` to customize
+   File Sets and declare tops and defines for the targets that need them.
 2. Declare the outputs of previous stages in `upstream` and add stage-specific
    dependencies such as shared Tcl scripts.
 3. Resolve inputs with Vectra in your Python CLI and pass them to the tools.

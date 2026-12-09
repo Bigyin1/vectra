@@ -49,9 +49,9 @@ def test_published_rtl_metadata_rejects_malformed_fields(data: JSON) -> None:
 @pytest.mark.parametrize(
     ("manifest", "message"),
     [
-        ("targets: {synth: {tops: [macro]}}\n", "release_target"),
-        ("release_target: synth\ntargets: {synth: {}}\n", "exactly one"),
-        ("release_target: synth\ntargets: {synth: {tops: [a, b]}}\n", "exactly one"),
+        ("targets: {synthesis: {tops: [macro]}, fpga: {tops: [other]}}\n", "exactly one"),
+        ("targets: {synthesis: {}}\n", "exactly one"),
+        ("targets: {synthesis: {tops: [a, b]}}\n", "exactly one"),
     ],
 )
 def test_rtl_recipe_validates_its_macro_top(tmp_path: Path, manifest: str, message: str) -> None:
@@ -75,15 +75,14 @@ def test_published_rtl_source_lists_use_recipe_dependencies(
                 Ref("ip.macro/1.0"), "    component_kind = ComponentKind.HARD_MACRO\n"
             ),
             "sources.yaml": """\
-sources: [rtl]
-release_target: production
-sim_target: sim
+filesets: {rtl: {discover: [rtl]}, testbench: {discover: [tb.sv]}}
 targets:
-  production:
+  synthesis: &macro
     defines: [MACRO_RELEASE]
     tops: [macro]
+  verify: *macro
   sim:
-    sources: [tb.sv]
+    filesets: [testbench]
     tops: [macro_tb]
 """,
             "rtl/macro_impl.sv": "module macro; endmodule\n",
@@ -93,7 +92,7 @@ targets:
     git_upstream(macro, tmp_path / "macro.git")
     recipe = locked_recipe(catalog, macro / "conanfile.py", commit=True)
     assert isinstance(recipe, RtlRecipe)
-    assert source_list(catalog, recipe).tops == ("macro",)
+    assert source_list(catalog, recipe, target="synthesis").tops == ("macro",)
     local = source_list(catalog, recipe, target="sim")
     assert local.tops == ("macro_tb",) and local.files == (macro / "tb.sv",)
     assert resolve_benches(catalog, recipe)["macro_tb"].files == (macro / "tb.sv",)
@@ -101,16 +100,15 @@ targets:
     rtl = RtlPackage(catalog.info(published.ref))
     assert rtl.ref == published.ref and rtl.source is None
     assert rtl.component_kind is ComponentKind.HARD_MACRO
-    assert rtl.metadata == RtlMetadata(top="macro", release_target="production", sim_target="sim")
+    assert rtl.metadata == RtlMetadata(top="macro")
     assert published.payload == {
         "stage": "rtl",
-        "rtl": {"top": "macro", "release_target": "production", "sim_target": "sim"},
+        "rtl": {"top": "macro"},
     }
-    assert rtl.sources(catalog).files[0].name == "macro_impl.sv"
-    with pytest.raises(InvalidPackage, match="fixes RTL target"):
-        rtl.sources(catalog, target="sim")
+    assert rtl.sources(catalog, target="synthesis").files[0].name == "macro_impl.sv"
+    assert rtl.sources(catalog, target="verify").tops == ("macro",)
     with pytest.raises(InvalidPackage, match="fixes RTL top"):
-        rtl.sources(catalog, "other")
+        rtl.sources(catalog, "other", target="synthesis")
     assert RtlPackage(catalog.get_with_sources(published.ref)).source is not None
 
     consumer = tmp_path / "consumer"
@@ -119,20 +117,22 @@ targets:
     )
     (consumer / "soc.sv").write_text("module soc; macro u_macro(); endmodule\n")
     project = locked_recipe(catalog, path)
-    assert tuple(path.name for path in source_list(catalog, project, "soc").files) == (
+    assert tuple(
+        path.name for path in source_list(catalog, project, "soc", target="synthesis").files
+    ) == (
         "macro_impl.sv",
         "soc.sv",
     )
-    (consumer / "sources.yaml").write_text("sources: [.]\ntargets: {sim: {defines: [SIM]}}\n")
+    (consumer / "sources.yaml").write_text(
+        "filesets: {rtl: {discover: [.]}}\ntargets: {sim: {defines: [SIM]}}\n"
+    )
     selected = source_list(catalog, project, "soc", target="sim")
     assert tuple(path.name for path in selected.files) == ("macro_impl.sv", "soc.sv")
     assert selected.defines == ("MACRO_RELEASE", "SIM")
 
-    (consumer / "sources.yaml").write_text(
-        "release_target: synth\ntargets: {synth: {tops: [macro]}}\n"
-    )
+    (consumer / "sources.yaml").write_text("targets: {synthesis: {tops: [macro]}}\n")
     with pytest.raises(InvalidPackage, match=r"No RTL declarations for 'macro'.*ip\.soc/1\.0"):
-        source_list(catalog, project)
+        source_list(catalog, project, target="synthesis")
 
 
 @pytest.mark.conan_remote
@@ -153,11 +153,10 @@ def test_macro_model_and_parameterized_soft_ip_under_consumer_mode_flags(
             "model.sv": "module cpu(output wire ready); assign ready = 1'b1; endmodule\n",
             "test_model.sv": "module cpu(output wire ready); assign ready = 1'b0; endmodule\n",
             "sources.yaml": """\
-sources: [model.sv]
-release_target: synth
+filesets: {rtl: {discover: [model.sv]}, test-model: {discover: [test_model.sv]}}
 targets:
-  synth: {tops: [cpu]}
-  sim: {sources: [test_model.sv]}
+  synthesis: {tops: [cpu]}
+  sim: {filesets: [test-model]}
 """,
         },
     )
@@ -179,7 +178,9 @@ targets:
     recipe_path = write_rtl_recipe(
         consumer, Ref("ip.test/1.0"), '    requires_packages = ("ip.cpu/1.0", "ip.width/1.0")\n'
     )
-    (consumer / "sources.yaml").write_text("sources: [.]\ntargets: {sim: {defines: [SIM]}}\n")
+    (consumer / "sources.yaml").write_text(
+        "filesets: {rtl: {discover: [.]}}\ntargets: {sim: {defines: [SIM]}}\n"
+    )
     (consumer / "tb.sv").write_text("""
 module tb;
   wire ready;
@@ -196,7 +197,7 @@ endmodule
 """)
     recipe = locked_recipe(catalog, recipe_path)
     executable = str(tmp_path / "simulation")
-    for target, defines in ((None, ()), ("sim", ("SIM",))):
+    for target, defines in (("synthesis", ()), ("sim", ("SIM",))):
         sources = source_list(catalog, recipe, "tb", target=target)
         assert sources.defines == defines
         flags = [f"-D{define}" for define in sources.defines]
@@ -222,17 +223,15 @@ def macro_project(conan_server: LocalServer, tmp_path: Path) -> tuple[Sandbox, P
         Ref("ip.macro.rtl.default/1.0"),
         sources={
             "sources.yaml": """\
-defines: [MACRO_DETAIL]
-release_target: synth
 targets:
-  synth: {tops: [macro]}
+  synthesis: {tops: [macro], defines: [MACRO_DETAIL]}
 """,
             "macro.sv": "module macro; private priv(); shared common(); endmodule\n",
             "private.sv": "module private; endmodule\n",
         },
     )
     macro.component_kind = ComponentKind.HARD_MACRO
-    macro.payload = {"rtl": {"top": "macro", "release_target": "synth"}}
+    macro.payload = {"rtl": {"top": "macro"}}
     release = env.publish(macro, dependencies=(shared.ref,))
     consumer = tmp_path / "soc"
     dependencies = (str(release.ref), str(shared.ref))
@@ -252,7 +251,7 @@ def test_source_list_cuts_macro_branches_and_keeps_shared_modules(
     env, project, macro = macro_project
     reader = env.new_catalog()
     with patch.object(reader._client, "install", wraps=reader._client.install) as fetch:
-        abstract = source_list(reader, project, "soc", exclude_macros=True)
+        abstract = source_list(reader, project, "soc", exclude_macros=True, target="synthesis")
     assert tuple(path.name for path in abstract.files) == (
         "shared.sv",
         "only_macro.sv",
@@ -263,11 +262,11 @@ def test_source_list_cuts_macro_branches_and_keeps_shared_modules(
     assert not abstract.defines and abstract.macros == (macro,)
     assert not any(call.args[1].get(str(macro)) for call in fetch.call_args_list)
 
-    other = source_list(reader, project, "unrelated", exclude_macros=True)
+    other = source_list(reader, project, "unrelated", exclude_macros=True, target="synthesis")
     assert other.files == abstract.files
     assert other.macros == abstract.macros
     assert other.tops == ("unrelated",)
-    full = source_list(reader, project, "soc")
+    full = source_list(reader, project, "soc", target="synthesis")
     assert tuple(path.name for path in full.files) == (
         "shared.sv",
         "macro.sv",
@@ -296,7 +295,7 @@ def test_macro_artifacts_follow_exact_rtl_lineage_and_download_only_selected_bin
     )
     env.publish(env.package(Ref("ip.macro.be.lib-lef/2.0"), files={"wrong.lef": "another version"}))
     reader = env.new_catalog()
-    sources = source_list(reader, project, "only_macro", exclude_macros=True)
+    sources = source_list(reader, project, "only_macro", exclude_macros=True, target="synthesis")
     with patch.object(reader._client, "run", wraps=reader._client.run) as commands:
         (selected,) = sources.macros
         artifact = reader.get_result(selected, abstract.ref.without_revision())

@@ -1,6 +1,4 @@
 # yaml-language-server: $schema=../../../../../schemas/sources.schema.json
-sources: [.]
-release_target: synth
 targets:
-  synth:
+  synthesis:
     tops: [cpu]

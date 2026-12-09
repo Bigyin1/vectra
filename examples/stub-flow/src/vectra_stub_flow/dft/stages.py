@@ -4,7 +4,7 @@ from functools import cached_property
 from pathlib import Path
 
 from vectra.api.records import JSON
-from vectra.api.rtl import RtlPackage, SourceList
+from vectra.api.rtl import RtlPackage, RtlTarget, SourceList
 
 from ..be.packages import BackendResultPackage, NetlistPackage
 from ..packages import OutputKind
@@ -22,7 +22,9 @@ class DftInsertionStage(StageContext):
     def rtl_sources(self) -> SourceList:
         """Resolve sources from the direct RTL input to insertion."""
         rtl = self.upstream_package(RtlPackage)
-        return rtl.sources(self._catalog, exclude_macros=True, lockfile=self.lockfile)
+        return rtl.sources(
+            self._catalog, target=RtlTarget.SYNTHESIS, exclude_macros=True, lockfile=self.lockfile
+        )
 
     def _extra_input_metadata(self) -> dict[str, JSON]:
         return {"sources": [path.name for path in self.rtl_sources.files]}

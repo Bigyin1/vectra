@@ -1,4 +1,3 @@
-release_target: model
 targets:
-  model:
+  synthesis:
     tops: [sram_512x64]

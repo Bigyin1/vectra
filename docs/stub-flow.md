@@ -107,8 +107,8 @@ can access files on shared storage through the same `Record.files` interface.
 
 `vectra_stub_flow.component_recipes` provides `TechnologyLibraryRecipe` and
 `CompiledMemoryRecipe`. List the model files relative to `rtl/` in
-`rtl_models`. In `rtl/sources.yaml`, each SRAM example names a release target
-and lists the model's top in that target's `tops`. It supplies a single RTL model.
+`rtl_models`. In `rtl/sources.yaml`, each SRAM example declares its logical
+top in `targets.synthesis.tops` and supplies one RTL model.
 
 When the models live on NFS, list their absolute paths in `rtl/sources.yaml`.
 List only the model files you want to embed in `rtl_models`. Leave it empty
@@ -147,12 +147,12 @@ memories = CompiledMemoryPackage.for_rtl(catalog, rtl, lockfile=recipe.lockfile)
 
 for library in libraries:
     liberty, lef, gds = library.liberty, library.lef, library.gds
-    models = library.sources(catalog, "demo_inverter")
+    models = library.sources(catalog, "demo_inverter", target="verify")
 ```
 
-Memory packages provide the same properties. `memory.sources(catalog)` returns
-the source list for the top recorded from the release target in its packaged
-`rtl/sources.yaml`.
+Memory packages provide the same properties.
+`memory.sources(catalog, target="verify")` returns the verification inputs for
+the logical top recorded at publication.
 
 ## Running the example
 
@@ -247,11 +247,10 @@ vectra-stub-rtl --conan-home path/to/conan-home lint \
     --recipe examples/stub-flow/projects/soc/rtl/conanfile.py soc --physical
 ```
 
-For RTL simulation, the SoC recipe sets `sim_target: sim` in `sources.yaml`.
-`simulate` uses that target's files, defines, and both testbench tops. Use
-`simulate soc_tb` to select one testbench. Add
-`--target trace` to select the trace configuration. For a recipe outside the
-current directory, use `simulate --recipe path/to/conanfile.py soc_tb`.
+For RTL simulation, `simulate` uses the SoC's `sim` files and defines and
+discovers both testbench tops from their filenames. The SoC's dependencies
+use `verify`. Run `simulate soc_tb` to select one testbench. For a recipe
+outside the current directory, use `simulate --recipe path/to/conanfile.py soc_tb`.
 
 The DFT and backend `lint` commands inspect the inputs of the selected
 stage. Each tool stub receives inputs from its stage context and returns

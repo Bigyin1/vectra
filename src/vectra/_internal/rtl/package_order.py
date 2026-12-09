@@ -2,28 +2,28 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
+from collections.abc import Collection, Mapping
 from graphlib import CycleError, TopologicalSorter
 from heapq import heapify, heappop, heappush
 from pathlib import Path
 from typing import cast
 
 from ...api.errors import InvalidPackage
-from .syntax import read_source, source_tokens
+from ...api.records import Ref
+from .syntax import read_source, source_tokens, unconditional_definitions, unit_name
 
 
 def _declared_and_referenced(path: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
     text = read_source(path)
-    if "package" not in text:
+    if "package" not in text and "::" not in text:
         return (), ()
-
     tokens = tuple(source_tokens(text))
     declarations = tuple(
-        (third if second in ("automatic", "static") else second).removeprefix("\\")
-        for first, second, third in zip(tokens, tokens[1:], tokens[2:], strict=False)
-        if first == "package"
+        name
+        for index, keyword in enumerate(tokens)
+        if keyword == "package" and (name := unit_name(iter(tokens[index + 1 : index + 3])))
     )
-    if not declarations:
-        return (), ()
     references = tuple(
         name.removeprefix("\\")
         for previous, name, following in zip(("", *tokens), tokens, tokens[1:], strict=False)
@@ -32,34 +32,53 @@ def _declared_and_referenced(path: Path) -> tuple[tuple[str, ...], tuple[str, ..
     return declarations, references
 
 
-def order_package_files(files: tuple[Path, ...]) -> tuple[Path, ...]:
-    """Select package files from the sources and place providers before their users."""
-    providers: dict[str, Path] = {}
+def order_sources(
+    files: tuple[Path, ...], *, header_suffixes: Collection[str]
+) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
+    """Keep package providers before users, preserving input order where possible."""
+    candidates: dict[str, set[Path]] = defaultdict(set)
     references: dict[Path, tuple[str, ...]] = {}
     for path in files:
         declarations, used = _declared_and_referenced(path)
-        if not declarations:
-            continue
         references[path] = used
         for package in declarations:
-            provider = providers.setdefault(package, path)
-            if provider != path:
-                raise InvalidPackage(
-                    f"SystemVerilog package {package!r} is declared in both {provider} and {path}. "
-                    "Put alternative definitions in separate targets in sources.yaml. "
-                    "Use targets.<name>.sources.exclude to keep one definition per target."
-                )
+            candidates[package].add(path)
 
-    if len(references) <= 1:
-        return tuple(references)
-
+    # Guarded headers can declare packages. Only use unambiguous providers for ordering.
+    providers = {name: next(iter(paths)) for name, paths in candidates.items() if len(paths) == 1}
+    packages = {path for paths in candidates.values() for path in paths}
+    leading = tuple(
+        path for path in files if path.suffix in header_suffixes and path not in packages
+    )
     dependencies = {
         path: tuple(
             providers[name] for name in names if name in providers and providers[name] != path
         )
         for path, names in references.items()
+        if path not in leading
     }
-    return _topological_order(dependencies)
+    ordered = (*leading, *_topological_order(dependencies))
+    return ordered, tuple(path for path in ordered if path in packages)
+
+
+def validate_unique_definitions(blocks: Mapping[Ref, tuple[Path, ...]]) -> None:
+    """Report unambiguous duplicate definitions across the compiled inputs."""
+    definitions: dict[tuple[str, str], tuple[Ref, Path]] = {}
+    scanned: set[Path] = set()
+    for ref, path in ((ref, path) for ref, files in blocks.items() for path in files):
+        if path in scanned:
+            continue
+        scanned.add(path)
+        for kind, name in unconditional_definitions(read_source(path)):
+            previous = definitions.get((kind, name))
+            if previous is not None:
+                old_ref, old_path = previous
+                raise InvalidPackage(
+                    f"Duplicate SystemVerilog {kind} {name!r}: "
+                    f"{old_ref} ({old_path}) and {ref} ({path}). "
+                    "Select one definition with File Sets in sources.yaml."
+                )
+            definitions[kind, name] = ref, path
 
 
 def _topological_order(dependencies: dict[Path, tuple[Path, ...]]) -> tuple[Path, ...]:

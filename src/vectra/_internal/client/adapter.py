@@ -151,6 +151,7 @@ class ConanClient(ConanCommands):
         sources: Mapping[str, bool],
         *,
         lockfile: Path | None = None,
+        options: tuple[str, ...] = (),
     ) -> NativeGraph:
         """Install selected references without generating consumer files."""
         source_args = tuple(
@@ -170,6 +171,7 @@ class ConanClient(ConanCommands):
                 "*:tools.build:download_source=False",
                 *source_args,
                 "--envs-generation=false",
+                *(flag for option in options for flag in ("-o:h", option)),
                 *self.source_args,
             ),
         )

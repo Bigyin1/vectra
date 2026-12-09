@@ -14,6 +14,7 @@ from conan.tools.scm import Git  # type: ignore[import-untyped]
 from .._internal.dependency_graph import Graph
 from .._internal.publication import PackageInput, publication_for, publish
 from .._internal.rtl.manifest import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST, SourcesManifest
+from ._rtl_configuration import RtlTarget
 from .errors import InvalidPackage
 from .records import JSON, ComponentKind, Record, Ref
 
@@ -244,6 +245,8 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             "requires": list(publication.requirements),
             "vectra": publication.metadata,
         }
+        if type(self).options:
+            data["configurable"] = True
         if (source := publication.record.source) is not None:
             git = Git(self, str(source))
             url, commit = git.get_url_and_commit(repository=True)
@@ -263,7 +266,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             Git(self, "source").checkout_from_conandata_coordinates()
 
     def package_id(self) -> None:
-        """Use a single Conan package ID per recipe revision."""
+        """Let the package's own Conan options select its binary."""
         self.info.requires.clear()
 
     def package(self) -> None:
@@ -322,32 +325,28 @@ class RtlRecipe(PackageRecipe):
 
     def _package_payload(self, payload: JSON = None) -> JSON:
         data = super()._package_payload(payload)
+        if isinstance(data, Mapping) and "rtl" in data:
+            raise InvalidPackage("RtlRecipe reserves the 'rtl' payload field for sources.yaml")
         sources = self._release_sources()
-        rtl: dict[str, JSON] = {
-            name: value
-            for name, value in (
-                ("top", self._release_top(sources)),
-                ("release_target", sources.release_target),
-                ("sim_target", sources.sim_target),
-            )
-            if value is not None
-        }
-        return {**cast(Mapping[str, JSON], data), "rtl": rtl} if rtl else data
+        top = self._release_top(sources)
+        return {**cast(Mapping[str, JSON], data), "rtl": {"top": top}} if top else data
 
     def _release_top(self, sources: SourcesManifest) -> str | None:
-        tops = sources.select(None, SOURCES_MANIFEST).tops
         kind = self.component_kind
-        if kind is not None and kind.is_macro:
-            if sources.release_target is None:
-                raise InvalidPackage(
-                    f"A hard macro or compiled memory requires release_target in {SOURCES_MANIFEST}"
-                )
-            if len(tops) != 1:
-                raise InvalidPackage(
-                    f"Release target {sources.release_target!r} must declare exactly one RTL top "
-                    f"in {SOURCES_MANIFEST}"
-                )
-        return tops[0] if len(tops) == 1 else None
+        if kind is None or not kind.is_macro:
+            return None
+        tops = {
+            top
+            for name, target in sources.targets.items()
+            if name is not RtlTarget.SIM
+            for top in target.tops or ()
+        }
+        if len(tops) != 1:
+            raise InvalidPackage(
+                f"A hard macro or compiled memory requires exactly one unique RTL top across "
+                f"synthesis, fpga and verify in {SOURCES_MANIFEST}"
+            )
+        return tops.pop()
 
     def _release_sources(self) -> SourcesManifest:
         root = Path(self.recipe_folder).resolve()

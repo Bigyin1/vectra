@@ -51,16 +51,15 @@ def stub_clis(monkeypatch: pytest.MonkeyPatch) -> dict[str, Typer]:
 @pytest.mark.parametrize(
     ("words", "expected"),
     [
-        (["sources", "--target", "s"], ["sim", "synth"]),
+        (["sources", "--target", "s"], ["synthesis", "sim"]),
         (["sources", ""], ["soc"]),
-        (["lint", "--recipe", "{recipe}", "--target", "trace", "soc_"], ["soc_trace_tb"]),
+        (["lint", "--recipe", "{recipe}", "--target", "fpga", "soc"], ["soc"]),
         (["simulate", "soc_"], ["soc_tb", "soc_trace_tb"]),
         (
-            ["sources", "--recipe", "{recipe}", "--target", "trace", "soc_"],
-            ["soc_trace_tb"],
+            ["sources", "--recipe", "{recipe}", "--target", "fpga", "soc"],
+            ["soc"],
         ),
-        (["simulate", "--target", "synth", ""], ["soc"]),
-        (["sources", "--target", "unknown", ""], []),
+        (["simulate", "soc_tr"], ["soc_trace_tb"]),
     ],
 )
 def test_rtl_shell_completion(
@@ -256,10 +255,10 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
         "--physical",
         "soc",
         "--target",
-        "trace",
+        "fpga",
     )
-    _assert_source_names(physical, _SOC_PHYSICAL | {"soc_trace_tb.sv"})
-    assert physical["defines"] == ["SOC_SIM", "SOC_TRACE"]
+    _assert_source_names(physical, _SOC_PHYSICAL)
+    assert physical["defines"] == ["SOC_FPGA"]
     macro_files = physical["macro_files"]
     assert isinstance(macro_files, list)
     assert set(macro_files) == {
@@ -288,25 +287,27 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
 def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
     catalog = Catalog(home)
     published = registry_refs(catalog)
-    lint = _call(app, home, "lint", None, "soc", "--target", "trace")
+    lint = _call(app, home, "lint", None, "soc", "--target", "fpga")
     assert lint["check"] == "lint"
     assert "stage" not in lint
-    _assert_source_names(lint, _SOC_SOURCES | {"soc_trace_tb.sv"})
+    _assert_source_names(lint, _SOC_SOURCES)
     assert lint["tops"] == ["soc"]
-    assert lint["defines"] == ["SOC_SIM", "SOC_TRACE"]
+    assert lint["defines"] == ["SOC_FPGA"]
     ci_lint = _call(app, home, "lint", None, "soc")
     assert ci_lint["tops"] == ["soc"]
     assert ci_lint["defines"] == ["SOC_SYN"]
-    arbitrary_top = _call(app, home, "lint", None, "soc_trace_tb", "--target", "trace")
+    arbitrary_top = _call(app, home, "lint", None, "soc_trace_tb", "--target", "sim")
     assert arbitrary_top["tops"] == ["soc_trace_tb"]
 
-    one = _call(app, home, "simulate", None, "soc_trace_tb", "--target", "trace")
+    one = _call(app, home, "simulate", None, "soc_trace_tb")
     assert one["check"] == "simulate"
     assert "stage" not in one
     one_bench = one["testbenches"]
     assert isinstance(one_bench, dict)
     assert tuple(one_bench) == ("soc_trace_tb",)
-    _check_testbench(one_bench["soc_trace_tb"], "soc_trace_tb", "SOC_SIM", "SOC_TRACE")
+    _check_testbench(
+        one_bench["soc_trace_tb"], "soc_trace_tb", "SOC_SIM", included=("soc_tb", "soc_trace_tb")
+    )
     all_benches = _call(app, home, "simulate")["testbenches"]
     assert isinstance(all_benches, dict)
     assert tuple(all_benches) == ("soc_tb", "soc_trace_tb")
@@ -358,8 +359,8 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
     dft = import_module("vectra_stub_flow.dft.packages")
     rtl = RtlPackage(reader.info(soc["rtl"]))
     assert rtl.component_kind is ComponentKind.HARD_MACRO
-    assert rtl.metadata == RtlMetadata(top="soc", release_target="synth", sim_target="sim")
-    sources = rtl.sources(reader, exclude_macros=True)
+    assert rtl.metadata == RtlMetadata(top="soc")
+    sources = rtl.sources(reader, exclude_macros=True, target="synthesis")
     assert {path.name for path in sources.files} == _SOC_PHYSICAL
     assert sources.macros[0] == cpu["rtl"]
     assert tuple(ref.component for ref in sources.macros[1:]) == _SRAM_NAMES
@@ -426,9 +427,9 @@ def _check_component_lock(reader: Catalog, projects: Path, rtl_ref: Ref) -> None
     assert technology.ref == reader.info(_TECHLIB).ref
     assert technology.ref in locked
     assert technology.liberty.name == "techlib.lib"
-    assert tuple(path.name for path in technology.sources(reader, "demo_inverter").files) == (
-        "stdcells.sv",
-    )
+    assert tuple(
+        path.name for path in technology.sources(reader, "demo_inverter", target="synthesis").files
+    ) == ("stdcells.sv",)
 
     memories = packages.CompiledMemoryPackage.for_rtl(reader, rtl)
     assert {memory.ref.component for memory in memories} == set(_SRAM_NAMES)
@@ -437,8 +438,8 @@ def _check_component_lock(reader: Catalog, projects: Path, rtl_ref: Ref) -> None
         assert reader.info(memory.ref).primary_ref == memory.ref
         top = memory.ref.component.replace("-", "_")
         assert memory.component_kind is ComponentKind.COMPILED_MEMORY
-        assert memory.metadata == RtlMetadata(top=top, release_target="model")
-        assert tuple(path.name for path in memory.sources(reader).files) == (
+        assert memory.metadata == RtlMetadata(top=top)
+        assert tuple(path.name for path in memory.sources(reader, target="synthesis").files) == (
             "stdcells.sv",
             f"{top}.sv",
         )
@@ -524,7 +525,7 @@ class Recipe(TechnologyLibraryRecipe):
         (gds.parent / "cells.sv").write_text("module cells; endmodule\n")
         (gds.parent / "a_support.sv").write_text("module support; endmodule\n")
         (rtl / "sources.yaml").write_text(
-            f"sources: ['{gds.parent / 'cells.sv'}', '{gds.parent}/*.sv']\n"
+            f"filesets:\n  rtl:\n    discover: ['{gds.parent / 'cells.sv'}', '{gds.parent}/*.sv']\n"
         )
     else:
         (rtl / "cells.sv").write_text("module cells; endmodule\n")
@@ -551,12 +552,14 @@ class Recipe(TechnologyLibraryRecipe):
     }
     library = import_module("vectra_stub_flow.packages").TechnologyLibrary(record)
     if shared_storage:
-        assert library.sources(reader, "cells").files == (
+        assert library.sources(reader, "cells", target="synthesis").files == (
             gds.parent / "cells.sv",
             gds.parent / "a_support.sv",
         )
     else:
-        assert library.sources(reader, "cells").files == (record.files["rtl/cells.sv"],)
+        assert library.sources(reader, "cells", target="synthesis").files == (
+            record.files["rtl/cells.sv"],
+        )
     assert library.liberty.read_text() == "timing.lib"
     assert library.lef.read_text() == "abstract.lef"
     assert library.gds.read_text() == "layout.gds"
@@ -733,19 +736,14 @@ def test_rtl_sources_prints_the_target_as_yaml_in_compilation_order(
         {
             "sources.yaml": """\
 single_unit: true
-sources: [rtl]
-vlibs: [library]
-defines: [BASE]
+filesets:
+  rtl:
+    discover: [rtl/prelude/config.vh, rtl/prelude/defines.svh, rtl, tb.sv]
+    exclude: [rtl/unused.sv]
+    vlibs: [library]
 targets:
-  sim:
-    sources:
-      prepend: [rtl/prelude/config.vh, rtl/prelude/defines.svh]
-      add: [tb.sv]
-      exclude: [rtl/unused.sv]
-    defines: [SIM]
-    tops: [tb]
-  empty:
-    sources: []
+  sim: {filesets: [rtl], tops: [tb], defines: [BASE, SIM]}
+  verify: {filesets: []}
 """,
             "rtl/include/params.svh": "",
             "library/vendor_cell.v": "module vendor_cell; endmodule\n",
@@ -767,6 +765,8 @@ targets:
 
     assert result.exit_code == 0, (result.output, result.exception)
     assert yaml.safe_load(result.stdout) == {
+        "target": "sim",
+        "eda_vendor": None,
         "tops": ["tb"],
         "single_unit": True,
         "defines": ["BASE", "SIM"],
@@ -806,6 +806,6 @@ targets:
     assert result.exit_code == 0, (result.output, result.exception)
     assert yaml.safe_load(result.stdout)["tops"] == ["first"]
 
-    empty = runner.invoke(stub_clis["rtl"], [*args, "empty"])
+    empty = runner.invoke(stub_clis["rtl"], [*args, "verify"])
     assert empty.exit_code == 0, (empty.output, empty.exception)
     assert yaml.safe_load(empty.stdout)["files"] == []

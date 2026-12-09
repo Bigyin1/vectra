@@ -7,7 +7,7 @@ from pathlib import Path
 from .._internal.client import ConanClient
 from .._internal.package import StoredPackage
 from .._internal.references import REVISION
-from .errors import Conflict, InvalidPackage, NotFound
+from .errors import InvalidPackage
 from .recipes import PackageRecipe
 from .records import Record, Ref
 
@@ -57,18 +57,7 @@ class Catalog:
             or self.info(primary_ref).primary_ref != primary_ref
         ):
             raise InvalidPackage(f"{primary_ref} is not an exact primary package reference")
-        result = self._package(result_ref).recipe()
-        if result.record.primary_ref != primary_ref:
-            raise InvalidPackage(f"{result_ref} does not belong to {primary_ref}")
-        binaries = self._client.list_packages(f"{result.reference}:*#*").get(result.reference, ())
-        if not binaries:
-            raise NotFound(f"No published binary for {result_ref}")
-        if len(binaries) != 1:
-            raise Conflict(f"Multiple published binaries for {result_ref}")
-        (binary,) = binaries
-        if not result.record._packaged_names:
-            return result.record._with_contents(binary_ref=binary)
-        return result.artifact(self._client.download_binary(binary), binary)
+        return self._package(result_ref).result(primary_ref)
 
     def read_recipe(self, path: str | Path = "conanfile.py") -> PackageRecipe:
         """Load a checked-in Vectra recipe through Conan's local inspector."""

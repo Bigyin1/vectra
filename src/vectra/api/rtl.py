@@ -7,8 +7,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ._rtl_configuration import BuildContext, RtlTarget, parse_rtl_target
 from .errors import InvalidPackage
 from .records import ComponentKind, Record, Ref
+
+_DEFAULT_CONTEXT = BuildContext()
 
 if TYPE_CHECKING:
     from .catalog import Catalog
@@ -30,6 +33,8 @@ class SourceList:
     """
 
     files: tuple[Path, ...]
+    target: RtlTarget
+    context: BuildContext = _DEFAULT_CONTEXT
     incdirs: tuple[Path, ...] = ()
     defines: tuple[str, ...] = ()
     macros: tuple[Ref, ...] = ()
@@ -41,25 +46,13 @@ class SourceList:
 
 @dataclass(frozen=True)
 class RtlMetadata:
-    """Release top and target names for release and simulation.
-
-    A published hard macro or compiled memory fixes its release target and its
-    single top to match its layout. The simulation target is for the component's
-    own checks.
-    """
+    """Fixed logical design top of a released hard macro or compiled memory."""
 
     top: str | None = None
-    release_target: str | None = None
-    sim_target: str | None = None
 
     def __post_init__(self) -> None:
-        for name, value in (
-            ("top", self.top),
-            ("release_target", self.release_target),
-            ("sim_target", self.sim_target),
-        ):
-            if value is not None and (not isinstance(value, str) or not value):
-                raise InvalidPackage(f"RTL {name} must be a non-empty string")
+        if self.top is not None and (not isinstance(self.top, str) or not self.top.strip()):
+            raise InvalidPackage("RTL top must be a non-empty string")
 
 
 class RtlPackage:
@@ -123,12 +116,13 @@ class RtlPackage:
             if record.component_kind is kind
         )
 
-    def sources(
+    def sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
         self,
         catalog: Catalog,
         module: str | None = None,
         *,
-        target: str | None = None,
+        target: RtlTarget | str,
+        context: BuildContext = _DEFAULT_CONTEXT,
         exclude_macros: bool = False,
         lockfile: Path | None = None,
     ) -> SourceList:
@@ -136,8 +130,9 @@ class RtlPackage:
         from .._internal.dependency_graph import Graph
         from .._internal.rtl.inputs import resolve_sources
 
+        selected = parse_rtl_target(target)
         graph = Graph(catalog, self.ref, lockfile=lockfile)
-        return resolve_sources(graph, module, target, exclude_macros=exclude_macros)
+        return resolve_sources(graph, module, selected, context, exclude_macros=exclude_macros)
 
     def physical_dependencies(
         self,
@@ -163,31 +158,39 @@ class RtlPackage:
         return macro_dependencies(graph), libraries
 
 
-def source_list(
+def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     catalog: Catalog,
     project: PackageRecipe | Ref,
     top: str | None = None,
     *,
-    target: str | None = None,
+    target: RtlTarget | str,
+    context: BuildContext = _DEFAULT_CONTEXT,
     exclude_macros: bool = False,
 ) -> SourceList:
     """Generate the source list of a local recipe or published RTL package.
 
-    Working recipes require their checked-in lockfile. The selected target
-    defaults to the release target and controls the files and compiler options. An
-    explicit top overrides the suggested tops and leaves the files intact.
+    Working recipes require their checked-in lockfile. The target selects the
+    files and compiler options. An explicit top overrides the suggested tops.
 
     With ``exclude_macros``, macro branches contribute their exact references.
     Shared inputs reachable along another branch still contribute files.
-    Published hard macros and compiled memories fix their top module and target.
+    Published hard macros and compiled memories retain their fixed logical top.
     """
     from .._internal.dependency_graph import Graph
     from .._internal.rtl.inputs import resolve_sources
 
+    selected = parse_rtl_target(target)
     if isinstance(project, Ref):
-        return resolve_sources(Graph(catalog, project), top, target, exclude_macros=exclude_macros)
+        return resolve_sources(
+            Graph(catalog, project), top, selected, context, exclude_macros=exclude_macros
+        )
     return resolve_sources(
-        project._resolve(catalog), top, target, exclude_macros=exclude_macros, recipe=project
+        project._resolve(catalog),
+        top,
+        selected,
+        context,
+        exclude_macros=exclude_macros,
+        recipe=project,
     )
 
 
@@ -196,20 +199,23 @@ def testbench_sources(
     project: RtlRecipe,
     module: str | None = None,
     *,
-    target: str | None = None,
+    context: BuildContext = _DEFAULT_CONTEXT,
 ) -> dict[str, SourceList]:
-    """Prepare one invocation per top from the explicit or configured simulation target.
+    """Prepare one invocation per local sim top with verify inputs from dependencies.
 
-    With no simulation target, an explicit module uses the common inputs.
+    With no explicit module, use the manifest's sim tops or discover them from
+    conventionally named local testbench files if the list is omitted.
     """
     from .._internal.rtl.inputs import resolve_testbenches
 
-    return resolve_testbenches(project._resolve(catalog), project, module, target)
+    return resolve_testbenches(project._resolve(catalog), project, module, context)
 
 
 __all__ = [
+    "BuildContext",
     "RtlMetadata",
     "RtlPackage",
+    "RtlTarget",
     "SourceList",
     "source_list",
     "testbench_sources",

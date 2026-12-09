@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from vectra.api.records import JSON
-from vectra.api.rtl import SourceList
+from vectra.api.rtl import RtlTarget, SourceList
 
 from .context import RtlContext
 
@@ -13,7 +13,7 @@ def lint(
     *,
     module: str | None,
     physical: bool,
-    target: str | None = None,
+    target: RtlTarget,
 ) -> dict[str, JSON]:
     """Report source files and optional macro abstracts for the lint stub."""
     sources = context.sources(module, target=target, exclude_macros=physical)
@@ -25,9 +25,9 @@ def lint(
     }
 
 
-def simulate(context: RtlContext, *, module: str | None, target: str | None) -> dict[str, JSON]:
+def simulate(context: RtlContext, *, module: str | None) -> dict[str, JSON]:
     """Report the compilation inputs for each selected testbench invocation."""
-    benches = context.testbench_sources(module, target=target)
+    benches = context.testbench_sources(module)
     return {
         "check": "simulate",
         "testbenches": {name: _source_report(sources) for name, sources in benches.items()},

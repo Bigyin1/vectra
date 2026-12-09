@@ -8,18 +8,28 @@ from typing import Annotated
 
 import typer
 
-from .._internal.rtl.manifest import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST, SourcesManifest
+from .._internal.rtl.manifest import (
+    PACKAGED_SOURCES_MANIFEST,
+    SOURCES_MANIFEST,
+    FileSet,
+    SourcePaths,
+    SourcesManifest,
+    resolve_fileset,
+)
+from .._internal.rtl.tops import discover_testbench_tops
 from ..api.errors import InvalidPackage
+from ..api.rtl import BuildContext
+from ..api.rtl import RtlTarget as TargetName
 
 
-def _manifest_for_completion(ctx: typer.Context) -> SourcesManifest | None:
+def _manifest_for_completion(ctx: typer.Context) -> tuple[Path, SourcesManifest] | None:
     recipe = ctx.params.get("recipe") or ctx.params.get("path") or "conanfile.py"
     try:
         root = Path(recipe).expanduser().resolve().parent
         packaged = root / PACKAGED_SOURCES_MANIFEST
         if not (root / SOURCES_MANIFEST).is_file() and packaged.is_file():
-            return SourcesManifest.load(packaged.parent, manifest_path=packaged)
-        return SourcesManifest.load(root)
+            return packaged.parent, SourcesManifest.load(packaged.parent, manifest_path=packaged)
+        return root, SourcesManifest.load(root)
     except (InvalidPackage, OSError, RuntimeError):
         # Completion is also requested while paths or manifests are being edited.
         return None
@@ -29,21 +39,35 @@ def _matching_names(names: Iterable[str], incomplete: str) -> list[str]:
     return sorted({name for name in names if name.startswith(incomplete)})
 
 
-def _complete_target(ctx: typer.Context, incomplete: str) -> list[str]:
-    manifest = _manifest_for_completion(ctx)
-    return _matching_names(manifest.targets, incomplete) if manifest is not None else []
-
-
 def _top_names(ctx: typer.Context, *, simulation: bool) -> list[str]:
-    manifest = _manifest_for_completion(ctx)
-    if manifest is None:
+    loaded = _manifest_for_completion(ctx)
+    if loaded is None:
         return []
-    target = ctx.params.get("target")
+    root, manifest = loaded
     try:
-        selected = manifest.select(target, SOURCES_MANIFEST, simulation=simulation)
-    except InvalidPackage:
+        target = (
+            TargetName.SIM
+            if simulation
+            else TargetName(ctx.params.get("target") or TargetName.SYNTHESIS)
+        )
+        return _manifest_tops(ctx, root, manifest, target)
+    except (InvalidPackage, OSError, ValueError):
         return []
-    return selected.tops
+
+
+def _manifest_tops(
+    ctx: typer.Context, root: Path, manifest: SourcesManifest, target: TargetName
+) -> list[str]:
+    tops = manifest.select(target).tops
+    if tops is not None:
+        return tops
+    if target is not TargetName.SIM or "testbench" not in manifest.selected_filesets(target):
+        return []
+    definition = manifest.filesets.get("testbench", FileSet())
+    context = BuildContext(eda_vendor=ctx.params.get("eda_vendor"))
+    selectors = definition.selected({}, context, f"{root}, File Set 'testbench'")
+    inputs = resolve_fileset(SourcePaths(root, {}), "testbench", definition, selectors)
+    return list(discover_testbench_tops(inputs.files))
 
 
 def _complete_top(ctx: typer.Context, incomplete: str) -> list[str]:
@@ -54,8 +78,9 @@ def _complete_testbench(ctx: typer.Context, incomplete: str) -> list[str]:
     return _matching_names(_top_names(ctx, simulation=True), incomplete)
 
 
-RtlTarget = Annotated[
-    str | None, typer.Option(help="RTL target from sources.yaml.", autocompletion=_complete_target)
+RtlTarget = Annotated[TargetName, typer.Option(help="Select the RTL usage mode.")]
+RtlEdaVendor = Annotated[
+    str | None, typer.Option("--eda-vendor", help="EDA vendor name supplied to File Set selectors.")
 ]
 RtlTop = Annotated[
     str | None, typer.Option("--top", help="RTL top module.", autocompletion=_complete_top)
