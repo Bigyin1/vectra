@@ -16,10 +16,15 @@ def _manifest_for_completion(ctx: typer.Context) -> SourcesManifest | None:
     recipe = ctx.params.get("recipe") or ctx.params.get("path") or "conanfile.py"
     try:
         root = Path(recipe).expanduser().resolve().parent
-        packaged = root / PACKAGED_SOURCES_MANIFEST
-        if not (root / SOURCES_MANIFEST).is_file() and packaged.is_file():
-            return SourcesManifest.load(packaged.parent, manifest_path=packaged)
-        return SourcesManifest.load(root)
+        candidates = [
+            path
+            for name in (SOURCES_MANIFEST, PACKAGED_SOURCES_MANIFEST)
+            if (path := root / name).is_file()
+        ]
+        if len(candidates) != 1:
+            return None
+        (manifest,) = candidates
+        return SourcesManifest.load(manifest.parent, manifest_path=manifest)
     except (InvalidPackage, OSError, RuntimeError):
         # Completion is also requested while paths or manifests are being edited.
         return None

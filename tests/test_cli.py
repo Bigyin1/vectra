@@ -73,6 +73,42 @@ targets:
         assert completed.stdout.strip() == top
 
 
+@pytest.mark.parametrize(
+    ("manifests", "expected"),
+    [
+        (("sources.yaml",), "root_top"),
+        (("rtl/sources.yaml",), "packaged_top"),
+        (("sources.yaml", "rtl/sources.yaml"), ""),
+    ],
+)
+def test_source_completion_requires_an_unambiguous_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, manifests: tuple[str, ...], expected: str
+) -> None:
+    tops = {"sources.yaml": "root_top", "rtl/sources.yaml": "packaged_top"}
+    write_files(
+        tmp_path,
+        {
+            path: f"release_target: lint\ntargets: {{lint: {{tops: [{tops[path]}]}}}}\n"
+            for path in manifests
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    app = typer.Typer(callback=lambda: None)
+    add_sources_command(app, catalog_factory=lambda _: unavailable_catalog())
+    result = runner.invoke(
+        app,
+        [],
+        prog_name="custom-flow",
+        env={
+            "_CUSTOM_FLOW_COMPLETE": "complete_bash",
+            "COMP_WORDS": "custom-flow sources ",
+            "COMP_CWORD": "2",
+        },
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert result.stdout.strip() == expected
+
+
 def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> None:
     app = typer.Typer()
     app.add_typer(create_workspace_app(catalog_factory=unavailable_catalog), name="workspace")
@@ -169,6 +205,20 @@ def test_dotted_editable_names_are_quiet_during_workspace_reads(
     project = tmp_path / "workspace"
     workspace = Workspace(catalog, project / "conanws.yml")
     workspace.add(package)
+    (project / "conanws.py").write_text(
+        """\
+from conan.api.model import RecipeReference
+from conan.api.output import ConanOutput
+from conan.internal.model.workspace import Workspace
+
+class WarnWorkspace(Workspace):
+    def packages(self):
+        ConanOutput().warning("A custom editable workspace configuration warning")
+        RecipeReference(name="demo+design", version="1.0").validate_ref()
+        return super().packages()
+""",
+        encoding="utf-8",
+    )
     monkeypatch.setattr(ConanOutput, "_conan_output_level", LEVEL_WARNING)
     monkeypatch.chdir(project)
 
@@ -176,11 +226,16 @@ def test_dotted_editable_names_are_quiet_during_workspace_reads(
     result = runner.invoke(app, ["list"])
     assert result.exit_code == 0, result.output
     assert result.stdout == f"{ref}\t{package}\n"
-    assert "Name containing special chars" not in result.stderr
+    assert "A custom editable workspace configuration warning" in result.stderr
+    assert "Name containing special chars is discouraged 'demo+design'" in result.stderr
+    assert "Name containing special chars is discouraged 'demo.design'" not in result.stderr
 
     capsys.readouterr()
     assert catalog.get_with_sources(ref).is_editable
-    assert "Name containing special chars" not in capsys.readouterr().err
+    diagnostics = capsys.readouterr().err
+    assert "A custom editable workspace configuration warning" in diagnostics
+    assert "Name containing special chars is discouraged 'demo+design'" in diagnostics
+    assert "Name containing special chars is discouraged 'demo.design'" not in diagnostics
     assert ConanOutput.get_output_level() == LEVEL_WARNING
 
 

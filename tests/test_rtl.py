@@ -52,6 +52,7 @@ def test_published_rtl_metadata_rejects_malformed_fields(data: JSON) -> None:
         ("targets: {synth: {tops: [macro]}}\n", "release_target"),
         ("release_target: synth\ntargets: {synth: {}}\n", "exactly one"),
         ("release_target: synth\ntargets: {synth: {tops: [a, b]}}\n", "exactly one"),
+        ("release_target: synth\ntargets: {synth: {tops: ['   ']}}\n", r"synth\.tops\.0"),
     ],
 )
 def test_rtl_recipe_validates_its_macro_top(tmp_path: Path, manifest: str, message: str) -> None:
@@ -61,6 +62,21 @@ def test_rtl_recipe_validates_its_macro_top(tmp_path: Path, manifest: str, messa
     )
     (tmp_path / "sources.yaml").write_text(manifest)
     with pytest.raises(CatalogError, match=message):
+        catalog.read_recipe(path)
+
+
+def test_rtl_recipe_reserves_generated_payload(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    ref = Ref("ip.dev/1.0")
+    (tmp_path / "sources.yaml").write_text("targets: {other: {sources: [other.sv]}}\n")
+    path = write_rtl_recipe(tmp_path, ref)
+    recipe = catalog.read_recipe(path)
+    payload: JSON = {"rtl": {"release_target": "other"}}
+    with pytest.raises(InvalidPackage, match="reserves the 'rtl' payload field"):
+        recipe.publish(catalog, payload=payload)
+
+    write_rtl_recipe(tmp_path, ref, f"    payload = {payload!r}\n")
+    with pytest.raises(CatalogError, match="reserves the 'rtl' payload field"):
         catalog.read_recipe(path)
 
 

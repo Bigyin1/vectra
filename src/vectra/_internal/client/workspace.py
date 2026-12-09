@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
-from threading import RLock
+from threading import RLock, get_ident
 from typing import TYPE_CHECKING
 
-from conan.api.output import LEVEL_ERROR, ConanOutput  # type: ignore[import-untyped]
+from conan.api.output import ConanOutput  # type: ignore[import-untyped]
 from conan.errors import ConanException  # type: ignore[import-untyped]
 from conan.tools.scm import Git  # type: ignore[import-untyped]
 
@@ -18,6 +19,9 @@ if TYPE_CHECKING:
     from .commands import ConanCommands, _WorkspaceEntry
 
 _WORKSPACE_OUTPUT_LOCK = RLock()
+_DOTTED_NAME_WARNING = re.compile(
+    r"WARN: Name containing special chars is discouraged '[^'+]*\.[^'+]*'"
+)
 
 
 def _workspace_packages(
@@ -25,13 +29,31 @@ def _workspace_packages(
 ) -> dict[NativeReference, _WorkspaceEntry]:
     workspace = client._api(directory).workspace
     with _WORKSPACE_OUTPUT_LOCK:
-        level = ConanOutput.get_output_level()
+        write_message = ConanOutput._write_message
+        owner = get_ident()
+
+        def filter_message(  # noqa: PLR0917 - Match the native Conan output hook.
+            output: ConanOutput,
+            msg: object,
+            fg: str | None = None,
+            bg: str | None = None,
+            newline: bool = True,
+        ) -> None:
+            if (
+                get_ident() == owner
+                and isinstance(msg, str)
+                and _DOTTED_NAME_WARNING.fullmatch(msg)
+            ):
+                return
+            write_message(output, msg, fg, bg, newline)
+
+        # Conan 2.35 emits this warning without a tag. Filter at the output boundary
+        # so other diagnostics and Conan's warning-as-error policy stay intact.
+        ConanOutput._write_message = filter_message
         try:
-            # Conan warns about the expected dotted names during workspace validation.
-            ConanOutput.set_output_level(max(level, LEVEL_ERROR))
             return workspace.packages() or {}
         finally:
-            ConanOutput.set_output_level(level)
+            ConanOutput._write_message = write_message
 
 
 def editable(client: ConanCommands, reference: str) -> NativePackage | None:
