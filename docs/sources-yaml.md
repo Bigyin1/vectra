@@ -11,17 +11,22 @@ and its location in the manifest.
 ## Common inputs
 
 A repository containing only HDL sources can use `sources: [.]`. The
-`sources` field accepts files, directories, and glob patterns. Directory
-entries such as `rtl` and `.` collect `.v` and `.sv` files recursively. Use an
-explicit path or a matching glob to compile a `.svh` or `.vh` header as an
-ordered input. When `sources` is omitted, Vectra uses the recipe directory.
+`sources` field accepts a list or a mapping with `prepend`, `add`, and
+`exclude`. A mapping starts with an empty list. Vectra gathers `prepend`
+entries before `add` entries and then applies `exclude`. When `sources` is
+omitted, Vectra uses the recipe directory.
+
+Source entries can be files, directories, or glob patterns. Directory entries
+such as `rtl` and `.` collect `.v` and `.sv` files recursively. Use an explicit
+path or a matching glob to compile a `.svh` or `.vh` header as an ordered input.
 
 ```yaml
 sources:
-  - rtl/compile_unit.svh
-  - rtl/config.sv
-  - 'rtl/**/*.sv'
-exclude: [rtl/prototypes]
+  add:
+    - rtl/compile_unit.svh
+    - rtl/config.sv
+    - 'rtl/**/*.sv'
+  exclude: [rtl/prototypes]
 incdirs: [include, 'vendor/*/include']
 defines: [PROJECT_IP]
 ```
@@ -45,7 +50,9 @@ declare exactly one top. Vectra records that name as `rtl.top` in the published
 package metadata for downstream stages.
 
 ```yaml
-sources: [rtl]
+sources:
+  add: [.]
+  exclude: [soc_tb.sv, soc_trace_tb.sv]
 release_target: synth
 sim_target: sim
 targets:
@@ -53,13 +60,13 @@ targets:
     tops: [soc]
   sim:
     sources:
-      add: [tb]
-    tops: [soc_tb, bus_tb]
+      add: [soc_tb.sv, soc_trace_tb.sv]
+    tops: [soc_tb, soc_trace_tb]
 ```
 
 Soft IP and technology libraries can omit `tops`. In this example,
-`lint` and `sources` use `soc`, and `simulate` runs each of `soc_tb`
-and `bus_tb` separately. When resolving a source list, Vectra checks the
+`lint` and `sources` use `soc`, and `simulate` adds the excluded testbench
+files and runs `soc_tb` and `soc_trace_tb` separately. Vectra checks the
 selected target's declared `tops` against that component's selected files.
 It also checks literal includes, explicit `vlibs` files and `<top>.v` or
 `<top>.sv` in `vlibs` directories. This check looks for literal declarations.

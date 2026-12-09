@@ -19,8 +19,9 @@ from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
 _MANIFEST = """\
-sources: [rtl, pkg]
-exclude: [rtl/model.sv]
+sources:
+  add: [rtl, pkg]
+  exclude: [rtl/model.sv]
 incdirs: [headers, common/include]
 defines: [COMMON]
 targets:
@@ -155,8 +156,9 @@ def test_header_directories_follow_the_selected_sources(tmp_path: Path) -> None:
         root,
         {
             "sources.yaml": """\
-sources: [rtl, 'vendor/*.v']
-exclude: [rtl/unused]
+sources:
+  add: [rtl, 'vendor/*.v']
+  exclude: [rtl/unused]
 targets:
   sim:
     sources:
@@ -200,8 +202,10 @@ def test_single_unit_puts_selected_headers_before_systemverilog_packages(tmp_pat
         {
             "sources.yaml": """\
 single_unit: true
-sources: [rtl/z_base.vh, 'rtl/*_config.svh', rtl]
-exclude: [rtl/unused.vh]
+sources:
+  prepend: [rtl/z_base.vh]
+  add: ['rtl/*_config.svh', rtl]
+  exclude: [rtl/unused.vh]
 targets:
   sim:
     sources:
@@ -713,7 +717,10 @@ targets:
         rtl.source_list(catalog, recipe, target="missing")
 
 
-@pytest.mark.parametrize(("field", "value"), [("default_target", "synth"), ("top", "design")])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("default_target", "synth"), ("top", "design"), ("exclude", "[unused.sv]")],
+)
 def test_source_manifest_rejects_legacy_fields(tmp_path: Path, field: str, value: str) -> None:
     (tmp_path / "sources.yaml").write_text(f"{field}: {value}\ntargets: {{synth: {{}}}}\n")
     with pytest.raises(InvalidPackage, match=rf"{field}\s+Extra inputs"):

@@ -2,7 +2,7 @@
   "$defs": {
     "PathChanges": {
       "additionalProperties": false,
-      "description": "Add and exclude paths relative to a target's common input list.",
+      "description": "Prepend, append, and exclude paths in an input list.",
       "properties": {
         "prepend": {
           "items": {
@@ -119,20 +119,19 @@
   "description": "Common compile inputs and the targets available in a repository.",
   "properties": {
     "sources": {
-      "items": {
-        "minLength": 1,
-        "type": "string"
-      },
-      "title": "Sources",
-      "type": "array"
-    },
-    "exclude": {
-      "items": {
-        "minLength": 1,
-        "type": "string"
-      },
-      "title": "Exclude",
-      "type": "array"
+      "anyOf": [
+        {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "type": "array"
+        },
+        {
+          "$ref": "#/$defs/PathChanges"
+        }
+      ],
+      "title": "Sources"
     },
     "incdirs": {
       "anyOf": [

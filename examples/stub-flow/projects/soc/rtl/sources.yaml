@@ -1,6 +1,7 @@
 # yaml-language-server: $schema=../../../../../schemas/sources.schema.json
-sources: [.]
-exclude: [soc_tb.sv, soc_trace_tb.sv]
+sources:
+  add: [.]
+  exclude: [soc_tb.sv, soc_trace_tb.sv]
 release_target: synth
 sim_target: sim
 

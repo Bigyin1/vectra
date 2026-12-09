@@ -48,7 +48,7 @@ class _UniqueKeyLoader(yaml.SafeLoader):  # type: ignore[misc]
 
 
 class PathChanges(BaseModel):
-    """Add and exclude paths relative to a target's common input list."""
+    """Prepend, append, and exclude paths in an input list."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -79,8 +79,7 @@ class SourcesManifest(BaseModel):
         json_schema_extra={"$schema": "https://json-schema.org/draft/2020-12/schema"},
     )
 
-    sources: list[Name] = Field(default_factory=lambda: ["."])
-    exclude: list[Name] = Field(default_factory=list)
+    sources: list[Name] | PathChanges = Field(default_factory=lambda: ["."])
     incdirs: list[Name] | None = None
     vlibs: list[Name] = Field(default_factory=list)
     single_unit: bool = Field(
@@ -127,9 +126,7 @@ class SourcesManifest(BaseModel):
 
     def compilation_files(self, paths: SourcePaths, target: Target) -> tuple[Path, ...]:
         """Resolve HDL files for the selected target."""
-        return _target_paths(
-            paths, self.sources, target.sources, _source_files, exclude=self.exclude
-        )
+        return _target_paths(paths, self.sources, target.sources, _source_files)
 
     def include_dirs(
         self, paths: SourcePaths, target: Target, *, models: tuple[Path, ...] = ()
@@ -142,7 +139,6 @@ class SourcesManifest(BaseModel):
                 tuple(map(str, models)) if models else self.sources,
                 target.sources,
                 _header_files,
-                exclude=self.exclude,
             )
             common = [str(header.parent) for header in headers]
         return _target_paths(paths, common or (), target.incdirs, _include_dirs)
@@ -154,22 +150,30 @@ class SourcesManifest(BaseModel):
 
 def _target_paths(
     paths: SourcePaths,
-    common: Iterable[str],
+    common: Iterable[str] | PathChanges,
     target: list[str] | PathChanges | None,
     expand: Callable[[SourcePaths, Iterable[str]], Iterable[Path]],
-    *,
-    exclude: Iterable[str] = (),
 ) -> tuple[Path, ...]:
     if isinstance(target, list):
         return tuple(dict.fromkeys(expand(paths, target)))
 
-    excluded = tuple(paths.resolve(exclude, optional=True))
-    base = tuple(path for path in expand(paths, common) if _kept(path, excluded))
+    if isinstance(common, PathChanges):
+        base = _apply_path_changes(paths, (), common, expand)
+    else:
+        base = tuple(path for path in dict.fromkeys(expand(paths, common)) if _kept(path, ()))
     if target is None:
-        return tuple(dict.fromkeys(base))
+        return base
+    return _apply_path_changes(paths, base, target, expand)
 
-    edited = (*expand(paths, target.prepend), *base, *expand(paths, target.add))
-    excluded = tuple(paths.resolve(target.exclude, optional=True))
+
+def _apply_path_changes(
+    paths: SourcePaths,
+    base: tuple[Path, ...],
+    changes: PathChanges,
+    expand: Callable[[SourcePaths, Iterable[str]], Iterable[Path]],
+) -> tuple[Path, ...]:
+    edited = (*expand(paths, changes.prepend), *base, *expand(paths, changes.add))
+    excluded = tuple(paths.resolve(changes.exclude, optional=True))
     return tuple(path for path in dict.fromkeys(edited) if _kept(path, excluded))
 
 
