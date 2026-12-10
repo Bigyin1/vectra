@@ -96,8 +96,11 @@ def _complete(app: typer.Typer, arguments: tuple[str, ...]) -> list[str]:
     return completed.stdout.split()
 
 
+@pytest.mark.parametrize(
+    ("default_vendor", "default_top"), [(None, "tb_default"), ("cadence", "tb_cadence")]
+)
 def test_flow_completes_vendor_and_custom_file_set_tops(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, default_vendor: str | None, default_top: str
 ) -> None:
     project = tmp_path / "project"
     write_files(
@@ -111,6 +114,7 @@ filesets:
     select:
       - context: eda_vendor
         cases:
+          default: {add: [tb_default.sv]}
           cadence: {add: [tb_cadence.sv]}
           synopsys: {add: [tb_synopsys.sv]}
           generic: {}
@@ -118,6 +122,7 @@ targets:
   custom: {filesets: [suites]}
 """,
             "tb_cadence.sv": "",
+            "tb_default.sv": "",
             "tb_synopsys.sv": "",
         },
     )
@@ -130,14 +135,19 @@ targets:
         *,
         definition: RecipeOption = Path("conanfile.py"),
         mode: RtlTarget = "custom",
-        vendor_name: RtlEdaVendor = "cadence",
+        vendor_name: RtlEdaVendor = default_vendor,
     ) -> None:
         typer.echo(f"{definition}: {mode}, {vendor_name}, {top}")
 
     args = ("run", "--recipe", str(project / "conanfile.py"))
     assert _complete(app, ("run", "--eda-vendor", "")) == ["cadence", "synopsys"]
-    assert _complete(app, (*args, "--eda-vendor", "")) == ["cadence", "generic", "synopsys"]
-    assert _complete(app, (*args, "tb_")) == ["tb_cadence"]
+    assert _complete(app, (*args, "--eda-vendor", "")) == [
+        "cadence",
+        "default",
+        "generic",
+        "synopsys",
+    ]
+    assert _complete(app, (*args, "tb_")) == [default_top]
     assert _complete(app, (*args, "--eda-vendor", "synopsys", "tb_")) == ["tb_synopsys"]
 
 

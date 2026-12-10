@@ -885,6 +885,38 @@ def test_invalid_select_groups(tmp_path: Path, groups: str, message: str) -> Non
         SourcesManifest.load(tmp_path)
 
 
+def test_eda_vendor_default_selects_files_without_an_explicit_vendor(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets:
+  models:
+    select:
+      - context: eda_vendor
+        cases:
+          default: {add: [generic.sv]}
+          vendor: {add: [vendor.sv]}
+""",
+            "generic.sv": "module cell_model; endmodule\n",
+            "vendor.sv": "module cell_model; endmodule\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+
+    assert rtl.source_list(catalog, recipe, target="verif").files == (root / "generic.sv",)
+    vendor = rtl.BuildContext(eda_vendor="vendor")
+    assert rtl.source_list(catalog, recipe, target="verif", context=vendor).files == (
+        root / "vendor.sv",
+    )
+    unknown = rtl.BuildContext(eda_vendor="unknown")
+    with pytest.raises(InvalidPackage, match=r"eda_vendor.*has no case for 'unknown'"):
+        rtl.source_list(catalog, recipe, target="verif", context=unknown)
+
+
 @pytest.mark.conan_remote
 def test_conan_options_select_model_binaries_and_sources(  # noqa: PLR0914 - Two native profiles and a consumer.
     conan_server: LocalServer, tmp_path: Path

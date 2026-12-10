@@ -86,7 +86,10 @@ class ConanOptionSelector(SelectorCases):
 
 
 class ContextSelector(SelectorCases):
-    """Select a case using the flow's build context."""
+    """Select a case using the flow's build context.
+
+    The default case applies when the flow omits the EDA vendor.
+    """
 
     context: Literal["eda_vendor"]
 
@@ -125,11 +128,12 @@ class FileSet(FileSelection):
         matching = []
         for selector in self.select:
             kind, field = _selector_key(selector)
-            value = (
-                options.get(field)
-                if isinstance(selector, ConanOptionSelector)
-                else context.eda_vendor
-            )
+            if isinstance(selector, ConanOptionSelector):
+                value = options.get(field)
+            else:
+                value = context.eda_vendor
+                if value is None and "default" in selector.cases:
+                    value = "default"
             if value is None:
                 raise InvalidPackage(f"{description}: {kind} {field!r} is missing")
             if value not in selector.cases:

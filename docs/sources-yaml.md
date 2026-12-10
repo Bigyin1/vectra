@@ -161,6 +161,7 @@ filesets:
           "4": {add: [models/4t]}
       - context: eda_vendor
         cases:
+          default: {add: [models/generic]}
           cadence: {add: [models/cadence]}
           synopsys: {add: [models/synopsys]}
 ```
@@ -169,7 +170,10 @@ Each group selects one Conan option or context field and requires a matching
 case. Vectra applies the chosen cases in the order of the groups in `select`.
 Use an empty case `{}` when a value needs no changes. Quote values such as
 `"4"` to match their string representation in Conan. EDA vendor names are
-project-defined strings. The same context is available throughout one
+project-defined strings. If the flow omits the vendor, an `eda_vendor` selector
+uses its `default` case when defined. A selector without a `default` case
+requires a vendor. An explicit vendor must match a case in each selected File
+Set that uses this selector. The same context is available throughout one
 resolution and does not affect Conan package identity.
 Keep the Conan profile or the recipe defaults that select component options
 with the flow configuration. The Conan lockfile pins recipe revisions.
@@ -182,7 +186,8 @@ sources = source_list(catalog, recipe, target="verif", context=BuildContext(eda_
 
 Use `sources --target verif --eda-vendor cadence` in the stub CLI to inspect
 the YAML report. Shell completion suggests EDA vendor names from the local
-manifest's `eda_vendor` cases, with `cadence` and `synopsys` as defaults.
+manifest's `eda_vendor` cases and falls back to suggestions for `cadence` and
+`synopsys` when those selectors are absent.
 `testbench_sources(catalog, recipe)` defaults to `sim` and
 returns one entry per local bench top.
 
