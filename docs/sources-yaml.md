@@ -21,8 +21,9 @@ representation of dependencies.
 recipe directory. It skips `models/`, `tb/`, and `testbench/`. The `models`
 and `testbench` sets search `models/` and both `tb/` and `testbench/`,
 respectively. Discovery is recursive and deterministic. It selects `.sv`
-and `.v` files and ignores generated and VCS directories by default. A Soft
-IP with ordinary layout can omit `sources.yaml` entirely.
+and `.v` files, plus headers in single-unit mode, and ignores generated and
+VCS directories by default. A Soft IP with ordinary layout can omit
+`sources.yaml` entirely.
 
 A design with local models and benches can use the default File Sets and
 declare its design top and simulation defines.
@@ -172,11 +173,14 @@ returns one entry per local bench top.
 
 Dependency inputs precede their consumers. Within a component, literal
 SystemVerilog package references order providers before their users. Other
-inputs retain their order where possible. With `single_unit: true`, selected
-headers that do not declare packages begin each component block. A directory
-search can discover include directories without adding headers to the
-compilation inputs. List a header explicitly or select it with a glob to
-compile it. Vectra deduplicates paths and include directories in order.
+inputs retain their order where possible. Set `single_unit: true` in the
+root project's manifest to compile `.svh` and `.vh` headers found in the
+selected source directories, including those of dependencies. Use
+`exclude` to omit a header. Headers without package declarations begin
+each component block. Headers that declare packages follow the package
+dependency order. Outside single-unit mode, compiling a header requires
+selecting the file directly by path or glob. Vectra deduplicates paths and
+include directories in order.
 
 Duplicate unconditional module and package definitions are errors. Resolve
 these using File Set selection or exclusions. The scanner preserves extern

@@ -792,6 +792,7 @@ targets:
             for filename in (
                 "rtl/prelude/config.vh",
                 "rtl/prelude/defines.svh",
+                "rtl/include/params.svh",
                 "rtl/constants.sv",
                 "rtl/first.v",
                 "rtl/middle # model.sv",

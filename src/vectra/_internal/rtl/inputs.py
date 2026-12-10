@@ -310,7 +310,7 @@ class _SourceSelection:
         self, ref: Ref, options: Mapping[str, str], context: BuildContext, *, single_unit: bool
     ) -> SourceList:
         paths = SourcePaths(self.root, self._source_variables())
-        inputs = self._inputs(paths, ref, options, context)
+        inputs = self._inputs(paths, ref, options, context, single_unit=single_unit)
         files = tuple(dict.fromkeys(file for item in inputs.values() for file in item.files))
         files, package_files = order_sources(
             files, header_suffixes=HEADER_SUFFIXES if single_unit else frozenset()
@@ -327,16 +327,24 @@ class _SourceSelection:
         )
 
     def _inputs(
-        self, paths: SourcePaths, ref: Ref, options: Mapping[str, str], context: BuildContext
+        self,
+        paths: SourcePaths,
+        ref: Ref,
+        options: Mapping[str, str],
+        context: BuildContext,
+        *,
+        single_unit: bool,
     ) -> dict[str, FileInputs]:
         if self.models:
             models = FileSet(discover=[], add=list(map(str, self.models)))
-            return {"rtl": resolve_fileset(paths, "rtl", models, ())}
+            return {"rtl": resolve_fileset(paths, "rtl", models, (), single_unit=single_unit)}
         result = {}
         for name in self.configuration.filesets:
             definition = self.manifest.filesets.get(name) or FileSet()
             selectors = definition.selected(options, context, f"{ref}, File Set {name!r}")
-            result[name] = resolve_fileset(paths, name, definition, selectors)
+            result[name] = resolve_fileset(
+                paths, name, definition, selectors, single_unit=single_unit
+            )
         return result
 
 

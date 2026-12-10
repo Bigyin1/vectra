@@ -170,7 +170,7 @@ class SourcesManifest(BaseModel):
     filesets: dict[Name, FileSet] = Field(default_factory=dict)
     single_unit: bool = Field(
         default=False,
-        description="Place selected headers first in each RTL component.",
+        description="Compile discovered headers in single-unit order.",
     )
     targets: dict[TargetName, Target] = Field(default_factory=dict)
 
@@ -257,21 +257,10 @@ def _default_discovery(root: Path, name: str) -> tuple[str, ...]:
     return ()
 
 
-def _discovered(
-    paths: SourcePaths,
-    name: str,
-    discover: list[str] | None,
-    *,
-    headers: bool = False,
-) -> Iterable[Path]:
-    if discover is not None:
-        expand = _header_files if headers else _source_files
-        yield from expand(paths, discover)
-        return
+def _default_discovered(paths: SourcePaths, name: str, suffixes: set[str]) -> Iterable[Path]:
     ignored = _GENERATED_DIRS
     if name == "rtl":
         ignored |= {"models", "tb", "testbench"}
-    suffixes = HEADER_SUFFIXES if headers else HDL_SUFFIXES
     for subdir in _default_discovery(paths.root, name):
         candidates = sorted(_tree_files(paths.root / subdir, ignored))
         for path in candidates:
@@ -286,7 +275,12 @@ def _tree_files(root: Path, ignored: frozenset[str]) -> Iterator[Path]:
 
 
 def resolve_fileset(
-    paths: SourcePaths, name: str, definition: FileSet, selectors: tuple[Selector, ...]
+    paths: SourcePaths,
+    name: str,
+    definition: FileSet,
+    selectors: tuple[Selector, ...],
+    *,
+    single_unit: bool = False,
 ) -> FileInputs:
     """Expand discovery, then additions and exclusions, in declaration order."""
     replacements = [selector.discover for selector in selectors if selector.discover is not None]
@@ -300,7 +294,13 @@ def resolve_fileset(
     excluded = tuple(
         paths.resolve((entry for item in selected for entry in item.exclude), optional=True)
     )
-    files = (*_discovered(paths, name, discover), *_source_files(paths, additions))
+    suffixes = HDL_SUFFIXES | HEADER_SUFFIXES if single_unit else HDL_SUFFIXES
+    discovered = (
+        _default_discovered(paths, name, suffixes)
+        if discover is None
+        else _source_files(paths, discover, single_unit=single_unit)
+    )
+    files = (*discovered, *_source_files(paths, additions, single_unit=single_unit))
     incdirs = _fileset_incdirs(
         paths, name, discover, additions, excluded=excluded, selected=selected
     )
@@ -325,10 +325,12 @@ def _fileset_incdirs(  # noqa: PLR0913 - The expanded paths are shared with sour
     if explicit:
         dirs = _include_dirs(paths, (entry for group in explicit for entry in group))
     else:
-        headers = (
-            *_discovered(paths, name, discover, headers=True),
-            *_header_files(paths, additions),
+        discovered = (
+            _default_discovered(paths, name, HEADER_SUFFIXES)
+            if discover is None
+            else _header_files(paths, discover)
         )
+        headers = (*discovered, *_header_files(paths, additions))
         dirs = tuple(path.parent for path in headers if _kept(path, excluded))
     return tuple(dict.fromkeys(dirs))
 
@@ -367,7 +369,9 @@ def _header_files(paths: SourcePaths, entries: Iterable[str]) -> Iterable[Path]:
         )
 
 
-def _source_files(paths: SourcePaths, sources: Iterable[str]) -> tuple[Path, ...]:
+def _source_files(
+    paths: SourcePaths, sources: Iterable[str], *, single_unit: bool
+) -> tuple[Path, ...]:
     root = paths.root
     files = []
     for path in paths.resolve(sources):
@@ -379,7 +383,7 @@ def _source_files(paths: SourcePaths, sources: Iterable[str]) -> tuple[Path, ...
             resolved = _resolve(match, root if path.is_relative_to(root) else None)
             suffix = resolved.suffix
             is_compilation_input = suffix.lower() in HDL_SUFFIXES or (
-                not is_directory and suffix in HEADER_SUFFIXES
+                (single_unit or not is_directory) and suffix in HEADER_SUFFIXES
             )
             if is_compilation_input and resolved.is_file() and ".git" not in resolved.parts:
                 files.append(resolved)

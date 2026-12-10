@@ -24,7 +24,8 @@ class SourceList:
 
     ``files`` lists each dependency's sources before its consumers' sources.
     Within each component, SystemVerilog package providers precede their users.
-    In single-unit mode, selected headers without packages come first in that block.
+    In single-unit mode, discovered headers are compiled with the other inputs.
+    Headers without packages come first in each component's block.
     ``incdirs`` contains the include search path, discovered from headers when
     the manifest leaves it unspecified. The tool elaborates the requested ``tops``.
     ``single_unit`` is the root project's compilation mode for the complete file list.

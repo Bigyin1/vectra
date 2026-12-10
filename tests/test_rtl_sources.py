@@ -177,7 +177,7 @@ targets:
     assert rtl.source_list(catalog, recipe, target="verif").incdirs == ()
 
 
-def test_single_unit_puts_selected_headers_before_systemverilog_packages(tmp_path: Path) -> None:
+def test_single_unit_puts_discovered_headers_before_systemverilog_packages(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
@@ -191,7 +191,8 @@ filesets:
     discover: [rtl/z_base.vh, 'rtl/*_config.svh', rtl]
     exclude: [rtl/unused.vh]
   sim-rtl:
-    discover: [tb/options.svh, rtl/z_base.vh, 'rtl/*_config.svh', rtl]
+    discover: [rtl/z_base.vh, 'rtl/*_config.svh', rtl]
+    add: [tb]
     exclude: [rtl/unused.vh]
     incdirs: []
 targets:
@@ -213,6 +214,7 @@ targets:
     assert common.files == (
         root / "rtl/z_base.vh",
         root / "rtl/a_config.svh",
+        root / "rtl/include/local.vh",
         root / "rtl/constants.sv",
         root / "rtl/top.sv",
     )
@@ -220,7 +222,7 @@ targets:
     assert common.single_unit is True
 
     sim = rtl.source_list(catalog, recipe, target="sim")
-    assert sim.files == (root / "tb/options.svh", *common.files)
+    assert sim.files == (*common.files[:3], root / "tb/options.svh", *common.files[3:])
     assert sim.incdirs == ()
     benches = rtl.testbench_sources(catalog, recipe, module="top")
     assert benches["top"].single_unit is True
@@ -494,10 +496,12 @@ def test_selected_svh_packages_follow_package_order(tmp_path: Path, single_unit:
     packages = (root / "packages/base_pkg.svh", root / "mid.sv", root / "packages/consumer.svh")
     top, config = root / "top.sv", root / "config.svh"
     if single_unit:
-        assert sources.files == (config, *packages, top)
+        extra_package = root / "include/other.svh"
+        assert sources.files == (config, packages[0], extra_package, *packages[1:], top)
+        assert sources.package_files == (packages[0], extra_package, *packages[1:])
     else:
         assert sources.files == (packages[0], config, *packages[1:], top)
-    assert sources.package_files == packages
+        assert sources.package_files == packages
     assert root / "include" in sources.incdirs
 
 
@@ -606,12 +610,11 @@ endpackage
     assert library.ref.revision is not None
     assert sources.single_unit is False
 
-    (root / "sources.yaml").write_text(
-        "filesets: {rtl: {discover: [local_config.svh, .]}}\nsingle_unit: true\n"
-    )
+    (root / "sources.yaml").write_text("single_unit: true\n")
     single_unit = rtl.source_list(env.catalog, locked_recipe(env.catalog, path), target="synth")
     assert tuple(file.name for file in single_unit.files) == (
         "library_config.vh",
+        "fragment.svh",
         "leaf.sv",
         "library_types.sv",
         "library_pkg.sv",

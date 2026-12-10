@@ -259,7 +259,7 @@
     },
     "single_unit": {
       "default": false,
-      "description": "Place selected headers first in each RTL component.",
+      "description": "Compile discovered headers in single-unit order.",
       "title": "Single Unit",
       "type": "boolean"
     },
