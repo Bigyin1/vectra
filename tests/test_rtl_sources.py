@@ -916,6 +916,68 @@ def test_custom_target_uses_its_own_fields() -> None:
     assert selected.definition.dependency_targets == {}
 
 
+def test_target_inherits_omitted_fields_from_local_parents() -> None:
+    manifest = SourcesManifest.model_validate(
+        {
+            "targets": {
+                "sim": {
+                    "defines": ["SIM"],
+                    "tops": ["tb"],
+                    "dependency_targets": {"ip.core": "verif"},
+                },
+                "trace": {"extends": "sim", "tops": ["trace_tb"]},
+                "check": {
+                    "extends": "trace",
+                    "filesets": ["rtl"],
+                    "defines": ["CHECK"],
+                    "tops": [],
+                    "dependency_targets": {},
+                },
+                "bench": {"extends": "sim", "tops": None},
+            }
+        }
+    )
+    trace = manifest.select("trace")
+    assert trace.filesets == ("rtl", "models", "testbench")
+    assert trace.definition.defines == ["SIM"]
+    assert trace.definition.tops == ["trace_tb"]
+    assert trace.definition.dependency_targets == {"ip.core": "verif"}
+    assert trace.dependency_default == "default"
+    assert manifest.select("sim").definition.tops == ["tb"]
+
+    check = manifest.select("check")
+    assert check.filesets == ("rtl",)
+    assert check.definition.defines == ["CHECK"]
+    assert check.definition.tops == []
+    assert check.definition.dependency_targets == {}
+    assert manifest.select("bench").definition.tops is None
+
+
+def test_target_can_extend_implicit_builtin() -> None:
+    manifest = SourcesManifest.model_validate(
+        {"targets": {"trace": {"extends": "sim"}, "verif": {"extends": "trace"}}}
+    )
+    trace = manifest.select("trace")
+    assert trace.filesets == ("rtl", "models", "testbench")
+    assert trace.dependency_default == "default"
+    assert manifest.select("verif", dependency=True).dependency_default == "verif"
+
+
+@pytest.mark.parametrize(
+    ("targets", "message"),
+    [
+        ("board: {extends: missing}", "extends unknown target 'missing'"),
+        ("board: {extends: board}", "Cycle in RTL target inheritance: board -> board"),
+        ("a: {extends: b}, b: {extends: a}", "Cycle in RTL target inheritance"),
+        ("synth: {extends: default}", "Cycle in RTL target inheritance"),
+    ],
+)
+def test_invalid_target_inheritance(tmp_path: Path, targets: str, message: str) -> None:
+    (tmp_path / "sources.yaml").write_text(f"targets: {{{targets}}}\n")
+    with pytest.raises(InvalidPackage, match=message):
+        SourcesManifest.load(tmp_path)
+
+
 @pytest.mark.parametrize(
     ("override", "message"),
     [

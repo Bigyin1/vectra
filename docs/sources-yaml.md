@@ -46,11 +46,17 @@ and supply a top when running a bench.
 
 ## Custom and default targets
 
-A custom target declares its own File Sets, defines, and tops. Omitting
-`filesets` selects `rtl`. Calling `source_list()`, `sources`, or `lint`
-without a target selects the target named `default`. If a manifest omits
-this target, its local settings come from `synth`. The simulation command
-defaults to `sim`.
+A custom target can declare its own File Sets, defines, and tops, or
+inherit from a local target using `extends`. Omitted fields inherit from
+the parent, including its default File Sets. An explicit list or mapping
+replaces the corresponding field in full. An empty list or mapping
+clears the inherited value. Parents can themselves extend another target,
+and built-in targets are available as parents even without a declaration.
+
+A custom target without a parent selects `rtl` when it omits `filesets`.
+Calling `source_list()`, `sources`, or `lint` without a target selects
+`default`. If a manifest omits this target, its local settings come from
+`synth`. The simulation command defaults to `sim`.
 
 ```yaml
 targets:
@@ -60,8 +66,7 @@ targets:
   sim:
     defines: [SIMULATION]
   sim-trace:
-    filesets: [rtl, models, testbench]
-    defines: [SIMULATION]
+    extends: sim
     tops: [soc_trace_tb]
     dependency_targets:
       demo.irq-router: trace-model
@@ -70,7 +75,10 @@ targets:
 `dependency_targets` maps each direct RTL dependency's Conan package name
 to a target in that package. In this example `demo.irq-router` declares
 `trace-model` in its own manifest. Other dependencies receive their
-`default` target, the convention for custom targets. With a standard target
+`default` target, the convention for custom targets. The selected target name
+determines this convention, independent of any parent named in `extends`.
+A target also inherits its parent's explicit `dependency_targets` if it omits
+that field. With a standard target
 such as `sim`, a dependency that declares the requested `verif` uses it.
 A dependency without that declaration uses its own `default` for local inputs
 and still passes `verif` on to its dependencies. Explicit overrides apply at

@@ -15,8 +15,7 @@ targets:
   sim:
     defines: [SOC_SIM]
   sim-trace:
-    filesets: [rtl, models, testbench]
-    defines: [SOC_SIM]
+    extends: sim
     tops: [soc_trace_tb]
     dependency_targets:
       demo.irq-router: trace-model

@@ -173,6 +173,20 @@
       "additionalProperties": false,
       "description": "File Sets, tool arguments, and target requests for direct RTL dependencies.",
       "properties": {
+        "extends": {
+          "anyOf": [
+            {
+              "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Inherit omitted fields from a target in this manifest.",
+          "title": "Extends"
+        },
         "filesets": {
           "anyOf": [
             {

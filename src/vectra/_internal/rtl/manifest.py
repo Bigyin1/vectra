@@ -5,7 +5,9 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
+from functools import cached_property
 from glob import escape
+from graphlib import CycleError, TopologicalSorter
 from os import environ, walk
 from pathlib import Path
 from typing import Annotated, Literal
@@ -122,10 +124,24 @@ class Target(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
+    extends: TargetName | None = Field(
+        default=None, description="Inherit omitted fields from a target in this manifest."
+    )
     filesets: list[Name] | None = None
     defines: list[Name] = Field(default_factory=list)
     tops: list[TopName] | None = None
     dependency_targets: dict[Name, TargetName] = Field(default_factory=dict)
+
+    def resolve(self, name: str, resolved: Mapping[str, Target]) -> Target:
+        """Combine this definition with its resolved parent and built-in File Sets."""
+        target = self
+        if self.extends is not None:
+            overrides = self.model_dump(exclude_unset=True, exclude={"extends"})
+            target = resolved[self.extends].model_copy(update=overrides)
+        if target.filesets is None:
+            filesets = _COMPOSITION.get(name, _COMPOSITION[RtlTarget.SYNTH])
+            return target.model_copy(update={"filesets": list(filesets)})
+        return target
 
 
 @dataclass(frozen=True)
@@ -138,10 +154,7 @@ class SelectedTarget:
 
     @property
     def filesets(self) -> tuple[str, ...]:
-        filesets = self.definition.filesets
-        if filesets is None:
-            return _COMPOSITION.get(self.name, _COMPOSITION[RtlTarget.SYNTH])
-        return tuple(filesets)
+        return tuple(self.definition.filesets or ())
 
 
 class SourcesManifest(BaseModel):
@@ -163,11 +176,35 @@ class SourcesManifest(BaseModel):
 
     @model_validator(mode="after")
     def _check_targets(self) -> Self:
-        for name, target in self.targets.items():
+        for name, target in self._resolved_targets.items():
             missing = set(target.filesets or ()) - self.filesets.keys() - _STANDARD_FILESETS
             if missing:
                 raise ValueError(f"Unknown File Sets for {name}: {', '.join(sorted(missing))}")
         return self
+
+    @cached_property
+    def _resolved_targets(self) -> dict[str, Target]:
+        targets = {name: Target() for name in self.target_names}
+        targets[RtlTarget.DEFAULT] = Target(extends=RtlTarget.SYNTH.value)
+        targets.update(self.targets)
+        graph: TopologicalSorter[str] = TopologicalSorter()
+        for name, target in targets.items():
+            parent = target.extends
+            if parent is None:
+                graph.add(name)
+            elif parent in targets:
+                graph.add(name, parent)
+            else:
+                raise ValueError(f"RTL target {name!r} extends unknown target {parent!r}")
+
+        resolved: dict[str, Target] = {}
+        try:
+            for name in graph.static_order():
+                resolved[name] = targets[name].resolve(name, resolved)
+        except CycleError as error:
+            cycle = " -> ".join(error.args[1])
+            raise ValueError(f"Cycle in RTL target inheritance: {cycle}") from error
+        return resolved
 
     @classmethod
     def load(cls, root: Path, *, manifest_path: Path | None = None) -> Self:
@@ -190,17 +227,13 @@ class SourcesManifest(BaseModel):
     def select(self, target: str | None = None, *, dependency: bool = False) -> SelectedTarget:
         """Resolve a declared target, with conventions for built-in names."""
         name = RtlTarget.DEFAULT.value if target is None else str(target)
-        declared = self.targets.get(name)
         child_target = name if name in _COMPOSITION else RtlTarget.DEFAULT.value
         if name == RtlTarget.SIM:
             child_target = RtlTarget.VERIF.value
-        if declared is not None:
-            return SelectedTarget(name, declared, child_target)
-        if name == RtlTarget.DEFAULT or (dependency and name in _COMPOSITION):
-            default = self.targets.get(RtlTarget.DEFAULT) or self.targets.get(RtlTarget.SYNTH)
-            return SelectedTarget(RtlTarget.DEFAULT.value, default or Target(), child_target)
-        if name in _COMPOSITION:
-            return SelectedTarget(name, Target(), child_target)
+        if dependency and name in _COMPOSITION and name not in self.targets:
+            name = RtlTarget.DEFAULT.value
+        if name in self._resolved_targets:
+            return SelectedTarget(name, self._resolved_targets[name], child_target)
         choices = ", ".join(self.target_names)
         raise InvalidPackage(f"Unknown RTL target {name!r}. Choose one of {choices}")
 

@@ -77,10 +77,11 @@ def test_published_rtl_source_lists_use_recipe_dependencies(
             "sources.yaml": """\
 filesets: {rtl: {discover: [rtl]}, testbench: {discover: [tb.sv]}}
 targets:
-  synth: &macro
+  macro-release:
     defines: [MACRO_RELEASE]
     tops: [macro]
-  verif: *macro
+  synth: {extends: macro-release}
+  verif: {extends: synth}
   sim:
     filesets: [testbench]
     tops: [macro_tb]

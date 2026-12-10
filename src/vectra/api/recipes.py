@@ -337,9 +337,9 @@ class RtlRecipe(PackageRecipe):
             return None
         tops = {
             top
-            for name, target in sources.targets.items()
+            for name in sources.targets
             if name in (RtlTarget.SYNTH, RtlTarget.FPGA, RtlTarget.VERIF)
-            for top in target.tops or ()
+            for top in sources.select(name).definition.tops or ()
         }
         if len(tops) != 1:
             raise InvalidPackage(
