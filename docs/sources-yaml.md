@@ -36,8 +36,10 @@ targets:
   verif: {tops: [soc], defines: [SIMULATION]}
 ```
 
-When a target selects `testbench` and its effective `tops` is unset, Vectra
-uses the stems of selected HDL files matching `tb_*`, `*_tb`, or `tb`.
+When a target's effective `tops` is unset, Vectra uses the stems of selected
+HDL files matching `tb_*`, `*_tb`, or `tb` in File Sets with top discovery.
+Set `discover_tops: true` to enable it for a custom File Set. The
+`testbench` File Set enables it by default and accepts `discover_tops: false`.
 Matching is case-insensitive and each inferred top preserves the stem's
 original spelling. The EDA tool resolves inferred tops against the HDL
 declarations. List the tops explicitly when their names differ from the
@@ -52,9 +54,11 @@ another parent with `extends`. The `default` target has no implicit parent.
 Set `extends: null` on a target to start without a parent. Parents can
 extend other targets, including built-in targets without a declaration.
 
-Omitted fields inherit from the parent. An explicit list or mapping
-replaces the corresponding field in full. An empty list or mapping
-clears the inherited value. When a target has no effective `filesets` list,
+Omitted fields inherit from the parent. A child merges `defines` by macro
+name and `dependency_targets` by package name, with the child's value
+taking precedence. An explicit empty list or mapping clears the inherited
+value. An explicit `filesets` or `tops` list replaces the inherited list.
+When a target has no effective `filesets` list,
 built-in targets use the File Sets in the table and custom targets use `rtl`.
 Targets inherit a `filesets` list declared on `default`. The table's `rtl`
 fallback for `default` applies only to `default` itself. An explicit parent
@@ -84,8 +88,7 @@ to a target in that package. In this example `demo.irq-router` declares
 `trace-model` in its own manifest. Other dependencies receive their
 `default` target, the convention for custom targets. The selected target name
 determines this convention, independent of any parent named in `extends`.
-A target also inherits its parent's explicit `dependency_targets` if it omits
-that field. With a standard target
+With a standard target
 such as `sim`, a dependency that declares the requested `verif` uses it.
 A dependency without that declaration uses its own `default` for local inputs
 and still passes `verif` on to its dependencies. Explicit overrides apply at
@@ -178,29 +181,37 @@ sources = source_list(catalog, recipe, target="verif", context=BuildContext(eda_
 ```
 
 Use `sources --target verif --eda-vendor cadence` in the stub CLI to inspect
-the YAML report. `testbench_sources(catalog, recipe)` defaults to `sim` and
+the YAML report. Shell completion suggests EDA vendor names from the local
+manifest's `eda_vendor` cases, with `cadence` and `synopsys` as defaults.
+`testbench_sources(catalog, recipe)` defaults to `sim` and
 returns one entry per local bench top.
 
 ## Compilation order and tops
 
 Dependency inputs precede their consumers. Within a component, Vectra
-sorts files that declare SystemVerilog packages by their package references
-and puts them before the other inputs, which keep their declared order.
-Set `single_unit: true` in the root project's manifest to compile `.svh`
-and `.vh` headers found in the
-selected source directories, including those of dependencies. Use
-`exclude` to omit a header. Headers without package declarations begin
-each component block. Packages referenced by a header and their
-dependencies go before that header. Headers that declare packages follow the package
-dependency order. Outside single-unit mode, compiling a header requires
-selecting the file directly by path or glob. Vectra deduplicates paths and
-include directories in order.
+sorts files that declare SystemVerilog packages by their package references.
+Those files are reordered only among their original positions in the source
+list. Every other input keeps its position.
 
-Vectra reports a conflict when different files share the same basename,
-including the extension. It checks selected compilation inputs, explicitly
-listed `vlibs` files, and `.sv` and `.v` files directly inside `vlibs`
-directories. Multiple references to the same resolved file count once.
-Adjust File Set selection or library paths to resolve a conflict.
+To compile a header as an input, list its file path or a matching glob in
+`add`. Vectra can infer `incdirs` from headers found in listed directories.
+List macro headers before the inputs that use them and headers that use
+package types after those packages.
+
+```yaml
+filesets:
+  rtl:
+    add: [defines.svh, types_pkg.sv, aliases.svh, top.sv]
+```
+
+The flow selects the compilation unit mode when invoking the EDA tool.
+
+Different compilation inputs with the same basename, including the
+extension, cause an error listing all conflicting paths in one report.
+Collisions involving a `vlibs` file produce a
+warning and the library search order is preserved. The check covers files
+listed explicitly in `vlibs` and `.sv` and `.v` files directly inside
+`vlibs` directories. Multiple references to the same resolved file count once.
 
 Declare design tops in `targets.<mode>.tops`. A hard macro or compiled memory
 publishes one logical design top across the resolved `synth`, `fpga`, and

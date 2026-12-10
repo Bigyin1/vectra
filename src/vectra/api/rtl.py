@@ -24,13 +24,9 @@ class SourceList:
 
     ``files`` lists each dependency's sources before its consumers' sources.
     Within each component, package files are sorted by their dependencies
-    before the remaining sources, which retain their declared order.
-    In single-unit mode, discovered headers are compiled with the other inputs.
-    Headers without packages precede the other inputs except for any
-    package files they depend on.
+    within the positions reserved by their declarations in the source list.
     ``incdirs`` contains the include search path, discovered from headers when
     the manifest leaves it unspecified. The tool elaborates the requested ``tops``.
-    ``single_unit`` is the root project's compilation mode for the complete file list.
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
     ``vlibs`` lists library files and directories for module lookup in tool order.
     """
@@ -42,7 +38,6 @@ class SourceList:
     defines: tuple[str, ...] = ()
     macros: tuple[Ref, ...] = ()
     tops: tuple[str, ...] = ()
-    single_unit: bool = False
     package_files: tuple[Path, ...] = ()
     vlibs: tuple[Path, ...] = ()
 
@@ -172,9 +167,8 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     """Generate the source list of a local recipe or published RTL package.
 
     Working recipes require their checked-in lockfile. The target selects the
-    files and compiler options. When a manifest omits the ``default`` target,
-    its local configuration comes from ``synth``. An explicit top overrides
-    the suggested tops.
+    files and compiler options. Omitting the target selects ``default``.
+    An explicit top overrides the suggested tops.
 
     With ``exclude_macros``, macro branches contribute their exact references.
     Shared inputs reachable along another branch still contribute files.
@@ -208,10 +202,13 @@ def testbench_sources(
     """Prepare one invocation per local testbench, using the sim target by default.
 
     With no explicit module, use the selected target's tops or discover them from
-    conventionally named local testbench files if the list is omitted.
+    conventionally named local testbench files if the list is omitted. An explicit
+    ``None`` target raises ``InvalidPackage``.
     """
     from .._internal.rtl.inputs import resolve_testbenches
 
+    if target is None:
+        raise InvalidPackage("Testbench target cannot be None. Omit target to use 'sim'.")
     return resolve_testbenches(project._resolve(catalog), project, module, context, target=target)
 
 

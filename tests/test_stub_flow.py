@@ -748,7 +748,6 @@ def test_rtl_sources_prints_the_target_as_yaml_in_compilation_order(
         project,
         {
             "sources.yaml": """\
-single_unit: true
 filesets:
   rtl:
     add: [rtl/prelude/config.vh, rtl/prelude/defines.svh, rtl, tb.sv]
@@ -785,7 +784,6 @@ targets:
         "target": "sim",
         "eda_vendor": None,
         "tops": ["tb"],
-        "single_unit": True,
         "defines": ["BASE", "SIM"],
         "incdirs": [str(project / "rtl/prelude"), str(project / "rtl/include")],
         "vlibs": [str(project / "library")],
@@ -794,7 +792,6 @@ targets:
             for filename in (
                 "rtl/prelude/config.vh",
                 "rtl/prelude/defines.svh",
-                "rtl/include/params.svh",
                 "rtl/constants.sv",
                 "rtl/first.v",
                 "rtl/middle # model.sv",

@@ -25,7 +25,6 @@ def source_list_yaml(sources: SourceList) -> str:
             "target": sources.target,
             "eda_vendor": sources.context.eda_vendor,
             "tops": list(sources.tops),
-            "single_unit": sources.single_unit,
             "defines": list(sources.defines),
             "incdirs": [str(path) for path in sources.incdirs],
             "vlibs": [str(path) for path in sources.vlibs],

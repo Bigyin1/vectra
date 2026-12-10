@@ -104,6 +104,10 @@ class FileSet(FileSelection):
     """A named group of source files with optional configuration alternatives."""
 
     select: list[Selector] = Field(default_factory=list)
+    discover_tops: bool | None = Field(
+        default=None,
+        description="Discover testbench tops by filename. Enabled by default for testbench.",
+    )
 
     @model_validator(mode="after")
     def _check_select(self) -> Self:
@@ -159,6 +163,15 @@ class Target(BaseModel):
         target = self
         if parent is not None:
             overrides = self.model_dump(exclude_unset=True, exclude={"extends"})
+            if self.defines:
+                defines = {
+                    value.partition("=")[0]: value for value in (*parent.defines, *self.defines)
+                }
+                overrides["defines"] = list(defines.values())
+            if self.dependency_targets:
+                overrides["dependency_targets"] = (
+                    parent.dependency_targets | self.dependency_targets
+                )
             target = parent.model_copy(update=overrides)
         if target.filesets is None and name != RtlTarget.DEFAULT:
             filesets = _COMPOSITION.get(name, _COMPOSITION[RtlTarget.SYNTH])
@@ -192,10 +205,6 @@ class SourcesManifest(BaseModel):
     )
 
     filesets: dict[Name, FileSet] = Field(default_factory=dict)
-    single_unit: bool = Field(
-        default=False,
-        description="Compile discovered headers in single-unit order.",
-    )
     targets: dict[TargetName, Target] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -249,6 +258,12 @@ class SourcesManifest(BaseModel):
     def target_names(self) -> tuple[str, ...]:
         return tuple(dict.fromkeys((*map(str, RtlTarget), *self.targets)))
 
+    def discovers_tops(self, name: str) -> bool:
+        definition = self.filesets.get(name)
+        if definition is not None and definition.discover_tops is not None:
+            return definition.discover_tops
+        return name == "testbench"
+
     def select(self, target: str | None = None, *, dependency: bool = False) -> SelectedTarget:
         """Resolve a declared target, with conventions for built-in names."""
         name = RtlTarget.DEFAULT.value if target is None else str(target)
@@ -276,8 +291,6 @@ def resolve_fileset(
     paths: SourcePaths,
     definition: FileSet,
     cases: tuple[FileSelection, ...],
-    *,
-    single_unit: bool = False,
 ) -> FileInputs:
     """Expand declared additions and apply exclusions in declaration order."""
     selected = (definition, *cases)
@@ -285,7 +298,7 @@ def resolve_fileset(
     excluded = tuple(
         paths.resolve((entry for item in selected for entry in item.exclude), optional=True)
     )
-    candidates = _source_files(paths, additions, single_unit=single_unit)
+    candidates = _source_files(paths, additions)
     files = tuple(path for path in dict.fromkeys(candidates) if _kept(path, excluded))
     incdirs = _fileset_incdirs(paths, additions, excluded=excluded, selected=selected)
     libraries = _library_paths(paths, (entry for item in selected for entry in item.vlibs))
@@ -342,9 +355,7 @@ def _header_files(paths: SourcePaths, entries: Iterable[str]) -> Iterable[Path]:
         )
 
 
-def _source_files(
-    paths: SourcePaths, sources: Iterable[str], *, single_unit: bool
-) -> tuple[Path, ...]:
+def _source_files(paths: SourcePaths, sources: Iterable[str]) -> tuple[Path, ...]:
     root = paths.root
     files = []
     for path in paths.resolve(sources):
@@ -356,7 +367,7 @@ def _source_files(
             resolved = _resolve(match, root if path.is_relative_to(root) else None)
             suffix = resolved.suffix
             is_compilation_input = suffix.lower() in HDL_SUFFIXES or (
-                (single_unit or not is_directory) and suffix in HEADER_SUFFIXES
+                not is_directory and suffix in HEADER_SUFFIXES
             )
             if is_compilation_input and resolved.is_file() and ".git" not in resolved.parts:
                 files.append(resolved)
