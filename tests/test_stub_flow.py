@@ -16,7 +16,7 @@ from typer import Typer
 from typer.testing import CliRunner
 
 from tests.fixture_catalog import FIXTURE_RECIPE
-from tests.fixture_git import git_commit, write_files
+from tests.fixture_git import git_commit, git_repository, git_upstream, write_files
 from tests.fixture_publication import publish, registry_refs
 from tests.helpers import locked_recipe, resolve_published, write_rtl_recipe
 from tests.operation_trace import trace_operations
@@ -285,6 +285,89 @@ def test_rtl_lint_reports_a_broken_profile_include_even_in_quiet_mode(
     assert "Could not resolve dependencies" in result.stderr
     assert f"Error reading '{home / 'profiles/host'}' profile" in result.stderr
     assert "Profile not found: missing-host-base" in result.stderr
+
+
+@pytest.mark.parametrize("command", ["lint", "simulate"])
+def test_rtl_checks_require_compilation_or_library_inputs(
+    stub_clis: dict[str, Typer], tmp_path: Path, command: str
+) -> None:
+    home = configured_home(tmp_path / "conan")
+    recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.empty/1.0"))
+    locked_recipe(Catalog(home), recipe)
+    args = ["--conan-home", str(home), command, "top", "--recipe", str(recipe)]
+    runner = CliRunner()
+
+    empty = runner.invoke(stub_clis["rtl"], args)
+    assert empty.exit_code == 1, (empty.output, empty.exception)
+    assert "No RTL inputs for target" in empty.stderr
+
+    write_files(
+        recipe.parent,
+        {
+            "sources.yaml": "filesets: {rtl: {vlibs: [library]}}\n",
+            "library/top.v": "module top; endmodule\n",
+        },
+    )
+    library_only = runner.invoke(stub_clis["rtl"], args)
+    assert library_only.exit_code == 0, (library_only.output, library_only.exception)
+
+
+def test_rtl_lint_skips_ignored_checkout_content_and_identifies_an_unmatched_glob(
+    stub_clis: dict[str, Typer], tmp_path: Path
+) -> None:
+    home = configured_home(tmp_path / "conan")
+    recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.discovery/1.0"))
+    write_files(
+        recipe.parent,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [.]}}\n",
+            ".gitignore": ".venv/\ngenerated.sv\n",
+            "top.sv": "module top; endmodule\n",
+        },
+    )
+    git_repository(recipe.parent)
+    venv = recipe.parent / ".venv/bin"
+    venv.mkdir(parents=True)
+    executable = tmp_path / "python"
+    executable.touch()
+    (venv / "python").symlink_to(executable)
+    (recipe.parent / "generated.sv").write_text("module generated; endmodule\n")
+    locked_recipe(Catalog(home), recipe)
+    args = ["--conan-home", str(home), "lint", "--recipe", str(recipe)]
+    runner = CliRunner()
+
+    result = runner.invoke(stub_clis["rtl"], args)
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert json.loads(result.stdout)["sources"] == ["top.sv"]
+
+    manifest = recipe.with_name("sources.yaml")
+    manifest.write_text("filesets: {rtl: {add: ['missing/**/*.sv']}}\n")
+    missing = runner.invoke(stub_clis["rtl"], args)
+    assert missing.exit_code == 1, (missing.output, missing.exception)
+    assert str(manifest) in missing.stderr
+    assert "File Set 'rtl'" in missing.stderr
+    assert "missing/**/*.sv" in missing.stderr
+
+
+@pytest.mark.conan_remote
+def test_rtl_publish_rejects_broken_soft_ip_sources_before_export(
+    stub_clis: dict[str, Typer], conan_server: LocalServer, tmp_path: Path
+) -> None:
+    home = conan_server.configure(tmp_path / "conan")
+    recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.missing/1.0"))
+    recipe.with_name("sources.yaml").write_text("filesets: {rtl: {add: [missing.sv]}}\n")
+    git_repository(recipe.parent)
+    git_upstream(recipe.parent, tmp_path / "origin.git")
+    locked_recipe(Catalog(home), recipe, commit=True)
+
+    with trace_operations() as trace:
+        result = CliRunner().invoke(
+            stub_clis["rtl"], ["--conan-home", str(home), "publish", str(recipe)]
+        )
+    assert result.exit_code == 1, (result.output, result.exception)
+    assert "Missing source path" in result.stderr
+    assert "missing.sv" in result.stderr
+    assert not {"export-pkg", "upload"}.intersection(command[0] for command in trace.commands)
 
 
 @pytest.mark.parametrize(

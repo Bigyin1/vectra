@@ -338,7 +338,7 @@ class _SourceSelection:
         for name in self.configuration.filesets:
             definition = self.manifest.filesets.get(name) or FileSet()
             selectors = definition.selected(options, context, f"{ref}, File Set {name!r}")
-            result[name] = resolve_fileset(paths, definition, selectors)
+            result[name] = resolve_fileset(paths, definition, selectors, name=name)
         return result
 
 

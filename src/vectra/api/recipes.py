@@ -136,6 +136,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         """
         record = self._publication_input(payload)
         self._set_publication_files(record, files, external_names)
+        catalog._client.validate_release_lockfile(self.lockfile)
         declared = self._references
         inputs = self._locked_inputs(catalog, declared) if declared else ()
         requirements = _pin_locked_refs(

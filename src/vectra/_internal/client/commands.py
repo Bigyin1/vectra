@@ -57,6 +57,10 @@ class _Workspace(Protocol):
     def open(self, ref: str, remotes: list[_Remote], *, cwd: str, folder: str) -> str: ...
 
 
+class _Local(Protocol):
+    def editable_list(self) -> Mapping[NativeReference, object]: ...
+
+
 class _Config(Protocol):
     def get(self, name: str, default: str) -> str: ...
 
@@ -73,6 +77,7 @@ class _API(Protocol):
     command: _Commands
     remotes: _Remotes
     workspace: _Workspace
+    local: _Local
     config: _Config
     list: _List
 
@@ -179,6 +184,8 @@ class ConanCommands:
     def _execute(self, arguments: tuple[str, ...], *, workspace: Path | None = None) -> object:
         with conan_output() as verbosity:
             conan = self._api(workspace)
+            if arguments[:2] == ("lock", "create"):
+                _check_lock_editables(conan)
             Cli(conan).add_commands()
             result = conan.command.run(
                 [
@@ -231,3 +238,13 @@ class ConanCommands:
             names = ", ".join(remote.name for remote in remotes)
             raise CatalogError(f"Multiple enabled registry remotes ({names}); specify remote=...")
         return remotes[0].name if remotes else None
+
+
+def _check_lock_editables(conan: _API) -> None:
+    editables = {*conan.local.editable_list(), *(conan.workspace.packages() or ())}
+    if editables:
+        names = ", ".join(sorted(ref.repr_notime() for ref in editables))
+        raise InvalidPackage(
+            f"Cannot create a release lockfile while Conan editable packages are active: {names}. "
+            "Use the existing lockfile or run 'lock' without active editable packages."
+        )

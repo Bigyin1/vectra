@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections import defaultdict
 from graphlib import CycleError, TopologicalSorter
 from heapq import heapify, heappop, heappush
@@ -10,34 +11,74 @@ from pathlib import Path
 from typing import cast
 
 from ...api.errors import InvalidPackage
+from .manifest import HEADER_SUFFIXES
 from .syntax import read_source, source_tokens, unit_name
 
+_CONDITIONAL_START = {"`ifdef", "`ifndef"}
+_MACRO_DIRECTIVES = {"`define", "`undef"}
 
-def _declared_and_referenced(path: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
+
+def _scan_source(path: Path) -> tuple[tuple[str, ...], tuple[str, ...], bool]:
     text = read_source(path)
-    if "package" not in text and "::" not in text:
-        return (), ()
-    tokens = tuple(source_tokens(text))
+    is_header = path.suffix in HEADER_SUFFIXES
+    if "package" not in text and "::" not in text and not is_header:
+        return (), (), False
+    tokens = tuple(source_tokens(text, keep_defines=is_header))
     declarations = tuple(
         name
         for index, keyword in enumerate(tokens)
         if keyword == "package" and (name := unit_name(iter(tokens[index + 1 : index + 3])))
     )
-    references = tuple(
-        name.removeprefix("\\")
-        for previous, name, following in zip(("", *tokens), tokens, tokens[1:], strict=False)
-        if following == "::" and previous != "::"
-    )
-    return declarations, references
+    macro_header = is_header and not declarations and not _MACRO_DIRECTIVES.isdisjoint(tokens)
+    return declarations, _unconditional_references(tokens), macro_header
+
+
+def _unconditional_references(tokens: tuple[str, ...]) -> tuple[str, ...]:
+    depth = 0
+    references = []
+    for previous, name, following in zip(("", *tokens), tokens, tokens[1:], strict=False):
+        if name in _CONDITIONAL_START:
+            depth += 1
+        elif name == "`endif":
+            depth = max(0, depth - 1)
+        elif depth == 0 and following == "::" and previous != "::":
+            references.append(name.removeprefix("\\"))
+    return tuple(references)
 
 
 def order_sources(files: tuple[Path, ...]) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
     """Order package files before their users within one component."""
+    dependencies, package_paths, macro_headers = _source_dependencies(files)
+    if not package_paths:
+        return files, ()
+
+    packages = _topological_order({path: dependencies[path] for path in package_paths})
+    ordered = _place_packages(files, packages, dependencies)
+    if macro_headers and _header_sections(files, macro_headers) != _header_sections(
+        ordered, macro_headers
+    ):
+        logging.getLogger(__name__).warning(
+            "Keeping the declared RTL source order because sorting packages would cross a "
+            "header with a `define or `undef directive in %s",
+            ", ".join(str(path) for path in files if path in macro_headers),
+        )
+        return files, tuple(package_paths)
+
+    package_set = set(packages)
+    return ordered, tuple(path for path in ordered if path in package_set)
+
+
+def _source_dependencies(
+    files: tuple[Path, ...],
+) -> tuple[dict[Path, tuple[Path, ...]], list[Path], set[Path]]:
     candidates: dict[str, set[Path]] = defaultdict(set)
     references: dict[Path, tuple[str, ...]] = {}
-    package_paths = []
+    package_paths: list[Path] = []
+    macro_headers: set[Path] = set()
     for path in files:
-        declarations, used = _declared_and_referenced(path)
+        declarations, used, macro_header = _scan_source(path)
+        if macro_header:
+            macro_headers.add(path)
         references[path] = used
         if not declarations:
             continue
@@ -46,7 +87,7 @@ def order_sources(files: tuple[Path, ...]) -> tuple[tuple[Path, ...], tuple[Path
             candidates[package].add(path)
 
     if not package_paths:
-        return files, ()
+        return {}, package_paths, macro_headers
 
     # Guarded headers can declare packages. Only use unambiguous providers for ordering.
     providers = {name: next(iter(paths)) for name, paths in candidates.items() if len(paths) == 1}
@@ -56,10 +97,17 @@ def order_sources(files: tuple[Path, ...]) -> tuple[tuple[Path, ...], tuple[Path
         )
         for path, names in references.items()
     }
-    packages = _topological_order({path: dependencies[path] for path in package_paths})
-    ordered = _place_packages(files, packages, dependencies)
-    package_set = set(packages)
-    return ordered, tuple(path for path in ordered if path in package_set)
+    return dependencies, package_paths, macro_headers
+
+
+def _header_sections(files: tuple[Path, ...], headers: set[Path]) -> dict[Path, int]:
+    """Identify the section of each file delimited by macro headers."""
+    sections = {}
+    section = 0
+    for path in files:
+        section += path in headers
+        sections[path] = section
+    return sections
 
 
 def _place_packages(

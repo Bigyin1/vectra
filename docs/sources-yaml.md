@@ -116,8 +116,12 @@ targets:
 
 `add` accepts an ordered mix of directories, files, and glob patterns.
 Listed directories are scanned recursively for `.sv` and `.v` files.
-`exclude` removes matching paths afterwards. Relative paths are based on
-the manifest directory. Absolute paths, including shared storage, and
+Directory and glob discovery in a Git checkout skips paths ignored by
+`.gitignore`. Use an explicit file path in `add` to include an ignored file.
+`exclude` also applies to explicit entries and skips excluded directories
+during the scan. Use `add` globs that match an input path. An unmatched
+`exclude` is allowed. Relative paths are based on the manifest directory.
+Absolute paths, including shared storage, and
 `${NAME}` substitutions are supported. Substitutions can come
 from the process environment or the recipe's `source_variables_hook`.
 When `incdirs` is omitted, paths are inferred from selected `.svh` and
@@ -194,13 +198,17 @@ returns one entry per local bench top.
 ## Compilation order and tops
 
 Dependency inputs precede their consumers. Within a component, Vectra
-sorts files that declare SystemVerilog packages by their package references.
+sorts files that declare SystemVerilog packages by their direct package references.
 It uses the original package positions and moves a package earlier when an
-earlier input references it. Other inputs keep their relative order.
+earlier input references it outside a conditional preprocessor branch. Other
+inputs keep their relative order. Set the order in `add` for dependencies
+introduced through textual includes or conditional references.
 
 To compile a header as an input, list its file path or a matching glob in
 `add`. Vectra can infer `incdirs` from headers found in listed directories.
-List macro headers before the inputs that use them.
+List macro headers before the inputs that use them. If a package reorder
+would move a file across an explicitly listed header with a macro definition
+or undefinition, Vectra keeps the declared order and reports a warning.
 
 ```yaml
 filesets:

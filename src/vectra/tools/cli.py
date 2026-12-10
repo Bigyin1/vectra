@@ -123,11 +123,18 @@ def add_lock_command(
     """Register ``lock`` with the flow's catalog and native Conan lockfile format."""
 
     @app.command()
-    def lock(ctx: typer.Context, path: _RecipePath = Path("conanfile.py")) -> None:
+    def lock(
+        ctx: typer.Context,
+        path: _RecipePath = Path("conanfile.py"),
+        *,
+        update: Annotated[
+            bool, typer.Option("--update", help="Check the remote for revisions.")
+        ] = False,
+    ) -> None:
         """Create or refresh conan.lock next to the recipe."""
         with _command_errors():
             catalog = catalog_factory(ctx)
-            typer.echo(catalog._client.create_lockfile(path.resolve()))
+            typer.echo(catalog._client.create_lockfile(path.resolve(), update=update))
 
 
 def add_sources_command(

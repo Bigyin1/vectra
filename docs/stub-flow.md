@@ -184,8 +184,12 @@ vectra-stub-be lock examples/stub-flow/projects/soc/backend/synth/conanfile.py
 
 `lock` runs Conan's `lock create` with the Flow's Conan home, default profiles,
 and selected remote. It resolves the recipe afresh and writes `conan.lock`
-next to it. A configured remote is checked for current revisions. A Flow can
-register the same command with `vectra.tools.cli.add_lock_command(app)`.
+next to it. Conan uses cached revisions when available. Run
+`vectra-stub-rtl lock --update` to check the selected remote for newer
+revisions. Create the lockfile before adding editable dependencies. `lock`
+rejects an active editable configuration before it writes the file. RTL
+developer commands can use the existing lock with editable sources.
+A Flow can register the same command with `vectra.tools.cli.add_lock_command(app)`.
 
 Conan selects the host and build profiles from `global.conf` or from
 `CONAN_DEFAULT_PROFILE` and `CONAN_DEFAULT_BUILD_PROFILE`. If a fresh cache
@@ -193,6 +197,11 @@ needs a default profile, run `conan profile detect` with the same Conan home.
 Commands such as `workspace init` and `workspace list` can run before a
 profile is configured. Failed dependency resolution reports the cause from
 Conan and leaves the existing lockfile in place.
+
+RTL `lint` and `simulate` require compilation files or Verilog libraries.
+Before publishing a Git-backed soft IP, the RTL CLI resolves its `default`
+target with the selected Conan options and EDA vendor. Publication requires
+exact recipe revisions for dependencies recorded in the lockfile.
 
 Use the global `--log-level` option before the subcommand. `warning` is the
 default. `quiet` suppresses routine Conan output, while `status` and `debug`
