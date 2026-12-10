@@ -141,7 +141,7 @@ filesets:
           performance: {add: [rtl/performance]}
 ```
 
-A technology library can declare a `tracks` Conan option so the graph uses
+For example a technology library can declare a `tracks` Conan option so the graph uses
 one track count consistently. Conan distinguishes the configurations by
 package ID. The same recipe and source tree can serve both configurations,
 including for a library whose HDL lives in Git or on shared storage. File
@@ -154,8 +154,8 @@ filesets:
     select:
       - conan_option: tracks
         cases:
-          "7": {add: [models/7t]}
-          "9": {add: [models/9t]}
+          "3": {add: [models/3t]}
+          "4": {add: [models/4t]}
       - context: eda_vendor
         cases:
           cadence: {add: [models/cadence]}
@@ -165,7 +165,7 @@ filesets:
 Each group selects one Conan option or context field and requires a matching
 case. Vectra applies the chosen cases in the order of the groups in `select`.
 Use an empty case `{}` when a value needs no changes. Quote values such as
-`"7"` to match their string representation in Conan. EDA vendor names are
+`"4"` to match their string representation in Conan. EDA vendor names are
 project-defined strings. The same context is available throughout one
 resolution and does not affect Conan package identity.
 Keep the Conan profile or the recipe defaults that select component options
