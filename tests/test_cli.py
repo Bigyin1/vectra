@@ -14,12 +14,15 @@ from typer.testing import CliRunner
 from tests.fixture_git import git_commit, write_files
 from tests.fixture_publication import export_recipe
 from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
+from vectra import get_logger
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.records import Record, Ref
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import (
+    LogFileOption,
+    LogLevelOption,
     RecipeOption,
     RtlEdaVendor,
     RtlTarget,
@@ -30,6 +33,31 @@ from vectra.tools.cli import (
 )
 
 runner = CliRunner()
+
+
+@pytest.mark.parametrize("level", ["quiet", "status", "debug"])
+def test_flow_can_use_the_public_logger(tmp_path: Path, level: str) -> None:
+    app = typer.Typer()
+    flow_logger = get_logger("sample_flow")
+    assert flow_logger is not get_logger("another_flow")
+    log = tmp_path / "vectra.log"
+
+    @app.callback()
+    def configure(_log_level: LogLevelOption = None, _log_file: LogFileOption = None) -> None:
+        pass
+
+    @app.command()
+    def synth() -> None:
+        flow_logger.info("Running synthesis")
+        flow_logger.debug("Selected synthesis inputs")
+        typer.echo("netlist.v")
+
+    result = runner.invoke(app, ["--log-file", str(log), "--log-level", level, "synth"])
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert result.stdout == "netlist.v\n"
+    assert ("vectra: Running synthesis" in result.stderr) is (level != "quiet")
+    assert ("vectra: Selected synthesis inputs" in result.stderr) is (level == "debug")
+    assert log.read_text(encoding="utf-8") == result.stderr
 
 
 def unavailable_catalog() -> Catalog:

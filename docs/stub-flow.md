@@ -213,8 +213,17 @@ stderr, so commands such as `sources` can still be piped into other tools.
 
 Use `--log-file` to append text diagnostics to a file at the selected log level.
 They still appear on stderr, and stdout keeps the command's result. The option
-is available on the team and workspace CLIs. A flow can expose it by using
-`vectra.tools.cli.LogFileOption` in its Typer callback.
+is available on the team and workspace CLIs. A flow can expose the same
+options with `vectra.tools.cli.LogLevelOption` and `LogFileOption` in its Typer
+callback. Use `vectra.get_logger` for a named logger that follows those CLI
+settings. An `info` message appears at `status` and `debug`.
+
+```python
+from vectra import get_logger
+
+log = get_logger(__name__)
+log.info("Running synthesis")
+```
 
 ```sh
 vectra-stub-rtl --log-level debug --log-file vectra.log lock

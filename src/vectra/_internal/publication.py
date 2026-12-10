@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from ..api.catalog import Catalog
     from ..api.records import ComponentKind
 
-_LOG = logging.getLogger(__name__)
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -126,11 +126,11 @@ def publish(
     lockfile: Path,
 ) -> Record:
     remote = catalog._client.require_remote()
-    _LOG.info("Preparing %s for publication to %s", record.ref, remote)
+    log.info("Preparing %s for publication to %s", record.ref, remote)
     publication = Publication(
         recipe_file.resolve(), _prepare(record), tuple(map(str, dependencies))
     )
-    _LOG.debug(
+    log.debug(
         "Package %s has %d bundled files, %d external files, and %d pinned requirements",
         record.ref,
         len(publication.files),
@@ -167,11 +167,11 @@ def _upload(catalog: Catalog, native: NativeGraph) -> Record:
             client.run("remove", binary, "--confirm")
         raise Conflict(f"A different release is already published for {logical_ref}")
     if accepted:
-        _LOG.info("Using the already published package %s", logical_ref)
+        log.info("Using the already published package %s", logical_ref)
     else:
-        _LOG.debug("Uploading Conan binary %s", binary)
+        log.debug("Uploading Conan binary %s", binary)
         client.upload(binary)
-        _LOG.info("Published %s to %s", logical_ref, client.remote)
+        log.info("Published %s to %s", logical_ref, client.remote)
     return installed
 
 
