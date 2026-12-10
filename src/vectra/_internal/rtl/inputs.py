@@ -145,7 +145,8 @@ def _merge_sources(
         sources = selection.resolve(
             ref, graph.options(ref), context, single_unit=project.manifest.single_unit
         )
-        validate_tops(sources, ref, selection.root / SOURCES_MANIFEST)
+        if selection.fixed_top is not None or selection.configuration.definition.tops is not None:
+            validate_tops(sources, ref, selection.root / SOURCES_MANIFEST)
         resolved[ref] = sources
     _validate_unique_filenames(resolved)
     blocks = resolved.values()

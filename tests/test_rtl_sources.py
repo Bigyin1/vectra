@@ -295,7 +295,7 @@ def test_target_replacement_controls_discovered_packages(
         rtl.source_list(catalog, recipe, target="missing")
 
 
-def test_simulation_discovers_tops_from_local_bench_names(tmp_path: Path) -> None:
+def test_simulation_discovers_tops_from_testbench_filenames(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
@@ -310,9 +310,10 @@ filesets:
 """,
             "rtl/design.sv": "module design; endmodule",
             "models/behavior.sv": "module behavior; endmodule",
+            "tb/tb_empty.sv": "// The tool resolves the top declaration.\n",
             "tb/tb_smoke.sv": "module helper; endmodule\nmodule tb_smoke; endmodule",
             "testbench/clock_TB.v": "module clock_test; endmodule",
-            "tb/support.sv": "module support; endmodule",
+            "tb/support.sv": "module hidden_tb; endmodule",
             "rtl/build/generated.sv": "module generated; endmodule",
         },
     )
@@ -325,11 +326,12 @@ filesets:
         "behavior.sv",
     ]
     benches = rtl.testbench_sources(catalog, recipe)
-    assert tuple(benches) == ("tb_smoke", "clock_test")
-    assert [path.name for path in benches["clock_test"].files] == [
+    assert tuple(benches) == ("tb_empty", "tb_smoke", "clock_TB")
+    assert [path.name for path in benches["clock_TB"].files] == [
         "design.sv",
         "behavior.sv",
         "support.sv",
+        "tb_empty.sv",
         "tb_smoke.sv",
         "clock_TB.v",
     ]

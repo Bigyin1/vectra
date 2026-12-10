@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from ...api.errors import InvalidPackage
 from .manifest import HDL_SUFFIXES
-from .syntax import read_source, source_tokens, unconditional_definitions, unit_name
+from .syntax import read_source, source_tokens, unit_name
 
 if TYPE_CHECKING:
     from ...api.records import Ref
@@ -66,21 +66,14 @@ def _scan(text: str) -> tuple[list[str], list[str]]:
 
 
 def discover_testbench_tops(files: tuple[Path, ...]) -> tuple[str, ...]:
-    """Identify local benches from filenames and literal declarations."""
+    """Identify local bench tops by their source filenames."""
     tops = []
     for path in files:
-        if path.suffix not in HDL_SUFFIXES:
+        if path.suffix.lower() not in HDL_SUFFIXES:
             continue
         stem = path.stem.casefold()
-        if stem != "tb" and not stem.startswith("tb_") and not stem.endswith("_tb"):
-            continue
-        names = [
-            name for kind, name in unconditional_definitions(read_source(path)) if kind != "package"
-        ]
-        if path.stem in names:
+        if stem == "tb" or stem.startswith("tb_") or stem.endswith("_tb"):
             tops.append(path.stem)
-        elif len(names) == 1:
-            tops.extend(names)
     return tuple(dict.fromkeys(tops))
 
 

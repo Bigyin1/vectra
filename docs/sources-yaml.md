@@ -37,14 +37,13 @@ targets:
 ```
 
 When a target selects `testbench` and its effective `tops` is unset, Vectra
-looks for `tb_*`, `*_tb`, and `tb` filenames in that File Set. The convention is
-case-insensitive. Vectra reads the module or program declaration and prefers
-a declaration matching the filename stem. If there is no match and the file
-has exactly one eligible declaration, it uses that declaration. For any
-other layout, or a filename with several equally plausible declarations,
-list the desired tops explicitly. Set `sim.tops: null` to clear inherited
-tops and enable discovery. Use `sim.tops: []` to disable discovery and supply
-a top when running a bench.
+uses the stems of selected HDL files matching `tb_*`, `*_tb`, or `tb`.
+Matching is case-insensitive and each inferred top preserves the stem's
+original spelling. The EDA tool resolves inferred tops against the HDL
+declarations. List the tops explicitly when their names differ from the
+stems or the filenames use a different convention. Set `sim.tops: null` to
+clear inherited tops and enable discovery. Use `sim.tops: []` to disable
+discovery and supply a top when running a bench.
 
 ## Custom and default targets
 
