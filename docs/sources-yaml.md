@@ -190,13 +190,12 @@ returns one entry per local bench top.
 
 Dependency inputs precede their consumers. Within a component, Vectra
 sorts files that declare SystemVerilog packages by their package references.
-Those files are reordered only among their original positions in the source
-list. Every other input keeps its position.
+It uses the original package positions and moves a package earlier when an
+earlier input references it. Other inputs keep their relative order.
 
 To compile a header as an input, list its file path or a matching glob in
 `add`. Vectra can infer `incdirs` from headers found in listed directories.
-List macro headers before the inputs that use them and headers that use
-package types after those packages.
+List macro headers before the inputs that use them.
 
 ```yaml
 filesets:

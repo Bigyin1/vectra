@@ -283,6 +283,45 @@ filesets:
     )
 
 
+def test_packages_move_before_non_package_users(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets:
+  rtl:
+    add: [config.svh, helper.sv, aliases.svh, top.sv, independent.sv, consumer.sv, base.sv]
+""",
+            "config.svh": "`define WIDTH 4\n",
+            "helper.sv": "module helper; endmodule\n",
+            "aliases.svh": "typedef consumer::word_t alias_t;\n",
+            "top.sv": "module top; import consumer::*; alias_t value; endmodule\n",
+            "independent.sv": "package independent; endpackage\n",
+            "consumer.sv": "package consumer; typedef base::base_t word_t; endpackage\n",
+            "base.sv": "package base; typedef logic [`WIDTH-1:0] base_t; endpackage\n",
+        },
+    )
+
+    sources = rtl.source_list(catalog, locked_recipe(catalog, path), target="synth")
+    assert tuple(path.name for path in sources.files) == (
+        "config.svh",
+        "helper.sv",
+        "base.sv",
+        "consumer.sv",
+        "aliases.svh",
+        "top.sv",
+        "independent.sv",
+    )
+    assert tuple(path.name for path in sources.package_files) == (
+        "base.sv",
+        "consumer.sv",
+        "independent.sv",
+    )
+
+
 def test_target_edits_sources_and_can_provide_multiple_tops(
     project: tuple[Catalog, RtlRecipe],
 ) -> None:

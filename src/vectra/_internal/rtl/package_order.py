@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from graphlib import CycleError, TopologicalSorter
 from heapq import heapify, heappop, heappush
+from itertools import chain
 from pathlib import Path
 from typing import cast
 
@@ -14,7 +15,7 @@ from .syntax import read_source, source_tokens, unit_name
 
 def _declared_and_referenced(path: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
     text = read_source(path)
-    if "package" not in text:
+    if "package" not in text and "::" not in text:
         return (), ()
     tokens = tuple(source_tokens(text))
     declarations = tuple(
@@ -31,15 +32,21 @@ def _declared_and_referenced(path: Path) -> tuple[tuple[str, ...], tuple[str, ..
 
 
 def order_sources(files: tuple[Path, ...]) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
-    """Reorder package files within their existing positions in the source list."""
+    """Order package files before their users within one component."""
     candidates: dict[str, set[Path]] = defaultdict(set)
     references: dict[Path, tuple[str, ...]] = {}
+    package_paths = []
     for path in files:
         declarations, used = _declared_and_referenced(path)
-        if declarations:
-            references[path] = used
-            for package in declarations:
-                candidates[package].add(path)
+        references[path] = used
+        if not declarations:
+            continue
+        package_paths.append(path)
+        for package in declarations:
+            candidates[package].add(path)
+
+    if not package_paths:
+        return files, ()
 
     # Guarded headers can declare packages. Only use unambiguous providers for ordering.
     providers = {name: next(iter(paths)) for name, paths in candidates.items() if len(paths) == 1}
@@ -49,10 +56,30 @@ def order_sources(files: tuple[Path, ...]) -> tuple[tuple[Path, ...], tuple[Path
         )
         for path, names in references.items()
     }
-    package_files = _topological_order(dependencies)
-    sorted_packages = iter(package_files)
-    ordered = tuple(next(sorted_packages) if path in references else path for path in files)
-    return ordered, package_files
+    packages = _topological_order({path: dependencies[path] for path in package_paths})
+    ordered = _place_packages(files, packages, dependencies)
+    package_set = set(packages)
+    return ordered, tuple(path for path in ordered if path in package_set)
+
+
+def _place_packages(
+    files: tuple[Path, ...],
+    packages: tuple[Path, ...],
+    dependencies: dict[Path, tuple[Path, ...]],
+) -> tuple[Path, ...]:
+    package_set = set(packages)
+    slots = iter(packages)
+    positions = {
+        next(slots) if path in package_set else path: index for index, path in enumerate(files)
+    }
+    other_files = [path for path in files if path not in package_set]
+    # Visit users first so each earlier position propagates to all prerequisites.
+    for path in chain(other_files, reversed(packages)):
+        for dependency in dependencies[path]:
+            positions[dependency] = min(positions[dependency], positions[path])
+
+    # Stable ties put a package before its users at the same position.
+    return tuple(sorted(chain(packages, other_files), key=positions.__getitem__))
 
 
 def _topological_order(dependencies: dict[Path, tuple[Path, ...]]) -> tuple[Path, ...]:
