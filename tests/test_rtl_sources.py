@@ -382,6 +382,8 @@ filesets:
     with pytest.raises(InvalidPackage, match="Select a testbench top"):
         rtl.testbench_sources(catalog, recipe)
     assert tuple(rtl.testbench_sources(catalog, recipe, "clock_test")) == ("clock_test",)
+    with pytest.raises(InvalidPackage, match="Testbench target cannot be None"):
+        rtl.testbench_sources(catalog, recipe, "clock_test", target=None)  # type: ignore[arg-type]
 
 
 def test_declared_tops_must_be_in_the_selected_sources(tmp_path: Path) -> None:

@@ -172,9 +172,8 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     """Generate the source list of a local recipe or published RTL package.
 
     Working recipes require their checked-in lockfile. The target selects the
-    files and compiler options. When a manifest omits the ``default`` target,
-    its local configuration comes from ``synth``. An explicit top overrides
-    the suggested tops.
+    files and compiler options. Omitting the target selects ``default``.
+    An explicit top overrides the suggested tops.
 
     With ``exclude_macros``, macro branches contribute their exact references.
     Shared inputs reachable along another branch still contribute files.
@@ -208,10 +207,13 @@ def testbench_sources(
     """Prepare one invocation per local testbench, using the sim target by default.
 
     With no explicit module, use the selected target's tops or discover them from
-    conventionally named local testbench files if the list is omitted.
+    conventionally named local testbench files if the list is omitted. An explicit
+    ``None`` target raises ``InvalidPackage``.
     """
     from .._internal.rtl.inputs import resolve_testbenches
 
+    if target is None:
+        raise InvalidPackage("Testbench target cannot be None. Omit target to use 'sim'.")
     return resolve_testbenches(project._resolve(catalog), project, module, context, target=target)
 
 
