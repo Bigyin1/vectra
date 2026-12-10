@@ -17,8 +17,7 @@ from vectra.tools.cli import (
     RecipeOption,
     RtlEdaVendor,
     RtlTarget,
-    RtlTestbenchArgument,
-    RtlTopArgument,
+    RtlTop,
     add_sources_command,
 )
 
@@ -44,7 +43,7 @@ def publish(
 @app.command()
 def lint(  # noqa: PLR0913 - Each field is passed to Typer independently.
     ctx: typer.Context,
-    top: RtlTopArgument = None,
+    top: RtlTop = None,
     *,
     path: RecipeOption = _ROOT_RECIPE,
     physical: bool = False,
@@ -65,7 +64,7 @@ def lint(  # noqa: PLR0913 - Each field is passed to Typer independently.
 @app.command()
 def simulate(
     ctx: typer.Context,
-    top: RtlTestbenchArgument = None,
+    top: RtlTop = None,
     *,
     path: RecipeOption = _ROOT_RECIPE,
     target: RtlTarget = TargetName.SIM,

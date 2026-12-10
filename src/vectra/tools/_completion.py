@@ -45,14 +45,14 @@ def _complete_target(ctx: typer.Context, incomplete: str) -> list[str]:
     return _matching_names(names, incomplete)
 
 
-def _top_names(ctx: typer.Context, *, simulation: bool) -> list[str]:
+def _complete_top(ctx: typer.Context, incomplete: str) -> list[str]:
     loaded = _manifest_for_completion(ctx)
     if loaded is None:
         return []
     root, manifest = loaded
     try:
-        target = ctx.params.get("target", TargetName.SIM if simulation else None)
-        return _manifest_tops(ctx, root, manifest, target)
+        tops = _manifest_tops(ctx, root, manifest, ctx.params.get("target"))
+        return _matching_names(tops, incomplete)
     except (InvalidPackage, OSError, ValueError):
         return []
 
@@ -73,29 +73,13 @@ def _manifest_tops(
     return list(discover_testbench_tops(inputs.files))
 
 
-def _complete_top(ctx: typer.Context, incomplete: str) -> list[str]:
-    return _matching_names(_top_names(ctx, simulation=False), incomplete)
-
-
-def _complete_testbench(ctx: typer.Context, incomplete: str) -> list[str]:
-    return _matching_names(_top_names(ctx, simulation=True), incomplete)
-
-
 RtlTarget = Annotated[
-    str | None, typer.Option(help="Select an RTL target.", autocompletion=_complete_target)
+    str | None,
+    typer.Option("--target", "-t", help="Select an RTL target.", autocompletion=_complete_target),
 ]
 RtlEdaVendor = Annotated[
     str | None, typer.Option("--eda-vendor", help="EDA vendor name supplied to File Set selectors.")
 ]
 RtlTop = Annotated[
-    str | None, typer.Option("--top", help="RTL top module.", autocompletion=_complete_top)
-]
-RtlTestbench = Annotated[
-    str | None, typer.Option("--top", help="Testbench top.", autocompletion=_complete_testbench)
-]
-RtlTopArgument = Annotated[
-    str | None, typer.Argument(help="RTL top module.", autocompletion=_complete_top)
-]
-RtlTestbenchArgument = Annotated[
-    str | None, typer.Argument(help="Testbench top.", autocompletion=_complete_testbench)
+    str | None, typer.Argument(help="RTL or testbench top.", autocompletion=_complete_top)
 ]

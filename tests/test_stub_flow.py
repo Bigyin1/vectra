@@ -52,6 +52,7 @@ def stub_clis(monkeypatch: pytest.MonkeyPatch) -> dict[str, Typer]:
     ("words", "expected"),
     [
         (["sources", "--target", "s"], ["sim", "sim-trace", "synth"]),
+        (["sources", "-t", "s"], ["sim", "sim-trace", "synth"]),
         (["sources", ""], ["soc"]),
         (["lint", "--recipe", "{recipe}", "--target", "fpga", "soc"], ["soc"]),
         (["simulate", "soc_"], ["soc_tb", "soc_trace_tb"]),
@@ -60,7 +61,7 @@ def stub_clis(monkeypatch: pytest.MonkeyPatch) -> dict[str, Typer]:
             ["soc"],
         ),
         (["simulate", "soc_tr"], ["soc_trace_tb"]),
-        (["simulate", "--target", "sim-trace", "soc_"], ["soc_trace_tb"]),
+        (["simulate", "-t", "sim-trace", "soc_"], ["soc_trace_tb"]),
     ],
 )
 def test_rtl_shell_completion(

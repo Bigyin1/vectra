@@ -17,14 +17,7 @@ from ..api.recipes import RtlRecipe
 from ..api.records import Ref
 from ..api.rtl import BuildContext, source_list
 from ..api.workspace import Workspace
-from ._completion import (
-    RtlEdaVendor,
-    RtlTarget,
-    RtlTestbench,
-    RtlTestbenchArgument,
-    RtlTop,
-    RtlTopArgument,
-)
+from ._completion import RtlEdaVendor, RtlTarget, RtlTop
 
 ProjectDir = Annotated[Path, typer.Option(help="Project containing conanws.yml.")]
 SourceDirectory = Annotated[
@@ -124,7 +117,7 @@ def add_sources_command(
     @app.command()
     def sources(  # noqa: PLR0913 - Each field is passed to Typer independently.
         ctx: typer.Context,
-        top: RtlTopArgument = None,
+        top: RtlTop = None,
         *,
         path: RecipeOption = Path("conanfile.py"),
         target: RtlTarget = None,
@@ -180,10 +173,7 @@ __all__ = [
     "RecipeOption",
     "RtlEdaVendor",
     "RtlTarget",
-    "RtlTestbench",
-    "RtlTestbenchArgument",
     "RtlTop",
-    "RtlTopArgument",
     "add_lock_command",
     "add_sources_command",
     "create_workspace_app",

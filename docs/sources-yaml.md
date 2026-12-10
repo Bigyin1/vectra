@@ -85,7 +85,8 @@ each level. A request for an unknown custom target or two different requests
 for one dependency are errors. Conan still resolves the same package graph
 and options.
 
-Run `simulate --target sim-trace` to select this configuration.
+Run `simulate -t sim-trace` to select this configuration. The short flag
+`-t` is an alias for `--target`.
 
 Sources and search paths can be overridden independently of the layout.
 
