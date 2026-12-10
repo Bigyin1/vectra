@@ -205,12 +205,8 @@ filesets:
 
 The flow selects the compilation unit mode when invoking the EDA tool.
 
-Different compilation inputs with the same basename, including the
-extension, cause an error listing all conflicting paths in one report.
-Collisions involving a `vlibs` file produce a
-warning and the library search order is preserved. The check covers files
-listed explicitly in `vlibs` and `.sv` and `.v` files directly inside
-`vlibs` directories. Multiple references to the same resolved file count once.
+Distinct paths can share a filename in compilation inputs or Verilog
+libraries. Repeated paths appear once in the source list.
 
 Declare design tops in `targets.<mode>.tops`. A hard macro or compiled memory
 publishes one logical design top across the resolved `synth`, `fpga`, and

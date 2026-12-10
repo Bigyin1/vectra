@@ -662,7 +662,9 @@ def test_package_order_cycle_identifies_the_files(tmp_path: Path) -> None:
     assert "second.sv" in str(error.value)
 
 
-def test_duplicate_filenames_are_checked_for_the_selected_file_sets(tmp_path: Path) -> None:
+def test_distinct_compilation_paths_can_share_filenames(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
@@ -684,18 +686,19 @@ targets:
         },
     )
     recipe = locked_recipe(catalog, path)
-    with pytest.raises(InvalidPackage, match=r"config\.sv") as error:
-        rtl.source_list(catalog, recipe, target="verif")
-    message = str(error.value)
-    assert str(root / "sim/config.sv") in message
-    assert str(root / "design/config.sv") in message
-    assert str(root / "sim/helper.v") in message
-    assert str(root / "design/helper.v") in message
+    sources = rtl.source_list(catalog, recipe, target="verif")
+    assert sources.files == (
+        root / "design/config.sv",
+        root / "design/helper.v",
+        root / "sim/config.sv",
+        root / "sim/helper.v",
+    )
 
     assert rtl.source_list(catalog, recipe, target="sim").package_files == (root / "sim/config.sv",)
     assert rtl.source_list(catalog, recipe, target="synth").package_files == (
         root / "design/config.sv",
     )
+    assert caplog.messages == []
 
 
 @pytest.mark.conan_remote
@@ -1190,7 +1193,7 @@ def test_dependency_target_selection_diagnoses_invalid_graph(
 
 @pytest.mark.parametrize("library", ["vendor", "vendor/cell.sv"])
 @pytest.mark.parametrize("compile_cell", [False, True])
-def test_duplicate_library_filenames_warn_without_changing_inputs(
+def test_library_filenames_can_overlap_without_changing_inputs(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, library: str, *, compile_cell: bool
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
@@ -1225,10 +1228,7 @@ filesets:
         tmp_path / "design/cell.sv",
         tmp_path / library,
     )
-    assert caplog.messages == [
-        f"Duplicate RTL filename 'cell.sv': ip.cells/1.0 ({tmp_path / 'design/cell.sv'}) "
-        f"and ip.cells/1.0 ({tmp_path / 'vendor/cell.sv'})"
-    ]
+    assert caplog.messages == []
 
 
 def test_rejects_conflicting_options_in_a_conan_diamond(
