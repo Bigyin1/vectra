@@ -168,9 +168,10 @@ def _merge_sources(
 def _validate_unique_filenames(blocks: Mapping[Ref, SourceList]) -> None:
     filenames: dict[str, tuple[Ref, Path]] = {}
     compiled = ((ref, path) for ref, sources in blocks.items() for path in sources.files)
-    if duplicate := next(_filename_conflicts(compiled, filenames), None):
+    duplicates = "\n".join(_filename_conflicts(compiled, filenames))
+    if duplicates:
         raise InvalidPackage(
-            f"{duplicate}. Select distinct filenames with File Sets in sources.yaml."
+            f"{duplicates}\nSelect distinct filenames with File Sets in sources.yaml."
         )
 
     libraries = (
@@ -335,9 +336,15 @@ class _SourceSelection:
         if self.fixed_top is not None:
             return (self.fixed_top,)
         declared = self.configuration.definition.tops
-        if declared is None and "testbench" in inputs:
-            return discover_testbench_tops(inputs["testbench"].files)
-        return tuple(dict.fromkeys(declared or ()))
+        if declared is not None:
+            return tuple(dict.fromkeys(declared))
+        files = tuple(
+            path
+            for name, item in inputs.items()
+            if self.manifest.discovers_tops(name)
+            for path in item.files
+        )
+        return discover_testbench_tops(files)
 
     def _source_variables(self) -> Mapping[str, str]:
         if self.recipe is None:

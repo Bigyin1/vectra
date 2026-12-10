@@ -386,6 +386,35 @@ filesets:
         rtl.testbench_sources(catalog, recipe, "clock_test", target=None)  # type: ignore[arg-type]
 
 
+def test_custom_filesets_control_top_discovery(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets:
+  rtl: {add: [design]}
+  suites: {add: [suites], discover_tops: true}
+  testbench: {add: [tb], discover_tops: false}
+targets:
+  custom: {filesets: [rtl, suites, testbench]}
+""",
+            "design/chip.sv": "module chip; endmodule",
+            "suites/tb_first.sv": "module tb_first; endmodule",
+            "tb/tb_ignored.sv": "module tb_ignored; endmodule",
+        },
+    )
+    sources = rtl.source_list(catalog, locked_recipe(catalog, path), target="custom")
+    assert sources.tops == ("tb_first",)
+    assert tuple(path.name for path in sources.files) == (
+        "chip.sv",
+        "tb_first.sv",
+        "tb_ignored.sv",
+    )
+
+
 def test_declared_tops_must_be_in_the_selected_sources(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
@@ -615,14 +644,16 @@ def test_duplicate_filenames_are_checked_for_the_selected_file_sets(tmp_path: Pa
         {
             "sources.yaml": """\
 filesets:
-  rtl: {add: [design/config.sv]}
-  testbench: {add: [sim/config.sv]}
+  rtl: {add: [design/config.sv, design/helper.v]}
+  testbench: {add: [sim/config.sv, sim/helper.v]}
 targets:
   verif: {filesets: [rtl, testbench]}
   sim: {filesets: [testbench]}
 """,
             "sim/config.sv": "package sim_config; endpackage\n",
             "design/config.sv": "package design_config; endpackage\n",
+            "sim/helper.v": "module sim_helper; endmodule\n",
+            "design/helper.v": "module design_helper; endmodule\n",
         },
     )
     recipe = locked_recipe(catalog, path)
@@ -631,6 +662,8 @@ targets:
     message = str(error.value)
     assert str(root / "sim/config.sv") in message
     assert str(root / "design/config.sv") in message
+    assert str(root / "sim/helper.v") in message
+    assert str(root / "design/helper.v") in message
 
     assert rtl.source_list(catalog, recipe, target="sim").package_files == (root / "sim/config.sv",)
     assert rtl.source_list(catalog, recipe, target="synth").package_files == (
@@ -1046,7 +1079,10 @@ def test_target_inherits_omitted_fields_from_local_parents() -> None:
     manifest = SourcesManifest.model_validate(
         {
             "targets": {
-                "default": {"defines": ["COMMON"]},
+                "default": {
+                    "defines": ["COMMON", "WIDTH=8"],
+                    "dependency_targets": {"ip.core": "synth", "ip.lib": "default"},
+                },
                 "sim": {
                     "tops": ["tb"],
                     "dependency_targets": {"ip.core": "verif"},
@@ -1055,28 +1091,30 @@ def test_target_inherits_omitted_fields_from_local_parents() -> None:
                 "check": {
                     "extends": "trace",
                     "filesets": ["rtl"],
-                    "defines": ["CHECK"],
+                    "defines": ["CHECK", "WIDTH=16"],
                     "tops": [],
                     "dependency_targets": {},
                 },
                 "bench": {"extends": "sim", "tops": None},
+                "plain": {"defines": []},
             }
         }
     )
     trace = manifest.select("trace")
     assert trace.filesets == ("rtl", "models", "testbench")
-    assert trace.definition.defines == ["COMMON"]
+    assert trace.definition.defines == ["COMMON", "WIDTH=8"]
     assert trace.definition.tops == ["trace_tb"]
-    assert trace.definition.dependency_targets == {"ip.core": "verif"}
+    assert trace.definition.dependency_targets == {"ip.core": "verif", "ip.lib": "default"}
     assert trace.dependency_default == "default"
     assert manifest.select("sim").definition.tops == ["tb"]
 
     check = manifest.select("check")
     assert check.filesets == ("rtl",)
-    assert check.definition.defines == ["CHECK"]
+    assert check.definition.defines == ["COMMON", "WIDTH=16", "CHECK"]
     assert check.definition.tops == []
     assert check.definition.dependency_targets == {}
     assert manifest.select("bench").definition.tops is None
+    assert manifest.select("plain").definition.defines == []
 
 
 def test_target_can_extend_implicit_builtin() -> None:

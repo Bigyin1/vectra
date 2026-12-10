@@ -20,6 +20,8 @@ from vectra.api.records import Record, Ref
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import (
+    RecipeOption,
+    RtlEdaVendor,
     RtlTarget,
     RtlTop,
     add_lock_command,
@@ -46,7 +48,11 @@ def test_flow_top_uses_the_selected_target(
     target_name: str,
     top: str,
 ) -> None:
-    (tmp_path / "sources.yaml").write_text(
+    project = tmp_path / "project"
+    project.mkdir()
+    recipe = project / "conanfile.py"
+    recipe.touch()
+    (project / "sources.yaml").write_text(
         """\
 targets:
   synth: {tops: [design]}
@@ -58,14 +64,24 @@ targets:
     app = typer.Typer(callback=lambda: None)
 
     @app.command()
-    def run(top: RtlTop = None, *, target: RtlTarget = "sim") -> None:
-        typer.echo(f"{target}: {top}")
+    def run(
+        top: RtlTop = None,
+        *,
+        definition: RecipeOption = Path("conanfile.py"),
+        mode: RtlTarget = "sim",
+    ) -> None:
+        typer.echo(f"{mode}: {top} ({definition.name})")
 
-    result = runner.invoke(app, ["run", *flags, top])
+    arguments = ("run", "--recipe", str(recipe), *flags)
+    result = runner.invoke(app, [*arguments, top])
     assert result.exit_code == 0, result.output
-    assert result.stdout.strip() == f"{target_name}: {top}"
+    assert result.stdout.strip() == f"{target_name}: {top} (conanfile.py)"
 
-    words = ("custom-flow", "run", *flags, "des")
+    assert _complete(app, (*arguments, "des")) == [top]
+
+
+def _complete(app: typer.Typer, arguments: tuple[str, ...]) -> list[str]:
+    words = ("custom-flow", *arguments)
     completed = runner.invoke(
         app,
         [],
@@ -77,7 +93,52 @@ targets:
         },
     )
     assert completed.exit_code == 0, completed.output
-    assert completed.stdout.strip() == top
+    return completed.stdout.split()
+
+
+def test_flow_completes_vendor_and_custom_file_set_tops(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "project"
+    write_files(
+        project,
+        {
+            "conanfile.py": "",
+            "sources.yaml": """\
+filesets:
+  suites:
+    discover_tops: true
+    select:
+      - context: eda_vendor
+        cases:
+          cadence: {add: [tb_cadence.sv]}
+          synopsys: {add: [tb_synopsys.sv]}
+          generic: {}
+targets:
+  custom: {filesets: [suites]}
+""",
+            "tb_cadence.sv": "",
+            "tb_synopsys.sv": "",
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    app = typer.Typer(callback=lambda: None)
+
+    @app.command()
+    def run(
+        top: RtlTop = None,
+        *,
+        definition: RecipeOption = Path("conanfile.py"),
+        mode: RtlTarget = "custom",
+        vendor_name: RtlEdaVendor = "cadence",
+    ) -> None:
+        typer.echo(f"{definition}: {mode}, {vendor_name}, {top}")
+
+    args = ("run", "--recipe", str(project / "conanfile.py"))
+    assert _complete(app, ("run", "--eda-vendor", "")) == ["cadence", "synopsys"]
+    assert _complete(app, (*args, "--eda-vendor", "")) == ["cadence", "generic", "synopsys"]
+    assert _complete(app, (*args, "tb_")) == ["tb_cadence"]
+    assert _complete(app, (*args, "--eda-vendor", "synopsys", "tb_")) == ["tb_synopsys"]
 
 
 def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> None:

@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, cast
 
 import typer
 
 from .._internal.rtl.manifest import (
     PACKAGED_SOURCES_MANIFEST,
     SOURCES_MANIFEST,
+    ContextSelector,
     FileSet,
     SourcePaths,
     SourcesManifest,
@@ -21,11 +22,20 @@ from ..api.errors import InvalidPackage
 from ..api.rtl import BuildContext
 from ..api.rtl import RtlTarget as TargetName
 
+_DEFAULT_EDA_VENDORS = ("cadence", "synopsys")
+
+
+def _option_value(ctx: typer.Context, flag: str) -> object:
+    for parameter in ctx.command.params:
+        if flag in parameter.opts and parameter.name is not None:
+            return ctx.params.get(parameter.name)
+    return None
+
 
 def _manifest_for_completion(ctx: typer.Context) -> tuple[Path, SourcesManifest] | None:
-    recipe = ctx.params.get("recipe") or ctx.params.get("path") or "conanfile.py"
+    recipe = cast("str | Path | None", _option_value(ctx, "--recipe"))
     try:
-        root = Path(recipe).expanduser().resolve().parent
+        root = Path(recipe or "conanfile.py").expanduser().resolve().parent
         packaged = root / PACKAGED_SOURCES_MANIFEST
         if not (root / SOURCES_MANIFEST).is_file() and packaged.is_file():
             return packaged.parent, SourcesManifest.load(packaged.parent, manifest_path=packaged)
@@ -51,7 +61,8 @@ def _complete_top(ctx: typer.Context, incomplete: str) -> list[str]:
         return []
     root, manifest = loaded
     try:
-        tops = _manifest_tops(ctx, root, manifest, ctx.params.get("target"))
+        target = cast("str | None", _option_value(ctx, "--target"))
+        tops = _manifest_tops(ctx, root, manifest, target)
         return _matching_names(tops, incomplete)
     except (InvalidPackage, OSError, ValueError):
         return []
@@ -64,13 +75,28 @@ def _manifest_tops(
     tops = selection.definition.tops
     if tops is not None:
         return tops
-    if "testbench" not in selection.filesets:
-        return []
-    definition = manifest.filesets.get("testbench", FileSet())
-    context = BuildContext(eda_vendor=ctx.params.get("eda_vendor"))
-    selectors = definition.selected({}, context, f"{root}, File Set 'testbench'")
-    inputs = resolve_fileset(SourcePaths(root, {}), definition, selectors)
-    return list(discover_testbench_tops(inputs.files))
+    paths = SourcePaths(root, {})
+    context = BuildContext(eda_vendor=cast("str | None", _option_value(ctx, "--eda-vendor")))
+    files: list[Path] = []
+    for name in selection.filesets:
+        if manifest.discovers_tops(name):
+            definition = manifest.filesets.get(name) or FileSet()
+            cases = definition.selected({}, context, f"{root}, File Set {name!r}")
+            files.extend(resolve_fileset(paths, definition, cases).files)
+    return list(discover_testbench_tops(tuple(files)))
+
+
+def _complete_eda_vendor(ctx: typer.Context, incomplete: str) -> list[str]:
+    loaded = _manifest_for_completion(ctx)
+    definitions = () if loaded is None else loaded[1].filesets.values()
+    names = tuple(
+        vendor
+        for definition in definitions
+        for selector in definition.select
+        if isinstance(selector, ContextSelector) and selector.context == "eda_vendor"
+        for vendor in selector.cases
+    )
+    return _matching_names(names or _DEFAULT_EDA_VENDORS, incomplete)
 
 
 RtlTarget = Annotated[
@@ -78,7 +104,12 @@ RtlTarget = Annotated[
     typer.Option("--target", "-t", help="Select an RTL target.", autocompletion=_complete_target),
 ]
 RtlEdaVendor = Annotated[
-    str | None, typer.Option("--eda-vendor", help="EDA vendor name supplied to File Set selectors.")
+    str | None,
+    typer.Option(
+        "--eda-vendor",
+        help="EDA vendor name supplied to File Set selectors.",
+        autocompletion=_complete_eda_vendor,
+    ),
 ]
 RtlTop = Annotated[
     str | None, typer.Argument(help="RTL or testbench top.", autocompletion=_complete_top)

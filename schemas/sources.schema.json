@@ -161,6 +161,19 @@
           },
           "title": "Select",
           "type": "array"
+        },
+        "discover_tops": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Discover testbench tops by filename. Enabled by default for testbench.",
+          "title": "Discover Tops"
         }
       },
       "title": "FileSet",
