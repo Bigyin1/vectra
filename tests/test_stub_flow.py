@@ -470,6 +470,33 @@ def test_lock_uses_the_global_log_level_and_keeps_stdout_machine_readable(
     assert "Name containing special chars" not in result.stderr
 
 
+def test_cli_appends_progress_and_errors_to_the_log_file(
+    stub_clis: dict[str, Typer], tmp_path: Path
+) -> None:
+    home = configured_home(tmp_path / "conan")
+    recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.log/1.0"))
+    log = tmp_path / "vectra.log"
+    previous = "Previous command\n"
+    log.write_text(previous, encoding="utf-8")
+    args = ["--conan-home", str(home), "--log-level", "status", "--log-file", str(log)]
+    runner = CliRunner()
+    result = runner.invoke(stub_clis["rtl"], [*args, "lock", str(recipe)])
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert result.stdout == f"{recipe.with_name('conan.lock')}\n"
+    assert "Computing dependency graph" in result.stderr
+    assert log.read_text(encoding="utf-8") == previous + result.stderr
+
+    failed = runner.invoke(
+        stub_clis["rtl"],
+        [*args, "lock", str(recipe)],
+        env={"CONAN_DEFAULT_BUILD_PROFILE": "missing"},
+    )
+    assert failed.exit_code == 1, (failed.output, failed.exception)
+    assert failed.stdout == ""
+    assert "default build profile" in failed.stderr
+    assert log.read_text(encoding="utf-8") == previous + result.stderr + failed.stderr
+
+
 def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) -> None:
     reader = Catalog(home)
     rtl_recipe_path = projects / "soc/rtl/conanfile.py"

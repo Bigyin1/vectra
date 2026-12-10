@@ -211,8 +211,13 @@ takes precedence, as in Conan. Conan logs go to stderr, so commands such as
 At `status` and `debug`, commands that resolve dependencies show the host and
 build profile paths.
 
+Use `--log-file` to append text diagnostics to a file at the selected log level.
+They still appear on stderr, and stdout keeps the command's result. The option
+is available on the team and workspace CLIs. A flow can expose it by using
+`vectra.tools.cli.LogFileOption` in its Typer callback.
+
 ```sh
-vectra-stub-rtl --log-level debug lock
+vectra-stub-rtl --log-level debug --log-file vectra.log lock
 ```
 
 Publish the technology library first, then prepare the SRAM lockfiles so they

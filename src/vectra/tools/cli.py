@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr
 from enum import Enum
 from functools import partial
 from pathlib import Path
-from typing import Annotated, cast
+from typing import Annotated, TextIO, cast
 
 import typer
 
@@ -41,6 +42,48 @@ LogLevelOption = Annotated[
         "--log-level",
         callback=_set_log_level,
         help="Conan log level. Defaults to warning. CONAN_LOG_LEVEL takes precedence.",
+    ),
+]
+
+
+class _DiagnosticLog:
+    def __init__(self, terminal: TextIO, log: TextIO) -> None:
+        self._terminal = terminal
+        self._log = log
+
+    def write(self, text: str) -> int:
+        written = self._terminal.write(text)
+        self._log.write(text)
+        return written
+
+    def flush(self) -> None:
+        self._terminal.flush()
+        self._log.flush()
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._terminal, name)
+
+
+def _set_log_file(ctx: typer.Context, path: Path | None) -> Path | None:
+    if path is None or ctx.resilient_parsing:
+        return path
+    try:
+        log = ctx.with_resource(
+            path.expanduser().open("a", encoding="utf-8", errors="backslashreplace")
+        )
+    except (OSError, RuntimeError) as error:
+        raise typer.BadParameter(str(error), param_hint="--log-file") from error
+    ctx.with_resource(redirect_stderr(cast(TextIO, _DiagnosticLog(sys.stderr, log))))
+    return path
+
+
+LogFileOption = Annotated[
+    Path | None,
+    typer.Option(
+        "--log-file",
+        dir_okay=False,
+        callback=_set_log_file,
+        help="Append diagnostics from stderr to this file.",
     ),
 ]
 
@@ -189,6 +232,7 @@ def create_workspace_app(*, catalog_factory: Callable[[], Catalog] = Catalog) ->
         conan_home: Path | None = None,
         remote: str | None = None,
         _log_level: LogLevelOption = None,
+        _log_file: LogFileOption = None,
     ) -> None:
         ctx.obj = (
             catalog_factory
@@ -205,6 +249,7 @@ def create_workspace_app(*, catalog_factory: Callable[[], Catalog] = Catalog) ->
 
 
 __all__ = [
+    "LogFileOption",
     "LogLevelOption",
     "RecipeOption",
     "RtlEdaVendor",

@@ -14,7 +14,7 @@ import typer
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.recipes import PackageRecipe
-from vectra.tools.cli import LogLevelOption, add_lock_command, create_workspace_app
+from vectra.tools.cli import LogFileOption, LogLevelOption, add_lock_command, create_workspace_app
 
 from .runtime import StageContext, run_stage
 
@@ -32,6 +32,7 @@ def team_app(help_text: str) -> typer.Typer:
         conan_home: Path | None = None,
         remote: str | None = None,
         _log_level: LogLevelOption = None,
+        _log_file: LogFileOption = None,
     ) -> None:
         ctx.obj = partial(Catalog, conan_home, remote=remote)
 
