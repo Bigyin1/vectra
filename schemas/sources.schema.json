@@ -1,5 +1,109 @@
 {
   "$defs": {
+    "ConanOptionSelector": {
+      "additionalProperties": false,
+      "description": "Select a case using the current package's Conan option.",
+      "properties": {
+        "cases": {
+          "additionalProperties": {
+            "$ref": "#/$defs/FileSelection"
+          },
+          "minProperties": 1,
+          "propertyNames": {
+            "minLength": 1
+          },
+          "title": "Cases",
+          "type": "object"
+        },
+        "conan_option": {
+          "minLength": 1,
+          "title": "Conan Option",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cases",
+        "conan_option"
+      ],
+      "title": "ConanOptionSelector",
+      "type": "object"
+    },
+    "ContextSelector": {
+      "additionalProperties": false,
+      "description": "Select a case using the flow's build context.",
+      "properties": {
+        "cases": {
+          "additionalProperties": {
+            "$ref": "#/$defs/FileSelection"
+          },
+          "minProperties": 1,
+          "propertyNames": {
+            "minLength": 1
+          },
+          "title": "Cases",
+          "type": "object"
+        },
+        "context": {
+          "const": "eda_vendor",
+          "title": "Context",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cases",
+        "context"
+      ],
+      "title": "ContextSelector",
+      "type": "object"
+    },
+    "FileSelection": {
+      "additionalProperties": false,
+      "description": "Files and search paths contributed by a File Set or a matched selector.",
+      "properties": {
+        "add": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Add",
+          "type": "array"
+        },
+        "exclude": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Exclude",
+          "type": "array"
+        },
+        "incdirs": {
+          "anyOf": [
+            {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Incdirs"
+        },
+        "vlibs": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Vlibs",
+          "type": "array"
+        }
+      },
+      "title": "FileSelection",
+      "type": "object"
+    },
     "FileSet": {
       "additionalProperties": false,
       "description": "A named group of source files with optional configuration alternatives.",
@@ -46,95 +150,20 @@
         },
         "select": {
           "items": {
-            "$ref": "#/$defs/Selector"
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ConanOptionSelector"
+              },
+              {
+                "$ref": "#/$defs/ContextSelector"
+              }
+            ]
           },
           "title": "Select",
           "type": "array"
         }
       },
       "title": "FileSet",
-      "type": "object"
-    },
-    "Selector": {
-      "additionalProperties": false,
-      "description": "Match one owning Conan option or a global EDA context value.",
-      "properties": {
-        "add": {
-          "items": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "title": "Add",
-          "type": "array"
-        },
-        "exclude": {
-          "items": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "title": "Exclude",
-          "type": "array"
-        },
-        "incdirs": {
-          "anyOf": [
-            {
-              "items": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Incdirs"
-        },
-        "vlibs": {
-          "items": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "title": "Vlibs",
-          "type": "array"
-        },
-        "conan_option": {
-          "anyOf": [
-            {
-              "minLength": 1,
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Conan Option"
-        },
-        "context": {
-          "anyOf": [
-            {
-              "const": "eda_vendor",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Context"
-        },
-        "equals": {
-          "minLength": 1,
-          "title": "Equals",
-          "type": "string"
-        }
-      },
-      "required": [
-        "equals"
-      ],
-      "title": "Selector",
       "type": "object"
     },
     "Target": {
@@ -152,7 +181,7 @@
             }
           ],
           "default": null,
-          "description": "Inherit omitted fields from a target in this manifest.",
+          "description": "Parent target. Omit to inherit from default or set to null to opt out.",
           "title": "Extends"
         },
         "filesets": {

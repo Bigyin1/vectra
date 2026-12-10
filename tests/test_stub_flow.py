@@ -54,6 +54,8 @@ def stub_clis(monkeypatch: pytest.MonkeyPatch) -> dict[str, Typer]:
         (["sources", "--target", "s"], ["sim", "sim-trace", "synth"]),
         (["sources", "-t", "s"], ["sim", "sim-trace", "synth"]),
         (["sources", ""], ["soc"]),
+        (["lint", "-t", "l"], ["lint"]),
+        (["lint", "soc"], ["soc"]),
         (["lint", "--recipe", "{recipe}", "--target", "fpga", "soc"], ["soc"]),
         (["simulate", "soc_"], ["soc_tb", "soc_trace_tb"]),
         (
@@ -297,7 +299,7 @@ def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
     assert lint["defines"] == ["SOC_FPGA"]
     ci_lint = _call(app, home, "lint", None, "soc")
     assert ci_lint["tops"] == ["soc"]
-    assert ci_lint["defines"] == ["SOC_SYN"]
+    assert ci_lint["defines"] == ["SOC_LINT"]
     arbitrary_top = _call(app, home, "lint", None, "soc_trace_tb", "--target", "sim")
     assert arbitrary_top["tops"] == ["soc_trace_tb"]
 
@@ -753,9 +755,8 @@ filesets:
     exclude: [rtl/unused.sv]
     vlibs: [library]
 targets:
-  sim: {filesets: [rtl], tops: [tb], defines: [BASE, SIM]}
   default: {filesets: [rtl], tops: [tb], defines: [BASE, SIM]}
-  verif: {filesets: []}
+  verif: {filesets: [], tops: []}
 """,
             "rtl/include/params.svh": "",
             "library/vendor_cell.v": "module vendor_cell; endmodule\n",

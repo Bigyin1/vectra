@@ -240,7 +240,8 @@ Git commit and recipe directory. Publish from a committed revision that
 consumers can retrieve from Git.
 
 After publishing the CPU backend result, run physical lint for the SoC from
-the Vectra repository root. The command reads the SoC RTL recipe.
+the Vectra repository root. The command reads the SoC RTL recipe, selects
+the `lint` target, and inherits the SoC design top from `default`.
 
 ```sh
 vectra-stub-rtl --conan-home path/to/conan-home lint \
@@ -251,7 +252,7 @@ For RTL simulation, `simulate` uses the SoC's `sim` files and defines and
 discovers both testbench tops from their filenames. The SoC requests
 `verif` from its dependencies, with `default` as the fallback. Run
 `simulate soc_tb` to select one testbench, or
-`simulate --target sim-trace` to reuse the SoC's `sim` settings, select the
+`simulate -t sim-trace` to reuse the SoC's `sim` settings, select the
 trace bench, and request `trace-model` from the IRQ router. For a recipe
 outside the current directory, use `simulate --recipe path/to/conanfile.py soc_tb`.
 

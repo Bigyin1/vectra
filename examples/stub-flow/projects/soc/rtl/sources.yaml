@@ -6,14 +6,17 @@ filesets:
     add: [soc_tb.sv, soc_trace_tb.sv]
 
 targets:
+  default:
+    tops: [soc]
+  lint:
+    defines: [SOC_LINT]
   synth:
     defines: [SOC_SYN]
-    tops: [soc]
   fpga:
     defines: [SOC_FPGA]
-    tops: [soc]
   sim:
     defines: [SOC_SIM]
+    tops: null
   sim-trace:
     extends: sim
     tops: [soc_trace_tb]

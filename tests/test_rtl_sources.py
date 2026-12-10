@@ -753,6 +753,33 @@ def test_sources_schema_matches_manifest() -> None:
     assert json.loads(schema.read_text()) == SourcesManifest.model_json_schema()
 
 
+@pytest.mark.parametrize(
+    ("groups", "message"),
+    [
+        ("[{cases: {small: {}}}]", "Field required"),
+        (
+            "[{conan_option: variant, context: eda_vendor, cases: {small: {}}}]",
+            "Extra inputs",
+        ),
+        ("[{conan_option: variant, cases: {}}]", "at least 1 item"),
+        ("[{conan_option: tracks, cases: {7: {}}}]", "valid string"),
+        (
+            "[{conan_option: variant, cases: {small: {}}}, "
+            "{conan_option: variant, cases: {large: {}}}]",
+            "Duplicate select group for Conan option 'variant'",
+        ),
+        (
+            "[{conan_option: variant, cases: {small: {}, small: {}}}]",
+            "duplicate key 'small'",
+        ),
+    ],
+)
+def test_invalid_select_groups(tmp_path: Path, groups: str, message: str) -> None:
+    (tmp_path / "sources.yaml").write_text(f"filesets:\n  models:\n    select: {groups}\n")
+    with pytest.raises(InvalidPackage, match=message):
+        SourcesManifest.load(tmp_path)
+
+
 @pytest.mark.conan_remote
 def test_conan_options_select_model_binaries_and_sources(  # noqa: PLR0914 - Two native profiles and a consumer.
     conan_server: LocalServer, tmp_path: Path
@@ -776,10 +803,15 @@ def test_conan_options_select_model_binaries_and_sources(  # noqa: PLR0914 - Two
 filesets:
   models:
     select:
-      - {conan_option: tracks, equals: "7", add: [models/7t.sv]}
-      - {conan_option: tracks, equals: "9", add: [models/9t.sv]}
-      - {context: eda_vendor, equals: custom, add: [models/custom.sv]}
-      - {context: eda_vendor, equals: other, add: [models/other.sv]}
+      - conan_option: tracks
+        cases:
+          "7": {add: [models/7t.sv]}
+          "9": {add: [models/9t.sv]}
+      - context: eda_vendor
+        cases:
+          custom: {add: [models/custom.sv]}
+          other: {add: [models/other.sv]}
+          generic: {}
 targets: {verif: {}}
 """,
             "models/7t.sv": "module cell; endmodule",
@@ -821,9 +853,13 @@ targets: {verif: {}}
             publisher, project, target="verif", context=rtl.BuildContext(eda_vendor=vendor)
         )
         assert [file.name for file in sources.files] == ["9t.sv", model, "top.sv"]
+    generic = rtl.source_list(
+        publisher, project, target="verif", context=rtl.BuildContext(eda_vendor="generic")
+    )
+    assert [file.name for file in generic.files] == ["9t.sv", "top.sv"]
     with pytest.raises(InvalidPackage, match=r"eda_vendor.*is missing"):
         rtl.source_list(publisher, project, target="verif")
-    with pytest.raises(InvalidPackage, match=r"eda_vendor.*has no selector"):
+    with pytest.raises(InvalidPackage, match=r"eda_vendor.*has no case"):
         rtl.source_list(
             publisher, project, target="verif", context=rtl.BuildContext(eda_vendor="unsupported")
         )
@@ -832,7 +868,8 @@ targets: {verif: {}}
 @pytest.mark.parametrize(
     ("mode", "expected"),
     [
-        (None, ("leaf_fpga.sv", "mid_synth.sv", "top.sv", "tb_top.sv")),
+        (None, ("leaf_fpga.sv", "mid_verify.sv", "top.sv", "tb_top.sv")),
+        ("lint", ("leaf_fpga.sv", "mid_verify.sv", "top.sv")),
         ("synth", ("leaf_synth.sv", "mid_synth.sv", "top.sv")),
         ("fpga", ("leaf_fpga.sv", "mid_fpga.sv", "top.sv")),
         ("verif", ("leaf_verify.sv", "mid_verify.sv", "top.sv")),
@@ -856,7 +893,7 @@ filesets:
   fpga: {{add: [{name}_fpga.sv]}}
   verif: {{add: [{name}_verify.sv]}}
 targets:
-  synth: {{}}
+  synth: {{filesets: [rtl]}}
   fpga: {{filesets: [fpga]}}
 """,
                 f"{name}_synth.sv": f"module {name}; endmodule",
@@ -873,6 +910,7 @@ targets:
                 manifest.write("  board: {dependency_targets: {ip.leaf: fpga}}\n")
             else:
                 manifest.write("  verif: {filesets: [verif]}\n")
+                manifest.write("  lint: {filesets: [fpga]}\n")
         workspace.add(root)
     monkeypatch.chdir(workspace.path.parent)
     root = tmp_path / "top"
@@ -889,6 +927,11 @@ targets:
     defines: [TEST]
     filesets: [rtl, testbench]
     dependency_targets: {ip.mid: board}
+  lint: {extends: null}
+  synth: {extends: null}
+  fpga: {extends: null}
+  sim: {extends: null}
+  verif: {extends: null}
 """,
             "top.sv": "module top; endmodule",
             "tb/tb_top.sv": "module tb_top; endmodule",
@@ -902,7 +945,7 @@ targets:
         assert sources.tops == ("tb_top",)
 
 
-def test_custom_target_uses_its_own_fields() -> None:
+def test_targets_inherit_from_default_and_can_override_or_opt_out() -> None:
     manifest = SourcesManifest.model_validate(
         {
             "targets": {
@@ -916,21 +959,37 @@ def test_custom_target_uses_its_own_fields() -> None:
                     "tops": [],
                     "filesets": [],
                 },
+                "isolated": {"extends": None},
+                "custom": {},
             }
         }
     )
     selected = manifest.select("alternate")
     assert selected.filesets == ()
-    assert selected.definition.defines == selected.definition.tops == []
-    assert selected.definition.dependency_targets == {}
+    assert selected.definition.tops == []
+    assert selected.definition.defines == ["BASE"]
+    assert selected.definition.dependency_targets == {"ip.core": "verif"}
+
+    for name in ("lint", "synth", "fpga", "sim", "verif", "custom"):
+        inherited = manifest.select(name)
+        assert inherited.filesets == ("testbench",)
+        assert inherited.definition.tops == ["tb"]
+        assert inherited.definition.defines == ["BASE"]
+        assert inherited.definition.dependency_targets == {"ip.core": "verif"}
+
+    isolated = manifest.select("isolated")
+    assert isolated.filesets == ("rtl",)
+    assert isolated.definition.tops is None
+    assert isolated.definition.defines == []
+    assert isolated.definition.dependency_targets == {}
 
 
 def test_target_inherits_omitted_fields_from_local_parents() -> None:
     manifest = SourcesManifest.model_validate(
         {
             "targets": {
+                "default": {"defines": ["COMMON"]},
                 "sim": {
-                    "defines": ["SIM"],
                     "tops": ["tb"],
                     "dependency_targets": {"ip.core": "verif"},
                 },
@@ -948,7 +1007,7 @@ def test_target_inherits_omitted_fields_from_local_parents() -> None:
     )
     trace = manifest.select("trace")
     assert trace.filesets == ("rtl", "models", "testbench")
-    assert trace.definition.defines == ["SIM"]
+    assert trace.definition.defines == ["COMMON"]
     assert trace.definition.tops == ["trace_tb"]
     assert trace.definition.dependency_targets == {"ip.core": "verif"}
     assert trace.dependency_default == "default"
@@ -978,7 +1037,7 @@ def test_target_can_extend_implicit_builtin() -> None:
         ("board: {extends: missing}", "extends unknown target 'missing'"),
         ("board: {extends: board}", "Cycle in RTL target inheritance: board -> board"),
         ("a: {extends: b}, b: {extends: a}", "Cycle in RTL target inheritance"),
-        ("synth: {extends: default}", "Cycle in RTL target inheritance"),
+        ("default: {extends: synth}", "Cycle in RTL target inheritance"),
     ],
 )
 def test_invalid_target_inheritance(tmp_path: Path, targets: str, message: str) -> None:
@@ -1019,7 +1078,7 @@ def test_dependency_target_selection_diagnoses_invalid_graph(
         '    requires_packages = ("ip.left/1.0", "ip.right/1.0")\n',
     )
     with pytest.raises(InvalidPackage, match=message):
-        rtl.source_list(catalog, locked_recipe(catalog, path))
+        rtl.source_list(catalog, locked_recipe(catalog, path), target="synth")
 
 
 def test_detects_duplicate_implementations_but_accepts_stubs(tmp_path: Path) -> None:

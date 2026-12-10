@@ -40,6 +40,7 @@ def test_published_rtl_metadata_rejects_malformed_fields(data: JSON) -> None:
     ("manifest", "message"),
     [
         ("targets: {synth: {tops: [macro]}, fpga: {tops: [other]}}\n", "exactly one"),
+        ("targets: {default: {tops: [macro]}, verif: {tops: [other]}}\n", "exactly one"),
         ("targets: {synth: {}}\n", "exactly one"),
         ("targets: {synth: {tops: [a, b]}}\n", "exactly one"),
     ],
@@ -67,11 +68,9 @@ def test_published_rtl_source_lists_use_recipe_dependencies(
             "sources.yaml": """\
 filesets: {rtl: {add: [rtl]}, testbench: {add: [tb.sv]}}
 targets:
-  macro-release:
+  default:
     defines: [MACRO_RELEASE]
     tops: [macro]
-  synth: {extends: macro-release}
-  verif: {extends: synth}
   sim:
     filesets: [testbench]
     tops: [macro_tb]

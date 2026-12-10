@@ -10,6 +10,7 @@ class RtlTarget(str, Enum):
     """Built-in targets with standard File Sets and dependency selection."""
 
     DEFAULT = "default"
+    LINT = "lint"
     SYNTH = "synth"
     FPGA = "fpga"
     SIM = "sim"

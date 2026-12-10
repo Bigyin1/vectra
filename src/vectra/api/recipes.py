@@ -337,8 +337,7 @@ class RtlRecipe(PackageRecipe):
             return None
         tops = {
             top
-            for name in sources.targets
-            if name in (RtlTarget.SYNTH, RtlTarget.FPGA, RtlTarget.VERIF)
+            for name in (RtlTarget.SYNTH, RtlTarget.FPGA, RtlTarget.VERIF)
             for top in sources.select(name).definition.tops or ()
         }
         if len(tops) != 1:

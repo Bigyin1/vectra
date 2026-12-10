@@ -30,6 +30,7 @@ HDL_SUFFIXES = {".sv", ".v"}
 HEADER_SUFFIXES = {".svh", ".vh"}
 _ENVIRONMENT_NAME = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _COMPOSITION: dict[str, tuple[str, ...]] = {
+    RtlTarget.LINT: ("rtl",),
     RtlTarget.SYNTH: ("rtl",),
     RtlTarget.FPGA: ("rtl",),
     RtlTarget.SIM: ("rtl", "models", "testbench"),
@@ -70,24 +71,33 @@ class FileSelection(BaseModel):
     vlibs: list[Name] = Field(default_factory=list)
 
 
-class Selector(FileSelection):
-    """Match one owning Conan option or a global EDA context value."""
+class SelectorCases(BaseModel):
+    """Map resolved parameter values to File Set changes."""
 
-    conan_option: Name | None = None
-    context: Literal["eda_vendor"] | None = None
-    equals: Name
+    model_config = ConfigDict(extra="forbid", strict=True)
 
-    @model_validator(mode="after")
-    def _check_selector(self) -> Self:
-        if (self.conan_option is None) == (self.context is None):
-            raise ValueError("Specify exactly one of conan_option and context")
-        return self
+    cases: dict[Name, FileSelection] = Field(min_length=1)
 
-    @property
-    def key(self) -> tuple[str, str]:
-        if self.conan_option is not None:
-            return "Conan option", self.conan_option
-        return "build context", "eda_vendor"
+
+class ConanOptionSelector(SelectorCases):
+    """Select a case using the current package's Conan option."""
+
+    conan_option: Name
+
+
+class ContextSelector(SelectorCases):
+    """Select a case using the flow's build context."""
+
+    context: Literal["eda_vendor"]
+
+
+Selector = ConanOptionSelector | ContextSelector
+
+
+def _selector_key(selector: Selector) -> tuple[str, str]:
+    if isinstance(selector, ConanOptionSelector):
+        return "Conan option", selector.conan_option
+    return "build context", selector.context
 
 
 class FileSet(FileSelection):
@@ -95,23 +105,32 @@ class FileSet(FileSelection):
 
     select: list[Selector] = Field(default_factory=list)
 
+    @model_validator(mode="after")
+    def _check_select(self) -> Self:
+        seen: set[tuple[str, str]] = set()
+        for selector in self.select:
+            kind, field = _selector_key(selector)
+            if (kind, field) in seen:
+                raise ValueError(f"Duplicate select group for {kind} {field!r}")
+            seen.add((kind, field))
+        return self
+
     def selected(
         self, options: Mapping[str, str], context: BuildContext, description: str
-    ) -> tuple[Selector, ...]:
+    ) -> tuple[FileSelection, ...]:
         matching = []
-        groups: dict[tuple[str, str], str | None] = {}
-        matched: set[tuple[str, str]] = set()
         for selector in self.select:
-            key = selector.key
-            value = options.get(key[1]) if selector.conan_option is not None else context.eda_vendor
-            groups[key] = value
-            if value == selector.equals:
-                matching.append(selector)
-                matched.add(key)
-        for (kind, field), value in groups.items():
-            if (kind, field) not in matched:
-                label = "is missing" if value is None else f"has no selector for {value!r}"
-                raise InvalidPackage(f"{description}: {kind} {field!r} {label}")
+            kind, field = _selector_key(selector)
+            value = (
+                options.get(field)
+                if isinstance(selector, ConanOptionSelector)
+                else context.eda_vendor
+            )
+            if value is None:
+                raise InvalidPackage(f"{description}: {kind} {field!r} is missing")
+            if value not in selector.cases:
+                raise InvalidPackage(f"{description}: {kind} {field!r} has no case for {value!r}")
+            matching.append(selector.cases[value])
         return tuple(matching)
 
 
@@ -121,20 +140,27 @@ class Target(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     extends: TargetName | None = Field(
-        default=None, description="Inherit omitted fields from a target in this manifest."
+        default=None,
+        description="Parent target. Omit to inherit from default or set to null to opt out.",
     )
     filesets: list[Name] | None = None
     defines: list[Name] = Field(default_factory=list)
     tops: list[TopName] | None = None
     dependency_targets: dict[Name, TargetName] = Field(default_factory=dict)
 
-    def resolve(self, name: str, resolved: Mapping[str, Target]) -> Target:
+    def parent_name(self, name: str) -> str | None:
+        """Find the explicit or implicit parent of a target."""
+        if name == RtlTarget.DEFAULT or "extends" in self.model_fields_set:
+            return self.extends
+        return RtlTarget.DEFAULT.value
+
+    def resolve(self, name: str, parent: Target | None) -> Target:
         """Combine this definition with its resolved parent and built-in File Sets."""
         target = self
-        if self.extends is not None:
+        if parent is not None:
             overrides = self.model_dump(exclude_unset=True, exclude={"extends"})
-            target = resolved[self.extends].model_copy(update=overrides)
-        if target.filesets is None:
+            target = parent.model_copy(update=overrides)
+        if target.filesets is None and name != RtlTarget.DEFAULT:
             filesets = _COMPOSITION.get(name, _COMPOSITION[RtlTarget.SYNTH])
             return target.model_copy(update={"filesets": list(filesets)})
         return target
@@ -150,7 +176,9 @@ class SelectedTarget:
 
     @property
     def filesets(self) -> tuple[str, ...]:
-        return tuple(self.definition.filesets or ())
+        if self.definition.filesets is None:
+            return _COMPOSITION[RtlTarget.SYNTH]
+        return tuple(self.definition.filesets)
 
 
 class SourcesManifest(BaseModel):
@@ -180,12 +208,10 @@ class SourcesManifest(BaseModel):
 
     @cached_property
     def _resolved_targets(self) -> dict[str, Target]:
-        targets = {name: Target() for name in self.target_names}
-        targets[RtlTarget.DEFAULT] = Target(extends=RtlTarget.SYNTH.value)
-        targets.update(self.targets)
+        targets = {name: self.targets.get(name) or Target() for name in self.target_names}
+        parents = {name: target.parent_name(name) for name, target in targets.items()}
         graph: TopologicalSorter[str] = TopologicalSorter()
-        for name, target in targets.items():
-            parent = target.extends
+        for name, parent in parents.items():
             if parent is None:
                 graph.add(name)
             elif parent in targets:
@@ -196,7 +222,10 @@ class SourcesManifest(BaseModel):
         resolved: dict[str, Target] = {}
         try:
             for name in graph.static_order():
-                resolved[name] = targets[name].resolve(name, resolved)
+                parent = parents[name]
+                resolved[name] = targets[name].resolve(
+                    name, resolved[parent] if parent is not None else None
+                )
         except CycleError as error:
             cycle = " -> ".join(error.args[1])
             raise ValueError(f"Cycle in RTL target inheritance: {cycle}") from error
@@ -246,12 +275,12 @@ class FileInputs:
 def resolve_fileset(
     paths: SourcePaths,
     definition: FileSet,
-    selectors: tuple[Selector, ...],
+    cases: tuple[FileSelection, ...],
     *,
     single_unit: bool = False,
 ) -> FileInputs:
     """Expand declared additions and apply exclusions in declaration order."""
-    selected = (definition, *selectors)
+    selected = (definition, *cases)
     additions = [entry for item in selected for entry in item.add]
     excluded = tuple(
         paths.resolve((entry for item in selected for entry in item.exclude), optional=True)

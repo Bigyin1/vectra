@@ -47,7 +47,7 @@ def lint(  # noqa: PLR0913 - Each field is passed to Typer independently.
     *,
     path: RecipeOption = _ROOT_RECIPE,
     physical: bool = False,
-    target: RtlTarget = None,
+    target: RtlTarget = TargetName.LINT,
     eda_vendor: RtlEdaVendor = None,
 ) -> None:
     """Lint a module or the recipe top with optional macro abstracts."""

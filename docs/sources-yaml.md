@@ -8,6 +8,8 @@ File Sets in `sources.yaml` select the sources from those components.
 
 | Target | Default File Sets | Target used for dependencies |
 | --- | --- | --- |
+| `default` | `rtl` | `default` |
+| `lint` | `rtl` | `lint` |
 | `synth` | `rtl` | `synth` |
 | `fpga` | `rtl` | `fpga` |
 | `sim` | `rtl`, `models`, `testbench` | `verif` |
@@ -34,36 +36,43 @@ targets:
   verif: {tops: [soc], defines: [SIMULATION]}
 ```
 
-When a target selects `testbench` and omits `tops`, Vectra looks for `tb_*`,
-`*_tb`, and `tb` filenames in that File Set. The filename convention is
+When a target selects `testbench` and its effective `tops` is unset, Vectra
+looks for `tb_*`, `*_tb`, and `tb` filenames in that File Set. The convention is
 case-insensitive. Vectra reads the module or program declaration and prefers
 a declaration matching the filename stem. If there is no match and the file
 has exactly one eligible declaration, it uses that declaration. For any
 other layout, or a filename with several equally plausible declarations,
-list the desired tops explicitly. Use `sim.tops: []` to disable discovery
-and supply a top when running a bench.
+list the desired tops explicitly. Set `sim.tops: null` to clear inherited
+tops and enable discovery. Use `sim.tops: []` to disable discovery and supply
+a top when running a bench.
 
 ## Custom and default targets
 
-A custom target can declare its own File Sets, defines, and tops, or
-inherit from a local target using `extends`. Omitted fields inherit from
-the parent, including its default File Sets. An explicit list or mapping
-replaces the corresponding field in full. An empty list or mapping
-clears the inherited value. Parents can themselves extend another target,
-and built-in targets are available as parents even without a declaration.
+Standard and custom targets inherit from `default` unless they specify
+another parent with `extends`. The `default` target has no implicit parent.
+Set `extends: null` on a target to start without a parent. Parents can
+extend other targets, including built-in targets without a declaration.
 
-A custom target without a parent selects `rtl` when it omits `filesets`.
-Calling `source_list()`, `sources`, or `lint` without a target selects
-`default`. If a manifest omits this target, its local settings come from
-`synth`. The simulation command defaults to `sim`.
+Omitted fields inherit from the parent. An explicit list or mapping
+replaces the corresponding field in full. An empty list or mapping
+clears the inherited value. When a target has no effective `filesets` list,
+built-in targets use the File Sets in the table and custom targets use `rtl`.
+Targets inherit a `filesets` list declared on `default`. The table's `rtl`
+fallback for `default` applies only to `default` itself. An explicit parent
+such as `sim` can also supply its built-in composition.
+
+Calling `source_list()` or `sources` without a target selects `default`.
+The stub RTL commands `lint` and `simulate` select `lint` and `sim` respectively.
 
 ```yaml
 targets:
   default:
-    filesets: [rtl, models]
     tops: [soc]
+  lint:
+    defines: [LINT]
   sim:
     defines: [SIMULATION]
+    tops: null
   sim-trace:
     extends: sim
     tops: [soc_trace_tb]
@@ -127,8 +136,10 @@ filesets:
   rtl:
     add: [rtl/common]
     select:
-      - {conan_option: variant, equals: small, add: [rtl/small]}
-      - {conan_option: variant, equals: performance, add: [rtl/performance]}
+      - conan_option: variant
+        cases:
+          small: {add: [rtl/small]}
+          performance: {add: [rtl/performance]}
 ```
 
 A technology library can declare a `tracks` Conan option so the graph uses
@@ -142,18 +153,22 @@ filesets:
   models:
     add: [models/common]
     select:
-      - {conan_option: tracks, equals: "7", add: [models/7t]}
-      - {conan_option: tracks, equals: "9", add: [models/9t]}
-      - {context: eda_vendor, equals: cadence, add: [models/cadence]}
-      - {context: eda_vendor, equals: synopsys, add: [models/synopsys]}
+      - conan_option: tracks
+        cases:
+          "7": {add: [models/7t]}
+          "9": {add: [models/9t]}
+      - context: eda_vendor
+        cases:
+          cadence: {add: [models/cadence]}
+          synopsys: {add: [models/synopsys]}
 ```
 
-Every option or context field used by a selected File Set must have a matching
-selector. Matches for independent fields are applied together and their
-paths are appended in declaration order. Quote values such as `"7"` to match their
-string representation in Conan. EDA vendor names are project-defined
-strings. The same context is available throughout one resolution and
-does not affect Conan package identity.
+Each group selects one Conan option or context field and requires a matching
+case. Vectra applies the chosen cases in the order of the groups in `select`.
+Use an empty case `{}` when a value needs no changes. Quote values such as
+`"7"` to match their string representation in Conan. EDA vendor names are
+project-defined strings. The same context is available throughout one
+resolution and does not affect Conan package identity.
 Keep the Conan profile or the recipe defaults that select component options
 with the flow configuration. The Conan lockfile pins recipe revisions.
 
@@ -186,6 +201,6 @@ and marked blackbox declarations and leaves preprocessor-dependent resolution
 to the tool.
 
 Declare design tops in `targets.<mode>.tops`. A hard macro or compiled memory
-publishes one logical design top, shared by its declared `synth`, `fpga`,
-and `verif` tops. Local simulation tops can be different. Libraries can
-omit tops. Vectra validates declared tops against the selected local inputs.
+publishes one logical design top across the resolved `synth`, `fpga`, and
+`verif` settings. Local simulation tops can be different. Libraries can omit
+tops. Vectra validates declared tops against the selected local inputs.
