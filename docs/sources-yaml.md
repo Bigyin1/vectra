@@ -196,11 +196,11 @@ dependency order. Outside single-unit mode, compiling a header requires
 selecting the file directly by path or glob. Vectra deduplicates paths and
 include directories in order.
 
-Vectra reports a conflict when different files share the same basename,
-including the extension. It checks selected compilation inputs, explicitly
-listed `vlibs` files, and `.sv` and `.v` files directly inside `vlibs`
-directories. Multiple references to the same resolved file count once.
-Adjust File Set selection or library paths to resolve a conflict.
+Different compilation inputs with the same basename, including the
+extension, cause an error. Collisions involving a `vlibs` file produce a
+warning and the library search order is preserved. The check covers files
+listed explicitly in `vlibs` and `.sv` and `.v` files directly inside
+`vlibs` directories. Multiple references to the same resolved file count once.
 
 Declare design tops in `targets.<mode>.tops`. A hard macro or compiled memory
 publishes one logical design top across the resolved `synth`, `fpga`, and

@@ -1138,16 +1138,20 @@ def test_dependency_target_selection_diagnoses_invalid_graph(
 
 
 @pytest.mark.parametrize("library", ["vendor", "vendor/cell.sv"])
-def test_duplicate_filename_check_includes_verilog_libraries(tmp_path: Path, library: str) -> None:
+@pytest.mark.parametrize("compile_cell", [False, True])
+def test_duplicate_library_filenames_warn_without_changing_inputs(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, library: str, *, compile_cell: bool
+) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     path = write_rtl_recipe(tmp_path, Ref("ip.cells/1.0"))
+    compiled = ("design/cell.sv", "design/cell.v") if compile_cell else ("design/cell.v",)
     write_files(
         tmp_path,
         {
             "sources.yaml": f"""\
 filesets:
   rtl:
-    add: [design/cell.sv, design/cell.v]
+    add: [{", ".join(compiled)}]
     vlibs: [design, design/cell.sv]
   models:
     vlibs: [{library}]
@@ -1159,15 +1163,21 @@ filesets:
         },
     )
     recipe = locked_recipe(catalog, path)
-    assert rtl.source_list(catalog, recipe, target="synth").files == (
+    expected = tuple(tmp_path / name for name in compiled)
+    assert rtl.source_list(catalog, recipe, target="synth").files == expected
+    assert caplog.messages == []
+
+    sources = rtl.source_list(catalog, recipe, target="verif")
+    assert sources.files == expected
+    assert sources.vlibs == (
+        tmp_path / "design",
         tmp_path / "design/cell.sv",
-        tmp_path / "design/cell.v",
+        tmp_path / library,
     )
-    with pytest.raises(InvalidPackage, match=r"cell\.sv") as error:
-        rtl.source_list(catalog, recipe, target="verif")
-    message = str(error.value)
-    assert str(tmp_path / "design/cell.sv") in message
-    assert str(tmp_path / "vendor/cell.sv") in message
+    assert caplog.messages == [
+        f"Duplicate RTL filename 'cell.sv': ip.cells/1.0 ({tmp_path / 'design/cell.sv'}) "
+        f"and ip.cells/1.0 ({tmp_path / 'vendor/cell.sv'})"
+    ]
 
 
 def test_rejects_conflicting_options_in_a_conan_diamond(

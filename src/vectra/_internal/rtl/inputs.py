@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property
-from itertools import chain
 from pathlib import Path
 from subprocess import SubprocessError
 from typing import TYPE_CHECKING
@@ -168,15 +167,37 @@ def _merge_sources(
 
 def _validate_unique_filenames(blocks: Mapping[Ref, SourceList]) -> None:
     filenames: dict[str, tuple[Ref, Path]] = {}
-    for ref, sources in blocks.items():
-        for path in chain(sources.files, _library_source_files(sources.vlibs)):
-            previous_ref, previous_path = filenames.setdefault(path.name, (ref, path))
-            if path != previous_path and path.resolve() != previous_path.resolve():
-                raise InvalidPackage(
-                    f"Duplicate RTL filename {path.name!r}: "
-                    f"{previous_ref} ({previous_path}) and {ref} ({path}). "
-                    "Select distinct filenames with File Sets in sources.yaml."
-                )
+    compiled = ((ref, path) for ref, sources in blocks.items() for path in sources.files)
+    if duplicate := next(_filename_conflicts(compiled, filenames), None):
+        raise InvalidPackage(
+            f"{duplicate}. Select distinct filenames with File Sets in sources.yaml."
+        )
+
+    libraries = (
+        (ref, path)
+        for ref, sources in blocks.items()
+        for path in _library_source_files(sources.vlibs)
+    )
+    for duplicate in _filename_conflicts(libraries, filenames):
+        logging.getLogger(__name__).warning("%s", duplicate)
+
+
+def _filename_conflicts(
+    files: Iterable[tuple[Ref, Path]], filenames: dict[str, tuple[Ref, Path]]
+) -> Iterator[str]:
+    reported: set[tuple[str, Path]] = set()
+    for ref, path in files:
+        previous_ref, previous_path = filenames.setdefault(path.name, (ref, path))
+        if path == previous_path:
+            continue
+        resolved = path.resolve()
+        key = (path.name, resolved)
+        if resolved != previous_path.resolve() and key not in reported:
+            reported.add(key)
+            yield (
+                f"Duplicate RTL filename {path.name!r}: "
+                f"{previous_ref} ({previous_path}) and {ref} ({path})"
+            )
 
 
 def _library_source_files(libraries: tuple[Path, ...]) -> Iterator[Path]:
