@@ -26,7 +26,8 @@ class SourceList:
     Within each component, package files are sorted by their dependencies
     before the remaining sources, which retain their declared order.
     In single-unit mode, discovered headers are compiled with the other inputs.
-    Headers without packages come first in each component's block.
+    Headers without packages precede the other inputs except for any
+    package files they depend on.
     ``incdirs`` contains the include search path, discovered from headers when
     the manifest leaves it unspecified. The tool elaborates the requested ``tops``.
     ``single_unit`` is the root project's compilation mode for the complete file list.

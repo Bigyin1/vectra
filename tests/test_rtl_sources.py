@@ -247,6 +247,47 @@ targets:
     assert benches["top"].single_unit is True
 
 
+def test_single_unit_puts_only_required_packages_before_each_header(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+single_unit: true
+filesets:
+  rtl:
+    add: [config.vh, types.svh, defs.svh, independent.sv, consumer.sv, base.sv, top.sv, helper.sv]
+""",
+            "config.vh": "`define WIDTH 4\n",
+            "types.svh": "typedef consumer::word_t alias_t;\n",
+            "defs.svh": "`define DEPTH 8\n",
+            "independent.sv": "package independent; localparam int N = `DEPTH; endpackage\n",
+            "consumer.sv": "package consumer; typedef base::base_t word_t; endpackage\n",
+            "base.sv": "package base; typedef logic [`WIDTH-1:0] base_t; endpackage\n",
+            "top.sv": "module top; alias_t value; endmodule\n",
+            "helper.sv": "module helper; endmodule\n",
+        },
+    )
+    sources = rtl.source_list(catalog, locked_recipe(catalog, path), target="synth")
+    assert tuple(path.name for path in sources.files) == (
+        "config.vh",
+        "base.sv",
+        "consumer.sv",
+        "types.svh",
+        "defs.svh",
+        "independent.sv",
+        "top.sv",
+        "helper.sv",
+    )
+    assert tuple(path.name for path in sources.package_files) == (
+        "base.sv",
+        "consumer.sv",
+        "independent.sv",
+    )
+
+
 def test_target_edits_sources_and_can_provide_multiple_tops(
     project: tuple[Catalog, RtlRecipe],
 ) -> None:

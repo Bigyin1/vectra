@@ -190,7 +190,8 @@ Set `single_unit: true` in the root project's manifest to compile `.svh`
 and `.vh` headers found in the
 selected source directories, including those of dependencies. Use
 `exclude` to omit a header. Headers without package declarations begin
-each component block. Headers that declare packages follow the package
+each component block. Packages referenced by a header and their
+dependencies go before that header. Headers that declare packages follow the package
 dependency order. Outside single-unit mode, compiling a header requires
 selecting the file directly by path or glob. Vectra deduplicates paths and
 include directories in order.
