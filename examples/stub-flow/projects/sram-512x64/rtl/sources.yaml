@@ -1,4 +1,6 @@
-release_target: model
+filesets:
+  rtl: {add: [sram_512x64.sv]}
+
 targets:
-  model:
+  synth:
     tops: [sram_512x64]

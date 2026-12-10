@@ -6,10 +6,9 @@
 
 Start with an `RtlRecipe` in the primary component's `conanfile.py`. Set
 `component_kind` there. In `sources.yaml`, declare `tops` within the targets
-that need them and select defaults using `release_target` and `sim_target`.
-Hard macros and compiled memories require a release target with exactly one
-top. In each downstream recipe, put the stage results the tool consumes in
-`upstream`.
+that need them. Hard macros and compiled memories declare one logical top
+across synthesis, FPGA, and verification. In each downstream recipe, put the
+stage results the tool consumes in `upstream`.
 [Primary RTL recipe](../examples/stub-flow/projects/soc/rtl/conanfile.py) ·
 [Synthesis recipe](../examples/stub-flow/projects/soc/backend/synth/conanfile.py)
 
@@ -38,9 +37,10 @@ views from its own primary package. Use `conan list` to browse the registry.
 
 ## Tool inputs from the same component graph
 
-Use `source_list()` to assemble the HDL paths, include directories, and
-defines for the tool. A target can declare tops, or the RTL CLI can take
-an explicit top for a local invocation. [RTL source lists](sources-yaml.md)
+Use `source_list(catalog, recipe, target="synth")` to assemble HDL paths,
+include directories, and defines for the tool. A target can declare tops, or
+the RTL CLI can take an explicit top for a local invocation.
+[RTL source lists](sources-yaml.md)
 
 Functional simulation can import a hard macro or compiled memory's behavioral
 RTL model. For physical lint, the flow can exclude macro RTL branches and
@@ -48,9 +48,9 @@ retrieve the corresponding Liberty and LEF views. Shared RTL still contributes
 files when reachable through another branch. Physical implementation can
 retrieve the same macros' GDS views. Use `RtlPackage.physical_dependencies()`
 to identify macro releases from Conan metadata and fetch the direct technology
-libraries together. Each published hard macro uses its recorded release target
-and top. Lint uses the configured release target by default and accepts a top
-as a positional argument for local runs.
+libraries together. Each published hard macro uses its recorded logical top
+with the files selected for the requested mode. Lint uses the `default`
+target and accepts a top as a positional argument.
 
 ```mermaid
 ---

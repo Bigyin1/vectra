@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from shlex import join
 
 import pytest
 import typer
@@ -19,7 +20,7 @@ from vectra.api.records import Record, Ref
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import (
-    RtlTestbench,
+    RtlTarget,
     RtlTop,
     add_lock_command,
     add_sources_command,
@@ -33,11 +34,20 @@ def unavailable_catalog() -> Catalog:
     raise CatalogError("Unavailable test catalog")
 
 
-def test_flow_can_choose_a_top_option(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("flags", "target_name", "top"),
+    [((), "sim", "design_tb"), (("-t", "synth"), "synth", "design")],
+)
+def test_flow_top_uses_the_selected_target(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    flags: tuple[str, ...],
+    target_name: str,
+    top: str,
+) -> None:
     (tmp_path / "sources.yaml").write_text(
         """\
-release_target: synth
-sim_target: sim
 targets:
   synth: {tops: [design]}
   sim: {tops: [design_tb]}
@@ -45,32 +55,29 @@ targets:
         encoding="utf-8",
     )
     monkeypatch.chdir(tmp_path)
-    app = typer.Typer()
+    app = typer.Typer(callback=lambda: None)
 
     @app.command()
-    def lint(top: RtlTop = None) -> None:
-        typer.echo(top)
+    def run(top: RtlTop = None, *, target: RtlTarget = "sim") -> None:
+        typer.echo(f"{target}: {top}")
 
-    @app.command()
-    def simulate(top: RtlTestbench = None) -> None:
-        typer.echo(top)
+    result = runner.invoke(app, ["run", *flags, top])
+    assert result.exit_code == 0, result.output
+    assert result.stdout.strip() == f"{target_name}: {top}"
 
-    for command, top in (("lint", "design"), ("simulate", "design_tb")):
-        result = runner.invoke(app, [command, "--top", top])
-        assert result.exit_code == 0, result.output
-        assert result.stdout.strip() == top
-        completed = runner.invoke(
-            app,
-            [],
-            prog_name="custom-flow",
-            env={
-                "_CUSTOM_FLOW_COMPLETE": "complete_bash",
-                "COMP_WORDS": f"custom-flow {command} --top des",
-                "COMP_CWORD": "3",
-            },
-        )
-        assert completed.exit_code == 0, completed.output
-        assert completed.stdout.strip() == top
+    words = ("custom-flow", "run", *flags, "des")
+    completed = runner.invoke(
+        app,
+        [],
+        prog_name=words[0],
+        env={
+            "_CUSTOM_FLOW_COMPLETE": "complete_bash",
+            "COMP_WORDS": join(words),
+            "COMP_CWORD": str(len(words) - 1),
+        },
+    )
+    assert completed.exit_code == 0, completed.output
+    assert completed.stdout.strip() == top
 
 
 def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> None:

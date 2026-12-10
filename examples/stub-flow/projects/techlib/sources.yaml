@@ -1,2 +1,3 @@
-sources:
-  - rtl/stdcells.sv
+filesets:
+  rtl:
+    add: [rtl]

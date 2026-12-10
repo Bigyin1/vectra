@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from vectra.api.catalog import Catalog
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Record
-from vectra.api.rtl import SourceList, source_list, testbench_sources
+from vectra.api.rtl import BuildContext, RtlTarget, SourceList, source_list, testbench_sources
 
 from ..be.packages import MacroLayout, macro_layouts
 from ..component_recipes import PhysicalComponentRecipe
@@ -19,24 +19,32 @@ class RtlContext:
 
     _catalog: Catalog
     _recipe: RtlRecipe
+    _build_context: BuildContext = field(default_factory=BuildContext)
 
     def sources(
         self,
         module: str | None = None,
         *,
-        target: str | None = None,
+        target: str | None,
         exclude_macros: bool = False,
     ) -> SourceList:
         """Prepare RTL files and optional top names for the tool."""
         return source_list(
-            self._catalog, self._recipe, module, target=target, exclude_macros=exclude_macros
+            self._catalog,
+            self._recipe,
+            module,
+            target=target,
+            context=self._build_context,
+            exclude_macros=exclude_macros,
         )
 
     def testbench_sources(
-        self, module: str | None = None, *, target: str | None = None
+        self, module: str | None = None, *, target: str = RtlTarget.SIM
     ) -> dict[str, SourceList]:
-        """Resolve separate source lists for one or all declared testbenches."""
-        return testbench_sources(self._catalog, self._recipe, module, target=target)
+        """Resolve a source list for each selected local testbench."""
+        return testbench_sources(
+            self._catalog, self._recipe, module, target=target, context=self._build_context
+        )
 
     def macro_layouts(self, sources: SourceList) -> tuple[MacroLayout, ...]:
         """Fetch typed layout packages for the macros in a resolved source list."""
@@ -47,7 +55,7 @@ class RtlContext:
         recipe = self._recipe
         kind = self._recipe.component_kind
         if kind is not None and kind.is_macro:
-            self.sources()
+            self.sources(target=RtlTarget.SYNTH)
         external = (
             recipe.external_names if isinstance(recipe, PhysicalComponentRecipe) else frozenset()
         )

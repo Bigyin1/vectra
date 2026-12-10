@@ -43,8 +43,7 @@ def test_authored_rtl_recipe_is_exported_verbatim_and_reused_as_editable(
         {
             "conanfile.py": _RTL,
             "sources.yaml": """\
-sources: [design.sv]
-release_target: synth
+filesets: {rtl: {add: [design.sv]}}
 targets:
   synth:
     tops: [design_top]
@@ -56,7 +55,7 @@ targets:
     recipe = locked_recipe(catalog, project / "conanfile.py", commit=True)
     assert isinstance(recipe, RtlRecipe)
     with patch.object(catalog._client, "run", wraps=catalog._client.run) as commands:
-        assert source_list(catalog, recipe).files == (project / "design.sv",)
+        assert source_list(catalog, recipe, target="synth").files == (project / "design.sv",)
         record = recipe.publish(catalog)
     assert [
         call.args[4] for call in commands.call_args_list if call.args[:2] == ("graph", "info")
@@ -72,9 +71,7 @@ targets:
         "requires",
         "vectra",
     }
-    assert RtlPackage(catalog.info(record.ref)).metadata == RtlMetadata(
-        top="design_top", release_target="synth"
-    )
+    assert RtlPackage(catalog.info(record.ref)).metadata == RtlMetadata(top="design_top")
     assert not (project / "record.json").exists()
     assert not (project / "conandata.yml").exists()
 
@@ -123,7 +120,7 @@ def test_authored_recipe_requires_an_explicit_lockfile(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = catalog.read_recipe(write_rtl_recipe(tmp_path, Ref("demo.design/1.2")))
     with pytest.raises(InvalidPackage, match="Lockfile doesn't exist"):
-        source_list(catalog, recipe)
+        source_list(catalog, recipe, target="synth")
     assert not recipe.lockfile.exists()
 
 

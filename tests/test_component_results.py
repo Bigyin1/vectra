@@ -198,10 +198,10 @@ def test_reader_rejects_ambiguous_results_already_in_registry(env: Sandbox) -> N
     main = env.publish(PackageInput(_CPU, component_kind=ComponentKind.HARD_MACRO))
     recipe = _stage_recipe(env, "synth", _NETLIST, upstream={"rtl": main.ref})
     first = recipe.publish(env.catalog)
-    legacy = env.package(_NETLIST, files={"stage.txt": "legacy"})
-    legacy.component_kind = ComponentKind.HARD_MACRO
-    legacy.primary_ref = main.ref
-    second = publish(env.catalog, FIXTURE_RECIPE, legacy, dependencies=(main.ref,), seed=True)
+    duplicate = env.package(_NETLIST, files={"stage.txt": "duplicate"})
+    duplicate.component_kind = ComponentKind.HARD_MACRO
+    duplicate.primary_ref = main.ref
+    second = publish(env.catalog, FIXTURE_RECIPE, duplicate, dependencies=(main.ref,), seed=True)
     assert first.ref != second.ref
 
     reader = env.new_catalog()

@@ -1,22 +1,27 @@
-"""Read the common RTL file list and its named target changes."""
+"""Read and resolve the File Sets that make up an RTL target."""
 
 from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from functools import cached_property
 from glob import escape
+from graphlib import CycleError, TopologicalSorter
 from os import environ
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import yaml  # type: ignore[import-untyped]
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from typing_extensions import Self
 
+from ...api._rtl_configuration import BuildContext, RtlTarget
 from ...api.errors import InvalidPackage
 
 Name = Annotated[str, StringConstraints(min_length=1)]
+TopName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+TargetName = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$")]
 
 SOURCES_MANIFEST = "sources.yaml"
 PACKAGED_SOURCES_MANIFEST = f"rtl/{SOURCES_MANIFEST}"
@@ -24,6 +29,14 @@ PACKAGED_SOURCES_MANIFEST = f"rtl/{SOURCES_MANIFEST}"
 HDL_SUFFIXES = {".sv", ".v"}
 HEADER_SUFFIXES = {".svh", ".vh"}
 _ENVIRONMENT_NAME = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_COMPOSITION: dict[str, tuple[str, ...]] = {
+    RtlTarget.LINT: ("rtl",),
+    RtlTarget.SYNTH: ("rtl",),
+    RtlTarget.FPGA: ("rtl",),
+    RtlTarget.SIM: ("rtl", "models", "testbench"),
+    RtlTarget.VERIF: ("rtl", "models"),
+}
+_STANDARD_FILESETS = frozenset(_COMPOSITION[RtlTarget.SIM])
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):  # type: ignore[misc]
@@ -47,26 +60,125 @@ class _UniqueKeyLoader(yaml.SafeLoader):  # type: ignore[misc]
         return mapping
 
 
-class PathChanges(BaseModel):
-    """Prepend, append, and exclude paths in an input list."""
+class FileSelection(BaseModel):
+    """Files and search paths contributed by a File Set or a matched selector."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    prepend: list[Name] = Field(default_factory=list)
     add: list[Name] = Field(default_factory=list)
     exclude: list[Name] = Field(default_factory=list)
+    incdirs: list[Name] | None = None
+    vlibs: list[Name] = Field(default_factory=list)
+
+
+class SelectorCases(BaseModel):
+    """Map resolved parameter values to File Set changes."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    cases: dict[Name, FileSelection] = Field(min_length=1)
+
+
+class ConanOptionSelector(SelectorCases):
+    """Select a case using the current package's Conan option."""
+
+    conan_option: Name
+
+
+class ContextSelector(SelectorCases):
+    """Select a case using the flow's build context."""
+
+    context: Literal["eda_vendor"]
+
+
+Selector = ConanOptionSelector | ContextSelector
+
+
+def _selector_key(selector: Selector) -> tuple[str, str]:
+    if isinstance(selector, ConanOptionSelector):
+        return "Conan option", selector.conan_option
+    return "build context", selector.context
+
+
+class FileSet(FileSelection):
+    """A named group of source files with optional configuration alternatives."""
+
+    select: list[Selector] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check_select(self) -> Self:
+        seen: set[tuple[str, str]] = set()
+        for selector in self.select:
+            kind, field = _selector_key(selector)
+            if (kind, field) in seen:
+                raise ValueError(f"Duplicate select group for {kind} {field!r}")
+            seen.add((kind, field))
+        return self
+
+    def selected(
+        self, options: Mapping[str, str], context: BuildContext, description: str
+    ) -> tuple[FileSelection, ...]:
+        matching = []
+        for selector in self.select:
+            kind, field = _selector_key(selector)
+            value = (
+                options.get(field)
+                if isinstance(selector, ConanOptionSelector)
+                else context.eda_vendor
+            )
+            if value is None:
+                raise InvalidPackage(f"{description}: {kind} {field!r} is missing")
+            if value not in selector.cases:
+                raise InvalidPackage(f"{description}: {kind} {field!r} has no case for {value!r}")
+            matching.append(selector.cases[value])
+        return tuple(matching)
 
 
 class Target(BaseModel):
-    """Changes applied to the common inputs for one selected target."""
+    """File Sets, tool arguments, and target requests for direct RTL dependencies."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    sources: list[Name] | PathChanges | None = None
-    incdirs: list[Name] | PathChanges | None = None
-    vlibs: list[Name] | PathChanges | None = None
+    extends: TargetName | None = Field(
+        default=None,
+        description="Parent target. Omit to inherit from default or set to null to opt out.",
+    )
+    filesets: list[Name] | None = None
     defines: list[Name] = Field(default_factory=list)
-    tops: list[Name] = Field(default_factory=list)
+    tops: list[TopName] | None = None
+    dependency_targets: dict[Name, TargetName] = Field(default_factory=dict)
+
+    def parent_name(self, name: str) -> str | None:
+        """Find the explicit or implicit parent of a target."""
+        if name == RtlTarget.DEFAULT or "extends" in self.model_fields_set:
+            return self.extends
+        return RtlTarget.DEFAULT.value
+
+    def resolve(self, name: str, parent: Target | None) -> Target:
+        """Combine this definition with its resolved parent and built-in File Sets."""
+        target = self
+        if parent is not None:
+            overrides = self.model_dump(exclude_unset=True, exclude={"extends"})
+            target = parent.model_copy(update=overrides)
+        if target.filesets is None and name != RtlTarget.DEFAULT:
+            filesets = _COMPOSITION.get(name, _COMPOSITION[RtlTarget.SYNTH])
+            return target.model_copy(update={"filesets": list(filesets)})
+        return target
+
+
+@dataclass(frozen=True)
+class SelectedTarget:
+    """The selected target and its defaults for files and dependencies."""
+
+    name: str
+    definition: Target
+    dependency_default: str
+
+    @property
+    def filesets(self) -> tuple[str, ...]:
+        if self.definition.filesets is None:
+            return _COMPOSITION[RtlTarget.SYNTH]
+        return tuple(self.definition.filesets)
 
 
 class SourcesManifest(BaseModel):
@@ -79,17 +191,45 @@ class SourcesManifest(BaseModel):
         json_schema_extra={"$schema": "https://json-schema.org/draft/2020-12/schema"},
     )
 
-    sources: list[Name] | PathChanges = Field(default_factory=lambda: ["."])
-    incdirs: list[Name] | None = None
-    vlibs: list[Name] = Field(default_factory=list)
+    filesets: dict[Name, FileSet] = Field(default_factory=dict)
     single_unit: bool = Field(
         default=False,
-        description="Place selected headers first in each RTL component.",
+        description="Compile discovered headers in single-unit order.",
     )
-    defines: list[Name] = Field(default_factory=list)
-    targets: dict[Name, Target] = Field(default_factory=dict)
-    release_target: Name | None = None
-    sim_target: Name | None = None
+    targets: dict[TargetName, Target] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def _check_targets(self) -> Self:
+        for name, target in self._resolved_targets.items():
+            missing = set(target.filesets or ()) - self.filesets.keys() - _STANDARD_FILESETS
+            if missing:
+                raise ValueError(f"Unknown File Sets for {name}: {', '.join(sorted(missing))}")
+        return self
+
+    @cached_property
+    def _resolved_targets(self) -> dict[str, Target]:
+        targets = {name: self.targets.get(name) or Target() for name in self.target_names}
+        parents = {name: target.parent_name(name) for name, target in targets.items()}
+        graph: TopologicalSorter[str] = TopologicalSorter()
+        for name, parent in parents.items():
+            if parent is None:
+                graph.add(name)
+            elif parent in targets:
+                graph.add(name, parent)
+            else:
+                raise ValueError(f"RTL target {name!r} extends unknown target {parent!r}")
+
+        resolved: dict[str, Target] = {}
+        try:
+            for name in graph.static_order():
+                parent = parents[name]
+                resolved[name] = targets[name].resolve(
+                    name, resolved[parent] if parent is not None else None
+                )
+        except CycleError as error:
+            cycle = " -> ".join(error.args[1])
+            raise ValueError(f"Cycle in RTL target inheritance: {cycle}") from error
+        return resolved
 
     @classmethod
     def load(cls, root: Path, *, manifest_path: Path | None = None) -> Self:
@@ -101,80 +241,71 @@ class SourcesManifest(BaseModel):
         try:
             with path.open(encoding="utf-8") as stream:
                 data = yaml.load(stream, Loader=_UniqueKeyLoader)  # noqa: S506 - safe loader subclass
-            manifest = cls.model_validate(data)
+            return cls.model_validate({} if data is None else data)
         except (OSError, ValueError, yaml.YAMLError) as error:
             raise InvalidPackage(f"Invalid source manifest {path}: {error}") from error
-        for field, name in (
-            ("release_target", manifest.release_target),
-            ("sim_target", manifest.sim_target),
-        ):
-            if name is not None and name not in manifest.targets:
-                raise InvalidPackage(f"Unknown RTL target {name!r} for {field} in {path}")
-        return manifest
 
-    def select(
-        self, target: str | None, description: object, *, simulation: bool = False
-    ) -> Target:
-        """Use the command's default target or common inputs when none is selected."""
-        if target is None:
-            target = self.sim_target if simulation else self.release_target
-        if target is None:
-            return Target()
-        if target not in self.targets:
-            raise InvalidPackage(f"Unknown RTL target {target!r} in {description}")
-        return self.targets[target]
+    @property
+    def target_names(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys((*map(str, RtlTarget), *self.targets)))
 
-    def compilation_files(self, paths: SourcePaths, target: Target) -> tuple[Path, ...]:
-        """Resolve HDL files for the selected target."""
-        return _target_paths(paths, self.sources, target.sources, _source_files)
-
-    def include_dirs(
-        self, paths: SourcePaths, target: Target, *, models: tuple[Path, ...] = ()
-    ) -> tuple[Path, ...]:
-        """Resolve explicit include directories or discover them from the sources."""
-        common = self.incdirs
-        if common is None and not isinstance(target.incdirs, list):
-            headers = _target_paths(
-                paths,
-                tuple(map(str, models)) if models else self.sources,
-                target.sources,
-                _header_files,
-            )
-            common = [str(header.parent) for header in headers]
-        return _target_paths(paths, common or (), target.incdirs, _include_dirs)
-
-    def verilog_libraries(self, paths: SourcePaths, target: Target) -> tuple[Path, ...]:
-        """Resolve library files and search directories in their declared order."""
-        return _target_paths(paths, self.vlibs, target.vlibs, _library_paths)
+    def select(self, target: str | None = None, *, dependency: bool = False) -> SelectedTarget:
+        """Resolve a declared target, with conventions for built-in names."""
+        name = RtlTarget.DEFAULT.value if target is None else str(target)
+        child_target = name if name in _COMPOSITION else RtlTarget.DEFAULT.value
+        if name == RtlTarget.SIM:
+            child_target = RtlTarget.VERIF.value
+        if dependency and name in _COMPOSITION and name not in self.targets:
+            name = RtlTarget.DEFAULT.value
+        if name in self._resolved_targets:
+            return SelectedTarget(name, self._resolved_targets[name], child_target)
+        choices = ", ".join(self.target_names)
+        raise InvalidPackage(f"Unknown RTL target {name!r}. Choose one of {choices}")
 
 
-def _target_paths(
+@dataclass(frozen=True)
+class FileInputs:
+    """Expanded paths contributed by one File Set."""
+
+    files: tuple[Path, ...]
+    incdirs: tuple[Path, ...]
+    vlibs: tuple[Path, ...]
+
+
+def resolve_fileset(
     paths: SourcePaths,
-    common: Iterable[str] | PathChanges,
-    target: list[str] | PathChanges | None,
-    expand: Callable[[SourcePaths, Iterable[str]], Iterable[Path]],
-) -> tuple[Path, ...]:
-    if isinstance(target, list):
-        return tuple(dict.fromkeys(expand(paths, target)))
+    definition: FileSet,
+    cases: tuple[FileSelection, ...],
+    *,
+    single_unit: bool = False,
+) -> FileInputs:
+    """Expand declared additions and apply exclusions in declaration order."""
+    selected = (definition, *cases)
+    additions = [entry for item in selected for entry in item.add]
+    excluded = tuple(
+        paths.resolve((entry for item in selected for entry in item.exclude), optional=True)
+    )
+    candidates = _source_files(paths, additions, single_unit=single_unit)
+    files = tuple(path for path in dict.fromkeys(candidates) if _kept(path, excluded))
+    incdirs = _fileset_incdirs(paths, additions, excluded=excluded, selected=selected)
+    libraries = _library_paths(paths, (entry for item in selected for entry in item.vlibs))
+    return FileInputs(files, incdirs, tuple(dict.fromkeys(libraries)))
 
-    if isinstance(common, PathChanges):
-        base = _apply_path_changes(paths, (), common, expand)
+
+def _fileset_incdirs(
+    paths: SourcePaths,
+    additions: list[str],
+    *,
+    excluded: tuple[Path, ...],
+    selected: tuple[FileSelection, ...],
+) -> tuple[Path, ...]:
+    explicit = [item.incdirs for item in selected if item.incdirs is not None]
+    if explicit:
+        dirs = _include_dirs(paths, (entry for group in explicit for entry in group))
     else:
-        base = tuple(path for path in dict.fromkeys(expand(paths, common)) if _kept(path, ()))
-    if target is None:
-        return base
-    return _apply_path_changes(paths, base, target, expand)
-
-
-def _apply_path_changes(
-    paths: SourcePaths,
-    base: tuple[Path, ...],
-    changes: PathChanges,
-    expand: Callable[[SourcePaths, Iterable[str]], Iterable[Path]],
-) -> tuple[Path, ...]:
-    edited = (*expand(paths, changes.prepend), *base, *expand(paths, changes.add))
-    excluded = tuple(paths.resolve(changes.exclude, optional=True))
-    return tuple(path for path in dict.fromkeys(edited) if _kept(path, excluded))
+        headers = _header_files(paths, additions)
+        dirs = tuple(path.parent for path in headers if _kept(path, excluded))
+    return tuple(dict.fromkeys(dirs))
 
 
 def _include_dirs(paths: SourcePaths, entries: Iterable[str]) -> tuple[Path, ...]:
@@ -211,7 +342,9 @@ def _header_files(paths: SourcePaths, entries: Iterable[str]) -> Iterable[Path]:
         )
 
 
-def _source_files(paths: SourcePaths, sources: Iterable[str]) -> tuple[Path, ...]:
+def _source_files(
+    paths: SourcePaths, sources: Iterable[str], *, single_unit: bool
+) -> tuple[Path, ...]:
     root = paths.root
     files = []
     for path in paths.resolve(sources):
@@ -223,7 +356,7 @@ def _source_files(paths: SourcePaths, sources: Iterable[str]) -> tuple[Path, ...
             resolved = _resolve(match, root if path.is_relative_to(root) else None)
             suffix = resolved.suffix
             is_compilation_input = suffix.lower() in HDL_SUFFIXES or (
-                not is_directory and suffix in HEADER_SUFFIXES
+                (single_unit or not is_directory) and suffix in HEADER_SUFFIXES
             )
             if is_compilation_input and resolved.is_file() and ".git" not in resolved.parts:
                 files.append(resolved)

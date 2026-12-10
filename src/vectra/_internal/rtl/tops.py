@@ -8,7 +8,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ...api.errors import InvalidPackage
-from .syntax import read_source, source_tokens
+from .manifest import HDL_SUFFIXES
+from .syntax import read_source, source_tokens, unit_name
 
 if TYPE_CHECKING:
     from ...api.records import Ref
@@ -56,7 +57,7 @@ def _scan(text: str) -> tuple[list[str], list[str]]:
         if keyword == "extern":
             next(tokens, None)
         elif keyword in ("module", "macromodule", "program"):
-            names.append(_unit_name(tokens))
+            names.append(unit_name(tokens))
         elif keyword == "`include":
             argument = next(tokens, "")
             if argument.startswith('"'):
@@ -64,9 +65,16 @@ def _scan(text: str) -> tuple[list[str], list[str]]:
     return names, includes
 
 
-def _unit_name(tokens: Iterator[str]) -> str:
-    name = next(tokens, "")
-    return (next(tokens, "") if name in ("automatic", "static") else name).removeprefix("\\")
+def discover_testbench_tops(files: tuple[Path, ...]) -> tuple[str, ...]:
+    """Identify local bench tops by their source filenames."""
+    tops = []
+    for path in files:
+        if path.suffix.lower() not in HDL_SUFFIXES:
+            continue
+        stem = path.stem.casefold()
+        if stem == "tb" or stem.startswith("tb_") or stem.endswith("_tb"):
+            tops.append(path.stem)
+    return tuple(dict.fromkeys(tops))
 
 
 def _include_files(directories: tuple[Path, ...], includes: list[str]) -> Iterator[Path]:

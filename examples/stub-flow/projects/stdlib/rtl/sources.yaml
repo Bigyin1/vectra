@@ -1,2 +1,3 @@
 # yaml-language-server: $schema=../../../../../schemas/sources.schema.json
-sources: [.]
+filesets:
+  rtl: {add: [util.sv]}

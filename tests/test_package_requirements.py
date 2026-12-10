@@ -89,13 +89,13 @@ def test_published_explicit_pin_keeps_its_revision(
 
 
 @pytest.mark.conan_remote
-def test_legacy_recipe_with_a_range_is_rejected_by_core_ref_graph(
+def test_graph_rejects_a_native_recipe_with_a_version_range(
     conan_server: LocalServer, tmp_path: Path
 ) -> None:
     env = Sandbox(conan_server, tmp_path / "sandbox")
     env.publish(PackageInput(Ref("shared.stdlib/1.2")))
-    folder = tmp_path / "legacy"
-    LocalRecipe(PackageInput(env.ref("legacy")), ("shared.stdlib/[>=1 <2]",)).write(folder)
+    folder = tmp_path / "consumer"
+    LocalRecipe(PackageInput(env.ref("consumer")), ("shared.stdlib/[>=1 <2]",)).write(folder)
     native = env.catalog._client.export_package(folder)
     ref = Ref(native.root.conanfile.ref.repr_notime())
     with pytest.raises(InvalidPackage, match=r"shared\.stdlib"):

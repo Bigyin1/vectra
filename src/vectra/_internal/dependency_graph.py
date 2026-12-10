@@ -12,7 +12,7 @@ from ..api.records import Record, Ref
 from .graph import ResolvedConanGraph
 from .recipe import StoredRecipe
 from .references import from_conan_reference
-from .types import NativePackage
+from .types import NativePackage, resolved_options
 
 if TYPE_CHECKING:
     from ..api.catalog import Catalog
@@ -101,6 +101,12 @@ class Graph:
     def loaded_recipe(self, ref: Ref) -> NativePackage:
         """Return the recipe instance from the selected Conan graph."""
         return self._native.loaded_recipes[str(self.resolve_ref(ref))]
+
+    def options(self, ref: Ref) -> dict[str, str]:
+        """Read the selected configuration for the project or a dependency."""
+        if self._working and ref == self.root_ref:
+            return resolved_options(self._native.native.root.conanfile)
+        return resolved_options(self._native.package(self.resolve_ref(ref)))
 
     def recipe_source_directory(self, record: Record) -> Path:
         """Locate the published recipe within its checkout or use its editable directory."""
@@ -203,12 +209,18 @@ class Graph:
     ) -> ResolvedConanGraph:
         if self._lockfile is not None:
             return ResolvedConanGraph(
-                self._client.install(requires, sources, lockfile=self._lockfile)
+                self._client.install(
+                    requires, sources, lockfile=self._lockfile, options=self._native.install_options
+                )
             )
         with TemporaryDirectory(prefix="vectra-lock-") as directory:
             lockfile = Path(directory) / "conan.lock"
             self._client.save_lockfile(self._native.native, lockfile)
-            return ResolvedConanGraph(self._client.install(requires, sources, lockfile=lockfile))
+            return ResolvedConanGraph(
+                self._client.install(
+                    requires, sources, lockfile=lockfile, options=self._native.install_options
+                )
+            )
 
     def _check_install(self, installed: ResolvedConanGraph, recipes: list[StoredRecipe]) -> None:
         references = set(installed.references)
@@ -220,3 +232,5 @@ class Graph:
             recipe.reference in references for recipe in recipes
         ):
             raise Conflict("Installed dependencies differ from the resolved graph")
+        if not set(installed.install_options).issubset(self._native.install_options):
+            raise Conflict("Installed Conan options differ from the resolved graph")

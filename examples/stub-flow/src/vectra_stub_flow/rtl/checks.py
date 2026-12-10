@@ -13,7 +13,7 @@ def lint(
     *,
     module: str | None,
     physical: bool,
-    target: str | None = None,
+    target: str | None,
 ) -> dict[str, JSON]:
     """Report source files and optional macro abstracts for the lint stub."""
     sources = context.sources(module, target=target, exclude_macros=physical)
@@ -25,7 +25,7 @@ def lint(
     }
 
 
-def simulate(context: RtlContext, *, module: str | None, target: str | None) -> dict[str, JSON]:
+def simulate(context: RtlContext, *, module: str | None, target: str) -> dict[str, JSON]:
     """Report the compilation inputs for each selected testbench invocation."""
     benches = context.testbench_sources(module, target=target)
     return {

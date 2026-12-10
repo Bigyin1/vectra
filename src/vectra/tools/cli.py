@@ -15,9 +15,9 @@ from ..api.catalog import Catalog
 from ..api.errors import CatalogError, InvalidPackage
 from ..api.recipes import RtlRecipe
 from ..api.records import Ref
-from ..api.rtl import source_list
+from ..api.rtl import BuildContext, source_list
 from ..api.workspace import Workspace
-from ._completion import RtlTarget, RtlTestbench, RtlTestbenchArgument, RtlTop, RtlTopArgument
+from ._completion import RtlEdaVendor, RtlTarget, RtlTop
 
 ProjectDir = Annotated[Path, typer.Option(help="Project containing conanws.yml.")]
 SourceDirectory = Annotated[
@@ -115,12 +115,13 @@ def add_sources_command(
     """
 
     @app.command()
-    def sources(
+    def sources(  # noqa: PLR0913 - Each field is passed to Typer independently.
         ctx: typer.Context,
-        top: RtlTopArgument = None,
+        top: RtlTop = None,
         *,
         path: RecipeOption = Path("conanfile.py"),
         target: RtlTarget = None,
+        eda_vendor: RtlEdaVendor = None,
         output: _SourceOutput = None,
     ) -> None:
         """Show the resolved RTL source list as YAML."""
@@ -129,7 +130,9 @@ def add_sources_command(
             recipe = catalog.read_recipe(path)
             if not isinstance(recipe, RtlRecipe):
                 raise InvalidPackage(f"{path} must inherit from RtlRecipe")
-            resolved = source_list(catalog, recipe, top, target=target)
+            resolved = source_list(
+                catalog, recipe, top, target=target, context=BuildContext(eda_vendor)
+            )
             report = source_list_yaml(resolved)
             if output is None:
                 typer.echo(report, nl=False)
@@ -168,11 +171,9 @@ def create_workspace_app(*, catalog_factory: Callable[[], Catalog] = Catalog) ->
 
 __all__ = [
     "RecipeOption",
+    "RtlEdaVendor",
     "RtlTarget",
-    "RtlTestbench",
-    "RtlTestbenchArgument",
     "RtlTop",
-    "RtlTopArgument",
     "add_lock_command",
     "add_sources_command",
     "create_workspace_app",

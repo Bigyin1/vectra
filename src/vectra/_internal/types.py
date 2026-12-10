@@ -18,11 +18,18 @@ class NativeReference(Protocol):
 
 
 class NativeBinaryReference(Protocol):
+    @property
+    def package_id(self) -> str: ...
+
     def repr_notime(self) -> str: ...
 
 
 class NativeConfiguration(Protocol):
     def dumps(self) -> str: ...
+
+
+class NativeOptions(NativeConfiguration, Protocol):
+    def serialize(self) -> Mapping[str, str | None]: ...
 
 
 class NativeDependencies(Protocol):
@@ -80,7 +87,7 @@ class NativePackage(Protocol):
     def settings(self) -> NativeConfiguration: ...
 
     @property
-    def options(self) -> NativeConfiguration: ...
+    def options(self) -> NativeOptions: ...
 
 
 class NativeNode(Protocol):
@@ -104,6 +111,9 @@ class NativeGraph(Protocol):
     @property
     def nodes(self) -> Sequence[NativeNode]: ...
 
+    @property
+    def options_conflicts(self) -> Mapping[str, Mapping[str, object]]: ...
+
     def report_graph_error(self) -> None: ...
 
 
@@ -116,3 +126,12 @@ def declared_requirements(recipe: NativePackage) -> tuple[str, ...]:
         return tuple(declared)
     # Vectra recipes declare their requirements via conan_data.
     return tuple(cast(Iterable[str], (recipe.conan_data or {}).get("requires", ())))
+
+
+def resolved_options(package: NativePackage) -> dict[str, str]:
+    """Read the package's own resolved option values from Conan 2.35."""
+    return {
+        name: value
+        for name, value in package.options.serialize().items()
+        if ":" not in name and value is not None
+    }

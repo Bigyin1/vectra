@@ -1,2 +1,7 @@
 # yaml-language-server: $schema=../../../../../schemas/sources.schema.json
-sources: [.]
+filesets:
+  rtl: {add: [irq_router.sv]}
+
+targets:
+  trace-model:
+    defines: [IRQ_ROUTER_TRACE]

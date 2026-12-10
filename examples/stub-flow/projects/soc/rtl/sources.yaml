@@ -1,21 +1,24 @@
 # yaml-language-server: $schema=../../../../../schemas/sources.schema.json
-sources:
-  add: [.]
-  exclude: [soc_tb.sv, soc_trace_tb.sv]
-release_target: synth
-sim_target: sim
+filesets:
+  rtl:
+    add: [soc.sv]
+  testbench:
+    add: [soc_tb.sv, soc_trace_tb.sv]
 
 targets:
+  default:
+    tops: [soc]
+  lint:
+    defines: [SOC_LINT]
   synth:
     defines: [SOC_SYN]
-    tops: [soc]
+  fpga:
+    defines: [SOC_FPGA]
   sim:
     defines: [SOC_SIM]
-    sources:
-      add: [soc_tb.sv, soc_trace_tb.sv]
-    tops: [soc_tb, soc_trace_tb]
-  trace:
-    defines: [SOC_SIM, SOC_TRACE]
-    sources:
-      add: [soc_trace_tb.sv]
+    tops: null
+  sim-trace:
+    extends: sim
     tops: [soc_trace_tb]
+    dependency_targets:
+      demo.irq-router: trace-model

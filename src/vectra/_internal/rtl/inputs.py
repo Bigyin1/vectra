@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
+from functools import cached_property
+from itertools import chain
 from pathlib import Path
 from subprocess import SubprocessError
 from typing import TYPE_CHECKING
 
+from ...api._rtl_configuration import BuildContext
 from ...api.errors import InvalidPackage
 from ...api.recipes import RtlRecipe
 from ...api.records import Record, Ref
@@ -20,27 +23,31 @@ from .manifest import (
     HEADER_SUFFIXES,
     PACKAGED_SOURCES_MANIFEST,
     SOURCES_MANIFEST,
+    FileInputs,
+    FileSet,
+    SelectedTarget,
     SourcePaths,
     SourcesManifest,
-    Target,
+    resolve_fileset,
 )
 from .metadata import has_rtl_inputs, is_rtl_model_package, read_rtl_metadata
-from .package_order import order_package_files
-from .tops import validate_tops
+from .package_order import order_sources
+from .tops import discover_testbench_tops, validate_tops
 
 if TYPE_CHECKING:
     from ...api.recipes import PackageRecipe
 
 
-def resolve_sources(
+def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     graph: Graph,
     top: str | None,
     target: str | None,
+    context: BuildContext,
     *,
     exclude_macros: bool,
     recipe: PackageRecipe | None = None,
 ) -> SourceList:
-    sources = _collect_sources(graph, target, exclude_macros=exclude_macros, recipe=recipe)
+    sources = _collect_sources(graph, target, context, exclude_macros=exclude_macros, recipe=recipe)
     if top is None:
         return sources
     if recipe is None and _is_macro_primary(graph.record) and sources.tops != (top,):
@@ -52,9 +59,9 @@ def resolve_sources(
 
 
 def resolve_testbenches(
-    graph: Graph, recipe: PackageRecipe, module: str | None, target: str | None
+    graph: Graph, recipe: PackageRecipe, module: str | None, context: BuildContext, *, target: str
 ) -> dict[str, SourceList]:
-    sources = _collect_sources(graph, target, exclude_macros=False, recipe=recipe, simulation=True)
+    sources = _collect_sources(graph, target, context, exclude_macros=False, recipe=recipe)
     names = (module,) if module is not None else sources.tops
     if not names:
         raise InvalidPackage(f"Select a testbench top for {graph.root_ref}")
@@ -64,52 +71,124 @@ def resolve_testbenches(
 def _collect_sources(
     graph: Graph,
     target: str | None,
+    context: BuildContext,
     *,
     exclude_macros: bool,
     recipe: PackageRecipe | None,
-    simulation: bool = False,
 ) -> SourceList:
     dependencies, macros = _rtl_dependencies(graph, exclude_macros=exclude_macros)
     materialized = _fetch_sources(graph, dependencies, include_root=recipe is None)
-    selections = {
-        record.ref: _declared_sources(graph, materialized[record.ref]) for record in dependencies
-    }
-    selections[graph.root_ref] = (
+    root = (
         _declared_sources(graph, materialized[graph.root_ref], target)
         if recipe is None
-        else _working_sources(recipe, target, simulation=simulation)
+        else _working_sources(recipe, target)
     )
-    return _merge_sources(selections, selections[graph.root_ref], macros)
+    selections = _select_sources(graph, materialized, root)
+    return _merge_sources(graph, selections, macros, context)
+
+
+def _select_sources(
+    graph: Graph, materialized: Mapping[Ref, Record], root: _SourceSelection
+) -> dict[Ref, _SourceSelection]:
+    requests = {graph.root_ref: (root.configuration.name, graph.root_ref)}
+    selections = {}
+    for ref in graph.consumers_first:
+        if ref not in requests:
+            continue
+        target, _ = requests[ref]
+        selected = (
+            root
+            if ref == graph.root_ref
+            else _declared_sources(graph, materialized[ref], target, dependency=True)
+        )
+        selections[ref] = selected
+        _request_dependency_targets(
+            graph, ref, selected.configuration, requests, materialized=materialized
+        )
+    return dict(reversed(selections.items()))
+
+
+def _request_dependency_targets(
+    graph: Graph,
+    parent: Ref,
+    selection: SelectedTarget,
+    requests: dict[Ref, tuple[str, Ref]],
+    *,
+    materialized: Mapping[Ref, Record],
+) -> None:
+    children = {record.ref.package_name: record.ref for record in _rtl_children(graph, parent)}
+    overrides = selection.definition.dependency_targets
+    if unknown := overrides.keys() - children.keys():
+        names = ", ".join(sorted(unknown))
+        raise InvalidPackage(f"Unknown direct RTL dependencies of {parent}: {names}")
+    for name, child in children.items():
+        if child not in materialized:
+            continue
+        requested = overrides.get(name, selection.dependency_default)
+        previous, requester = requests.setdefault(child, (requested, parent))
+        if previous != requested:
+            raise InvalidPackage(
+                f"Conflicting RTL targets for {child}: "
+                f"{requester} requests {previous!r}, {parent} requests {requested!r}"
+            )
 
 
 def _merge_sources(
+    graph: Graph,
     selections: Mapping[Ref, _SourceSelection],
-    project: _SourceSelection,
     macros: tuple[Ref, ...],
+    context: BuildContext,
 ) -> SourceList:
-    files: list[Path] = []
-    package_files: list[Path] = []
-    incdirs: list[Path] = []
-    vlibs: list[Path] = []
-    defines: dict[Ref, tuple[str, ...]] = {}
+    project = selections[graph.root_ref]
+    resolved = {}
     for ref, selection in selections.items():
-        sources = selection.resolve(single_unit=project.manifest.single_unit)
-        validate_tops(sources, ref, selection.root / SOURCES_MANIFEST)
-        files.extend(sources.files)
-        package_files.extend(sources.package_files)
-        incdirs.extend(sources.incdirs)
-        vlibs.extend(sources.vlibs)
-        defines[ref] = sources.defines
+        sources = selection.resolve(
+            ref, graph.options(ref), context, single_unit=project.manifest.single_unit
+        )
+        if selection.fixed_top is not None or selection.configuration.definition.tops is not None:
+            validate_tops(sources, ref, selection.root / SOURCES_MANIFEST)
+        resolved[ref] = sources
+    _validate_unique_filenames(resolved)
+    blocks = resolved.values()
     return SourceList(
-        files=tuple(dict.fromkeys(files)),
-        incdirs=tuple(dict.fromkeys(incdirs)),
-        defines=_merge_defines(defines),
+        files=tuple(dict.fromkeys(path for block in blocks for path in block.files)),
+        target=project.configuration.name,
+        context=context,
+        incdirs=tuple(dict.fromkeys(path for block in blocks for path in block.incdirs)),
+        defines=_merge_defines({ref: block.defines for ref, block in resolved.items()}),
         macros=macros,
-        tops=project.tops,
+        tops=resolved[graph.root_ref].tops,
         single_unit=project.manifest.single_unit,
-        package_files=tuple(dict.fromkeys(package_files)),
-        vlibs=tuple(dict.fromkeys(vlibs)),
+        package_files=tuple(
+            dict.fromkeys(path for block in blocks for path in block.package_files)
+        ),
+        vlibs=tuple(dict.fromkeys(path for block in blocks for path in block.vlibs)),
     )
+
+
+def _validate_unique_filenames(blocks: Mapping[Ref, SourceList]) -> None:
+    filenames: dict[str, tuple[Ref, Path]] = {}
+    for ref, sources in blocks.items():
+        for path in chain(sources.files, _library_source_files(sources.vlibs)):
+            previous_ref, previous_path = filenames.setdefault(path.name, (ref, path))
+            if path != previous_path and path.resolve() != previous_path.resolve():
+                raise InvalidPackage(
+                    f"Duplicate RTL filename {path.name!r}: "
+                    f"{previous_ref} ({previous_path}) and {ref} ({path}). "
+                    "Select distinct filenames with File Sets in sources.yaml."
+                )
+
+
+def _library_source_files(libraries: tuple[Path, ...]) -> Iterator[Path]:
+    for path in libraries:
+        if path.is_file():
+            yield path
+            continue
+        yield from sorted(
+            candidate
+            for candidate in path.iterdir()
+            if candidate.suffix.lower() in HDL_SUFFIXES and candidate.is_file()
+        )
 
 
 def _merge_defines(groups: Mapping[Ref, tuple[str, ...]]) -> tuple[str, ...]:
@@ -168,26 +247,25 @@ def _rtl_children(graph: Graph, ref: Ref) -> tuple[Record, ...]:
     return tuple(child for child in graph.dependencies(ref) if has_rtl_inputs(child))
 
 
-def _working_sources(
-    recipe: PackageRecipe, target: str | None, *, simulation: bool
-) -> _SourceSelection:
+def _working_sources(recipe: PackageRecipe, target: str | None) -> _SourceSelection:
     models: tuple[Path, ...]
     if recipe.track_sources:
         root = Path(recipe.recipe_folder).resolve()
         manifest, models = SourcesManifest.load(root), ()
     else:
         root, manifest, models = _packaged_sources(recipe._package_ref, recipe._declared_files())
-    selected = manifest.select(target, recipe._package_ref, simulation=simulation)
     return _SourceSelection(
         root,
         manifest,
-        selected,
+        target,
         models,
         recipe if isinstance(recipe, RtlRecipe) else None,
     )
 
 
-def _declared_sources(graph: Graph, record: Record, target: str | None = None) -> _SourceSelection:
+def _declared_sources(
+    graph: Graph, record: Record, target: str | None, *, dependency: bool = False
+) -> _SourceSelection:
     native_recipe = graph.loaded_recipe(record.ref)
     recipe = native_recipe if isinstance(native_recipe, RtlRecipe) else None
     from_checkout = record.has_source
@@ -195,49 +273,50 @@ def _declared_sources(graph: Graph, record: Record, target: str | None = None) -
         from_checkout = (
             recipe.track_sources if recipe is not None else not is_rtl_model_package(record)
         )
-    target, fixed_top = _published_target(record, target)
+    fixed_top = _published_top(record)
     if not from_checkout:
         root, manifest, models = _packaged_sources(record.ref, record.files)
     else:
         root = graph.recipe_source_directory(record)
         manifest, models = SourcesManifest.load(root), ()
-    selected = manifest.select(target, record.ref)
-    return _SourceSelection(root, manifest, selected, models, recipe, fixed_top)
+    return _SourceSelection(root, manifest, target, models, recipe, fixed_top, dependency)
 
 
-def _published_target(record: Record, target: str | None) -> tuple[str | None, str | None]:
+def _published_top(record: Record) -> str | None:
     configuration = read_rtl_metadata(record.payload)
     if not _is_macro_primary(record):
-        if target is None and configuration is not None:
-            target = configuration.release_target
-        return target, None
-    if configuration is None or configuration.release_target is None or configuration.top is None:
+        return None
+    if configuration is None or configuration.top is None:
         raise InvalidPackage(
-            f"Hard macro or compiled memory {record.ref} requires a published RTL release "
-            "target and top"
+            f"Hard macro or compiled memory {record.ref} requires a published RTL top"
         )
-    if target is not None and target != configuration.release_target:
-        raise InvalidPackage(
-            f"Hard macro or compiled memory {record.ref} fixes RTL target "
-            f"{configuration.release_target!r}"
-        )
-    return configuration.release_target, configuration.top
+    return configuration.top
 
 
 @dataclass(frozen=True)
 class _SourceSelection:
     root: Path
     manifest: SourcesManifest
-    target: Target
+    target: str | None
     models: tuple[Path, ...]
     recipe: RtlRecipe | None
     fixed_top: str | None = None
+    dependency: bool = False
 
-    @property
-    def tops(self) -> tuple[str, ...]:
+    @cached_property
+    def configuration(self) -> SelectedTarget:
+        try:
+            return self.manifest.select(self.target, dependency=self.dependency)
+        except InvalidPackage as error:
+            raise InvalidPackage(f"{self.root / SOURCES_MANIFEST}: {error}") from error
+
+    def _tops(self, inputs: Mapping[str, FileInputs]) -> tuple[str, ...]:
         if self.fixed_top is not None:
             return (self.fixed_top,)
-        return tuple(dict.fromkeys(self.target.tops))
+        declared = self.configuration.definition.tops
+        if declared is None and "testbench" in inputs:
+            return discover_testbench_tops(inputs["testbench"].files)
+        return tuple(dict.fromkeys(declared or ()))
 
     def _source_variables(self) -> Mapping[str, str]:
         if self.recipe is None:
@@ -254,29 +333,44 @@ class _SourceSelection:
             raise InvalidPackage(f"Source variables for {self.root} must be a mapping of strings")
         return values
 
-    def resolve(self, *, single_unit: bool) -> SourceList:
-        manifest, target = self.manifest, self.target
+    def resolve(
+        self, ref: Ref, options: Mapping[str, str], context: BuildContext, *, single_unit: bool
+    ) -> SourceList:
         paths = SourcePaths(self.root, self._source_variables())
-        files = self.models or manifest.compilation_files(paths, target)
-        package_files = order_package_files(files)
-        package_paths = set(package_files)
-        leading = (
-            tuple(
-                path
-                for path in files
-                if path.suffix in HEADER_SUFFIXES and path not in package_paths
-            )
-            if single_unit
-            else ()
+        inputs = self._inputs(paths, ref, options, context, single_unit=single_unit)
+        files = tuple(dict.fromkeys(file for item in inputs.values() for file in item.files))
+        files, package_files = order_sources(
+            files, header_suffixes=HEADER_SUFFIXES if single_unit else frozenset()
         )
         return SourceList(
-            files=tuple(dict.fromkeys((*leading, *package_files, *files))),
+            files=files,
+            target=self.configuration.name,
+            context=context,
             package_files=package_files,
-            incdirs=manifest.include_dirs(paths, target, models=self.models),
-            defines=tuple(manifest.defines + target.defines),
-            tops=self.tops,
-            vlibs=manifest.verilog_libraries(paths, target),
+            incdirs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.incdirs)),
+            defines=tuple(self.configuration.definition.defines),
+            tops=self._tops(inputs),
+            vlibs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.vlibs)),
         )
+
+    def _inputs(
+        self,
+        paths: SourcePaths,
+        ref: Ref,
+        options: Mapping[str, str],
+        context: BuildContext,
+        *,
+        single_unit: bool,
+    ) -> dict[str, FileInputs]:
+        if self.models:
+            models = FileSet(add=list(map(str, self.models)))
+            return {"rtl": resolve_fileset(paths, models, (), single_unit=single_unit)}
+        result = {}
+        for name in self.configuration.filesets:
+            definition = self.manifest.filesets.get(name) or FileSet()
+            selectors = definition.selected(options, context, f"{ref}, File Set {name!r}")
+            result[name] = resolve_fileset(paths, definition, selectors, single_unit=single_unit)
+        return result
 
 
 def _packaged_sources(

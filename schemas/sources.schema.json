@@ -1,17 +1,65 @@
 {
   "$defs": {
-    "PathChanges": {
+    "ConanOptionSelector": {
       "additionalProperties": false,
-      "description": "Prepend, append, and exclude paths in an input list.",
+      "description": "Select a case using the current package's Conan option.",
       "properties": {
-        "prepend": {
-          "items": {
-            "minLength": 1,
-            "type": "string"
+        "cases": {
+          "additionalProperties": {
+            "$ref": "#/$defs/FileSelection"
           },
-          "title": "Prepend",
-          "type": "array"
+          "minProperties": 1,
+          "propertyNames": {
+            "minLength": 1
+          },
+          "title": "Cases",
+          "type": "object"
         },
+        "conan_option": {
+          "minLength": 1,
+          "title": "Conan Option",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cases",
+        "conan_option"
+      ],
+      "title": "ConanOptionSelector",
+      "type": "object"
+    },
+    "ContextSelector": {
+      "additionalProperties": false,
+      "description": "Select a case using the flow's build context.",
+      "properties": {
+        "cases": {
+          "additionalProperties": {
+            "$ref": "#/$defs/FileSelection"
+          },
+          "minProperties": 1,
+          "propertyNames": {
+            "minLength": 1
+          },
+          "title": "Cases",
+          "type": "object"
+        },
+        "context": {
+          "const": "eda_vendor",
+          "title": "Context",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cases",
+        "context"
+      ],
+      "title": "ContextSelector",
+      "type": "object"
+    },
+    "FileSelection": {
+      "additionalProperties": false,
+      "description": "Files and search paths contributed by a File Set or a matched selector.",
+      "properties": {
         "add": {
           "items": {
             "minLength": 1,
@@ -27,33 +75,6 @@
           },
           "title": "Exclude",
           "type": "array"
-        }
-      },
-      "title": "PathChanges",
-      "type": "object"
-    },
-    "Target": {
-      "additionalProperties": false,
-      "description": "Changes applied to the common inputs for one selected target.",
-      "properties": {
-        "sources": {
-          "anyOf": [
-            {
-              "items": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "$ref": "#/$defs/PathChanges"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Sources"
         },
         "incdirs": {
           "anyOf": [
@@ -65,9 +86,6 @@
               "type": "array"
             },
             {
-              "$ref": "#/$defs/PathChanges"
-            },
-            {
               "type": "null"
             }
           ],
@@ -75,6 +93,38 @@
           "title": "Incdirs"
         },
         "vlibs": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Vlibs",
+          "type": "array"
+        }
+      },
+      "title": "FileSelection",
+      "type": "object"
+    },
+    "FileSet": {
+      "additionalProperties": false,
+      "description": "A named group of source files with optional configuration alternatives.",
+      "properties": {
+        "add": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Add",
+          "type": "array"
+        },
+        "exclude": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Exclude",
+          "type": "array"
+        },
+        "incdirs": {
           "anyOf": [
             {
               "items": {
@@ -84,14 +134,71 @@
               "type": "array"
             },
             {
-              "$ref": "#/$defs/PathChanges"
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Incdirs"
+        },
+        "vlibs": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Vlibs",
+          "type": "array"
+        },
+        "select": {
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ConanOptionSelector"
+              },
+              {
+                "$ref": "#/$defs/ContextSelector"
+              }
+            ]
+          },
+          "title": "Select",
+          "type": "array"
+        }
+      },
+      "title": "FileSet",
+      "type": "object"
+    },
+    "Target": {
+      "additionalProperties": false,
+      "description": "File Sets, tool arguments, and target requests for direct RTL dependencies.",
+      "properties": {
+        "extends": {
+          "anyOf": [
+            {
+              "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$",
+              "type": "string"
             },
             {
               "type": "null"
             }
           ],
           "default": null,
-          "title": "Vlibs"
+          "description": "Parent target. Omit to inherit from default or set to null to opt out.",
+          "title": "Extends"
+        },
+        "filesets": {
+          "anyOf": [
+            {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Filesets"
         },
         "defines": {
           "items": {
@@ -102,12 +209,31 @@
           "type": "array"
         },
         "tops": {
-          "items": {
-            "minLength": 1,
+          "anyOf": [
+            {
+              "items": {
+                "minLength": 1,
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tops"
+        },
+        "dependency_targets": {
+          "additionalProperties": {
+            "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$",
             "type": "string"
           },
-          "title": "Tops",
-          "type": "array"
+          "propertyNames": {
+            "minLength": 1
+          },
+          "title": "Dependency Targets",
+          "type": "object"
         }
       },
       "title": "Target",
@@ -118,94 +244,30 @@
   "additionalProperties": false,
   "description": "Common compile inputs and the targets available in a repository.",
   "properties": {
-    "sources": {
-      "anyOf": [
-        {
-          "items": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "type": "array"
-        },
-        {
-          "$ref": "#/$defs/PathChanges"
-        }
-      ],
-      "title": "Sources"
-    },
-    "incdirs": {
-      "anyOf": [
-        {
-          "items": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "type": "array"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Incdirs"
-    },
-    "vlibs": {
-      "items": {
-        "minLength": 1,
-        "type": "string"
-      },
-      "title": "Vlibs",
-      "type": "array"
-    },
-    "single_unit": {
-      "default": false,
-      "description": "Place selected headers first in each RTL component.",
-      "title": "Single Unit",
-      "type": "boolean"
-    },
-    "defines": {
-      "items": {
-        "minLength": 1,
-        "type": "string"
-      },
-      "title": "Defines",
-      "type": "array"
-    },
-    "targets": {
+    "filesets": {
       "additionalProperties": {
-        "$ref": "#/$defs/Target"
+        "$ref": "#/$defs/FileSet"
       },
       "propertyNames": {
         "minLength": 1
       },
-      "title": "Targets",
+      "title": "Filesets",
       "type": "object"
     },
-    "release_target": {
-      "anyOf": [
-        {
-          "minLength": 1,
-          "type": "string"
-        },
-        {
-          "type": "null"
-        }
-      ],
-      "default": null,
-      "title": "Release Target"
+    "single_unit": {
+      "default": false,
+      "description": "Compile discovered headers in single-unit order.",
+      "title": "Single Unit",
+      "type": "boolean"
     },
-    "sim_target": {
-      "anyOf": [
-        {
-          "minLength": 1,
-          "type": "string"
-        },
-        {
-          "type": "null"
+    "targets": {
+      "patternProperties": {
+        "^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$": {
+          "$ref": "#/$defs/Target"
         }
-      ],
-      "default": null,
-      "title": "Sim Target"
+      },
+      "title": "Targets",
+      "type": "object"
     }
   },
   "title": "Vectra RTL sources",
