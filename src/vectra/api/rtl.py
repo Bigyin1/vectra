@@ -23,7 +23,8 @@ class SourceList:
     """HDL paths and compiler options prepared for an EDA tool.
 
     ``files`` lists each dependency's sources before its consumers' sources.
-    Within each component, SystemVerilog package providers precede their users.
+    Within each component, package files are sorted by their dependencies
+    before the remaining sources, which retain their declared order.
     In single-unit mode, discovered headers are compiled with the other inputs.
     Headers without packages come first in each component's block.
     ``incdirs`` contains the include search path, discovered from headers when

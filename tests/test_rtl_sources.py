@@ -146,14 +146,14 @@ filesets:
     sources = rtl.source_list(catalog, locked_recipe(catalog, path), "top", target="synth")
     relative = root.resolve()
     assert tuple(p.relative_to(relative).as_posix() for p in sources.files) == (
+        "pkg/z[1].sv",
+        "pkg/a_pkg.sv",
+        "end_pkg.sv",
         "rtl/z_init.vh",
         "rtl/prelude/offset.svh",
         "rtl/b_config.sv",
         "rtl/a_top.sv",
         "tail.sv",
-        "pkg/z[1].sv",
-        "pkg/a_pkg.sv",
-        "end_pkg.sv",
     )
     assert sources.incdirs == (relative / "include/z", relative / "include/a", relative / "headers")
 
@@ -456,7 +456,9 @@ def test_discovered_packages_are_sorted_by_their_systemverilog_references(tmp_pa
     write_files(
         root,
         {
-            "sources.yaml": "filesets: {rtl: {add: [top.sv, z.sv, a.sv, q.sv, b.sv, n.sv]}}\n",
+            "sources.yaml": (
+                "filesets: {rtl: {add: [top.sv, helper.sv, z.sv, a.sv, q.sv, b.sv, n.sv]}}\n"
+            ),
             "z.sv": r"""
 package automatic consumer;
   import deps::*, \board.types ::FEATURE, std::*;
@@ -485,13 +487,23 @@ endpackage
 /* package constants; endpackage */
 `define FAKE_PACKAGE package deps; endpackage
 module top;
+  import tail::*;
   initial $display("package consumer;");
 endmodule
 """,
+            "helper.sv": "module helper; endmodule\n",
         },
     )
     files = rtl.source_list(catalog, locked_recipe(catalog, path), target="synth").files
-    assert tuple(file.name for file in files) == ("top.sv", "a.sv", "q.sv", "z.sv", "b.sv", "n.sv")
+    assert tuple(file.name for file in files) == (
+        "a.sv",
+        "q.sv",
+        "z.sv",
+        "b.sv",
+        "n.sv",
+        "top.sv",
+        "helper.sv",
+    )
 
 
 @pytest.mark.parametrize("single_unit", [False, True])
@@ -526,7 +538,7 @@ def test_selected_svh_packages_follow_package_order(tmp_path: Path, single_unit:
         assert sources.files == (config, packages[0], extra_package, *packages[1:], top)
         assert sources.package_files == (packages[0], extra_package, *packages[1:])
     else:
-        assert sources.files == (packages[0], config, *packages[1:], top)
+        assert sources.files == (*packages, top, config)
         assert sources.package_files == packages
     assert root / "include" in sources.incdirs
 
@@ -549,7 +561,7 @@ def test_package_order_cycle_identifies_the_files(tmp_path: Path) -> None:
     assert "second.sv" in str(error.value)
 
 
-def test_duplicate_package_suggests_separate_targets(tmp_path: Path) -> None:
+def test_duplicate_filenames_are_checked_for_the_selected_file_sets(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
@@ -558,26 +570,27 @@ def test_duplicate_package_suggests_separate_targets(tmp_path: Path) -> None:
         {
             "sources.yaml": """\
 filesets:
-  both: {add: [sim.svh, synth.sv]}
-  rtl: {add: [synth.sv]}
-  testbench: {add: [sim.svh]}
+  rtl: {add: [design/config.sv]}
+  testbench: {add: [sim/config.sv]}
 targets:
-  verif: {filesets: [both]}
+  verif: {filesets: [rtl, testbench]}
   sim: {filesets: [testbench]}
 """,
-            "sim.svh": "package config_pkg; endpackage\n",
-            "synth.sv": "package config_pkg; endpackage\n",
+            "sim/config.sv": "package sim_config; endpackage\n",
+            "design/config.sv": "package design_config; endpackage\n",
         },
     )
     recipe = locked_recipe(catalog, path)
-    with pytest.raises(InvalidPackage, match="SystemVerilog package 'config_pkg'") as error:
+    with pytest.raises(InvalidPackage, match=r"config\.sv") as error:
         rtl.source_list(catalog, recipe, target="verif")
     message = str(error.value)
-    assert str(root / "sim.svh") in message and str(root / "synth.sv") in message
-    assert "File Sets in sources.yaml" in message
+    assert str(root / "sim/config.sv") in message
+    assert str(root / "design/config.sv") in message
 
-    assert rtl.source_list(catalog, recipe, target="sim").package_files == (root / "sim.svh",)
-    assert rtl.source_list(catalog, recipe, target="synth").package_files == (root / "synth.sv",)
+    assert rtl.source_list(catalog, recipe, target="sim").package_files == (root / "sim/config.sv",)
+    assert rtl.source_list(catalog, recipe, target="synth").package_files == (
+        root / "design/config.sv",
+    )
 
 
 @pytest.mark.conan_remote
@@ -625,10 +638,10 @@ endpackage
     )
     sources = rtl.source_list(env.catalog, locked_recipe(env.catalog, path), target="synth")
     assert tuple(file.name for file in sources.files) == (
-        "library_config.vh",
-        "leaf.sv",
         "library_types.sv",
         "library_pkg.sv",
+        "library_config.vh",
+        "leaf.sv",
         "local_types.sv",
         "local_pkg.sv",
         "top.sv",
@@ -642,9 +655,9 @@ endpackage
     assert tuple(file.name for file in single_unit.files) == (
         "library_config.vh",
         "fragment.svh",
-        "leaf.sv",
         "library_types.sv",
         "library_pkg.sv",
+        "leaf.sv",
         "local_config.svh",
         "local_types.sv",
         "local_pkg.sv",
@@ -1081,26 +1094,37 @@ def test_dependency_target_selection_diagnoses_invalid_graph(
         rtl.source_list(catalog, locked_recipe(catalog, path), target="synth")
 
 
-def test_detects_duplicate_implementations_but_accepts_stubs(tmp_path: Path) -> None:
+@pytest.mark.parametrize("library", ["vendor", "vendor/cell.sv"])
+def test_duplicate_filename_check_includes_verilog_libraries(tmp_path: Path, library: str) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     path = write_rtl_recipe(tmp_path, Ref("ip.cells/1.0"))
     write_files(
         tmp_path,
         {
-            "sources.yaml": "filesets: {rtl: {add: ['*.sv']}}\n",
-            "implementation.sv": "module cell; endmodule",
-            "extern.sv": "extern module cell;",
-            "blackbox.sv": "(* blackbox *) module cell; endmodule",
-            "conditional.sv": "`ifdef ALT\nmodule cell; endmodule\n`endif",
+            "sources.yaml": f"""\
+filesets:
+  rtl:
+    add: [design/cell.sv, design/cell.v]
+    vlibs: [design, design/cell.sv]
+  models:
+    vlibs: [{library}]
+""",
+            "design/cell.sv": "module cell; endmodule\n",
+            "design/cell.v": "module cell; endmodule\n",
+            "design/nested/cell.sv": "module nested_cell; endmodule\n",
+            "vendor/cell.sv": "module vendor_cell; endmodule\n",
         },
     )
     recipe = locked_recipe(catalog, path)
-    assert len(rtl.source_list(catalog, recipe, target="verif").files) == 4
-    (tmp_path / "duplicate.sv").write_text("module cell; endmodule")
-    with pytest.raises(InvalidPackage, match=r"Duplicate SystemVerilog module 'cell'") as error:
+    assert rtl.source_list(catalog, recipe, target="synth").files == (
+        tmp_path / "design/cell.sv",
+        tmp_path / "design/cell.v",
+    )
+    with pytest.raises(InvalidPackage, match=r"cell\.sv") as error:
         rtl.source_list(catalog, recipe, target="verif")
-    assert "ip.cells/1.0" in str(error.value)
-    assert "implementation.sv" in str(error.value) and "duplicate.sv" in str(error.value)
+    message = str(error.value)
+    assert str(tmp_path / "design/cell.sv") in message
+    assert str(tmp_path / "vendor/cell.sv") in message
 
 
 def test_rejects_conflicting_options_in_a_conan_diamond(

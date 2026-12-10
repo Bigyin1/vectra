@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property
+from itertools import chain
 from pathlib import Path
 from subprocess import SubprocessError
 from typing import TYPE_CHECKING
@@ -30,7 +31,7 @@ from .manifest import (
     resolve_fileset,
 )
 from .metadata import has_rtl_inputs, is_rtl_model_package, read_rtl_metadata
-from .package_order import order_sources, validate_unique_definitions
+from .package_order import order_sources
 from .tops import discover_testbench_tops, validate_tops
 
 if TYPE_CHECKING:
@@ -146,7 +147,7 @@ def _merge_sources(
         )
         validate_tops(sources, ref, selection.root / SOURCES_MANIFEST)
         resolved[ref] = sources
-    validate_unique_definitions({ref: sources.files for ref, sources in resolved.items()})
+    _validate_unique_filenames(resolved)
     blocks = resolved.values()
     return SourceList(
         files=tuple(dict.fromkeys(path for block in blocks for path in block.files)),
@@ -162,6 +163,31 @@ def _merge_sources(
         ),
         vlibs=tuple(dict.fromkeys(path for block in blocks for path in block.vlibs)),
     )
+
+
+def _validate_unique_filenames(blocks: Mapping[Ref, SourceList]) -> None:
+    filenames: dict[str, tuple[Ref, Path]] = {}
+    for ref, sources in blocks.items():
+        for path in chain(sources.files, _library_source_files(sources.vlibs)):
+            previous_ref, previous_path = filenames.setdefault(path.name, (ref, path))
+            if path != previous_path and path.resolve() != previous_path.resolve():
+                raise InvalidPackage(
+                    f"Duplicate RTL filename {path.name!r}: "
+                    f"{previous_ref} ({previous_path}) and {ref} ({path}). "
+                    "Select distinct filenames with File Sets in sources.yaml."
+                )
+
+
+def _library_source_files(libraries: tuple[Path, ...]) -> Iterator[Path]:
+    for path in libraries:
+        if path.is_file():
+            yield path
+            continue
+        yield from sorted(
+            candidate
+            for candidate in path.iterdir()
+            if candidate.suffix.lower() in HDL_SUFFIXES and candidate.is_file()
+        )
 
 
 def _merge_defines(groups: Mapping[Ref, tuple[str, ...]]) -> tuple[str, ...]:

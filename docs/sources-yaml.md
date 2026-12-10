@@ -184,10 +184,11 @@ returns one entry per local bench top.
 
 ## Compilation order and tops
 
-Dependency inputs precede their consumers. Within a component, literal
-SystemVerilog package references order providers before their users. Other
-inputs retain their order where possible. Set `single_unit: true` in the
-root project's manifest to compile `.svh` and `.vh` headers found in the
+Dependency inputs precede their consumers. Within a component, Vectra
+sorts files that declare SystemVerilog packages by their package references
+and puts them before the other inputs, which keep their declared order.
+Set `single_unit: true` in the root project's manifest to compile `.svh`
+and `.vh` headers found in the
 selected source directories, including those of dependencies. Use
 `exclude` to omit a header. Headers without package declarations begin
 each component block. Headers that declare packages follow the package
@@ -195,10 +196,11 @@ dependency order. Outside single-unit mode, compiling a header requires
 selecting the file directly by path or glob. Vectra deduplicates paths and
 include directories in order.
 
-Duplicate unconditional module and package definitions are errors. Resolve
-these using File Set selection or exclusions. The scanner preserves extern
-and marked blackbox declarations and leaves preprocessor-dependent resolution
-to the tool.
+Vectra reports a conflict when different files share the same basename,
+including the extension. It checks selected compilation inputs, explicitly
+listed `vlibs` files, and `.sv` and `.v` files directly inside `vlibs`
+directories. Multiple references to the same resolved file count once.
+Adjust File Set selection or library paths to resolve a conflict.
 
 Declare design tops in `targets.<mode>.tops`. A hard macro or compiled memory
 publishes one logical design top across the resolved `synth`, `fpga`, and
