@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Annotated, TextIO, cast
 
 import typer
+from rich.console import Console
 
 from .._internal.client.output import conan_log_level
 from .._internal.rtl.report import source_list_yaml
@@ -22,6 +23,7 @@ from ..api.records import Ref
 from ..api.rtl import BuildContext, source_list
 from ..api.workspace import Workspace
 from ._completion import RtlEdaVendor, RtlTarget, RtlTop
+from ._tree import dependency_tree
 
 
 class _LogLevel(str, Enum):
@@ -249,6 +251,20 @@ def add_sources_command(
                 output.write_text(report, encoding="utf-8")
 
 
+def add_tree_command(
+    app: typer.Typer, *, catalog_factory: Callable[[typer.Context], Catalog] = _catalog
+) -> None:
+    """Register ``tree`` to show the recipe's resolved Conan dependencies."""
+
+    @app.command()
+    def tree(ctx: typer.Context, *, path: RecipeOption = Path("conanfile.py")) -> None:
+        """Show the dependency tree. (*) marks a subtree shown above."""
+        with _command_errors():
+            catalog = catalog_factory(ctx)
+            graph = catalog.read_recipe(path)._resolve(catalog)
+            Console().print(dependency_tree(graph), soft_wrap=True)
+
+
 def create_workspace_app(*, catalog_factory: Callable[[], Catalog] = Catalog) -> typer.Typer:
     """Build a workspace group for app.add_typer(..., name="workspace").
 
@@ -291,5 +307,6 @@ __all__ = [
     "RtlTop",
     "add_lock_command",
     "add_sources_command",
+    "add_tree_command",
     "create_workspace_app",
 ]

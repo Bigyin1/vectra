@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-cli = ["typer>=0.24,<1"]
+cli = ["rich>=13.8,<16", "typer>=0.24,<1"]
 testing = ["conan-server>=2.35,<2.36"]
 
 [dependency-groups]

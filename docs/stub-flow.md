@@ -191,6 +191,19 @@ rejects an active editable configuration before it writes the file. RTL
 developer commands can use the existing lock with editable sources.
 A Flow can register the same command with `vectra.tools.cli.add_lock_command(app)`.
 
+Use `tree` to see the dependencies selected for a recipe by Conan.
+
+```sh
+vectra-stub-rtl tree
+vectra-stub-be tree --recipe examples/stub-flow/projects/soc/backend/synth/conanfile.py
+```
+
+The tree uses the recipe's `conan.lock`, configured profiles, remote, and
+active editables. `(*)` marks a subtree shown earlier. `(editable)` marks a
+workspace dependency. The command resolves recipe metadata without downloading
+package binaries or checking out their source code. Register it in your flow
+with `vectra.tools.cli.add_tree_command(app)`.
+
 Conan selects the host and build profiles from `global.conf` or from
 `CONAN_DEFAULT_PROFILE` and `CONAN_DEFAULT_BUILD_PROFILE`. If a fresh cache
 needs a default profile, run `conan profile detect` with the same Conan home.
@@ -254,9 +267,9 @@ backend stages of SoC, publish the shared Tcl package with
 
 | CLI | Commands |
 |---|---|
-| `vectra-stub-rtl` | `lock`, `publish`, `lint`, `simulate`, `sources` |
-| `vectra-stub-dft` | `lock`, `dft-rtl`, `scan-tcl`, `dft-sim`, `lint` |
-| `vectra-stub-be` | `lock`, `synth`, `route`, `lint` |
+| `vectra-stub-rtl` | `lock`, `tree`, `publish`, `lint`, `simulate`, `sources` |
+| `vectra-stub-dft` | `lock`, `tree`, `dft-rtl`, `scan-tcl`, `dft-sim`, `lint` |
+| `vectra-stub-be` | `lock`, `tree`, `synth`, `route`, `lint` |
 | `vectra-stub-workspace` | `open`, `add`, `list`, `remove`, `init` |
 
 DFT and backend stage commands run locally by default. Each run gets a

@@ -1685,6 +1685,7 @@ dependencies = [
 
 [package.optional-dependencies]
 cli = [
+    { name = "rich" },
     { name = "typer" },
 ]
 testing = [
@@ -1710,6 +1711,7 @@ requires-dist = [
     { name = "frozendict", specifier = ">=2.4.7,<3" },
     { name = "pydantic", specifier = ">=2.14,<3" },
     { name = "pyyaml", specifier = ">=6,<7" },
+    { name = "rich", marker = "extra == 'cli'", specifier = ">=13.8,<16" },
     { name = "typer", marker = "extra == 'cli'", specifier = ">=0.24,<1" },
     { name = "typing-extensions", specifier = ">=4.12,<5" },
 ]

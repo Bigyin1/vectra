@@ -11,9 +11,11 @@ import typer
 from conan.api.output import LEVEL_WARNING, ConanOutput  # type: ignore[import-untyped]
 from typer.testing import CliRunner
 
+from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_git import git_commit, write_files
-from tests.fixture_publication import export_recipe
-from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
+from tests.fixture_publication import export_recipe, publish
+from tests.helpers import local_record, locked_recipe, release, rtl_recipe, write_rtl_recipe
+from tests.operation_trace import trace_operations
 from vectra import get_logger
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
@@ -29,6 +31,7 @@ from vectra.tools.cli import (
     RtlTop,
     add_lock_command,
     add_sources_command,
+    add_tree_command,
     create_workspace_app,
 )
 
@@ -184,6 +187,7 @@ def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> N
     app.add_typer(create_workspace_app(catalog_factory=unavailable_catalog), name="workspace")
     add_sources_command(app, catalog_factory=lambda _: unavailable_catalog())
     add_lock_command(app, catalog_factory=lambda _: unavailable_catalog())
+    add_tree_command(app, catalog_factory=lambda _: unavailable_catalog())
 
     @app.command()
     def simulate() -> None:
@@ -202,6 +206,7 @@ def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> N
 
     assert runner.invoke(app, ["sources", "--help"]).exit_code == 0
     assert runner.invoke(app, ["lock", "--help"]).exit_code == 0
+    assert runner.invoke(app, ["tree", "--help"]).exit_code == 0
     assert runner.invoke(app, ["lock", str(tmp_path / "missing.py")]).exit_code == 2
     assert runner.invoke(app, ["sources", "--recipe", str(tmp_path / "missing.py")]).exit_code == 2
     recipe = tmp_path / "conanfile.py"
@@ -250,6 +255,38 @@ class Library(ConanFile):
     refreshed = runner.invoke(app, ["lock", str(recipe)])
     assert refreshed.exit_code == 0, refreshed.output
     assert json.loads(output.read_text())["requires"] == []
+
+
+def test_tree_expands_each_shared_subtree_once(catalog: Catalog, tmp_path: Path) -> None:
+    leaf = publish(catalog, FIXTURE_RECIPE, local_record(release("leaf")))
+    shared = publish(
+        catalog, FIXTURE_RECIPE, local_record(release("shared")), dependencies=(leaf.ref,)
+    )
+    left, right = (
+        publish(catalog, FIXTURE_RECIPE, local_record(release(side)), dependencies=(shared.ref,))
+        for side in ("left", "right")
+    )
+    requires = tuple(str(record.ref.without_revision()) for record in (right, left))
+    path = write_rtl_recipe(
+        tmp_path / "project", Ref("demo.root/1.0"), f"    requires_packages = {requires!r}\n"
+    )
+    locked_recipe(catalog, path)
+    app = typer.Typer(callback=lambda: None)
+    add_tree_command(app, catalog_factory=lambda _: catalog)
+
+    with trace_operations() as trace:
+        result = runner.invoke(app, ["tree", "--recipe", str(path)])
+
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert result.stdout.splitlines() == [
+        "demo.root/1.0",
+        "├── demo-ip.left.release.default/v1",
+        "│   └── demo-ip.shared.release.default/v1",
+        "│       └── demo-ip.leaf.release.default/v1",
+        "└── demo-ip.right.release.default/v1",
+        "    └── demo-ip.shared.release.default/v1 (*)",
+    ]
+    assert trace.installs == trace.package_downloads == trace.source_clones == 0
 
 
 def test_workspace_selects_remote_with_an_explicit_home(tmp_path: Path) -> None:
