@@ -11,7 +11,7 @@ from pathlib import Path
 from subprocess import SubprocessError
 from typing import TYPE_CHECKING
 
-from ...api._rtl_configuration import BuildContext
+from ...api._rtl_configuration import BuildContext, RtlTarget
 from ...api.errors import InvalidPackage
 from ...api.recipes import RtlRecipe
 from ...api.records import Record, Ref
@@ -35,6 +35,8 @@ from .tops import discover_testbench_tops, validate_tops
 if TYPE_CHECKING:
     from ...api.recipes import PackageRecipe
 
+_LOG = logging.getLogger(__name__)
+
 
 def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     graph: Graph,
@@ -46,14 +48,16 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     recipe: PackageRecipe | None = None,
 ) -> SourceList:
     sources = _collect_sources(graph, target, context, exclude_macros=exclude_macros, recipe=recipe)
-    if top is None:
-        return sources
-    if recipe is None and _is_macro_primary(graph.record) and sources.tops != (top,):
-        fixed_top = sources.tops[0]
-        raise InvalidPackage(
-            f"Hard macro or compiled memory {graph.root_ref} fixes RTL top {fixed_top!r}"
-        )
-    return replace(sources, tops=(top,))
+    if top is not None:
+        if recipe is None and _is_macro_primary(graph.record) and sources.tops != (top,):
+            fixed_top = sources.tops[0]
+            raise InvalidPackage(
+                f"Hard macro or compiled memory {graph.root_ref} fixes RTL top {fixed_top!r}"
+            )
+        sources = replace(sources, tops=(top,))
+    if sources.tops:
+        _LOG.info("Selected RTL tops: %s", ", ".join(sources.tops))
+    return sources
 
 
 def resolve_testbenches(
@@ -63,6 +67,7 @@ def resolve_testbenches(
     names = (module,) if module is not None else sources.tops
     if not names:
         raise InvalidPackage(f"Select a testbench top for {graph.root_ref}")
+    _LOG.info("Selected testbenches: %s", ", ".join(names))
     return {name: replace(sources, tops=(name,)) for name in names}
 
 
@@ -74,7 +79,16 @@ def _collect_sources(
     exclude_macros: bool,
     recipe: PackageRecipe | None,
 ) -> SourceList:
+    _LOG.info(
+        "Collecting RTL sources for %s (target %s, EDA vendor %s)",
+        graph.root_ref,
+        target if target is not None else RtlTarget.DEFAULT,
+        context.eda_vendor or "default",
+    )
     dependencies, macros = _rtl_dependencies(graph, exclude_macros=exclude_macros)
+    _LOG.debug(
+        "Selected %d RTL dependencies (exclude macros: %s)", len(dependencies), exclude_macros
+    )
     materialized = _fetch_sources(graph, dependencies, include_root=recipe is None)
     root = (
         _declared_sources(graph, materialized[graph.root_ref], target)
@@ -82,7 +96,14 @@ def _collect_sources(
         else _working_sources(recipe, target)
     )
     selections = _select_sources(graph, materialized, root)
-    return _merge_sources(graph, selections, macros, context)
+    sources = _merge_sources(graph, selections, macros, context)
+    _LOG.info(
+        "Collected RTL inputs (files=%d, include directories=%d, Verilog libraries=%d)",
+        len(sources.files),
+        len(sources.incdirs),
+        len(sources.vlibs),
+    )
+    return sources
 
 
 def _select_sources(
@@ -140,6 +161,12 @@ def _merge_sources(
     project = selections[graph.root_ref]
     resolved = {}
     for ref, selection in selections.items():
+        _LOG.debug(
+            "RTL inputs for %s: target %s, file sets %s",
+            ref,
+            selection.configuration.name,
+            ", ".join(selection.configuration.filesets),
+        )
         sources = selection.resolve(ref, graph.options(ref), context)
         if selection.fixed_top is not None or selection.configuration.definition.tops is not None:
             validate_tops(sources, ref, selection.root / SOURCES_MANIFEST)
@@ -172,9 +199,7 @@ def _merge_defines(groups: Mapping[Ref, tuple[str, ...]]) -> tuple[str, ...]:
     for name, definitions_for_name in variants.items():
         if len(definitions_for_name) > 1:
             details = ", ".join(f"{value!r} ({origins[value]})" for value in definitions_for_name)
-            logging.getLogger(__name__).warning(
-                "Conflicting RTL definitions for %s: %s", name, details
-            )
+            _LOG.warning("Conflicting RTL definitions for %s: %s", name, details)
     return tuple(origins)
 
 

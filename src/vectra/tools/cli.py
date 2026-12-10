@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, redirect_stderr
@@ -30,9 +31,41 @@ class _LogLevel(str, Enum):
     DEBUG = "debug"
 
 
+class _CliLogHandler(logging.Handler):
+    def emit(self, record: logging.LogRecord) -> None:
+        typer.echo(f"vectra: {record.getMessage()}", err=True)
+
+
+_CLI_LOG_HANDLER = _CliLogHandler()
+_VECTRA_LOG_LEVELS = {
+    _LogLevel.QUIET: logging.ERROR,
+    _LogLevel.WARNING: logging.WARNING,
+    _LogLevel.STATUS: logging.INFO,
+    _LogLevel.DEBUG: logging.DEBUG,
+}
+
+
+@contextmanager
+def _vectra_log_level(level: _LogLevel) -> Iterator[None]:
+    logger = logging.getLogger("vectra")
+    previous_level, previous_propagate = logger.level, logger.propagate
+    handler_present = _CLI_LOG_HANDLER in logger.handlers
+    logger.addHandler(_CLI_LOG_HANDLER)
+    logger.setLevel(_VECTRA_LOG_LEVELS[level])
+    logger.propagate = False
+    try:
+        yield
+    finally:
+        if not handler_present:
+            logger.removeHandler(_CLI_LOG_HANDLER)
+        logger.setLevel(previous_level)
+        logger.propagate = previous_propagate
+
+
 def _set_log_level(ctx: typer.Context, value: _LogLevel | None) -> _LogLevel | None:
     if value is not None and not ctx.resilient_parsing:
         ctx.with_resource(conan_log_level(value.value))
+        ctx.with_resource(_vectra_log_level(value))
     return value
 
 
@@ -41,7 +74,8 @@ LogLevelOption = Annotated[
     typer.Option(
         "--log-level",
         callback=_set_log_level,
-        help="Conan log level. Defaults to warning. CONAN_LOG_LEVEL takes precedence.",
+        help="Log level for Vectra and Conan. Defaults to warning. "
+        "CONAN_LOG_LEVEL overrides Conan verbosity.",
     ),
 ]
 

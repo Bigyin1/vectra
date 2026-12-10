@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ from .packages import OutputKind, StageName, ToolPackage
 
 InputPackage: TypeAlias = RtlPackage | ToolPackage
 PackageT = TypeVar("PackageT", bound=InputPackage)
+_LOG = logging.getLogger("vectra.stub_flow")
 
 
 class StageRecipe(PackageRecipe):
@@ -59,6 +61,8 @@ class StageContext(ABC):
         """Produce output files and return their roles and paths."""
 
     def _checked_outputs(self, directory: Path) -> dict[OutputKind, Path]:
+        _LOG.info("Running %s for RTL release %s", self.result.stage.value, self.rtl_ref)
+        _LOG.debug("Stage output directory: %s", directory)
         outputs = self.run(directory)
         missing = self.result.required_outputs.difference(outputs)
         if missing:
@@ -72,6 +76,7 @@ class StageContext(ABC):
                     )
             elif not path.expanduser().is_file():
                 raise InvalidPackage(f"Output {role.value!r} is not a regular file: {path}")
+        _LOG.info("Validated %d outputs from %s", len(outputs), self.result.stage.value)
         return outputs
 
     def _extra_input_metadata(self) -> dict[str, JSON]:

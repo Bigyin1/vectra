@@ -420,6 +420,7 @@ def test_rtl_publish_reports_native_conan_errors_in_quiet_mode(
     assert result.exit_code == 1, (result.output, result.exception)
     assert result.stdout == ""
     assert "Computing dependency graph" not in result.stderr
+    assert "vectra: Preparing demo.report/1.0 for publication" in result.stderr
     if failure == "export-pkg":
         assert "Could not prepare the package" in result.stderr
         assert "Package hook rejected the artifact" in result.stderr
@@ -495,6 +496,45 @@ def test_cli_appends_progress_and_errors_to_the_log_file(
     assert failed.stdout == ""
     assert "default build profile" in failed.stderr
     assert log.read_text(encoding="utf-8") == previous + result.stderr + failed.stderr
+
+
+@pytest.mark.parametrize("level", ["quiet", "status", "debug"])
+def test_cli_logs_vectra_source_resolution(
+    stub_clis: dict[str, Typer], tmp_path: Path, level: str
+) -> None:
+    home = configured_home(tmp_path / "conan")
+    recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.sources/1.0"))
+    write_files(
+        recipe.parent,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [top.sv]}}\n",
+            "top.sv": "module top; endmodule\n",
+        },
+    )
+    locked_recipe(Catalog(home), recipe)
+    log = tmp_path / "vectra.log"
+    result = CliRunner().invoke(
+        stub_clis["rtl"],
+        [
+            "--conan-home",
+            str(home),
+            "--log-level",
+            level,
+            "--log-file",
+            str(log),
+            "sources",
+            "--recipe",
+            str(recipe),
+            "top",
+        ],
+        env={"CONAN_LOG_LEVEL": "quiet"},
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert yaml.safe_load(result.stdout)["files"] == [str(recipe.with_name("top.sv"))]
+    assert ("vectra: Collected RTL inputs (files=1" in result.stderr) is (level != "quiet")
+    assert ("vectra: RTL inputs for demo.sources/1.0" in result.stderr) is (level == "debug")
+    assert "Computing dependency graph" not in result.stderr
+    assert log.read_text(encoding="utf-8") == result.stderr
 
 
 def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) -> None:

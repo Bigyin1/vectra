@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -26,6 +27,8 @@ from .types import NativeGraph
 if TYPE_CHECKING:
     from ..api.catalog import Catalog
     from ..api.records import ComponentKind
+
+_LOG = logging.getLogger(__name__)
 
 
 @dataclass
@@ -122,9 +125,17 @@ def publish(
     dependencies: tuple[Ref, ...],
     lockfile: Path,
 ) -> Record:
-    catalog._client.require_remote()
+    remote = catalog._client.require_remote()
+    _LOG.info("Preparing %s for publication to %s", record.ref, remote)
     publication = Publication(
         recipe_file.resolve(), _prepare(record), tuple(map(str, dependencies))
+    )
+    _LOG.debug(
+        "Package %s has %d bundled files, %d external files, and %d pinned requirements",
+        record.ref,
+        len(publication.files),
+        len(record.external_names),
+        len(publication.requirements),
     )
     with publishing(publication), TemporaryDirectory(prefix="vectra-publish-") as temporary:
         native = catalog._client.export_package(
@@ -155,8 +166,12 @@ def _upload(catalog: Catalog, native: NativeGraph) -> Record:
         if binary not in accepted:
             client.run("remove", binary, "--confirm")
         raise Conflict(f"A different release is already published for {logical_ref}")
-    if not accepted:
+    if accepted:
+        _LOG.info("Using the already published package %s", logical_ref)
+    else:
+        _LOG.debug("Uploading Conan binary %s", binary)
         client.upload(binary)
+        _LOG.info("Published %s to %s", logical_ref, client.remote)
     return installed
 
 

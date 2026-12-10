@@ -205,11 +205,11 @@ exact recipe revisions for dependencies recorded in the lockfile.
 
 Use the global `--log-level` option before the subcommand. `warning` is the
 default. `quiet` keeps Conan errors visible, including the reasons for failed
-uploads. `status` and `debug` show routine progress as well. `CONAN_LOG_LEVEL`
-takes precedence, as in Conan. Conan logs go to stderr, so commands such as
-`sources` can still be piped into other tools.
-At `status` and `debug`, commands that resolve dependencies show the host and
-build profile paths.
+uploads. `status` shows the selected Conan profiles, RTL targets and source
+counts, stage execution, and package publication. `debug` adds details such
+as the file sets selected for each component and artifact counts for
+publication. `CONAN_LOG_LEVEL` overrides Conan's verbosity. Diagnostics go to
+stderr, so commands such as `sources` can still be piped into other tools.
 
 Use `--log-file` to append text diagnostics to a file at the selected log level.
 They still appear on stderr, and stdout keeps the command's result. The option
