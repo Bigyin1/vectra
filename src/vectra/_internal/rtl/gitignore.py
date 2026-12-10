@@ -11,7 +11,8 @@ from ...api.errors import InvalidPackage
 
 def ignored_paths(root: Path) -> frozenset[Path]:
     """List ignored untracked files and directory roots relative to this checkout."""
-    if not any((path / ".git").exists() for path in (root, *root.parents)):
+    checkout = next((path for path in (root, *root.parents) if (path / ".git").exists()), None)
+    if checkout is None:
         return frozenset()
     try:
         result = run(
@@ -23,10 +24,8 @@ def ignored_paths(root: Path) -> frozenset[Path]:
                 "--ignored",
                 "--directory",
                 "--exclude-per-directory=.gitignore",
-                "--",
-                ".",
             ],
-            cwd=root,
+            cwd=checkout,
             capture_output=True,
             check=True,
         )
@@ -35,4 +34,5 @@ def ignored_paths(root: Path) -> frozenset[Path]:
         raise InvalidPackage(f"Cannot read Git ignore rules in {root}: {reason}") from error
     except OSError as error:
         raise InvalidPackage(f"Cannot read Git ignore rules in {root}: {error}") from error
-    return frozenset(root / fsdecode(path) for path in result.stdout.split(b"\0") if path)
+    paths = (checkout / fsdecode(path) for path in result.stdout.split(b"\0") if path)
+    return frozenset(path for path in paths if path.is_relative_to(root))

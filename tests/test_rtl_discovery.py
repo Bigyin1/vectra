@@ -63,6 +63,14 @@ def test_explicit_ignored_file_only_yields_to_manifest_exclusions(tmp_path: Path
     assert ignored.files == ()
 
 
+def test_ignored_ancestor_does_not_prevent_scanning_a_component(tmp_path: Path) -> None:
+    checkout = git_repository(tmp_path / "checkout", {".gitignore": "local-cache/\n"})
+    root = checkout / "local-cache/project/rtl"
+    write_files(root, {"top.sv": ""})
+    sources = resolve_fileset(SourcePaths(root, {}), FileSet(add=["."]), ())
+    assert sources.files == (root / "top.sv",)
+
+
 def test_unmatched_add_glob_names_the_manifest_and_fileset(tmp_path: Path) -> None:
     paths = SourcePaths(tmp_path, {})
     with pytest.raises(InvalidPackage) as error:
