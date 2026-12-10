@@ -78,7 +78,7 @@ def test_external_library_models_participate_in_the_source_list(
     assert package.files["rtl/stdcells.sv"] == shared / "stdcells.sv"
     assert package.files["stdcells.gds"] == shared / "stdcells.gds"
 
-    sources = source_list(reader, project, "top", exclude_macros=True, target="synthesis")
+    sources = source_list(reader, project, "top", exclude_macros=True, target="synth")
     assert sources.files == (
         package.files["rtl/support.sv"],
         shared / "stdcells.sv",
@@ -89,7 +89,7 @@ def test_external_library_models_participate_in_the_source_list(
 
     (shared / "stdcells.sv").unlink()
     with pytest.raises(InvalidPackage, match=r"Missing source path.*shared/stdcells\.sv"):
-        source_list(reader, project, "top", target="synthesis")
+        source_list(reader, project, "top", target="synth")
 
 
 @pytest.mark.conan_remote
@@ -130,14 +130,14 @@ def test_technology_library_models_can_come_from_git(
     assert record.files["layout.gds"] == gds
     assert "rtl/cells.sv" not in record.file_names
 
-    (source,) = RtlPackage(record).sources(reader, target="synthesis").files
+    (source,) = RtlPackage(record).sources(reader, target="synth").files
     assert source.is_relative_to(reader._client.home)
     assert source.read_text() == model
 
     workspace = Workspace(reader, tmp_path / "workspace/conanws.yml")
     workspace.add(directory)
     monkeypatch.chdir(workspace.path.parent)
-    assert source_list(reader, _TECH, target="synthesis").files == (directory / "rtl/cells.sv",)
+    assert source_list(reader, _TECH, target="synth").files == (directory / "rtl/cells.sv",)
 
 
 @pytest.mark.conan_remote
@@ -167,7 +167,7 @@ def test_primary_pins_its_technology_library_from_its_lockfile(
     )
     source_dir = path.parent / "rtl" if "COMPILED_MEMORY" in fields else path.parent
     source_dir.mkdir(exist_ok=True)
-    (source_dir / "sources.yaml").write_text("targets: {synthesis: {tops: [design]}}\n")
+    (source_dir / "sources.yaml").write_text("targets: {synth: {tops: [design]}}\n")
     recipe = locked_recipe(catalog, path)
     if recipe.track_sources:
         git_upstream(git_repository(path.parent), tmp_path / "origin.git")
@@ -241,14 +241,14 @@ def test_external_memory_model_with_a_manifest(
   rtl: {{discover: ['{model}']}}
 single_unit: true
 targets:
-  synthesis:
+  synth:
     defines: [MEMORY_SYNTH]
     tops: [memory]
 """)
     recipe = locked_recipe(catalog, path)
     files = {"rtl/memory.sv": model}
     other_manifest = tmp_path / "other.yaml"
-    other_manifest.write_text("targets: {synthesis: {tops: [other]}}\n")
+    other_manifest.write_text("targets: {synth: {tops: [other]}}\n")
     with pytest.raises(
         InvalidPackage, match=r"Publication must use the declared rtl/sources\.yaml"
     ):
@@ -264,7 +264,7 @@ targets:
     assert files == {"rtl/memory.sv": model}
     assert set(published.file_names) == {"rtl/memory.sv", "rtl/sources.yaml"}
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
-    sources = RtlPackage(reader.info(published.ref)).sources(reader, target="synthesis")
+    sources = RtlPackage(reader.info(published.ref)).sources(reader, target="synth")
     assert sources.files == (model,)
     assert sources.tops == ("memory",)
     assert sources.defines == ("MEMORY_SYNTH",)
@@ -273,7 +273,7 @@ targets:
 
     model.write_text("module other; endmodule\n")
     with pytest.raises(InvalidPackage, match="No RTL declarations for 'memory'"):
-        RtlPackage(reader.info(published.ref)).sources(reader, target="synthesis")
+        RtlPackage(reader.info(published.ref)).sources(reader, target="synth")
 
 
 @pytest.mark.conan_remote
@@ -331,7 +331,7 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
         installation = tmp_path / worker
         write_files(installation, {"models/leaf.v": "module leaf; endmodule\n"})
         monkeypatch.setenv("VECTRA_TEST_DC_HOME", str(installation))
-        sources = source_list(reader, recipe, "top", target="synthesis")
+        sources = source_list(reader, recipe, "top", target="synth")
         assert sources.files == (root / "top.sv",)
         assert sources.vlibs == (installation / "models", root / "models")
         assert sources.package_files == ()
@@ -340,4 +340,4 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
     workspace.add(tmp_path / "designware")
     monkeypatch.chdir(workspace.path.parent)
     recipe = locked_recipe(reader, path)
-    assert source_list(reader, recipe, "top", target="synthesis").vlibs == sources.vlibs
+    assert source_list(reader, recipe, "top", target="synth").vlibs == sources.vlibs

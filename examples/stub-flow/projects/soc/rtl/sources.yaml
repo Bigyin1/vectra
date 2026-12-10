@@ -6,7 +6,7 @@ filesets:
     discover: [soc_tb.sv, soc_trace_tb.sv]
 
 targets:
-  synthesis:
+  synth:
     defines: [SOC_SYN]
     tops: [soc]
   fpga:
@@ -14,3 +14,9 @@ targets:
     tops: [soc]
   sim:
     defines: [SOC_SIM]
+  sim-trace:
+    filesets: [rtl, models, testbench]
+    defines: [SOC_SIM]
+    tops: [soc_trace_tb]
+    dependency_targets:
+      demo.irq-router: trace-model

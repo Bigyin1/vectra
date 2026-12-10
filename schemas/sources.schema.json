@@ -71,17 +71,6 @@
       "title": "FileSet",
       "type": "object"
     },
-    "RtlTarget": {
-      "description": "Supported ways to consume an RTL component.",
-      "enum": [
-        "synthesis",
-        "fpga",
-        "sim",
-        "verify"
-      ],
-      "title": "RtlTarget",
-      "type": "string"
-    },
     "Selector": {
       "additionalProperties": false,
       "description": "Match one owning Conan option or a global EDA context value.",
@@ -182,7 +171,7 @@
     },
     "Target": {
       "additionalProperties": false,
-      "description": "File Sets and tool arguments for one fixed target.",
+      "description": "File Sets, tool arguments, and target requests for direct RTL dependencies.",
       "properties": {
         "filesets": {
           "anyOf": [
@@ -223,6 +212,17 @@
           ],
           "default": null,
           "title": "Tops"
+        },
+        "dependency_targets": {
+          "additionalProperties": {
+            "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$",
+            "type": "string"
+          },
+          "propertyNames": {
+            "minLength": 1
+          },
+          "title": "Dependency Targets",
+          "type": "object"
         }
       },
       "title": "Target",
@@ -250,11 +250,10 @@
       "type": "boolean"
     },
     "targets": {
-      "additionalProperties": {
-        "$ref": "#/$defs/Target"
-      },
-      "propertyNames": {
-        "$ref": "#/$defs/RtlTarget"
+      "patternProperties": {
+        "^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$": {
+          "$ref": "#/$defs/Target"
+        }
       },
       "title": "Targets",
       "type": "object"

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ._rtl_configuration import BuildContext, RtlTarget, parse_rtl_target
+from ._rtl_configuration import BuildContext, RtlTarget
 from .errors import InvalidPackage
 from .records import ComponentKind, Record, Ref
 
@@ -33,7 +33,7 @@ class SourceList:
     """
 
     files: tuple[Path, ...]
-    target: RtlTarget
+    target: str
     context: BuildContext = _DEFAULT_CONTEXT
     incdirs: tuple[Path, ...] = ()
     defines: tuple[str, ...] = ()
@@ -121,7 +121,7 @@ class RtlPackage:
         catalog: Catalog,
         module: str | None = None,
         *,
-        target: RtlTarget | str,
+        target: str | None = None,
         context: BuildContext = _DEFAULT_CONTEXT,
         exclude_macros: bool = False,
         lockfile: Path | None = None,
@@ -130,9 +130,8 @@ class RtlPackage:
         from .._internal.dependency_graph import Graph
         from .._internal.rtl.inputs import resolve_sources
 
-        selected = parse_rtl_target(target)
         graph = Graph(catalog, self.ref, lockfile=lockfile)
-        return resolve_sources(graph, module, selected, context, exclude_macros=exclude_macros)
+        return resolve_sources(graph, module, target, context, exclude_macros=exclude_macros)
 
     def physical_dependencies(
         self,
@@ -163,14 +162,16 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     project: PackageRecipe | Ref,
     top: str | None = None,
     *,
-    target: RtlTarget | str,
+    target: str | None = None,
     context: BuildContext = _DEFAULT_CONTEXT,
     exclude_macros: bool = False,
 ) -> SourceList:
     """Generate the source list of a local recipe or published RTL package.
 
     Working recipes require their checked-in lockfile. The target selects the
-    files and compiler options. An explicit top overrides the suggested tops.
+    files and compiler options. When a manifest omits the ``default`` target,
+    its local configuration comes from ``synth``. An explicit top overrides
+    the suggested tops.
 
     With ``exclude_macros``, macro branches contribute their exact references.
     Shared inputs reachable along another branch still contribute files.
@@ -179,15 +180,14 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     from .._internal.dependency_graph import Graph
     from .._internal.rtl.inputs import resolve_sources
 
-    selected = parse_rtl_target(target)
     if isinstance(project, Ref):
         return resolve_sources(
-            Graph(catalog, project), top, selected, context, exclude_macros=exclude_macros
+            Graph(catalog, project), top, target, context, exclude_macros=exclude_macros
         )
     return resolve_sources(
         project._resolve(catalog),
         top,
-        selected,
+        target,
         context,
         exclude_macros=exclude_macros,
         recipe=project,
@@ -199,16 +199,17 @@ def testbench_sources(
     project: RtlRecipe,
     module: str | None = None,
     *,
+    target: str = RtlTarget.SIM,
     context: BuildContext = _DEFAULT_CONTEXT,
 ) -> dict[str, SourceList]:
-    """Prepare one invocation per local sim top with verify inputs from dependencies.
+    """Prepare one invocation per local testbench, using the sim target by default.
 
-    With no explicit module, use the manifest's sim tops or discover them from
+    With no explicit module, use the selected target's tops or discover them from
     conventionally named local testbench files if the list is omitted.
     """
     from .._internal.rtl.inputs import resolve_testbenches
 
-    return resolve_testbenches(project._resolve(catalog), project, module, context)
+    return resolve_testbenches(project._resolve(catalog), project, module, context, target=target)
 
 
 __all__ = [

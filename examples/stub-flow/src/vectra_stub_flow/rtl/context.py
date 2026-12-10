@@ -25,7 +25,7 @@ class RtlContext:
         self,
         module: str | None = None,
         *,
-        target: RtlTarget,
+        target: str | None,
         exclude_macros: bool = False,
     ) -> SourceList:
         """Prepare RTL files and optional top names for the tool."""
@@ -38,9 +38,13 @@ class RtlContext:
             exclude_macros=exclude_macros,
         )
 
-    def testbench_sources(self, module: str | None = None) -> dict[str, SourceList]:
+    def testbench_sources(
+        self, module: str | None = None, *, target: str = RtlTarget.SIM
+    ) -> dict[str, SourceList]:
         """Resolve a source list for each selected local testbench."""
-        return testbench_sources(self._catalog, self._recipe, module, context=self._build_context)
+        return testbench_sources(
+            self._catalog, self._recipe, module, target=target, context=self._build_context
+        )
 
     def macro_layouts(self, sources: SourceList) -> tuple[MacroLayout, ...]:
         """Fetch typed layout packages for the macros in a resolved source list."""
@@ -51,7 +55,7 @@ class RtlContext:
         recipe = self._recipe
         kind = self._recipe.component_kind
         if kind is not None and kind.is_macro:
-            self.sources(target=RtlTarget.SYNTHESIS)
+            self.sources(target=RtlTarget.SYNTH)
         external = (
             recipe.external_names if isinstance(recipe, PhysicalComponentRecipe) else frozenset()
         )

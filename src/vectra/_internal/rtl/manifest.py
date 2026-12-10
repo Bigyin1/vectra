@@ -19,6 +19,7 @@ from ...api.errors import InvalidPackage
 
 Name = Annotated[str, StringConstraints(min_length=1)]
 TopName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+TargetName = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$")]
 
 SOURCES_MANIFEST = "sources.yaml"
 PACKAGED_SOURCES_MANIFEST = f"rtl/{SOURCES_MANIFEST}"
@@ -26,11 +27,11 @@ PACKAGED_SOURCES_MANIFEST = f"rtl/{SOURCES_MANIFEST}"
 HDL_SUFFIXES = {".sv", ".v"}
 HEADER_SUFFIXES = {".svh", ".vh"}
 _ENVIRONMENT_NAME = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
-_COMPOSITION = {
-    RtlTarget.SYNTHESIS: ("rtl",),
+_COMPOSITION: dict[str, tuple[str, ...]] = {
+    RtlTarget.SYNTH: ("rtl",),
     RtlTarget.FPGA: ("rtl",),
     RtlTarget.SIM: ("rtl", "models", "testbench"),
-    RtlTarget.VERIFY: ("rtl", "models"),
+    RtlTarget.VERIF: ("rtl", "models"),
 }
 _STANDARD_FILESETS = frozenset(_COMPOSITION[RtlTarget.SIM])
 _GENERATED_DIRS = frozenset(
@@ -117,13 +118,30 @@ class FileSet(FileSelection):
 
 
 class Target(BaseModel):
-    """File Sets and tool arguments for one fixed target."""
+    """File Sets, tool arguments, and target requests for direct RTL dependencies."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
     filesets: list[Name] | None = None
     defines: list[Name] = Field(default_factory=list)
     tops: list[TopName] | None = None
+    dependency_targets: dict[Name, TargetName] = Field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class SelectedTarget:
+    """The selected target and its defaults for files and dependencies."""
+
+    name: str
+    definition: Target
+    dependency_default: str
+
+    @property
+    def filesets(self) -> tuple[str, ...]:
+        filesets = self.definition.filesets
+        if filesets is None:
+            return _COMPOSITION.get(self.name, _COMPOSITION[RtlTarget.SYNTH])
+        return tuple(filesets)
 
 
 class SourcesManifest(BaseModel):
@@ -141,16 +159,14 @@ class SourcesManifest(BaseModel):
         default=False,
         description="Place selected headers first in each RTL component.",
     )
-    targets: dict[Annotated[RtlTarget, Field(strict=False)], Target] = Field(default_factory=dict)
+    targets: dict[TargetName, Target] = Field(default_factory=dict)
 
     @model_validator(mode="after")
-    def _check_filesets(self) -> Self:
+    def _check_targets(self) -> Self:
         for name, target in self.targets.items():
             missing = set(target.filesets or ()) - self.filesets.keys() - _STANDARD_FILESETS
             if missing:
-                raise ValueError(
-                    f"Unknown File Sets for {name.value}: {', '.join(sorted(missing))}"
-                )
+                raise ValueError(f"Unknown File Sets for {name}: {', '.join(sorted(missing))}")
         return self
 
     @classmethod
@@ -167,13 +183,26 @@ class SourcesManifest(BaseModel):
         except (OSError, ValueError, yaml.YAMLError) as error:
             raise InvalidPackage(f"Invalid source manifest {path}: {error}") from error
 
-    def select(self, target: RtlTarget) -> Target:
-        """Return the declarations for a fixed target, with built-in defaults."""
-        return self.targets.get(target, Target())
+    @property
+    def target_names(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys((*map(str, RtlTarget), *self.targets)))
 
-    def selected_filesets(self, target: RtlTarget) -> tuple[str, ...]:
-        selected = self.select(target).filesets
-        return _COMPOSITION[target] if selected is None else tuple(selected)
+    def select(self, target: str | None = None, *, dependency: bool = False) -> SelectedTarget:
+        """Resolve a declared target, with conventions for built-in names."""
+        name = RtlTarget.DEFAULT.value if target is None else str(target)
+        declared = self.targets.get(name)
+        child_target = name if name in _COMPOSITION else RtlTarget.DEFAULT.value
+        if name == RtlTarget.SIM:
+            child_target = RtlTarget.VERIF.value
+        if declared is not None:
+            return SelectedTarget(name, declared, child_target)
+        if name == RtlTarget.DEFAULT or (dependency and name in _COMPOSITION):
+            default = self.targets.get(RtlTarget.DEFAULT) or self.targets.get(RtlTarget.SYNTH)
+            return SelectedTarget(RtlTarget.DEFAULT.value, default or Target(), child_target)
+        if name in _COMPOSITION:
+            return SelectedTarget(name, Target(), child_target)
+        choices = ", ".join(self.target_names)
+        raise InvalidPackage(f"Unknown RTL target {name!r}. Choose one of {choices}")
 
 
 @dataclass(frozen=True)

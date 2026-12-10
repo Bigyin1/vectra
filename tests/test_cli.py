@@ -37,7 +37,7 @@ def test_flow_can_choose_a_top_option(tmp_path: Path, monkeypatch: pytest.Monkey
     (tmp_path / "sources.yaml").write_text(
         """\
 targets:
-  synthesis: {tops: [design]}
+  synth: {tops: [design]}
   sim: {tops: [design_tb]}
 """,
         encoding="utf-8",

@@ -16,7 +16,6 @@ from ..api.errors import CatalogError, InvalidPackage
 from ..api.recipes import RtlRecipe
 from ..api.records import Ref
 from ..api.rtl import BuildContext, source_list
-from ..api.rtl import RtlTarget as TargetName
 from ..api.workspace import Workspace
 from ._completion import (
     RtlEdaVendor,
@@ -128,7 +127,7 @@ def add_sources_command(
         top: RtlTopArgument = None,
         *,
         path: RecipeOption = Path("conanfile.py"),
-        target: RtlTarget = TargetName.SYNTHESIS,
+        target: RtlTarget = None,
         eda_vendor: RtlEdaVendor = None,
         output: _SourceOutput = None,
     ) -> None:

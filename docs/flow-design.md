@@ -37,7 +37,7 @@ views from its own primary package. Use `conan list` to browse the registry.
 
 ## Tool inputs from the same component graph
 
-Use `source_list(catalog, recipe, target="synthesis")` to assemble HDL paths,
+Use `source_list(catalog, recipe, target="synth")` to assemble HDL paths,
 include directories, and defines for the tool. A target can declare tops, or
 the RTL CLI can take an explicit top for a local invocation.
 [RTL source lists](sources-yaml.md)
@@ -49,8 +49,8 @@ files when reachable through another branch. Physical implementation can
 retrieve the same macros' GDS views. Use `RtlPackage.physical_dependencies()`
 to identify macro releases from Conan metadata and fetch the direct technology
 libraries together. Each published hard macro uses its recorded logical top
-with the files selected for the requested mode. Lint defaults to
-`synthesis` and accepts a top as a positional argument for local runs.
+with the files selected for the requested mode. Lint uses the `default`
+target and accepts a top as a positional argument.
 
 ```mermaid
 ---

@@ -108,7 +108,7 @@ can access files on shared storage through the same `Record.files` interface.
 `vectra_stub_flow.component_recipes` provides `TechnologyLibraryRecipe` and
 `CompiledMemoryRecipe`. List the model files relative to `rtl/` in
 `rtl_models`. In `rtl/sources.yaml`, each SRAM example declares its logical
-top in `targets.synthesis.tops` and supplies one RTL model.
+top in `targets.synth.tops` and supplies one RTL model.
 
 When the models live on NFS, list their absolute paths in `rtl/sources.yaml`.
 List only the model files you want to embed in `rtl_models`. Leave it empty
@@ -147,11 +147,11 @@ memories = CompiledMemoryPackage.for_rtl(catalog, rtl, lockfile=recipe.lockfile)
 
 for library in libraries:
     liberty, lef, gds = library.liberty, library.lef, library.gds
-    models = library.sources(catalog, "demo_inverter", target="verify")
+    models = library.sources(catalog, "demo_inverter", target="verif")
 ```
 
 Memory packages provide the same properties.
-`memory.sources(catalog, target="verify")` returns the verification inputs for
+`memory.sources(catalog, target="verif")` returns the verification inputs for
 the logical top recorded at publication.
 
 ## Running the example
@@ -248,8 +248,11 @@ vectra-stub-rtl --conan-home path/to/conan-home lint \
 ```
 
 For RTL simulation, `simulate` uses the SoC's `sim` files and defines and
-discovers both testbench tops from their filenames. The SoC's dependencies
-use `verify`. Run `simulate soc_tb` to select one testbench. For a recipe
+discovers both testbench tops from their filenames. The SoC requests
+`verif` from its dependencies, with `default` as the fallback. Run
+`simulate soc_tb` to select one testbench, or
+`simulate --target sim-trace` to select the trace bench and request
+`trace-model` from the IRQ router. For a recipe
 outside the current directory, use `simulate --recipe path/to/conanfile.py soc_tb`.
 
 The DFT and backend `lint` commands inspect the inputs of the selected

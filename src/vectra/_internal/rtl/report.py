@@ -22,7 +22,7 @@ def source_list_yaml(sources: SourceList) -> str:
     """Show file types in comments and keep the original compiler order."""
     options: str = yaml.safe_dump(
         {
-            "target": sources.target.value,
+            "target": sources.target,
             "eda_vendor": sources.context.eda_vendor,
             "tops": list(sources.tops),
             "single_unit": sources.single_unit,

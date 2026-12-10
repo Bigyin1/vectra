@@ -23,7 +23,7 @@ class DftInsertionStage(StageContext):
         """Resolve sources from the direct RTL input to insertion."""
         rtl = self.upstream_package(RtlPackage)
         return rtl.sources(
-            self._catalog, target=RtlTarget.SYNTHESIS, exclude_macros=True, lockfile=self.lockfile
+            self._catalog, target=RtlTarget.SYNTH, exclude_macros=True, lockfile=self.lockfile
         )
 
     def _extra_input_metadata(self) -> dict[str, JSON]:

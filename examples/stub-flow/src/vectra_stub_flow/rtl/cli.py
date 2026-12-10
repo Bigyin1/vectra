@@ -48,7 +48,7 @@ def lint(  # noqa: PLR0913 - Each field is passed to Typer independently.
     *,
     path: RecipeOption = _ROOT_RECIPE,
     physical: bool = False,
-    target: RtlTarget = TargetName.SYNTHESIS,
+    target: RtlTarget = None,
     eda_vendor: RtlEdaVendor = None,
 ) -> None:
     """Lint a module or the recipe top with optional macro abstracts."""
@@ -68,11 +68,14 @@ def simulate(
     top: RtlTestbenchArgument = None,
     *,
     path: RecipeOption = _ROOT_RECIPE,
+    target: RtlTarget = TargetName.SIM,
     eda_vendor: RtlEdaVendor = None,
 ) -> None:
     """Simulate one testbench or all declared or discovered testbenches."""
     with _rtl_context(ctx, path, eda_vendor) as context:
-        report = checks.simulate(context, module=top)
+        report = checks.simulate(
+            context, module=top, target=TargetName.SIM if target is None else target
+        )
         typer.echo(json.dumps(report))
 
 

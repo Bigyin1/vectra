@@ -8,13 +8,14 @@ File Sets in `sources.yaml` select the sources from those components.
 
 | Target | Default File Sets | Target used for dependencies |
 | --- | --- | --- |
-| `synthesis` | `rtl` | `synthesis` |
+| `synth` | `rtl` | `synth` |
 | `fpga` | `rtl` | `fpga` |
-| `sim` | `rtl`, `models`, `testbench` | `verify` |
-| `verify` | `rtl`, `models` | `verify` |
+| `sim` | `rtl`, `models`, `testbench` | `verif` |
+| `verif` | `rtl`, `models` | `verif` |
 
-The dependency rule applies recursively. Simulation resolves the local
-testbenches and uses the verification representation of each dependency.
+The dependency rule applies recursively unless a target names an override.
+Simulation resolves the local testbenches and defaults to the verification
+representation of dependencies.
 
 `rtl` discovers files under `rtl/` if it exists. Otherwise it searches the
 recipe directory. It skips `models/`, `tb/`, and `testbench/`. The `models`
@@ -28,20 +29,56 @@ declare its design top and simulation defines.
 
 ```yaml
 targets:
-  synthesis: {tops: [soc]}
+  synth: {tops: [soc]}
   fpga: {tops: [soc]}
   sim: {defines: [SIMULATION]}
-  verify: {tops: [soc], defines: [SIMULATION]}
+  verif: {tops: [soc], defines: [SIMULATION]}
 ```
 
-With `sim.tops` omitted, Vectra looks for `tb_*`, `*_tb`, and `tb` filenames
-in the selected `testbench` File Set. The filename convention is
+When a target selects `testbench` and omits `tops`, Vectra looks for `tb_*`,
+`*_tb`, and `tb` filenames in that File Set. The filename convention is
 case-insensitive. Vectra reads the module or program declaration and prefers
 a declaration matching the filename stem. If there is no match and the file
 has exactly one eligible declaration, it uses that declaration. For any
 other layout, or a filename with several equally plausible declarations,
 list the desired tops explicitly. Use `sim.tops: []` to disable discovery
 and supply a top when running a bench.
+
+## Custom and default targets
+
+A custom target declares its own File Sets, defines, and tops. Omitting
+`filesets` selects `rtl`. Calling `source_list()`, `sources`, or `lint`
+without a target selects the target named `default`. If a manifest omits
+this target, its local settings come from `synth`. The simulation command
+defaults to `sim`.
+
+```yaml
+targets:
+  default:
+    filesets: [rtl, models]
+    tops: [soc]
+  sim:
+    defines: [SIMULATION]
+  sim-trace:
+    filesets: [rtl, models, testbench]
+    defines: [SIMULATION]
+    tops: [soc_trace_tb]
+    dependency_targets:
+      demo.irq-router: trace-model
+```
+
+`dependency_targets` maps each direct RTL dependency's Conan package name
+to a target in that package. In this example `demo.irq-router` declares
+`trace-model` in its own manifest. Other dependencies receive their
+`default` target, the convention for custom targets. With a standard target
+such as `sim`, a dependency that declares the requested `verif` uses it.
+A dependency without that declaration uses its own `default` for local inputs
+and still passes `verif` on to its dependencies. Explicit overrides apply at
+each level. A request for an unknown custom target or two different requests
+for one dependency are errors. Conan still resolves the same package graph
+and options.
+
+Run `simulate --target sim-trace` to select this configuration.
 
 Sources and search paths can be overridden independently of the layout.
 
@@ -116,12 +153,12 @@ with the flow configuration. The Conan lockfile pins recipe revisions.
 ```python
 from vectra.api.rtl import BuildContext, source_list
 
-sources = source_list(catalog, recipe, target="verify", context=BuildContext(eda_vendor="cadence"))
+sources = source_list(catalog, recipe, target="verif", context=BuildContext(eda_vendor="cadence"))
 ```
 
-Use `sources --target verify --eda-vendor cadence` in the stub CLI to inspect
-the YAML report. The API requires a target. `testbench_sources(catalog, recipe)`
-always uses `sim` and returns one entry per local bench top.
+Use `sources --target verif --eda-vendor cadence` in the stub CLI to inspect
+the YAML report. `testbench_sources(catalog, recipe)` defaults to `sim` and
+returns one entry per local bench top.
 
 ## Compilation order and tops
 
@@ -139,8 +176,8 @@ and marked blackbox declarations and leaves preprocessor-dependent resolution
 to the tool.
 
 Declare design tops in `targets.<mode>.tops`. A hard macro or compiled memory
-publishes one logical design top, shared by its declared `synthesis`, `fpga`,
-and `verify` tops. Local simulation tops can be different. Libraries can
+publishes one logical design top, shared by its declared `synth`, `fpga`,
+and `verif` tops. Local simulation tops can be different. Libraries can
 omit tops. Vectra validates declared tops against the selected local inputs.
 
 ## Migrating an existing manifest
@@ -148,6 +185,6 @@ omit tops. Vectra validates declared tops against the selected local inputs.
 Move the common source paths and include and library paths into `filesets.rtl`.
 Move model and bench inputs into `filesets.models` and `filesets.testbench`.
 Create custom File Sets for alternative file lists and reference them from
-one of the four standard targets. Move defines and tops into the targets
-that use them. The old manifest and RTL release metadata are rejected, so
-publish an updated component before resolving it from another project.
+the targets that need them. Move defines and tops into those targets.
+The built-in names for synthesis and verification are `synth` and `verif`.
+Publish an updated component before resolving it from another project.

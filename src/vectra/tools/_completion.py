@@ -39,29 +39,32 @@ def _matching_names(names: Iterable[str], incomplete: str) -> list[str]:
     return sorted({name for name in names if name.startswith(incomplete)})
 
 
+def _complete_target(ctx: typer.Context, incomplete: str) -> list[str]:
+    loaded = _manifest_for_completion(ctx)
+    names = map(str, TargetName) if loaded is None else loaded[1].target_names
+    return _matching_names(names, incomplete)
+
+
 def _top_names(ctx: typer.Context, *, simulation: bool) -> list[str]:
     loaded = _manifest_for_completion(ctx)
     if loaded is None:
         return []
     root, manifest = loaded
     try:
-        target = (
-            TargetName.SIM
-            if simulation
-            else TargetName(ctx.params.get("target") or TargetName.SYNTHESIS)
-        )
+        target = ctx.params.get("target", TargetName.SIM if simulation else None)
         return _manifest_tops(ctx, root, manifest, target)
     except (InvalidPackage, OSError, ValueError):
         return []
 
 
 def _manifest_tops(
-    ctx: typer.Context, root: Path, manifest: SourcesManifest, target: TargetName
+    ctx: typer.Context, root: Path, manifest: SourcesManifest, target: str | None
 ) -> list[str]:
-    tops = manifest.select(target).tops
+    selection = manifest.select(target)
+    tops = selection.definition.tops
     if tops is not None:
         return tops
-    if target is not TargetName.SIM or "testbench" not in manifest.selected_filesets(target):
+    if "testbench" not in selection.filesets:
         return []
     definition = manifest.filesets.get("testbench", FileSet())
     context = BuildContext(eda_vendor=ctx.params.get("eda_vendor"))
@@ -78,7 +81,9 @@ def _complete_testbench(ctx: typer.Context, incomplete: str) -> list[str]:
     return _matching_names(_top_names(ctx, simulation=True), incomplete)
 
 
-RtlTarget = Annotated[TargetName, typer.Option(help="Select the RTL usage mode.")]
+RtlTarget = Annotated[
+    str | None, typer.Option(help="Select an RTL target.", autocompletion=_complete_target)
+]
 RtlEdaVendor = Annotated[
     str | None, typer.Option("--eda-vendor", help="EDA vendor name supplied to File Set selectors.")
 ]

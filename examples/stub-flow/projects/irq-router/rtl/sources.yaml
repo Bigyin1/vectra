@@ -1,0 +1,4 @@
+# yaml-language-server: $schema=../../../../../schemas/sources.schema.json
+targets:
+  trace-model:
+    defines: [IRQ_ROUTER_TRACE]

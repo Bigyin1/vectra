@@ -338,13 +338,13 @@ class RtlRecipe(PackageRecipe):
         tops = {
             top
             for name, target in sources.targets.items()
-            if name is not RtlTarget.SIM
+            if name in (RtlTarget.SYNTH, RtlTarget.FPGA, RtlTarget.VERIF)
             for top in target.tops or ()
         }
         if len(tops) != 1:
             raise InvalidPackage(
                 f"A hard macro or compiled memory requires exactly one unique RTL top across "
-                f"synthesis, fpga and verify in {SOURCES_MANIFEST}"
+                f"synth, fpga and verif in {SOURCES_MANIFEST}"
             )
         return tops.pop()
 

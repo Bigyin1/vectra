@@ -7,12 +7,16 @@ from .errors import InvalidPackage
 
 
 class RtlTarget(str, Enum):
-    """Supported ways to consume an RTL component."""
+    """Built-in targets with standard File Sets and dependency selection."""
 
-    SYNTHESIS = "synthesis"
+    DEFAULT = "default"
+    SYNTH = "synth"
     FPGA = "fpga"
     SIM = "sim"
-    VERIFY = "verify"
+    VERIF = "verif"
+
+    def __str__(self) -> str:
+        return self.value
 
 
 @dataclass(frozen=True)
@@ -24,11 +28,3 @@ class BuildContext:
     def __post_init__(self) -> None:
         if self.eda_vendor is not None and not self.eda_vendor.strip():
             raise InvalidPackage("EDA vendor must be a non-empty name")
-
-
-def parse_rtl_target(value: RtlTarget | str) -> RtlTarget:
-    try:
-        return RtlTarget(value)
-    except ValueError as error:
-        choices = ", ".join(member.value for member in RtlTarget)
-        raise InvalidPackage(f"Unknown RTL target {value!r}. Choose one of {choices}") from error

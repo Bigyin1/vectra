@@ -51,7 +51,7 @@ def stub_clis(monkeypatch: pytest.MonkeyPatch) -> dict[str, Typer]:
 @pytest.mark.parametrize(
     ("words", "expected"),
     [
-        (["sources", "--target", "s"], ["synthesis", "sim"]),
+        (["sources", "--target", "s"], ["sim", "sim-trace", "synth"]),
         (["sources", ""], ["soc"]),
         (["lint", "--recipe", "{recipe}", "--target", "fpga", "soc"], ["soc"]),
         (["simulate", "soc_"], ["soc_tb", "soc_trace_tb"]),
@@ -60,6 +60,7 @@ def stub_clis(monkeypatch: pytest.MonkeyPatch) -> dict[str, Typer]:
             ["soc"],
         ),
         (["simulate", "soc_tr"], ["soc_trace_tb"]),
+        (["simulate", "--target", "sim-trace", "soc_"], ["soc_trace_tb"]),
     ],
 )
 def test_rtl_shell_completion(
@@ -313,6 +314,15 @@ def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
     assert tuple(all_benches) == ("soc_tb", "soc_trace_tb")
     for name, result in all_benches.items():
         _check_testbench(result, name, "SOC_SIM", included=("soc_tb", "soc_trace_tb"))
+    traced = _call(app, home, "simulate", None, "--target", "sim-trace")["testbenches"]
+    assert isinstance(traced, dict) and tuple(traced) == ("soc_trace_tb",)
+    _check_testbench(
+        traced["soc_trace_tb"],
+        "soc_trace_tb",
+        "IRQ_ROUTER_TRACE",
+        "SOC_SIM",
+        included=("soc_tb", "soc_trace_tb"),
+    )
     assert registry_refs(catalog) == published
 
 
@@ -360,7 +370,7 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
     rtl = RtlPackage(reader.info(soc["rtl"]))
     assert rtl.component_kind is ComponentKind.HARD_MACRO
     assert rtl.metadata == RtlMetadata(top="soc")
-    sources = rtl.sources(reader, exclude_macros=True, target="synthesis")
+    sources = rtl.sources(reader, exclude_macros=True, target="synth")
     assert {path.name for path in sources.files} == _SOC_PHYSICAL
     assert sources.macros[0] == cpu["rtl"]
     assert tuple(ref.component for ref in sources.macros[1:]) == _SRAM_NAMES
@@ -428,7 +438,7 @@ def _check_component_lock(reader: Catalog, projects: Path, rtl_ref: Ref) -> None
     assert technology.ref in locked
     assert technology.liberty.name == "techlib.lib"
     assert tuple(
-        path.name for path in technology.sources(reader, "demo_inverter", target="synthesis").files
+        path.name for path in technology.sources(reader, "demo_inverter", target="synth").files
     ) == ("stdcells.sv",)
 
     memories = packages.CompiledMemoryPackage.for_rtl(reader, rtl)
@@ -439,7 +449,7 @@ def _check_component_lock(reader: Catalog, projects: Path, rtl_ref: Ref) -> None
         top = memory.ref.component.replace("-", "_")
         assert memory.component_kind is ComponentKind.COMPILED_MEMORY
         assert memory.metadata == RtlMetadata(top=top)
-        assert tuple(path.name for path in memory.sources(reader, target="synthesis").files) == (
+        assert tuple(path.name for path in memory.sources(reader, target="synth").files) == (
             "stdcells.sv",
             f"{top}.sv",
         )
@@ -552,12 +562,12 @@ class Recipe(TechnologyLibraryRecipe):
     }
     library = import_module("vectra_stub_flow.packages").TechnologyLibrary(record)
     if shared_storage:
-        assert library.sources(reader, "cells", target="synthesis").files == (
+        assert library.sources(reader, "cells", target="synth").files == (
             gds.parent / "cells.sv",
             gds.parent / "a_support.sv",
         )
     else:
-        assert library.sources(reader, "cells", target="synthesis").files == (
+        assert library.sources(reader, "cells", target="synth").files == (
             record.files["rtl/cells.sv"],
         )
     assert library.liberty.read_text() == "timing.lib"
@@ -743,7 +753,8 @@ filesets:
     vlibs: [library]
 targets:
   sim: {filesets: [rtl], tops: [tb], defines: [BASE, SIM]}
-  verify: {filesets: []}
+  default: {filesets: [rtl], tops: [tb], defines: [BASE, SIM]}
+  verif: {filesets: []}
 """,
             "rtl/include/params.svh": "",
             "library/vendor_cell.v": "module vendor_cell; endmodule\n",
@@ -761,6 +772,10 @@ targets:
     command = ["--conan-home", str(home), "sources"]
     args = [*command, "--recipe", str(recipe), "--target"]
     runner = CliRunner()
+    result = runner.invoke(stub_clis["rtl"], [*command, "--recipe", str(recipe)])
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert yaml.safe_load(result.stdout)["target"] == "default"
+    assert yaml.safe_load(result.stdout)["tops"] == ["tb"]
     result = runner.invoke(stub_clis["rtl"], [*args, "sim"])
 
     assert result.exit_code == 0, (result.output, result.exception)
@@ -806,6 +821,6 @@ targets:
     assert result.exit_code == 0, (result.output, result.exception)
     assert yaml.safe_load(result.stdout)["tops"] == ["first"]
 
-    empty = runner.invoke(stub_clis["rtl"], [*args, "verify"])
+    empty = runner.invoke(stub_clis["rtl"], [*args, "verif"])
     assert empty.exit_code == 0, (empty.output, empty.exception)
     assert yaml.safe_load(empty.stdout)["files"] == []
