@@ -189,17 +189,22 @@ returns one entry per local bench top.
 ## Compilation order and tops
 
 Dependency inputs precede their consumers. Within a component, Vectra
-sorts files that declare SystemVerilog packages by their package references
-and puts them before the other inputs, which keep their declared order.
-Set `single_unit: true` in the root project's manifest to compile `.svh`
-and `.vh` headers found in the
-selected source directories, including those of dependencies. Use
-`exclude` to omit a header. Headers without package declarations begin
-each component block. Packages referenced by a header and their
-dependencies go before that header. Headers that declare packages follow the package
-dependency order. Outside single-unit mode, compiling a header requires
-selecting the file directly by path or glob. Vectra deduplicates paths and
-include directories in order.
+sorts files that declare SystemVerilog packages by their package references.
+Those files are reordered only among their original positions in the source
+list. Every other input keeps its position.
+
+To compile a header as an input, list its file path or a matching glob in
+`add`. Vectra can infer `incdirs` from headers found in listed directories.
+List macro headers before the inputs that use them and headers that use
+package types after those packages.
+
+```yaml
+filesets:
+  rtl:
+    add: [defines.svh, types_pkg.sv, aliases.svh, top.sv]
+```
+
+The flow selects the compilation unit mode when invoking the EDA tool.
 
 Different compilation inputs with the same basename, including the
 extension, cause an error listing all conflicting paths in one report.

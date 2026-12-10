@@ -267,12 +267,6 @@
       "title": "Filesets",
       "type": "object"
     },
-    "single_unit": {
-      "default": false,
-      "description": "Compile discovered headers in single-unit order.",
-      "title": "Single Unit",
-      "type": "boolean"
-    },
     "targets": {
       "patternProperties": {
         "^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$": {

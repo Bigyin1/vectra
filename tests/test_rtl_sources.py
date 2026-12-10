@@ -82,7 +82,6 @@ def test_common_sources_include_the_full_candidate_set(project: tuple[Catalog, R
     )
     assert common.defines == ("COMMON",)
     assert common.tops == ()
-    assert common.single_unit is False
     overridden = rtl.source_list(catalog, recipe, "any_top", target="synth")
     assert overridden.tops == ("any_top",)
     assert overridden.files == common.files
@@ -146,14 +145,14 @@ filesets:
     sources = rtl.source_list(catalog, locked_recipe(catalog, path), "top", target="synth")
     relative = root.resolve()
     assert tuple(p.relative_to(relative).as_posix() for p in sources.files) == (
-        "pkg/z[1].sv",
-        "pkg/a_pkg.sv",
-        "end_pkg.sv",
         "rtl/z_init.vh",
         "rtl/prelude/offset.svh",
         "rtl/b_config.sv",
         "rtl/a_top.sv",
         "tail.sv",
+        "pkg/z[1].sv",
+        "pkg/a_pkg.sv",
+        "end_pkg.sv",
     )
     assert sources.incdirs == (relative / "include/z", relative / "include/a", relative / "headers")
 
@@ -197,7 +196,7 @@ targets:
     assert rtl.source_list(catalog, recipe, target="verif").incdirs == ()
 
 
-def test_single_unit_puts_discovered_headers_before_systemverilog_packages(tmp_path: Path) -> None:
+def test_compilation_headers_require_a_file_or_glob_entry(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
@@ -205,13 +204,12 @@ def test_single_unit_puts_discovered_headers_before_systemverilog_packages(tmp_p
         root,
         {
             "sources.yaml": """\
-single_unit: true
 filesets:
   rtl:
-    add: [rtl/z_base.vh, 'rtl/*_config.svh', rtl]
+    add: [rtl/z_base.vh, 'rtl/*_config.svh', 'rtl/*.vh', rtl]
     exclude: [rtl/unused.vh]
   sim-rtl:
-    add: [rtl/z_base.vh, 'rtl/*_config.svh', rtl, tb]
+    add: [rtl/z_base.vh, 'rtl/*_config.svh', rtl, tb/options.svh]
     exclude: [rtl/unused.vh]
     incdirs: []
 targets:
@@ -233,21 +231,19 @@ targets:
     assert common.files == (
         root / "rtl/z_base.vh",
         root / "rtl/a_config.svh",
-        root / "rtl/include/local.vh",
         root / "rtl/constants.sv",
         root / "rtl/top.sv",
     )
     assert common.incdirs == (root / "rtl", root / "rtl/include")
-    assert common.single_unit is True
 
     sim = rtl.source_list(catalog, recipe, target="sim")
-    assert sim.files == (*common.files[:3], root / "tb/options.svh", *common.files[3:])
+    assert sim.files == (*common.files, root / "tb/options.svh")
     assert sim.incdirs == ()
     benches = rtl.testbench_sources(catalog, recipe, module="top")
-    assert benches["top"].single_unit is True
+    assert benches["top"].files == sim.files
 
 
-def test_single_unit_puts_only_required_packages_before_each_header(tmp_path: Path) -> None:
+def test_package_sorting_preserves_the_positions_of_explicit_headers(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
@@ -255,10 +251,9 @@ def test_single_unit_puts_only_required_packages_before_each_header(tmp_path: Pa
         root,
         {
             "sources.yaml": """\
-single_unit: true
 filesets:
   rtl:
-    add: [config.vh, types.svh, defs.svh, independent.sv, consumer.sv, base.sv, top.sv, helper.sv]
+    add: [config.vh, consumer.sv, base.sv, types.svh, defs.svh, independent.sv, top.sv, helper.sv]
 """,
             "config.vh": "`define WIDTH 4\n",
             "types.svh": "typedef consumer::word_t alias_t;\n",
@@ -531,7 +526,7 @@ def test_discovered_packages_are_sorted_by_their_systemverilog_references(tmp_pa
         root,
         {
             "sources.yaml": (
-                "filesets: {rtl: {add: [top.sv, helper.sv, z.sv, a.sv, q.sv, b.sv, n.sv]}}\n"
+                "filesets: {rtl: {add: [helper.sv, z.sv, a.sv, q.sv, b.sv, n.sv, top.sv]}}\n"
             ),
             "z.sv": r"""
 package automatic consumer;
@@ -570,18 +565,17 @@ endmodule
     )
     files = rtl.source_list(catalog, locked_recipe(catalog, path), target="synth").files
     assert tuple(file.name for file in files) == (
+        "helper.sv",
         "a.sv",
         "q.sv",
         "z.sv",
         "b.sv",
         "n.sv",
         "top.sv",
-        "helper.sv",
     )
 
 
-@pytest.mark.parametrize("single_unit", [False, True])
-def test_selected_svh_packages_follow_package_order(tmp_path: Path, single_unit: bool) -> None:
+def test_selected_svh_packages_follow_package_order(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
@@ -589,9 +583,8 @@ def test_selected_svh_packages_follow_package_order(tmp_path: Path, single_unit:
         root,
         {
             "sources.yaml": (
-                f"single_unit: {str(single_unit).lower()}\n"
-                "filesets:\n  rtl:\n    add: [top.sv, packages/consumer.svh, "
-                "'packages/*_pkg.svh', config.svh, .]\n"
+                "filesets:\n  rtl:\n    add: [config.svh, packages/consumer.svh, "
+                "'packages/*_pkg.svh', mid.sv, top.sv, .]\n"
             ),
             "packages/consumer.svh": "package consumer; import mid::*; endpackage\n",
             "packages/base_pkg.svh": (
@@ -607,13 +600,8 @@ def test_selected_svh_packages_follow_package_order(tmp_path: Path, single_unit:
     sources = rtl.source_list(catalog, locked_recipe(catalog, path), target="synth")
     packages = (root / "packages/base_pkg.svh", root / "mid.sv", root / "packages/consumer.svh")
     top, config = root / "top.sv", root / "config.svh"
-    if single_unit:
-        extra_package = root / "include/other.svh"
-        assert sources.files == (config, packages[0], extra_package, *packages[1:], top)
-        assert sources.package_files == (packages[0], extra_package, *packages[1:])
-    else:
-        assert sources.files == (*packages, top, config)
-        assert sources.package_files == packages
+    assert sources.files == (config, *packages, top)
+    assert sources.package_files == packages
     assert root / "include" in sources.incdirs
 
 
@@ -681,7 +669,8 @@ def test_dependency_source_blocks_precede_the_consumer(
             Ref("ip.library/1.0"),
             sources={
                 "sources.yaml": (
-                    "filesets: {rtl: {add: [library_config.vh, .]}}\nsingle_unit: true\n"
+                    "filesets:\n  rtl:\n"
+                    "    add: [library_config.vh, library_pkg.sv, library_types.sv, .]\n"
                 ),
                 "library_pkg.sv": """
 package library_pkg;
@@ -705,7 +694,7 @@ endpackage
     write_files(
         root,
         {
-            "sources.yaml": "filesets: {rtl: {add: [.]}}\n",
+            "sources.yaml": "filesets: {rtl: {add: [local_config.svh, .]}}\n",
             "local_pkg.sv": (
                 "package local_pkg; import library_pkg::*, local_types::*; endpackage\n"
             ),
@@ -716,23 +705,7 @@ endpackage
     )
     sources = rtl.source_list(env.catalog, locked_recipe(env.catalog, path), target="synth")
     assert tuple(file.name for file in sources.files) == (
-        "library_types.sv",
-        "library_pkg.sv",
         "library_config.vh",
-        "leaf.sv",
-        "local_types.sv",
-        "local_pkg.sv",
-        "top.sv",
-    )
-    assert library.ref.revision is not None
-    assert sources.single_unit is False
-
-    with (root / "sources.yaml").open("a") as manifest:
-        manifest.write("single_unit: true\n")
-    single_unit = rtl.source_list(env.catalog, locked_recipe(env.catalog, path), target="synth")
-    assert tuple(file.name for file in single_unit.files) == (
-        "library_config.vh",
-        "fragment.svh",
         "library_types.sv",
         "library_pkg.sv",
         "leaf.sv",
@@ -741,10 +714,9 @@ endpackage
         "local_pkg.sv",
         "top.sv",
     )
-    library_sources = single_unit.files[0].parent
-    assert library_sources / "include" in single_unit.incdirs
-    assert single_unit.incdirs == sources.incdirs
-    assert single_unit.single_unit is True
+    assert library.ref.revision is not None
+    library_sources = sources.files[0].parent
+    assert library_sources / "include" in sources.incdirs
 
 
 @pytest.mark.parametrize(

@@ -24,13 +24,9 @@ class SourceList:
 
     ``files`` lists each dependency's sources before its consumers' sources.
     Within each component, package files are sorted by their dependencies
-    before the remaining sources, which retain their declared order.
-    In single-unit mode, discovered headers are compiled with the other inputs.
-    Headers without packages precede the other inputs except for any
-    package files they depend on.
+    within the positions reserved by their declarations in the source list.
     ``incdirs`` contains the include search path, discovered from headers when
     the manifest leaves it unspecified. The tool elaborates the requested ``tops``.
-    ``single_unit`` is the root project's compilation mode for the complete file list.
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
     ``vlibs`` lists library files and directories for module lookup in tool order.
     """
@@ -42,7 +38,6 @@ class SourceList:
     defines: tuple[str, ...] = ()
     macros: tuple[Ref, ...] = ()
     tops: tuple[str, ...] = ()
-    single_unit: bool = False
     package_files: tuple[Path, ...] = ()
     vlibs: tuple[Path, ...] = ()
 

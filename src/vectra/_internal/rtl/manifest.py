@@ -205,10 +205,6 @@ class SourcesManifest(BaseModel):
     )
 
     filesets: dict[Name, FileSet] = Field(default_factory=dict)
-    single_unit: bool = Field(
-        default=False,
-        description="Compile discovered headers in single-unit order.",
-    )
     targets: dict[TargetName, Target] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -295,8 +291,6 @@ def resolve_fileset(
     paths: SourcePaths,
     definition: FileSet,
     cases: tuple[FileSelection, ...],
-    *,
-    single_unit: bool = False,
 ) -> FileInputs:
     """Expand declared additions and apply exclusions in declaration order."""
     selected = (definition, *cases)
@@ -304,7 +298,7 @@ def resolve_fileset(
     excluded = tuple(
         paths.resolve((entry for item in selected for entry in item.exclude), optional=True)
     )
-    candidates = _source_files(paths, additions, single_unit=single_unit)
+    candidates = _source_files(paths, additions)
     files = tuple(path for path in dict.fromkeys(candidates) if _kept(path, excluded))
     incdirs = _fileset_incdirs(paths, additions, excluded=excluded, selected=selected)
     libraries = _library_paths(paths, (entry for item in selected for entry in item.vlibs))
@@ -361,9 +355,7 @@ def _header_files(paths: SourcePaths, entries: Iterable[str]) -> Iterable[Path]:
         )
 
 
-def _source_files(
-    paths: SourcePaths, sources: Iterable[str], *, single_unit: bool
-) -> tuple[Path, ...]:
+def _source_files(paths: SourcePaths, sources: Iterable[str]) -> tuple[Path, ...]:
     root = paths.root
     files = []
     for path in paths.resolve(sources):
@@ -375,7 +367,7 @@ def _source_files(
             resolved = _resolve(match, root if path.is_relative_to(root) else None)
             suffix = resolved.suffix
             is_compilation_input = suffix.lower() in HDL_SUFFIXES or (
-                (single_unit or not is_directory) and suffix in HEADER_SUFFIXES
+                not is_directory and suffix in HEADER_SUFFIXES
             )
             if is_compilation_input and resolved.is_file() and ".git" not in resolved.parts:
                 files.append(resolved)

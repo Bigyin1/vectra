@@ -240,7 +240,6 @@ def test_external_memory_model_with_a_manifest(
     manifest.parent.mkdir()
     manifest.write_text(f"""filesets:
   rtl: {{add: ['{model}']}}
-single_unit: true
 targets:
   synth:
     defines: [MEMORY_SYNTH]
@@ -269,7 +268,6 @@ targets:
     assert sources.files == (model,)
     assert sources.tops == ("memory",)
     assert sources.defines == ("MEMORY_SYNTH",)
-    assert sources.single_unit is True
     assert sources.incdirs == (compiled,)
 
     model.write_text("module other; endmodule\n")

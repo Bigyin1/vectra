@@ -19,7 +19,6 @@ from ...api.rtl import SourceList
 from ..dependency_graph import Graph
 from .manifest import (
     HDL_SUFFIXES,
-    HEADER_SUFFIXES,
     PACKAGED_SOURCES_MANIFEST,
     SOURCES_MANIFEST,
     FileInputs,
@@ -141,9 +140,7 @@ def _merge_sources(
     project = selections[graph.root_ref]
     resolved = {}
     for ref, selection in selections.items():
-        sources = selection.resolve(
-            ref, graph.options(ref), context, single_unit=project.manifest.single_unit
-        )
+        sources = selection.resolve(ref, graph.options(ref), context)
         if selection.fixed_top is not None or selection.configuration.definition.tops is not None:
             validate_tops(sources, ref, selection.root / SOURCES_MANIFEST)
         resolved[ref] = sources
@@ -157,7 +154,6 @@ def _merge_sources(
         defines=_merge_defines({ref: block.defines for ref, block in resolved.items()}),
         macros=macros,
         tops=resolved[graph.root_ref].tops,
-        single_unit=project.manifest.single_unit,
         package_files=tuple(
             dict.fromkeys(path for block in blocks for path in block.package_files)
         ),
@@ -361,15 +357,11 @@ class _SourceSelection:
             raise InvalidPackage(f"Source variables for {self.root} must be a mapping of strings")
         return values
 
-    def resolve(
-        self, ref: Ref, options: Mapping[str, str], context: BuildContext, *, single_unit: bool
-    ) -> SourceList:
+    def resolve(self, ref: Ref, options: Mapping[str, str], context: BuildContext) -> SourceList:
         paths = SourcePaths(self.root, self._source_variables())
-        inputs = self._inputs(paths, ref, options, context, single_unit=single_unit)
+        inputs = self._inputs(paths, ref, options, context)
         files = tuple(dict.fromkeys(file for item in inputs.values() for file in item.files))
-        files, package_files = order_sources(
-            files, header_suffixes=HEADER_SUFFIXES if single_unit else frozenset()
-        )
+        files, package_files = order_sources(files)
         return SourceList(
             files=files,
             target=self.configuration.name,
@@ -387,17 +379,15 @@ class _SourceSelection:
         ref: Ref,
         options: Mapping[str, str],
         context: BuildContext,
-        *,
-        single_unit: bool,
     ) -> dict[str, FileInputs]:
         if self.models:
             models = FileSet(add=list(map(str, self.models)))
-            return {"rtl": resolve_fileset(paths, models, (), single_unit=single_unit)}
+            return {"rtl": resolve_fileset(paths, models, ())}
         result = {}
         for name in self.configuration.filesets:
             definition = self.manifest.filesets.get(name) or FileSet()
             selectors = definition.selected(options, context, f"{ref}, File Set {name!r}")
-            result[name] = resolve_fileset(paths, definition, selectors, single_unit=single_unit)
+            result[name] = resolve_fileset(paths, definition, selectors)
         return result
 
 
