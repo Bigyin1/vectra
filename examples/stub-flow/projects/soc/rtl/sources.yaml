@@ -1,9 +1,9 @@
 # yaml-language-server: $schema=../../../../../schemas/sources.schema.json
 filesets:
   rtl:
-    exclude: [soc_tb.sv, soc_trace_tb.sv]
+    add: [soc.sv]
   testbench:
-    discover: [soc_tb.sv, soc_trace_tb.sv]
+    add: [soc_tb.sv, soc_trace_tb.sv]
 
 targets:
   synth:

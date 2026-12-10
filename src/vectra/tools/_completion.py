@@ -69,7 +69,7 @@ def _manifest_tops(
     definition = manifest.filesets.get("testbench", FileSet())
     context = BuildContext(eda_vendor=ctx.params.get("eda_vendor"))
     selectors = definition.selected({}, context, f"{root}, File Set 'testbench'")
-    inputs = resolve_fileset(SourcePaths(root, {}), "testbench", definition, selectors)
+    inputs = resolve_fileset(SourcePaths(root, {}), definition, selectors)
     return list(discover_testbench_tops(inputs.files))
 
 

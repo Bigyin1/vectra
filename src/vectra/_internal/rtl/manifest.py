@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from functools import cached_property
 from glob import escape
 from graphlib import CycleError, TopologicalSorter
-from os import environ, walk
+from os import environ
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -36,9 +36,6 @@ _COMPOSITION: dict[str, tuple[str, ...]] = {
     RtlTarget.VERIF: ("rtl", "models"),
 }
 _STANDARD_FILESETS = frozenset(_COMPOSITION[RtlTarget.SIM])
-_GENERATED_DIRS = frozenset(
-    {".git", ".hg", ".svn", ".build", "build", "dist", "__pycache__", ".venv"}
-)
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):  # type: ignore[misc]
@@ -67,7 +64,6 @@ class FileSelection(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    discover: list[Name] | None = None
     add: list[Name] = Field(default_factory=list)
     exclude: list[Name] = Field(default_factory=list)
     incdirs: list[Name] | None = None
@@ -247,75 +243,28 @@ class FileInputs:
     vlibs: tuple[Path, ...]
 
 
-def _default_discovery(root: Path, name: str) -> tuple[str, ...]:
-    if name == "rtl":
-        return ("rtl",) if (root / "rtl").is_dir() else (".",)
-    if name == "models":
-        return ("models",) if (root / "models").is_dir() else ()
-    if name == "testbench":
-        return tuple(path for path in ("tb", "testbench") if (root / path).is_dir())
-    return ()
-
-
-def _default_discovered(paths: SourcePaths, name: str, suffixes: set[str]) -> Iterable[Path]:
-    ignored = _GENERATED_DIRS
-    if name == "rtl":
-        ignored |= {"models", "tb", "testbench"}
-    for subdir in _default_discovery(paths.root, name):
-        candidates = sorted(_tree_files(paths.root / subdir, ignored))
-        for path in candidates:
-            if path.suffix in suffixes:
-                yield _resolve(path, paths.root)
-
-
-def _tree_files(root: Path, ignored: frozenset[str]) -> Iterator[Path]:
-    for directory, subdirs, files in walk(root):
-        subdirs[:] = [name for name in subdirs if name not in ignored]
-        yield from (Path(directory) / file for file in files)
-
-
 def resolve_fileset(
     paths: SourcePaths,
-    name: str,
     definition: FileSet,
     selectors: tuple[Selector, ...],
     *,
     single_unit: bool = False,
 ) -> FileInputs:
-    """Expand discovery, then additions and exclusions, in declaration order."""
-    replacements = [selector.discover for selector in selectors if selector.discover is not None]
-    if len(replacements) > 1:
-        raise InvalidPackage(
-            f"Multiple discovery replacements for File Set {name!r} in {paths.root}"
-        )
-    discover = replacements[0] if replacements else definition.discover
+    """Expand declared additions and apply exclusions in declaration order."""
     selected = (definition, *selectors)
     additions = [entry for item in selected for entry in item.add]
     excluded = tuple(
         paths.resolve((entry for item in selected for entry in item.exclude), optional=True)
     )
-    suffixes = HDL_SUFFIXES | HEADER_SUFFIXES if single_unit else HDL_SUFFIXES
-    discovered = (
-        _default_discovered(paths, name, suffixes)
-        if discover is None
-        else _source_files(paths, discover, single_unit=single_unit)
-    )
-    files = (*discovered, *_source_files(paths, additions, single_unit=single_unit))
-    incdirs = _fileset_incdirs(
-        paths, name, discover, additions, excluded=excluded, selected=selected
-    )
+    candidates = _source_files(paths, additions, single_unit=single_unit)
+    files = tuple(path for path in dict.fromkeys(candidates) if _kept(path, excluded))
+    incdirs = _fileset_incdirs(paths, additions, excluded=excluded, selected=selected)
     libraries = _library_paths(paths, (entry for item in selected for entry in item.vlibs))
-    return FileInputs(
-        tuple(path for path in dict.fromkeys(files) if _kept(path, excluded)),
-        incdirs,
-        tuple(dict.fromkeys(libraries)),
-    )
+    return FileInputs(files, incdirs, tuple(dict.fromkeys(libraries)))
 
 
-def _fileset_incdirs(  # noqa: PLR0913 - The expanded paths are shared with source discovery.
+def _fileset_incdirs(
     paths: SourcePaths,
-    name: str,
-    discover: list[str] | None,
     additions: list[str],
     *,
     excluded: tuple[Path, ...],
@@ -325,12 +274,7 @@ def _fileset_incdirs(  # noqa: PLR0913 - The expanded paths are shared with sour
     if explicit:
         dirs = _include_dirs(paths, (entry for group in explicit for entry in group))
     else:
-        discovered = (
-            _default_discovered(paths, name, HEADER_SUFFIXES)
-            if discover is None
-            else _header_files(paths, discover)
-        )
-        headers = (*discovered, *_header_files(paths, additions))
+        headers = _header_files(paths, additions)
         dirs = tuple(path.parent for path in headers if _kept(path, excluded))
     return tuple(dict.fromkeys(dirs))
 

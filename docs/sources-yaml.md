@@ -4,7 +4,7 @@ Vectra builds an ordered list of HDL inputs for a selected use of an RTL
 component. Conan resolves the exact component revisions and their options.
 File Sets in `sources.yaml` select the sources from those components.
 
-## Targets and discovery
+## Targets and File Sets
 
 | Target | Default File Sets | Target used for dependencies |
 | --- | --- | --- |
@@ -17,18 +17,16 @@ The dependency rule applies recursively unless a target names an override.
 Simulation resolves the local testbenches and defaults to the verification
 representation of dependencies.
 
-`rtl` discovers files under `rtl/` if it exists. Otherwise it searches the
-recipe directory. It skips `models/`, `tb/`, and `testbench/`. The `models`
-and `testbench` sets search `models/` and both `tb/` and `testbench/`,
-respectively. Discovery is recursive and deterministic. It selects `.sv`
-and `.v` files, plus headers in single-unit mode, and ignores generated and
-VCS directories by default. A Soft IP with ordinary layout can omit
-`sources.yaml` entirely.
-
-A design with local models and benches can use the default File Sets and
-declare its design top and simulation defines.
+Declare source paths with `add`. A File Set with no paths contributes no
+sources. A design with local models and benches can use the standard File
+Set names and declare its design top and simulation defines.
 
 ```yaml
+filesets:
+  rtl: {add: [rtl]}
+  models: {add: [vendor/models]}
+  testbench: {add: [tb]}
+
 targets:
   synth: {tops: [soc]}
   fpga: {tops: [soc]}
@@ -94,22 +92,21 @@ Sources and search paths can be overridden independently of the layout.
 ```yaml
 filesets:
   rtl:
-    discover: [rtl]
-    add: [config_pkg.sv]
-    exclude: [rtl/legacy]
+    add: [rtl, config_pkg.sv]
+    exclude: [rtl/unused]
     incdirs: [include]
   fpga-io:
-    discover: [board]
+    add: [board]
     vlibs: [vendor/cells.v]
 targets:
   fpga: {filesets: [rtl, fpga-io], tops: [soc], defines: [FPGA]}
 ```
 
-`discover` replaces a File Set's default search and accepts an ordered mix
-of directories, files, and globs. `discover: []` disables the search.
-`add` appends inputs and `exclude` removes matches afterwards. Relative
-paths are based on the manifest directory. Absolute paths, including shared
-storage, and `${NAME}` substitutions are supported. Substitutions can come
+`add` accepts an ordered mix of directories, files, and glob patterns.
+Listed directories are scanned recursively for `.sv` and `.v` files.
+`exclude` removes matching paths afterwards. Relative paths are based on
+the manifest directory. Absolute paths, including shared storage, and
+`${NAME}` substitutions are supported. Substitutions can come
 from the process environment or the recipe's `source_variables_hook`.
 When `incdirs` is omitted, paths are inferred from selected `.svh` and
 `.vh` headers. An explicit `incdirs` list supplies the include paths for
@@ -127,7 +124,7 @@ default_options = {"variant": "performance"}
 ```yaml
 filesets:
   rtl:
-    discover: [rtl/common]
+    add: [rtl/common]
     select:
       - {conan_option: variant, equals: small, add: [rtl/small]}
       - {conan_option: variant, equals: performance, add: [rtl/performance]}
@@ -142,7 +139,7 @@ Set selectors can use this option and the EDA vendor supplied by the flow.
 ```yaml
 filesets:
   models:
-    discover: [models/common]
+    add: [models/common]
     select:
       - {conan_option: tracks, equals: "7", add: [models/7t]}
       - {conan_option: tracks, equals: "9", add: [models/9t]}
@@ -151,8 +148,8 @@ filesets:
 ```
 
 Every option or context field used by a selected File Set must have a matching
-selector. Matches for independent fields are applied together. At most one
-match may replace `discover`. Quote values such as `"7"` to match their
+selector. Matches for independent fields are applied together and their
+paths are appended in declaration order. Quote values such as `"7"` to match their
 string representation in Conan. EDA vendor names are project-defined
 strings. The same context is available throughout one resolution and
 does not affect Conan package identity.
@@ -191,12 +188,3 @@ Declare design tops in `targets.<mode>.tops`. A hard macro or compiled memory
 publishes one logical design top, shared by its declared `synth`, `fpga`,
 and `verif` tops. Local simulation tops can be different. Libraries can
 omit tops. Vectra validates declared tops against the selected local inputs.
-
-## Migrating an existing manifest
-
-Move the common source paths and include and library paths into `filesets.rtl`.
-Move model and bench inputs into `filesets.models` and `filesets.testbench`.
-Create custom File Sets for alternative file lists and reference them from
-the targets that need them. Move defines and tops into those targets.
-The built-in names for synthesis and verification are `synth` and `verif`.
-Publish an updated component before resolving it from another project.

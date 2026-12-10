@@ -535,7 +535,7 @@ class Recipe(TechnologyLibraryRecipe):
         (gds.parent / "cells.sv").write_text("module cells; endmodule\n")
         (gds.parent / "a_support.sv").write_text("module support; endmodule\n")
         (rtl / "sources.yaml").write_text(
-            f"filesets:\n  rtl:\n    discover: ['{gds.parent / 'cells.sv'}', '{gds.parent}/*.sv']\n"
+            f"filesets:\n  rtl:\n    add: ['{gds.parent / 'cells.sv'}', '{gds.parent}/*.sv']\n"
         )
     else:
         (rtl / "cells.sv").write_text("module cells; endmodule\n")
@@ -748,7 +748,7 @@ def test_rtl_sources_prints_the_target_as_yaml_in_compilation_order(
 single_unit: true
 filesets:
   rtl:
-    discover: [rtl/prelude/config.vh, rtl/prelude/defines.svh, rtl, tb.sv]
+    add: [rtl/prelude/config.vh, rtl/prelude/defines.svh, rtl, tb.sv]
     exclude: [rtl/unused.sv]
     vlibs: [library]
 targets:

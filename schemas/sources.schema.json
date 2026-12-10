@@ -4,22 +4,6 @@
       "additionalProperties": false,
       "description": "A named group of source files with optional configuration alternatives.",
       "properties": {
-        "discover": {
-          "anyOf": [
-            {
-              "items": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Discover"
-        },
         "add": {
           "items": {
             "minLength": 1,
@@ -75,22 +59,6 @@
       "additionalProperties": false,
       "description": "Match one owning Conan option or a global EDA context value.",
       "properties": {
-        "discover": {
-          "anyOf": [
-            {
-              "items": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Discover"
-        },
         "add": {
           "items": {
             "minLength": 1,

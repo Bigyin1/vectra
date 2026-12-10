@@ -336,15 +336,13 @@ class _SourceSelection:
         single_unit: bool,
     ) -> dict[str, FileInputs]:
         if self.models:
-            models = FileSet(discover=[], add=list(map(str, self.models)))
-            return {"rtl": resolve_fileset(paths, "rtl", models, (), single_unit=single_unit)}
+            models = FileSet(add=list(map(str, self.models)))
+            return {"rtl": resolve_fileset(paths, models, (), single_unit=single_unit)}
         result = {}
         for name in self.configuration.filesets:
             definition = self.manifest.filesets.get(name) or FileSet()
             selectors = definition.selected(options, context, f"{ref}, File Set {name!r}")
-            result[name] = resolve_fileset(
-                paths, name, definition, selectors, single_unit=single_unit
-            )
+            result[name] = resolve_fileset(paths, definition, selectors, single_unit=single_unit)
         return result
 
 

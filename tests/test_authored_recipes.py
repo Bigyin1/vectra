@@ -43,7 +43,7 @@ def test_authored_rtl_recipe_is_exported_verbatim_and_reused_as_editable(
         {
             "conanfile.py": _RTL,
             "sources.yaml": """\
-filesets: {rtl: {discover: [design.sv]}}
+filesets: {rtl: {add: [design.sv]}}
 targets:
   synth:
     tops: [design_top]

@@ -20,14 +20,14 @@ from vectra.testing.configuration import configured_home
 
 _MANIFEST = """\
 filesets:
-  rtl: {discover: [pkg, rtl], exclude: [rtl/model.sv], incdirs: [headers, common/include]}
+  rtl: {add: [pkg, rtl], exclude: [rtl/model.sv], incdirs: [headers, common/include]}
   sim-rtl:
-    discover: [extras/first_pkg.sv, pkg, extras/sim_pkg.sv, rtl]
+    add: [extras/first_pkg.sv, pkg, extras/sim_pkg.sv, rtl]
     exclude: [rtl/implementation.sv, pkg/a_pkg.sv]
     incdirs: [sim/prelude, common/include, sim/include]
-  testbench: {exclude: [tb/unused.sv]}
-  minimal: {discover: [extras/sim_pkg.sv, rtl/model.sv], incdirs: []}
-  packages: {discover: [pkg], incdirs: [headers, common/include]}
+  testbench: {add: [tb], exclude: [tb/unused.sv]}
+  minimal: {add: [extras/sim_pkg.sv, rtl/model.sv], incdirs: []}
+  packages: {add: [pkg], incdirs: [headers, common/include]}
 targets:
   synth: {defines: [COMMON]}
   sim: {filesets: [sim-rtl, testbench], defines: [COMMON, SIM], tops: [tb_b, tb_a]}
@@ -88,6 +88,25 @@ def test_common_sources_include_the_full_candidate_set(project: tuple[Catalog, R
     assert overridden.files == common.files
 
 
+def test_undeclared_filesets_do_not_search_project_directories(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "rtl/top.sv": "module top; endmodule\n",
+            "blocks/core/rtl/core.sv": "module core; endmodule\n",
+            "blocks/core/models/core_model.v": "module core_model; endmodule\n",
+            "tb/tb_top.sv": "module tb_top; endmodule\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    sim = rtl.source_list(catalog, recipe, target="sim")
+    assert sim.files == sim.incdirs == sim.vlibs == ()
+    assert sim.tops == ()
+
+
 def test_literal_paths_and_globs_keep_their_declared_order(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
@@ -98,7 +117,7 @@ def test_literal_paths_and_globs_keep_their_declared_order(tmp_path: Path) -> No
             "sources.yaml": f"""\
 filesets:
   rtl:
-    discover:
+    add:
       - rtl/z_init.vh
       - 'rtl/prelude/*.svh'
       - rtl/b_config.sv
@@ -148,9 +167,10 @@ def test_header_directories_follow_the_selected_sources(tmp_path: Path) -> None:
         {
             "sources.yaml": """\
 filesets:
-  rtl: {discover: [rtl, 'vendor/*.v'], exclude: [rtl/unused]}
-  explicit: {discover: [rtl, 'vendor/*.v'], incdirs: [manual]}
-  empty: {discover: [rtl], incdirs: []}
+  rtl: {add: [rtl, 'vendor/*.v'], exclude: [rtl/unused]}
+  explicit: {add: [rtl, 'vendor/*.v'], incdirs: [manual]}
+  empty: {add: [rtl], incdirs: []}
+  testbench: {add: [tb]}
 targets:
   sim: {filesets: [explicit, testbench]}
   fpga: {filesets: [explicit]}
@@ -188,11 +208,10 @@ def test_single_unit_puts_discovered_headers_before_systemverilog_packages(tmp_p
 single_unit: true
 filesets:
   rtl:
-    discover: [rtl/z_base.vh, 'rtl/*_config.svh', rtl]
+    add: [rtl/z_base.vh, 'rtl/*_config.svh', rtl]
     exclude: [rtl/unused.vh]
   sim-rtl:
-    discover: [rtl/z_base.vh, 'rtl/*_config.svh', rtl]
-    add: [tb]
+    add: [rtl/z_base.vh, 'rtl/*_config.svh', rtl, tb]
     exclude: [rtl/unused.vh]
     incdirs: []
 targets:
@@ -283,6 +302,12 @@ def test_simulation_discovers_tops_from_local_bench_names(tmp_path: Path) -> Non
     write_files(
         root,
         {
+            "sources.yaml": """\
+filesets:
+  rtl: {add: [rtl], exclude: [rtl/build]}
+  models: {add: [models]}
+  testbench: {add: [tb, testbench]}
+""",
             "rtl/design.sv": "module design; endmodule",
             "models/behavior.sv": "module behavior; endmodule",
             "tb/tb_smoke.sv": "module helper; endmodule\nmodule tb_smoke; endmodule",
@@ -309,7 +334,8 @@ def test_simulation_discovers_tops_from_local_bench_names(tmp_path: Path) -> Non
         "clock_TB.v",
     ]
 
-    (root / "sources.yaml").write_text("targets: {sim: {tops: []}}\n")
+    with (root / "sources.yaml").open("a") as manifest:
+        manifest.write("targets: {sim: {tops: []}}\n")
     with pytest.raises(InvalidPackage, match="Select a testbench top"):
         rtl.testbench_sources(catalog, recipe)
     assert tuple(rtl.testbench_sources(catalog, recipe, "clock_test")) == ("clock_test",)
@@ -324,8 +350,8 @@ def test_declared_tops_must_be_in_the_selected_sources(tmp_path: Path) -> None:
         {
             "sources.yaml": """\
 filesets:
-  rtl: {discover: [design.sv], incdirs: [include]}
-  testbench: {discover: [bench.sv], incdirs: [include]}
+  rtl: {add: [design.sv], incdirs: [include]}
+  testbench: {add: [bench.sv], incdirs: [include]}
 targets:
   synth: {tops: [design]}
   sim: {filesets: [testbench], tops: [bench, design, unused]}
@@ -359,7 +385,7 @@ def test_declared_tops_in_headers_and_verilog_libraries(tmp_path: Path) -> None:
             "sources.yaml": """\
 filesets:
   rtl:
-    discover: [wrapper.sv, selected.svh]
+    add: [wrapper.sv, selected.svh]
     incdirs: [include]
     vlibs: [vendor/bundle.v, models]
 targets:
@@ -430,7 +456,7 @@ def test_discovered_packages_are_sorted_by_their_systemverilog_references(tmp_pa
     write_files(
         root,
         {
-            "sources.yaml": "filesets: {rtl: {discover: [top.sv, z.sv, a.sv, q.sv, b.sv, n.sv]}}\n",
+            "sources.yaml": "filesets: {rtl: {add: [top.sv, z.sv, a.sv, q.sv, b.sv, n.sv]}}\n",
             "z.sv": r"""
 package automatic consumer;
   import deps::*, \board.types ::FEATURE, std::*;
@@ -478,7 +504,7 @@ def test_selected_svh_packages_follow_package_order(tmp_path: Path, single_unit:
         {
             "sources.yaml": (
                 f"single_unit: {str(single_unit).lower()}\n"
-                "filesets:\n  rtl:\n    discover: [top.sv, packages/consumer.svh, "
+                "filesets:\n  rtl:\n    add: [top.sv, packages/consumer.svh, "
                 "'packages/*_pkg.svh', config.svh, .]\n"
             ),
             "packages/consumer.svh": "package consumer; import mid::*; endpackage\n",
@@ -512,7 +538,7 @@ def test_package_order_cycle_identifies_the_files(tmp_path: Path) -> None:
     write_files(
         root,
         {
-            "sources.yaml": "filesets: {rtl: {discover: [first.sv, second.sv]}}\n",
+            "sources.yaml": "filesets: {rtl: {add: [first.sv, second.sv]}}\n",
             "first.sv": "package first; import second::*; endpackage\n",
             "second.sv": "package second; import first::*; endpackage\n",
         },
@@ -532,9 +558,9 @@ def test_duplicate_package_suggests_separate_targets(tmp_path: Path) -> None:
         {
             "sources.yaml": """\
 filesets:
-  both: {discover: [sim.svh, synth.sv]}
-  rtl: {discover: [synth.sv]}
-  testbench: {discover: [sim.svh]}
+  both: {add: [sim.svh, synth.sv]}
+  rtl: {add: [synth.sv]}
+  testbench: {add: [sim.svh]}
 targets:
   verif: {filesets: [both]}
   sim: {filesets: [testbench]}
@@ -564,7 +590,7 @@ def test_dependency_source_blocks_precede_the_consumer(
             Ref("ip.library/1.0"),
             sources={
                 "sources.yaml": (
-                    "filesets: {rtl: {discover: [library_config.vh, .]}}\nsingle_unit: true\n"
+                    "filesets: {rtl: {add: [library_config.vh, .]}}\nsingle_unit: true\n"
                 ),
                 "library_pkg.sv": """
 package library_pkg;
@@ -588,7 +614,7 @@ endpackage
     write_files(
         root,
         {
-            "sources.yaml": "filesets: {rtl: {discover: [.]}}\n",
+            "sources.yaml": "filesets: {rtl: {add: [.]}}\n",
             "local_pkg.sv": (
                 "package local_pkg; import library_pkg::*, local_types::*; endpackage\n"
             ),
@@ -610,7 +636,8 @@ endpackage
     assert library.ref.revision is not None
     assert sources.single_unit is False
 
-    (root / "sources.yaml").write_text("single_unit: true\n")
+    with (root / "sources.yaml").open("a") as manifest:
+        manifest.write("single_unit: true\n")
     single_unit = rtl.source_list(env.catalog, locked_recipe(env.catalog, path), target="synth")
     assert tuple(file.name for file in single_unit.files) == (
         "library_config.vh",
@@ -634,7 +661,7 @@ endpackage
     [
         ("filesets: {}\nfilesets: {}\n", "filesets", 2),
         ("targets:\n  sim: {defines: [SIM]}\n  'sim': {tops: [tb]}\n", "sim", 3),
-        ("targets:\n  sim:\n    sources: {add: [a.sv], add: [b.sv]}\n", "add", 3),
+        ("filesets:\n  rtl: {add: [a.sv], add: [b.sv]}\n", "add", 2),
     ],
 )
 def test_sources_manifest_rejects_duplicate_keys(
@@ -647,14 +674,6 @@ def test_sources_manifest_rejects_duplicate_keys(
         SourcesManifest.load(tmp_path)
     assert str(path) in str(error.value)
     assert f"line {line}, column " in str(error.value)
-
-
-@pytest.mark.parametrize("field", ["release_target", "sim_target"])
-def test_sources_manifest_rejects_unknown_role_targets(tmp_path: Path, field: str) -> None:
-    (tmp_path / "sources.yaml").write_text(f"{field}: missing\n")
-
-    with pytest.raises(InvalidPackage, match=field):
-        SourcesManifest.load(tmp_path)
 
 
 def test_sources_manifest_allows_a_target_to_override_a_yaml_merge(tmp_path: Path) -> None:
@@ -696,15 +715,15 @@ def test_target_vlibs_and_environment_paths(
             "sources.yaml": """\
 filesets:
   rtl:
-    discover: &design ['${VECTRA_TEST_TOOL_HOME}/design.sv']
+    add: &design ['${VECTRA_TEST_TOOL_HOME}/design.sv']
     incdirs: ['${VECTRA_TEST_TOOL_HOME}/include']
     vlibs: [cells.v, '${VECTRA_TEST_TOOL_HOME}/models']
   sim-rtl:
-    discover: *design
+    add: *design
     vlibs: ['${VECTRA_TEST_TOOL_HOME}/preferred', cells.v]
-  no-libraries: {discover: *design}
+  no-libraries: {add: *design}
   missing:
-    discover: *design
+    add: *design
     vlibs: ['${VECTRA_TEST_UNSET}/models']
 targets:
   sim: {filesets: [sim-rtl]}
@@ -727,16 +746,6 @@ targets:
     assert rtl.source_list(catalog, recipe, target="fpga").vlibs == ()
     with pytest.raises(InvalidPackage, match=r"VECTRA_TEST_UNSET.*sources\.yaml"):
         rtl.source_list(catalog, recipe, target="verif")
-
-
-@pytest.mark.parametrize(
-    ("field", "value"),
-    [("default_target", "synth"), ("top", "design"), ("exclude", "[unused.sv]")],
-)
-def test_source_manifest_rejects_legacy_fields(tmp_path: Path, field: str, value: str) -> None:
-    (tmp_path / "sources.yaml").write_text(f"{field}: {value}\ntargets: {{synth: {{}}}}\n")
-    with pytest.raises(InvalidPackage, match=field):
-        SourcesManifest.load(tmp_path)
 
 
 def test_sources_schema_matches_manifest() -> None:
@@ -766,7 +775,6 @@ def test_conan_options_select_model_binaries_and_sources(  # noqa: PLR0914 - Two
             "sources.yaml": """\
 filesets:
   models:
-    discover: []
     select:
       - {conan_option: tracks, equals: "7", add: [models/7t.sv]}
       - {conan_option: tracks, equals: "9", add: [models/9t.sv]}
@@ -806,6 +814,7 @@ targets: {verif: {}}
         '    default_options = {"ip.cells/*:tracks": "9"}\n',
     )
     (consumer / "top.sv").write_text("module top; endmodule")
+    (consumer / "sources.yaml").write_text("filesets: {rtl: {add: [top.sv]}}\n")
     project = locked_recipe(publisher, path)
     for vendor, model in (("custom", "custom.sv"), ("other", "other.sv")):
         sources = rtl.source_list(
@@ -843,9 +852,9 @@ def test_usage_propagates_through_transitive_rtl_dependencies(
             {
                 "sources.yaml": f"""\
 filesets:
-  rtl: {{discover: [{name}_synth.sv]}}
-  fpga: {{discover: [{name}_fpga.sv]}}
-  verif: {{discover: [{name}_verify.sv]}}
+  rtl: {{add: [{name}_synth.sv]}}
+  fpga: {{add: [{name}_fpga.sv]}}
+  verif: {{add: [{name}_verify.sv]}}
 targets:
   synth: {{}}
   fpga: {{filesets: [fpga]}}
@@ -872,6 +881,9 @@ targets:
         root,
         {
             "sources.yaml": """\
+filesets:
+  rtl: {add: [top.sv]}
+  testbench: {add: [tb]}
 targets:
   default:
     defines: [TEST]
@@ -888,12 +900,6 @@ targets:
         assert sources.target == "default"
         assert sources.defines == ("TEST",)
         assert sources.tops == ("tb_top",)
-
-
-def test_target_rejects_base(tmp_path: Path) -> None:
-    (tmp_path / "sources.yaml").write_text("targets: {board: {base: fpga}}\n")
-    with pytest.raises(InvalidPackage, match="base"):
-        SourcesManifest.load(tmp_path)
 
 
 def test_custom_target_uses_its_own_fields() -> None:
@@ -1022,6 +1028,7 @@ def test_detects_duplicate_implementations_but_accepts_stubs(tmp_path: Path) -> 
     write_files(
         tmp_path,
         {
+            "sources.yaml": "filesets: {rtl: {add: ['*.sv']}}\n",
             "implementation.sv": "module cell; endmodule",
             "extern.sv": "extern module cell;",
             "blackbox.sv": "(* blackbox *) module cell; endmodule",

@@ -1,3 +1,6 @@
+filesets:
+  rtl: {add: [sram_256x32.sv]}
+
 targets:
   synth:
     tops: [sram_256x32]

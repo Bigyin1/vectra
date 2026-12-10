@@ -37,7 +37,7 @@ def _publish_techlib(catalog: Catalog, directory: Path, shared: Path) -> Ref:
     rtl.mkdir()
     (rtl / "sources.yaml").write_text(f"""filesets:
   rtl:
-    discover: [support.sv, '{shared / "stdcells.sv"}']
+    add: [support.sv, '{shared / "stdcells.sv"}']
     incdirs: ['{shared / "include"}']
 """)
     (rtl / "support.sv").write_text("module support; endmodule\n")
@@ -71,6 +71,7 @@ def test_external_library_models_participate_in_the_source_list(
         root, Ref("demo.test/1.0"), '    requires_packages = ("demo.techlib.tech.library/1.0",)\n'
     )
     (root / "top.sv").write_text("module top; stdcells cells(); endmodule\n")
+    (root / "sources.yaml").write_text("filesets: {rtl: {add: [top.sv]}}\n")
     project = locked_recipe(reader, path)
     package = reader.get_result(techlib, techlib.without_revision())
     assert RtlPackage(package).component_kind is ComponentKind.TECHLIB
@@ -108,7 +109,7 @@ def test_technology_library_models_can_come_from_git(
     write_files(
         directory,
         {
-            "sources.yaml": "filesets: {rtl: {discover: [rtl/cells.sv]}}\n",
+            "sources.yaml": "filesets: {rtl: {add: [rtl/cells.sv]}}\n",
             "rtl/cells.sv": model,
             "timing.lib": "timing",
         },
@@ -238,7 +239,7 @@ def test_external_memory_model_with_a_manifest(
     manifest = path.parent / "rtl/sources.yaml"
     manifest.parent.mkdir()
     manifest.write_text(f"""filesets:
-  rtl: {{discover: ['{model}']}}
+  rtl: {{add: ['{model}']}}
 single_unit: true
 targets:
   synth:
@@ -300,8 +301,7 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
         path.parent,
         {
             "rtl/sources.yaml": (
-                "filesets:\n  rtl:\n    discover: []\n"
-                "    vlibs: ['${VECTRA_TEST_EDA_HOME}/models']\n"
+                "filesets:\n  rtl:\n    vlibs: ['${VECTRA_TEST_EDA_HOME}/models']\n"
             )
         },
     )
@@ -318,7 +318,7 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
         root,
         {
             "sources.yaml": (
-                "filesets:\n  rtl:\n    discover: [top.sv]\n"
+                "filesets:\n  rtl:\n    add: [top.sv]\n"
                 "    vlibs: ['${VECTRA_TEST_EDA_HOME}/models']\n"
             ),
             "top.sv": "module top; leaf dut(); endmodule\n",
