@@ -6,7 +6,6 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from conan.api.output import ConanOutput  # type: ignore[import-untyped]
 from conan.api.subapi.lockfile import LockfileAPI  # type: ignore[import-untyped]
 from conan.errors import ConanException  # type: ignore[import-untyped]
 
@@ -14,6 +13,7 @@ from ...api.errors import CatalogError, NotFound
 from ..types import NativeGraph, NativePackage, declared_requirements
 from . import registry, workspace
 from .commands import ConanCommands
+from .output import conan_detail, conan_output
 
 if TYPE_CHECKING:
     from ..recipe import Repository
@@ -117,15 +117,14 @@ class ConanClient(ConanCommands):
 
     def save_lockfile(self, graph: NativeGraph, output: Path) -> None:
         """Let Conan create an opaque lockfile from an already resolved graph."""
-        level = ConanOutput.get_output_level()
         try:
-            ConanOutput.set_output_level(ConanOutput.valid_log_levels()["quiet"])
-            lockfile = LockfileAPI.update_lockfile(None, graph, clean=True)
-            LockfileAPI.save_lockfile(lockfile, str(output))
+            with conan_output():
+                lockfile = LockfileAPI.update_lockfile(None, graph, clean=True)
+                LockfileAPI.save_lockfile(lockfile, str(output))
         except (ConanException, OSError) as error:
-            raise CatalogError(f"Could not save dependency lockfile {output}") from error
-        finally:
-            ConanOutput.set_output_level(level)
+            raise CatalogError(
+                f"Could not save dependency lockfile {output}: {conan_detail(error)}"
+            ) from error
 
     def export_package(
         self, path: Path, *, lockfile: Path | None = None, output: Path | None = None

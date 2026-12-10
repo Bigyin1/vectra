@@ -216,6 +216,117 @@ def _commit_stage_lock(app: Typer, home: Path, recipe: Path, team: str) -> None:
     git_commit(checkout, {str(lockfile.relative_to(checkout)): lockfile.read_bytes()}, push=True)
 
 
+@pytest.mark.parametrize("initialized", [False, True], ids=["fresh-home", "cache-without-profile"])
+def test_rtl_lock_reports_missing_profile_in_the_selected_home(
+    stub_clis: dict[str, Typer], tmp_path: Path, *, initialized: bool
+) -> None:
+    home = tmp_path / "conan"
+    if initialized:
+        configured_home(home)
+        (home / "profiles/default").unlink()
+    recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.lint/1.0"))
+    result = CliRunner().invoke(stub_clis["rtl"], ["--conan-home", str(home), "lock", str(recipe)])
+    assert result.exit_code == 1, (result.output, result.exception)
+    assert result.stdout == ""
+    assert "Could not create the dependency lockfile" in result.stderr
+    assert f"default build profile '{home / 'profiles/default'}' doesn't exist" in result.stderr
+    assert "conan profile detect" in result.stderr
+    assert not recipe.with_name("conan.lock").exists()
+    assert not (home / "profiles/default").exists()
+
+
+@pytest.mark.parametrize("separate_profiles", [False, True], ids=["default", "separate-host-build"])
+def test_rtl_lock_and_lint_use_the_configured_profiles(
+    stub_clis: dict[str, Typer], tmp_path: Path, *, separate_profiles: bool
+) -> None:
+    home = configured_home(tmp_path / "conan")
+    profiles = home / "profiles"
+    if separate_profiles:
+        profile = (profiles / "default").read_text()
+        (profiles / "default").unlink()
+        (profiles / "host").write_text(profile.replace("Release", "Debug"))
+        (profiles / "build").write_text(profile)
+        (home / "global.conf").write_text(
+            "core:default_profile=host\ncore:default_build_profile=build\n"
+        )
+    before = {path.name: path.read_bytes() for path in profiles.iterdir()}
+    recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.lint/1.0"))
+    write_files(
+        recipe.parent,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [top.sv]}}\ntargets: {lint: {tops: [top]}}\n",
+            "top.sv": "module top; endmodule\n",
+        },
+    )
+    app = stub_clis["rtl"]
+    flags = ["--conan-home", str(home)]
+    lock = CliRunner().invoke(app, [*flags, "lock", str(recipe)])
+    assert lock.exit_code == 0, (lock.output, lock.exception)
+    lint = CliRunner().invoke(app, [*flags, "lint", "--recipe", str(recipe)])
+    assert lint.exit_code == 0, (lint.output, lint.exception)
+    assert json.loads(lint.stdout)["sources"] == ["top.sv"]
+    assert {path.name: path.read_bytes() for path in profiles.iterdir()} == before
+
+
+def test_rtl_lint_reports_a_broken_profile_include_even_in_quiet_mode(
+    stub_clis: dict[str, Typer], tmp_path: Path
+) -> None:
+    home = configured_home(tmp_path / "conan")
+    recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.lint/1.0"))
+    locked_recipe(Catalog(home), recipe)
+    (home / "profiles/host").write_text("include(missing-host-base)\n")
+    (home / "global.conf").write_text("core:default_profile=host\n")
+    result = CliRunner().invoke(
+        stub_clis["rtl"],
+        ["--conan-home", str(home), "--log-level", "quiet", "lint", "--recipe", str(recipe)],
+    )
+    assert result.exit_code == 1, (result.output, result.exception)
+    assert result.stdout == ""
+    assert "Could not resolve dependencies" in result.stderr
+    assert f"Error reading '{home / 'profiles/host'}' profile" in result.stderr
+    assert "Profile not found: missing-host-base" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("flag", "environment"),
+    [
+        (None, None),
+        ("quiet", None),
+        ("warning", None),
+        ("status", None),
+        ("debug", None),
+        ("quiet", "status"),
+    ],
+)
+def test_lock_uses_the_global_log_level_and_keeps_stdout_machine_readable(
+    stub_clis: dict[str, Typer],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    flag: str | None,
+    environment: str | None,
+) -> None:
+    monkeypatch.delenv("CONAN_LOG_LEVEL", raising=False)
+    if environment is not None:
+        monkeypatch.setenv("CONAN_LOG_LEVEL", environment)
+    home = configured_home(tmp_path / "conan")
+    recipe = write_rtl_recipe(
+        tmp_path / "project",
+        Ref("demo.dotted/1.0"),
+        '    def configure(self):\n        self.output.warning("Independent recipe warning")\n',
+    )
+    options = ["--log-level", flag] if flag is not None else []
+    result = CliRunner().invoke(
+        stub_clis["rtl"], ["--conan-home", str(home), *options, "lock", str(recipe)]
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert result.stdout == f"{recipe.with_name('conan.lock')}\n"
+    effective = environment or flag or "warning"
+    assert ("Independent recipe warning" in result.stderr) is (effective != "quiet")
+    assert ("Computing dependency graph" in result.stderr) is (effective in {"status", "debug"})
+    assert "Name containing special chars" not in result.stderr
+
+
 def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) -> None:
     reader = Catalog(home)
     rtl_recipe_path = projects / "soc/rtl/conanfile.py"
@@ -770,7 +881,7 @@ targets:
         },
     )
     locked_recipe(Catalog(home), recipe)
-    command = ["--conan-home", str(home), "sources"]
+    command = ["--conan-home", str(home), "--log-level", "debug", "sources"]
     args = [*command, "--recipe", str(recipe), "--target"]
     runner = CliRunner()
     result = runner.invoke(stub_clis["rtl"], [*command, "--recipe", str(recipe)])

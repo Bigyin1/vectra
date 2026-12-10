@@ -12,16 +12,122 @@ import pytest
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish, registry_refs
 from tests.graph_helpers import Graph
-from tests.helpers import local_record
+from tests.helpers import local_record, write_rtl_recipe
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.records import Record, Ref
+from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
 
 
 class _Profile(Protocol):
     settings: Mapping[str, str]
+
+
+def test_clean_conan_home_needs_profiles_only_for_dependency_resolution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("CONAN_HOME", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    catalog = Catalog()
+    home = tmp_path / ".conan2"
+    assert catalog._client.home == home
+    ref = Ref("ip.consumer/1.0")
+    recipe = write_rtl_recipe(tmp_path / "project", ref)
+    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace.init()
+    workspace.add(recipe.parent)
+    assert workspace.members == {ref: recipe.parent}
+    assert catalog.read_recipe(recipe)._package_ref == ref
+
+    lock = recipe.with_name("conan.lock")
+    lock.write_bytes(b"previous lock contents\n")
+    with pytest.raises(CatalogError, match="Could not create the dependency lockfile") as caught:
+        catalog._client.create_lockfile(recipe)
+    assert f"default build profile '{home / 'profiles/default'}' doesn't exist" in str(caught.value)
+    assert "conan profile detect" in str(caught.value)
+    assert lock.read_bytes() == b"previous lock contents\n"
+    assert not (home / "profiles/default").exists()
+
+
+def test_profile_environment_overrides_global_defaults(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = configured_home(tmp_path / "home")
+    default = home / "profiles/default"
+    content = default.read_text()
+    default.unlink()
+    (home / "profiles/host").write_text(content.replace("Release", "Debug"))
+    (home / "profiles/build").write_text(content)
+    (home / "global.conf").write_text(
+        "core:default_profile=missing-host\ncore:default_build_profile=missing-build\n"
+    )
+    monkeypatch.setenv("CONAN_DEFAULT_PROFILE", "host")
+    monkeypatch.setenv("CONAN_DEFAULT_BUILD_PROFILE", "build")
+    profiles = cast(Mapping[str, _Profile], Catalog(home)._client.run("profile", "show"))
+    assert profiles["host"].settings["build_type"] == "Debug"
+    assert profiles["build"].settings["build_type"] == "Release"
+    assert not default.exists()
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (None, r"default host profile '.*profiles/project-host' doesn't exist"),
+        ("include(missing-profile)\n", r"Profile not found: missing-profile"),
+        ("[settings]\nos=NotAnOS\n", r"Invalid setting 'NotAnOS'"),
+    ],
+)
+def test_profile_errors_identify_the_selected_host_profile(
+    tmp_path: Path, content: str | None, message: str
+) -> None:
+    home = configured_home(tmp_path / "home")
+    (home / "global.conf").write_text("core:default_profile=project-host\n")
+    if content is not None:
+        (home / "profiles/project-host").write_text(content)
+    recipe = write_rtl_recipe(tmp_path / "project", Ref("ip.consumer/1.0"))
+    with pytest.raises(CatalogError, match=message) as caught:
+        Catalog(home)._client.graph(recipe)
+    assert type(caught.value) is CatalogError
+
+
+def test_unknown_explicit_remote_is_named_in_lock_error(tmp_path: Path) -> None:
+    home = configured_home(tmp_path / "home")
+    recipe = write_rtl_recipe(tmp_path / "project", Ref("ip.consumer/1.0"))
+    with pytest.raises(CatalogError, match=r"Remote 'unknown'.*disabled"):
+        Catalog(home, remote="unknown")._client.create_lockfile(recipe)
+    assert not recipe.with_name("conan.lock").exists()
+
+
+def test_missing_cached_recipe_reports_the_requirement_and_its_consumer(tmp_path: Path) -> None:
+    home = configured_home(tmp_path / "home")
+    recipe = write_rtl_recipe(
+        tmp_path / "project",
+        Ref("ip.consumer/1.0"),
+        '    requires_packages = ("ip.missing/1.0",)\n',
+    )
+    with pytest.raises(CatalogError, match=r"ip.missing/1.0.*Required by 'ip.consumer/1.0'"):
+        Catalog(home)._client.graph(recipe)
+
+
+def test_malformed_conanrc_is_reported_as_a_catalog_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / ".conanrc").write_text("invalid line\n")
+    with pytest.raises(CatalogError, match=r"initialize the Conan client home") as caught:
+        Catalog()
+    assert isinstance(caught.value.__cause__, ValueError)
+
+
+def test_explicit_conan_home_must_be_a_directory(tmp_path: Path) -> None:
+    home = tmp_path / "file"
+    home.write_text("user data\n")
+    with pytest.raises(CatalogError, match=r"initialize the Conan client home.*file"):
+        Catalog(home)
+    assert home.read_text() == "user data\n"
 
 
 def test_configured_profile_defaults_are_used_without_rewriting(*, catalog: Catalog) -> None:

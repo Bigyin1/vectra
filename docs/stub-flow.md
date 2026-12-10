@@ -187,6 +187,22 @@ and selected remote. It resolves the recipe afresh and writes `conan.lock`
 next to it. A configured remote is checked for current revisions. A Flow can
 register the same command with `vectra.tools.cli.add_lock_command(app)`.
 
+Conan selects the host and build profiles from `global.conf` or from
+`CONAN_DEFAULT_PROFILE` and `CONAN_DEFAULT_BUILD_PROFILE`. If a fresh cache
+needs a default profile, run `conan profile detect` with the same Conan home.
+Commands such as `workspace init` and `workspace list` can run before a
+profile is configured. Failed dependency resolution reports the cause from
+Conan and leaves the existing lockfile in place.
+
+Use the global `--log-level` option before the subcommand. `warning` is the
+default. `quiet` suppresses routine Conan output, while `status` and `debug`
+show more detail. `CONAN_LOG_LEVEL` takes precedence, as in Conan. Conan logs
+go to stderr, so commands such as `sources` can still be piped into other tools.
+
+```sh
+vectra-stub-rtl --log-level debug lock
+```
+
 Publish the technology library first, then prepare the SRAM lockfiles so they
 pin its published revision. The technology example uses `track_sources = True`.
 Commit its `sources.yaml`, RTL models, and lockfile to a Git checkout with a

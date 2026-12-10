@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from enum import Enum
 from functools import partial
 from pathlib import Path
 from typing import Annotated, cast
 
 import typer
 
+from .._internal.client.output import conan_log_level
 from .._internal.rtl.report import source_list_yaml
 from ..api.catalog import Catalog
 from ..api.errors import CatalogError, InvalidPackage
@@ -18,6 +20,29 @@ from ..api.records import Ref
 from ..api.rtl import BuildContext, source_list
 from ..api.workspace import Workspace
 from ._completion import RtlEdaVendor, RtlTarget, RtlTop
+
+
+class _LogLevel(str, Enum):
+    QUIET = "quiet"
+    WARNING = "warning"
+    STATUS = "status"
+    DEBUG = "debug"
+
+
+def _set_log_level(ctx: typer.Context, value: _LogLevel | None) -> _LogLevel | None:
+    if value is not None and not ctx.resilient_parsing:
+        ctx.with_resource(conan_log_level(value.value))
+    return value
+
+
+LogLevelOption = Annotated[
+    _LogLevel | None,
+    typer.Option(
+        "--log-level",
+        callback=_set_log_level,
+        help="Conan log level. Defaults to warning. CONAN_LOG_LEVEL takes precedence.",
+    ),
+]
 
 ProjectDir = Annotated[Path, typer.Option(help="Project containing conanws.yml.")]
 SourceDirectory = Annotated[
@@ -153,7 +178,10 @@ def create_workspace_app(*, catalog_factory: Callable[[], Catalog] = Catalog) ->
 
     @app.callback()
     def configure(
-        ctx: typer.Context, conan_home: Path | None = None, remote: str | None = None
+        ctx: typer.Context,
+        conan_home: Path | None = None,
+        remote: str | None = None,
+        _log_level: LogLevelOption = None,
     ) -> None:
         ctx.obj = (
             catalog_factory
@@ -170,6 +198,7 @@ def create_workspace_app(*, catalog_factory: Callable[[], Catalog] = Catalog) ->
 
 
 __all__ = [
+    "LogLevelOption",
     "RecipeOption",
     "RtlEdaVendor",
     "RtlTarget",

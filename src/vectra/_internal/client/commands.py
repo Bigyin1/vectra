@@ -23,6 +23,10 @@ from conan.internal.graph.graph_error import (  # type: ignore[import-untyped]
 
 from ...api.errors import CatalogError, Conflict, InvalidPackage, NotFound
 from ..types import NativeBinaryReference, NativeGraph, NativePackage, NativeReference
+from .output import conan_detail, conan_output
+
+_MISSING_REFERENCE = (ConanReferenceDoesNotExistInDB, NotFoundException)
+_PACKAGE_ERRORS = (*_MISSING_REFERENCE, GraphMissingError)
 
 
 class _Commands(Protocol):
@@ -80,25 +84,31 @@ class ConanCommands:
     """Use one Conan home and remote for the lifetime of a Vectra client."""
 
     def __init__(self, home: Path | None, remote: str | None, timeout: float) -> None:
-        if home is not None:
-            self.home = home.expanduser().resolve()
-        else:
-            try:
-                self.home = Path(cast(_API, ConanAPI()).home_folder).resolve()
-            except (ConanException, OSError) as error:
-                raise CatalogError("Could not locate the client home directory") from error
-        self.remote = self._configured_remote(remote)
+        try:
+            folder = str(home.expanduser().resolve()) if home is not None else None
+            with conan_output():
+                api = cast(_API, ConanAPI(cache_folder=folder))
+            self.home = Path(api.home_folder).resolve()
+        except (ConanException, OSError, ValueError) as error:
+            requested = f" at {home}" if home is not None else ""
+            raise CatalogError(
+                f"Could not initialize the Conan client home{requested}: {conan_detail(error)}"
+            ) from error
+        self.remote = self._configured_remote(api, remote)
         self.timeout = timeout
 
     @property
     def cache_directory(self) -> Path:
         try:
-            storage = self._api().config.get(
-                "core.cache:storage_path", default=str(self.home / "p")
-            )
+            with conan_output():
+                storage = self._api().config.get(
+                    "core.cache:storage_path", default=str(self.home / "p")
+                )
             return Path(storage).expanduser().resolve()
         except (ConanException, OSError) as error:
-            raise CatalogError("Could not locate package storage") from error
+            raise CatalogError(
+                f"Could not locate package storage: {conan_detail(error)}"
+            ) from error
 
     @property
     def source_args(self) -> tuple[str, ...]:
@@ -109,24 +119,35 @@ class ConanCommands:
         try:
             return self._execute(arguments, workspace=workspace)
         except GraphConflictError as exc:
-            raise Conflict("Dependency requirements conflict") from exc
+            raise Conflict(f"Dependency requirements conflict: {conan_detail(exc)}") from exc
         except GraphLoopError as exc:
-            raise InvalidPackage("Dependency graph contains a cycle") from exc
+            raise InvalidPackage(f"Dependency graph contains a cycle: {conan_detail(exc)}") from exc
+        except _PACKAGE_ERRORS as exc:
+            if isinstance(exc, _MISSING_REFERENCE) or isinstance(
+                exc.__cause__ or exc.__context__, _MISSING_REFERENCE
+            ):
+                raise NotFound(f"A required package is unavailable: {conan_detail(exc)}") from exc
+            raise self._command_error(arguments, exc) from exc
         except (ConanException, OSError) as exc:
             raise self._command_error(arguments, exc) from exc
 
     def _command_error(self, arguments: tuple[str, ...], error: Exception) -> CatalogError:
-        message = str(error)
+        message = conan_detail(error)
         if message.startswith("Lockfile doesn't exist:"):
             return InvalidPackage(message)
         if "not in lockfile" in message:
-            return InvalidPackage("Recipe dependency is absent from its lockfile")
+            return InvalidPackage(f"Recipe dependency is absent from its lockfile: {message}")
         if "Duplicated requirement:" in message:
-            return InvalidPackage("Duplicate dependency")
-        if "not found" in message.lower():
-            return NotFound("A required package is unavailable")
+            return InvalidPackage(f"Duplicate dependency: {message}")
+        # Conan's download filters use a plain exception for these exact misses.
+        if (
+            arguments[0] == "download"
+            and message.startswith(("Recipe revision '", "Package ID '", "Package revision '"))
+            and message.endswith("' not found")
+        ):
+            return NotFound(f"A required package is unavailable: {message}")
         operation = {
-            "graph": "resolve dependencies; check the package requirements and profile",
+            "graph": "resolve dependencies",
             "install": "retrieve package contents",
             "download": "retrieve package metadata",
             "upload": "publish the package",
@@ -137,7 +158,9 @@ class ConanCommands:
             "cache": "locate cached package data",
             "workspace": "update the workspace",
         }.get(arguments[0], "complete the requested package operation")
-        return CatalogError(f"Could not {operation}")
+        return CatalogError(
+            f"Could not {operation}: {message}" if message else f"Could not {operation}"
+        )
 
     @property
     def _core_config(self) -> tuple[str, str]:
@@ -154,13 +177,13 @@ class ConanCommands:
         return cast(_API, conan)
 
     def _execute(self, arguments: tuple[str, ...], *, workspace: Path | None = None) -> object:
-        conan = self._api(workspace)
-        Cli(conan).add_commands()
-        try:
+        with conan_output() as verbosity:
+            conan = self._api(workspace)
+            Cli(conan).add_commands()
             result = conan.command.run(
                 [
                     *arguments,
-                    "-vquiet",
+                    f"-v{verbosity}",
                     "-cc",
                     self._core_config[0],
                     "-cc",
@@ -168,45 +191,42 @@ class ConanCommands:
                 ],
                 raise_on_errors=False,
             )
-        except (NotFoundException, ConanReferenceDoesNotExistInDB) as exc:
-            raise NotFound("A required package is unavailable") from exc
         if isinstance(result, Mapping):
             if "graph" in result:
-                self._check_graph(cast(NativeGraph, result["graph"]))
-            if result.get("conan_error") is not None:
-                raise ConanException(str(result["conan_error"]))
+                cast(NativeGraph, result["graph"]).report_graph_error()
+            error = result.get("conan_error")
+            if isinstance(error, Exception):
+                raise error
+            if error:
+                raise ConanException(str(error))
         return result
-
-    def _check_graph(self, graph: NativeGraph) -> None:
-        try:
-            graph.report_graph_error()
-        except GraphMissingError as exc:
-            if isinstance(exc.__context__, (NotFoundException, ConanReferenceDoesNotExistInDB)):
-                raise NotFound("A required package is unavailable") from exc
-            if "not found" in exc.missing_error.lower():
-                raise NotFound("A required package is unavailable") from exc
-            raise
 
     def inspect_recipe(self, path: Path) -> NativePackage:
         """Load a Conan recipe without resolving its dependencies."""
         try:
-            api = ConanAPI(cache_folder=str(self.home))
-            return cast(NativePackage, api.local.inspect(str(path), remotes=[], lockfile=None))
+            with conan_output():
+                api = ConanAPI(cache_folder=str(self.home))
+                return cast(NativePackage, api.local.inspect(str(path), remotes=[], lockfile=None))
         except (ConanException, OSError) as exc:
-            raise CatalogError(f"Could not inspect Conan recipe {path}: {exc}") from exc
+            raise CatalogError(
+                f"Could not inspect Conan recipe {path}: {conan_detail(exc)}"
+            ) from exc
 
     def require_remote(self) -> str:
         if self.remote is None:
             raise CatalogError("Publish requires a configured registry remote")
         return self.remote
 
-    def _configured_remote(self, requested: str | None) -> str | None:
+    def _configured_remote(self, api: _API, requested: str | None) -> str | None:
         if requested is not None:
             return requested
         try:
-            remotes = cast(_API, ConanAPI(cache_folder=str(self.home))).remotes.list()
+            with conan_output():
+                remotes = api.remotes.list()
         except (ConanException, OSError) as exc:
-            raise CatalogError("Could not read registry configuration") from exc
+            raise CatalogError(
+                f"Could not read registry configuration in {self.home}: {conan_detail(exc)}"
+            ) from exc
         if len(remotes) > 1:
             names = ", ".join(remote.name for remote in remotes)
             raise CatalogError(f"Multiple enabled registry remotes ({names}); specify remote=...")

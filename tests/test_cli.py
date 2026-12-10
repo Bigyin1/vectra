@@ -251,7 +251,7 @@ def test_dotted_editable_names_are_quiet_during_workspace_reads(
     monkeypatch.chdir(project)
 
     app = create_workspace_app(catalog_factory=lambda: catalog)
-    result = runner.invoke(app, ["list"])
+    result = runner.invoke(app, ["--log-level", "debug", "list"])
     assert result.exit_code == 0, result.output
     assert result.stdout == f"{ref}\t{package}\n"
     assert "Name containing special chars" not in result.stderr
@@ -260,6 +260,20 @@ def test_dotted_editable_names_are_quiet_during_workspace_reads(
     assert catalog.get_with_sources(ref).is_editable
     assert "Name containing special chars" not in capsys.readouterr().err
     assert ConanOutput.get_output_level() == LEVEL_WARNING
+
+
+def test_conan_output_settings_are_restored_after_a_failed_command(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    app = create_workspace_app(catalog_factory=lambda: catalog)
+    (tmp_path / "conanws.yml").write_text("packages: [\n")
+    original_level = ConanOutput.get_output_level()
+    original_warning = ConanOutput.warning
+    result = runner.invoke(app, ["--log-level", "debug", "list", "--project-dir", str(tmp_path)])
+    assert result.exit_code == 1, result.output
+    assert "Could not read the workspace" in result.stderr
+    assert result.stdout == ""
+    assert ConanOutput.get_output_level() == original_level
+    assert ConanOutput.warning is original_warning
 
 
 @pytest.mark.conan_remote
