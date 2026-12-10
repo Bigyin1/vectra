@@ -258,12 +258,15 @@ def test_rtl_lock_and_lint_use_the_configured_profiles(
             "top.sv": "module top; endmodule\n",
         },
     )
-    app = stub_clis["rtl"]
-    flags = ["--conan-home", str(home)]
-    lock = CliRunner().invoke(app, [*flags, "lock", str(recipe)])
+    flags = ["--conan-home", str(home), "--log-level", "status"]
+    lock = CliRunner().invoke(stub_clis["rtl"], [*flags, "lock", str(recipe)])
     assert lock.exit_code == 0, (lock.output, lock.exception)
-    lint = CliRunner().invoke(app, [*flags, "lint", "--recipe", str(recipe)])
+    lint = CliRunner().invoke(stub_clis["rtl"], [*flags, "lint", "--recipe", str(recipe)])
     assert lint.exit_code == 0, (lint.output, lint.exception)
+    host = profiles / ("host" if separate_profiles else "default")
+    build = profiles / ("build" if separate_profiles else "default")
+    assert f"vectra: Conan profiles for lock: host={host}, build={build}" in lock.stderr
+    assert f"vectra: Conan profiles for graph: host={host}, build={build}" in lint.stderr
     assert json.loads(lint.stdout)["sources"] == ["top.sv"]
     assert {path.name: path.read_bytes() for path in profiles.iterdir()} == before
 
@@ -407,6 +410,7 @@ def test_lock_uses_the_global_log_level_and_keeps_stdout_machine_readable(
     effective = environment or flag or "warning"
     assert ("Independent recipe warning" in result.stderr) is (effective != "quiet")
     assert ("Computing dependency graph" in result.stderr) is (effective in {"status", "debug"})
+    assert ("Conan profiles for lock" in result.stderr) is (effective in {"status", "debug"})
     assert "Name containing special chars" not in result.stderr
 
 

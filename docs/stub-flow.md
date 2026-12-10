@@ -207,6 +207,8 @@ Use the global `--log-level` option before the subcommand. `warning` is the
 default. `quiet` suppresses routine Conan output, while `status` and `debug`
 show more detail. `CONAN_LOG_LEVEL` takes precedence, as in Conan. Conan logs
 go to stderr, so commands such as `sources` can still be piped into other tools.
+At `status` and `debug`, commands that resolve dependencies show the host and
+build profile paths.
 
 ```sh
 vectra-stub-rtl --log-level debug lock

@@ -8,6 +8,7 @@ from typing import Protocol, TypedDict, cast
 
 from conan.api.conan_api import ConanAPI  # type: ignore[import-untyped]
 from conan.api.model import ListPattern  # type: ignore[import-untyped]
+from conan.api.output import LEVEL_STATUS, ConanOutput  # type: ignore[import-untyped]
 from conan.api.subapi.workspace import _load_workspace  # type: ignore[import-untyped]
 from conan.cli.cli import Cli  # type: ignore[import-untyped]
 from conan.errors import ConanException  # type: ignore[import-untyped]
@@ -73,6 +74,12 @@ class _List(Protocol):
     def select(self, pattern: ListPattern, *, remote: _Remote | None) -> _PackageList: ...
 
 
+class _Profiles(Protocol):
+    def get_default_host(self) -> str: ...
+
+    def get_default_build(self) -> str: ...
+
+
 class _API(Protocol):
     command: _Commands
     remotes: _Remotes
@@ -80,6 +87,7 @@ class _API(Protocol):
     local: _Local
     config: _Config
     list: _List
+    profiles: _Profiles
 
     @property
     def home_folder(self) -> str: ...
@@ -186,6 +194,7 @@ class ConanCommands:
             conan = self._api(workspace)
             if arguments[:2] == ("lock", "create"):
                 _check_lock_editables(conan)
+            _log_default_profiles(conan.profiles, arguments)
             Cli(conan).add_commands()
             result = conan.command.run(
                 [
@@ -238,6 +247,23 @@ class ConanCommands:
             names = ", ".join(remote.name for remote in remotes)
             raise CatalogError(f"Multiple enabled registry remotes ({names}); specify remote=...")
         return remotes[0].name if remotes else None
+
+
+def _log_default_profiles(profiles: _Profiles, arguments: tuple[str, ...]) -> None:
+    command = arguments[0]
+    resolves_graph = command in {"graph", "install", "export-pkg"} or arguments[:2] == (
+        "lock",
+        "create",
+    )
+    if not resolves_graph or not ConanOutput.level_allowed(LEVEL_STATUS):
+        return
+    try:
+        host = profiles.get_default_host()
+        build = profiles.get_default_build()
+    except ConanException:
+        # Let the command report missing profiles in its native validation order.
+        return
+    ConanOutput(scope="vectra").status(f"Conan profiles for {command}: host={host}, build={build}")
 
 
 def _check_lock_editables(conan: _API) -> None:
