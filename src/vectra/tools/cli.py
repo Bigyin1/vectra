@@ -133,7 +133,7 @@ _RecipePath = Annotated[Path, typer.Argument(exists=True, dir_okay=False, readab
 RecipeOption = Annotated[
     Path, typer.Option("--recipe", exists=True, dir_okay=False, readable=True, help="Recipe file.")
 ]
-_SourceOutput = Annotated[
+_CompileInputsOutput = Annotated[
     Path | None,
     typer.Option("--output", "-o", dir_okay=False, writable=True, help="Write YAML to this file."),
 ]
@@ -216,26 +216,26 @@ def add_lock_command(
             typer.echo(catalog._client.create_lockfile(path.resolve(), update=update))
 
 
-def add_sources_command(
+def add_compile_inputs_command(
     app: typer.Typer, *, catalog_factory: Callable[[typer.Context], Catalog] = _catalog
 ) -> None:
-    """Register ``sources`` on a flow's CLI.
+    """Register ``compile-inputs`` on a flow's CLI.
 
     The default uses the catalog factory in ``ctx.obj`` or the standard Conan
     configuration. Supply a factory to use a different context convention.
     """
 
     @app.command()
-    def sources(  # noqa: PLR0913 - Each field is passed to Typer independently.
+    def compile_inputs(  # noqa: PLR0913 - Each field is passed to Typer independently.
         ctx: typer.Context,
         top: RtlTop = None,
         *,
         path: RecipeOption = Path("conanfile.py"),
         target: RtlTarget = None,
         eda_vendor: RtlEdaVendor = None,
-        output: _SourceOutput = None,
+        output: _CompileInputsOutput = None,
     ) -> None:
-        """Show the resolved RTL source list as YAML."""
+        """Show the resolved RTL compilation inputs as YAML."""
         with _command_errors():
             catalog = catalog_factory(ctx)
             recipe = catalog.read_recipe(path)
@@ -305,8 +305,8 @@ __all__ = [
     "RtlEdaVendor",
     "RtlTarget",
     "RtlTop",
+    "add_compile_inputs_command",
     "add_lock_command",
-    "add_sources_command",
     "add_tree_command",
     "create_workspace_app",
 ]

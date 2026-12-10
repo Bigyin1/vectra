@@ -18,13 +18,13 @@ from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
-from vectra.tools.cli import add_lock_command, add_sources_command
+from vectra.tools.cli import add_compile_inputs_command, add_lock_command
 
 
 def _lock_app(catalog: Catalog) -> typer.Typer:
     app = typer.Typer()
     add_lock_command(app, catalog_factory=lambda _: catalog)
-    add_sources_command(app, catalog_factory=lambda _: catalog)
+    add_compile_inputs_command(app, catalog_factory=lambda _: catalog)
     return app
 
 

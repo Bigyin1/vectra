@@ -18,7 +18,7 @@ from vectra.tools.cli import (
     RtlEdaVendor,
     RtlTarget,
     RtlTop,
-    add_sources_command,
+    add_compile_inputs_command,
 )
 
 from .._cli import RecipePath, recipe_command, team_app
@@ -26,7 +26,7 @@ from . import checks, stage
 from .context import RtlContext
 
 app = team_app("Publish RTL, a technology library or compiled memory, or run developer checks.")
-add_sources_command(app)
+add_compile_inputs_command(app)
 _ROOT_RECIPE = Path("conanfile.py")
 
 

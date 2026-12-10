@@ -53,15 +53,15 @@ def stub_clis(monkeypatch: pytest.MonkeyPatch) -> dict[str, Typer]:
 @pytest.mark.parametrize(
     ("words", "expected"),
     [
-        (["sources", "--target", "s"], ["sim", "sim-trace", "synth"]),
-        (["sources", "-t", "s"], ["sim", "sim-trace", "synth"]),
-        (["sources", ""], ["soc"]),
+        (["compile-inputs", "--target", "s"], ["sim", "sim-trace", "synth"]),
+        (["compile-inputs", "-t", "s"], ["sim", "sim-trace", "synth"]),
+        (["compile-inputs", ""], ["soc"]),
         (["lint", "-t", "l"], ["lint"]),
         (["lint", "soc"], ["soc"]),
         (["lint", "--recipe", "{recipe}", "--target", "fpga", "soc"], ["soc"]),
         (["simulate", "soc_"], ["soc_tb", "soc_trace_tb"]),
         (
-            ["sources", "--recipe", "{recipe}", "--target", "fpga", "soc"],
+            ["compile-inputs", "--recipe", "{recipe}", "--target", "fpga", "soc"],
             ["soc"],
         ),
         (["simulate", "soc_tr"], ["soc_trace_tb"]),
@@ -92,7 +92,7 @@ def test_rtl_shell_completion(
     assert result.stderr == ""
 
 
-@pytest.mark.parametrize("command", ["sources", "lint", "simulate"])
+@pytest.mark.parametrize("command", ["compile-inputs", "lint", "simulate"])
 def test_stub_flow_selects_top_only_as_an_argument(
     stub_clis: dict[str, Typer], monkeypatch: pytest.MonkeyPatch, command: str
 ) -> None:
@@ -522,7 +522,7 @@ def test_cli_logs_vectra_source_resolution(
             level,
             "--log-file",
             str(log),
-            "sources",
+            "compile-inputs",
             "--recipe",
             str(recipe),
             "top",
@@ -1059,7 +1059,7 @@ def test_rtl_simulation_accepts_an_explicit_top_without_target_tops(
     }
 
 
-def test_rtl_sources_prints_the_target_as_yaml_in_compilation_order(
+def test_compile_inputs_prints_the_target_as_yaml_in_compilation_order(
     stub_clis: dict[str, Typer], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = configured_home(tmp_path / "conan")
@@ -1091,7 +1091,7 @@ targets:
         },
     )
     locked_recipe(Catalog(home), recipe)
-    command = ["--conan-home", str(home), "--log-level", "debug", "sources"]
+    command = ["--conan-home", str(home), "--log-level", "debug", "compile-inputs"]
     args = [*command, "--recipe", str(recipe), "--target"]
     runner = CliRunner()
     result = runner.invoke(stub_clis["rtl"], [*command, "--recipe", str(recipe)])

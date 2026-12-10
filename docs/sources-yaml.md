@@ -64,7 +64,7 @@ Targets inherit a `filesets` list declared on `default`. The table's `rtl`
 fallback for `default` applies only to `default` itself. An explicit parent
 such as `sim` can also supply its built-in composition.
 
-Calling `source_list()` or `sources` without a target selects `default`.
+Calling `source_list()` or `compile-inputs` without a target selects `default`.
 The stub RTL commands `lint` and `simulate` select `lint` and `sim` respectively.
 
 ```yaml
@@ -188,8 +188,10 @@ from vectra.api.rtl import BuildContext, source_list
 sources = source_list(catalog, recipe, target="verif", context=BuildContext(eda_vendor="cadence"))
 ```
 
-Use `sources --target verif --eda-vendor cadence` in the stub CLI to inspect
-the YAML report. Shell completion suggests EDA vendor names from the local
+Use `compile-inputs --target verif --eda-vendor cadence` in the stub CLI to inspect
+the YAML report. To register the command in your flow, use
+`vectra.tools.cli.add_compile_inputs_command(app)`.
+Shell completion suggests EDA vendor names from the local
 manifest's `eda_vendor` cases and falls back to suggestions for `cadence` and
 `synopsys` when those selectors are absent.
 `testbench_sources(catalog, recipe)` defaults to `sim` and

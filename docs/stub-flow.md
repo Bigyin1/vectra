@@ -222,7 +222,7 @@ uploads. `status` shows the selected Conan profiles, RTL targets and source
 counts, stage execution, and package publication. `debug` adds details such
 as the file sets selected for each component and artifact counts for
 publication. `CONAN_LOG_LEVEL` overrides Conan's verbosity. Diagnostics go to
-stderr, so commands such as `sources` can still be piped into other tools.
+stderr, so commands such as `compile-inputs` can still be piped into other tools.
 
 Use `--log-file` to append text diagnostics to a file at the selected log level.
 They still appear on stderr, and stdout keeps the command's result. The option
@@ -267,7 +267,7 @@ backend stages of SoC, publish the shared Tcl package with
 
 | CLI | Commands |
 |---|---|
-| `vectra-stub-rtl` | `lock`, `tree`, `publish`, `lint`, `simulate`, `sources` |
+| `vectra-stub-rtl` | `lock`, `tree`, `publish`, `lint`, `simulate`, `compile-inputs` |
 | `vectra-stub-dft` | `lock`, `tree`, `dft-rtl`, `scan-tcl`, `dft-sim`, `lint` |
 | `vectra-stub-be` | `lock`, `tree`, `synth`, `route`, `lint` |
 | `vectra-stub-workspace` | `open`, `add`, `list`, `remove`, `init` |

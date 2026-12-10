@@ -29,8 +29,8 @@ from vectra.tools.cli import (
     RtlEdaVendor,
     RtlTarget,
     RtlTop,
+    add_compile_inputs_command,
     add_lock_command,
-    add_sources_command,
     add_tree_command,
     create_workspace_app,
 )
@@ -185,7 +185,7 @@ targets:
 def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> None:
     app = typer.Typer()
     app.add_typer(create_workspace_app(catalog_factory=unavailable_catalog), name="workspace")
-    add_sources_command(app, catalog_factory=lambda _: unavailable_catalog())
+    add_compile_inputs_command(app, catalog_factory=lambda _: unavailable_catalog())
     add_lock_command(app, catalog_factory=lambda _: unavailable_catalog())
     add_tree_command(app, catalog_factory=lambda _: unavailable_catalog())
 
@@ -204,17 +204,20 @@ def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> N
     assert "Error: Unavailable test catalog" in result.stderr
     assert "Traceback" not in result.output
 
-    assert runner.invoke(app, ["sources", "--help"]).exit_code == 0
+    assert runner.invoke(app, ["compile-inputs", "--help"]).exit_code == 0
     assert runner.invoke(app, ["lock", "--help"]).exit_code == 0
     assert runner.invoke(app, ["tree", "--help"]).exit_code == 0
     assert runner.invoke(app, ["lock", str(tmp_path / "missing.py")]).exit_code == 2
-    assert runner.invoke(app, ["sources", "--recipe", str(tmp_path / "missing.py")]).exit_code == 2
+    assert (
+        runner.invoke(app, ["compile-inputs", "--recipe", str(tmp_path / "missing.py")]).exit_code
+        == 2
+    )
     recipe = tmp_path / "conanfile.py"
     recipe.touch()
-    sources = runner.invoke(app, ["sources", "--recipe", str(recipe)])
-    assert sources.exit_code == 1
-    assert "Error: Unavailable test catalog" in sources.stderr
-    assert sources.stdout == ""
+    report = runner.invoke(app, ["compile-inputs", "--recipe", str(recipe)])
+    assert report.exit_code == 1
+    assert "Error: Unavailable test catalog" in report.stderr
+    assert report.stdout == ""
 
 
 def test_lock_command_refreshes_native_lockfile(
