@@ -101,6 +101,19 @@ def test_unknown_explicit_remote_is_named_in_lock_error(tmp_path: Path) -> None:
     assert not recipe.with_name("conan.lock").exists()
 
 
+def test_native_command_reports_a_regular_python_exception(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "home"))
+    native_error = RuntimeError("Invalid query expression")
+    with (
+        patch("conan.api.subapi.command.CommandAPI.run", side_effect=native_error),
+        pytest.raises(
+            CatalogError, match="Could not run Conan profile: Invalid query expression"
+        ) as caught,
+    ):
+        catalog._client.run("profile", "show")
+    assert caught.value.__cause__ is native_error
+
+
 def test_missing_cached_recipe_reports_the_requirement_and_its_consumer(tmp_path: Path) -> None:
     home = configured_home(tmp_path / "home")
     recipe = write_rtl_recipe(

@@ -27,7 +27,6 @@ from ..types import NativeBinaryReference, NativeGraph, NativePackage, NativeRef
 from .output import conan_detail, conan_output
 
 _MISSING_REFERENCE = (ConanReferenceDoesNotExistInDB, NotFoundException)
-_PACKAGE_ERRORS = (*_MISSING_REFERENCE, GraphMissingError)
 
 
 class _Commands(Protocol):
@@ -135,30 +134,31 @@ class ConanCommands:
             raise Conflict(f"Dependency requirements conflict: {conan_detail(exc)}") from exc
         except GraphLoopError as exc:
             raise InvalidPackage(f"Dependency graph contains a cycle: {conan_detail(exc)}") from exc
-        except _PACKAGE_ERRORS as exc:
-            if isinstance(exc, _MISSING_REFERENCE) or isinstance(
-                exc.__cause__ or exc.__context__, _MISSING_REFERENCE
-            ):
-                raise NotFound(f"A required package is unavailable: {conan_detail(exc)}") from exc
-            raise self._command_error(arguments, exc) from exc
-        except (ConanException, OSError) as exc:
+        except CatalogError:
+            raise
+        except Exception as exc:
+            # Native commands can also report failures using regular Python exceptions.
             raise self._command_error(arguments, exc) from exc
 
     def _command_error(self, arguments: tuple[str, ...], error: Exception) -> CatalogError:
         message = conan_detail(error)
+        native_missing = isinstance(error, _MISSING_REFERENCE) or (
+            isinstance(error, GraphMissingError)
+            and isinstance(error.__cause__ or error.__context__, _MISSING_REFERENCE)
+        )
+        download_missing = (
+            arguments[0] == "download"
+            and message.startswith(("Recipe revision '", "Package ID '", "Package revision '"))
+            and message.endswith("' not found")
+        )
+        if native_missing or download_missing:
+            return NotFound(f"A required package is unavailable: {message}")
         if message.startswith("Lockfile doesn't exist:"):
             return InvalidPackage(message)
         if "not in lockfile" in message:
             return InvalidPackage(f"Recipe dependency is absent from its lockfile: {message}")
         if "Duplicated requirement:" in message:
             return InvalidPackage(f"Duplicate dependency: {message}")
-        # Conan's download filters use a plain exception for these exact misses.
-        if (
-            arguments[0] == "download"
-            and message.startswith(("Recipe revision '", "Package ID '", "Package revision '"))
-            and message.endswith("' not found")
-        ):
-            return NotFound(f"A required package is unavailable: {message}")
         operation = {
             "graph": "resolve dependencies",
             "install": "retrieve package contents",
@@ -170,7 +170,7 @@ class ConanCommands:
             "lock": "create the dependency lockfile",
             "cache": "locate cached package data",
             "workspace": "update the workspace",
-        }.get(arguments[0], "complete the requested package operation")
+        }.get(arguments[0], f"run Conan {arguments[0]}")
         return CatalogError(
             f"Could not {operation}: {message}" if message else f"Could not {operation}"
         )

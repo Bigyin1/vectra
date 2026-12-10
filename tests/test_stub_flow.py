@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from http import HTTPStatus
 from importlib import import_module
 from pathlib import Path
 from shlex import join
@@ -11,6 +12,7 @@ from unittest.mock import patch
 
 import pytest
 import yaml  # type: ignore[import-untyped]
+from requests import PreparedRequest, Response, Session
 from rich.text import Text
 from typer import Typer
 from typer.testing import CliRunner
@@ -371,6 +373,60 @@ def test_rtl_publish_rejects_broken_soft_ip_sources_before_export(
     assert "Missing source path" in result.stderr
     assert "missing.sv" in result.stderr
     assert not {"export-pkg", "upload"}.intersection(command[0] for command in trace.commands)
+
+
+@pytest.mark.conan_remote
+@pytest.mark.parametrize("failure", ["export-pkg", "upload"])
+def test_rtl_publish_reports_native_conan_errors_in_quiet_mode(
+    stub_clis: dict[str, Typer], conan_server: LocalServer, tmp_path: Path, failure: str
+) -> None:
+    home = conan_server.configure(tmp_path / "conan")
+    fields = (
+        '    def package(self):\n        raise ValueError("Package hook rejected the artifact")\n'
+        if failure == "export-pkg"
+        else ""
+    )
+    recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.report/1.0"), fields)
+    write_files(
+        recipe.parent,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [top.sv]}}\n",
+            "top.sv": "module top; endmodule\n",
+        },
+    )
+    git_repository(recipe.parent)
+    git_upstream(recipe.parent, tmp_path / "origin.git")
+    locked_recipe(Catalog(home), recipe, commit=True)
+    send = Session.send
+
+    def reject_upload(session: Session, request: PreparedRequest, **kwargs: object) -> Response:
+        url = request.url
+        if request.method != "PUT" or url is None or not url.startswith(conan_server.url + "/"):
+            return send(session, request, **kwargs)
+        response = Response()
+        response.status_code = HTTPStatus.BAD_REQUEST
+        response.headers["Content-Type"] = "text/plain"
+        response._content = b"Registry rejected the archive"
+        response.url = url
+        return response
+
+    with patch.object(Session, "send", autospec=True, side_effect=reject_upload):
+        result = CliRunner().invoke(
+            stub_clis["rtl"],
+            ["--conan-home", str(home), "--log-level", "status", "publish", str(recipe)],
+            env={"CONAN_LOG_LEVEL": "quiet"},
+        )
+
+    assert result.exit_code == 1, (result.output, result.exception)
+    assert result.stdout == ""
+    assert "Computing dependency graph" not in result.stderr
+    if failure == "export-pkg":
+        assert "Could not prepare the package" in result.stderr
+        assert "Package hook rejected the artifact" in result.stderr
+    else:
+        assert "Could not publish the package" in result.stderr
+        assert "Error uploading file:" in result.stderr
+        assert "Registry rejected the archive" in result.stderr
 
 
 @pytest.mark.parametrize(

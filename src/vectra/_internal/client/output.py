@@ -6,10 +6,11 @@ import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from copy import copy
 from threading import RLock, get_ident
 from typing import cast
 
-from conan.api.output import ConanOutput  # type: ignore[import-untyped]
+from conan.api.output import LEVEL_ERROR, ConanOutput  # type: ignore[import-untyped]
 
 _LEVEL = ContextVar("vectra_conan_log_level", default="warning")
 _OUTPUT_LOCK = RLock()
@@ -30,11 +31,21 @@ def conan_log_level(level: str) -> Iterator[None]:
 
 @contextmanager
 def conan_output() -> Iterator[str]:
-    """Apply native verbosity and filter the untagged dotted-name warning."""
+    """Apply Conan verbosity while keeping native diagnostics visible in quiet mode."""
     with _OUTPUT_LOCK:
         original_level = ConanOutput.get_output_level()
+        original_error = ConanOutput.error
         original_warning = ConanOutput.warning
         owner = get_ident()
+
+        def error(output: ConanOutput, msg: str, error_type: str | None = None) -> ConanOutput:
+            if output._conan_output_level > LEVEL_ERROR:
+                # Conan also uses quiet to suppress subprocess output. Override only this message.
+                report = copy(output)
+                report._conan_output_level = LEVEL_ERROR
+                original_error(report, _URL_USERINFO.sub("***@", str(msg)), error_type)
+                return output
+            return cast(ConanOutput, original_error(output, msg, error_type))
 
         def warning(
             output: ConanOutput, msg: str, warn_tag: str | None = None
@@ -51,9 +62,11 @@ def conan_output() -> Iterator[str]:
         try:
             level = _LEVEL.get()
             ConanOutput.define_log_level(level)
+            ConanOutput.error = error
             ConanOutput.warning = warning
             yield level
         finally:
+            ConanOutput.error = original_error
             ConanOutput.warning = original_warning
             ConanOutput.set_output_level(original_level)
 
