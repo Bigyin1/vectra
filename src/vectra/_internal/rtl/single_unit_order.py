@@ -12,6 +12,7 @@ import networkx as nx  # type: ignore[import-untyped]
 from ...api.errors import InvalidPackage
 from ...api.rtl import SourceOrderBlock
 from ...api.single_unit import _compilation_errors, _compile, _raw_errors
+from .manifest import HEADER_SUFFIXES
 from .single_unit_macros import MacroLocation, scan_macros
 from .single_unit_snapshot import capture_single_unit
 
@@ -275,9 +276,9 @@ def _macro_interactions(inventory: MacroInventory) -> list[_MacroInteraction]:
     return interactions
 
 
-def _compile_inputs(sources: SourceList, owners: dict[Path, Path]) -> _Compilation:
+def _compile_inputs(sources: SourceList) -> _Compilation:
     driver, compilation = _compile(sources)
-    return _Compilation(driver, compilation, owners)
+    return _Compilation(driver, compilation, {path.resolve(): path for path in sources.files})
 
 
 def _syntax_by_file(snapshot: SingleUnitSnapshot) -> dict[Path, list[bytes]]:
@@ -313,10 +314,80 @@ def _verify_design(original: _Compilation, result: _Compilation) -> None:
         )
 
 
+def _active_includes(compilation: _Compilation) -> set[Path]:
+    manager = compilation.driver.sourceManager
+    return {
+        manager.getFullPath(include.buffer.id)
+        for tree in compilation.driver.syntaxTrees
+        for include in tree.getIncludeDirectives()
+        if compilation.location(include.syntax.sourceRange.start) is not None
+    }
+
+
+def _possible_include_only(sources: SourceList, inventory: MacroInventory) -> set[Path]:
+    if not sources._order:
+        return set()
+    explicit = {path for block in sources._order for path in block.explicit}
+    candidates = {path for path in sources.files if path.suffix in HEADER_SUFFIXES} - explicit
+    if not candidates:
+        return set()
+    # A header reached only from another header can still be include-only when
+    # that other header stays primary. Preserve cycles without a retained root.
+    reached = set().union(*inventory.included.values())
+    roots = set(sources.files) - (reached & candidates)
+    return candidates.intersection(
+        path for owner in roots for path in inventory.included.get(owner, ())
+    )
+
+
+def _without_headers(sources: SourceList, headers: set[Path]) -> SourceList:
+    return _with_order(sources, tuple(path for path in sources.files if path not in headers))
+
+
+def _resolve_header_roles(
+    sources: SourceList, original: _Compilation, inventory: MacroInventory
+) -> tuple[SourceList, _Compilation, int]:
+    candidates = _possible_include_only(sources, inventory)
+    if not candidates:
+        return sources, original, 0
+    # A primary header's guard can hide its later textual inclusion in the
+    # original compilation. Probe with the probable duplicates removed.
+    reduced = _without_headers(sources, candidates)
+    trial = _compile_inputs(reduced)
+    included = candidates & _active_includes(trial)
+    if included == candidates:
+        return reduced, trial, 1
+    if not included:
+        return sources, original, 1
+    reduced = _without_headers(sources, included)
+    return reduced, _compile_inputs(reduced), 2
+
+
 def order_inputs(sources: SourceList) -> SourceList:
     """Resolve and verify a single-unit order without searching permutations."""
-    original = _compile_inputs(sources, {path.resolve(): path for path in sources.files})
+    original = _compile_inputs(sources)
     inventory = scan_macros(sources)
+    selected, compiled, trials = _resolve_header_roles(sources, original, inventory)
+    removed = set(sources.files) - set(selected.files)
+    if removed:
+        inventory = scan_macros(selected)
+
+    result, final = _order_selected(selected, compiled, inventory, remaining=_MAX_TRIALS - trials)
+    if removed:
+        if missing := removed - _active_includes(final):
+            paths = ", ".join(map(str, sorted(missing)))
+            raise InvalidPackage(
+                f"Single-unit ordering could not confirm textual inclusion of {paths}. "
+                "List standalone headers explicitly."
+            )
+        if not _compilation_errors(original.driver, original.model, sources):
+            _verify_design(original, final)
+    return result
+
+
+def _order_selected(
+    sources: SourceList, original: _Compilation, inventory: MacroInventory, *, remaining: int
+) -> tuple[SourceList, _Compilation]:
     interactions = _macro_interactions(inventory)
     canonical = _Ordering(sources, inventory.barriers)
     repairs = _required_macros(sources, inventory)
@@ -326,10 +397,8 @@ def order_inputs(sources: SourceList) -> SourceList:
     # Use the authored macro order as the baseline in that case.
     if ordered != sources.files:
         sources = _with_order(sources, ordered)
-        original = _compile_inputs(sources, original.owners)
-        remaining = _MAX_TRIALS - 1
-    else:
-        remaining = _MAX_TRIALS
+        original = _compile_inputs(sources)
+        remaining -= 1
     return _repair_inputs(sources, original, inventory, repairs, remaining=remaining)
 
 
@@ -340,7 +409,7 @@ def _repair_inputs(
     repairs: dict[_MacroKey, _Edge],
     *,
     remaining: int,
-) -> SourceList:
+) -> tuple[SourceList, _Compilation]:
     baseline_errors = _compilation_errors(original.driver, original.model, sources)
     interactions = _macro_interactions(inventory)
     current, compiled = sources, original
@@ -352,12 +421,13 @@ def _repair_inputs(
         )
         if ordered == current.files:
             _report_ambiguity(ambiguous)
-            return _checked_result(original, compiled, current, baseline_errors)
+            _check_result(original, compiled, current, baseline_errors)
+            return current, compiled
         if ordered in tried or len(tried) > remaining:
             break
         tried.add(ordered)
         current = _with_order(current, ordered)
-        compiled = _compile_inputs(current, original.owners)
+        compiled = _compile_inputs(current)
     raise InvalidPackage(
         "Could not confirm a single-unit order within four trials. Set it explicitly."
     )
@@ -390,12 +460,12 @@ def _with_order(sources: SourceList, ordered: tuple[Path, ...]) -> SourceList:
     )
 
 
-def _checked_result(
+def _check_result(
     original: _Compilation,
     compiled: _Compilation,
     sources: SourceList,
     baseline_errors: tuple[str, ...],
-) -> SourceList:
+) -> None:
     errors = _compilation_errors(compiled.driver, compiled.model, sources)
     if errors:
         diagnostics = "\n".join(errors)
@@ -404,4 +474,3 @@ def _checked_result(
         )
     if original is not compiled and not baseline_errors:
         _verify_design(original, compiled)
-    return sources

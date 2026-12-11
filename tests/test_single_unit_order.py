@@ -97,6 +97,114 @@ def test_order_follows_macro_errors_through_an_include(tmp_path: Path) -> None:
     assert not validate_single_unit(ordered).diagnostics
 
 
+@pytest.mark.parametrize(
+    ("consumer", "provider"),
+    [("a_top.sv", "b_provider.sv"), ("b_top.sv", "a_provider.sv")],
+    ids=("consumer-first", "provider-first"),
+)
+def test_order_drops_globbed_header_owned_by_textual_include(
+    tmp_path: Path, consumer: str, provider: str
+) -> None:
+    sources = _project_sources(
+        tmp_path,
+        ("*.sv*",),
+        {
+            consumer: "module top; logic [`WIDTH-1:0] data; endmodule\n",
+            provider: '`include "width.svh"\nmodule provider; endmodule\n',
+            "width.svh": "`define WIDTH 4\n",
+        },
+    )
+    assert tuple(path.name for path in sources.files) == (
+        *sorted((consumer, provider)),
+        "width.svh",
+    )
+
+    ordered = order_single_unit(sources)
+
+    assert tuple(path.name for path in ordered.files) == (provider, consumer)
+    assert not validate_single_unit(ordered).diagnostics
+
+
+def test_order_infers_guarded_include_only_role_even_when_header_comes_first(
+    tmp_path: Path,
+) -> None:
+    sources = _project_sources(
+        tmp_path,
+        ("**/*",),
+        {
+            "a_width.svh": "`ifndef WIDTH_HEADER\n`define WIDTH_HEADER\n`define WIDTH 4\n`endif\n",
+            "b_top.sv": "module top; logic [`WIDTH-1:0] data; endmodule\n",
+            "rtl/provider.sv": '`include "a_width.svh"\nmodule provider; endmodule\n',
+        },
+    )
+    assert sources.files[0].name == "a_width.svh"
+    assert not validate_single_unit(sources).diagnostics
+
+    ordered = order_single_unit(sources)
+
+    assert tuple(path.name for path in ordered.files) == ("provider.sv", "b_top.sv")
+    assert ordered.incdirs == sources.incdirs
+    assert not validate_single_unit(ordered).diagnostics
+
+
+def test_order_retains_header_with_no_active_include(tmp_path: Path) -> None:
+    sources = _project_sources(
+        tmp_path,
+        ("**/*",),
+        {
+            "a_top.sv": (
+                "module top;\n"
+                '`ifdef ALTERNATE\n`include "z_width.vh"\n`endif\n'
+                '`include "inside.svh"\n'
+                "logic [`WIDTH-1:0] data;\nendmodule\n"
+            ),
+            "inside.svh": "assign unused = 1'b0;\n",
+            "z_width.vh": "`define WIDTH 4\n",
+        },
+    )
+    assert validate_single_unit(sources).diagnostics
+
+    ordered = order_single_unit(sources)
+
+    assert tuple(path.name for path in ordered.files) == ("z_width.vh", "a_top.sv")
+    assert not validate_single_unit(ordered).diagnostics
+
+
+def test_order_keeps_globbed_standalone_header(tmp_path: Path) -> None:
+    sources = _project_sources(
+        tmp_path,
+        ("*.sv*",),
+        {
+            "a_top.sv": "module top; logic [`WIDTH-1:0] data; endmodule\n",
+            "z_width.svh": "`define WIDTH 4\n",
+        },
+    )
+    assert tuple(path.name for path in sources.files) == ("a_top.sv", "z_width.svh")
+
+    ordered = order_single_unit(sources)
+
+    assert tuple(path.name for path in ordered.files) == ("z_width.svh", "a_top.sv")
+    assert not validate_single_unit(ordered).diagnostics
+
+
+def test_order_keeps_explicit_header_even_when_included(tmp_path: Path) -> None:
+    authored_order = ("width.svh", "provider.sv", "top.sv")
+    sources = _project_sources(
+        tmp_path,
+        authored_order,
+        {
+            "width.svh": "`ifndef WIDTH_HEADER\n`define WIDTH_HEADER\n`define WIDTH 4\n`endif\n",
+            "provider.sv": '`include "width.svh"\nmodule provider; endmodule\n',
+            "top.sv": "module top; logic [`WIDTH-1:0] data; endmodule\n",
+        },
+    )
+
+    ordered = order_single_unit(sources)
+
+    assert tuple(path.name for path in ordered.files) == authored_order
+    assert not validate_single_unit(ordered).diagnostics
+
+
 def test_order_puts_package_before_active_import(tmp_path: Path) -> None:
     sources = _project_sources(
         tmp_path,

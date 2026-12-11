@@ -100,6 +100,7 @@ class MacroInventory:
     reads: dict[str, tuple[MacroLocation, ...]]
     barriers: frozenset[Path]
     unknown_effects: tuple[MacroLocation, ...]
+    included: dict[Path, set[Path]]
 
 
 @dataclass(frozen=True)
@@ -125,7 +126,6 @@ class _FileDirectives:
 class _LocatedDirective:
     directive: _Directive
     location: MacroLocation
-    direct: bool
 
 
 def _identifier(token: Token) -> bool:
@@ -269,6 +269,7 @@ class _DirectiveIndex:
             manager.addUserDirectories(str(directory.resolve()))
         self.manager: SourceManager = manager
         self.files: dict[Path, _FileDirectives] = {}
+        self.included: dict[Path, set[Path]] = defaultdict(set)
 
     def _read(self, path: Path) -> _FileDirectives:
         from pyslang import BumpAllocator, Diagnostics
@@ -308,22 +309,20 @@ class _DirectiveIndex:
     def visit(
         self, owner: Path, path: Path, parents: frozenset[Path] = frozenset()
     ) -> Iterator[_LocatedDirective]:
-        direct = not parents
         parents = parents | {path}
         for directive in self._read(path).directives:
             line = self.manager.getLineNumber(directive.location)
             location = MacroLocation(owner, path, line, directive.kind in _CONDITIONS)
             if directive.kind != _DirectiveKind.INCLUDE:
-                yield _LocatedDirective(directive, location, direct)
+                yield _LocatedDirective(directive, location)
                 continue
             header = self._header(directive)
             if header is not None and header not in parents:
+                self.included[owner].add(header)
                 yield from self.visit(owner, header, parents)
             else:
                 kind = _DirectiveKind.INCLUDE if directive.include is None else _DirectiveKind.STATE
-                yield _LocatedDirective(
-                    replace(directive, kind=kind, opaque=True), location, direct
-                )
+                yield _LocatedDirective(replace(directive, kind=kind, opaque=True), location)
 
     def private_include_guards(self, predefined: set[str]) -> set[str]:
         names: Counter[str] = Counter()
@@ -336,6 +335,29 @@ class _DirectiveIndex:
             for data in self.files.values()
             if data.guard is not None and names[data.guard] == 2  # noqa: PLR2004 - Guard and define.
         } - predefined
+
+    def guard_boundaries(
+        self, events: tuple[_LocatedDirective, ...], guards: set[str]
+    ) -> set[tuple[Path, int]]:
+        bounds = {
+            path: (data.directives[0].location.offset, data.directives[-1].location.offset)
+            for path, data in self.files.items()
+            if data.guard in guards
+        }
+        visits = Counter(
+            event.location.path
+            for event in events
+            if event.directive.kind == _DirectiveKind.IFNDEF
+            and event.location.path in bounds
+            and event.directive.location.offset == bounds[event.location.path][0]
+        )
+        # A private guard around a single occurrence cannot suppress that occurrence.
+        return {
+            (path, offset)
+            for path, offsets in bounds.items()
+            if visits[path] == 1
+            for offset in offsets
+        }
 
 
 class _BranchState:
@@ -376,10 +398,13 @@ class _BranchState:
 
 
 def _possible(
-    events: tuple[_LocatedDirective, ...], predefined: set[str], varying: set[str], unknown: bool
+    events: tuple[_LocatedDirective, ...],
+    state: _BranchState,
+    guard_boundaries: set[tuple[Path, int]],
 ) -> Iterator[tuple[_LocatedDirective, bool]]:
-    state = _BranchState(predefined, varying, unknown)
     for event in events:
+        if (event.location.path, event.directive.location.offset) in guard_boundaries:
+            continue
         if event.directive.kind in _BRANCHES:
             if state.transition(event.directive):
                 yield event, False
@@ -426,18 +451,22 @@ def _dependencies(name: str, depends: dict[str, set[str]]) -> Iterator[str]:
 def _summarize(
     originals: dict[Path, tuple[_LocatedDirective, ...]],
     predefined: set[str],
-    guards: set[str],
+    index: _DirectiveIndex,
 ) -> MacroInventory:
-    raw = [event.directive for events in originals.values() for event in events]
+    all_events = tuple(event for events in originals.values() for event in events)
+    raw = [event.directive for event in all_events]
     varying = {name for directive in raw if directive.kind in _WRITES for name in directive.names}
     unknown_writes = any(
         directive.kind == _DirectiveKind.UNDEFINE_ALL or directive.opaque for directive in raw
     )
+    guards = index.private_include_guards(predefined)
+    guard_boundaries = set() if unknown_writes else index.guard_boundaries(all_events, guards)
     facts = _MacroFacts()
     for events in originals.values():
-        for event, unconditional in _possible(events, predefined, varying, unknown_writes):
+        state = _BranchState(predefined, varying, unknown_writes)
+        for event, unconditional in _possible(events, state, guard_boundaries):
             facts.record(event, unconditional, guards)
-    return facts.inventory(predefined, allow_aliases=not unknown_writes)
+    return facts.inventory(predefined, index.included, allow_aliases=not unknown_writes)
 
 
 class _MacroFacts:
@@ -475,17 +504,18 @@ class _MacroFacts:
         directive = event.directive
         location = event.location
         is_define = directive.kind == _DirectiveKind.DEFINE
-        proven = unconditional and event.direct
         for name in directive.names:
             if name not in guards:
-                self.writes[name].append(MacroWrite(location, proven, is_define))
+                self.writes[name].append(MacroWrite(location, unconditional, is_define))
                 self.depends[name].update(directive.body_reads)
                 if directive.opaque:
                     self.opaque_macros.add(name)
-                if proven and directive.alias is not None:
+                if unconditional and directive.alias is not None:
                     self.aliases[name] = directive.alias
 
-    def inventory(self, predefined: set[str], *, allow_aliases: bool) -> MacroInventory:
+    def inventory(
+        self, predefined: set[str], included: dict[Path, set[Path]], *, allow_aliases: bool
+    ) -> MacroInventory:
         writes = {name: tuple(dict.fromkeys(writers)) for name, writers in self.writes.items()}
         aliases = {
             name: target
@@ -499,7 +529,11 @@ class _MacroFacts:
                     self.unknown_effects.append(location)
                     self.barriers.add(location.owner)
         return MacroInventory(
-            writes, reads, frozenset(self.barriers), tuple(dict.fromkeys(self.unknown_effects))
+            writes,
+            reads,
+            frozenset(self.barriers),
+            tuple(dict.fromkeys(self.unknown_effects)),
+            included,
         )
 
 
@@ -508,4 +542,4 @@ def scan_macros(sources: SourceList) -> MacroInventory:
     index = _DirectiveIndex(sources.incdirs)
     events = {owner: tuple(index.visit(owner, owner.resolve())) for owner in sources.files}
     predefined = {define.partition("=")[0].partition("(")[0].strip() for define in sources.defines}
-    return _summarize(events, predefined, index.private_include_guards(predefined))
+    return _summarize(events, predefined, index)

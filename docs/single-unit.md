@@ -54,14 +54,14 @@ identify as intentionally omitted.
 - With `exclude_macros=True` in the resolver or `--exclude-macros` in the
   CLI, Vectra uses the published logical tops of excluded macro dependencies
   as black boxes.
-- For an explicit `exclude` in a selected File Set, PySlang looks for the
-  matching module declaration in excluded source files and individual
-  Verilog library files. The declaration is parsed with the selected defines
-  and include directories.
+- For an explicit `exclude` in a selected File Set, or a File Set omitted
+  from the selected target, PySlang looks for the exact module declaration
+  in available omitted files. It uses the selected defines and include
+  directories.
 
-Modules from unselected File Sets or excluded library directories require
-explicit black-box names on `SourceList.blackboxes` for suppression. Errors
-involving other modules, packages, includes, or macros are still reported.
+Use explicit names in `SourceList.blackboxes` when the omitted definitions
+are unavailable, such as a removed library directory. Errors involving
+other modules, packages, includes, or macros are still reported.
 
 ## Resolve file order from dependencies
 
@@ -76,6 +76,11 @@ PySlang for macro diagnostics and active package imports, and NetworkX
 for precedence and cycle checks. The remaining `SourceList` fields keep their
 resolved values.
 
+- Headers found through globs can be include-only. Vectra can remove a
+  header from the positional list once PySlang confirms it is loaded by a
+  textual include from a retained source. A header with no active include
+  remains available as a standalone input. List a header by its literal
+  path to require a standalone input.
 - A unique, unconditional macro definition can move before a required
   expansion. Vectra also follows simple forwarding macros with unambiguous
   definitions. An active package import establishes precedence when its

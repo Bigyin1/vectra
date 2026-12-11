@@ -15,6 +15,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
+from vectra.api.single_unit import validate_single_unit
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -88,7 +89,7 @@ def test_common_sources_include_the_full_candidate_set(project: tuple[Catalog, R
     assert overridden.files == common.files
 
 
-def test_single_unit_preserves_order_and_tracks_selected_exclusions(
+def test_single_unit_preserves_order_and_tracks_omitted_sources(
     project: tuple[Catalog, RtlRecipe],
 ) -> None:
     catalog, recipe = project
@@ -100,7 +101,16 @@ def test_single_unit_preserves_order_and_tracks_selected_exclusions(
         "unrelated.sv",
     )
     assert design.package_files == design.files[:2]
-    assert design.excluded_files == (recipe.lockfile.parent / "rtl/model.sv",)
+    assert set(design.excluded_files) == {
+        recipe.lockfile.parent / path
+        for path in (
+            "rtl/model.sv",
+            "extras/first_pkg.sv",
+            "extras/sim_pkg.sv",
+            "tb/tb_a.sv",
+            "tb/tb_b.sv",
+        )
+    }
 
     benches = rtl.testbench_sources(catalog, recipe, single_unit=True)
     assert set(benches) == {"tb_a", "tb_b"}
@@ -143,6 +153,75 @@ targets:
     assert set(inputs.excluded_files) == {
         root / path for path in ("rtl/models/model.sv", "rtl/skipped_1.sv", "libs/excluded.v")
     }
+
+
+@pytest.mark.parametrize(
+    "filesets",
+    (
+        "  rtl: {add: [rtl]}\n  models: {add: [models]}",
+        "  rtl: {add: [rtl, models], exclude: [models]}",
+    ),
+    ids=("unselected-fileset", "excluded-directory"),
+)
+def test_single_unit_validation_accepts_only_known_omitted_models(
+    tmp_path: Path, filesets: str
+) -> None:
+    pytest.importorskip("pyslang")
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": f"""\
+filesets:
+{filesets}
+targets:
+  synth: {{filesets: [rtl], tops: [top]}}
+""",
+            "rtl/top.sv": "module top; memory_model mem(); misspelled other(); endmodule\n",
+            "models/memory.sv": "module memory_model; endmodule\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    inputs = rtl.source_list(catalog, recipe, target="synth", single_unit=True)
+
+    assert inputs.files == (root / "rtl/top.sv",)
+    assert inputs.excluded_files == (root / "models/memory.sv",)
+    assert not rtl.source_list(catalog, recipe, target="synth").excluded_files
+    (error,) = validate_single_unit(inputs).diagnostics
+    assert "unknown module 'misspelled'" in error
+
+
+def test_single_unit_skips_unavailable_paths_in_unselected_filesets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("VECTRA_TEST_OMITTED_LIBRARY", raising=False)
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets:
+  rtl: {add: [rtl]}
+  models: {add: ['${VECTRA_TEST_OMITTED_LIBRARY}/models.sv', models/memory.sv]}
+targets:
+  synth: {filesets: [rtl], tops: [top]}
+  sim: {filesets: [rtl, models], tops: [top]}
+""",
+            "rtl/top.sv": "module top; endmodule\n",
+            "models/memory.sv": "module memory_model; endmodule\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    inputs = rtl.source_list(catalog, recipe, target="synth", single_unit=True)
+
+    assert inputs.files == (root / "rtl/top.sv",)
+    assert inputs.excluded_files == (root / "models/memory.sv",)
+    with pytest.raises(InvalidPackage, match="VECTRA_TEST_OMITTED_LIBRARY"):
+        rtl.source_list(catalog, recipe, target="sim", single_unit=True)
 
 
 def test_single_unit_records_only_literal_files_from_selected_entries(tmp_path: Path) -> None:

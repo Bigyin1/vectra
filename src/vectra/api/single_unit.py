@@ -49,6 +49,7 @@ def validate_single_unit(sources: SourceList) -> SingleUnitReport:
 def order_single_unit(sources: SourceList) -> SourceList:
     """Resolve a single-unit order from proven dependencies and authored intent.
 
+    Use textual inclusion for redundant headers discovered by a manifest glob.
     Raise InvalidPackage when a compilation or its order cannot be resolved.
     """
     try:

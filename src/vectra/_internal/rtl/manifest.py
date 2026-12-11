@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Mapping, Set
+from contextlib import suppress
 from dataclasses import dataclass
 from functools import cached_property
 from glob import escape
@@ -124,7 +125,12 @@ class FileSet(FileSelection):
         return self
 
     def selected(
-        self, options: Mapping[str, str], context: BuildContext, description: str
+        self,
+        options: Mapping[str, str],
+        context: BuildContext,
+        description: str,
+        *,
+        required: bool = True,
     ) -> tuple[FileSelection, ...]:
         matching = []
         for selector in self.select:
@@ -132,9 +138,10 @@ class FileSet(FileSelection):
             if isinstance(selector, ConanOptionSelector):
                 value = options.get(field)
             else:
-                value = context.get(field)
-                if value is None and "default" in selector.cases:
-                    value = "default"
+                default = "default" if "default" in selector.cases else None
+                value = context.get(field, default)
+            if not required and (value is None or value not in selector.cases):
+                continue
             if value is None:
                 raise InvalidPackage(f"{description}: {kind} {field!r} is missing")
             if value not in selector.cases:
@@ -262,6 +269,34 @@ def resolve_fileset(
     if single_unit and excluded:
         omitted = tuple(dict.fromkeys(_excluded_files(paths, additions, library_entries, excluded)))
     return FileInputs(files, incdirs, libraries, omitted, explicit)
+
+
+def unselected_files(
+    paths: SourcePaths, definition: FileSet, cases: tuple[FileSelection, ...]
+) -> Iterable[Path]:
+    """Collect available RTL for omission diagnostics without preparing tool inputs."""
+    selected = (definition, *cases)
+    excluded = frozenset(
+        Path(abspath(match.path))
+        for match in _available_matches(
+            paths, (entry for item in selected for entry in item.exclude)
+        )
+    )
+    additions = tuple(
+        _available_matches(
+            paths, (entry for item in selected for entry in (*item.add, *item.vlibs))
+        )
+    )
+    for match in _source_candidates(paths, additions, excluded):
+        path = match.path.resolve()
+        if (not match.relative or path.is_relative_to(paths.root)) and _kept(path, excluded):
+            yield path
+
+
+def _available_matches(paths: SourcePaths, entries: Iterable[str]) -> Iterable[_PathMatch]:
+    for entry in entries:
+        with suppress(InvalidPackage):
+            yield from paths.matches((entry,), optional=True)
 
 
 def _include_dirs(paths: SourcePaths, entries: Iterable[str]) -> tuple[Path, ...]:

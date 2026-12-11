@@ -27,6 +27,7 @@ from .manifest import (
     SourcePaths,
     SourcesManifest,
     resolve_fileset,
+    unselected_files,
 )
 from .metadata import has_rtl_inputs, is_rtl_model_package, read_rtl_metadata
 from .package_order import order_sources
@@ -391,12 +392,14 @@ class _SourceSelection:
         inputs = self._inputs(paths, ref, options, context, single_unit=single_unit)
         files = tuple(dict.fromkeys(file for item in inputs.values() for file in item.files))
         files, package_files = order_sources(files, preserve_order=single_unit)
+        omitted = tuple(path for item in inputs.values() for path in item.excluded_files)
         order: tuple[SourceOrderBlock, ...] = ()
         if single_unit:
             explicit = tuple(
                 dict.fromkeys(path for item in inputs.values() for path in item.explicit_files)
             )
             order = (SourceOrderBlock(files, explicit),)
+            omitted += tuple(self._unselected_files(paths, options, context))
         return SourceList(
             files=files,
             target=self.configuration.name,
@@ -406,7 +409,7 @@ class _SourceSelection:
             defines=tuple(self.configuration.definition.defines),
             tops=self._tops(inputs),
             vlibs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.vlibs)),
-            excluded_files=tuple(path for item in inputs.values() for path in item.excluded_files),
+            excluded_files=omitted,
             _order=order,
         )
 
@@ -430,6 +433,15 @@ class _SourceSelection:
                 paths, definition, selectors, name=name, single_unit=single_unit
             )
         return result
+
+    def _unselected_files(
+        self, paths: SourcePaths, options: Mapping[str, str], context: BuildContext
+    ) -> Iterable[Path]:
+        selected = frozenset(self.configuration.filesets)
+        for name, definition in self.manifest.filesets.items():
+            if name not in selected:
+                cases = definition.selected(options, context, name, required=False)
+                yield from unselected_files(paths, definition, cases)
 
 
 def _packaged_sources(

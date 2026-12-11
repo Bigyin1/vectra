@@ -210,8 +210,10 @@ across those references is reported as an error. Other inputs keep their
 relative order. Set the order in `add` for dependencies introduced through
 textual includes.
 
-To compile a header as an input, list its file path or a matching glob in
-`add`.
+A literal header path or a matching glob in `add` contributes a
+compilation input. When the flow runs `order_single_unit()`, globbed headers
+already loaded by textual inclusion can be removed from the positional list.
+List a header by its literal path to require a standalone input.
 List macro headers before the inputs that use them. If a package reorder
 would move a file across an explicitly listed header with a macro definition
 or undefinition, Vectra keeps the declared order and reports a warning.
