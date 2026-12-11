@@ -17,7 +17,7 @@ from .syntax import read_source, source_tokens, unit_name
 _MACRO_DIRECTIVES = {"`define", "`undef"}
 
 
-def _scan_source(path: Path) -> tuple[tuple[str, ...], tuple[str, ...], bool]:
+def scan_source(path: Path) -> tuple[tuple[str, ...], tuple[str, ...], bool]:
     text = read_source(path)
     is_header = path.suffix in HEADER_SUFFIXES
     if "package" not in text and "::" not in text and not is_header:
@@ -69,7 +69,7 @@ def _source_dependencies(
     package_paths: list[Path] = []
     macro_headers: set[Path] = set()
     for path in files:
-        declarations, used, macro_header = _scan_source(path)
+        declarations, used, macro_header = scan_source(path)
         if macro_header:
             macro_headers.add(path)
         references[path] = used

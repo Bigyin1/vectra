@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from vectra.api.catalog import Catalog
+from vectra.api.config import VectraConfig
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import ComponentKind, Record
 from vectra.api.rtl import BuildContext, RtlTarget, SourceList, source_list, testbench_sources
@@ -20,6 +21,7 @@ class RtlContext:
     _catalog: Catalog
     _recipe: RtlRecipe
     _build_context: BuildContext = field(default_factory=BuildContext)
+    _config: VectraConfig = field(default_factory=VectraConfig)
 
     def sources(
         self,
@@ -36,6 +38,7 @@ class RtlContext:
             target=target,
             context=self._build_context,
             exclude_macros=exclude_macros,
+            config=self._config,
         )
 
     def testbench_sources(
@@ -43,7 +46,12 @@ class RtlContext:
     ) -> dict[str, SourceList]:
         """Resolve a source list for each selected local testbench."""
         return testbench_sources(
-            self._catalog, self._recipe, module, target=target, context=self._build_context
+            self._catalog,
+            self._recipe,
+            module,
+            target=target,
+            context=self._build_context,
+            config=self._config,
         )
 
     def macro_layouts(self, sources: SourceList) -> tuple[MacroLayout, ...]:
@@ -54,10 +62,13 @@ class RtlContext:
         """Publish the primary package with its selected dependencies."""
         recipe = self._recipe
         kind = recipe.component_kind
+        target = None
         if kind is not None and kind.is_macro:
-            self.sources(target=RtlTarget.SYNTH)
+            target = RtlTarget.SYNTH
         elif kind is ComponentKind.SOFT_IP and recipe.track_sources:
-            self.sources(target=RtlTarget.DEFAULT)
+            target = RtlTarget.DEFAULT
+        if target is not None:
+            source_list(self._catalog, recipe, target=target, context=self._build_context)
         external = (
             recipe.external_names if isinstance(recipe, PhysicalComponentRecipe) else frozenset()
         )

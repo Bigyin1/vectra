@@ -1,8 +1,27 @@
 # Single-unit RTL validation and narrowing
 
-Use PySlang to check a hand-ordered single compilation unit or to produce a
-smaller `SourceList` for an EDA tool. Both operations use the resolved inputs
-for one build configuration.
+Use PySlang to validate, order, and narrow an RTL compilation list for one
+build configuration.
+
+## Configure an RTL flow
+
+Set `experimental.single_unit` in [`.vectra.yaml`](cli.md#vectra-configuration)
+to `narrow` to validate and narrow an existing order, or to `order` to resolve
+file order and header roles before narrowing the list. The default `off` keeps
+the ordinary source resolution. From Python, pass the loaded configuration to
+`source_list`, `RtlPackage.sources`, or `testbench_sources`.
+
+```python
+from pathlib import Path
+
+from vectra.api.config import VectraConfig
+from vectra.api.rtl import source_list
+
+config = VectraConfig.load(Path(".vectra.yaml"))
+inputs = source_list(catalog, recipe, target="synth", config=config)
+```
+
+The functions below let a flow run each operation directly.
 
 ## Resolve the inputs
 
@@ -83,12 +102,14 @@ resolved values.
   `.svh` and `.vh` headers in its source trees and shared component
   directories. Declared include paths stay first. An explicit list,
   including `[]`, skips automatic discovery for that File Set.
-- Headers discovered this way are available through textual include.
-  When a required macro is unresolved and one header supplies a proven
-  definition, Vectra adds that header to the compilation list. If PySlang
-  confirms that a globbed input is loaded by a textual include from a
-  retained source, Vectra can remove the standalone occurrence. Listing
-  its literal path keeps it as an input.
+- An entry such as `add: [rtl]` makes headers under `rtl` candidates for
+  discovery. They are available through textual inclusion. When PySlang
+  reports a missing macro or package and a single candidate provides it,
+  Vectra tries that header as a standalone compilation input. Multiple
+  candidates for a missing package require explicit selection.
+- If PySlang confirms that a globbed header is loaded through a textual
+  include from a retained source, Vectra can remove the standalone
+  occurrence. A literal header path requires standalone compilation.
 - A unique, unconditional macro definition can move before a required
   expansion. Vectra also follows simple forwarding macros with unambiguous
   definitions. An active package import establishes precedence when its

@@ -1171,6 +1171,67 @@ targets:
     assert json.loads(lint.stdout)["sources"] == ["cadence.sv"]
 
 
+@pytest.mark.parametrize("mode", ["off", "narrow", "order"])
+def test_rtl_flow_applies_vectra_configuration(
+    stub_clis: dict[str, Typer], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    if mode != "off":
+        pytest.importorskip("pyslang")
+    home = configured_home(tmp_path / "conan")
+    project = tmp_path / "project"
+    recipe = write_rtl_recipe(project, Ref("demo.configured/1.0"))
+    rtl = {"add": ["rtl"]}
+    if mode == "narrow":
+        rtl = {
+            "add": ["rtl/include/types.svh", "rtl"],
+            "incdirs": ["rtl/include"],
+        }
+    write_files(
+        project,
+        {
+            ".vectra.yaml": f"log_level: debug\nexperimental: {{single_unit: {mode}}}\n",
+            "sources.yaml": yaml.safe_dump(
+                {
+                    "filesets": {"rtl": rtl},
+                    "targets": {"synth": {"filesets": ["rtl"], "tops": ["top"]}},
+                }
+            ),
+            "rtl/top.sv": (
+                'module top;\nimport types_pkg::*;\n`include "body.svh"\nword_t value;\nendmodule\n'
+            ),
+            "rtl/spare.sv": "module spare; endmodule\n",
+            "rtl/include/types.svh": "package types_pkg; typedef logic word_t; endpackage\n",
+            "rtl/include/body.svh": "logic internal_signal;\n",
+        },
+    )
+    locked_recipe(Catalog(home), recipe)
+    monkeypatch.chdir(project)
+    flags = ["--conan-home", str(home)]
+    args = ["--recipe", str(recipe), "-t", "synth"]
+    runner = CliRunner()
+
+    result = runner.invoke(stub_clis["rtl"], [*flags, "compile-inputs", *args])
+
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert "RTL build context for" in result.stderr
+    report = yaml.safe_load(result.stdout)
+    expected = ["spare.sv", "top.sv"] if mode == "off" else ["types.svh", "top.sv"]
+    assert [Path(path).name for path in report["files"]] == expected
+    assert report.get("single_unit", False) is (mode != "off")
+
+    result = runner.invoke(
+        stub_clis["rtl"],
+        [*flags, "--config", str(project / ".vectra.yaml"), "--log-level", "quiet", "lint", *args],
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert "RTL build context for" not in result.stderr
+    assert json.loads(result.stdout)["sources"] == expected
+
+    result = runner.invoke(stub_clis["rtl"], [*flags, "simulate", *args])
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert json.loads(result.stdout)["testbenches"]["top"]["sources"] == expected
+
+
 def test_compile_inputs_prints_the_target_as_yaml_in_compilation_order(
     stub_clis: dict[str, Typer], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

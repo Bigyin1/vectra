@@ -20,18 +20,17 @@ _FILE_SECTIONS = {
 
 def source_list_yaml(sources: SourceList) -> str:
     """Show file types in comments and keep the original compiler order."""
-    options: str = yaml.safe_dump(
-        {
-            "target": sources.target,
-            "context": dict(sources.context),
-            "tops": list(sources.tops),
-            "defines": list(sources.defines),
-            "incdirs": [str(path) for path in sources.incdirs],
-            "vlibs": [str(path) for path in sources.vlibs],
-        },
-        sort_keys=False,
-        allow_unicode=True,
-    )
+    config: dict[str, object] = {
+        "target": sources.target,
+        "context": dict(sources.context),
+        "tops": list(sources.tops),
+        "defines": list(sources.defines),
+        "incdirs": [str(path) for path in sources.incdirs],
+        "vlibs": [str(path) for path in sources.vlibs],
+    }
+    if sources.single_unit:
+        config["single_unit"] = True
+    options: str = yaml.safe_dump(config, sort_keys=False, allow_unicode=True)
     if not sources.files:
         return options + "files: []\n"
 

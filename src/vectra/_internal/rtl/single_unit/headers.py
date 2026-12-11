@@ -1,0 +1,223 @@
+"""Discover header inputs and distinguish textual includes from standalone inputs."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import replace
+from itertools import chain
+from typing import TYPE_CHECKING
+
+from ....api.errors import InvalidPackage
+from ....api.rtl import SourceOrderBlock
+from ..manifest import HEADER_SUFFIXES
+from ..package_order import order_sources, scan_source
+from .compiler import compile_inputs
+from .macros import scan_macros
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from ....api.rtl import SourceList
+    from .compiler import CompiledInputs
+    from .macros import MacroInventory
+
+
+def source_blocks(sources: SourceList) -> tuple[SourceOrderBlock, ...]:
+    if not sources._order:
+        return (SourceOrderBlock(sources.files, sources.files),)
+    owners = {path: index for index, block in enumerate(sources._order) for path in block.files}
+    groups: dict[int, list[Path]] = defaultdict(list)
+    for path in sources.files:
+        groups[owners.get(path, len(sources._order))].append(path)
+    blocks = [
+        replace(block, files=tuple(groups.get(index, ())))
+        for index, block in enumerate(sources._order)
+        if index in groups or block.header_searches
+    ]
+    if unknown := groups.get(len(sources._order)):
+        blocks.append(SourceOrderBlock(tuple(unknown), tuple(unknown)))
+    return tuple(blocks)
+
+
+def with_order(sources: SourceList, ordered: tuple[Path, ...]) -> SourceList:
+    packages = frozenset(sources.package_files)
+    return replace(
+        sources, files=ordered, package_files=tuple(path for path in ordered if path in packages)
+    )
+
+
+def active_includes(compilation: CompiledInputs) -> set[Path]:
+    manager = compilation.driver.sourceManager
+    return {
+        manager.getFullPath(include.buffer.id)
+        for tree in compilation.driver.syntaxTrees
+        for include in tree.getIncludeDirectives()
+        if compilation.location(include.syntax.sourceRange.start) is not None
+    }
+
+
+def _possible_include_only(sources: SourceList, inventory: MacroInventory) -> set[Path]:
+    if not sources._order:
+        return set()
+    candidates = {
+        path
+        for block in source_blocks(sources)
+        if not block.dependency
+        for path in set(block.files) - set(block.explicit)
+        if path.suffix in HEADER_SUFFIXES
+    }
+    if not candidates:
+        return set()
+    # A header reached only from another header can still be include-only when
+    # that other header stays primary. Preserve cycles without a retained root.
+    reached = set().union(*inventory.included.values())
+    roots = set(sources.files) - (reached & candidates)
+    return candidates.intersection(
+        path for owner in roots for path in inventory.included.get(owner, ())
+    )
+
+
+def _without_headers(sources: SourceList, headers: set[Path]) -> SourceList:
+    return with_order(sources, tuple(path for path in sources.files if path not in headers))
+
+
+def resolve_header_roles(
+    sources: SourceList, original: CompiledInputs, inventory: MacroInventory, *, remaining: int
+) -> tuple[SourceList, CompiledInputs, int]:
+    if not remaining:
+        return sources, original, 0
+    candidates = _possible_include_only(sources, inventory)
+    if not candidates:
+        return sources, original, 0
+    # A primary header's guard can hide its later textual inclusion in the
+    # original compilation. Probe with the probable duplicates removed.
+    reduced = _without_headers(sources, candidates)
+    trial = compile_inputs(reduced)
+    included = candidates & active_includes(trial)
+    if included == candidates:
+        return reduced, trial, 1
+    if not included or remaining == 1:
+        return sources, original, 1
+    reduced = _without_headers(sources, included)
+    return reduced, compile_inputs(reduced), 2
+
+
+def discover_headers(sources: SourceList) -> tuple[SourceList, dict[Path, int]]:
+    if not any(block.header_searches for block in sources._order):
+        return sources, {}
+
+    incdirs = dict.fromkeys(sources.incdirs)
+    owned = set(sources.files) | set(sources.excluded_files)
+    candidates: dict[Path, int] = {}
+    for index, block in enumerate(source_blocks(sources)):
+        for header in chain.from_iterable(search.files() for search in block.header_searches):
+            incdirs[header.parent.resolve()] = None
+            path = header.resolve()
+            if not block.dependency and path not in owned:
+                candidates.setdefault(path, index)
+    return replace(sources, incdirs=tuple(incdirs)), candidates
+
+
+def _required_headers(
+    sources: SourceList,
+    compilation: CompiledInputs,
+    inventory: MacroInventory,
+    candidates: tuple[Path, ...],
+) -> set[Path]:
+    if not candidates:
+        return set()
+    target_files = {
+        path for block in source_blocks(sources) if not block.dependency for path in block.files
+    }
+    macros, packages = _missing_header_symbols(compilation, target_files)
+    return _required_macro_headers(sources, candidates, macros - inventory.writes.keys()) | (
+        _required_package_headers(candidates, packages)
+    )
+
+
+def _missing_header_symbols(
+    compilation: CompiledInputs, target_files: set[Path]
+) -> tuple[set[str], set[str]]:
+    from pyslang import Diags
+
+    macros: set[str] = set()
+    packages: set[str] = set()
+    missing = {
+        Diags.UnknownDirective: macros,
+        Diags.UnknownPackage: packages,
+        Diags.UnknownClassOrPackage: packages,
+    }
+    for item in compilation.model.getAllDiagnostics():
+        names = missing.get(item.code)
+        if names is None or not item.args:
+            continue
+        location = compilation.location(item.location)
+        if location is not None and location.owner in target_files:
+            names.add(str(item.args[0]).removeprefix("`").removeprefix("\\"))
+    return macros, packages
+
+
+def _required_package_headers(candidates: tuple[Path, ...], packages: set[str]) -> set[Path]:
+    if not packages:
+        return set()
+    providers: dict[str, list[Path]] = defaultdict(list)
+    for path in candidates:
+        declarations, _, _ = scan_source(path)
+        for package in packages.intersection(declarations):
+            providers[package].append(path)
+
+    required = set()
+    for name, (provider, *others) in sorted(providers.items()):
+        if others:
+            paths = ", ".join(map(str, (provider, *others)))
+            raise InvalidPackage(
+                f"Cannot infer a standalone header for package {name}. "
+                f"Multiple possible definitions in {paths}. List the required header explicitly."
+            )
+        required.add(provider)
+    return required
+
+
+def _required_macro_headers(
+    sources: SourceList, candidates: tuple[Path, ...], missing: set[str]
+) -> set[Path]:
+    if not missing:
+        return set()
+    inventory = scan_macros(replace(sources, files=candidates))
+    required = set()
+    for name in sorted(missing):
+        writes = inventory.writes.get(name, ())
+        if len(writes) > 1:
+            paths = ", ".join(str(path) for path in sorted({item.location.path for item in writes}))
+            raise InvalidPackage(
+                f"Cannot infer a standalone header for macro {name}. "
+                f"Multiple possible definitions in {paths}. List the required header explicitly."
+            )
+        if writes and writes[0].unconditional and writes[0].is_define:
+            required.add(writes[0].location.owner)
+    return required
+
+
+def promote_headers(
+    sources: SourceList,
+    compilation: CompiledInputs,
+    inventory: MacroInventory,
+    candidates: dict[Path, int],
+) -> SourceList:
+    present = set(sources.files)
+    available = tuple(path for path in candidates if path not in present)
+    required = _required_headers(sources, compilation, inventory, available)
+    if not required:
+        return sources
+    by_block: dict[int, list[Path]] = defaultdict(list)
+    for path in sorted(required):
+        by_block[candidates[path]].append(path)
+    blocks = tuple(
+        replace(block, files=(*by_block[index], *block.files))
+        for index, block in enumerate(source_blocks(sources))
+    )
+    files = tuple(path for block in blocks for path in block.files)
+    _, packages = order_sources(tuple(sorted(required)), preserve_order=True)
+    return with_order(
+        replace(sources, _order=blocks, package_files=(*sources.package_files, *packages)), files
+    )

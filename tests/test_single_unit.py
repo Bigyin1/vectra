@@ -7,7 +7,8 @@ from unittest.mock import patch
 
 import pytest
 
-from vectra.api import single_unit
+from vectra._internal.rtl.single_unit import reduction
+from vectra._internal.rtl.single_unit.compiler import compile_sources
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, _OmittedFileset
@@ -214,7 +215,7 @@ def test_narrow_single_unit_batches_unused_technology_and_standard_cells(tmp_pat
     top = _write(tmp_path, "top.sv", "module top; cells_7 a(); stdlib_13 b(); endmodule")
     sources = SourceList((*models, top), "synth", tops=("top",))
 
-    with patch.object(single_unit, "_compile", wraps=single_unit._compile) as compile_calls:
+    with patch.object(reduction, "compile_sources", wraps=compile_sources) as compile_calls:
         result = narrow_single_unit(sources)
 
     assert [path.stem for path in result.files] == ["cells_7", "stdlib_13", "top"]

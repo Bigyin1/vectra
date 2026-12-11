@@ -16,12 +16,14 @@ from vectra.api.recipes import RtlRecipe
 from vectra.api.rtl import BuildContext
 from vectra.api.rtl import RtlTarget as TargetName
 from vectra.tools.cli import (
+    ConfigOption,
     LogFileOption,
     LogLevelOption,
     RecipeOption,
     RtlTarget,
     add_compile_inputs_command,
     rtl_top_argument,
+    vectra_config,
 )
 
 from .._cli import RecipePath, configure_team, recipe_command, team_app
@@ -44,6 +46,7 @@ def _configure_rtl(
     remote: str | None = None,
     _log_level: LogLevelOption = None,
     _log_file: LogFileOption = None,
+    _config: ConfigOption = None,
     _eda_vendor: Annotated[
         EdaVendor | None,
         typer.Option("--eda-vendor", help="Select an EDA vendor for File Set selectors."),
@@ -116,4 +119,4 @@ def _rtl_context(ctx: typer.Context, path: Path) -> Iterator[RtlContext]:
     with recipe_command(ctx, path) as (catalog, recipe):
         if not isinstance(recipe, RtlRecipe):
             raise InvalidPackage(f"{path} must inherit from RtlRecipe")
-        yield RtlContext(catalog, recipe, _build_context(ctx))
+        yield RtlContext(catalog, recipe, _build_context(ctx), vectra_config(ctx))

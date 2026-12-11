@@ -1,0 +1,178 @@
+"""Validate a single-unit list and conservatively remove unused inputs."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING
+
+from ....api.errors import InvalidPackage
+from .compiler import compilation_errors, compile_sources, raw_errors, syntax_members
+from .snapshot import capture_single_unit
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from pyslang import SourceManager
+    from pyslang.ast import Compilation
+    from pyslang.driver import Driver
+
+    from ....api.rtl import SourceList
+    from .snapshot import SingleUnitSnapshot
+
+
+log = logging.getLogger("vectra.api.single_unit")
+
+
+@dataclass(frozen=True)
+class SingleUnitReport:
+    """Compiler errors and inputs that appear unused for the requested tops."""
+
+    diagnostics: tuple[str, ...] = ()
+    unused_files: tuple[Path, ...] = ()
+    unused_vlibs: tuple[Path, ...] = ()
+
+
+def validate_single_unit(sources: SourceList) -> SingleUnitReport:
+    """Compile the supplied files in source-list order and report unused candidates.
+
+    Filter unknown-module diagnostics for known black boxes and modules in
+    unselected File Sets. Explicit exclusions may still cause compilation errors.
+    """
+    driver, compilation = compile_sources(sources)
+    errors = compilation_errors(driver, compilation, sources)
+    if errors:
+        return SingleUnitReport(diagnostics=errors)
+    return _unused_inputs(sources, *_unused_paths(driver, compilation))
+
+
+def narrow_single_unit(sources: SourceList) -> SourceList:
+    """Remove unused module files and libraries for the selected tops and defines.
+
+    Recompile one batch of suspected unused inputs. If the trial changes the
+    active design, log a warning and return the original list. Raise
+    InvalidPackage if the original list fails validation.
+    """
+    driver, compilation = compile_sources(sources)
+    errors = compilation_errors(driver, compilation, sources)
+    if errors:
+        diagnostics = "\n".join(errors)
+        raise InvalidPackage(f"Single-unit compilation failed\n{diagnostics}")
+    loaded, unused = _unused_paths(driver, compilation)
+    report = _unused_inputs(sources, loaded, unused)
+    if not (report.unused_files or report.unused_vlibs):
+        return sources
+
+    reduced = _without_unused(sources, report)
+    if reason := _check_reduction(driver, compilation, reduced, unused):
+        log.warning(
+            "Kept the original single-unit source list because the trial %s "
+            "(source files=%d, Verilog libraries=%d)",
+            reason,
+            len(report.unused_files),
+            len(report.unused_vlibs),
+        )
+        return sources
+    return reduced
+
+
+def _without_unused(sources: SourceList, report: SingleUnitReport) -> SourceList:
+    unused_files = set(report.unused_files)
+    unused_vlibs = set(report.unused_vlibs)
+    return replace(
+        sources,
+        files=tuple(path for path in sources.files if path not in unused_files),
+        package_files=tuple(path for path in sources.package_files if path not in unused_files),
+        vlibs=tuple(path for path in sources.vlibs if path not in unused_vlibs),
+    )
+
+
+def _check_reduction(
+    driver: Driver, compilation: Compilation, reduced: SourceList, unused: set[Path]
+) -> str | None:
+    try:
+        trial_driver, trial_compilation = compile_sources(reduced)
+    except InvalidPackage as error:
+        return f"prevented recompilation: {error}"
+    if raw_errors(trial_driver, trial_compilation) != raw_errors(driver, compilation):
+        return "changed PySlang errors"
+    before = capture_single_unit(driver, compilation)
+    after = capture_single_unit(trial_driver, trial_compilation)
+    return _input_change(before, after, unused)
+
+
+def _input_change(
+    before: SingleUnitSnapshot, after: SingleUnitSnapshot, unused: set[Path]
+) -> str | None:
+    if (after.definitions, after.exports) != (before.definitions, before.exports):
+        return "changed elaborated definitions or DPI exports"
+    if after.loaded - before.loaded:
+        return "loaded different source or library files"
+    lost = before.loaded - after.loaded
+    if uncertain := lost - unused:
+        return f"dropped an input whose role could not be determined ({min(uncertain)})"
+    expected = tuple(item for item in before.members if item[0] not in lost)
+    if after.members != expected:
+        return "changed the active preprocessed syntax"
+    return None
+
+
+def _module_only_files(driver: Driver) -> set[Path]:
+    from pyslang.syntax import SyntaxKind
+
+    modules: set[Path] = set()
+    other: set[Path] = set()
+    manager: SourceManager = driver.sourceManager
+    for tree in driver.syntaxTrees:
+        for node in syntax_members(tree):
+            path = manager.getFullPath(node.sourceRange.start.buffer)
+            if node.kind == SyntaxKind.ModuleDeclaration:
+                modules.add(path)
+            else:
+                other.add(path)
+    return modules - other
+
+
+def _loaded_files(manager: SourceManager) -> tuple[set[Path], set[Path]]:
+    from pyslang import BufferKind
+
+    paths: set[Path] = set()
+    keep: set[Path] = set()
+    for buffer in manager.getAllBuffers():
+        kind = manager.getBufferKind(buffer)
+        if kind not in {BufferKind.DesignFile, BufferKind.LibraryFile, BufferKind.IncludeFile}:
+            continue
+        path = manager.getFullPath(buffer)
+        paths.add(path)
+        # Directives (including macros) and includes may be used outside the file's modules.
+        if kind == BufferKind.IncludeFile or "`" in manager.getSourceText(buffer):
+            keep.add(path)
+    return paths, keep
+
+
+def _unused_paths(driver: Driver, compilation: Compilation) -> tuple[set[Path], set[Path]]:
+    manager: SourceManager = driver.sourceManager
+    loaded, keep = _loaded_files(manager)
+    keep.update(
+        manager.getFullPath(definition.location.buffer)
+        for definition in compilation.getDefinitions()
+        if definition.instanceCount > 0
+    )
+    return loaded, _module_only_files(driver) - keep
+
+
+def _unused_inputs(
+    sources: SourceList, loaded: set[Path], candidates: set[Path]
+) -> SingleUnitReport:
+    return SingleUnitReport(
+        unused_files=tuple(path for path in sources.files if path.resolve() in candidates),
+        unused_vlibs=tuple(
+            path for path in sources.vlibs if _unused_library(path.resolve(), loaded, candidates)
+        ),
+    )
+
+
+def _unused_library(path: Path, loaded: set[Path], candidates: set[Path]) -> bool:
+    if path.is_dir():
+        return not any(file not in candidates and file.is_relative_to(path) for file in loaded)
+    return path in candidates

@@ -4,7 +4,6 @@ import logging
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, redirect_stderr
-from enum import Enum
 from functools import partial
 from pathlib import Path
 from typing import Annotated, TextIO, cast
@@ -12,9 +11,9 @@ from typing import Annotated, TextIO, cast
 import typer
 from rich.console import Console
 
-from .._internal.client.output import conan_log_level
 from .._internal.rtl.report import source_list_yaml
 from ..api.catalog import Catalog
+from ..api.config import CONFIG_FILENAME, LogLevel, VectraConfig, _verbosity
 from ..api.errors import CatalogError, InvalidPackage
 from ..api.recipes import RtlRecipe
 from ..api.records import Ref
@@ -24,12 +23,9 @@ from ..api.workspace import Workspace
 from ._completion import RtlTarget, RtlTop, _empty_build_context, rtl_top_argument
 from ._tree import dependency_tree
 
-
-class _LogLevel(str, Enum):
-    QUIET = "quiet"
-    WARNING = "warning"
-    STATUS = "status"
-    DEBUG = "debug"
+_CONFIG_KEY = "vectra.config"
+_LOG_LEVEL_KEY = "vectra.cli_log_level"
+_DEFAULT_CONFIG = VectraConfig()
 
 
 class _CliLogHandler(logging.Handler):
@@ -38,40 +34,33 @@ class _CliLogHandler(logging.Handler):
 
 
 _CLI_LOG_HANDLER = _CliLogHandler()
-_VECTRA_LOG_LEVELS = {
-    _LogLevel.QUIET: logging.ERROR,
-    _LogLevel.WARNING: logging.WARNING,
-    _LogLevel.STATUS: logging.INFO,
-    _LogLevel.DEBUG: logging.DEBUG,
-}
 
 
 @contextmanager
-def _vectra_log_level(level: _LogLevel) -> Iterator[None]:
+def _vectra_log_level(level: LogLevel) -> Iterator[None]:
     logger = logging.getLogger("vectra")
-    previous_level, previous_propagate = logger.level, logger.propagate
+    previous_propagate = logger.propagate
     handler_present = _CLI_LOG_HANDLER in logger.handlers
     logger.addHandler(_CLI_LOG_HANDLER)
-    logger.setLevel(_VECTRA_LOG_LEVELS[level])
     logger.propagate = False
     try:
-        yield
+        with _verbosity(level):
+            yield
     finally:
         if not handler_present:
             logger.removeHandler(_CLI_LOG_HANDLER)
-        logger.setLevel(previous_level)
         logger.propagate = previous_propagate
 
 
-def _set_log_level(ctx: typer.Context, value: _LogLevel | None) -> _LogLevel | None:
+def _set_log_level(ctx: typer.Context, value: LogLevel | None) -> LogLevel | None:
     if value is not None and not ctx.resilient_parsing:
-        ctx.with_resource(conan_log_level(value.value))
+        ctx.meta[_LOG_LEVEL_KEY] = value
         ctx.with_resource(_vectra_log_level(value))
     return value
 
 
 LogLevelOption = Annotated[
-    _LogLevel | None,
+    LogLevel | None,
     typer.Option(
         "--log-level",
         callback=_set_log_level,
@@ -79,6 +68,40 @@ LogLevelOption = Annotated[
         "CONAN_LOG_LEVEL overrides Conan verbosity.",
     ),
 ]
+
+
+def _load_vectra_config(ctx: typer.Context, path: Path | None) -> Path | None:
+    if ctx.resilient_parsing:
+        return path
+    selected = Path(CONFIG_FILENAME) if path is None else path
+    if path is None and not selected.exists():
+        return None
+    try:
+        config = VectraConfig.load(selected)
+    except InvalidPackage as error:
+        raise typer.BadParameter(str(error), param_hint="--config") from error
+    ctx.meta[_CONFIG_KEY] = config
+    if config.log_level is not None and _LOG_LEVEL_KEY not in ctx.meta:
+        ctx.with_resource(_vectra_log_level(config.log_level))
+    return path
+
+
+ConfigOption = Annotated[
+    Path | None,
+    typer.Option(
+        "--config",
+        dir_okay=False,
+        help="Vectra settings file. Defaults to .vectra.yaml in the working directory.",
+        callback=_load_vectra_config,
+    ),
+]
+
+
+def vectra_config(ctx: typer.Context) -> VectraConfig:
+    """Get the flow's configuration, including its explicit log level."""
+    config = cast(VectraConfig, ctx.meta.get(_CONFIG_KEY, _DEFAULT_CONFIG))
+    override = ctx.meta.get(_LOG_LEVEL_KEY)
+    return config if override is None else config.model_copy(update={"log_level": override})
 
 
 class _DiagnosticLog:
@@ -258,6 +281,7 @@ def add_compile_inputs_command(
                 context=context_factory(ctx),
                 exclude_macros=exclude_macros,
                 single_unit=check_single_unit,
+                config=vectra_config(ctx),
             )
             if check_single_unit:
                 _report_single_unit(resolved)
@@ -328,6 +352,7 @@ def create_workspace_app(*, catalog_factory: Callable[[], Catalog] = Catalog) ->
 
 
 __all__ = [
+    "ConfigOption",
     "LogFileOption",
     "LogLevelOption",
     "RecipeOption",
@@ -338,4 +363,5 @@ __all__ = [
     "add_tree_command",
     "create_workspace_app",
     "rtl_top_argument",
+    "vectra_config",
 ]

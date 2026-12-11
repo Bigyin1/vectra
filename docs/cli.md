@@ -53,6 +53,29 @@ go to stderr, so stdout can be piped or redirected.
 vectra-stub-rtl --log-level debug --log-file vectra.log compile-inputs -t synth
 ```
 
+## Vectra configuration
+
+The stub RTL CLI reads `.vectra.yaml` in the invocation directory when
+present. Select a different file with `--config PATH` before the subcommand.
+An explicit `--log-level` overrides the file.
+
+```yaml
+log_level: debug
+experimental:
+  single_unit: order
+```
+
+| Mode | Effect |
+|---|---|
+| `off` | Use ordinary RTL source resolution. This is the default. |
+| `narrow` | Validate the existing single-unit order and conservatively remove unused inputs. |
+| `order` | Resolve single-unit file order and header roles, then apply the same conservative narrowing. |
+
+The active modes require `vectra[slang]` and a selected top. The stub RTL
+CLI applies them to `compile-inputs`, `lint`, and `simulate`. See
+[Single-unit RTL validation and narrowing](single-unit.md) for ordering
+and removal rules.
+
 ## Recipe commands
 
 | Command | Arguments and options | Result |
@@ -84,7 +107,7 @@ vectra-stub-rtl --eda-vendor cadence compile-inputs -t verif -o inputs.yml
 
 ### Check a single compilation unit
 
-Pass `--check-single-unit` to validate the declared order with PySlang.
+Pass `--check-single-unit` to validate the resolved list with PySlang.
 See [Single-unit RTL validation and narrowing](single-unit.md#validate-a-list)
 for the command example, intentional exclusions, and diagnostics.
 
@@ -122,6 +145,7 @@ import typer
 from vectra.api.catalog import Catalog
 from vectra.api.rtl import BuildContext
 from vectra.tools.cli import (
+    ConfigOption,
     LogFileOption,
     LogLevelOption,
     add_compile_inputs_command,
@@ -144,6 +168,7 @@ def main(
     conan_home: Path | None = None,
     remote: str | None = None,
     simulation_mode: SimulationMode = SimulationMode.RTL,
+    _config: ConfigOption = None,
     _log_level: LogLevelOption = None,
     _log_file: LogFileOption = None,
 ) -> None:
@@ -171,7 +196,8 @@ another workspace subcommand.
 The flow's Typer options define choices and defaults. Here Typer exposes
 `--simulation-mode rtl|gate` as a group option. The context factory supplies
 the same value to `compile-inputs` and to its top completion. In your own
-commands, pass that context to `source_list` and use
+commands, pass that context and `config=vectra_config(ctx)` to `source_list`.
+Both `ConfigOption` and `vectra_config` are available in `vectra.tools.cli`. Use
 `Annotated[str | None, rtl_top_argument(build_context)]` for context-aware
 completion, or use `RtlTop` for the empty context.
 

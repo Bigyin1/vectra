@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from vectra._internal.rtl.single_unit_macros import MacroLocation, MacroWrite, scan_macros
+from vectra._internal.rtl.single_unit.macros import MacroLocation, MacroWrite, scan_macros
 from vectra.api.rtl import SourceList
 
 

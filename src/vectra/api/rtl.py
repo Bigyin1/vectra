@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -16,6 +17,7 @@ _DEFAULT_CONTEXT = BuildContext()
 if TYPE_CHECKING:
     from .._internal.rtl.manifest import HeaderSearch
     from .catalog import Catalog
+    from .config import VectraConfig
     from .recipes import PackageRecipe, RtlRecipe
 
 
@@ -64,6 +66,7 @@ class SourceList:
     vlibs: tuple[Path, ...] = ()
     excluded_files: tuple[Path, ...] = ()
     blackboxes: tuple[str, ...] = ()
+    single_unit: bool = False
     _order: tuple[SourceOrderBlock, ...] = field(default=(), repr=False, compare=False)
     _omitted_filesets: tuple[_OmittedFileset, ...] = field(default=(), repr=False, compare=False)
 
@@ -150,15 +153,23 @@ class RtlPackage:
         exclude_macros: bool = False,
         lockfile: Path | None = None,
         single_unit: bool = False,
+        config: VectraConfig | None = None,
     ) -> SourceList:
         """Resolve this release's source list, optionally using the consumer's lockfile."""
         from .._internal.dependency_graph import Graph
         from .._internal.rtl.inputs import resolve_sources
 
-        graph = Graph(catalog, self.ref, lockfile=lockfile)
-        return resolve_sources(
-            graph, module, target, context, exclude_macros=exclude_macros, single_unit=single_unit
-        )
+        with _source_options(config, single_unit) as resolved_single_unit:
+            graph = Graph(catalog, self.ref, lockfile=lockfile)
+            sources = resolve_sources(
+                graph,
+                module,
+                target,
+                context,
+                exclude_macros=exclude_macros,
+                single_unit=resolved_single_unit,
+            )
+            return _prepare_sources(sources, config)
 
     def physical_dependencies(
         self,
@@ -193,6 +204,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     context: BuildContext = _DEFAULT_CONTEXT,
     exclude_macros: bool = False,
     single_unit: bool = False,
+    config: VectraConfig | None = None,
 ) -> SourceList:
     """Generate the source list of a local recipe or published RTL package.
 
@@ -205,28 +217,24 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     Shared inputs reachable along another branch still contribute files.
     Published hard macros and compiled memories retain their fixed logical top.
     Set ``single_unit`` to keep each component's declared file order.
+    Pass ``config`` to apply the flow's logging and experimental RTL options.
     """
     from .._internal.dependency_graph import Graph
     from .._internal.rtl.inputs import resolve_sources
 
-    if isinstance(project, Ref):
-        return resolve_sources(
-            Graph(catalog, project),
+    with _source_options(config, single_unit) as resolved_single_unit:
+        recipe = None if isinstance(project, Ref) else project
+        graph = Graph(catalog, project) if isinstance(project, Ref) else project._resolve(catalog)
+        sources = resolve_sources(
+            graph,
             top,
             target,
             context,
             exclude_macros=exclude_macros,
-            single_unit=single_unit,
+            recipe=recipe,
+            single_unit=resolved_single_unit,
         )
-    return resolve_sources(
-        project._resolve(catalog),
-        top,
-        target,
-        context,
-        exclude_macros=exclude_macros,
-        recipe=project,
-        single_unit=single_unit,
-    )
+        return _prepare_sources(sources, config)
 
 
 def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
@@ -237,6 +245,7 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
     target: str = RtlTarget.SIM,
     context: BuildContext = _DEFAULT_CONTEXT,
     single_unit: bool = False,
+    config: VectraConfig | None = None,
 ) -> dict[str, SourceList]:
     """Prepare one invocation per local testbench, using the sim target by default.
 
@@ -249,9 +258,34 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
 
     if target is None:
         raise InvalidPackage("Testbench target cannot be None. Omit target to use 'sim'.")
-    return resolve_testbenches(
-        project._resolve(catalog), project, module, context, target=target, single_unit=single_unit
-    )
+    with _source_options(config, single_unit) as resolved_single_unit:
+        benches = resolve_testbenches(
+            project._resolve(catalog),
+            project,
+            module,
+            context,
+            target=target,
+            single_unit=resolved_single_unit,
+        )
+        return {name: _prepare_sources(sources, config) for name, sources in benches.items()}
+
+
+@contextmanager
+def _source_options(config: VectraConfig | None, single_unit: bool) -> Iterator[bool]:
+    with config._logging() if config is not None else nullcontext():
+        yield single_unit or (config is not None and config.uses_single_unit)
+
+
+def _prepare_sources(sources: SourceList, config: VectraConfig | None) -> SourceList:
+    if config is None or not config.uses_single_unit:
+        return sources
+
+    from .config import SingleUnitMode
+    from .single_unit import narrow_single_unit, order_single_unit
+
+    if config.experimental.single_unit is SingleUnitMode.ORDER:
+        sources = order_single_unit(sources)
+    return narrow_single_unit(sources)
 
 
 __all__ = [

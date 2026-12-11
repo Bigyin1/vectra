@@ -47,4 +47,5 @@ def _source_report(sources: SourceList) -> dict[str, JSON]:
         "defines": list(sources.defines),
         "incdirs": [str(path) for path in sources.incdirs],
         "vlibs": [str(path) for path in sources.vlibs],
+        **({"single_unit": True} if sources.single_unit else {}),
     }

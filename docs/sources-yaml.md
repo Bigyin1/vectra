@@ -91,7 +91,7 @@ Absolute paths, including shared storage, and
 from the process environment or the recipe's `source_variables_hook`.
 Declare include directories in `incdirs` on the selected File Sets or
 their matching cases. A File Set with no declaration contributes an empty
-include path. The experimental `order_single_unit()` call can infer include
+include path. The experimental single-unit `order` mode can infer include
 directories. Use `vlibs` for tool-side Verilog library lookup.
 `exclude` also filters the paths contributed by `vlibs`, including entries
 from matching cases. To exclude specific library files, list files or a glob
@@ -211,9 +211,11 @@ relative order. Set the order in `add` for dependencies introduced through
 textual includes.
 
 A literal header path or a matching glob in `add` contributes a
-compilation input. When the flow runs `order_single_unit()`, globbed headers
-already loaded by textual inclusion can be removed from the positional list.
-List a header by its literal path to require a standalone input.
+compilation input. In the experimental single-unit `order` mode, Vectra
+can discover headers under directory entries such as `add: [rtl]`, select
+a standalone header for a missing package or macro, and remove redundant
+standalone occurrences of globbed headers. List a header by its literal path
+to require standalone compilation.
 List macro headers before the inputs that use them. If a package reorder
 would move a file across an explicitly listed header with a macro definition
 or undefinition, Vectra keeps the declared order and reports a warning.

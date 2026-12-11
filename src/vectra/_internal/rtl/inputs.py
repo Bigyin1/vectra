@@ -213,6 +213,7 @@ def _merge_sources(
         ),
         vlibs=tuple(libraries),
         excluded_files=tuple(excluded),
+        single_unit=single_unit,
         _omitted_filesets=tuple(item for block in blocks for item in block._omitted_filesets),
         _order=(
             _merge_source_order(

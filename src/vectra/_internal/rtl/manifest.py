@@ -20,6 +20,7 @@ from typing_extensions import Self
 
 from ...api._rtl_configuration import BuildContext, RtlTarget
 from ...api.errors import InvalidPackage
+from ..yaml import UniqueKeyLoader
 from .gitignore import ignored_paths
 
 Name = Annotated[str, StringConstraints(min_length=1)]
@@ -36,27 +37,6 @@ _DEPENDENCY_MODES = {
     **{target.value: target.value for target in RtlTarget},
     RtlTarget.SIM.value: RtlTarget.VERIF.value,
 }
-
-
-class _UniqueKeyLoader(yaml.SafeLoader):  # type: ignore[misc]
-    """Reject repeated keys in source manifest mappings."""
-
-    def compose_mapping_node(self, anchor: str | None) -> yaml.MappingNode:
-        mapping: yaml.MappingNode = super().compose_mapping_node(anchor)
-        seen: set[tuple[str, str]] = set()
-        for key, _ in mapping.value:
-            if not isinstance(key, yaml.ScalarNode):
-                continue
-            identity = (key.tag, key.value)
-            if identity in seen:
-                raise yaml.constructor.ConstructorError(
-                    "while reading a mapping",
-                    mapping.start_mark,
-                    f"duplicate key {key.value!r}",
-                    key.start_mark,
-                )
-            seen.add(identity)
-        return mapping
 
 
 class FileSelection(BaseModel):
@@ -204,7 +184,7 @@ class SourcesManifest(BaseModel):
             raise InvalidPackage(f"Source manifest escapes the source tree: {path}")
         try:
             with path.open(encoding="utf-8") as stream:
-                data = yaml.load(stream, Loader=_UniqueKeyLoader)  # noqa: S506 - safe loader subclass
+                data = yaml.load(stream, Loader=UniqueKeyLoader)  # noqa: S506 - safe loader subclass
             return cls.model_validate({} if data is None else data)
         except (OSError, ValueError, yaml.YAMLError) as error:
             raise InvalidPackage(f"Invalid source manifest {path}: {error}") from error

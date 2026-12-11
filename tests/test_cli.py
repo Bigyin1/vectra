@@ -25,6 +25,7 @@ from vectra.api.rtl import BuildContext
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import (
+    ConfigOption,
     LogFileOption,
     LogLevelOption,
     RecipeOption,
@@ -63,6 +64,37 @@ def test_flow_can_use_the_public_logger(tmp_path: Path, level: str) -> None:
     assert ("vectra: Running synthesis" in result.stderr) is (level != "quiet")
     assert ("vectra: Selected synthesis inputs" in result.stderr) is (level == "debug")
     assert log.read_text(encoding="utf-8") == result.stderr
+
+
+@pytest.mark.parametrize(
+    ("contents", "message"),
+    [
+        ("experimental: {single_unit: fast}\n", "single_unit"),
+        ("log_level: debug\nlog_level: status\n", "duplicate key"),
+        ("missing_setting: true\n", "missing_setting"),
+    ],
+)
+def test_flow_reports_invalid_vectra_configuration(
+    tmp_path: Path, contents: str, message: str
+) -> None:
+    app = typer.Typer(no_args_is_help=True)
+
+    @app.callback()
+    def configure(_config: ConfigOption = None) -> None:
+        pass
+
+    @app.command()
+    def lint() -> None:
+        pytest.fail("The command ran with an invalid configuration")
+
+    config = tmp_path / "settings.yaml"
+    config.write_text(contents, encoding="utf-8")
+
+    result = runner.invoke(app, ["--config", str(config), "lint"])
+
+    assert result.exit_code == 2, result.output
+    assert config.name in result.stderr
+    assert message in result.stderr
 
 
 def unavailable_catalog() -> Catalog:

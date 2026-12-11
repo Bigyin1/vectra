@@ -259,6 +259,52 @@ def test_order_promotes_unlisted_header_with_required_macro(tmp_path: Path) -> N
     assert not validate_single_unit(ordered).diagnostics
 
 
+@pytest.mark.parametrize("scope_only", [False, True], ids=("import", "scoped-name"))
+def test_order_discovers_unlisted_packages_in_selected_tree(
+    tmp_path: Path, *, scope_only: bool
+) -> None:
+    usage = "result_pkg::word_t data;" if scope_only else "import result_pkg::*; word_t data;"
+    sources = _project_sources(
+        tmp_path,
+        ("rtl",),
+        {
+            "rtl/top.sv": f"module top; {usage} endmodule\n",
+            "rtl/include/result.svh": (
+                "package result_pkg; import base_pkg::*; typedef base_word_t word_t; endpackage\n"
+            ),
+            "rtl/include/base.svh": (
+                "`ifndef BASE_SVH\n`define BASE_SVH\n"
+                "package base_pkg; typedef logic base_word_t; endpackage\n`endif\n"
+            ),
+            "rtl/include/unneeded.svh": "package unused_pkg; endpackage\n",
+        },
+    )
+    assert tuple(path.name for path in sources.files) == ("top.sv",)
+
+    ordered = order_single_unit(sources)
+
+    assert tuple(path.name for path in ordered.files) == ("base.svh", "result.svh", "top.sv")
+    assert tuple(path.name for path in ordered.package_files) == ("base.svh", "result.svh")
+    assert not validate_single_unit(ordered).diagnostics
+
+
+def test_order_reports_conflicting_unlisted_package_headers(tmp_path: Path) -> None:
+    sources = _project_sources(
+        tmp_path,
+        ("rtl",),
+        {
+            "rtl/top.sv": "module top; import chosen_pkg::*; endmodule\n",
+            "rtl/one.svh": "package chosen_pkg; endpackage\n",
+            "rtl/two.svh": "package chosen_pkg; endpackage\n",
+        },
+    )
+
+    with pytest.raises(InvalidPackage, match="standalone header for package chosen_pkg") as error:
+        order_single_unit(sources)
+
+    assert all(name in str(error.value) for name in ("one.svh", "two.svh"))
+
+
 def test_order_does_not_promote_ambiguous_unlisted_headers(tmp_path: Path) -> None:
     sources = _project_sources(
         tmp_path,

@@ -9,13 +9,13 @@ from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ...api.errors import InvalidPackage
+from ....api.errors import InvalidPackage
 
 if TYPE_CHECKING:
     from pyslang import SourceLocation, SourceManager
     from pyslang.parsing import Token
 
-    from ...api.rtl import SourceList
+    from ....api.rtl import SourceList
 
 
 class _DirectiveKind(Enum):
