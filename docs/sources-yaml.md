@@ -248,6 +248,27 @@ needed by other targets. The check keeps macro and include inputs out of its
 unused-source suggestions. See the [CLI check](cli.md#check-a-single-compilation-unit)
 to validate from a shell.
 
+To pass a smaller single-unit list to an EDA tool, call `narrow_single_unit`
+with the resolved inputs. It validates the original list before removing
+candidates, then returns a `SourceList` with the remaining files and Verilog
+libraries in their original order.
+
+```python
+from vectra.api.rtl import source_list
+from vectra.api.single_unit import narrow_single_unit
+
+inputs = source_list(catalog, recipe, target="synth", single_unit=True)
+tool_inputs = narrow_single_unit(inputs)
+```
+
+Vectra tries one batch of clearly unused module files and Verilog libraries.
+It recompiles the reduced list and compares the active syntax, used
+definitions, DPI exports, and diagnostics with the original compilation. A
+difference keeps the original list and logs a warning. The reduction is
+specific to the selected tops and defines. It preserves files with compiler
+directives, package declarations, and include dependencies, plus the selected
+compiler options.
+
 Distinct paths can share a filename in compilation inputs or Verilog
 libraries. Repeated paths appear once in the source list.
 

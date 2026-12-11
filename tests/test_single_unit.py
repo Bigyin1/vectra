@@ -1,13 +1,16 @@
 """PySlang checks the final source list without changing its order."""
 
+from dataclasses import replace
 from pathlib import Path
 from sys import modules
+from unittest.mock import patch
 
 import pytest
 
+from vectra.api import single_unit
 from vectra.api.errors import InvalidPackage
 from vectra.api.rtl import SourceList
-from vectra.api.single_unit import SingleUnitReport, validate_single_unit
+from vectra.api.single_unit import SingleUnitReport, narrow_single_unit, validate_single_unit
 
 
 @pytest.fixture(autouse=True)
@@ -142,3 +145,127 @@ def test_single_unit_explains_binding_import_error(
     monkeypatch.setitem(modules, "pyslang.driver", None)
     with pytest.raises(InvalidPackage, match=r"pip install.*vectra\[slang\].*import failed"):
         validate_single_unit(SourceList((top,), "default", tops=("top",)))
+
+
+def test_narrow_single_unit_omits_unused_sources_and_vlibs(tmp_path: Path) -> None:
+    files = {
+        name: _write(tmp_path, name, text)
+        for name, text in {
+            "empty.sv": "// no declarations",
+            "unused_define.svh": "`define UNUSED 2",
+            "width.svh": "`define WIDTH `BUILD_WIDTH",
+            "used_pkg.sv": "package used_pkg; typedef logic [`WIDTH-1:0] word_t; endpackage",
+            "unused_pkg.sv": "package unused_pkg; typedef logic spare_t; endpackage",
+            "unused.sv": "module unused; unused_pkg::spare_t word; spare backup(); endmodule",
+            "top.sv": ("module top; used_pkg::word_t word; from_dir u(); from_file v(); endmodule"),
+        }.items()
+    }
+    libraries = (
+        _write(tmp_path, "spare_dir/spare.v", "module spare; endmodule").parent,
+        _write(tmp_path, "needed_dir/from_dir.v", "module from_dir; endmodule").parent,
+        _write(tmp_path, "extra.v", "module extra; endmodule"),
+        _write(tmp_path, "needed.v", "module from_file; endmodule"),
+    )
+    sources = SourceList(
+        tuple(files.values()),
+        "synth",
+        tops=("top",),
+        defines=("BUILD_WIDTH=5",),
+        package_files=(files["used_pkg.sv"], files["unused_pkg.sv"]),
+        vlibs=libraries,
+    )
+
+    assert narrow_single_unit(sources) == replace(
+        sources,
+        files=tuple(path for name, path in files.items() if name != "unused.sv"),
+        vlibs=(libraries[1], libraries[3]),
+    )
+    assert sources.files == tuple(files.values())
+
+
+def test_narrow_single_unit_batches_unused_technology_and_standard_cells(tmp_path: Path) -> None:
+    models = tuple(
+        _write(tmp_path, f"{library}/{library}_{index}.v", f"module {library}_{index}; endmodule")
+        for library in ("cells", "stdlib")
+        for index in range(32)
+    )
+    top = _write(tmp_path, "top.sv", "module top; cells_7 a(); stdlib_13 b(); endmodule")
+    sources = SourceList((*models, top), "synth", tops=("top",))
+
+    with patch.object(single_unit, "_compile", wraps=single_unit._compile) as compile_calls:
+        result = narrow_single_unit(sources)
+
+    assert [path.stem for path in result.files] == ["cells_7", "stdlib_13", "top"]
+    assert compile_calls.call_count == 2
+
+
+def test_narrow_single_unit_reports_uncertain_library_removal(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    library = _write(
+        tmp_path, "cells/hidden.v", "`default_nettype none\nmodule hidden; endmodule"
+    ).parent
+    spare = _write(tmp_path, "spare.sv", "module spare; hidden i(); endmodule")
+    top = _write(tmp_path, "top.sv", "module top; endmodule")
+    sources = SourceList((spare, top), "default", tops=("top",), vlibs=(library,))
+
+    assert narrow_single_unit(sources) is sources
+    assert len(caplog.messages) == 1
+    assert "Kept the original single-unit source list" in caplog.messages[0]
+    assert str(library / "hidden.v") in caplog.messages[0]
+
+
+def test_narrow_single_unit_preserves_macro_selection_when_both_branches_compile(
+    tmp_path: Path,
+) -> None:
+    prelude = _write(tmp_path, "feature.svh", "`define FEATURE")
+    unused = _write(tmp_path, "unused.sv", "module unused; endmodule")
+    top = _write(
+        tmp_path,
+        "top.sv",
+        """module top(output logic out);
+`ifdef FEATURE
+  assign out = 1'b1;
+`else
+  assign out = 1'b0;
+`endif
+endmodule""",
+    )
+    sources = SourceList((prelude, unused, top), "default", tops=("top",))
+
+    assert not validate_single_unit(replace(sources, files=(top,))).diagnostics
+    assert narrow_single_unit(sources).files == (prelude, top)
+
+
+def test_narrow_single_unit_preserves_timescale_and_dpi_exports(tmp_path: Path) -> None:
+    timing = _write(tmp_path, "time.sv", "`timescale 1ns/1ps")
+    export = _write(
+        tmp_path,
+        "native.sv",
+        'package native; export "DPI-C" function exported; '
+        "function int exported(); return 1; endfunction endpackage",
+    )
+    top = _write(tmp_path, "top.sv", 'module top; initial #1 $display("started"); endmodule')
+    sources = SourceList((timing, export, top), "default", tops=("top",))
+
+    assert narrow_single_unit(sources) == sources
+
+
+def test_narrow_single_unit_preserves_intentional_missing_modules(tmp_path: Path) -> None:
+    omitted = _write(tmp_path, "excluded.sv", "module intentional; endmodule")
+    top = _write(tmp_path, "top.sv", "module top; intentional a(); fixed b(); endmodule")
+    unused = _write(tmp_path, "unused.sv", "module unused; endmodule")
+    sources = SourceList(
+        (unused, top),
+        "default",
+        tops=("top",),
+        excluded_files=(omitted,),
+        blackboxes=("fixed",),
+    )
+    assert narrow_single_unit(sources) == replace(sources, files=(top,))
+
+    top.write_text("module top; intentional a(); fixed b(); typo c(); endmodule\n")
+    with pytest.raises(InvalidPackage, match="unknown module 'typo'") as error:
+        narrow_single_unit(sources)
+    assert "unknown module 'intentional'" not in str(error.value)
+    assert "unknown module 'fixed'" not in str(error.value)

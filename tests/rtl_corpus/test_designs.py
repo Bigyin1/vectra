@@ -20,7 +20,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, source_list
-from vectra.api.single_unit import validate_single_unit
+from vectra.api.single_unit import narrow_single_unit
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
@@ -143,13 +143,14 @@ def test_veer_eh1_single_unit_rtl_corpus(rtl_corpus: Path, verilator: str, tmp_p
     )
 
     # The upstream ModelSim target compiles common_defines.vh and the RTL with -mfcu.
-    core = yaml.safe_load((project / "veer.core").read_text().partition("\n")[2])
-    filesets = core["filesets"]
+    filesets = yaml.safe_load((project / "veer.core").read_text().partition("\n")[2])["filesets"]
     bench = [entry for entry in filesets["tb"]["files"] if isinstance(entry, str)]
+    spare = project / "spare_model.sv"
+    spare.write_text("module spare_model; endmodule\n", encoding="utf-8")
     manifest = {
         "filesets": {
             "rtl": {
-                "add": ["config/common_defines.vh", *filesets["rtl"]["files"], *bench],
+                "add": ["config/common_defines.vh", *filesets["rtl"]["files"], *bench, spare.name],
                 "incdirs": ["config", "design/include", "design/lib", "testbench"],
             }
         },
@@ -162,9 +163,11 @@ def test_veer_eh1_single_unit_rtl_corpus(rtl_corpus: Path, verilator: str, tmp_p
 
     assert inputs.files[0] == config / "common_defines.vh"
     assert project / "design/include/veer_types.sv" in inputs.package_files
-    report = validate_single_unit(inputs)
-    assert not report.diagnostics, "\n".join(report.diagnostics)
-    _elaborate(verilator, inputs, project)
+    narrowed = narrow_single_unit(inputs)
+    assert spare in inputs.files
+    assert spare not in narrowed.files
+    assert narrowed.files[0] == config / "common_defines.vh"
+    _elaborate(verilator, narrowed, project)
 
 
 @dataclass(frozen=True)
