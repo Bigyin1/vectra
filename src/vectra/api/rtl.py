@@ -29,6 +29,8 @@ class SourceList:
     File Sets and their matching cases. The tool elaborates the requested ``tops``.
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
     ``vlibs`` lists library files and directories for module lookup in tool order.
+    Single-unit resolution records explicitly excluded candidate sources and
+    the logical tops of excluded macros for validation.
     """
 
     files: tuple[Path, ...]
@@ -40,6 +42,8 @@ class SourceList:
     tops: tuple[str, ...] = ()
     package_files: tuple[Path, ...] = ()
     vlibs: tuple[Path, ...] = ()
+    excluded_files: tuple[Path, ...] = ()
+    blackboxes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -123,13 +127,16 @@ class RtlPackage:
         context: BuildContext = _DEFAULT_CONTEXT,
         exclude_macros: bool = False,
         lockfile: Path | None = None,
+        single_unit: bool = False,
     ) -> SourceList:
         """Resolve this release's source list, optionally using the consumer's lockfile."""
         from .._internal.dependency_graph import Graph
         from .._internal.rtl.inputs import resolve_sources
 
         graph = Graph(catalog, self.ref, lockfile=lockfile)
-        return resolve_sources(graph, module, target, context, exclude_macros=exclude_macros)
+        return resolve_sources(
+            graph, module, target, context, exclude_macros=exclude_macros, single_unit=single_unit
+        )
 
     def physical_dependencies(
         self,
@@ -163,6 +170,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     target: str | None = None,
     context: BuildContext = _DEFAULT_CONTEXT,
     exclude_macros: bool = False,
+    single_unit: bool = False,
 ) -> SourceList:
     """Generate the source list of a local recipe or published RTL package.
 
@@ -174,13 +182,19 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     With ``exclude_macros``, macro branches contribute their exact references.
     Shared inputs reachable along another branch still contribute files.
     Published hard macros and compiled memories retain their fixed logical top.
+    Set ``single_unit`` to keep each component's declared file order.
     """
     from .._internal.dependency_graph import Graph
     from .._internal.rtl.inputs import resolve_sources
 
     if isinstance(project, Ref):
         return resolve_sources(
-            Graph(catalog, project), top, target, context, exclude_macros=exclude_macros
+            Graph(catalog, project),
+            top,
+            target,
+            context,
+            exclude_macros=exclude_macros,
+            single_unit=single_unit,
         )
     return resolve_sources(
         project._resolve(catalog),
@@ -189,28 +203,33 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
         context,
         exclude_macros=exclude_macros,
         recipe=project,
+        single_unit=single_unit,
     )
 
 
-def testbench_sources(
+def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     catalog: Catalog,
     project: RtlRecipe,
     module: str | None = None,
     *,
     target: str = RtlTarget.SIM,
     context: BuildContext = _DEFAULT_CONTEXT,
+    single_unit: bool = False,
 ) -> dict[str, SourceList]:
     """Prepare one invocation per local testbench, using the sim target by default.
 
     With no explicit module, use the selected target's tops or discover them from
     conventionally named local testbench files if the list is omitted. An explicit
-    ``None`` target raises ``InvalidPackage``.
+    ``None`` target raises ``InvalidPackage``. Set ``single_unit`` to keep the
+    declared file order.
     """
     from .._internal.rtl.inputs import resolve_testbenches
 
     if target is None:
         raise InvalidPackage("Testbench target cannot be None. Omit target to use 'sim'.")
-    return resolve_testbenches(project._resolve(catalog), project, module, context, target=target)
+    return resolve_testbenches(
+        project._resolve(catalog), project, module, context, target=target, single_unit=single_unit
+    )
 
 
 __all__ = [

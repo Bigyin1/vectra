@@ -59,7 +59,7 @@ vectra-stub-rtl --log-level debug --log-file vectra.log compile-inputs -t synth
 |---|---|---|
 | `lock [RECIPE]` | Optional positional recipe path. `--update` checks the remote for newer revisions. | Creates or refreshes `conan.lock` next to the recipe. Without `--update`, Conan uses locally cached revisions when available. |
 | `tree` | `--recipe FILE` | Shows the Conan dependencies resolved using the recipe's lockfile. `(*)` marks a subtree shown earlier. `(editable)` marks a workspace dependency. |
-| `compile-inputs [TOP]` | `--recipe FILE`, `--target NAME` / `-t NAME`, `--output FILE` / `-o FILE` | Writes the resolved RTL compilation inputs as YAML, to stdout by default. |
+| `compile-inputs [TOP]` | `--recipe FILE`, `--target NAME` / `-t NAME`, `--output FILE` / `-o FILE`, `--check-single-unit`, `--exclude-macros` | Writes the resolved RTL compilation inputs as YAML, to stdout by default. |
 
 All three commands use `./conanfile.py` when you omit the recipe path.
 `lock` requires a Conan profile and rejects active editables. Create and
@@ -81,6 +81,26 @@ vectra-stub-rtl lock --update
 vectra-stub-rtl tree --recipe ./conanfile.py
 vectra-stub-rtl --eda-vendor cadence compile-inputs -t verif -o inputs.yml
 ```
+
+### Check a single compilation unit
+
+Install `vectra[cli,slang]` and pass `--check-single-unit` to validate the
+expanded File Sets with PySlang in their declared order. Pass a top or declare
+`tops` in the selected target. PySlang receives the resolved defines, include
+directories, and Verilog libraries. On success, the command writes the
+checked YAML and reports unused input candidates on stderr. Compilation
+errors go to stderr and the command exits with status 1.
+
+```sh
+vectra-stub-rtl compile-inputs soc -t synth --check-single-unit -o inputs.yml
+```
+
+With `--exclude-macros`, the checker treats the logical tops of excluded hard
+macros as black boxes. An explicit `exclude` on a selected File Set also
+suppresses a missing-module error when the checker finds that module's
+declaration in an excluded source or individual Verilog library file. Missing
+modules without a matching exclusion, as well as missing packages, includes,
+and macros, still produce errors. See [Compilation order and tops](sources-yaml.md#compilation-order-and-tops).
 
 Use `--help` on any command for its usage. The stub team CLIs expose Typer's
 `--install-completion` and `--show-completion` at the root. The RTL command

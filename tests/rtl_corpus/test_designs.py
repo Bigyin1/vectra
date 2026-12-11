@@ -20,6 +20,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, source_list
+from vectra.api.single_unit import validate_single_unit
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
@@ -157,10 +158,12 @@ def test_veer_eh1_single_unit_rtl_corpus(rtl_corpus: Path, verilator: str, tmp_p
     (project / "sources.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, write_rtl_recipe(project, Ref("chipsalliance.veer-eh1/1.8")))
-    inputs = source_list(catalog, recipe, target="sim")
+    inputs = source_list(catalog, recipe, target="sim", single_unit=True)
 
     assert inputs.files[0] == config / "common_defines.vh"
     assert project / "design/include/veer_types.sv" in inputs.package_files
+    report = validate_single_unit(inputs)
+    assert not report.diagnostics, "\n".join(report.diagnostics)
     _elaborate(verilator, inputs, project)
 
 

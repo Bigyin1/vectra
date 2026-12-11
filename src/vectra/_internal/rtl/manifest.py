@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterable, Mapping, Set
 from dataclasses import dataclass
 from functools import cached_property
 from glob import escape
+from itertools import chain
 from os import environ, walk
 from os.path import abspath
 from pathlib import Path
@@ -231,6 +232,7 @@ class FileInputs:
     files: tuple[Path, ...]
     incdirs: tuple[Path, ...]
     vlibs: tuple[Path, ...]
+    excluded_files: tuple[Path, ...] = ()
 
 
 def resolve_fileset(
@@ -239,6 +241,7 @@ def resolve_fileset(
     cases: tuple[FileSelection, ...],
     *,
     name: str = "rtl",
+    collect_excluded: bool = False,
 ) -> FileInputs:
     """Expand declared additions and apply exclusions in declaration order."""
     selected = (definition, *cases)
@@ -252,9 +255,12 @@ def resolve_fileset(
     files = tuple(dict.fromkeys(_source_files(paths, additions, excluded)))
     include_entries = (entry for item in selected for entry in item.incdirs or ())
     incdirs = _include_dirs(paths, include_entries)
-    library_entries = (entry for item in selected for entry in item.vlibs)
-    libraries = _library_paths(paths, library_entries, excluded)
-    return FileInputs(files, incdirs, tuple(dict.fromkeys(libraries)))
+    library_entries = tuple(paths.matches(entry for item in selected for entry in item.vlibs))
+    libraries = tuple(dict.fromkeys(_library_paths(paths, library_entries, excluded)))
+    omitted: tuple[Path, ...] = ()
+    if collect_excluded and excluded:
+        omitted = tuple(dict.fromkeys(_excluded_files(paths, additions, library_entries, excluded)))
+    return FileInputs(files, incdirs, libraries, omitted)
 
 
 def _include_dirs(paths: SourcePaths, entries: Iterable[str]) -> tuple[Path, ...]:
@@ -265,9 +271,9 @@ def _include_dirs(paths: SourcePaths, entries: Iterable[str]) -> tuple[Path, ...
 
 
 def _library_paths(
-    paths: SourcePaths, entries: Iterable[str], excluded: Set[Path]
+    paths: SourcePaths, entries: Iterable[_PathMatch], excluded: Set[Path]
 ) -> Iterable[Path]:
-    for match in paths.matches(entries):
+    for match in entries:
         if not _kept(match.path, excluded):
             continue
         path = _resolve(match.path, paths.root if match.relative else None)
@@ -281,6 +287,35 @@ def _library_paths(
 def _source_files(
     paths: SourcePaths, additions: tuple[_PathMatch, ...], excluded: Set[Path]
 ) -> Iterable[Path]:
+    for candidate, boundary in _source_candidates(paths, additions, excluded):
+        resolved = _resolve(candidate, boundary)
+        if _kept(resolved, excluded):
+            yield resolved
+
+
+def _excluded_files(
+    paths: SourcePaths,
+    additions: tuple[_PathMatch, ...],
+    libraries: tuple[_PathMatch, ...],
+    excluded: Set[Path],
+) -> Iterable[Path]:
+    library_files = (
+        (entry.path, paths.root if entry.relative else None)
+        for entry in libraries
+        if entry.path.is_file() and _kept(entry.path, frozenset())
+    )
+    candidates = chain(_source_candidates(paths, additions, frozenset()), library_files)
+    for candidate, boundary in candidates:
+        resolved = candidate.resolve()
+        if boundary is not None and not resolved.is_relative_to(boundary):
+            continue
+        if not (_kept(candidate, excluded) and _kept(resolved, excluded)):
+            yield resolved
+
+
+def _source_candidates(
+    paths: SourcePaths, additions: tuple[_PathMatch, ...], excluded: Set[Path]
+) -> Iterable[tuple[Path, Path | None]]:
     if not additions:
         return
     implicit_exclusions = excluded | paths.ignored
@@ -291,12 +326,9 @@ def _source_files(
         recursive = path.is_dir()
         candidates = sorted(_walk_files(path, implicit_exclusions)) if recursive else (path,)
         boundary = paths.root if addition.relative else None
-        resolved = (
-            _resolve(candidate, boundary)
-            for candidate in candidates
-            if _hdl_file(candidate, include_headers=not recursive)
-        )
-        yield from (candidate for candidate in resolved if _kept(candidate, excluded))
+        for candidate in candidates:
+            if _hdl_file(candidate, include_headers=not recursive):
+                yield candidate, boundary
 
 
 def _hdl_file(path: Path, *, include_headers: bool) -> bool:

@@ -226,6 +226,27 @@ targets:
 ```
 
 The flow selects the compilation unit mode when invoking the EDA tool.
+For a hand-ordered single unit, pass `single_unit=True` to `source_list`,
+`RtlPackage.sources`, or `testbench_sources`. File Set expansion keeps
+dependency components before their consumers and preserves the expanded
+order within each component.
+
+With the `slang` extra installed, validate the expanded inputs and their
+selected tops using PySlang.
+
+```python
+from vectra.api.rtl import source_list
+from vectra.api.single_unit import validate_single_unit
+
+inputs = source_list(catalog, recipe, target="synth", single_unit=True)
+report = validate_single_unit(inputs)
+```
+
+The report exposes `diagnostics`, `unused_files`, and `unused_vlibs`. Unused
+inputs are suggestions for the selected tops and defines. Files can still be
+needed by other targets. The check keeps macro and include inputs out of its
+unused-source suggestions. See the [CLI check](cli.md#check-a-single-compilation-unit)
+to validate from a shell.
 
 Distinct paths can share a filename in compilation inputs or Verilog
 libraries. Repeated paths appear once in the source list.

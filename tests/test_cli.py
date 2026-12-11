@@ -207,6 +207,49 @@ targets:
     assert inputs["context"] == {"simulation_model": "gate"}
 
 
+@pytest.mark.parametrize("valid", [True, False], ids=["declared-order", "macro-after-use"])
+def test_compile_inputs_checks_single_unit_with_pyslang(tmp_path: Path, *, valid: bool) -> None:
+    project = tmp_path / "project"
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    recipe = write_rtl_recipe(project, Ref("ip.top/1.0"))
+    inputs = ["macros.sv", "top.sv"] if valid else ["top.sv", "macros.sv"]
+    manifest = f"""\
+filesets:
+  rtl:
+    add: [{", ".join((*inputs, "unused.sv", "omitted.sv"))}]
+    exclude: [omitted.sv]
+targets:
+  default: {{filesets: [rtl], tops: [top]}}
+"""
+    write_files(
+        project,
+        {
+            "sources.yaml": manifest,
+            "macros.sv": "`define WIDTH 4\n",
+            "top.sv": (
+                "module top; logic [`WIDTH-1:0] data; intentionally_omitted model(); endmodule\n"
+            ),
+            "unused.sv": "module unused; endmodule\n",
+            "omitted.sv": "module intentionally_omitted; endmodule\n",
+        },
+    )
+    locked_recipe(catalog, recipe)
+    app = typer.Typer(callback=lambda: None)
+    add_compile_inputs_command(app, catalog_factory=lambda _: catalog)
+    result = runner.invoke(app, ["compile-inputs", "--recipe", str(recipe), "--check-single-unit"])
+    if valid:
+        assert result.exit_code == 0, (result.stderr, result.exception)
+        assert "Single-unit compilation passed" in result.stderr
+        assert f"Unused source: {project / 'unused.sv'}" in result.stderr
+        assert "omitted.sv" not in result.stdout
+        assert result.stdout.index("macros.sv") < result.stdout.index("top.sv")
+    else:
+        assert result.exit_code == 1, (result.stderr, result.exception)
+        assert "WIDTH" in result.stderr
+        assert "Single-unit compilation failed" in result.stderr
+        assert result.stdout == ""
+
+
 def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> None:
     app = typer.Typer()
     app.add_typer(create_workspace_app(catalog_factory=unavailable_catalog), name="workspace")

@@ -37,11 +37,13 @@ def _scan_source(path: Path) -> tuple[tuple[str, ...], tuple[str, ...], bool]:
     return declarations, references, macro_header
 
 
-def order_sources(files: tuple[Path, ...]) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
-    """Order package files before their users within one component."""
+def order_sources(
+    files: tuple[Path, ...], *, preserve_order: bool = False
+) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
+    """Identify package files and order them before their users when requested."""
     dependencies, package_paths, macro_headers = _source_dependencies(files)
-    if not package_paths:
-        return files, ()
+    if preserve_order or not package_paths:
+        return files, tuple(package_paths)
 
     packages = _topological_order({path: dependencies[path] for path in package_paths})
     ordered = _place_packages(files, packages, dependencies)

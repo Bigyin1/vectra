@@ -292,6 +292,18 @@ def test_source_list_cuts_macro_branches_and_keeps_shared_modules(
 
 
 @pytest.mark.conan_remote
+def test_single_unit_only_tracks_excluded_macro_top(
+    macro_project: tuple[Sandbox, PackageRecipe, Ref],
+) -> None:
+    env, project, _ = macro_project
+    reader = env.new_catalog()
+    source = source_list(reader, project, "soc", exclude_macros=True, single_unit=True)
+    assert source.blackboxes == ("macro",)
+    full = source_list(reader, project, "soc", single_unit=True)
+    assert full.blackboxes == ()
+
+
+@pytest.mark.conan_remote
 def test_macro_artifacts_follow_exact_rtl_lineage_and_download_only_selected_binary(
     macro_project: tuple[Sandbox, PackageRecipe, Ref],
 ) -> None:

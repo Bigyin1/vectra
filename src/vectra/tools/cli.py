@@ -18,7 +18,8 @@ from ..api.catalog import Catalog
 from ..api.errors import CatalogError, InvalidPackage
 from ..api.recipes import RtlRecipe
 from ..api.records import Ref
-from ..api.rtl import BuildContext, source_list
+from ..api.rtl import BuildContext, SourceList, source_list
+from ..api.single_unit import validate_single_unit
 from ..api.workspace import Workspace
 from ._completion import RtlTarget, RtlTop, _empty_build_context, rtl_top_argument
 from ._tree import dependency_tree
@@ -228,13 +229,20 @@ def add_compile_inputs_command(
     """
 
     @app.command()
-    def compile_inputs(
+    def compile_inputs(  # noqa: PLR0913 - Each option maps to a CLI parameter.
         ctx: typer.Context,
         top: Annotated[str | None, rtl_top_argument(context_factory)] = None,
         *,
         path: RecipeOption = Path("conanfile.py"),
         target: RtlTarget = None,
         output: _CompileInputsOutput = None,
+        check_single_unit: Annotated[
+            bool,
+            typer.Option("--check-single-unit", help="Validate the declared order with PySlang."),
+        ] = False,
+        exclude_macros: Annotated[
+            bool, typer.Option("--exclude-macros", help="Leave out hard macro RTL models.")
+        ] = False,
     ) -> None:
         """Show the resolved RTL compilation inputs as YAML."""
         with _command_errors():
@@ -243,13 +251,33 @@ def add_compile_inputs_command(
             if not isinstance(recipe, RtlRecipe):
                 raise InvalidPackage(f"{path} must inherit from RtlRecipe")
             resolved = source_list(
-                catalog, recipe, top, target=target, context=context_factory(ctx)
+                catalog,
+                recipe,
+                top,
+                target=target,
+                context=context_factory(ctx),
+                exclude_macros=exclude_macros,
+                single_unit=check_single_unit,
             )
+            if check_single_unit:
+                _report_single_unit(resolved)
             report = source_list_yaml(resolved)
             if output is None:
                 typer.echo(report, nl=False)
             else:
                 output.write_text(report, encoding="utf-8")
+
+
+def _report_single_unit(sources: SourceList) -> None:
+    report = validate_single_unit(sources)
+    if report.diagnostics:
+        diagnostics = "\n".join(report.diagnostics)
+        raise InvalidPackage(f"Single-unit compilation failed\n{diagnostics}")
+    typer.echo("Single-unit compilation passed", err=True)
+    for path in report.unused_files:
+        typer.echo(f"Unused source: {path}", err=True)
+    for path in report.unused_vlibs:
+        typer.echo(f"Unused Verilog library: {path}", err=True)
 
 
 def add_tree_command(

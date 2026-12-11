@@ -88,6 +88,63 @@ def test_common_sources_include_the_full_candidate_set(project: tuple[Catalog, R
     assert overridden.files == common.files
 
 
+def test_single_unit_preserves_order_and_tracks_selected_exclusions(
+    project: tuple[Catalog, RtlRecipe],
+) -> None:
+    catalog, recipe = project
+    design = rtl.source_list(catalog, recipe, target="synth", single_unit=True)
+    assert tuple(path.name for path in design.files) == (
+        "a_pkg.sv",
+        "z_pkg.sv",
+        "implementation.sv",
+        "unrelated.sv",
+    )
+    assert design.package_files == design.files[:2]
+    assert design.excluded_files == (recipe.lockfile.parent / "rtl/model.sv",)
+
+    benches = rtl.testbench_sources(catalog, recipe, single_unit=True)
+    assert set(benches) == {"tb_a", "tb_b"}
+    for inputs in benches.values():
+        assert set(inputs.excluded_files) == {
+            recipe.lockfile.parent / path
+            for path in ("rtl/implementation.sv", "pkg/a_pkg.sv", "tb/unused.sv")
+        }
+
+
+def test_single_unit_tracks_only_selected_files_excluded_by_glob_or_directory(
+    tmp_path: Path,
+) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets:
+  rtl:
+    add: [rtl]
+    exclude: [rtl/models, rtl/skipped*.sv, optional/unselected.sv, libs/excluded.v]
+    vlibs: [libs/excluded.v, libs/kept.v]
+targets:
+  default: {filesets: [rtl]}
+""",
+            "rtl/top.sv": "module top; endmodule\n",
+            "rtl/models/model.sv": "module model; endmodule\n",
+            "rtl/skipped_1.sv": "module skipped; endmodule\n",
+            "optional/unselected.sv": "module unselected; endmodule\n",
+            "libs/excluded.v": "module excluded_library; endmodule\n",
+            "libs/kept.v": "module kept_library; endmodule\n",
+        },
+    )
+    inputs = rtl.source_list(catalog, locked_recipe(catalog, path), single_unit=True)
+    assert inputs.files == (root / "rtl/top.sv",)
+    assert inputs.vlibs == (root / "libs/kept.v",)
+    assert set(inputs.excluded_files) == {
+        root / path for path in ("rtl/models/model.sv", "rtl/skipped_1.sv", "libs/excluded.v")
+    }
+
+
 def test_undeclared_filesets_do_not_search_project_directories(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
