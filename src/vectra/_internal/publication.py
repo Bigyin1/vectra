@@ -153,15 +153,15 @@ def _upload(catalog: Catalog, native: NativeGraph) -> Record:
     stored = StoredRecipe(client.cache_path(pinned), reference=pinned)
     installed = stored.installed(native.root.conanfile, with_sources=False)
     binary = native.root.pref.repr_notime()
-    package_id = native.root.pref.package_id
     logical_ref = installed.ref.without_revision()
     revisions = client.list_packages(f"{logical_ref}#*")
     accepted = (
-        client.list_packages(f"{pinned}:{package_id}#*").get(pinned, ())
+        client.list_packages(f"{pinned}:{native.root.pref.package_id}#*").get(pinned, ())
         if pinned in revisions
         else ()
     )
-    if revisions.keys() - {pinned} or (accepted and accepted != (binary,)):
+    other_recipe_exists = bool(revisions.keys() - {pinned}) and not installed._is_rtl_primary
+    if other_recipe_exists or (accepted and accepted != (binary,)):
         # Preserve a binary that was already published, including when inspecting an old registry.
         if binary not in accepted:
             client.run("remove", binary, "--confirm")

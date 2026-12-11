@@ -5,10 +5,11 @@ at the required revisions, assembles RTL source lists for EDA tools, and
 publishes stage outputs for downstream teams.
 
 The RTL package sets the component version and points to a Git commit.
-DFT and backend teams can work in separate repositories and publish packages
-under the same version as each stage becomes available. Each package name
-and version identifies one immutable result. Conan fetches packages and resolves dependencies from
-lockfiles. Your flow defines the stages, runs the EDA tools, and selects the
+A version of a soft IP or hard macro can have multiple RTL recipe revisions.
+DFT and backend teams can work in separate repositories and publish one result
+per stage and component version. Each result records the exact RTL revision
+it used. Conan fetches packages and resolves dependencies from lockfiles.
+Your flow defines the stages, runs the EDA tools, and selects the
 artifacts to pass downstream.
 
 Declare shared dependencies in the component's primary package. Downstream

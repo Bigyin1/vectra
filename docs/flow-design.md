@@ -12,6 +12,12 @@ stage results the tool consumes in `upstream`.
 [Primary RTL recipe](../examples/stub-flow/projects/soc/rtl/conanfile.py) ·
 [Synthesis recipe](../examples/stub-flow/projects/soc/backend/synth/conanfile.py)
 
+A version of a soft IP or hard macro can have several RTL recipe revisions.
+Version-only catalog lookups of these RTL packages select Conan's latest
+revision. Existing lockfiles retain their exact revisions. DFT and backend
+publish one result per stage and component version, with the exact RTL
+revision recorded as its primary package, including through intermediate stages.
+
 ## Shared dependencies and stage inputs
 
 Put shared inputs such as soft IP, macros, and the technology library in the
@@ -32,7 +38,10 @@ to `Catalog.get()` to retrieve the exact binary.
 
 Use `Catalog.get_result(primary_ref, result_ref)` to read a stage result with
 its lineage verified. Pass the exact primary recipe reference and the
-coordinates of the stage package. Compiled memory can supply its physical
+coordinates of the stage package. An RTL revision published later under the
+same version cannot use an earlier revision's DFT or backend results.
+Release a new component version to publish a replacement for an already released
+downstream stage. Compiled memory can supply its physical
 views from its own primary package. Use `conan list` to browse the registry.
 
 ## Tool inputs from the same component graph

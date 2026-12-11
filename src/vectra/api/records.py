@@ -246,6 +246,13 @@ class Record:
         return self.ref if self.component_kind is not None else None
 
     @property
+    def _is_rtl_primary(self) -> bool:
+        return self.primary_ref == self.ref and self.component_kind in (
+            ComponentKind.SOFT_IP,
+            ComponentKind.HARD_MACRO,
+        )
+
+    @property
     def file_names(self) -> tuple[str, ...]:
         return self._file_names
 

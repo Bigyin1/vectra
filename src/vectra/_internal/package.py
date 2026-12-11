@@ -26,13 +26,19 @@ class StoredPackage:
 
     def recipe(self) -> StoredRecipe:
         reference = str(self.ref)
-        if self.ref.revision is None:
-            revisions = self._client.list_packages(f"{reference}#*")
-            if not revisions:
-                raise NotFound(self.ref)
-            if len(revisions) != 1:
-                raise Conflict(f"Multiple published recipe revisions for {self.ref}")
-            reference = next(iter(revisions))
+        if self.ref.revision is not None:
+            return self._load_recipe(reference)
+        revisions = self._client.list_packages(f"{reference}#*")
+        multiple = len(revisions) > 1
+        candidates = self._client.list_packages(f"{reference}#latest") if multiple else revisions
+        if not candidates:
+            raise NotFound(self.ref)
+        recipe = self._load_recipe(next(iter(candidates)))
+        if multiple and not recipe.record._is_rtl_primary:
+            raise Conflict(f"Multiple published recipe revisions for {self.ref}")
+        return recipe
+
+    def _load_recipe(self, reference: str) -> StoredRecipe:
         return StoredRecipe(self._client.download_recipe(reference), reference=reference)
 
     def get(self, *, with_sources: bool = False) -> Record:
@@ -57,7 +63,10 @@ class StoredPackage:
     def result(self, primary_ref: Ref) -> Record:
         recipe = self.recipe()
         if recipe.record.primary_ref != primary_ref:
-            raise InvalidPackage(f"{self.ref} does not belong to {primary_ref}")
+            raise InvalidPackage(
+                f"{self.ref} does not belong to {primary_ref} "
+                f"(published primary: {recipe.record.primary_ref})"
+            )
         package_id = "*"
         if recipe.data.get("configurable"):
             graph = ResolvedConanGraph(self._client.graph(requires=(recipe.reference,)))
