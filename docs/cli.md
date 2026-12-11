@@ -16,9 +16,32 @@ The stub team CLIs and workspace CLI accept these options before the subcommand.
 | `--log-level LEVEL` | Set Vectra and Conan verbosity. Choose `quiet`, `warning` (default), `status`, or `debug`. |
 | `--log-file PATH` | Append diagnostics from command execution to a file while keeping them on stderr. |
 
-Conan selects its host and build profiles from its configuration and respects
-`CONAN_DEFAULT_PROFILE` and `CONAN_DEFAULT_BUILD_PROFILE`. For a fresh Conan
-home, use `conan profile detect` with that home to create a default profile.
+### Selecting Conan profiles
+
+The Vectra commands use Conan's default profiles for the selected Conan home.
+Conan tries the environment variable first, then the setting in that home's
+`global.conf`, then the profile named `default`.
+
+| Conan context | Override for one invocation | Persistent setting in `global.conf` |
+|---|---|---|
+| Host | `CONAN_DEFAULT_PROFILE` | `core:default_profile` |
+| Build | `CONAN_DEFAULT_BUILD_PROFILE` | `core:default_build_profile` |
+
+For each context, use a profile name from the selected home's `profiles/`
+directory or an absolute path to a profile file.
+
+```sh
+CONAN_DEFAULT_PROFILE=rtl-host CONAN_DEFAULT_BUILD_PROFILE=build \
+  vectra-stub-rtl --log-level status compile-inputs -t synth
+```
+
+Vectra uses the same profile settings for `lock`, dependency resolution and
+publication. The native Conan flags `--profile:host` and `--profile:build` are
+available when invoking `conan` directly. For a fresh Conan home, use
+`conan profile detect` with that home to create a default profile.
+
+### Logging
+
 `CONAN_LOG_LEVEL` can override Conan's verbosity independently of Vectra.
 
 `quiet` keeps errors visible. `status` adds progress such as the profiles
