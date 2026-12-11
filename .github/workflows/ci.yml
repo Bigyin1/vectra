@@ -38,7 +38,10 @@ jobs:
         with:
           version: "0.13.4"
       - run: uv sync --frozen
-      - run: sudo apt-get update && sudo apt-get install -y verilator
+      - run: |
+          uv tool install --no-build "verilator==5.48.0"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - run: verilator-cli --version
       - run: bash scripts/fetch-rtl-corpus.sh "$VECTRA_RTL_CORPUS_DIR"
       - run: uv run --frozen pytest -m rtl_corpus tests/rtl_corpus
   performance:

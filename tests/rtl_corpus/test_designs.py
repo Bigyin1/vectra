@@ -44,7 +44,7 @@ def rtl_corpus() -> Path:
 
 @pytest.fixture
 def verilator() -> str:
-    executable = which("verilator")
+    executable = which("verilator-cli") or which("verilator")
     assert executable is not None, "Install Verilator to run the RTL corpus tests"
     return executable
 

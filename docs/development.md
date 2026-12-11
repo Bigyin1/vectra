@@ -52,7 +52,8 @@ Tests in `tests/rtl_corpus/` use the `rtl_corpus` marker. The dedicated
   Vectra resolves the shared dependencies once, moves a deliberately reordered
   config package before its users, and supplies all 196 RTL inputs to Verilator.
 
-With Verilator installed, run the same check locally.
+CI uses the Verilator 5.48 wheel. Run the same check locally with a compatible
+`verilator` or `verilator-cli` on your PATH.
 
 ```sh
 bash scripts/fetch-rtl-corpus.sh
