@@ -12,15 +12,23 @@ if TYPE_CHECKING:
     from ..api.records import Record, Ref
 
 
+def _package_label(graph: Graph, ref: Ref, *, style: str = "") -> Text:
+    label = Text(str(ref.without_revision()), style=style)
+    if options := graph.options(ref):
+        values = ", ".join(f"{name}={value}" for name, value in sorted(options.items()))
+        label.append(f" [{values}]", style="dim")
+    return label
+
+
 def dependency_tree(graph: Graph) -> Tree:
-    """Expand each resolved node once and mark references to repeated subtrees."""
+    """Show resolved package options and expand each subtree once."""
     expanded: dict[Ref, bool] = {}
-    root = Tree(Text(str(graph.root_ref.without_revision()), style="bold"), guide_style="dim")
+    root = Tree(_package_label(graph, graph.root_ref, style="bold"), guide_style="dim")
 
     def add_children(branch: Tree, dependencies: tuple[Record, ...]) -> None:
         for record in dependencies:
             ref = record.ref
-            label = Text(str(ref.without_revision()))
+            label = _package_label(graph, ref)
             if record.is_editable:
                 label.append(" (editable)", style="dim")
             if ref in expanded:
