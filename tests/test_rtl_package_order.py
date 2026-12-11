@@ -6,37 +6,30 @@ import pytest
 
 from tests.fixture_git import write_files
 from vectra._internal.rtl.package_order import order_sources
+from vectra.api.errors import InvalidPackage
 
 
-def test_conditional_package_reference_keeps_manually_ordered_macros(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
+@pytest.mark.parametrize(
+    "body",
+    [
+        "`ifdef FLAG\nimport pkg::*;\n`endif",
+        "`ifndef FLAG\nimport pkg::*;\n`endif",
+        "`ifdef FLAG\n`else\nimport pkg::*;\n`endif",
+        "`ifdef FLAG\n`elsif ALTERNATE\nimport pkg::*;\n`endif",
+    ],
+)
+def test_conditional_package_references_affect_order(tmp_path: Path, body: str) -> None:
     declarations = {
-        "first.sv": """\
-module first;
-`ifdef OUTER
-`ifndef INNER
-  pkg::word_t value;
-`endif
-`else
-`ifdef ALTERNATE
-  pkg::word_t value;
-`endif
-`endif
-endmodule
-""",
-        "config.svh": "`define WIDTH 8\n",
-        "types.sv": "package pkg; typedef logic [`WIDTH-1:0] word_t; endpackage\n",
-        "top.sv": "module top; pkg::word_t value; endmodule\n",
+        "consumer.sv": f"module consumer;\n{body}\nendmodule\n",
+        "provider.sv": "package pkg; endpackage\n",
     }
     write_files(tmp_path, declarations)
-    files = tuple(tmp_path / name for name in declarations)
+    consumer, provider = (tmp_path / name for name in declarations)
 
-    assert order_sources(files) == (files, (tmp_path / "types.sv",))
-    assert caplog.messages == []
+    assert order_sources((consumer, provider)) == ((provider, consumer), (provider,))
 
 
-def test_conditional_package_reference_does_not_create_a_cycle(tmp_path: Path) -> None:
+def test_conditional_package_reference_can_create_a_cycle(tmp_path: Path) -> None:
     declarations = {
         "second.sv": "package second; import first::*; endpackage\n",
         "first.sv": """\
@@ -49,9 +42,8 @@ endpackage
     }
     write_files(tmp_path, declarations)
     files = tuple(tmp_path / name for name in declarations)
-    ordered = files[::-1]
-
-    assert order_sources(files) == (ordered, ordered)
+    with pytest.raises(InvalidPackage, match="Cycle between SystemVerilog package files"):
+        order_sources(files)
 
 
 @pytest.mark.parametrize("directive", ["`define WIDTH 8", "`undef WIDTH"])

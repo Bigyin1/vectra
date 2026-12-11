@@ -625,7 +625,14 @@ def test_selected_svh_packages_follow_package_order(tmp_path: Path) -> None:
                 "filesets:\n  rtl:\n    add: [config.svh, packages/consumer.svh, "
                 "'packages/*_pkg.svh', mid.sv, top.sv, .]\n"
             ),
-            "packages/consumer.svh": "package consumer; import mid::*; endpackage\n",
+            "packages/consumer.svh": """\
+`ifndef CONSUMER_SVH
+`define CONSUMER_SVH
+package consumer;
+  import mid::*;
+endpackage
+`endif
+""",
             "packages/base_pkg.svh": (
                 "`ifndef BASE_PKG_SVH\n`define BASE_PKG_SVH\npackage base; endpackage\n`endif\n"
             ),
