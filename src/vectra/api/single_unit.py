@@ -10,15 +10,16 @@ from typing import TYPE_CHECKING
 from .errors import InvalidPackage
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator
     from pathlib import Path
 
-    from pyslang import Diagnostic, SourceManager
+    from pyslang import Bag, Diagnostic, SourceManager
     from pyslang.ast import Compilation
     from pyslang.driver import Driver
     from pyslang.syntax import SyntaxNode, SyntaxTree
 
     from .._internal.rtl.single_unit_snapshot import SingleUnitSnapshot
-    from .rtl import SourceList
+    from .rtl import SourceList, _OmittedFileset
 
 
 log = logging.getLogger(__name__)
@@ -36,8 +37,8 @@ class SingleUnitReport:
 def validate_single_unit(sources: SourceList) -> SingleUnitReport:
     """Compile the supplied files in source-list order and report unused candidates.
 
-    Only unknown-module diagnostics with an intentionally omitted definition are
-    filtered. Other errors, including errors in packages or headers, are reported.
+    Filter unknown-module diagnostics for known black boxes and modules in
+    unselected File Sets. Explicit exclusions may still cause compilation errors.
     """
     driver, compilation = _compile(sources)
     errors = _compilation_errors(driver, compilation, sources)
@@ -200,14 +201,24 @@ def _driver_path(path: Path) -> str:
 
 
 def _compilation_errors(
-    driver: Driver, compilation: Compilation, sources: SourceList
+    driver: Driver, compilation: Compilation, sources: SourceList, *, report_omissions: bool = True
 ) -> tuple[str, ...]:
-    from pyslang import Diags
-
     errors = _error_diagnostics(compilation)
-    if any(item.code == Diags.UnknownModule for item in errors):
-        omitted = {*sources.blackboxes, *_excluded_modules(driver, sources)}
-        errors = [item for item in errors if not _is_omitted_module(item, omitted)]
+    missing = {name for item in errors if (name := _unknown_module(item)) is not None}
+    if missing:
+        blackboxes = set(sources.blackboxes)
+        omitted = _omitted_modules(driver, sources, missing - blackboxes)
+        if report_omissions:
+            for name, fileset in omitted.items():
+                log.debug(
+                    "Module %r is unavailable from unselected File Set %r in %s (target %s)",
+                    name,
+                    fileset.name,
+                    fileset.component,
+                    sources.target,
+                )
+        allowed = blackboxes | omitted.keys()
+        errors = [item for item in errors if _unknown_module(item) not in allowed]
     return _format_errors(driver, errors)
 
 
@@ -223,22 +234,47 @@ def _format_errors(driver: Driver, errors: list[Diagnostic]) -> tuple[str, ...]:
     )
 
 
-def _is_omitted_module(item: Diagnostic, names: set[str]) -> bool:
+def _unknown_module(item: Diagnostic) -> str | None:
     from pyslang import Diags
 
-    return item.code == Diags.UnknownModule and bool(item.args) and item.args[0] in names
+    return str(item.args[0]) if item.code == Diags.UnknownModule and item.args else None
 
 
-def _excluded_modules(driver: Driver, sources: SourceList) -> set[str]:
+def _omitted_modules(
+    driver: Driver, sources: SourceList, missing: set[str]
+) -> dict[str, _OmittedFileset]:
     from pyslang import SourceManager
-    from pyslang.syntax import ModuleDeclarationSyntax, SyntaxKind, SyntaxTree
+
+    if not missing or not sources._omitted_filesets:
+        return {}
 
     manager = SourceManager()
     for directory in sources.incdirs:
         manager.addUserDirectories(str(directory.resolve()))
     options = driver.createOptionBag()
-    names = set()
-    for path in sources.excluded_files:
+    libraries = set(sources.vlibs)
+    seen = {*sources.files, *libraries, *sources.excluded_files}
+    omitted: dict[str, _OmittedFileset] = {}
+    for fileset in sources._omitted_filesets:
+        pending = set(fileset.files) - seen
+        candidates = (path for path in sorted(pending) if path.parent not in libraries)
+        names = _declared_modules(candidates, manager, options)
+        for name in sorted(missing.intersection(names)):
+            omitted.setdefault(name, fileset)
+        seen.update(pending)
+
+    # An explicitly excluded definition stays an error even if an unselected
+    # File Set supplies a separate definition of the same module.
+    excluded = sources.excluded_files if omitted else ()
+    for name in _declared_modules(excluded, manager, options):
+        omitted.pop(name, None)
+    return omitted
+
+
+def _declared_modules(paths: Iterable[Path], manager: SourceManager, options: Bag) -> Iterator[str]:
+    from pyslang.syntax import ModuleDeclarationSyntax, SyntaxKind, SyntaxTree
+
+    for path in paths:
         if path.suffix.casefold() not in {".v", ".sv", ".vh", ".svh"} or not path.is_file():
             continue
         tree = SyntaxTree.fromFile(str(path), manager, options)
@@ -247,8 +283,7 @@ def _excluded_modules(driver: Driver, sources: SourceList) -> set[str]:
                 isinstance(node, ModuleDeclarationSyntax)
                 and node.kind == SyntaxKind.ModuleDeclaration
             ):
-                names.add(node.header.name.valueText)
-    return names
+                yield node.header.name.valueText
 
 
 def _members(tree: SyntaxTree) -> tuple[SyntaxNode, ...]:

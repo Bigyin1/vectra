@@ -380,7 +380,9 @@ def order_inputs(sources: SourceList) -> SourceList:
                 f"Single-unit ordering could not confirm textual inclusion of {paths}. "
                 "List standalone headers explicitly."
             )
-        if not _compilation_errors(original.driver, original.model, sources):
+        if not _compilation_errors(
+            original.driver, original.model, sources, report_omissions=False
+        ):
             _verify_design(original, final)
     return result
 
@@ -410,7 +412,9 @@ def _repair_inputs(
     *,
     remaining: int,
 ) -> tuple[SourceList, _Compilation]:
-    baseline_errors = _compilation_errors(original.driver, original.model, sources)
+    baseline_errors = _compilation_errors(
+        original.driver, original.model, sources, report_omissions=False
+    )
     interactions = _macro_interactions(inventory)
     current, compiled = sources, original
     tried = {sources.files}

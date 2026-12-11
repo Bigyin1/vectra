@@ -9,7 +9,8 @@ import pytest
 
 from vectra.api import single_unit
 from vectra.api.errors import InvalidPackage
-from vectra.api.rtl import SourceList
+from vectra.api.records import Ref
+from vectra.api.rtl import SourceList, _OmittedFileset
 from vectra.api.single_unit import SingleUnitReport, narrow_single_unit, validate_single_unit
 
 
@@ -79,7 +80,7 @@ def test_single_unit_reports_unused_modules_and_verilog_libraries(tmp_path: Path
 
 
 @pytest.mark.parametrize("typo", [False, True])
-def test_single_unit_ignores_only_known_excluded_module_names(
+def test_single_unit_ignores_only_known_intentionally_omitted_module_names(
     tmp_path: Path, *, typo: bool
 ) -> None:
     definition = _write(tmp_path, "include/selection.svh", "`define SELECTED")
@@ -102,8 +103,8 @@ def test_single_unit_ignores_only_known_excluded_module_names(
             "default",
             incdirs=(definition.parent,),
             tops=("top",),
-            excluded_files=(excluded, decoy),
             blackboxes=("abstract_macro",),
+            _omitted_filesets=(_OmittedFileset(Ref("ip.top/1.0"), "models", (excluded, decoy)),),
         )
     )
     if typo:
@@ -111,6 +112,27 @@ def test_single_unit_ignores_only_known_excluded_module_names(
         assert "unknown module 'misspelled'" in error
     else:
         assert result == SingleUnitReport()
+
+
+@pytest.mark.parametrize("active_library", [False, True], ids=("explicit-exclude", "library"))
+def test_single_unit_unselected_fileset_cannot_hide_active_input_errors(
+    tmp_path: Path, *, active_library: bool
+) -> None:
+    omitted = _write(tmp_path, "models/not_the_module_name.v", "module memory_model; endmodule")
+    explicitly_excluded = _write(tmp_path, "alt.v", "module memory_model; endmodule")
+    top = _write(tmp_path, "top.sv", "module top; memory_model mem(); endmodule")
+    sources = SourceList(
+        (top,),
+        "synth",
+        tops=("top",),
+        vlibs=(omitted.parent,) if active_library else (),
+        excluded_files=() if active_library else (explicitly_excluded,),
+        _omitted_filesets=(_OmittedFileset(Ref("ip.top/1.0"), "models", (omitted,)),),
+    )
+
+    (error,) = validate_single_unit(sources).diagnostics
+
+    assert "unknown module 'memory_model'" in error
 
 
 def test_single_unit_still_reports_errors_other_than_unknown_modules(tmp_path: Path) -> None:
@@ -259,8 +281,8 @@ def test_narrow_single_unit_preserves_intentional_missing_modules(tmp_path: Path
         (unused, top),
         "default",
         tops=("top",),
-        excluded_files=(omitted,),
         blackboxes=("fixed",),
+        _omitted_filesets=(_OmittedFileset(Ref("ip.top/1.0"), "models", (omitted,)),),
     )
     assert narrow_single_unit(sources) == replace(sources, files=(top,))
 

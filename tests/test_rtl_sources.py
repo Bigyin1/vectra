@@ -1,6 +1,7 @@
 """Generate source lists from declarations and Conan dependencies."""
 
 import json
+import logging
 from copy import deepcopy
 from pathlib import Path
 
@@ -101,16 +102,16 @@ def test_single_unit_preserves_order_and_tracks_omitted_sources(
         "unrelated.sv",
     )
     assert design.package_files == design.files[:2]
-    assert set(design.excluded_files) == {
-        recipe.lockfile.parent / path
-        for path in (
-            "rtl/model.sv",
-            "extras/first_pkg.sv",
-            "extras/sim_pkg.sv",
-            "tb/tb_a.sv",
-            "tb/tb_b.sv",
-        )
-    }
+    assert design.excluded_files == (recipe.lockfile.parent / "rtl/model.sv",)
+    omissions = {item.name: item.files for item in design._omitted_filesets}
+    assert tuple(path.name for path in omissions["testbench"]) == ("tb_a.sv", "tb_b.sv")
+    assert tuple(path.name for path in omissions["sim-rtl"]) == (
+        "first_pkg.sv",
+        "z_pkg.sv",
+        "sim_pkg.sv",
+        "model.sv",
+        "unrelated.sv",
+    )
 
     benches = rtl.testbench_sources(catalog, recipe, single_unit=True)
     assert set(benches) == {"tb_a", "tb_b"}
@@ -156,15 +157,19 @@ targets:
 
 
 @pytest.mark.parametrize(
-    "filesets",
+    ("filesets", "accepted"),
     (
-        "  rtl: {add: [rtl]}\n  models: {add: [models]}",
-        "  rtl: {add: [rtl, models], exclude: [models]}",
+        ("  rtl: {add: [rtl]}\n  memory-models: {add: [models]}", True),
+        ("  rtl: {add: [rtl, models], exclude: [models]}", False),
+        (
+            "  rtl: {add: [rtl, models], exclude: [models]}\n  memory-models: {add: [models]}",
+            False,
+        ),
     ),
-    ids=("unselected-fileset", "excluded-directory"),
+    ids=("unselected-fileset", "excluded-directory", "excluded-from-unselected-fileset"),
 )
-def test_single_unit_validation_accepts_only_known_omitted_models(
-    tmp_path: Path, filesets: str
+def test_single_unit_validation_distinguishes_unselected_and_excluded_models(
+    tmp_path: Path, filesets: str, caplog: pytest.LogCaptureFixture, *, accepted: bool
 ) -> None:
     pytest.importorskip("pyslang")
     catalog = Catalog(configured_home(tmp_path / "conan"))
@@ -185,12 +190,28 @@ targets:
     )
     recipe = locked_recipe(catalog, path)
     inputs = rtl.source_list(catalog, recipe, target="synth", single_unit=True)
-
     assert inputs.files == (root / "rtl/top.sv",)
-    assert inputs.excluded_files == (root / "models/memory.sv",)
-    assert not rtl.source_list(catalog, recipe, target="synth").excluded_files
-    (error,) = validate_single_unit(inputs).diagnostics
-    assert "unknown module 'misspelled'" in error
+    model = root / "models/memory.sv"
+    if accepted:
+        assert not inputs.excluded_files
+        (omission,) = inputs._omitted_filesets
+        assert (omission.name, omission.files) == ("memory-models", (model,))
+    else:
+        assert inputs.excluded_files == (model,)
+
+    with caplog.at_level(logging.DEBUG, logger="vectra"):
+        report = validate_single_unit(inputs)
+
+    expected = ("misspelled",) if accepted else ("memory_model", "misspelled")
+    assert len(report.diagnostics) == len(expected)
+    for module in expected:
+        assert any(f"unknown module '{module}'" in error for error in report.diagnostics)
+    reported_omission = any(
+        record.levelno == logging.DEBUG
+        and all(part in record.message for part in ("memory_model", "memory-models", "synth"))
+        for record in caplog.records
+    )
+    assert reported_omission is accepted
 
 
 def test_single_unit_skips_unavailable_paths_in_unselected_filesets(
@@ -219,7 +240,9 @@ targets:
     inputs = rtl.source_list(catalog, recipe, target="synth", single_unit=True)
 
     assert inputs.files == (root / "rtl/top.sv",)
-    assert inputs.excluded_files == (root / "models/memory.sv",)
+    assert not inputs.excluded_files
+    (omission,) = inputs._omitted_filesets
+    assert (omission.name, omission.files) == ("models", (root / "models/memory.sv",))
     with pytest.raises(InvalidPackage, match="VECTRA_TEST_OMITTED_LIBRARY"):
         rtl.source_list(catalog, recipe, target="sim", single_unit=True)
 

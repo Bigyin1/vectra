@@ -54,14 +54,17 @@ identify as intentionally omitted.
 - With `exclude_macros=True` in the resolver or `--exclude-macros` in the
   CLI, Vectra uses the published logical tops of excluded macro dependencies
   as black boxes.
-- For an explicit `exclude` in a selected File Set, or a File Set omitted
-  from the selected target, PySlang looks for the exact module declaration
-  in available omitted files. It uses the selected defines and include
-  directories.
+- For a File Set omitted from the selected target, PySlang looks for the
+  exact module declaration in its available files using the selected
+  defines and include directories. Debug logging identifies the missing
+  module, component, File Set, and target.
+- An explicit `exclude` in a selected File Set leaves missing module
+  references as errors. This also applies when an unselected File Set
+  contains the same module.
 
-Use explicit names in `SourceList.blackboxes` when the omitted definitions
-are unavailable, such as a removed library directory. Errors involving
-other modules, packages, includes, or macros are still reported.
+Use explicit names in `SourceList.blackboxes` to allow additional missing
+models by name. Errors involving other modules, packages, includes, or
+macros are still reported.
 
 ## Resolve file order from dependencies
 

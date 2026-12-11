@@ -27,6 +27,15 @@ class SourceOrderBlock:
 
 
 @dataclass(frozen=True)
+class _OmittedFileset:
+    """Available inputs of a File Set absent from the selected target."""
+
+    component: Ref
+    name: str
+    files: tuple[Path, ...]
+
+
+@dataclass(frozen=True)
 class SourceList:
     """HDL paths and compiler options prepared for an EDA tool.
 
@@ -37,8 +46,8 @@ class SourceList:
     File Sets and their matching cases. The tool elaborates the requested ``tops``.
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
     ``vlibs`` lists library files and directories for module lookup in tool order.
-    Single-unit resolution records explicitly excluded candidate sources and
-    the logical tops of excluded macros for validation.
+    Single-unit resolution records explicit exclusions in ``excluded_files``,
+    unselected File Sets, and known black boxes for validation.
     """
 
     files: tuple[Path, ...]
@@ -53,6 +62,7 @@ class SourceList:
     excluded_files: tuple[Path, ...] = ()
     blackboxes: tuple[str, ...] = ()
     _order: tuple[SourceOrderBlock, ...] = field(default=(), repr=False, compare=False)
+    _omitted_filesets: tuple[_OmittedFileset, ...] = field(default=(), repr=False, compare=False)
 
 
 @dataclass(frozen=True)

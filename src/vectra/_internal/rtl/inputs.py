@@ -15,7 +15,7 @@ from ...api._rtl_configuration import BuildContext, RtlTarget
 from ...api.errors import InvalidPackage
 from ...api.recipes import RtlRecipe
 from ...api.records import Record, Ref
-from ...api.rtl import SourceList, SourceOrderBlock
+from ...api.rtl import SourceList, SourceOrderBlock, _OmittedFileset
 from ..dependency_graph import Graph
 from .manifest import (
     HDL_SUFFIXES,
@@ -213,6 +213,7 @@ def _merge_sources(
         ),
         vlibs=tuple(libraries),
         excluded_files=tuple(excluded),
+        _omitted_filesets=tuple(item for block in blocks for item in block._omitted_filesets),
         _order=(
             _merge_source_order(order for block in blocks for order in block._order)
             if single_unit
@@ -392,14 +393,12 @@ class _SourceSelection:
         inputs = self._inputs(paths, ref, options, context, single_unit=single_unit)
         files = tuple(dict.fromkeys(file for item in inputs.values() for file in item.files))
         files, package_files = order_sources(files, preserve_order=single_unit)
-        omitted = tuple(path for item in inputs.values() for path in item.excluded_files)
         order: tuple[SourceOrderBlock, ...] = ()
         if single_unit:
             explicit = tuple(
                 dict.fromkeys(path for item in inputs.values() for path in item.explicit_files)
             )
             order = (SourceOrderBlock(files, explicit),)
-            omitted += tuple(self._unselected_files(paths, options, context))
         return SourceList(
             files=files,
             target=self.configuration.name,
@@ -409,8 +408,13 @@ class _SourceSelection:
             defines=tuple(self.configuration.definition.defines),
             tops=self._tops(inputs),
             vlibs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.vlibs)),
-            excluded_files=omitted,
+            excluded_files=tuple(path for item in inputs.values() for path in item.excluded_files),
             _order=order,
+            _omitted_filesets=(
+                tuple(self._unselected_filesets(paths, ref, options, context))
+                if single_unit
+                else ()
+            ),
         )
 
     def _inputs(
@@ -434,14 +438,15 @@ class _SourceSelection:
             )
         return result
 
-    def _unselected_files(
-        self, paths: SourcePaths, options: Mapping[str, str], context: BuildContext
-    ) -> Iterable[Path]:
+    def _unselected_filesets(
+        self, paths: SourcePaths, ref: Ref, options: Mapping[str, str], context: BuildContext
+    ) -> Iterable[_OmittedFileset]:
         selected = frozenset(self.configuration.filesets)
         for name, definition in self.manifest.filesets.items():
             if name not in selected:
                 cases = definition.selected(options, context, name, required=False)
-                yield from unselected_files(paths, definition, cases)
+                if files := tuple(unselected_files(paths, definition, cases)):
+                    yield _OmittedFileset(ref, name, files)
 
 
 def _packaged_sources(

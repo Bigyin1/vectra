@@ -207,20 +207,28 @@ targets:
     assert inputs["context"] == {"simulation_model": "gate"}
 
 
-@pytest.mark.parametrize("valid", [True, False], ids=["declared-order", "macro-after-use"])
-def test_compile_inputs_checks_single_unit_with_pyslang(tmp_path: Path, *, valid: bool) -> None:
+@pytest.mark.parametrize(
+    ("valid", "excluded"),
+    [(True, False), (False, False), (True, True)],
+    ids=("declared-order", "macro-after-use", "explicit-exclude"),
+)
+def test_compile_inputs_checks_single_unit_with_pyslang(
+    tmp_path: Path, *, valid: bool, excluded: bool
+) -> None:
     project = tmp_path / "project"
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = write_rtl_recipe(project, Ref("ip.top/1.0"))
     inputs = ["macros.sv", "top.sv"] if valid else ["top.sv", "macros.sv"]
-    manifest = f"""\
-filesets:
-  rtl:
-    add: [{", ".join((*inputs, "unused.sv", "omitted.sv"))}]
-    exclude: [omitted.sv]
-targets:
-  default: {{filesets: [rtl], tops: [top]}}
-"""
+    rtl = {"add": [*inputs, "unused.sv"]}
+    if excluded:
+        rtl["add"].append("omitted.sv")
+        rtl["exclude"] = ["omitted.sv"]
+    manifest = yaml.safe_dump(
+        {
+            "filesets": {"rtl": rtl, "models": {"add": ["omitted.sv"]}},
+            "targets": {"default": {"filesets": ["rtl"], "tops": ["top"]}},
+        }
+    )
     write_files(
         project,
         {
@@ -237,7 +245,7 @@ targets:
     app = typer.Typer(callback=lambda: None)
     add_compile_inputs_command(app, catalog_factory=lambda _: catalog)
     result = runner.invoke(app, ["compile-inputs", "--recipe", str(recipe), "--check-single-unit"])
-    if valid:
+    if valid and not excluded:
         assert result.exit_code == 0, (result.stderr, result.exception)
         assert "Single-unit compilation passed" in result.stderr
         assert f"Unused source: {project / 'unused.sv'}" in result.stderr
@@ -245,7 +253,8 @@ targets:
         assert result.stdout.index("macros.sv") < result.stdout.index("top.sv")
     else:
         assert result.exit_code == 1, (result.stderr, result.exception)
-        assert "WIDTH" in result.stderr
+        diagnostic = "unknown module 'intentionally_omitted'" if excluded else "WIDTH"
+        assert diagnostic in result.stderr
         assert "Single-unit compilation failed" in result.stderr
         assert result.stdout == ""
 
