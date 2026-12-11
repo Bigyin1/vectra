@@ -122,6 +122,7 @@ from vectra.tools.cli import (
 
 app = typer.Typer(no_args_is_help=True)
 
+
 @app.callback()
 def main(
     ctx: typer.Context,
@@ -131,6 +132,7 @@ def main(
     _log_file: LogFileOption = None,
 ) -> None:
     ctx.obj = partial(Catalog, conan_home, remote=remote)
+
 
 add_lock_command(app)
 add_tree_command(app)
