@@ -2,16 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Annotated, cast
 
 import typer
+from typer.models import ArgumentInfo
 
 from .._internal.rtl.manifest import (
     PACKAGED_SOURCES_MANIFEST,
     SOURCES_MANIFEST,
-    ContextSelector,
     SourcePaths,
     SourcesManifest,
     resolve_fileset,
@@ -20,8 +20,6 @@ from .._internal.rtl.tops import discover_testbench_tops
 from ..api.errors import InvalidPackage
 from ..api.rtl import BuildContext
 from ..api.rtl import RtlTarget as TargetName
-
-_DEFAULT_EDA_VENDORS = ("cadence", "synopsys")
 
 
 def _option_value(ctx: typer.Context, flag: str) -> object:
@@ -54,28 +52,14 @@ def _complete_target(ctx: typer.Context, incomplete: str) -> list[str]:
     return _matching_names(names, incomplete)
 
 
-def _complete_top(ctx: typer.Context, incomplete: str) -> list[str]:
-    loaded = _manifest_for_completion(ctx)
-    if loaded is None:
-        return []
-    root, manifest = loaded
-    try:
-        target = cast("str | None", _option_value(ctx, "--target"))
-        tops = _manifest_tops(ctx, root, manifest, target)
-        return _matching_names(tops, incomplete)
-    except (InvalidPackage, OSError, ValueError):
-        return []
-
-
 def _manifest_tops(
-    ctx: typer.Context, root: Path, manifest: SourcesManifest, target: str | None
+    root: Path, manifest: SourcesManifest, target: str | None, context: BuildContext
 ) -> list[str]:
     selection = manifest.select(target)
     tops = selection.definition.tops
     if tops is not None:
         return tops
     paths = SourcePaths(root, {})
-    context = BuildContext(eda_vendor=cast("str | None", _option_value(ctx, "--eda-vendor")))
     files: list[Path] = []
     for name in selection.filesets:
         if manifest.discovers_tops(name):
@@ -85,31 +69,36 @@ def _manifest_tops(
     return list(discover_testbench_tops(tuple(files)))
 
 
-def _complete_eda_vendor(ctx: typer.Context, incomplete: str) -> list[str]:
-    loaded = _manifest_for_completion(ctx)
-    definitions = () if loaded is None else loaded[1].filesets.values()
-    names = tuple(
-        vendor
-        for definition in definitions
-        for selector in definition.select
-        if isinstance(selector, ContextSelector) and selector.context == "eda_vendor"
-        for vendor in selector.cases
+def _empty_build_context(_ctx: typer.Context) -> BuildContext:
+    return BuildContext()
+
+
+def rtl_top_argument(context_factory: Callable[[typer.Context], BuildContext]) -> ArgumentInfo:
+    """Create Typer metadata for a top argument that uses the flow's context.
+
+    The factory runs during shell completion, where parsed group options are
+    available even before their command callbacks run.
+    """
+
+    def complete_top(ctx: typer.Context, incomplete: str) -> list[str]:
+        loaded = _manifest_for_completion(ctx)
+        if loaded is None:
+            return []
+        root, manifest = loaded
+        try:
+            target = cast("str | None", _option_value(ctx, "--target"))
+            tops = _manifest_tops(root, manifest, target, context_factory(ctx))
+            return _matching_names(tops, incomplete)
+        except (InvalidPackage, OSError, ValueError):
+            return []
+
+    return cast(
+        ArgumentInfo, typer.Argument(help="RTL or testbench top.", autocompletion=complete_top)
     )
-    return _matching_names(names or _DEFAULT_EDA_VENDORS, incomplete)
 
 
 RtlTarget = Annotated[
     str | None,
     typer.Option("--target", "-t", help="Select an RTL target.", autocompletion=_complete_target),
 ]
-RtlEdaVendor = Annotated[
-    str | None,
-    typer.Option(
-        "--eda-vendor",
-        help="EDA vendor name supplied to File Set selectors.",
-        autocompletion=_complete_eda_vendor,
-    ),
-]
-RtlTop = Annotated[
-    str | None, typer.Argument(help="RTL or testbench top.", autocompletion=_complete_top)
-]
+RtlTop = Annotated[str | None, rtl_top_argument(_empty_build_context)]

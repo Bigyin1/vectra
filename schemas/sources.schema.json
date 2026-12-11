@@ -30,7 +30,7 @@
     },
     "ContextSelector": {
       "additionalProperties": false,
-      "description": "Select a case using the flow's build context.\n\nThe default case applies when the flow omits the EDA vendor.",
+      "description": "Select a case using the flow's build context.\n\nThe default case applies when the flow omits this option.",
       "properties": {
         "cases": {
           "additionalProperties": {
@@ -44,7 +44,7 @@
           "type": "object"
         },
         "context": {
-          "const": "eda_vendor",
+          "minLength": 1,
           "title": "Context",
           "type": "string"
         }

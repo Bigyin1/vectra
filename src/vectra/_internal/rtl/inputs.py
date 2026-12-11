@@ -80,11 +80,11 @@ def _collect_sources(
     recipe: PackageRecipe | None,
 ) -> SourceList:
     log.info(
-        "Collecting RTL sources for %s (target %s, EDA vendor %s)",
+        "Collecting RTL sources for %s (target %s)",
         graph.root_ref,
         target if target is not None else RtlTarget.DEFAULT,
-        context.eda_vendor or "default",
     )
+    log.debug("RTL build context for %s: %s", graph.root_ref, dict(context))
     dependencies, macros = _rtl_dependencies(graph, exclude_macros=exclude_macros)
     log.debug(
         "Selected %d RTL dependencies (exclude macros: %s)", len(dependencies), exclude_macros

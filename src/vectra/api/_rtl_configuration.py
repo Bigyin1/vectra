@@ -1,7 +1,10 @@
 """Inputs that select the RTL representation of a Conan graph."""
 
-from dataclasses import dataclass
+from collections.abc import Mapping
 from enum import Enum
+
+from frozendict import frozendict
+from typing_extensions import Self
 
 from .errors import InvalidPackage
 
@@ -20,12 +23,26 @@ class RtlTarget(str, Enum):
         return self.value
 
 
-@dataclass(frozen=True)
-class BuildContext:
-    """EDA tool environment shared by all components of one source list."""
+class BuildContext(frozendict[str, str]):
+    """Flow-defined options shared by all components of one RTL source list.
 
-    eda_vendor: str | None = None
+    Pass option names and string values as a mapping or keyword arguments.
+    Keyword arguments override entries from the mapping. The options select
+    ``context`` cases in source manifests and leave Conan package IDs unchanged.
+    """
 
-    def __post_init__(self) -> None:
-        if self.eda_vendor is not None and not self.eda_vendor.strip():
-            raise InvalidPackage("EDA vendor must be a non-empty name")
+    def __new__(cls, values: Mapping[str, str] | None = None, /, **options: str) -> Self:
+        resolved = {**(values or {}), **options}
+        for name, value in resolved.items():
+            if (
+                not isinstance(name, str)
+                or not name.strip()
+                or not isinstance(value, str)
+                or not value.strip()
+            ):
+                raise InvalidPackage(
+                    f"Build context option {name!r} needs a non-empty name and value"
+                )
+        # String enums keep their underlying value in reports and selector lookups.
+        plain = {str.__str__(name): str.__str__(value) for name, value in resolved.items()}
+        return super().__new__(cls, plain)

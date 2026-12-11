@@ -59,7 +59,7 @@ vectra-stub-rtl --log-level debug --log-file vectra.log compile-inputs -t synth
 |---|---|---|
 | `lock [RECIPE]` | Optional positional recipe path. `--update` checks the remote for newer revisions. | Creates or refreshes `conan.lock` next to the recipe. Without `--update`, Conan uses locally cached revisions when available. |
 | `tree` | `--recipe FILE` | Shows the Conan dependencies resolved using the recipe's lockfile. `(*)` marks a subtree shown earlier. `(editable)` marks a workspace dependency. |
-| `compile-inputs [TOP]` | `--recipe FILE`, `--target NAME` / `-t NAME`, `--eda-vendor NAME`, `--output FILE` / `-o FILE` | Writes the resolved RTL compilation inputs as YAML, to stdout by default. |
+| `compile-inputs [TOP]` | `--recipe FILE`, `--target NAME` / `-t NAME`, `--output FILE` / `-o FILE` | Writes the resolved RTL compilation inputs as YAML, to stdout by default. |
 
 All three commands use `./conanfile.py` when you omit the recipe path.
 `lock` requires a Conan profile and rejects active editables. Create and
@@ -70,19 +70,20 @@ checking out Git sources.
 
 `compile-inputs` uses the `default` target unless you pass `-t`. Supply a
 top as the positional `TOP` argument or use the selected target's tops.
-The optional EDA vendor selects cases in `sources.yaml`. The report includes
-tops, defines, include directories, Verilog libraries, and files in compilation
-order. See [RTL source lists](sources-yaml.md) for target and File Set syntax.
+The report includes the flow's context, tops, defines, include directories,
+Verilog libraries, and files in compilation order. The stub RTL app supplies
+`eda_vendor` through its `--eda-vendor` group option. See [RTL source lists](sources-yaml.md)
+for target and File Set syntax.
 
 ```sh
 vectra-stub-rtl lock --update
 vectra-stub-rtl tree --recipe ./conanfile.py
-vectra-stub-rtl compile-inputs -t verif --eda-vendor cadence -o inputs.yml
+vectra-stub-rtl --eda-vendor cadence compile-inputs -t verif -o inputs.yml
 ```
 
 Use `--help` on any command for its usage. The stub team CLIs expose Typer's
 `--install-completion` and `--show-completion` at the root. The RTL command
-helpers use the local manifest for target, top, and EDA vendor suggestions.
+helpers use the local manifest for target and top suggestions.
 
 ## Workspace commands
 
@@ -105,12 +106,14 @@ vectra-stub-workspace list
 ## Register the commands in a flow
 
 ```python
+from enum import Enum
 from functools import partial
 from pathlib import Path
 
 import typer
 
 from vectra.api.catalog import Catalog
+from vectra.api.rtl import BuildContext
 from vectra.tools.cli import (
     LogFileOption,
     LogLevelOption,
@@ -123,20 +126,32 @@ from vectra.tools.cli import (
 app = typer.Typer(no_args_is_help=True)
 
 
+class SimulationMode(str, Enum):
+    RTL = "rtl"
+    GATE = "gate"
+
+
 @app.callback()
 def main(
     ctx: typer.Context,
     conan_home: Path | None = None,
     remote: str | None = None,
+    simulation_mode: SimulationMode = SimulationMode.RTL,
     _log_level: LogLevelOption = None,
     _log_file: LogFileOption = None,
 ) -> None:
     ctx.obj = partial(Catalog, conan_home, remote=remote)
 
 
+def build_context(ctx: typer.Context) -> BuildContext:
+    assert ctx.parent is not None
+    mode = SimulationMode(ctx.parent.params["simulation_mode"])
+    return BuildContext(simulation_mode=mode.value)
+
+
 add_lock_command(app)
 add_tree_command(app)
-add_compile_inputs_command(app)
+add_compile_inputs_command(app, context_factory=build_context)
 app.add_typer(create_workspace_app(), name="workspace")
 ```
 
@@ -146,8 +161,13 @@ The workspace group has its own catalog and options. When mounted as above,
 place its global options after `workspace` and before `add`, `open`, or
 another workspace subcommand.
 
-Use `RecipeOption`, `RtlTarget`, `RtlTop`, and `RtlEdaVendor` from
-`vectra.tools.cli` to share option names and RTL shell completion in your
-own commands. Create flow loggers with `vectra.get_logger(__name__)` to use
-the same CLI log level. Tool calls such as `lint` and `simulate` are defined
-by the flow.
+The flow's Typer options define choices and defaults. Here Typer exposes
+`--simulation-mode rtl|gate` as a group option. The context factory supplies
+the same value to `compile-inputs` and to its top completion. In your own
+commands, pass that context to `source_list` and use
+`Annotated[str | None, rtl_top_argument(build_context)]` for context-aware
+completion, or use `RtlTop` for the empty context.
+
+Use `RecipeOption` and `RtlTarget` from `vectra.tools.cli` to share these
+options in your commands. Create flow loggers with `vectra.get_logger(__name__)`
+to use the same CLI log level. The flow defines tool calls such as `lint` and `simulate`.

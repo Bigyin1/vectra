@@ -23,7 +23,7 @@ def source_list_yaml(sources: SourceList) -> str:
     options: str = yaml.safe_dump(
         {
             "target": sources.target,
-            "eda_vendor": sources.context.eda_vendor,
+            "context": dict(sources.context),
             "tops": list(sources.tops),
             "defines": list(sources.defines),
             "incdirs": [str(path) for path in sources.incdirs],

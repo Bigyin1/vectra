@@ -1,7 +1,5 @@
 """Reusable Typer commands; requires the vectra[cli] optional dependency."""
 
-from __future__ import annotations
-
 import logging
 import sys
 from collections.abc import Callable, Iterator
@@ -22,7 +20,7 @@ from ..api.recipes import RtlRecipe
 from ..api.records import Ref
 from ..api.rtl import BuildContext, source_list
 from ..api.workspace import Workspace
-from ._completion import RtlEdaVendor, RtlTarget, RtlTop
+from ._completion import RtlTarget, RtlTop, _empty_build_context, rtl_top_argument
 from ._tree import dependency_tree
 
 
@@ -217,22 +215,25 @@ def add_lock_command(
 
 
 def add_compile_inputs_command(
-    app: typer.Typer, *, catalog_factory: Callable[[typer.Context], Catalog] = _catalog
+    app: typer.Typer,
+    *,
+    catalog_factory: Callable[[typer.Context], Catalog] = _catalog,
+    context_factory: Callable[[typer.Context], BuildContext] = _empty_build_context,
 ) -> None:
     """Register ``compile-inputs`` on a flow's CLI.
 
     The default uses the catalog factory in ``ctx.obj`` or the standard Conan
-    configuration. Supply a factory to use a different context convention.
+    configuration. The optional build context factory supplies the flow's
+    selector values for source resolution and shell completion.
     """
 
     @app.command()
-    def compile_inputs(  # noqa: PLR0913 - Each field is passed to Typer independently.
+    def compile_inputs(
         ctx: typer.Context,
-        top: RtlTop = None,
+        top: Annotated[str | None, rtl_top_argument(context_factory)] = None,
         *,
         path: RecipeOption = Path("conanfile.py"),
         target: RtlTarget = None,
-        eda_vendor: RtlEdaVendor = None,
         output: _CompileInputsOutput = None,
     ) -> None:
         """Show the resolved RTL compilation inputs as YAML."""
@@ -242,7 +243,7 @@ def add_compile_inputs_command(
             if not isinstance(recipe, RtlRecipe):
                 raise InvalidPackage(f"{path} must inherit from RtlRecipe")
             resolved = source_list(
-                catalog, recipe, top, target=target, context=BuildContext(eda_vendor)
+                catalog, recipe, top, target=target, context=context_factory(ctx)
             )
             report = source_list_yaml(resolved)
             if output is None:
@@ -302,11 +303,11 @@ __all__ = [
     "LogFileOption",
     "LogLevelOption",
     "RecipeOption",
-    "RtlEdaVendor",
     "RtlTarget",
     "RtlTop",
     "add_compile_inputs_command",
     "add_lock_command",
     "add_tree_command",
     "create_workspace_app",
+    "rtl_top_argument",
 ]

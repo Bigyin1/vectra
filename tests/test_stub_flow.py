@@ -53,6 +53,7 @@ def stub_clis(monkeypatch: pytest.MonkeyPatch) -> dict[str, Typer]:
 @pytest.mark.parametrize(
     ("words", "expected"),
     [
+        (["--eda-vendor", "c"], ["cadence"]),
         (["compile-inputs", "--target", "s"], ["sim", "sim-trace", "synth"]),
         (["compile-inputs", "-t", "s"], ["sim", "sim-trace", "synth"]),
         (["compile-inputs", ""], ["soc"]),
@@ -1073,6 +1074,46 @@ def test_rtl_simulation_accepts_an_explicit_top_without_target_tops(
     }
 
 
+def test_stub_flow_selects_an_eda_vendor_for_rtl_commands(
+    stub_clis: dict[str, Typer], tmp_path: Path
+) -> None:
+    home = configured_home(tmp_path / "conan")
+    project = tmp_path / "project"
+    recipe = write_rtl_recipe(project, Ref("demo.vendor/1.0"))
+    write_files(
+        project,
+        {
+            "sources.yaml": """\
+filesets:
+  models:
+    select:
+      - context: eda_vendor
+        cases:
+          default: {add: [generic.sv]}
+          cadence: {add: [cadence.sv]}
+targets:
+  default: {filesets: [models], tops: [design]}
+""",
+            "generic.sv": "module design; endmodule\n",
+            "cadence.sv": "module design; endmodule\n",
+        },
+    )
+    locked_recipe(Catalog(home), recipe)
+    runner = CliRunner()
+    options = ["--conan-home", str(home), "--eda-vendor", "cadence"]
+    args = ["--recipe", str(recipe)]
+
+    compiled = runner.invoke(stub_clis["rtl"], [*options, "compile-inputs", *args])
+    assert compiled.exit_code == 0, (compiled.output, compiled.exception)
+    report = yaml.safe_load(compiled.stdout)
+    assert report["context"] == {"eda_vendor": "cadence"}
+    assert report["files"] == [str(project / "cadence.sv")]
+
+    lint = runner.invoke(stub_clis["rtl"], [*options, "lint", *args])
+    assert lint.exit_code == 0, (lint.output, lint.exception)
+    assert json.loads(lint.stdout)["sources"] == ["cadence.sv"]
+
+
 def test_compile_inputs_prints_the_target_as_yaml_in_compilation_order(
     stub_clis: dict[str, Typer], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1118,7 +1159,7 @@ targets:
     assert result.exit_code == 0, (result.output, result.exception)
     assert yaml.safe_load(result.stdout) == {
         "target": "sim",
-        "eda_vendor": None,
+        "context": {},
         "tops": ["tb"],
         "defines": ["BASE", "SIM"],
         "incdirs": [str(project / "rtl/prelude"), str(project / "rtl/include")],

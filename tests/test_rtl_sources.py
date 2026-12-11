@@ -1,6 +1,7 @@
 """Generate source lists from declarations and Conan dependencies."""
 
 import json
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -961,7 +962,7 @@ def test_invalid_select_groups(tmp_path: Path, groups: str, message: str) -> Non
         SourcesManifest.load(tmp_path)
 
 
-def test_eda_vendor_default_selects_files_without_an_explicit_vendor(tmp_path: Path) -> None:
+def test_flow_context_selects_files_with_independent_options(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
@@ -971,18 +972,23 @@ def test_eda_vendor_default_selects_files_without_an_explicit_vendor(tmp_path: P
             "sources.yaml": """\
 filesets:
   models:
-    select: &vendor_select
+    select: &model_select
       - context: eda_vendor
         cases:
           default: {add: [generic.sv]}
           vendor: {add: [vendor.sv]}
+      - context: simulation_mode
+        cases:
+          default: {}
+          gate: {add: [gate_checks.sv]}
   wrappers:
     add: [wrapper.sv]
-    select: *vendor_select
+    select: *model_select
 targets: {verif: {filesets: [models, wrappers]}}
 """,
             "generic.sv": "module cell_model; endmodule\n",
             "vendor.sv": "module cell_model; endmodule\n",
+            "gate_checks.sv": "module gate_checks; endmodule\n",
             "wrapper.sv": "module wrapper; endmodule\n",
         },
     )
@@ -992,14 +998,29 @@ targets: {verif: {filesets: [models, wrappers]}}
         root / "generic.sv",
         root / "wrapper.sv",
     )
-    vendor = rtl.BuildContext(eda_vendor="vendor")
-    assert rtl.source_list(catalog, recipe, target="verif", context=vendor).files == (
+    context = rtl.BuildContext(eda_vendor="vendor", simulation_mode="gate")
+    assert rtl.source_list(catalog, recipe, target="verif", context=context).files == (
         root / "vendor.sv",
+        root / "gate_checks.sv",
         root / "wrapper.sv",
     )
-    unknown = rtl.BuildContext(eda_vendor="unknown")
-    with pytest.raises(InvalidPackage, match=r"eda_vendor.*has no case for 'unknown'"):
+    unknown = rtl.BuildContext(eda_vendor="vendor", simulation_mode="unknown")
+    with pytest.raises(InvalidPackage, match=r"simulation_mode.*has no case for 'unknown'"):
         rtl.source_list(catalog, recipe, target="verif", context=unknown)
+
+
+def test_build_context_snapshots_options() -> None:
+    defaults = {"eda_vendor": "cadence", "simulation_mode": "rtl"}
+    context = rtl.BuildContext(defaults, simulation_mode="gate")
+    defaults["eda_vendor"] = "synopsys"
+    assert dict(context) == {"eda_vendor": "cadence", "simulation_mode": "gate"}
+    assert deepcopy(context) == context
+
+
+@pytest.mark.parametrize("options", [{"": "gate"}, {"simulation_mode": ""}])
+def test_build_context_rejects_empty_names_or_values(options: dict[str, str]) -> None:
+    with pytest.raises(InvalidPackage, match="non-empty name and value"):
+        rtl.BuildContext(**options)
 
 
 @pytest.mark.conan_remote
