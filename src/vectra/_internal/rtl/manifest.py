@@ -10,7 +10,7 @@ from glob import escape
 from os import environ, walk
 from os.path import abspath
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated
 
 import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
@@ -85,10 +85,10 @@ class ConanOptionSelector(SelectorCases):
 class ContextSelector(SelectorCases):
     """Select a case using the flow's build context.
 
-    The default case applies when the flow omits the EDA vendor.
+    The default case applies when the flow omits this option.
     """
 
-    context: Literal["eda_vendor"]
+    context: Name
 
 
 Selector = ConanOptionSelector | ContextSelector
@@ -131,7 +131,7 @@ class FileSet(FileSelection):
             if isinstance(selector, ConanOptionSelector):
                 value = options.get(field)
             else:
-                value = context.eda_vendor
+                value = context.get(field)
                 if value is None and "default" in selector.cases:
                     value = "default"
             if value is None:

@@ -29,19 +29,19 @@ Publish = Annotated[bool, typer.Option("--publish", help="Publish the resulting 
 workspace_app = create_workspace_app()
 
 
-def team_app(help_text: str) -> typer.Typer:
-    app = typer.Typer(no_args_is_help=True, help=help_text)
+def configure_team(
+    ctx: typer.Context,
+    conan_home: Path | None = None,
+    remote: str | None = None,
+    _log_level: LogLevelOption = None,
+    _log_file: LogFileOption = None,
+) -> None:
+    """Keep the catalog lazy so help and completion can run without Conan."""
+    ctx.obj = partial(Catalog, conan_home, remote=remote)
 
-    @app.callback()
-    def main(
-        ctx: typer.Context,
-        conan_home: Path | None = None,
-        remote: str | None = None,
-        _log_level: LogLevelOption = None,
-        _log_file: LogFileOption = None,
-    ) -> None:
-        ctx.obj = partial(Catalog, conan_home, remote=remote)
 
+def team_app(help_text: str, *, callback: Callable[..., None] = configure_team) -> typer.Typer:
+    app = typer.Typer(no_args_is_help=True, help=help_text, callback=callback)
     add_lock_command(app)
     add_tree_command(app)
     return app

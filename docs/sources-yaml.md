@@ -97,7 +97,7 @@ from matching cases. To exclude specific library files, list files or a glob
 such as `vendor/*.v`. When a directory is passed as one entry, the EDA tool
 searches that entire directory.
 
-## Conan options and EDA context
+## Conan options and build context
 
 A configurable CPU can declare an option on its Conan recipe.
 
@@ -124,7 +124,7 @@ For example a technology library can declare a `tracks` Conan option so the grap
 one track count consistently. Conan distinguishes the configurations by
 package ID. The same recipe and source tree can serve both configurations,
 including for a library whose HDL lives in Git or on shared storage. File
-Set selectors can use this option and the EDA vendor supplied by the flow.
+Set selectors can also use options supplied by the flow.
 
 ```yaml
 filesets:
@@ -140,6 +140,10 @@ filesets:
           default: {add: [models/generic]}
           cadence: {add: [models/cadence]}
           synopsys: {add: [models/synopsys]}
+      - context: simulation_mode
+        cases:
+          default: {}
+          gate: {add: [models/timing]}
 
 targets:
   verif: {filesets: [models]}
@@ -169,26 +173,28 @@ targets:
 ```
 
 Use an empty case `{}` when a value needs no changes. Quote values such as
-`"4"` to match their string representation in Conan. EDA vendor names are
-project-defined strings. If the flow omits the vendor, an `eda_vendor` selector
-uses its `default` case when defined. A selector without a `default` case
-requires a vendor. An explicit vendor must match a case in each selected File
-Set that uses this selector. The same context is available throughout one
-resolution and does not affect Conan package identity.
+`"4"` to match their string representation in Conan.
+
+The flow defines context option names, allowed values, and any CLI defaults.
+Every selected File Set in the graph receives the same context. If the flow
+omits an option, a selector uses its `default` case when declared or reports
+the missing option. A supplied value must match a case in each selected File
+Set that uses the option. Context selection leaves Conan package IDs unchanged.
+
 Keep the Conan profile or the recipe defaults that select component options
 with the flow configuration. The Conan lockfile pins recipe revisions.
 
 ```python
 from vectra.api.rtl import BuildContext, source_list
 
-sources = source_list(catalog, recipe, target="verif", context=BuildContext(eda_vendor="cadence"))
+context = BuildContext(eda_vendor="cadence", simulation_mode="gate")
+sources = source_list(catalog, recipe, target="verif", context=context)
 ```
 
-Use `compile-inputs --target verif --eda-vendor cadence` in the stub CLI to inspect
-the YAML report. See the [CLI reference](cli.md#recipe-commands) for command
-options. Shell completion suggests EDA vendor names from the local
-manifest's `eda_vendor` cases and falls back to suggestions for `cadence` and
-`synopsys` when those selectors are absent.
+The stub flow exposes `eda_vendor` as a group option. Run
+`vectra-stub-rtl --eda-vendor cadence compile-inputs -t verif` to print the
+selected inputs and the context the flow supplied. See the
+[CLI reference](cli.md#register-the-commands-in-a-flow) to add options to a flow.
 `testbench_sources(catalog, recipe)` defaults to `sim` and
 returns one entry per local bench top.
 

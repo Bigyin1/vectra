@@ -1,13 +1,14 @@
 """Embeddable CLI commands use the SDK and native Conan registration."""
 
-from __future__ import annotations
-
 import json
+from enum import Enum
 from pathlib import Path
 from shlex import join
+from typing import Annotated, cast
 
 import pytest
 import typer
+import yaml  # type: ignore[import-untyped]
 from conan.api.output import LEVEL_WARNING, ConanOutput  # type: ignore[import-untyped]
 from typer.testing import CliRunner
 
@@ -20,19 +21,20 @@ from vectra import get_logger
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.records import Record, Ref
+from vectra.api.rtl import BuildContext
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import (
     LogFileOption,
     LogLevelOption,
     RecipeOption,
-    RtlEdaVendor,
     RtlTarget,
     RtlTop,
     add_compile_inputs_command,
     add_lock_command,
     add_tree_command,
     create_workspace_app,
+    rtl_top_argument,
 )
 
 runner = CliRunner()
@@ -127,59 +129,82 @@ def _complete(app: typer.Typer, arguments: tuple[str, ...]) -> list[str]:
     return completed.stdout.split()
 
 
+class _SimulationModel(str, Enum):
+    BEHAVIORAL = "behavioral"
+    GATE = "gate"
+
+
 @pytest.mark.parametrize(
-    ("default_vendor", "default_top"), [(None, "tb_default"), ("cadence", "tb_cadence")]
+    ("default_model", "default_top"),
+    [(None, "tb_default"), (_SimulationModel.BEHAVIORAL, "tb_behavioral")],
 )
-def test_flow_completes_vendor_and_custom_file_set_tops(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, default_vendor: str | None, default_top: str
+def test_flow_resolves_and_completes_tops_with_its_own_context(
+    tmp_path: Path, default_model: _SimulationModel | None, default_top: str
 ) -> None:
     project = tmp_path / "project"
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    recipe = write_rtl_recipe(project, Ref("ip.top/1.0"))
     write_files(
         project,
         {
-            "conanfile.py": "",
             "sources.yaml": """\
 filesets:
   suites:
     discover_tops: true
     select:
-      - context: eda_vendor
+      - context: simulation_model
         cases:
           default: {add: [tb_default.sv]}
-          cadence: {add: [tb_cadence.sv]}
-          synopsys: {add: [tb_synopsys.sv]}
-          generic: {}
+          behavioral: {add: [tb_behavioral.sv]}
+          gate: {add: [tb_gate.sv]}
 targets:
   custom: {filesets: [suites]}
 """,
-            "tb_cadence.sv": "",
+            "tb_behavioral.sv": "",
             "tb_default.sv": "",
-            "tb_synopsys.sv": "",
+            "tb_gate.sv": "",
         },
     )
-    monkeypatch.chdir(tmp_path)
-    app = typer.Typer(callback=lambda: None)
+    locked_recipe(catalog, recipe)
+    app = typer.Typer()
+
+    @app.callback()
+    def flow(
+        model: Annotated[_SimulationModel | None, typer.Option("--model")] = default_model,
+    ) -> None:
+        pass
+
+    def build_context(ctx: typer.Context) -> BuildContext:
+        assert ctx.parent is not None
+        model = cast(str | None, ctx.parent.params["model"])
+        if model is None:
+            return BuildContext()
+        return BuildContext(simulation_model=_SimulationModel(model))
 
     @app.command()
     def run(
-        top: RtlTop = None,
+        top: Annotated[str | None, rtl_top_argument(build_context)] = None,
         *,
         definition: RecipeOption = Path("conanfile.py"),
         mode: RtlTarget = "custom",
-        vendor_name: RtlEdaVendor = default_vendor,
     ) -> None:
-        typer.echo(f"{definition}: {mode}, {vendor_name}, {top}")
+        typer.echo(f"{definition}: {mode}, {top}")
 
-    args = ("run", "--recipe", str(project / "conanfile.py"))
-    assert _complete(app, ("run", "--eda-vendor", "")) == ["cadence", "synopsys"]
-    assert _complete(app, (*args, "--eda-vendor", "")) == [
-        "cadence",
-        "default",
-        "generic",
-        "synopsys",
-    ]
-    assert _complete(app, (*args, "tb_")) == [default_top]
-    assert _complete(app, (*args, "--eda-vendor", "synopsys", "tb_")) == ["tb_synopsys"]
+    add_compile_inputs_command(
+        app, catalog_factory=lambda _: catalog, context_factory=build_context
+    )
+    args = ("--recipe", str(recipe), "--target", "custom")
+    assert _complete(app, ("--model", "")) == ["behavioral", "gate"]
+    assert _complete(app, ("run", *args, "tb_")) == [default_top]
+    assert _complete(app, ("--model", "gate", "run", *args, "tb_")) == ["tb_gate"]
+
+    invocation = ("--model", "gate", "compile-inputs", *args)
+    assert _complete(app, (*invocation, "tb_")) == ["tb_gate"]
+    report = runner.invoke(app, invocation)
+    assert report.exit_code == 0, (report.stdout, report.exception)
+    inputs = yaml.safe_load(report.stdout)
+    assert inputs["tops"] == ["tb_gate"]
+    assert inputs["context"] == {"simulation_model": "gate"}
 
 
 def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> None:
