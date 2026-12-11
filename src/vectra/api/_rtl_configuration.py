@@ -7,7 +7,7 @@ from .errors import InvalidPackage
 
 
 class RtlTarget(str, Enum):
-    """Built-in targets with standard File Sets and dependency selection."""
+    """Standard RTL target names and their dependency selection conventions."""
 
     DEFAULT = "default"
     LINT = "lint"

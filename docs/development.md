@@ -56,6 +56,11 @@ Tests in `tests/rtl_corpus/` use the `rtl_corpus` marker. The dedicated
   benchmark dependencies as 24 Conan packages and resolves them from a fresh
   cache. It verifies that shared packages such as AXI and common_cells
   contribute their files once and elaborates the SoC with 434 RTL inputs.
+- The VeeR EH1 test generates the upstream AHB-Lite configuration with Perl
+  and compiles the core and its testbench with Verilator. Its source list puts
+  `common_defines.vh` first so its macros are visible in later files, as in
+  the upstream ModelSim single-unit configuration.
+  [Upstream VeeR EH1 configuration](https://github.com/chipsalliance/Cores-VeeR-EH1/blob/d04b1c7ae675a63dc4307cacfd10547ec937b928/veer.core)
 
 CI uses the Verilator 5.48 wheel. Run the same check locally with a compatible
 `verilator` or `verilator-cli` on your PATH.

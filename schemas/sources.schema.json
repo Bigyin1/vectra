@@ -183,35 +183,13 @@
       "additionalProperties": false,
       "description": "File Sets, tool arguments, and target requests for direct RTL dependencies.",
       "properties": {
-        "extends": {
-          "anyOf": [
-            {
-              "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$",
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "Parent target. Omit to inherit from default or set to null to opt out.",
-          "title": "Extends"
-        },
         "filesets": {
-          "anyOf": [
-            {
-              "items": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "type": "array"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Filesets"
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Filesets",
+          "type": "array"
         },
         "defines": {
           "items": {

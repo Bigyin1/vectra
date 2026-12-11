@@ -2,3 +2,6 @@ filesets:
   rtl:
     add: ["src/*.sv"]
     incdirs: [include]
+
+targets:
+  default: {filesets: [rtl]}

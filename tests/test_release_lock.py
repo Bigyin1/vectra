@@ -94,7 +94,9 @@ def test_editable_workspace_uses_the_existing_release_lock(
     editable = tmp_path / "working"
     write_rtl_recipe(editable, Ref("demo.dep/1.0"))
     (editable / "editable.sv").write_text("module editable; endmodule\n")
-    (editable / "sources.yaml").write_text("filesets: {rtl: {add: [editable.sv]}}\n")
+    (editable / "sources.yaml").write_text(
+        "filesets: {rtl: {add: [editable.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
+    )
     workspace.add(editable)
 
     result = runner.invoke(app, ["lock"])

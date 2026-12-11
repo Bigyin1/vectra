@@ -39,6 +39,7 @@ def _publish_techlib(catalog: Catalog, directory: Path, shared: Path) -> Ref:
   rtl:
     add: [support.sv, '{shared / "stdcells.sv"}']
     incdirs: ['{shared / "include"}']
+targets: {{default: {{filesets: [rtl]}}}}
 """)
     (rtl / "support.sv").write_text("module support; endmodule\n")
 
@@ -71,7 +72,9 @@ def test_external_library_models_participate_in_the_source_list(
         root, Ref("demo.test/1.0"), '    requires_packages = ("demo.techlib.tech.library/1.0",)\n'
     )
     (root / "top.sv").write_text("module top; stdcells cells(); endmodule\n")
-    (root / "sources.yaml").write_text("filesets: {rtl: {add: [top.sv]}}\n")
+    (root / "sources.yaml").write_text(
+        "filesets: {rtl: {add: [top.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
+    )
     project = locked_recipe(reader, path)
     package = reader.get_result(techlib, techlib.without_revision())
     assert RtlPackage(package).component_kind is ComponentKind.TECHLIB
@@ -109,7 +112,9 @@ def test_technology_library_models_can_come_from_git(
     write_files(
         directory,
         {
-            "sources.yaml": "filesets: {rtl: {add: [rtl/cells.sv]}}\n",
+            "sources.yaml": (
+                "filesets: {rtl: {add: [rtl/cells.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
+            ),
             "rtl/cells.sv": model,
             "timing.lib": "timing",
         },
@@ -242,6 +247,7 @@ def test_external_memory_model_with_a_manifest(
   rtl: {{add: ['{model}']}}
 targets:
   synth:
+    filesets: [rtl]
     defines: [MEMORY_SYNTH]
     tops: [memory]
 """)
@@ -300,6 +306,7 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
         {
             "rtl/sources.yaml": (
                 "filesets:\n  rtl:\n    vlibs: ['${VECTRA_TEST_EDA_HOME}/models']\n"
+                "targets: {default: {filesets: [rtl]}}\n"
             )
         },
     )
@@ -318,6 +325,7 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
             "sources.yaml": (
                 "filesets:\n  rtl:\n    add: [top.sv]\n"
                 "    vlibs: ['${VECTRA_TEST_EDA_HOME}/models']\n"
+                "targets: {default: {filesets: [rtl]}}\n"
             ),
             "top.sv": "module top; leaf dut(); endmodule\n",
             "models/local.v": "module local_model; endmodule\n",

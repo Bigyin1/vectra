@@ -29,7 +29,7 @@ filesets:
   minimal: {add: [extras/sim_pkg.sv, rtl/model.sv], incdirs: []}
   packages: {add: [pkg], incdirs: [headers, common/include]}
 targets:
-  synth: {defines: [COMMON]}
+  synth: {filesets: [rtl], defines: [COMMON]}
   sim: {filesets: [sim-rtl, testbench], defines: [COMMON, SIM], tops: [tb_b, tb_a]}
   fpga: {filesets: [minimal], tops: [model]}
   verif: {filesets: [packages]}
@@ -126,6 +126,7 @@ filesets:
       - 'pkg/*.sv'
       - end_pkg.sv
     incdirs: [include/z, '{(root / "include").as_posix()}/*', headers]
+targets: {{synth: {{filesets: [rtl]}}}}
 """,
             "rtl/z_init.vh": "`define WIDTH 4\n",
             "rtl/prelude/offset.svh": "`define OFFSET 1\n",
@@ -171,6 +172,7 @@ filesets:
   empty: {add: [rtl], incdirs: []}
   testbench: {add: [tb]}
 targets:
+  synth: {filesets: [rtl]}
   sim: {filesets: [explicit, testbench]}
   fpga: {filesets: [explicit]}
   verif: {filesets: [empty]}
@@ -213,6 +215,7 @@ filesets:
     exclude: [rtl/unused.vh]
     incdirs: []
 targets:
+  synth: {filesets: [rtl]}
   sim: {filesets: [sim-rtl]}
 """,
             "rtl/z_base.vh": "",
@@ -254,6 +257,7 @@ def test_package_sorting_preserves_the_positions_of_explicit_headers(tmp_path: P
 filesets:
   rtl:
     add: [config.vh, consumer.sv, base.sv, types.svh, defs.svh, independent.sv, top.sv, helper.sv]
+targets: {synth: {filesets: [rtl]}}
 """,
             "config.vh": "`define WIDTH 4\n",
             "types.svh": "typedef consumer::word_t alias_t;\n",
@@ -294,6 +298,7 @@ def test_packages_move_before_non_package_users(tmp_path: Path) -> None:
 filesets:
   rtl:
     add: [config.svh, helper.sv, aliases.svh, top.sv, independent.sv, consumer.sv, base.sv]
+targets: {synth: {filesets: [rtl]}}
 """,
             "config.svh": "`define WIDTH 4\n",
             "helper.sv": "module helper; endmodule\n",
@@ -382,6 +387,10 @@ filesets:
   rtl: {add: [rtl], exclude: [rtl/build]}
   models: {add: [models]}
   testbench: {add: [tb, testbench]}
+targets:
+  synth: {filesets: [rtl]}
+  verif: {filesets: [rtl, models]}
+  sim: {filesets: [rtl, models, testbench]}
 """,
             "rtl/design.sv": "module design; endmodule",
             "models/behavior.sv": "module behavior; endmodule",
@@ -411,8 +420,13 @@ filesets:
         "clock_TB.v",
     ]
 
-    with (root / "sources.yaml").open("a") as manifest:
-        manifest.write("targets: {sim: {tops: []}}\n")
+    manifest = root / "sources.yaml"
+    manifest.write_text(
+        manifest.read_text().replace(
+            "sim: {filesets: [rtl, models, testbench]}",
+            "sim: {filesets: [rtl, models, testbench], tops: []}",
+        )
+    )
     with pytest.raises(InvalidPackage, match="Select a testbench top"):
         rtl.testbench_sources(catalog, recipe)
     assert tuple(rtl.testbench_sources(catalog, recipe, "clock_test")) == ("clock_test",)
@@ -461,7 +475,7 @@ filesets:
   rtl: {add: [design.sv], incdirs: [include]}
   testbench: {add: [bench.sv], incdirs: [include]}
 targets:
-  synth: {tops: [design]}
+  synth: {filesets: [rtl], tops: [design]}
   sim: {filesets: [testbench], tops: [bench, design, unused]}
 """,
             "design.sv": "module design; endmodule\n",
@@ -566,6 +580,7 @@ def test_discovered_packages_are_sorted_by_their_systemverilog_references(tmp_pa
         {
             "sources.yaml": (
                 "filesets: {rtl: {add: [helper.sv, z.sv, a.sv, q.sv, b.sv, n.sv, top.sv]}}\n"
+                "targets: {default: {filesets: [rtl]}}\n"
             ),
             "z.sv": r"""
 package automatic consumer;
@@ -624,6 +639,7 @@ def test_selected_svh_packages_follow_package_order(tmp_path: Path) -> None:
             "sources.yaml": (
                 "filesets:\n  rtl:\n    add: [config.svh, packages/consumer.svh, "
                 "'packages/*_pkg.svh', mid.sv, top.sv, .]\n"
+                "targets: {synth: {filesets: [rtl]}}\n"
             ),
             "packages/consumer.svh": """\
 `ifndef CONSUMER_SVH
@@ -658,7 +674,10 @@ def test_package_order_cycle_identifies_the_files(tmp_path: Path) -> None:
     write_files(
         root,
         {
-            "sources.yaml": "filesets: {rtl: {add: [first.sv, second.sv]}}\n",
+            "sources.yaml": (
+                "filesets: {rtl: {add: [first.sv, second.sv]}}\n"
+                "targets: {default: {filesets: [rtl]}}\n"
+            ),
             "first.sv": "package first; import second::*; endpackage\n",
             "second.sv": "package second; import first::*; endpackage\n",
         },
@@ -683,6 +702,7 @@ filesets:
   rtl: {add: [design/config.sv, design/helper.v]}
   testbench: {add: [sim/config.sv, sim/helper.v]}
 targets:
+  synth: {filesets: [rtl]}
   verif: {filesets: [rtl, testbench]}
   sim: {filesets: [testbench]}
 """,
@@ -720,6 +740,7 @@ def test_dependency_source_blocks_precede_the_consumer(
                 "sources.yaml": (
                     "filesets:\n  rtl:\n"
                     "    add: [library_config.vh, library_pkg.sv, library_types.sv, .]\n"
+                    "targets: {default: {filesets: [rtl]}}\n"
                 ),
                 "library_pkg.sv": """
 package library_pkg;
@@ -743,7 +764,10 @@ endpackage
     write_files(
         root,
         {
-            "sources.yaml": "filesets: {rtl: {add: [local_config.svh, .]}}\n",
+            "sources.yaml": (
+                "filesets: {rtl: {add: [local_config.svh, .]}}\n"
+                "targets: {default: {filesets: [rtl]}}\n"
+            ),
             "local_pkg.sv": (
                 "package local_pkg; import library_pkg::*, local_types::*; endpackage\n"
             ),
@@ -838,6 +862,7 @@ filesets:
     add: *design
     vlibs: ['${VECTRA_TEST_UNSET}/models']
 targets:
+  synth: {filesets: [rtl]}
   sim: {filesets: [sim-rtl]}
   fpga: {filesets: [no-libraries]}
   verif: {filesets: [missing]}
@@ -907,6 +932,7 @@ filesets:
         cases:
           default: {add: [generic.sv]}
           vendor: {add: [vendor.sv]}
+targets: {verif: {filesets: [models]}}
 """,
             "generic.sv": "module cell_model; endmodule\n",
             "vendor.sv": "module cell_model; endmodule\n",
@@ -956,7 +982,7 @@ filesets:
           custom: {add: [models/custom.sv]}
           other: {add: [models/other.sv]}
           generic: {}
-targets: {verif: {}}
+targets: {verif: {filesets: [models]}}
 """,
             "models/7t.sv": "module cell; endmodule",
             "models/9t.sv": "module cell; endmodule",
@@ -990,7 +1016,9 @@ targets: {verif: {}}
         '    default_options = {"ip.cells/*:tracks": "9"}\n',
     )
     (consumer / "top.sv").write_text("module top; endmodule")
-    (consumer / "sources.yaml").write_text("filesets: {rtl: {add: [top.sv]}}\n")
+    (consumer / "sources.yaml").write_text(
+        "filesets: {rtl: {add: [top.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
+    )
     project = locked_recipe(publisher, path)
     for vendor, model in (("custom", "custom.sv"), ("other", "other.sv")):
         sources = rtl.source_list(
@@ -1051,7 +1079,9 @@ targets:
                 # The intermediate package has no verif target. Its fallback
                 # supplies its own files while the leaf still receives verif.
                 manifest.write("  default: {filesets: [verif]}\n")
-                manifest.write("  board: {dependency_targets: {ip.leaf: fpga}}\n")
+                manifest.write(
+                    "  board: {filesets: [verif], dependency_targets: {ip.leaf: fpga}}\n"
+                )
             else:
                 manifest.write("  verif: {filesets: [verif]}\n")
                 manifest.write("  lint: {filesets: [fpga]}\n")
@@ -1071,11 +1101,11 @@ targets:
     defines: [TEST]
     filesets: [rtl, testbench]
     dependency_targets: {ip.mid: board}
-  lint: {extends: null}
-  synth: {extends: null}
-  fpga: {extends: null}
-  sim: {extends: null}
-  verif: {extends: null}
+  lint: {filesets: [rtl]}
+  synth: {filesets: [rtl]}
+  fpga: {filesets: [rtl]}
+  sim: {filesets: [rtl, testbench]}
+  verif: {filesets: [rtl]}
 """,
             "top.sv": "module top; endmodule",
             "tb/tb_top.sv": "module tb_top; endmodule",
@@ -1089,109 +1119,40 @@ targets:
         assert sources.tops == ("tb_top",)
 
 
-def test_targets_inherit_from_default_and_can_override_or_opt_out() -> None:
+def test_declared_targets_have_independent_settings() -> None:
     manifest = SourcesManifest.model_validate(
         {
+            "filesets": {"rtl": {}, "models": {}},
             "targets": {
                 "default": {
-                    "defines": ["BASE"],
-                    "tops": ["tb"],
-                    "filesets": ["testbench"],
-                    "dependency_targets": {"ip.core": "verif"},
-                },
-                "alternate": {
-                    "tops": [],
-                    "filesets": [],
-                },
-                "isolated": {"extends": None},
-                "custom": {},
-            }
-        }
-    )
-    selected = manifest.select("alternate")
-    assert selected.filesets == ()
-    assert selected.definition.tops == []
-    assert selected.definition.defines == ["BASE"]
-    assert selected.definition.dependency_targets == {"ip.core": "verif"}
-
-    for name in ("lint", "synth", "fpga", "sim", "verif", "custom"):
-        inherited = manifest.select(name)
-        assert inherited.filesets == ("testbench",)
-        assert inherited.definition.tops == ["tb"]
-        assert inherited.definition.defines == ["BASE"]
-        assert inherited.definition.dependency_targets == {"ip.core": "verif"}
-
-    isolated = manifest.select("isolated")
-    assert isolated.filesets == ("rtl",)
-    assert isolated.definition.tops is None
-    assert isolated.definition.defines == []
-    assert isolated.definition.dependency_targets == {}
-
-
-def test_target_inherits_omitted_fields_from_local_parents() -> None:
-    manifest = SourcesManifest.model_validate(
-        {
-            "targets": {
-                "default": {
-                    "defines": ["COMMON", "WIDTH=8"],
-                    "dependency_targets": {"ip.core": "synth", "ip.lib": "default"},
-                },
-                "sim": {
-                    "tops": ["tb"],
-                    "dependency_targets": {"ip.core": "verif"},
-                },
-                "trace": {"extends": "sim", "tops": ["trace_tb"]},
-                "check": {
-                    "extends": "trace",
                     "filesets": ["rtl"],
-                    "defines": ["CHECK", "WIDTH=16"],
-                    "tops": [],
-                    "dependency_targets": {},
+                    "defines": ["BASE"],
+                    "tops": ["chip"],
+                    "dependency_targets": {"ip.core": "verif"},
                 },
-                "bench": {"extends": "sim", "tops": None},
-                "plain": {"defines": []},
-            }
+                "sim": {"filesets": ["models"]},
+                "custom": {},
+            },
         }
     )
-    trace = manifest.select("trace")
-    assert trace.filesets == ("rtl", "models", "testbench")
-    assert trace.definition.defines == ["COMMON", "WIDTH=8"]
-    assert trace.definition.tops == ["trace_tb"]
-    assert trace.definition.dependency_targets == {"ip.core": "verif", "ip.lib": "default"}
-    assert trace.dependency_default == "default"
-    assert manifest.select("sim").definition.tops == ["tb"]
+    sim = manifest.select("sim")
+    assert sim.filesets == ("models",)
+    assert sim.definition.defines == []
+    assert sim.definition.tops is None
+    assert sim.definition.dependency_targets == {}
+    assert sim.dependency_default == "verif"
+    assert manifest.select("custom").filesets == ()
 
-    check = manifest.select("check")
-    assert check.filesets == ("rtl",)
-    assert check.definition.defines == ["COMMON", "WIDTH=16", "CHECK"]
-    assert check.definition.tops == []
-    assert check.definition.dependency_targets == {}
-    assert manifest.select("bench").definition.tops is None
-    assert manifest.select("plain").definition.defines == []
+    fallback = manifest.select("verif")
+    assert fallback.name == "default"
+    assert fallback.filesets == ("rtl",)
+    assert fallback.definition.defines == ["BASE"]
+    assert fallback.dependency_default == "verif"
 
 
-def test_target_can_extend_implicit_builtin() -> None:
-    manifest = SourcesManifest.model_validate(
-        {"targets": {"trace": {"extends": "sim"}, "verif": {"extends": "trace"}}}
-    )
-    trace = manifest.select("trace")
-    assert trace.filesets == ("rtl", "models", "testbench")
-    assert trace.dependency_default == "default"
-    assert manifest.select("verif", dependency=True).dependency_default == "verif"
-
-
-@pytest.mark.parametrize(
-    ("targets", "message"),
-    [
-        ("board: {extends: missing}", "extends unknown target 'missing'"),
-        ("board: {extends: board}", "Cycle in RTL target inheritance: board -> board"),
-        ("a: {extends: b}, b: {extends: a}", "Cycle in RTL target inheritance"),
-        ("default: {extends: synth}", "Cycle in RTL target inheritance"),
-    ],
-)
-def test_invalid_target_inheritance(tmp_path: Path, targets: str, message: str) -> None:
-    (tmp_path / "sources.yaml").write_text(f"targets: {{{targets}}}\n")
-    with pytest.raises(InvalidPackage, match=message):
+def test_rejects_target_inheritance(tmp_path: Path) -> None:
+    (tmp_path / "sources.yaml").write_text("targets: {board: {extends: default}}\n")
+    with pytest.raises(InvalidPackage, match=r"extends.*\n.*Extra inputs"):
         SourcesManifest.load(tmp_path)
 
 
@@ -1248,6 +1209,9 @@ filesets:
     vlibs: [design, design/cell.sv]
   models:
     vlibs: [{library}]
+targets:
+  synth: {{filesets: [rtl]}}
+  verif: {{filesets: [rtl, models]}}
 """,
             "design/cell.sv": "module cell; endmodule\n",
             "design/cell.v": "module cell; endmodule\n",

@@ -12,7 +12,6 @@ from .._internal.rtl.manifest import (
     PACKAGED_SOURCES_MANIFEST,
     SOURCES_MANIFEST,
     ContextSelector,
-    FileSet,
     SourcePaths,
     SourcesManifest,
     resolve_fileset,
@@ -80,7 +79,7 @@ def _manifest_tops(
     files: list[Path] = []
     for name in selection.filesets:
         if manifest.discovers_tops(name):
-            definition = manifest.filesets.get(name) or FileSet()
+            definition = manifest.filesets[name]
             cases = definition.selected({}, context, f"{root}, File Set {name!r}")
             files.extend(resolve_fileset(paths, definition, cases, name=name).files)
     return list(discover_testbench_tops(tuple(files)))

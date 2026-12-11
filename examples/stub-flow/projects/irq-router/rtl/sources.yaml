@@ -3,5 +3,7 @@ filesets:
   rtl: {add: [irq_router.sv]}
 
 targets:
+  default: {filesets: [rtl]}
   trace-model:
+    filesets: [rtl]
     defines: [IRQ_ROUTER_TRACE]

@@ -166,8 +166,9 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
 ) -> SourceList:
     """Generate the source list of a local recipe or published RTL package.
 
-    Working recipes require their checked-in lockfile. The target selects the
-    files and compiler options. Omitting the target selects ``default``.
+    Working recipes require their checked-in lockfile. Omitting the target or
+    requesting an undeclared standard target uses the component's ``default``.
+    The requested mode still determines which targets to select in dependencies.
     An explicit top overrides the suggested tops.
 
     With ``exclude_macros``, macro branches contribute their exact references.
