@@ -1128,6 +1128,7 @@ filesets:
   rtl:
     add: [rtl/prelude/config.vh, rtl/prelude/defines.svh, rtl, tb.sv]
     exclude: [rtl/unused.sv]
+    incdirs: [rtl/prelude, rtl/include]
     vlibs: [library]
 targets:
   default: {filesets: [rtl], tops: [tb], defines: [BASE, SIM]}

@@ -25,8 +25,8 @@ class SourceList:
     ``files`` lists each dependency's sources before its consumers' sources.
     Within each component, package files are sorted by their dependencies
     within the positions reserved by their declarations in the source list.
-    ``incdirs`` contains the include search path, discovered from headers when
-    the manifest leaves it unspecified. The tool elaborates the requested ``tops``.
+    ``incdirs`` contains the include search directories declared in the selected
+    File Sets and their matching cases. The tool elaborates the requested ``tops``.
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
     ``vlibs`` lists library files and directories for module lookup in tool order.
     """

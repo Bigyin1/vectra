@@ -244,7 +244,7 @@ def test_external_memory_model_with_a_manifest(
     manifest = path.parent / "rtl/sources.yaml"
     manifest.parent.mkdir()
     manifest.write_text(f"""filesets:
-  rtl: {{add: ['{model}']}}
+  rtl: {{add: ['{model}'], incdirs: ['{compiled}']}}
 targets:
   synth:
     filesets: [rtl]
