@@ -52,6 +52,11 @@ Tests in `tests/rtl_corpus/` use the `rtl_corpus` marker. The dedicated
   Vectra resolves the shared dependencies once, moves a deliberately reordered
   config package before its users, and supplies all 196 RTL inputs to Verilator.
 
+- The Cheshire SoC test uses the same archive. It publishes the selected
+  benchmark dependencies as 24 Conan packages and resolves them from a fresh
+  cache. It verifies that shared packages such as AXI and common_cells
+  contribute their files once and elaborates the SoC with 434 RTL inputs.
+
 CI uses the Verilator 5.48 wheel. Run the same check locally with a compatible
 `verilator` or `verilator-cli` on your PATH.
 

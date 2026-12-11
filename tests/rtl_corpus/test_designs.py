@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from graphlib import TopologicalSorter
 from os import getenv
 from pathlib import Path
 from shutil import copy2, copytree, which
 from subprocess import run
+from typing import cast
 
 import pytest
 import yaml  # type: ignore[import-untyped]
@@ -159,36 +162,42 @@ class BenchmarkInputs:
         }
 
 
-def _benchmark_ref(name: str) -> str:
-    return f"pulp-cva6.{name.replace('_', '-')}/0.2.0"
+def _benchmark_ref(project: Path, name: str) -> str:
+    return f"pulp-{project.name}.{name.replace('_', '-')}/0.2.0"
 
 
-def _publish_cva6_dependencies(catalog: Catalog, project: Path, inputs: BenchmarkInputs) -> None:
-    for name, dependencies in _CVA6_DEPENDENCIES.items():
+def _publish_benchmark_dependencies(
+    catalog: Catalog,
+    project: Path,
+    inputs: BenchmarkInputs,
+    graph: Mapping[str, Sequence[str]],
+) -> None:
+    for name in TopologicalSorter(graph).static_order():
         directory = project / "dependencies" / name
-        requires = tuple(_benchmark_ref(dependency) for dependency in dependencies)
+        requires = tuple(_benchmark_ref(project, dependency) for dependency in graph[name])
         recipe = write_rtl_recipe(
-            directory, Ref(_benchmark_ref(name)), f"    requires_packages = {requires!r}\n"
+            directory, Ref(_benchmark_ref(project, name)), f"    requires_packages = {requires!r}\n"
         )
         manifest = {"filesets": {"rtl": inputs.fileset(directory)}}
         (directory / "sources.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
         git_repository(directory)
-        git_upstream(directory, project.parent / f"cva6-{name}.git")
+        git_upstream(directory, project.parent / f"{project.name}-{name}.git")
         locked_recipe(catalog, recipe, commit=True).publish(catalog)
 
 
-def _write_cva6_manifest(project: Path, inputs: BenchmarkInputs) -> None:
+def _write_benchmark_manifest(
+    project: Path, inputs: BenchmarkInputs, top: str, *, move_last: str | None = None
+) -> None:
     fileset = {
         key: [path for path in paths if not path.startswith("dependencies/")]
         for key, paths in inputs.fileset(project).items()
     }
-    # Put a package after its users so Verilator checks Vectra's ordering.
-    config = "main/core/include/config_pkg.sv"
-    fileset["add"].remove(config)
-    fileset["add"].append(config)
+    if move_last is not None:
+        fileset["add"].remove(move_last)
+        fileset["add"].append(move_last)
     manifest = {
         "filesets": {"rtl": fileset},
-        "targets": {"synth": {"tops": ["cva6"], "defines": list(inputs.defines)}},
+        "targets": {"synth": {"tops": [top], "defines": list(inputs.defines)}},
     }
     (project / "sources.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
 
@@ -201,13 +210,16 @@ def test_cva6_rtl_corpus(
     copytree(rtl_corpus / "eda-benchmarks" / "cva6", project)
     benchmark = BenchmarkInputs.read(project / "variants/default/filelist.f")
     publisher = Catalog(conan_server.configure(tmp_path / "publisher"))
-    _publish_cva6_dependencies(publisher, project, benchmark)
-    _write_cva6_manifest(project, benchmark)
+    _publish_benchmark_dependencies(publisher, project, benchmark, _CVA6_DEPENDENCIES)
+    # Put a package after its users so Verilator checks Vectra's ordering.
+    _write_benchmark_manifest(
+        project, benchmark, "cva6", move_last="main/core/include/config_pkg.sv"
+    )
 
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
-    requires = tuple(_benchmark_ref(name) for name in ("axi", "common_cells", "fpnew"))
+    requires = tuple(_benchmark_ref(project, name) for name in ("axi", "common_cells", "fpnew"))
     path = write_rtl_recipe(
-        project, Ref("pulp-cva6.core/0.2.0"), f"    requires_packages = {requires!r}\n"
+        project, Ref(_benchmark_ref(project, "core")), f"    requires_packages = {requires!r}\n"
     )
     recipe = locked_recipe(reader, path)
     assert isinstance(recipe, RtlRecipe)
@@ -224,3 +236,48 @@ def test_cva6_rtl_corpus(
     assert inputs.tops == ("cva6",)
     assert "TARGET_CV64A6_IMAFDC_SV39" in inputs.defines
     _elaborate(verilator, inputs, project)
+
+
+def _prepare_cheshire(
+    rtl_corpus: Path, conan_server: LocalServer, tmp_path: Path
+) -> tuple[Catalog, RtlRecipe]:
+    project = tmp_path / "cheshire"
+    copytree(rtl_corpus / "eda-benchmarks" / "cheshire", project)
+    benchmark = BenchmarkInputs.read(project / "variants/default/filelist.f")
+    graph = cast(
+        dict[str, list[str]],
+        yaml.safe_load((_FIXTURES / "cheshire-dependencies.yaml").read_text()),
+    )
+    publisher = Catalog(conan_server.configure(tmp_path / "publisher"))
+    _publish_benchmark_dependencies(publisher, project, benchmark, graph)
+    _write_benchmark_manifest(project, benchmark, "cheshire_synth")
+
+    # Require the top-level branches and let Conan discover their shared inputs.
+    transitive = {dependency for dependencies in graph.values() for dependency in dependencies}
+    requires = tuple(_benchmark_ref(project, name) for name in graph if name not in transitive)
+    reader = Catalog(conan_server.configure(tmp_path / "reader"))
+    path = write_rtl_recipe(
+        project, Ref(_benchmark_ref(project, "soc")), f"    requires_packages = {requires!r}\n"
+    )
+    recipe = locked_recipe(reader, path)
+    assert isinstance(recipe, RtlRecipe)
+    return reader, recipe
+
+
+@pytest.mark.conan_remote
+def test_cheshire_rtl_corpus(
+    rtl_corpus: Path, verilator: str, conan_server: LocalServer, tmp_path: Path
+) -> None:
+    reader, recipe = _prepare_cheshire(rtl_corpus, conan_server, tmp_path)
+    assert len(recipe._resolve(reader).records) == 24
+
+    inputs = source_list(reader, recipe, target="synth")
+    files = tuple(path.name for path in inputs.files)
+    assert len(files) == 434
+    assert files.count("cf_math_pkg.sv") == files.count("axi_pkg.sv") == 1
+    assert sum((path / "axi_stream/typedef.svh").is_file() for path in inputs.incdirs) == 1
+    assert files.index("cf_math_pkg.sv") < files.index("axi_pkg.sv") < files.index("idma_pkg.sv")
+    assert (
+        files.index("cva6.sv") < files.index("cheshire_soc.sv") < files.index("cheshire_synth.sv")
+    )
+    _elaborate(verilator, inputs, recipe.lockfile.parent)
