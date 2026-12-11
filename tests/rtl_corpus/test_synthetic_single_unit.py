@@ -1,4 +1,4 @@
-"""Generate and elaborate a multi-channel acquisition pipeline as a single unit."""
+"""Elaborate generated hardware designs with single-unit file ordering."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import pytest
 from tests.fixture_git import write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
+from vectra.api.config import VectraConfig
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, source_list
 from vectra.api.single_unit import narrow_single_unit, order_single_unit, validate_single_unit
@@ -228,26 +229,180 @@ def _lint(inputs: SourceList, cwd: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def _acquisition_files(*, discover_packages: bool) -> dict[str, str]:
+    files = _project_files()
+    if discover_packages:
+        manifest = _MANIFEST.replace("    incdirs: [rtl/include]\n", "")
+        files["sources.yaml"] = manifest.replace(
+            "rtl/config/*.svh]", "rtl/config/*.svh, rtl/include/noise*.svh]"
+        )
+        measurement = files.pop("rtl/design/measurement_pkg.sv")
+        files["rtl/include/measurement_pkg.svh"] = measurement.replace(
+            "localparam int GainScale = 1;",
+            "import acquisition_scale_pkg::*; localparam int GainScale = DefaultGain;",
+        )
+        files["rtl/include/acquisition_scale_pkg.svh"] = (
+            "package acquisition_scale_pkg; localparam int DefaultGain = 1; endpackage\n"
+        )
+    return files
+
+
 @pytest.mark.parametrize("target", ["capture", "calibrated"])
-def test_acquisition_pipeline_single_unit(tmp_path: Path, target: str) -> None:
+@pytest.mark.parametrize("discover_packages", [False, True], ids=("listed", "discovered"))
+def test_acquisition_pipeline_single_unit(
+    tmp_path: Path, target: str, *, discover_packages: bool
+) -> None:
     root = tmp_path / "acquisition"
-    write_files(root, _project_files())
+    write_files(root, _acquisition_files(discover_packages=discover_packages))
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, write_rtl_recipe(root, Ref("fixture.acquisition/1.0")))
     inputs = source_list(catalog, recipe, target=target, single_unit=True)
 
     assert len(inputs.files) > 250
+    assert (root / "rtl/include/noise_config.svh" in inputs.files) is discover_packages
     assert validate_single_unit(inputs).diagnostics
 
     ordered = order_single_unit(inputs)
     narrowed = narrow_single_unit(ordered)
     names = tuple(path.name for path in narrowed.files)
-    assert len(inputs.files) - len(narrowed.files) == 2 * _SPARE_MODELS
+    assert len(ordered.files) - len(narrowed.files) == 2 * _SPARE_MODELS
     assert names.index("width_alias.svh") < names.index("unit_constants.sv")
     assert names.index("sample_config.svh") < names.index("acquisition_top.sv")
-    assert names.index("measurement_pkg.sv") < names.index("acquisition_top.sv")
+    package_name = "measurement_pkg.svh" if discover_packages else "measurement_pkg.sv"
+    assert names.index(package_name) < names.index("acquisition_top.sv")
+    if discover_packages:
+        assert names.index("acquisition_scale_pkg.svh") < names.index(package_name)
+        assert root / "rtl/include" in narrowed.incdirs
+    assert {"measurement_constants.svh", "noise_config.svh"}.isdisjoint(names)
     assert {"capture_ff.sv", "sample_valid.v"}.issubset(names)
     assert all(not name.startswith("unused_") for name in names)
     assert ("calibration.sv" in names) == (target == "calibrated")
     assert not validate_single_unit(narrowed).diagnostics
     _lint(narrowed, root)
+
+
+_PACKET_BANKS = 8
+_QUEUES_PER_BANK = 24
+
+
+def _packet_queue(name: str, mask: int) -> str:
+    return f"""\
+module {name} (
+    input logic clk,
+    input logic push,
+    input packet_pkg::packet_t payload,
+    output packet_pkg::packet_t queued
+);
+    import packet_pkg::*;
+    import queue_policy_pkg::*;
+    always_ff @(posedge clk)
+        if (push) queued <= tag_packet(payload, packet_t'({mask}));
+endmodule
+"""
+
+
+def _packet_bank(bank: int) -> str:
+    queues = "\n".join(
+        f"    queue_{bank}_{index} u{index} "
+        f"(.clk(clk), .push(push), .payload(payload), .queued(packets[{index}]));"
+        for index in range(_QUEUES_PER_BANK)
+    )
+    reduction = " ^ ".join(f"packets[{index}]" for index in range(_QUEUES_PER_BANK))
+    return f"""\
+module packet_bank_{bank} (
+    input logic clk,
+    input logic push,
+    input packet_pkg::packet_t payload,
+    output packet_pkg::packet_t digest
+);
+    packet_pkg::packet_t packets [{_QUEUES_PER_BANK}];
+{queues}
+    assign digest = {reduction};
+endmodule
+"""
+
+
+def _packet_router() -> str:
+    banks = "\n".join(
+        f"    packet_bank_{bank} bank{bank} "
+        f"(.clk(clk), .push(push && !rst), .payload(payload), .digest(digests[{bank}]));"
+        for bank in range(_PACKET_BANKS)
+    )
+    reduction = " ^ ".join(f"digests[{bank}]" for bank in range(_PACKET_BANKS))
+    return f"""\
+module packet_router (
+    input logic clk,
+    input logic reset_in,
+    input logic push,
+    input packet_pkg::packet_t payload,
+    output packet_pkg::packet_t digest
+);
+    logic rst;
+    assign rst = (reset_in == `ROUTER_RESET_ACTIVE);
+    packet_pkg::packet_t digests [{_PACKET_BANKS}];
+{banks}
+    assign digest = {reduction};
+endmodule
+"""
+
+
+def _packet_router_files() -> dict[str, str]:
+    files = {
+        "sources.yaml": """\
+filesets:
+  rtl: {add: [rtl]}
+targets:
+  synth: {filesets: [rtl], tops: [packet_router]}
+""",
+        ".vectra.yaml": "experimental: {single_unit: order}\n",
+        "rtl/a_packet_router.sv": _packet_router(),
+        "rtl/z_packet_pkg.sv": """\
+package packet_pkg;
+    typedef logic [15:0] packet_t;
+endpackage
+""",
+        "rtl/y_queue_policy_pkg.sv": """\
+package queue_policy_pkg;
+    import packet_pkg::*;
+    function automatic packet_t tag_packet(packet_t payload, packet_t mask);
+        return payload ^ mask;
+    endfunction
+endpackage
+""",
+        "rtl/config/reset.svh": "`define ROUTER_RESET_ACTIVE 1'b0\n",
+    }
+    for bank in range(_PACKET_BANKS):
+        files[f"rtl/banks/packet_bank_{bank}.sv"] = _packet_bank(bank)
+        for index in range(_QUEUES_PER_BANK):
+            mask = bank * _QUEUES_PER_BANK + index
+            name = f"queue_{bank}_{index}"
+            files[f"rtl/queues/{name}.sv"] = _packet_queue(name, mask)
+    return files
+
+
+def test_order_nearly_separable_packet_router(tmp_path: Path) -> None:
+    root = tmp_path / "packet-router"
+    write_files(root, _packet_router_files())
+    config = VectraConfig.load(root / ".vectra.yaml")
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    recipe = locked_recipe(catalog, write_rtl_recipe(root, Ref("fixture.packet-router/1.0")))
+    raw = source_list(catalog, recipe, target="synth", single_unit=True)
+    assert len(raw.files) == 3 + _PACKET_BANKS * (1 + _QUEUES_PER_BANK)
+    assert raw.files[0].name == "a_packet_router.sv"
+    assert validate_single_unit(raw).diagnostics
+
+    ordered = source_list(catalog, recipe, target="synth", config=config)
+
+    assert ordered.single_unit
+    assert set(ordered.files) - set(raw.files) == {root / "rtl/config/reset.svh"}
+    assert set(raw.files).issubset(ordered.files)
+    assert tuple(path.name for path in ordered.package_files) == (
+        "z_packet_pkg.sv",
+        "y_queue_policy_pkg.sv",
+    )
+    names = tuple(path.name for path in ordered.files)
+    assert names.index("reset.svh") < names.index("a_packet_router.sv")
+    assert names.index("y_queue_policy_pkg.sv") < names.index("queue_0_0.sv")
+    assert order_single_unit(ordered) == ordered
+    assert not validate_single_unit(ordered).diagnostics
+    _lint(ordered, root)

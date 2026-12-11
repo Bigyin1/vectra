@@ -63,13 +63,19 @@ Tests in `tests/rtl_corpus/` use the `rtl_corpus` marker. The dedicated
   [Upstream VeeR EH1 configuration](https://github.com/chipsalliance/Cores-VeeR-EH1/blob/d04b1c7ae675a63dc4307cacfd10547ec937b928/veer.core)
 
 - The synthetic acquisition pipeline generates more than 250 HDL inputs
-  across 12 channels, two targets, and two model libraries. It checks
-  single-unit ordering through macro aliases and package imports, drops
-  144 unused models per target, and sends the reduced list to Verilator.
+  across 12 channels, two targets, and two model libraries. It exercises
+  macro aliases, package headers discovered transitively, and a globbed
+  header that belongs only in a textual include. It drops 144 unused models
+  per target and sends both target variants to Verilator.
+- The synthetic packet router has 203 ordinary SystemVerilog inputs and one
+  shared reset macro header. It checks package ordering and header discovery
+  through the configured `order` mode, then verifies that a second ordering
+  pass produces the same list and Verilator accepts it.
 
 The regular suite also generates a 119-file registered datapath with two
 lane implementations. It checks source ordering, configuration-specific
-narrowing, and ambiguous macro preludes. These fixtures need no upstream
+narrowing, and ambiguous macro preludes. A separate test checks chains of four
+and five package headers at the reordering trial limit. These fixtures need no upstream
 checkouts. Run the synthetic tests with a Verilator executable on PATH for
 the corpus case.
 

@@ -288,6 +288,28 @@ def test_order_discovers_unlisted_packages_in_selected_tree(
     assert not validate_single_unit(ordered).diagnostics
 
 
+@pytest.mark.parametrize("depth", (4, 5), ids=("fits-budget", "exceeds-budget"))
+def test_order_checks_newly_discovered_package_chains_within_trial_budget(
+    tmp_path: Path, depth: int
+) -> None:
+    files = {"rtl/top.sv": "module top; import step_0::*; word_t data; endmodule"}
+    for index in range(depth):
+        declaration = "typedef logic word_t;"
+        if index + 1 < depth:
+            declaration = f"import step_{index + 1}::*; typedef step_{index + 1}::word_t word_t;"
+        files[f"rtl/pkgs/step_{index}.svh"] = f"package step_{index}; {declaration} endpackage"
+    sources = _project_sources(tmp_path, ("rtl",), files)
+
+    if depth == 5:
+        with pytest.raises(InvalidPackage, match=r"unknown package 'step_4'"):
+            order_single_unit(sources)
+    else:
+        ordered = order_single_unit(sources)
+        expected = tuple(f"step_{index}.svh" for index in reversed(range(depth)))
+        assert tuple(path.name for path in ordered.files) == (*expected, "top.sv")
+        assert not validate_single_unit(ordered).diagnostics
+
+
 def test_order_reports_conflicting_unlisted_package_headers(tmp_path: Path) -> None:
     sources = _project_sources(
         tmp_path,
