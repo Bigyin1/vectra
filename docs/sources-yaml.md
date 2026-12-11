@@ -114,6 +114,8 @@ targets:
   fpga: {filesets: [rtl, fpga-io], tops: [soc], defines: [FPGA]}
 ```
 
+### Paths and include directories
+
 `add` accepts an ordered mix of directories, files, and glob patterns.
 Listed directories are scanned recursively for `.sv` and `.v` files.
 Directory and glob discovery in a Git checkout skips paths ignored by
@@ -189,9 +191,8 @@ sources = source_list(catalog, recipe, target="verif", context=BuildContext(eda_
 ```
 
 Use `compile-inputs --target verif --eda-vendor cadence` in the stub CLI to inspect
-the YAML report. To register the command in your flow, use
-`vectra.tools.cli.add_compile_inputs_command(app)`.
-Shell completion suggests EDA vendor names from the local
+the YAML report. See the [CLI reference](cli.md#recipe-commands) for command
+options. Shell completion suggests EDA vendor names from the local
 manifest's `eda_vendor` cases and falls back to suggestions for `cadence` and
 `synopsys` when those selectors are absent.
 `testbench_sources(catalog, recipe)` defaults to `sim` and

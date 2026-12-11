@@ -1,0 +1,128 @@
+# Vectra CLI reference
+
+Install `vectra[cli]` in your flow's Python environment. The
+`vectra.tools.cli` module provides Typer commands and reusable options for a
+flow's own CLI. The examples below use the executable names from the
+[stub flow](stub-flow.md#running-the-example).
+
+## Conan and logging options
+
+The stub team CLIs and workspace CLI accept these options before the subcommand.
+
+| Option | Meaning |
+|---|---|
+| `--conan-home PATH` | Select a Conan home. With the flag omitted, Conan checks `.conanrc`, then `CONAN_HOME`, then `~/.conan2`. |
+| `--remote NAME` | Select a configured Conan remote. Specify one when multiple remotes are enabled. |
+| `--log-level LEVEL` | Set Vectra and Conan verbosity. Choose `quiet`, `warning` (default), `status`, or `debug`. |
+| `--log-file PATH` | Append diagnostics from command execution to a file while keeping them on stderr. |
+
+Conan selects its host and build profiles from its configuration and respects
+`CONAN_DEFAULT_PROFILE` and `CONAN_DEFAULT_BUILD_PROFILE`. For a fresh Conan
+home, use `conan profile detect` with that home to create a default profile.
+`CONAN_LOG_LEVEL` can override Conan's verbosity independently of Vectra.
+
+`quiet` keeps errors visible. `status` adds progress such as the profiles
+used, the selected RTL target, and source counts. `debug` also shows the
+effective target and File Sets for each resolved RTL component. Diagnostics
+go to stderr, so stdout can be piped or redirected.
+
+```sh
+vectra-stub-rtl --log-level debug --log-file vectra.log compile-inputs -t synth
+```
+
+## Recipe commands
+
+| Command | Arguments and options | Result |
+|---|---|---|
+| `lock [RECIPE]` | Optional positional recipe path. `--update` checks the remote for newer revisions. | Creates or refreshes `conan.lock` next to the recipe. Without `--update`, Conan uses locally cached revisions when available. |
+| `tree` | `--recipe FILE` | Shows the Conan dependencies resolved using the recipe's lockfile. `(*)` marks a subtree shown earlier. `(editable)` marks a workspace dependency. |
+| `compile-inputs [TOP]` | `--recipe FILE`, `--target NAME` / `-t NAME`, `--eda-vendor NAME`, `--output FILE` / `-o FILE` | Writes the resolved RTL compilation inputs as YAML, to stdout by default. |
+
+All three commands use `./conanfile.py` when you omit the recipe path.
+`lock` requires a Conan profile and rejects active editables. Create and
+commit the lockfile before adding editable dependencies. `tree` and
+`compile-inputs` use the existing lockfile and respect active editables.
+`tree` resolves recipe metadata without downloading package binaries or
+checking out Git sources.
+
+`compile-inputs` uses the `default` target unless you pass `-t`. Supply a
+top as the positional `TOP` argument or use the selected target's tops.
+The optional EDA vendor selects cases in `sources.yaml`. The report includes
+tops, defines, include directories, Verilog libraries, and files in compilation
+order. See [RTL source lists](sources-yaml.md) for target and File Set syntax.
+
+```sh
+vectra-stub-rtl lock --update
+vectra-stub-rtl tree --recipe ./conanfile.py
+vectra-stub-rtl compile-inputs -t verif --eda-vendor cadence -o inputs.yml
+```
+
+Use `--help` on any command for its usage. The stub team CLIs expose Typer's
+`--install-completion` and `--show-completion` at the root. The RTL command
+helpers use the local manifest for target, top, and EDA vendor suggestions.
+
+## Workspace commands
+
+Workspace commands take `--project-dir DIR` after the subcommand. It defaults
+to the current directory and identifies the project with `conanws.yml`.
+
+| Command | What it does |
+|---|---|
+| `init` | Creates the native Conan workspace. |
+| `add RECIPE_DIR` | Registers a local directory containing `conanfile.py` as editable. Initializes the workspace if needed. |
+| `open REF [--directory CHECKOUT]` | Opens the published Git checkout and registers the package's recipe subdirectory as editable. With no checkout path, the repository is placed beside the workspace project. |
+| `list` | Prints registered package references and their recipe directories. |
+| `remove RECIPE_DIR` | Removes the editable registration and preserves the checkout. |
+
+```sh
+vectra-stub-workspace add ../stdlib/rtl --project-dir .
+vectra-stub-workspace list
+```
+
+## Register the commands in a flow
+
+```python
+from functools import partial
+from pathlib import Path
+
+import typer
+
+from vectra.api.catalog import Catalog
+from vectra.tools.cli import (
+    LogFileOption,
+    LogLevelOption,
+    add_compile_inputs_command,
+    add_lock_command,
+    add_tree_command,
+    create_workspace_app,
+)
+
+app = typer.Typer(no_args_is_help=True)
+
+@app.callback()
+def main(
+    ctx: typer.Context,
+    conan_home: Path | None = None,
+    remote: str | None = None,
+    _log_level: LogLevelOption = None,
+    _log_file: LogFileOption = None,
+) -> None:
+    ctx.obj = partial(Catalog, conan_home, remote=remote)
+
+add_lock_command(app)
+add_tree_command(app)
+add_compile_inputs_command(app)
+app.add_typer(create_workspace_app(), name="workspace")
+```
+
+The recipe commands use the catalog factory in `ctx.obj` by default. You can
+supply `catalog_factory=` to each registration helper to use your own setup.
+The workspace group has its own catalog and options. When mounted as above,
+place its global options after `workspace` and before `add`, `open`, or
+another workspace subcommand.
+
+Use `RecipeOption`, `RtlTarget`, `RtlTop`, and `RtlEdaVendor` from
+`vectra.tools.cli` to share option names and RTL shell completion in your
+own commands. Create flow loggers with `vectra.get_logger(__name__)` to use
+the same CLI log level. Tool calls such as `lint` and `simulate` are defined
+by the flow.

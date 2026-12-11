@@ -112,7 +112,7 @@ top in `targets.synth.tops` and supplies one RTL model.
 
 When the models live on NFS, list their absolute paths in `rtl/sources.yaml`.
 List only the model files you want to embed in `rtl_models`. Leave it empty
-if all models come from NFS. [Models on shared storage](sources-yaml.md#models-on-shared-storage)
+if all models come from NFS. [Paths and include directories](sources-yaml.md#paths-and-include-directories)
 
 ```python
 from vectra_stub_flow.component_recipes import CompiledMemoryRecipe
@@ -172,75 +172,19 @@ uv pip install --no-deps -e examples/stub-flow
 source .venv/bin/activate
 ```
 
-Use a Conan home with a configured remote. When several remotes are enabled,
-pass `--remote <name>` before the command. Run `lock` once the recipe's inputs
-are available and commit the resulting `conan.lock` alongside the recipe.
-From a recipe directory, omit the path to use `./conanfile.py`.
+Configure a Conan home and a remote for the example. See the
+[CLI reference](cli.md) for workspace, dependency inspection, and logging
+options. Create and commit each recipe's lockfile before running the stages.
 
 ```sh
 vectra-stub-rtl lock
 vectra-stub-be lock examples/stub-flow/projects/soc/backend/synth/conanfile.py
 ```
 
-`lock` runs Conan's `lock create` with the Flow's Conan home, default profiles,
-and selected remote. It resolves the recipe afresh and writes `conan.lock`
-next to it. Conan uses cached revisions when available. Run
-`vectra-stub-rtl lock --update` to check the selected remote for newer
-revisions. Create the lockfile before adding editable dependencies. `lock`
-rejects an active editable configuration before it writes the file. RTL
-developer commands can use the existing lock with editable sources.
-A Flow can register the same command with `vectra.tools.cli.add_lock_command(app)`.
-
-Use `tree` to see the dependencies selected for a recipe by Conan.
-
-```sh
-vectra-stub-rtl tree
-vectra-stub-be tree --recipe examples/stub-flow/projects/soc/backend/synth/conanfile.py
-```
-
-The tree uses the recipe's `conan.lock`, configured profiles, remote, and
-active editables. `(*)` marks a subtree shown earlier. `(editable)` marks a
-workspace dependency. The command resolves recipe metadata without downloading
-package binaries or checking out their source code. Register it in your flow
-with `vectra.tools.cli.add_tree_command(app)`.
-
-Conan selects the host and build profiles from `global.conf` or from
-`CONAN_DEFAULT_PROFILE` and `CONAN_DEFAULT_BUILD_PROFILE`. If a fresh cache
-needs a default profile, run `conan profile detect` with the same Conan home.
-Commands such as `workspace init` and `workspace list` can run before a
-profile is configured. Failed dependency resolution reports the cause from
-Conan and leaves the existing lockfile in place.
-
 RTL `lint` and `simulate` require compilation files or Verilog libraries.
 Before publishing a Git-backed soft IP, the RTL CLI resolves its `default`
 target with the selected Conan options and EDA vendor. Publication requires
 exact recipe revisions for dependencies recorded in the lockfile.
-
-Use the global `--log-level` option before the subcommand. `warning` is the
-default. `quiet` keeps Conan errors visible, including the reasons for failed
-uploads. `status` shows the selected Conan profiles, RTL targets and source
-counts, stage execution, and package publication. `debug` adds details such
-as the file sets selected for each component and artifact counts for
-publication. `CONAN_LOG_LEVEL` overrides Conan's verbosity. Diagnostics go to
-stderr, so commands such as `compile-inputs` can still be piped into other tools.
-
-Use `--log-file` to append text diagnostics to a file at the selected log level.
-They still appear on stderr, and stdout keeps the command's result. The option
-is available on the team and workspace CLIs. A flow can expose the same
-options with `vectra.tools.cli.LogLevelOption` and `LogFileOption` in its Typer
-callback. Use `vectra.get_logger` for a named logger that follows those CLI
-settings. An `info` message appears at `status` and `debug`.
-
-```python
-from vectra import get_logger
-
-log = get_logger(__name__)
-log.info("Running synthesis")
-```
-
-```sh
-vectra-stub-rtl --log-level debug --log-file vectra.log lock
-```
 
 Publish the technology library first, then prepare the SRAM lockfiles so they
 pin its published revision. The technology example uses `track_sources = True`.
