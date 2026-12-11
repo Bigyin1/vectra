@@ -3,5 +3,7 @@ filesets:
   rtl: {add: [cpu.sv]}
 
 targets:
+  default: {filesets: [rtl]}
   synth:
+    filesets: [rtl]
     tops: [cpu]

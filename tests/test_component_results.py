@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_git import git_commit, git_repository, git_upstream
 from tests.fixture_publication import export_recipe, publish, registry_refs
 from tests.graph_helpers import Graph
 from tests.helpers import locked_recipe, write_rtl_recipe
@@ -91,8 +92,6 @@ def test_components_can_release_a_new_version_and_add_stages_later(env: Sandbox)
     fetched = consumer.get_result(first.ref, route_ref)
     assert fetched.files["cpu.gds"].read_text() == "GDS layout"
 
-    with pytest.raises(Conflict, match="already published"):
-        env.publish(PackageInput(_CPU, {"edition": 2}, component_kind=ComponentKind.HARD_MACRO))
     assert env.catalog.get(_CPU).ref == first.ref
     second = env.publish(
         PackageInput(Ref("demo.cpu/2.0"), {"edition": 2}, component_kind=ComponentKind.HARD_MACRO)
@@ -104,6 +103,50 @@ def test_components_can_release_a_new_version_and_add_stages_later(env: Sandbox)
         == second.ref
     )
     assert consumer.get_result(first.ref, _NETLIST).files["stage.txt"].read_text() == "old-synth"
+
+
+def test_rtl_revisions_keep_dft_and_backend_bound_to_their_original_rtl(env: Sandbox) -> None:  # noqa: PLR0914 - Compare two source revisions and their stage results.
+    root = env.root / "rtl"
+    path = write_rtl_recipe(root, _CPU, "    component_kind = ComponentKind.HARD_MACRO\n")
+    original = "module cpu; endmodule\n"
+    updated = "module cpu; wire changed; endmodule\n"
+    git_repository(
+        root,
+        {
+            path.name: path.read_text(),
+            "cpu.sv": original,
+            "sources.yaml": "filesets: {rtl: {add: [cpu.sv]}}\n"
+            "targets: {default: {filesets: [rtl], tops: [cpu]}}\n",
+        },
+    )
+    git_upstream(root, env.root / "rtl.git")
+    rtl = locked_recipe(env.catalog, path, commit=True)
+    first = rtl.publish(env.catalog)
+    dft = Ref("demo.cpu.dft.insert/1.0")
+    insertion = _stage_recipe(env, "insertion", dft, upstream={"rtl": _CPU})
+    old_dft = insertion.publish(env.catalog)
+    old_be = _stage_recipe(env, "synth", _NETLIST, upstream={"dft": dft}).publish(env.catalog)
+
+    git_commit(root, {"cpu.sv": updated}, push=True)
+    second = rtl.publish(env.catalog)
+    consumer = env.new_catalog()
+    assert first.ref != second.ref
+    assert set(registry_refs(consumer, f"{_CPU}#*")) == {first.ref, second.ref}
+    for reference, contents in ((first.ref, original), (_CPU, updated)):
+        fetched = consumer.get_with_sources(reference)
+        assert fetched.source is not None
+        assert (fetched.source / "cpu.sv").read_text() == contents
+    assert consumer.info(_CPU).ref == second.ref
+    assert consumer.get_result(first.ref, _CPU).ref == first.ref
+    assert insertion.dependency_packages(consumer)[_CPU].ref == first.ref
+    for stage in (old_dft, old_be):
+        logical = stage.ref.without_revision()
+        assert consumer.get_result(first.ref, logical).ref == stage.ref
+        with pytest.raises(InvalidPackage, match="does not belong"):
+            consumer.get_result(second.ref, logical)
+
+    with pytest.raises(Conflict, match="already published"):
+        _stage_recipe(env, "new-insertion", dft, upstream={"rtl": second.ref}).publish(env.catalog)
 
 
 def test_upstream_stages_share_one_primary_despite_other_component_dependencies(

@@ -5,9 +5,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from graphlib import TopologicalSorter
-from os import getenv
+from os import environ, getenv
 from pathlib import Path
-from shutil import copy2, copytree, which
+from shutil import copy2, copytree, ignore_patterns, which
 from subprocess import run
 from typing import cast
 
@@ -21,6 +21,7 @@ from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, source_list
 from vectra.testing import LocalServer
+from vectra.testing.configuration import configured_home
 
 pytestmark = pytest.mark.rtl_corpus
 
@@ -128,6 +129,41 @@ def test_pulp_axi_rtl_corpus(
     _elaborate(verilator, inputs, consumer, ("-GNoSlvMst=2",))
 
 
+def test_veer_eh1_single_unit_rtl_corpus(rtl_corpus: Path, verilator: str, tmp_path: Path) -> None:
+    project = tmp_path / "veer-eh1"
+    copytree(rtl_corpus / "veer-eh1", project, ignore=ignore_patterns(".git"))
+    config = project / "config"
+    run(  # noqa: S603 - Generate the pinned upstream project's RTL configuration.
+        [str(project / "configs/veer.config"), "-ahb_lite", "-unset=assert_on"],
+        cwd=project,
+        env={**environ, "RV_ROOT": str(project), "BUILD_PATH": str(config)},
+        check=True,
+        timeout=30,
+    )
+
+    # The upstream ModelSim target compiles common_defines.vh and the RTL with -mfcu.
+    core = yaml.safe_load((project / "veer.core").read_text().partition("\n")[2])
+    filesets = core["filesets"]
+    bench = [entry for entry in filesets["tb"]["files"] if isinstance(entry, str)]
+    manifest = {
+        "filesets": {
+            "rtl": {
+                "add": ["config/common_defines.vh", *filesets["rtl"]["files"], *bench],
+                "incdirs": ["config", "design/include", "design/lib", "testbench"],
+            }
+        },
+        "targets": {"sim": {"filesets": ["rtl"], "tops": ["tb_top"]}},
+    }
+    (project / "sources.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    recipe = locked_recipe(catalog, write_rtl_recipe(project, Ref("chipsalliance.veer-eh1/1.8")))
+    inputs = source_list(catalog, recipe, target="sim")
+
+    assert inputs.files[0] == config / "common_defines.vh"
+    assert project / "design/include/veer_types.sv" in inputs.package_files
+    _elaborate(verilator, inputs, project)
+
+
 @dataclass(frozen=True)
 class BenchmarkInputs:
     files: tuple[Path, ...]
@@ -178,7 +214,10 @@ def _publish_benchmark_dependencies(
         recipe = write_rtl_recipe(
             directory, Ref(_benchmark_ref(project, name)), f"    requires_packages = {requires!r}\n"
         )
-        manifest = {"filesets": {"rtl": inputs.fileset(directory)}}
+        manifest = {
+            "filesets": {"rtl": inputs.fileset(directory)},
+            "targets": {"default": {"filesets": ["rtl"]}},
+        }
         (directory / "sources.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
         git_repository(directory)
         git_upstream(directory, project.parent / f"{project.name}-{name}.git")
@@ -197,7 +236,7 @@ def _write_benchmark_manifest(
         fileset["add"].append(move_last)
     manifest = {
         "filesets": {"rtl": fileset},
-        "targets": {"synth": {"tops": [top], "defines": list(inputs.defines)}},
+        "targets": {"synth": {"filesets": ["rtl"], "tops": [top], "defines": list(inputs.defines)}},
     }
     (project / "sources.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
 

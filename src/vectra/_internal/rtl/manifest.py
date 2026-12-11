@@ -7,7 +7,6 @@ from collections.abc import Callable, Iterable, Mapping, Set
 from dataclasses import dataclass
 from functools import cached_property
 from glob import escape
-from graphlib import CycleError, TopologicalSorter
 from os import environ, walk
 from os.path import abspath
 from pathlib import Path
@@ -31,14 +30,10 @@ PACKAGED_SOURCES_MANIFEST = f"rtl/{SOURCES_MANIFEST}"
 HDL_SUFFIXES = {".sv", ".v"}
 HEADER_SUFFIXES = {".svh", ".vh"}
 _ENVIRONMENT_NAME = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
-_COMPOSITION: dict[str, tuple[str, ...]] = {
-    RtlTarget.LINT: ("rtl",),
-    RtlTarget.SYNTH: ("rtl",),
-    RtlTarget.FPGA: ("rtl",),
-    RtlTarget.SIM: ("rtl", "models", "testbench"),
-    RtlTarget.VERIF: ("rtl", "models"),
+_DEPENDENCY_MODES = {
+    **{target.value: target.value for target in RtlTarget},
+    RtlTarget.SIM.value: RtlTarget.VERIF.value,
 }
-_STANDARD_FILESETS = frozenset(_COMPOSITION[RtlTarget.SIM])
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):  # type: ignore[misc]
@@ -120,7 +115,10 @@ class FileSet(FileSelection):
         for selector in self.select:
             kind, field = _selector_key(selector)
             if (kind, field) in seen:
-                raise ValueError(f"Duplicate select group for {kind} {field!r}")
+                raise ValueError(
+                    f"Duplicate select group for {kind} {field!r}. "
+                    "Put all its cases in one select group in this File Set."
+                )
             seen.add((kind, field))
         return self
 
@@ -149,40 +147,10 @@ class Target(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    extends: TargetName | None = Field(
-        default=None,
-        description="Parent target. Omit to inherit from default or set to null to opt out.",
-    )
-    filesets: list[Name] | None = None
+    filesets: list[Name] = Field(default_factory=list)
     defines: list[Name] = Field(default_factory=list)
     tops: list[TopName] | None = None
     dependency_targets: dict[Name, TargetName] = Field(default_factory=dict)
-
-    def parent_name(self, name: str) -> str | None:
-        """Find the explicit or implicit parent of a target."""
-        if name == RtlTarget.DEFAULT or "extends" in self.model_fields_set:
-            return self.extends
-        return RtlTarget.DEFAULT.value
-
-    def resolve(self, name: str, parent: Target | None) -> Target:
-        """Combine this definition with its resolved parent and built-in File Sets."""
-        target = self
-        if parent is not None:
-            overrides = self.model_dump(exclude_unset=True, exclude={"extends"})
-            if self.defines:
-                defines = {
-                    value.partition("=")[0]: value for value in (*parent.defines, *self.defines)
-                }
-                overrides["defines"] = list(defines.values())
-            if self.dependency_targets:
-                overrides["dependency_targets"] = (
-                    parent.dependency_targets | self.dependency_targets
-                )
-            target = parent.model_copy(update=overrides)
-        if target.filesets is None and name != RtlTarget.DEFAULT:
-            filesets = _COMPOSITION.get(name, _COMPOSITION[RtlTarget.SYNTH])
-            return target.model_copy(update={"filesets": list(filesets)})
-        return target
 
 
 @dataclass(frozen=True)
@@ -195,8 +163,6 @@ class SelectedTarget:
 
     @property
     def filesets(self) -> tuple[str, ...]:
-        if self.definition.filesets is None:
-            return _COMPOSITION[RtlTarget.SYNTH]
         return tuple(self.definition.filesets)
 
 
@@ -215,36 +181,11 @@ class SourcesManifest(BaseModel):
 
     @model_validator(mode="after")
     def _check_targets(self) -> Self:
-        for name, target in self._resolved_targets.items():
-            missing = set(target.filesets or ()) - self.filesets.keys() - _STANDARD_FILESETS
+        for name, target in self.targets.items():
+            missing = set(target.filesets) - self.filesets.keys()
             if missing:
                 raise ValueError(f"Unknown File Sets for {name}: {', '.join(sorted(missing))}")
         return self
-
-    @cached_property
-    def _resolved_targets(self) -> dict[str, Target]:
-        targets = {name: self.targets.get(name) or Target() for name in self.target_names}
-        parents = {name: target.parent_name(name) for name, target in targets.items()}
-        graph: TopologicalSorter[str] = TopologicalSorter()
-        for name, parent in parents.items():
-            if parent is None:
-                graph.add(name)
-            elif parent in targets:
-                graph.add(name, parent)
-            else:
-                raise ValueError(f"RTL target {name!r} extends unknown target {parent!r}")
-
-        resolved: dict[str, Target] = {}
-        try:
-            for name in graph.static_order():
-                parent = parents[name]
-                resolved[name] = targets[name].resolve(
-                    name, resolved[parent] if parent is not None else None
-                )
-        except CycleError as error:
-            cycle = " -> ".join(error.args[1])
-            raise ValueError(f"Cycle in RTL target inheritance: {cycle}") from error
-        return resolved
 
     @classmethod
     def load(cls, root: Path, *, manifest_path: Path | None = None) -> Self:
@@ -270,16 +211,15 @@ class SourcesManifest(BaseModel):
             return definition.discover_tops
         return name == "testbench"
 
-    def select(self, target: str | None = None, *, dependency: bool = False) -> SelectedTarget:
-        """Resolve a declared target, with conventions for built-in names."""
+    def select(self, target: str | None = None) -> SelectedTarget:
+        """Use a whole target definition and keep the requested dependency mode."""
         name = RtlTarget.DEFAULT.value if target is None else str(target)
-        child_target = name if name in _COMPOSITION else RtlTarget.DEFAULT.value
-        if name == RtlTarget.SIM:
-            child_target = RtlTarget.VERIF.value
-        if dependency and name in _COMPOSITION and name not in self.targets:
-            name = RtlTarget.DEFAULT.value
-        if name in self._resolved_targets:
-            return SelectedTarget(name, self._resolved_targets[name], child_target)
+        mode = _DEPENDENCY_MODES.get(name)
+        if definition := self.targets.get(name):
+            return SelectedTarget(name, definition, mode or RtlTarget.DEFAULT.value)
+        if mode is not None:
+            default = self.targets.get(RtlTarget.DEFAULT, Target())
+            return SelectedTarget(RtlTarget.DEFAULT.value, default, mode)
         choices = ", ".join(self.target_names)
         raise InvalidPackage(f"Unknown RTL target {name!r}. Choose one of {choices}")
 
@@ -311,7 +251,8 @@ def resolve_fileset(
     )
     files = tuple(dict.fromkeys(_source_files(paths, additions, excluded)))
     incdirs = _fileset_incdirs(paths, additions, excluded=excluded, selected=selected)
-    libraries = _library_paths(paths, (entry for item in selected for entry in item.vlibs))
+    library_entries = (entry for item in selected for entry in item.vlibs)
+    libraries = _library_paths(paths, library_entries, excluded)
     return FileInputs(files, incdirs, tuple(dict.fromkeys(libraries)))
 
 
@@ -338,11 +279,18 @@ def _include_dirs(paths: SourcePaths, entries: Iterable[str]) -> tuple[Path, ...
     return directories
 
 
-def _library_paths(paths: SourcePaths, entries: Iterable[str]) -> tuple[Path, ...]:
-    libraries = tuple(paths.resolve(entries))
-    if any(not (path.is_dir() or path.is_file()) for path in libraries):
-        raise InvalidPackage(f"Verilog libraries must be files or directories in {paths.root}")
-    return libraries
+def _library_paths(
+    paths: SourcePaths, entries: Iterable[str], excluded: Set[Path]
+) -> Iterable[Path]:
+    for match in paths.matches(entries):
+        if not _kept(match.path, excluded):
+            continue
+        path = _resolve(match.path, paths.root if match.relative else None)
+        if not _kept(path, excluded):
+            continue
+        if not (path.is_dir() or path.is_file()):
+            raise InvalidPackage(f"Verilog libraries must be files or directories in {paths.root}")
+        yield path
 
 
 def _header_files(

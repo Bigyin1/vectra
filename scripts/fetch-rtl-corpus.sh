@@ -8,7 +8,7 @@ corpus="${1:-"$root/rtl-corpus"}"
 fetch() {
     local name="$1" revision="$2"
     local checkout="$corpus/$name"
-    local url="https://github.com/pulp-platform/$name.git"
+    local url="${3:-https://github.com/pulp-platform/$name.git}"
 
     if [[ ! -e "$checkout" ]]; then
         git init -q "$checkout"
@@ -50,4 +50,6 @@ fetch_benchmarks() (
 
 fetch axi 78831b6feba265d5ee2683bbf42b4150f8a35c43 # v0.39.8
 fetch common_cells 9afda9abb565971649c2aa0985639c096f351171 # v1.38.0
+fetch veer-eh1 d04b1c7ae675a63dc4307cacfd10547ec937b928 \
+    https://github.com/chipsalliance/Cores-VeeR-EH1.git
 fetch_benchmarks

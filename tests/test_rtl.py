@@ -69,6 +69,7 @@ def test_published_rtl_source_lists_use_recipe_dependencies(
 filesets: {rtl: {add: [rtl]}, testbench: {add: [tb.sv]}}
 targets:
   default:
+    filesets: [rtl]
     defines: [MACRO_RELEASE]
     tops: [macro]
   sim:
@@ -106,7 +107,9 @@ targets:
         consumer, Ref("ip.soc/1.0"), '    requires_packages = ("ip.macro/1.0",)\n'
     )
     (consumer / "soc.sv").write_text("module soc; macro u_macro(); endmodule\n")
-    (consumer / "sources.yaml").write_text("filesets: {rtl: {add: [soc.sv]}}\n")
+    (consumer / "sources.yaml").write_text(
+        "filesets: {rtl: {add: [soc.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
+    )
     project = locked_recipe(catalog, path)
     assert tuple(
         path.name for path in source_list(catalog, project, "soc", target="synth").files
@@ -115,14 +118,14 @@ targets:
         "soc.sv",
     )
     (consumer / "sources.yaml").write_text(
-        "filesets: {rtl: {add: [.]}}\ntargets: {sim: {defines: [SIM]}}\n"
+        "filesets: {rtl: {add: [.]}}\ntargets: {sim: {filesets: [rtl], defines: [SIM]}}\n"
     )
     selected = source_list(catalog, project, "soc", target="sim")
     assert tuple(path.name for path in selected.files) == ("macro_impl.sv", "soc.sv")
     assert selected.defines == ("MACRO_RELEASE", "SIM")
 
     (consumer / "sources.yaml").write_text(
-        "filesets: {rtl: {add: [soc.sv]}}\ntargets: {synth: {tops: [macro]}}\n"
+        "filesets: {rtl: {add: [soc.sv]}}\ntargets: {synth: {filesets: [rtl], tops: [macro]}}\n"
     )
     with pytest.raises(InvalidPackage, match=r"No RTL declarations for 'macro'.*ip\.soc/1\.0"):
         source_list(catalog, project, target="synth")
@@ -148,7 +151,8 @@ def test_macro_model_and_parameterized_soft_ip_under_consumer_mode_flags(
             "sources.yaml": """\
 filesets: {rtl: {add: [model.sv]}, test-model: {add: [test_model.sv]}}
 targets:
-  synth: {tops: [cpu]}
+  default: {filesets: [rtl]}
+  synth: {filesets: [rtl], tops: [cpu]}
   sim: {filesets: [test-model]}
 """,
         },
@@ -157,7 +161,9 @@ targets:
         tmp_path / "soft",
         {
             "conanfile.py": rtl_recipe(Ref("ip.width/1.0")),
-            "sources.yaml": "filesets: {rtl: {add: [width.sv]}}\n",
+            "sources.yaml": (
+                "filesets: {rtl: {add: [width.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
+            ),
             "width.sv": (
                 "module width #(parameter WIDTH = 8)(output wire [7:0] bits);"
                 "assign bits = WIDTH; endmodule\n"
@@ -173,7 +179,12 @@ targets:
         consumer, Ref("ip.test/1.0"), '    requires_packages = ("ip.cpu/1.0", "ip.width/1.0")\n'
     )
     (consumer / "sources.yaml").write_text(
-        "filesets: {rtl: {add: [.]}}\ntargets: {sim: {defines: [SIM]}}\n"
+        """\
+filesets: {rtl: {add: [.]}}
+targets:
+  synth: {filesets: [rtl]}
+  sim: {filesets: [rtl], defines: [SIM]}
+"""
     )
     (consumer / "tb.sv").write_text("""
 module tb;
@@ -209,7 +220,9 @@ def macro_project(conan_server: LocalServer, tmp_path: Path) -> tuple[Sandbox, P
         env.package(
             Ref("ip.shared/1.0"),
             sources={
-                "sources.yaml": "filesets: {rtl: {add: [shared.sv]}}\n",
+                "sources.yaml": (
+                    "filesets: {rtl: {add: [shared.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
+                ),
                 "shared.sv": "module shared; endmodule\n",
             },
         )
@@ -220,7 +233,8 @@ def macro_project(conan_server: LocalServer, tmp_path: Path) -> tuple[Sandbox, P
             "sources.yaml": """\
 filesets: {rtl: {add: [macro.sv, private.sv]}}
 targets:
-  synth: {tops: [macro], defines: [MACRO_DETAIL]}
+  default: {filesets: [rtl]}
+  synth: {filesets: [rtl], tops: [macro], defines: [MACRO_DETAIL]}
 """,
             "macro.sv": "module macro; private priv(); shared common(); endmodule\n",
             "private.sv": "module private; endmodule\n",
@@ -237,7 +251,9 @@ targets:
     (consumer / "top.sv").write_text("module soc; macro m(); shared s(); endmodule\n")
     (consumer / "only_macro.sv").write_text("module only_macro; macro m(); endmodule\n")
     (consumer / "unrelated.sv").write_text("module unrelated; endmodule\n")
-    (consumer / "sources.yaml").write_text("filesets: {rtl: {add: [.]}}\n")
+    (consumer / "sources.yaml").write_text(
+        "filesets: {rtl: {add: [.]}}\ntargets: {default: {filesets: [rtl]}}\n"
+    )
     return env, locked_recipe(env.catalog, path), release.ref
 
 

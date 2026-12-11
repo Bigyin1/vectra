@@ -116,9 +116,7 @@ def _select_sources(
             continue
         target, _ = requests[ref]
         selected = (
-            root
-            if ref == graph.root_ref
-            else _declared_sources(graph, materialized[ref], target, dependency=True)
+            root if ref == graph.root_ref else _declared_sources(graph, materialized[ref], target)
         )
         selections[ref] = selected
         _request_dependency_targets(
@@ -257,9 +255,7 @@ def _working_sources(recipe: PackageRecipe, target: str | None) -> _SourceSelect
     )
 
 
-def _declared_sources(
-    graph: Graph, record: Record, target: str | None, *, dependency: bool = False
-) -> _SourceSelection:
+def _declared_sources(graph: Graph, record: Record, target: str | None) -> _SourceSelection:
     native_recipe = graph.loaded_recipe(record.ref)
     recipe = native_recipe if isinstance(native_recipe, RtlRecipe) else None
     from_checkout = record.has_source
@@ -273,7 +269,7 @@ def _declared_sources(
     else:
         root = graph.recipe_source_directory(record)
         manifest, models = SourcesManifest.load(root), ()
-    return _SourceSelection(root, manifest, target, models, recipe, fixed_top, dependency)
+    return _SourceSelection(root, manifest, target, models, recipe, fixed_top)
 
 
 def _published_top(record: Record) -> str | None:
@@ -295,12 +291,11 @@ class _SourceSelection:
     models: tuple[Path, ...]
     recipe: RtlRecipe | None
     fixed_top: str | None = None
-    dependency: bool = False
 
     @cached_property
     def configuration(self) -> SelectedTarget:
         try:
-            return self.manifest.select(self.target, dependency=self.dependency)
+            return self.manifest.select(self.target)
         except InvalidPackage as error:
             raise InvalidPackage(f"{self.root / SOURCES_MANIFEST}: {error}") from error
 
@@ -361,7 +356,7 @@ class _SourceSelection:
             return {"rtl": resolve_fileset(paths, models, ())}
         result = {}
         for name in self.configuration.filesets:
-            definition = self.manifest.filesets.get(name) or FileSet()
+            definition = self.manifest.filesets[name]
             selectors = definition.selected(options, context, f"{ref}, File Set {name!r}")
             result[name] = resolve_fileset(paths, definition, selectors, name=name)
         return result

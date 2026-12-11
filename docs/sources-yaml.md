@@ -6,22 +6,9 @@ File Sets in `sources.yaml` select the sources from those components.
 
 ## Targets and File Sets
 
-| Target | Default File Sets | Target used for dependencies |
-| --- | --- | --- |
-| `default` | `rtl` | `default` |
-| `lint` | `rtl` | `lint` |
-| `synth` | `rtl` | `synth` |
-| `fpga` | `rtl` | `fpga` |
-| `sim` | `rtl`, `models`, `testbench` | `verif` |
-| `verif` | `rtl`, `models` | `verif` |
-
-The dependency rule applies recursively unless a target names an override.
-Simulation resolves the local testbenches and defaults to the verification
-representation of dependencies.
-
-Declare source paths with `add`. A File Set with no paths contributes no
-sources. A design with local models and benches can use the standard File
-Set names and declare its design top and simulation defines.
+Declare each target's File Sets, defines, and tops directly. A target with
+no `filesets` contributes no local HDL inputs. Shared files can be listed
+once in a File Set and selected by any number of targets.
 
 ```yaml
 filesets:
@@ -30,71 +17,47 @@ filesets:
   testbench: {add: [tb]}
 
 targets:
-  synth: {tops: [soc]}
-  fpga: {tops: [soc]}
-  sim: {defines: [SIMULATION]}
-  verif: {tops: [soc], defines: [SIMULATION]}
-```
-
-When a target's effective `tops` is unset, Vectra uses the stems of selected
-HDL files matching `tb_*`, `*_tb`, or `tb` in File Sets with top discovery.
-Set `discover_tops: true` to enable it for a custom File Set. The
-`testbench` File Set enables it by default and accepts `discover_tops: false`.
-Matching is case-insensitive and each inferred top preserves the stem's
-original spelling. The EDA tool resolves inferred tops against the HDL
-declarations. List the tops explicitly when their names differ from the
-stems or the filenames use a different convention. Set `sim.tops: null` to
-clear inherited tops and enable discovery. Use `sim.tops: []` to disable
-discovery and supply a top when running a bench.
-
-## Custom and default targets
-
-Standard and custom targets inherit from `default` unless they specify
-another parent with `extends`. The `default` target has no implicit parent.
-Set `extends: null` on a target to start without a parent. Parents can
-extend other targets, including built-in targets without a declaration.
-
-Omitted fields inherit from the parent. A child merges `defines` by macro
-name and `dependency_targets` by package name, with the child's value
-taking precedence. An explicit empty list or mapping clears the inherited
-value. An explicit `filesets` or `tops` list replaces the inherited list.
-When a target has no effective `filesets` list,
-built-in targets use the File Sets in the table and custom targets use `rtl`.
-Targets inherit a `filesets` list declared on `default`. The table's `rtl`
-fallback for `default` applies only to `default` itself. An explicit parent
-such as `sim` can also supply its built-in composition.
-
-Calling `source_list()` or `compile-inputs` without a target selects `default`.
-The stub RTL commands `lint` and `simulate` select `lint` and `sim` respectively.
-
-```yaml
-targets:
-  default:
-    tops: [soc]
-  lint:
-    defines: [LINT]
-  sim:
-    defines: [SIMULATION]
-    tops: null
+  default: {filesets: [rtl], tops: [soc]}
+  synth: {filesets: [rtl], tops: [soc]}
+  verif: {filesets: [rtl, models], tops: [soc]}
+  sim: {filesets: [rtl, models, testbench], defines: [SIMULATION]}
   sim-trace:
-    extends: sim
+    filesets: [rtl, models, testbench]
+    defines: [SIMULATION]
     tops: [soc_trace_tb]
     dependency_targets:
       demo.irq-router: trace-model
 ```
 
-`dependency_targets` maps each direct RTL dependency's Conan package name
-to a target in that package. In this example `demo.irq-router` declares
-`trace-model` in its own manifest. Other dependencies receive their
-`default` target, the convention for custom targets. The selected target name
-determines this convention, independent of any parent named in `extends`.
-With a standard target
-such as `sim`, a dependency that declares the requested `verif` uses it.
-A dependency without that declaration uses its own `default` for local inputs
-and still passes `verif` on to its dependencies. Explicit overrides apply at
-each level. A request for an unknown custom target or two different requests
-for one dependency are errors. Conan still resolves the same package graph
-and options.
+Omitting the target selects `default`. If a standard target is missing,
+Vectra uses the component's complete `default` definition. If there is no
+`default` definition either, the component contributes no local inputs
+from the manifest. An unknown custom target is an error.
+
+When the selected target omits `tops`, Vectra uses the stems of selected
+HDL files matching `tb_*`, `*_tb`, or `tb` in File Sets with top discovery.
+The `testbench` File Set enables discovery by default. Other File Sets can
+enable it with `discover_tops: true`. Matching is case-insensitive, and each
+inferred top preserves the stem's original spelling. List tops explicitly
+when the names differ from the filenames. Use `tops: []` to disable discovery
+and supply a top when running a bench.
+
+## Dependency targets
+
+| Requested target | Request sent to each direct RTL dependency |
+| --- | --- |
+| `default` or a custom target | `default` |
+| `lint`, `synth`, `fpga`, `verif` | Same target |
+| `sim` | `verif` |
+
+A component that falls back to `default` keeps forwarding the original
+mode from the table. For example, a dependency without `verif` uses its
+local `default` settings while still requesting `verif` from its dependencies.
+A selected target's `dependency_targets` overrides the table by direct
+dependency's Conan package name. In the example, `sim-trace` requests
+`trace-model` from `demo.irq-router` and `default` from other dependencies.
+Two different requests for the same dependency in one graph are an error.
+Conan resolves the package graph and options independently.
 
 Run `simulate -t sim-trace` to select this configuration. The short flag
 `-t` is an alias for `--target`.
@@ -129,6 +92,10 @@ from the process environment or the recipe's `source_variables_hook`.
 When `incdirs` is omitted, paths are inferred from selected `.svh` and
 `.vh` headers. An explicit `incdirs` list supplies the include paths for
 that File Set. Use `vlibs` for tool-side Verilog library lookup.
+`exclude` also filters the paths contributed by `vlibs`, including entries
+from matching cases. To exclude specific library files, list files or a glob
+such as `vendor/*.v`. When a directory is passed as one entry, the EDA tool
+searches that entire directory.
 
 ## Conan options and EDA context
 
@@ -148,6 +115,9 @@ filesets:
         cases:
           small: {add: [rtl/small]}
           performance: {add: [rtl/performance]}
+
+targets:
+  default: {filesets: [rtl]}
 ```
 
 For example a technology library can declare a `tracks` Conan option so the graph uses
@@ -170,10 +140,34 @@ filesets:
           default: {add: [models/generic]}
           cadence: {add: [models/cadence]}
           synopsys: {add: [models/synopsys]}
+
+targets:
+  verif: {filesets: [models]}
 ```
 
 Each group selects one Conan option or context field and requires a matching
 case. Vectra applies the chosen cases in the order of the groups in `select`.
+Within one File Set, put all cases for the same option or context field in one
+group. Reuse an identical selector list across File Sets with a YAML anchor.
+
+```yaml
+filesets:
+  rtl:
+    add: [rtl]
+    select: &vendor_models
+      - context: eda_vendor
+        cases:
+          default: {}
+          cadence: {vlibs: [models/cadence]}
+  testbench:
+    add: [tb]
+    select: *vendor_models
+
+targets:
+  synth: {filesets: [rtl]}
+  sim: {filesets: [rtl, testbench]}
+```
+
 Use an empty case `{}` when a value needs no changes. Quote values such as
 `"4"` to match their string representation in Conan. EDA vendor names are
 project-defined strings. If the flow omits the vendor, an `eda_vendor` selector
@@ -219,6 +213,9 @@ or undefinition, Vectra keeps the declared order and reports a warning.
 filesets:
   rtl:
     add: [defines.svh, types_pkg.sv, aliases.svh, top.sv]
+
+targets:
+  default: {filesets: [rtl]}
 ```
 
 The flow selects the compilation unit mode when invoking the EDA tool.

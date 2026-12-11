@@ -46,6 +46,7 @@ def test_authored_rtl_recipe_is_exported_verbatim_and_reused_as_editable(
 filesets: {rtl: {add: [design.sv]}}
 targets:
   synth:
+    filesets: [rtl]
     tops: [design_top]
 """,
             "design.sv": "module design_top; endmodule\n",

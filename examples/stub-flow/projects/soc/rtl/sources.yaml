@@ -7,18 +7,26 @@ filesets:
 
 targets:
   default:
+    filesets: [rtl]
     tops: [soc]
   lint:
+    filesets: [rtl]
+    tops: [soc]
     defines: [SOC_LINT]
   synth:
+    filesets: [rtl]
+    tops: [soc]
     defines: [SOC_SYN]
   fpga:
+    filesets: [rtl]
+    tops: [soc]
     defines: [SOC_FPGA]
   sim:
+    filesets: [rtl, testbench]
     defines: [SOC_SIM]
-    tops: null
   sim-trace:
-    extends: sim
+    filesets: [rtl, testbench]
+    defines: [SOC_SIM]
     tops: [soc_trace_tb]
     dependency_targets:
       demo.irq-router: trace-model

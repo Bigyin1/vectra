@@ -21,7 +21,7 @@ class Catalog:
         self._client = ConanClient(Path(home) if home is not None else None, remote, timeout)
 
     def info(self, ref: Ref) -> Record:
-        """Read recipe metadata without installing package contents."""
+        """Read recipe metadata, selecting the latest RTL revision for a version-only ref."""
         return self._package(ref).recipe().record
 
     def get(self, ref: Ref | str) -> Record:
@@ -57,6 +57,8 @@ class Catalog:
             or self.info(primary_ref).primary_ref != primary_ref
         ):
             raise InvalidPackage(f"{primary_ref} is not an exact primary package reference")
+        if result_ref == primary_ref.without_revision():
+            result_ref = primary_ref
         return self._package(result_ref).result(primary_ref)
 
     def read_recipe(self, path: str | Path = "conanfile.py") -> PackageRecipe:

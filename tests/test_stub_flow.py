@@ -256,7 +256,10 @@ def test_rtl_lock_and_lint_use_the_configured_profiles(
     write_files(
         recipe.parent,
         {
-            "sources.yaml": "filesets: {rtl: {add: [top.sv]}}\ntargets: {lint: {tops: [top]}}\n",
+            "sources.yaml": (
+                "filesets: {rtl: {add: [top.sv]}}\n"
+                "targets: {lint: {filesets: [rtl], tops: [top]}}\n"
+            ),
             "top.sv": "module top; endmodule\n",
         },
     )
@@ -309,7 +312,9 @@ def test_rtl_checks_require_compilation_or_library_inputs(
     write_files(
         recipe.parent,
         {
-            "sources.yaml": "filesets: {rtl: {vlibs: [library]}}\n",
+            "sources.yaml": (
+                "filesets: {rtl: {vlibs: [library]}}\ntargets: {default: {filesets: [rtl]}}\n"
+            ),
             "library/top.v": "module top; endmodule\n",
         },
     )
@@ -325,7 +330,7 @@ def test_rtl_lint_skips_ignored_checkout_content_and_identifies_an_unmatched_glo
     write_files(
         recipe.parent,
         {
-            "sources.yaml": "filesets: {rtl: {add: [.]}}\n",
+            "sources.yaml": "filesets: {rtl: {add: [.]}}\ntargets: {default: {filesets: [rtl]}}\n",
             ".gitignore": ".venv/\ngenerated.sv\n",
             "top.sv": "module top; endmodule\n",
         },
@@ -346,7 +351,9 @@ def test_rtl_lint_skips_ignored_checkout_content_and_identifies_an_unmatched_glo
     assert json.loads(result.stdout)["sources"] == ["top.sv"]
 
     manifest = recipe.with_name("sources.yaml")
-    manifest.write_text("filesets: {rtl: {add: ['missing/**/*.sv']}}\n")
+    manifest.write_text(
+        "filesets: {rtl: {add: ['missing/**/*.sv']}}\ntargets: {default: {filesets: [rtl]}}\n"
+    )
     missing = runner.invoke(stub_clis["rtl"], args)
     assert missing.exit_code == 1, (missing.output, missing.exception)
     assert str(manifest) in missing.stderr
@@ -360,7 +367,9 @@ def test_rtl_publish_rejects_broken_soft_ip_sources_before_export(
 ) -> None:
     home = conan_server.configure(tmp_path / "conan")
     recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.missing/1.0"))
-    recipe.with_name("sources.yaml").write_text("filesets: {rtl: {add: [missing.sv]}}\n")
+    recipe.with_name("sources.yaml").write_text(
+        "filesets: {rtl: {add: [missing.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
+    )
     git_repository(recipe.parent)
     git_upstream(recipe.parent, tmp_path / "origin.git")
     locked_recipe(Catalog(home), recipe, commit=True)
@@ -390,7 +399,9 @@ def test_rtl_publish_reports_native_conan_errors_in_quiet_mode(
     write_files(
         recipe.parent,
         {
-            "sources.yaml": "filesets: {rtl: {add: [top.sv]}}\n",
+            "sources.yaml": (
+                "filesets: {rtl: {add: [top.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
+            ),
             "top.sv": "module top; endmodule\n",
         },
     )
@@ -507,7 +518,9 @@ def test_cli_logs_vectra_source_resolution(
     write_files(
         recipe.parent,
         {
-            "sources.yaml": "filesets: {rtl: {add: [top.sv]}}\n",
+            "sources.yaml": (
+                "filesets: {rtl: {add: [top.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
+            ),
             "top.sv": "module top; endmodule\n",
         },
     )
@@ -860,6 +873,7 @@ class Recipe(TechnologyLibraryRecipe):
         (gds.parent / "a_support.sv").write_text("module support; endmodule\n")
         (rtl / "sources.yaml").write_text(
             f"filesets:\n  rtl:\n    add: ['{gds.parent / 'cells.sv'}', '{gds.parent}/*.sv']\n"
+            "targets: {default: {filesets: [rtl]}}\n"
         )
     else:
         (rtl / "cells.sv").write_text("module cells; endmodule\n")
@@ -1076,6 +1090,7 @@ filesets:
     vlibs: [library]
 targets:
   default: {filesets: [rtl], tops: [tb], defines: [BASE, SIM]}
+  sim: {filesets: [rtl], tops: [tb], defines: [BASE, SIM]}
   verif: {filesets: [], tops: []}
 """,
             "rtl/include/params.svh": "",
