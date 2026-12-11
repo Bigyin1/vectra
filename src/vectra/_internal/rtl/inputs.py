@@ -204,12 +204,10 @@ def _merge_defines(groups: Mapping[Ref, tuple[str, ...]]) -> tuple[str, ...]:
 def _fetch_sources(
     graph: Graph, dependencies: tuple[Record, ...], *, include_root: bool
 ) -> dict[Ref, Record]:
-    records = (*dependencies, graph.record) if include_root else dependencies
-    git_sources = tuple(record.ref for record in records if record.has_source)
-    models = tuple(record.ref for record in records if not record.has_source)
-    return {
-        record.ref: record for record in (*graph.get(models), *graph.get_with_sources(git_sources))
-    }
+    refs = tuple(record.ref for record in dependencies)
+    if include_root:
+        refs = (*refs, graph.root_ref)
+    return {record.ref: record for record in graph.get_with_sources(refs)}
 
 
 def macro_dependencies(graph: Graph) -> tuple[Ref, ...]:
