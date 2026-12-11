@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Set
 from dataclasses import dataclass
 from functools import cached_property
 from glob import escape
 from graphlib import CycleError, TopologicalSorter
-from os import environ
+from os import environ, walk
+from os.path import abspath
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -18,6 +19,7 @@ from typing_extensions import Self
 
 from ...api._rtl_configuration import BuildContext, RtlTarget
 from ...api.errors import InvalidPackage
+from .gitignore import ignored_paths
 
 Name = Annotated[str, StringConstraints(min_length=1)]
 TopName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -86,7 +88,10 @@ class ConanOptionSelector(SelectorCases):
 
 
 class ContextSelector(SelectorCases):
-    """Select a case using the flow's build context."""
+    """Select a case using the flow's build context.
+
+    The default case applies when the flow omits the EDA vendor.
+    """
 
     context: Literal["eda_vendor"]
 
@@ -125,11 +130,12 @@ class FileSet(FileSelection):
         matching = []
         for selector in self.select:
             kind, field = _selector_key(selector)
-            value = (
-                options.get(field)
-                if isinstance(selector, ConanOptionSelector)
-                else context.eda_vendor
-            )
+            if isinstance(selector, ConanOptionSelector):
+                value = options.get(field)
+            else:
+                value = context.eda_vendor
+                if value is None and "default" in selector.cases:
+                    value = "default"
             if value is None:
                 raise InvalidPackage(f"{description}: {kind} {field!r} is missing")
             if value not in selector.cases:
@@ -291,15 +297,19 @@ def resolve_fileset(
     paths: SourcePaths,
     definition: FileSet,
     cases: tuple[FileSelection, ...],
+    *,
+    name: str = "rtl",
 ) -> FileInputs:
     """Expand declared additions and apply exclusions in declaration order."""
     selected = (definition, *cases)
-    additions = [entry for item in selected for entry in item.add]
-    excluded = tuple(
-        paths.resolve((entry for item in selected for entry in item.exclude), optional=True)
+    additions = tuple(paths.matches((entry for item in selected for entry in item.add), name=name))
+    excluded = frozenset(
+        Path(abspath(match.path))
+        for match in paths.matches(
+            (entry for item in selected for entry in item.exclude), optional=True
+        )
     )
-    candidates = _source_files(paths, additions)
-    files = tuple(path for path in dict.fromkeys(candidates) if _kept(path, excluded))
+    files = tuple(dict.fromkeys(_source_files(paths, additions, excluded)))
     incdirs = _fileset_incdirs(paths, additions, excluded=excluded, selected=selected)
     libraries = _library_paths(paths, (entry for item in selected for entry in item.vlibs))
     return FileInputs(files, incdirs, tuple(dict.fromkeys(libraries)))
@@ -307,17 +317,17 @@ def resolve_fileset(
 
 def _fileset_incdirs(
     paths: SourcePaths,
-    additions: list[str],
+    additions: tuple[_PathMatch, ...],
     *,
-    excluded: tuple[Path, ...],
+    excluded: Set[Path],
     selected: tuple[FileSelection, ...],
 ) -> tuple[Path, ...]:
     explicit = [item.incdirs for item in selected if item.incdirs is not None]
     if explicit:
         dirs = _include_dirs(paths, (entry for group in explicit for entry in group))
     else:
-        headers = _header_files(paths, additions)
-        dirs = tuple(path.parent for path in headers if _kept(path, excluded))
+        headers = _header_files(paths, additions, excluded)
+        dirs = tuple(path.parent for path in headers)
     return tuple(dict.fromkeys(dirs))
 
 
@@ -335,47 +345,98 @@ def _library_paths(paths: SourcePaths, entries: Iterable[str]) -> tuple[Path, ..
     return libraries
 
 
-def _header_files(paths: SourcePaths, entries: Iterable[str]) -> Iterable[Path]:
+def _header_files(
+    paths: SourcePaths, additions: tuple[_PathMatch, ...], excluded: Set[Path]
+) -> Iterable[Path]:
     """Find headers in selected trees and alongside selected HDL files."""
-    scopes: dict[Path, bool] = {}
-    for path in paths.resolve(entries):
-        if ".git" in path.parts:
-            continue
-        if path.is_dir():
-            scopes[path] = True
-        elif path.suffix.lower() in HDL_SUFFIXES or path.suffix in HEADER_SUFFIXES:
-            scopes.setdefault(path.parent, False)
-
-    for directory, recursive in scopes.items():
-        candidates = directory.rglob("*") if recursive else directory.iterdir()
+    if not additions:
+        return
+    implicit_exclusions = excluded | paths.ignored
+    explicit_headers = {
+        addition.path
+        for addition in additions
+        if addition.explicit
+        and addition.path.suffix in HEADER_SUFFIXES
+        and _kept(addition.path, excluded)
+    }
+    for directory, recursive in _header_scopes(additions, excluded, implicit_exclusions).items():
+        candidates = (
+            _walk_files(directory, implicit_exclusions) if recursive else directory.iterdir()
+        )
         yield from sorted(
             path
             for path in candidates
-            if path.suffix in HEADER_SUFFIXES and ".git" not in path.parts and path.is_file()
+            if path.suffix in HEADER_SUFFIXES
+            and (_kept(path, implicit_exclusions) or path in explicit_headers)
+            and path.is_file()
         )
 
 
-def _source_files(paths: SourcePaths, sources: Iterable[str]) -> tuple[Path, ...]:
-    root = paths.root
-    files = []
-    for path in paths.resolve(sources):
-        if ".git" in path.parts:
+def _header_scopes(
+    additions: Iterable[_PathMatch], excluded: Set[Path], implicit_exclusions: Set[Path]
+) -> dict[Path, bool]:
+    scopes: dict[Path, bool] = {}
+    for addition in additions:
+        path = addition.path
+        if not _kept(path, excluded if addition.explicit else implicit_exclusions):
             continue
-        is_directory = path.is_dir()
-        matches = sorted(path.rglob("*")) if is_directory else (path,)
-        for match in matches:
-            resolved = _resolve(match, root if path.is_relative_to(root) else None)
-            suffix = resolved.suffix
-            is_compilation_input = suffix.lower() in HDL_SUFFIXES or (
-                not is_directory and suffix in HEADER_SUFFIXES
-            )
-            if is_compilation_input and resolved.is_file() and ".git" not in resolved.parts:
-                files.append(resolved)
-    return tuple(files)
+        if path.is_dir():
+            if _kept(path, implicit_exclusions):
+                scopes[path] = True
+        elif _hdl_file(path, include_headers=True):
+            scopes.setdefault(path.parent, False)
+    return scopes
 
 
-def _kept(path: Path, excluded: tuple[Path, ...]) -> bool:
-    return ".git" not in path.parts and not any(path.is_relative_to(parent) for parent in excluded)
+def _source_files(
+    paths: SourcePaths, additions: tuple[_PathMatch, ...], excluded: Set[Path]
+) -> Iterable[Path]:
+    if not additions:
+        return
+    implicit_exclusions = excluded | paths.ignored
+    for addition in additions:
+        path = addition.path
+        if not _kept(path, excluded if addition.explicit else implicit_exclusions):
+            continue
+        recursive = path.is_dir()
+        candidates = sorted(_walk_files(path, implicit_exclusions)) if recursive else (path,)
+        boundary = paths.root if addition.relative else None
+        resolved = (
+            _resolve(candidate, boundary)
+            for candidate in candidates
+            if _hdl_file(candidate, include_headers=not recursive)
+        )
+        yield from (candidate for candidate in resolved if _kept(candidate, excluded))
+
+
+def _hdl_file(path: Path, *, include_headers: bool) -> bool:
+    suffix = path.suffix
+    return (suffix.lower() in HDL_SUFFIXES or (include_headers and suffix in HEADER_SUFFIXES)) and (
+        path.is_file()
+    )
+
+
+def _walk_files(directory: Path, excluded: Set[Path]) -> Iterable[Path]:
+    if not _kept(directory, excluded):
+        return
+    for name, directories, files in walk(directory):
+        parent = Path(name)
+        directories[:] = [child for child in directories if _kept(parent / child, excluded)]
+        yield from (parent / child for child in files if _kept(parent / child, excluded))
+
+
+def _kept(path: Path, excluded: Set[Path]) -> bool:
+    if ".git" in path.parts:
+        return False
+    lexical = Path(abspath(path)) if ".." in path.parts else path
+    return lexical not in excluded and excluded.isdisjoint(lexical.parents)
+
+
+@dataclass(frozen=True)
+class _PathMatch:
+    path: Path
+    explicit: bool
+    relative: bool
 
 
 @dataclass(frozen=True)
@@ -385,6 +446,10 @@ class SourcePaths:
     root: Path
     variables: Mapping[str, str]
 
+    @cached_property
+    def ignored(self) -> frozenset[Path]:
+        return ignored_paths(self.root)
+
     def resolve(
         self,
         entries: Iterable[str],
@@ -392,25 +457,40 @@ class SourcePaths:
         optional: bool = False,
         glob_filter: Callable[[Path], bool] | None = None,
     ) -> Iterable[Path]:
+        for match in self.matches(entries, optional=optional):
+            if match.explicit or glob_filter is None or glob_filter(match.path):
+                yield _resolve(match.path, self.root if match.relative else None)
+
+    def matches(
+        self, entries: Iterable[str], *, optional: bool = False, name: str | None = None
+    ) -> Iterable[_PathMatch]:
+        """Expand entries lexically so exclusions can be applied before symlink checks."""
         root = self.root
         for template in entries:
             entry = self._expand_variables(template)
             path = Path(entry)
-            if (root / path).exists():
-                yield _absolute(root, path)
+            relative = not path.is_absolute()
+            candidate = root / path
+            if candidate.exists():
+                yield _PathMatch(candidate, explicit=True, relative=relative)
             elif escape(entry) != entry:
-                base = Path(path.anchor) if path.is_absolute() else root
-                pattern = path.relative_to(base) if path.is_absolute() else path
-                yield from (
-                    _resolve(match, None if path.is_absolute() else root)
-                    for match in sorted(base.glob(str(pattern)))
-                    if glob_filter is None or glob_filter(match)
-                )
+                yield from self._glob(path, name, relative=relative)
             elif not optional:
-                resolved = _absolute(root, path)
                 raise InvalidPackage(
-                    f"Missing source path in {root / SOURCES_MANIFEST}: {resolved}"
+                    f"Missing source path in {root / SOURCES_MANIFEST}: {candidate}"
                 )
+
+    def _glob(self, path: Path, name: str | None, *, relative: bool) -> Iterable[_PathMatch]:
+        base = self.root if relative else Path(path.anchor)
+        pattern = path if relative else path.relative_to(base)
+        matches = sorted(base.glob(str(pattern)))
+        if not matches and name is not None:
+            raise InvalidPackage(
+                f"No paths match add glob {str(path)!r} in File Set {name!r} "
+                f"of {self.root / SOURCES_MANIFEST}"
+            )
+        for match in matches:
+            yield _PathMatch(match, explicit=False, relative=relative)
 
     def _expand_variables(self, path: str) -> str:
         def lookup(match: re.Match[str]) -> str:
@@ -424,10 +504,6 @@ class SourcePaths:
             return value
 
         return _ENVIRONMENT_NAME.sub(lookup, path)
-
-
-def _absolute(root: Path, path: Path) -> Path:
-    return _resolve(root / path, None if path.is_absolute() else root)
 
 
 def _resolve(path: Path, root: Path | None) -> Path:

@@ -283,6 +283,45 @@ filesets:
     )
 
 
+def test_packages_move_before_non_package_users(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets:
+  rtl:
+    add: [config.svh, helper.sv, aliases.svh, top.sv, independent.sv, consumer.sv, base.sv]
+""",
+            "config.svh": "`define WIDTH 4\n",
+            "helper.sv": "module helper; endmodule\n",
+            "aliases.svh": "typedef consumer::word_t alias_t;\n",
+            "top.sv": "module top; import consumer::*; alias_t value; endmodule\n",
+            "independent.sv": "package independent; endpackage\n",
+            "consumer.sv": "package consumer; typedef base::base_t word_t; endpackage\n",
+            "base.sv": "package base; typedef logic [`WIDTH-1:0] base_t; endpackage\n",
+        },
+    )
+
+    sources = rtl.source_list(catalog, locked_recipe(catalog, path), target="synth")
+    assert tuple(path.name for path in sources.files) == (
+        "config.svh",
+        "helper.sv",
+        "base.sv",
+        "consumer.sv",
+        "aliases.svh",
+        "top.sv",
+        "independent.sv",
+    )
+    assert tuple(path.name for path in sources.package_files) == (
+        "base.sv",
+        "consumer.sv",
+        "independent.sv",
+    )
+
+
 def test_target_edits_sources_and_can_provide_multiple_tops(
     project: tuple[Catalog, RtlRecipe],
 ) -> None:
@@ -623,7 +662,9 @@ def test_package_order_cycle_identifies_the_files(tmp_path: Path) -> None:
     assert "second.sv" in str(error.value)
 
 
-def test_duplicate_filenames_are_checked_for_the_selected_file_sets(tmp_path: Path) -> None:
+def test_distinct_compilation_paths_can_share_filenames(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
@@ -645,18 +686,19 @@ targets:
         },
     )
     recipe = locked_recipe(catalog, path)
-    with pytest.raises(InvalidPackage, match=r"config\.sv") as error:
-        rtl.source_list(catalog, recipe, target="verif")
-    message = str(error.value)
-    assert str(root / "sim/config.sv") in message
-    assert str(root / "design/config.sv") in message
-    assert str(root / "sim/helper.v") in message
-    assert str(root / "design/helper.v") in message
+    sources = rtl.source_list(catalog, recipe, target="verif")
+    assert sources.files == (
+        root / "design/config.sv",
+        root / "design/helper.v",
+        root / "sim/config.sv",
+        root / "sim/helper.v",
+    )
 
     assert rtl.source_list(catalog, recipe, target="sim").package_files == (root / "sim/config.sv",)
     assert rtl.source_list(catalog, recipe, target="synth").package_files == (
         root / "design/config.sv",
     )
+    assert caplog.messages == []
 
 
 @pytest.mark.conan_remote
@@ -841,6 +883,38 @@ def test_invalid_select_groups(tmp_path: Path, groups: str, message: str) -> Non
     (tmp_path / "sources.yaml").write_text(f"filesets:\n  models:\n    select: {groups}\n")
     with pytest.raises(InvalidPackage, match=message):
         SourcesManifest.load(tmp_path)
+
+
+def test_eda_vendor_default_selects_files_without_an_explicit_vendor(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets:
+  models:
+    select:
+      - context: eda_vendor
+        cases:
+          default: {add: [generic.sv]}
+          vendor: {add: [vendor.sv]}
+""",
+            "generic.sv": "module cell_model; endmodule\n",
+            "vendor.sv": "module cell_model; endmodule\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+
+    assert rtl.source_list(catalog, recipe, target="verif").files == (root / "generic.sv",)
+    vendor = rtl.BuildContext(eda_vendor="vendor")
+    assert rtl.source_list(catalog, recipe, target="verif", context=vendor).files == (
+        root / "vendor.sv",
+    )
+    unknown = rtl.BuildContext(eda_vendor="unknown")
+    with pytest.raises(InvalidPackage, match=r"eda_vendor.*has no case for 'unknown'"):
+        rtl.source_list(catalog, recipe, target="verif", context=unknown)
 
 
 @pytest.mark.conan_remote
@@ -1151,7 +1225,7 @@ def test_dependency_target_selection_diagnoses_invalid_graph(
 
 @pytest.mark.parametrize("library", ["vendor", "vendor/cell.sv"])
 @pytest.mark.parametrize("compile_cell", [False, True])
-def test_duplicate_library_filenames_warn_without_changing_inputs(
+def test_library_filenames_can_overlap_without_changing_inputs(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, library: str, *, compile_cell: bool
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
@@ -1186,10 +1260,7 @@ filesets:
         tmp_path / "design/cell.sv",
         tmp_path / library,
     )
-    assert caplog.messages == [
-        f"Duplicate RTL filename 'cell.sv': ip.cells/1.0 ({tmp_path / 'design/cell.sv'}) "
-        f"and ip.cells/1.0 ({tmp_path / 'vendor/cell.sv'})"
-    ]
+    assert caplog.messages == []
 
 
 def test_rejects_conflicting_options_in_a_conan_diamond(

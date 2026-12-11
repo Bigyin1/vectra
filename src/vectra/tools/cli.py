@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import logging
+import sys
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr
+from enum import Enum
 from functools import partial
 from pathlib import Path
-from typing import Annotated, cast
+from typing import Annotated, TextIO, cast
 
 import typer
+from rich.console import Console
 
+from .._internal.client.output import conan_log_level
 from .._internal.rtl.report import source_list_yaml
 from ..api.catalog import Catalog
 from ..api.errors import CatalogError, InvalidPackage
@@ -18,6 +23,105 @@ from ..api.records import Ref
 from ..api.rtl import BuildContext, source_list
 from ..api.workspace import Workspace
 from ._completion import RtlEdaVendor, RtlTarget, RtlTop
+from ._tree import dependency_tree
+
+
+class _LogLevel(str, Enum):
+    QUIET = "quiet"
+    WARNING = "warning"
+    STATUS = "status"
+    DEBUG = "debug"
+
+
+class _CliLogHandler(logging.Handler):
+    def emit(self, record: logging.LogRecord) -> None:
+        typer.echo(f"vectra: {record.getMessage()}", err=True)
+
+
+_CLI_LOG_HANDLER = _CliLogHandler()
+_VECTRA_LOG_LEVELS = {
+    _LogLevel.QUIET: logging.ERROR,
+    _LogLevel.WARNING: logging.WARNING,
+    _LogLevel.STATUS: logging.INFO,
+    _LogLevel.DEBUG: logging.DEBUG,
+}
+
+
+@contextmanager
+def _vectra_log_level(level: _LogLevel) -> Iterator[None]:
+    logger = logging.getLogger("vectra")
+    previous_level, previous_propagate = logger.level, logger.propagate
+    handler_present = _CLI_LOG_HANDLER in logger.handlers
+    logger.addHandler(_CLI_LOG_HANDLER)
+    logger.setLevel(_VECTRA_LOG_LEVELS[level])
+    logger.propagate = False
+    try:
+        yield
+    finally:
+        if not handler_present:
+            logger.removeHandler(_CLI_LOG_HANDLER)
+        logger.setLevel(previous_level)
+        logger.propagate = previous_propagate
+
+
+def _set_log_level(ctx: typer.Context, value: _LogLevel | None) -> _LogLevel | None:
+    if value is not None and not ctx.resilient_parsing:
+        ctx.with_resource(conan_log_level(value.value))
+        ctx.with_resource(_vectra_log_level(value))
+    return value
+
+
+LogLevelOption = Annotated[
+    _LogLevel | None,
+    typer.Option(
+        "--log-level",
+        callback=_set_log_level,
+        help="Log level for Vectra and Conan. Defaults to warning. "
+        "CONAN_LOG_LEVEL overrides Conan verbosity.",
+    ),
+]
+
+
+class _DiagnosticLog:
+    def __init__(self, terminal: TextIO, log: TextIO) -> None:
+        self._terminal = terminal
+        self._log = log
+
+    def write(self, text: str) -> int:
+        written = self._terminal.write(text)
+        self._log.write(text)
+        return written
+
+    def flush(self) -> None:
+        self._terminal.flush()
+        self._log.flush()
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._terminal, name)
+
+
+def _set_log_file(ctx: typer.Context, path: Path | None) -> Path | None:
+    if path is None or ctx.resilient_parsing:
+        return path
+    try:
+        log = ctx.with_resource(
+            path.expanduser().open("a", encoding="utf-8", errors="backslashreplace")
+        )
+    except (OSError, RuntimeError) as error:
+        raise typer.BadParameter(str(error), param_hint="--log-file") from error
+    ctx.with_resource(redirect_stderr(cast(TextIO, _DiagnosticLog(sys.stderr, log))))
+    return path
+
+
+LogFileOption = Annotated[
+    Path | None,
+    typer.Option(
+        "--log-file",
+        dir_okay=False,
+        callback=_set_log_file,
+        help="Append diagnostics from stderr to this file.",
+    ),
+]
 
 ProjectDir = Annotated[Path, typer.Option(help="Project containing conanws.yml.")]
 SourceDirectory = Annotated[
@@ -29,7 +133,7 @@ _RecipePath = Annotated[Path, typer.Argument(exists=True, dir_okay=False, readab
 RecipeOption = Annotated[
     Path, typer.Option("--recipe", exists=True, dir_okay=False, readable=True, help="Recipe file.")
 ]
-_SourceOutput = Annotated[
+_CompileInputsOutput = Annotated[
     Path | None,
     typer.Option("--output", "-o", dir_okay=False, writable=True, help="Write YAML to this file."),
 ]
@@ -98,33 +202,40 @@ def add_lock_command(
     """Register ``lock`` with the flow's catalog and native Conan lockfile format."""
 
     @app.command()
-    def lock(ctx: typer.Context, path: _RecipePath = Path("conanfile.py")) -> None:
+    def lock(
+        ctx: typer.Context,
+        path: _RecipePath = Path("conanfile.py"),
+        *,
+        update: Annotated[
+            bool, typer.Option("--update", help="Check the remote for revisions.")
+        ] = False,
+    ) -> None:
         """Create or refresh conan.lock next to the recipe."""
         with _command_errors():
             catalog = catalog_factory(ctx)
-            typer.echo(catalog._client.create_lockfile(path.resolve()))
+            typer.echo(catalog._client.create_lockfile(path.resolve(), update=update))
 
 
-def add_sources_command(
+def add_compile_inputs_command(
     app: typer.Typer, *, catalog_factory: Callable[[typer.Context], Catalog] = _catalog
 ) -> None:
-    """Register ``sources`` on a flow's CLI.
+    """Register ``compile-inputs`` on a flow's CLI.
 
     The default uses the catalog factory in ``ctx.obj`` or the standard Conan
     configuration. Supply a factory to use a different context convention.
     """
 
     @app.command()
-    def sources(  # noqa: PLR0913 - Each field is passed to Typer independently.
+    def compile_inputs(  # noqa: PLR0913 - Each field is passed to Typer independently.
         ctx: typer.Context,
         top: RtlTop = None,
         *,
         path: RecipeOption = Path("conanfile.py"),
         target: RtlTarget = None,
         eda_vendor: RtlEdaVendor = None,
-        output: _SourceOutput = None,
+        output: _CompileInputsOutput = None,
     ) -> None:
-        """Show the resolved RTL source list as YAML."""
+        """Show the resolved RTL compilation inputs as YAML."""
         with _command_errors():
             catalog = catalog_factory(ctx)
             recipe = catalog.read_recipe(path)
@@ -140,6 +251,20 @@ def add_sources_command(
                 output.write_text(report, encoding="utf-8")
 
 
+def add_tree_command(
+    app: typer.Typer, *, catalog_factory: Callable[[typer.Context], Catalog] = _catalog
+) -> None:
+    """Register ``tree`` to show the recipe's resolved Conan dependencies."""
+
+    @app.command()
+    def tree(ctx: typer.Context, *, path: RecipeOption = Path("conanfile.py")) -> None:
+        """Show the dependency tree. (*) marks a subtree shown above."""
+        with _command_errors():
+            catalog = catalog_factory(ctx)
+            graph = catalog.read_recipe(path)._resolve(catalog)
+            Console().print(dependency_tree(graph), soft_wrap=True)
+
+
 def create_workspace_app(*, catalog_factory: Callable[[], Catalog] = Catalog) -> typer.Typer:
     """Build a workspace group for app.add_typer(..., name="workspace").
 
@@ -153,7 +278,11 @@ def create_workspace_app(*, catalog_factory: Callable[[], Catalog] = Catalog) ->
 
     @app.callback()
     def configure(
-        ctx: typer.Context, conan_home: Path | None = None, remote: str | None = None
+        ctx: typer.Context,
+        conan_home: Path | None = None,
+        remote: str | None = None,
+        _log_level: LogLevelOption = None,
+        _log_file: LogFileOption = None,
     ) -> None:
         ctx.obj = (
             catalog_factory
@@ -170,11 +299,14 @@ def create_workspace_app(*, catalog_factory: Callable[[], Catalog] = Catalog) ->
 
 
 __all__ = [
+    "LogFileOption",
+    "LogLevelOption",
     "RecipeOption",
     "RtlEdaVendor",
     "RtlTarget",
     "RtlTop",
+    "add_compile_inputs_command",
     "add_lock_command",
-    "add_sources_command",
+    "add_tree_command",
     "create_workspace_app",
 ]

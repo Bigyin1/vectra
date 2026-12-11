@@ -11,25 +11,56 @@ import typer
 from conan.api.output import LEVEL_WARNING, ConanOutput  # type: ignore[import-untyped]
 from typer.testing import CliRunner
 
+from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_git import git_commit, write_files
-from tests.fixture_publication import export_recipe
-from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
+from tests.fixture_publication import export_recipe, publish
+from tests.helpers import local_record, locked_recipe, release, rtl_recipe, write_rtl_recipe
+from tests.operation_trace import trace_operations
+from vectra import get_logger
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.records import Record, Ref
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import (
+    LogFileOption,
+    LogLevelOption,
     RecipeOption,
     RtlEdaVendor,
     RtlTarget,
     RtlTop,
+    add_compile_inputs_command,
     add_lock_command,
-    add_sources_command,
+    add_tree_command,
     create_workspace_app,
 )
 
 runner = CliRunner()
+
+
+@pytest.mark.parametrize("level", ["quiet", "status", "debug"])
+def test_flow_can_use_the_public_logger(tmp_path: Path, level: str) -> None:
+    app = typer.Typer()
+    flow_logger = get_logger("sample_flow")
+    assert flow_logger is not get_logger("another_flow")
+    log = tmp_path / "vectra.log"
+
+    @app.callback()
+    def configure(_log_level: LogLevelOption = None, _log_file: LogFileOption = None) -> None:
+        pass
+
+    @app.command()
+    def synth() -> None:
+        flow_logger.info("Running synthesis")
+        flow_logger.debug("Selected synthesis inputs")
+        typer.echo("netlist.v")
+
+    result = runner.invoke(app, ["--log-file", str(log), "--log-level", level, "synth"])
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert result.stdout == "netlist.v\n"
+    assert ("vectra: Running synthesis" in result.stderr) is (level != "quiet")
+    assert ("vectra: Selected synthesis inputs" in result.stderr) is (level == "debug")
+    assert log.read_text(encoding="utf-8") == result.stderr
 
 
 def unavailable_catalog() -> Catalog:
@@ -96,8 +127,11 @@ def _complete(app: typer.Typer, arguments: tuple[str, ...]) -> list[str]:
     return completed.stdout.split()
 
 
+@pytest.mark.parametrize(
+    ("default_vendor", "default_top"), [(None, "tb_default"), ("cadence", "tb_cadence")]
+)
 def test_flow_completes_vendor_and_custom_file_set_tops(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, default_vendor: str | None, default_top: str
 ) -> None:
     project = tmp_path / "project"
     write_files(
@@ -111,6 +145,7 @@ filesets:
     select:
       - context: eda_vendor
         cases:
+          default: {add: [tb_default.sv]}
           cadence: {add: [tb_cadence.sv]}
           synopsys: {add: [tb_synopsys.sv]}
           generic: {}
@@ -118,6 +153,7 @@ targets:
   custom: {filesets: [suites]}
 """,
             "tb_cadence.sv": "",
+            "tb_default.sv": "",
             "tb_synopsys.sv": "",
         },
     )
@@ -130,22 +166,28 @@ targets:
         *,
         definition: RecipeOption = Path("conanfile.py"),
         mode: RtlTarget = "custom",
-        vendor_name: RtlEdaVendor = "cadence",
+        vendor_name: RtlEdaVendor = default_vendor,
     ) -> None:
         typer.echo(f"{definition}: {mode}, {vendor_name}, {top}")
 
     args = ("run", "--recipe", str(project / "conanfile.py"))
     assert _complete(app, ("run", "--eda-vendor", "")) == ["cadence", "synopsys"]
-    assert _complete(app, (*args, "--eda-vendor", "")) == ["cadence", "generic", "synopsys"]
-    assert _complete(app, (*args, "tb_")) == ["tb_cadence"]
+    assert _complete(app, (*args, "--eda-vendor", "")) == [
+        "cadence",
+        "default",
+        "generic",
+        "synopsys",
+    ]
+    assert _complete(app, (*args, "tb_")) == [default_top]
     assert _complete(app, (*args, "--eda-vendor", "synopsys", "tb_")) == ["tb_synopsys"]
 
 
 def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> None:
     app = typer.Typer()
     app.add_typer(create_workspace_app(catalog_factory=unavailable_catalog), name="workspace")
-    add_sources_command(app, catalog_factory=lambda _: unavailable_catalog())
+    add_compile_inputs_command(app, catalog_factory=lambda _: unavailable_catalog())
     add_lock_command(app, catalog_factory=lambda _: unavailable_catalog())
+    add_tree_command(app, catalog_factory=lambda _: unavailable_catalog())
 
     @app.command()
     def simulate() -> None:
@@ -162,16 +204,20 @@ def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> N
     assert "Error: Unavailable test catalog" in result.stderr
     assert "Traceback" not in result.output
 
-    assert runner.invoke(app, ["sources", "--help"]).exit_code == 0
+    assert runner.invoke(app, ["compile-inputs", "--help"]).exit_code == 0
     assert runner.invoke(app, ["lock", "--help"]).exit_code == 0
+    assert runner.invoke(app, ["tree", "--help"]).exit_code == 0
     assert runner.invoke(app, ["lock", str(tmp_path / "missing.py")]).exit_code == 2
-    assert runner.invoke(app, ["sources", "--recipe", str(tmp_path / "missing.py")]).exit_code == 2
+    assert (
+        runner.invoke(app, ["compile-inputs", "--recipe", str(tmp_path / "missing.py")]).exit_code
+        == 2
+    )
     recipe = tmp_path / "conanfile.py"
     recipe.touch()
-    sources = runner.invoke(app, ["sources", "--recipe", str(recipe)])
-    assert sources.exit_code == 1
-    assert "Error: Unavailable test catalog" in sources.stderr
-    assert sources.stdout == ""
+    report = runner.invoke(app, ["compile-inputs", "--recipe", str(recipe)])
+    assert report.exit_code == 1
+    assert "Error: Unavailable test catalog" in report.stderr
+    assert report.stdout == ""
 
 
 def test_lock_command_refreshes_native_lockfile(
@@ -214,6 +260,38 @@ class Library(ConanFile):
     assert json.loads(output.read_text())["requires"] == []
 
 
+def test_tree_expands_each_shared_subtree_once(catalog: Catalog, tmp_path: Path) -> None:
+    leaf = publish(catalog, FIXTURE_RECIPE, local_record(release("leaf")))
+    shared = publish(
+        catalog, FIXTURE_RECIPE, local_record(release("shared")), dependencies=(leaf.ref,)
+    )
+    left, right = (
+        publish(catalog, FIXTURE_RECIPE, local_record(release(side)), dependencies=(shared.ref,))
+        for side in ("left", "right")
+    )
+    requires = tuple(str(record.ref.without_revision()) for record in (right, left))
+    path = write_rtl_recipe(
+        tmp_path / "project", Ref("demo.root/1.0"), f"    requires_packages = {requires!r}\n"
+    )
+    locked_recipe(catalog, path)
+    app = typer.Typer(callback=lambda: None)
+    add_tree_command(app, catalog_factory=lambda _: catalog)
+
+    with trace_operations() as trace:
+        result = runner.invoke(app, ["tree", "--recipe", str(path)])
+
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert result.stdout.splitlines() == [
+        "demo.root/1.0",
+        "├── demo-ip.left.release.default/v1",
+        "│   └── demo-ip.shared.release.default/v1",
+        "│       └── demo-ip.leaf.release.default/v1",
+        "└── demo-ip.right.release.default/v1",
+        "    └── demo-ip.shared.release.default/v1 (*)",
+    ]
+    assert trace.installs == trace.package_downloads == trace.source_clones == 0
+
+
 def test_workspace_selects_remote_with_an_explicit_home(tmp_path: Path) -> None:
     home = configured_home(tmp_path / "conan")
     catalog = Catalog(home)
@@ -241,7 +319,7 @@ def test_dotted_editable_names_are_quiet_during_workspace_reads(
     monkeypatch.chdir(project)
 
     app = create_workspace_app(catalog_factory=lambda: catalog)
-    result = runner.invoke(app, ["list"])
+    result = runner.invoke(app, ["--log-level", "debug", "list"])
     assert result.exit_code == 0, result.output
     assert result.stdout == f"{ref}\t{package}\n"
     assert "Name containing special chars" not in result.stderr
@@ -250,6 +328,20 @@ def test_dotted_editable_names_are_quiet_during_workspace_reads(
     assert catalog.get_with_sources(ref).is_editable
     assert "Name containing special chars" not in capsys.readouterr().err
     assert ConanOutput.get_output_level() == LEVEL_WARNING
+
+
+def test_conan_output_settings_are_restored_after_a_failed_command(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    app = create_workspace_app(catalog_factory=lambda: catalog)
+    (tmp_path / "conanws.yml").write_text("packages: [\n")
+    original_level = ConanOutput.get_output_level()
+    original_warning = ConanOutput.warning
+    result = runner.invoke(app, ["--log-level", "debug", "list", "--project-dir", str(tmp_path)])
+    assert result.exit_code == 1, result.output
+    assert "Could not read the workspace" in result.stderr
+    assert result.stdout == ""
+    assert ConanOutput.get_output_level() == original_level
+    assert ConanOutput.warning is original_warning
 
 
 @pytest.mark.conan_remote

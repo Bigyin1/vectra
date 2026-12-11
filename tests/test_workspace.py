@@ -194,13 +194,12 @@ def test_failed_clone_exposes_sdk_error_and_preserves_original_cause(
     with pytest.raises(CatalogError, match="Could not obtain repository sources") as error:
         workspace.open(rtl.ref)
     assert error.value.__cause__ is not None
-    assert "git clone" not in str(error.value)
+    assert "does not exist" in str(error.value)
+    assert str(git_origin) in str(error.value)
     assert not workspace.path.exists()
 
 
-def test_malformed_workspace_is_reported_without_backend_text(
-    catalog: Catalog, tmp_path: Path
-) -> None:
+def test_malformed_workspace_is_reported_as_catalog_error(catalog: Catalog, tmp_path: Path) -> None:
     path = tmp_path / "conanws.yml"
     path.write_text("packages: [\n")
     with pytest.raises(CatalogError, match="Could not read the workspace"):

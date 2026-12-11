@@ -291,7 +291,7 @@ def test_conan_reports_invalid_requires_during_resolution(catalog: Catalog, tmp_
     record = PackageInput(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))
     LocalRecipe(record, ("not-a-reference",)).write(tmp_path)
     assert StoredRecipe(tmp_path, reference=str(record.ref)).record.ref == record.ref
-    with pytest.raises(CatalogError, match="require"):
+    with pytest.raises(CatalogError, match="not-a-reference is not a valid recipe reference"):
         catalog._client.graph(tmp_path)
 
 

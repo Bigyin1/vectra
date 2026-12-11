@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from http import HTTPStatus
 from importlib import import_module
 from pathlib import Path
 from shlex import join
@@ -11,12 +12,13 @@ from unittest.mock import patch
 
 import pytest
 import yaml  # type: ignore[import-untyped]
+from requests import PreparedRequest, Response, Session
 from rich.text import Text
 from typer import Typer
 from typer.testing import CliRunner
 
 from tests.fixture_catalog import FIXTURE_RECIPE
-from tests.fixture_git import git_commit, write_files
+from tests.fixture_git import git_commit, git_repository, git_upstream, write_files
 from tests.fixture_publication import publish, registry_refs
 from tests.helpers import locked_recipe, resolve_published, write_rtl_recipe
 from tests.operation_trace import trace_operations
@@ -51,15 +53,15 @@ def stub_clis(monkeypatch: pytest.MonkeyPatch) -> dict[str, Typer]:
 @pytest.mark.parametrize(
     ("words", "expected"),
     [
-        (["sources", "--target", "s"], ["sim", "sim-trace", "synth"]),
-        (["sources", "-t", "s"], ["sim", "sim-trace", "synth"]),
-        (["sources", ""], ["soc"]),
+        (["compile-inputs", "--target", "s"], ["sim", "sim-trace", "synth"]),
+        (["compile-inputs", "-t", "s"], ["sim", "sim-trace", "synth"]),
+        (["compile-inputs", ""], ["soc"]),
         (["lint", "-t", "l"], ["lint"]),
         (["lint", "soc"], ["soc"]),
         (["lint", "--recipe", "{recipe}", "--target", "fpga", "soc"], ["soc"]),
         (["simulate", "soc_"], ["soc_tb", "soc_trace_tb"]),
         (
-            ["sources", "--recipe", "{recipe}", "--target", "fpga", "soc"],
+            ["compile-inputs", "--recipe", "{recipe}", "--target", "fpga", "soc"],
             ["soc"],
         ),
         (["simulate", "soc_tr"], ["soc_trace_tb"]),
@@ -90,7 +92,7 @@ def test_rtl_shell_completion(
     assert result.stderr == ""
 
 
-@pytest.mark.parametrize("command", ["sources", "lint", "simulate"])
+@pytest.mark.parametrize("command", ["compile-inputs", "lint", "simulate"])
 def test_stub_flow_selects_top_only_as_an_argument(
     stub_clis: dict[str, Typer], monkeypatch: pytest.MonkeyPatch, command: str
 ) -> None:
@@ -214,6 +216,325 @@ def _commit_stage_lock(app: Typer, home: Path, recipe: Path, team: str) -> None:
     lockfile = recipe.with_name("conan.lock")
     checkout = recipe.parent if team == "rtl" else recipe.parent.parent
     git_commit(checkout, {str(lockfile.relative_to(checkout)): lockfile.read_bytes()}, push=True)
+
+
+@pytest.mark.parametrize("initialized", [False, True], ids=["fresh-home", "cache-without-profile"])
+def test_rtl_lock_reports_missing_profile_in_the_selected_home(
+    stub_clis: dict[str, Typer], tmp_path: Path, *, initialized: bool
+) -> None:
+    home = tmp_path / "conan"
+    if initialized:
+        configured_home(home)
+        (home / "profiles/default").unlink()
+    recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.lint/1.0"))
+    result = CliRunner().invoke(stub_clis["rtl"], ["--conan-home", str(home), "lock", str(recipe)])
+    assert result.exit_code == 1, (result.output, result.exception)
+    assert result.stdout == ""
+    assert "Could not create the dependency lockfile" in result.stderr
+    assert f"default build profile '{home / 'profiles/default'}' doesn't exist" in result.stderr
+    assert "conan profile detect" in result.stderr
+    assert not recipe.with_name("conan.lock").exists()
+    assert not (home / "profiles/default").exists()
+
+
+@pytest.mark.parametrize("separate_profiles", [False, True], ids=["default", "separate-host-build"])
+def test_rtl_lock_and_lint_use_the_configured_profiles(
+    stub_clis: dict[str, Typer], tmp_path: Path, *, separate_profiles: bool
+) -> None:
+    home = configured_home(tmp_path / "conan")
+    profiles = home / "profiles"
+    if separate_profiles:
+        profile = (profiles / "default").read_text()
+        (profiles / "default").unlink()
+        (profiles / "host").write_text(profile.replace("Release", "Debug"))
+        (profiles / "build").write_text(profile)
+        (home / "global.conf").write_text(
+            "core:default_profile=host\ncore:default_build_profile=build\n"
+        )
+    before = {path.name: path.read_bytes() for path in profiles.iterdir()}
+    recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.lint/1.0"))
+    write_files(
+        recipe.parent,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [top.sv]}}\ntargets: {lint: {tops: [top]}}\n",
+            "top.sv": "module top; endmodule\n",
+        },
+    )
+    flags = ["--conan-home", str(home), "--log-level", "status"]
+    lock = CliRunner().invoke(stub_clis["rtl"], [*flags, "lock", str(recipe)])
+    assert lock.exit_code == 0, (lock.output, lock.exception)
+    lint = CliRunner().invoke(stub_clis["rtl"], [*flags, "lint", "--recipe", str(recipe)])
+    assert lint.exit_code == 0, (lint.output, lint.exception)
+    host = profiles / ("host" if separate_profiles else "default")
+    build = profiles / ("build" if separate_profiles else "default")
+    assert f"vectra: Conan profiles for lock: host={host}, build={build}" in lock.stderr
+    assert f"vectra: Conan profiles for graph: host={host}, build={build}" in lint.stderr
+    assert json.loads(lint.stdout)["sources"] == ["top.sv"]
+    assert {path.name: path.read_bytes() for path in profiles.iterdir()} == before
+
+
+def test_rtl_lint_reports_a_broken_profile_include_even_in_quiet_mode(
+    stub_clis: dict[str, Typer], tmp_path: Path
+) -> None:
+    home = configured_home(tmp_path / "conan")
+    recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.lint/1.0"))
+    locked_recipe(Catalog(home), recipe)
+    (home / "profiles/host").write_text("include(missing-host-base)\n")
+    (home / "global.conf").write_text("core:default_profile=host\n")
+    result = CliRunner().invoke(
+        stub_clis["rtl"],
+        ["--conan-home", str(home), "--log-level", "quiet", "lint", "--recipe", str(recipe)],
+    )
+    assert result.exit_code == 1, (result.output, result.exception)
+    assert result.stdout == ""
+    assert "Could not resolve dependencies" in result.stderr
+    assert f"Error reading '{home / 'profiles/host'}' profile" in result.stderr
+    assert "Profile not found: missing-host-base" in result.stderr
+
+
+@pytest.mark.parametrize("command", ["lint", "simulate"])
+def test_rtl_checks_require_compilation_or_library_inputs(
+    stub_clis: dict[str, Typer], tmp_path: Path, command: str
+) -> None:
+    home = configured_home(tmp_path / "conan")
+    recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.empty/1.0"))
+    locked_recipe(Catalog(home), recipe)
+    args = ["--conan-home", str(home), command, "top", "--recipe", str(recipe)]
+    runner = CliRunner()
+
+    empty = runner.invoke(stub_clis["rtl"], args)
+    assert empty.exit_code == 1, (empty.output, empty.exception)
+    assert "No RTL inputs for target" in empty.stderr
+
+    write_files(
+        recipe.parent,
+        {
+            "sources.yaml": "filesets: {rtl: {vlibs: [library]}}\n",
+            "library/top.v": "module top; endmodule\n",
+        },
+    )
+    library_only = runner.invoke(stub_clis["rtl"], args)
+    assert library_only.exit_code == 0, (library_only.output, library_only.exception)
+
+
+def test_rtl_lint_skips_ignored_checkout_content_and_identifies_an_unmatched_glob(
+    stub_clis: dict[str, Typer], tmp_path: Path
+) -> None:
+    home = configured_home(tmp_path / "conan")
+    recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.discovery/1.0"))
+    write_files(
+        recipe.parent,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [.]}}\n",
+            ".gitignore": ".venv/\ngenerated.sv\n",
+            "top.sv": "module top; endmodule\n",
+        },
+    )
+    git_repository(recipe.parent)
+    venv = recipe.parent / ".venv/bin"
+    venv.mkdir(parents=True)
+    executable = tmp_path / "python"
+    executable.touch()
+    (venv / "python").symlink_to(executable)
+    (recipe.parent / "generated.sv").write_text("module generated; endmodule\n")
+    locked_recipe(Catalog(home), recipe)
+    args = ["--conan-home", str(home), "lint", "--recipe", str(recipe)]
+    runner = CliRunner()
+
+    result = runner.invoke(stub_clis["rtl"], args)
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert json.loads(result.stdout)["sources"] == ["top.sv"]
+
+    manifest = recipe.with_name("sources.yaml")
+    manifest.write_text("filesets: {rtl: {add: ['missing/**/*.sv']}}\n")
+    missing = runner.invoke(stub_clis["rtl"], args)
+    assert missing.exit_code == 1, (missing.output, missing.exception)
+    assert str(manifest) in missing.stderr
+    assert "File Set 'rtl'" in missing.stderr
+    assert "missing/**/*.sv" in missing.stderr
+
+
+@pytest.mark.conan_remote
+def test_rtl_publish_rejects_broken_soft_ip_sources_before_export(
+    stub_clis: dict[str, Typer], conan_server: LocalServer, tmp_path: Path
+) -> None:
+    home = conan_server.configure(tmp_path / "conan")
+    recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.missing/1.0"))
+    recipe.with_name("sources.yaml").write_text("filesets: {rtl: {add: [missing.sv]}}\n")
+    git_repository(recipe.parent)
+    git_upstream(recipe.parent, tmp_path / "origin.git")
+    locked_recipe(Catalog(home), recipe, commit=True)
+
+    with trace_operations() as trace:
+        result = CliRunner().invoke(
+            stub_clis["rtl"], ["--conan-home", str(home), "publish", str(recipe)]
+        )
+    assert result.exit_code == 1, (result.output, result.exception)
+    assert "Missing source path" in result.stderr
+    assert "missing.sv" in result.stderr
+    assert not {"export-pkg", "upload"}.intersection(command[0] for command in trace.commands)
+
+
+@pytest.mark.conan_remote
+@pytest.mark.parametrize("failure", ["export-pkg", "upload"])
+def test_rtl_publish_reports_native_conan_errors_in_quiet_mode(
+    stub_clis: dict[str, Typer], conan_server: LocalServer, tmp_path: Path, failure: str
+) -> None:
+    home = conan_server.configure(tmp_path / "conan")
+    fields = (
+        '    def package(self):\n        raise ValueError("Package hook rejected the artifact")\n'
+        if failure == "export-pkg"
+        else ""
+    )
+    recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.report/1.0"), fields)
+    write_files(
+        recipe.parent,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [top.sv]}}\n",
+            "top.sv": "module top; endmodule\n",
+        },
+    )
+    git_repository(recipe.parent)
+    git_upstream(recipe.parent, tmp_path / "origin.git")
+    locked_recipe(Catalog(home), recipe, commit=True)
+    send = Session.send
+
+    def reject_upload(session: Session, request: PreparedRequest, **kwargs: object) -> Response:
+        url = request.url
+        if request.method != "PUT" or url is None or not url.startswith(conan_server.url + "/"):
+            return send(session, request, **kwargs)
+        response = Response()
+        response.status_code = HTTPStatus.BAD_REQUEST
+        response.headers["Content-Type"] = "text/plain"
+        response._content = b"Registry rejected the archive"
+        response.url = url
+        return response
+
+    with patch.object(Session, "send", autospec=True, side_effect=reject_upload):
+        result = CliRunner().invoke(
+            stub_clis["rtl"],
+            ["--conan-home", str(home), "--log-level", "status", "publish", str(recipe)],
+            env={"CONAN_LOG_LEVEL": "quiet"},
+        )
+
+    assert result.exit_code == 1, (result.output, result.exception)
+    assert result.stdout == ""
+    assert "Computing dependency graph" not in result.stderr
+    assert "vectra: Preparing demo.report/1.0 for publication" in result.stderr
+    if failure == "export-pkg":
+        assert "Could not prepare the package" in result.stderr
+        assert "Package hook rejected the artifact" in result.stderr
+    else:
+        assert "Could not publish the package" in result.stderr
+        assert "Error uploading file:" in result.stderr
+        assert "Registry rejected the archive" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("flag", "environment"),
+    [
+        (None, None),
+        ("quiet", None),
+        ("warning", None),
+        ("status", None),
+        ("debug", None),
+        ("quiet", "status"),
+    ],
+)
+def test_lock_uses_the_global_log_level_and_keeps_stdout_machine_readable(
+    stub_clis: dict[str, Typer],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    flag: str | None,
+    environment: str | None,
+) -> None:
+    monkeypatch.delenv("CONAN_LOG_LEVEL", raising=False)
+    if environment is not None:
+        monkeypatch.setenv("CONAN_LOG_LEVEL", environment)
+    home = configured_home(tmp_path / "conan")
+    recipe = write_rtl_recipe(
+        tmp_path / "project",
+        Ref("demo.dotted/1.0"),
+        '    def configure(self):\n        self.output.warning("Independent recipe warning")\n',
+    )
+    options = ["--log-level", flag] if flag is not None else []
+    result = CliRunner().invoke(
+        stub_clis["rtl"], ["--conan-home", str(home), *options, "lock", str(recipe)]
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert result.stdout == f"{recipe.with_name('conan.lock')}\n"
+    effective = environment or flag or "warning"
+    assert ("Independent recipe warning" in result.stderr) is (effective != "quiet")
+    assert ("Computing dependency graph" in result.stderr) is (effective in {"status", "debug"})
+    assert ("Conan profiles for lock" in result.stderr) is (effective in {"status", "debug"})
+    assert "Name containing special chars" not in result.stderr
+
+
+def test_cli_appends_progress_and_errors_to_the_log_file(
+    stub_clis: dict[str, Typer], tmp_path: Path
+) -> None:
+    home = configured_home(tmp_path / "conan")
+    recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.log/1.0"))
+    log = tmp_path / "vectra.log"
+    previous = "Previous command\n"
+    log.write_text(previous, encoding="utf-8")
+    args = ["--conan-home", str(home), "--log-level", "status", "--log-file", str(log)]
+    runner = CliRunner()
+    result = runner.invoke(stub_clis["rtl"], [*args, "lock", str(recipe)])
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert result.stdout == f"{recipe.with_name('conan.lock')}\n"
+    assert "Computing dependency graph" in result.stderr
+    assert log.read_text(encoding="utf-8") == previous + result.stderr
+
+    failed = runner.invoke(
+        stub_clis["rtl"],
+        [*args, "lock", str(recipe)],
+        env={"CONAN_DEFAULT_BUILD_PROFILE": "missing"},
+    )
+    assert failed.exit_code == 1, (failed.output, failed.exception)
+    assert failed.stdout == ""
+    assert "default build profile" in failed.stderr
+    assert log.read_text(encoding="utf-8") == previous + result.stderr + failed.stderr
+
+
+@pytest.mark.parametrize("level", ["quiet", "status", "debug"])
+def test_cli_logs_vectra_source_resolution(
+    stub_clis: dict[str, Typer], tmp_path: Path, level: str
+) -> None:
+    home = configured_home(tmp_path / "conan")
+    recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.sources/1.0"))
+    write_files(
+        recipe.parent,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [top.sv]}}\n",
+            "top.sv": "module top; endmodule\n",
+        },
+    )
+    locked_recipe(Catalog(home), recipe)
+    log = tmp_path / "vectra.log"
+    result = CliRunner().invoke(
+        stub_clis["rtl"],
+        [
+            "--conan-home",
+            str(home),
+            "--log-level",
+            level,
+            "--log-file",
+            str(log),
+            "compile-inputs",
+            "--recipe",
+            str(recipe),
+            "top",
+        ],
+        env={"CONAN_LOG_LEVEL": "quiet"},
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert yaml.safe_load(result.stdout)["files"] == [str(recipe.with_name("top.sv"))]
+    assert ("vectra: Collected RTL inputs (files=1" in result.stderr) is (level != "quiet")
+    assert ("vectra: RTL inputs for demo.sources/1.0" in result.stderr) is (level == "debug")
+    assert "Computing dependency graph" not in result.stderr
+    assert log.read_text(encoding="utf-8") == result.stderr
 
 
 def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) -> None:
@@ -738,7 +1059,7 @@ def test_rtl_simulation_accepts_an_explicit_top_without_target_tops(
     }
 
 
-def test_rtl_sources_prints_the_target_as_yaml_in_compilation_order(
+def test_compile_inputs_prints_the_target_as_yaml_in_compilation_order(
     stub_clis: dict[str, Typer], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = configured_home(tmp_path / "conan")
@@ -770,7 +1091,7 @@ targets:
         },
     )
     locked_recipe(Catalog(home), recipe)
-    command = ["--conan-home", str(home), "sources"]
+    command = ["--conan-home", str(home), "--log-level", "debug", "compile-inputs"]
     args = [*command, "--recipe", str(recipe), "--target"]
     runner = CliRunner()
     result = runner.invoke(stub_clis["rtl"], [*command, "--recipe", str(recipe)])

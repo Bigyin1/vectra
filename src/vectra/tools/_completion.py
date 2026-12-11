@@ -82,7 +82,7 @@ def _manifest_tops(
         if manifest.discovers_tops(name):
             definition = manifest.filesets.get(name) or FileSet()
             cases = definition.selected({}, context, f"{root}, File Set {name!r}")
-            files.extend(resolve_fileset(paths, definition, cases).files)
+            files.extend(resolve_fileset(paths, definition, cases, name=name).files)
     return list(discover_testbench_tops(tuple(files)))
 
 

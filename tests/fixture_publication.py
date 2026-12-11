@@ -15,7 +15,10 @@ from vectra.api.records import Record, Ref
 
 
 def create_lockfile(catalog: Catalog, directory: Path) -> None:
-    catalog._client.create_lockfile(directory / "conanfile.py")
+    """Prepare native fixture locks, including graphs with unpublished editables."""
+    client = catalog._client
+    graph = client.graph(directory / "conanfile.py", update=client.remote is not None)
+    client.save_lockfile(graph, directory / "conan.lock")
 
 
 def export_recipe(catalog: Catalog, directory: Path) -> str:

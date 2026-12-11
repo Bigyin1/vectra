@@ -11,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 from typing import ClassVar, TypeAlias, TypeVar
 
+from vectra import get_logger
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import PackageRecipe
@@ -21,6 +22,7 @@ from .packages import OutputKind, StageName, ToolPackage
 
 InputPackage: TypeAlias = RtlPackage | ToolPackage
 PackageT = TypeVar("PackageT", bound=InputPackage)
+log = get_logger(__name__)
 
 
 class StageRecipe(PackageRecipe):
@@ -59,6 +61,8 @@ class StageContext(ABC):
         """Produce output files and return their roles and paths."""
 
     def _checked_outputs(self, directory: Path) -> dict[OutputKind, Path]:
+        log.info("Running %s for RTL release %s", self.result.stage.value, self.rtl_ref)
+        log.debug("Stage output directory: %s", directory)
         outputs = self.run(directory)
         missing = self.result.required_outputs.difference(outputs)
         if missing:
@@ -72,6 +76,7 @@ class StageContext(ABC):
                     )
             elif not path.expanduser().is_file():
                 raise InvalidPackage(f"Output {role.value!r} is not a regular file: {path}")
+        log.info("Validated %d outputs from %s", len(outputs), self.result.stage.value)
         return outputs
 
     def _extra_input_metadata(self) -> dict[str, JSON]:

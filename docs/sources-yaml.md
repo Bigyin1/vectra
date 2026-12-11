@@ -64,7 +64,7 @@ Targets inherit a `filesets` list declared on `default`. The table's `rtl`
 fallback for `default` applies only to `default` itself. An explicit parent
 such as `sim` can also supply its built-in composition.
 
-Calling `source_list()` or `sources` without a target selects `default`.
+Calling `source_list()` or `compile-inputs` without a target selects `default`.
 The stub RTL commands `lint` and `simulate` select `lint` and `sim` respectively.
 
 ```yaml
@@ -114,10 +114,16 @@ targets:
   fpga: {filesets: [rtl, fpga-io], tops: [soc], defines: [FPGA]}
 ```
 
+### Paths and include directories
+
 `add` accepts an ordered mix of directories, files, and glob patterns.
 Listed directories are scanned recursively for `.sv` and `.v` files.
-`exclude` removes matching paths afterwards. Relative paths are based on
-the manifest directory. Absolute paths, including shared storage, and
+Directory and glob discovery in a Git checkout skips paths ignored by
+`.gitignore`. Use an explicit file path in `add` to include an ignored file.
+`exclude` also applies to explicit entries and skips excluded directories
+during the scan. Use `add` globs that match an input path. An unmatched
+`exclude` is allowed. Relative paths are based on the manifest directory.
+Absolute paths, including shared storage, and
 `${NAME}` substitutions are supported. Substitutions can come
 from the process environment or the recipe's `source_variables_hook`.
 When `incdirs` is omitted, paths are inferred from selected `.svh` and
@@ -161,6 +167,7 @@ filesets:
           "4": {add: [models/4t]}
       - context: eda_vendor
         cases:
+          default: {add: [models/generic]}
           cadence: {add: [models/cadence]}
           synopsys: {add: [models/synopsys]}
 ```
@@ -169,7 +176,10 @@ Each group selects one Conan option or context field and requires a matching
 case. Vectra applies the chosen cases in the order of the groups in `select`.
 Use an empty case `{}` when a value needs no changes. Quote values such as
 `"4"` to match their string representation in Conan. EDA vendor names are
-project-defined strings. The same context is available throughout one
+project-defined strings. If the flow omits the vendor, an `eda_vendor` selector
+uses its `default` case when defined. A selector without a `default` case
+requires a vendor. An explicit vendor must match a case in each selected File
+Set that uses this selector. The same context is available throughout one
 resolution and does not affect Conan package identity.
 Keep the Conan profile or the recipe defaults that select component options
 with the flow configuration. The Conan lockfile pins recipe revisions.
@@ -180,23 +190,28 @@ from vectra.api.rtl import BuildContext, source_list
 sources = source_list(catalog, recipe, target="verif", context=BuildContext(eda_vendor="cadence"))
 ```
 
-Use `sources --target verif --eda-vendor cadence` in the stub CLI to inspect
-the YAML report. Shell completion suggests EDA vendor names from the local
-manifest's `eda_vendor` cases, with `cadence` and `synopsys` as defaults.
+Use `compile-inputs --target verif --eda-vendor cadence` in the stub CLI to inspect
+the YAML report. See the [CLI reference](cli.md#recipe-commands) for command
+options. Shell completion suggests EDA vendor names from the local
+manifest's `eda_vendor` cases and falls back to suggestions for `cadence` and
+`synopsys` when those selectors are absent.
 `testbench_sources(catalog, recipe)` defaults to `sim` and
 returns one entry per local bench top.
 
 ## Compilation order and tops
 
 Dependency inputs precede their consumers. Within a component, Vectra
-sorts files that declare SystemVerilog packages by their package references.
-Those files are reordered only among their original positions in the source
-list. Every other input keeps its position.
+sorts files that declare SystemVerilog packages by their direct package references.
+It uses the original package positions and moves a package earlier when an
+earlier input references it outside a conditional preprocessor branch. Other
+inputs keep their relative order. Set the order in `add` for dependencies
+introduced through textual includes or conditional references.
 
 To compile a header as an input, list its file path or a matching glob in
 `add`. Vectra can infer `incdirs` from headers found in listed directories.
-List macro headers before the inputs that use them and headers that use
-package types after those packages.
+List macro headers before the inputs that use them. If a package reorder
+would move a file across an explicitly listed header with a macro definition
+or undefinition, Vectra keeps the declared order and reports a warning.
 
 ```yaml
 filesets:
@@ -206,12 +221,8 @@ filesets:
 
 The flow selects the compilation unit mode when invoking the EDA tool.
 
-Different compilation inputs with the same basename, including the
-extension, cause an error listing all conflicting paths in one report.
-Collisions involving a `vlibs` file produce a
-warning and the library search order is preserved. The check covers files
-listed explicitly in `vlibs` and `.sv` and `.v` files directly inside
-`vlibs` directories. Multiple references to the same resolved file count once.
+Distinct paths can share a filename in compilation inputs or Verilog
+libraries. Repeated paths appear once in the source list.
 
 Declare design tops in `targets.<mode>.tops`. A hard macro or compiled memory
 publishes one logical design top across the resolved `synth`, `fpga`, and

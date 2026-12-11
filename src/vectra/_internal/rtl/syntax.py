@@ -10,7 +10,7 @@ from ...api.errors import InvalidPackage
 
 # Keep literals and escaped identifiers intact, and skip macro definitions including continuations.
 _TOKENS = re.compile(
-    r"(?P<skip>//[^\n]*|/\*[\s\S]*?\*/|\x60define\b(?:\\[\s\S]|[^\\\n])*)"
+    r"(?P<skip>//[^\n]*|/\*[\s\S]*?\*/)|(?P<define>\x60define\b(?:\\[\s\S]|[^\\\n])*)"
     r'|\(\*[\s\S]*?\*\)|"(?:\\[\s\S]|[^"\\])*"|\\\S+|\x60?[A-Za-z_$][A-Za-z0-9_$]*|::|\S'
 )
 _IDENTIFIER = re.compile(r"(?:[A-Za-z_$][A-Za-z0-9_$]*|\\\S+)")
@@ -23,8 +23,13 @@ def read_source(path: Path) -> str:
         raise InvalidPackage(f"Cannot read RTL source file {path}") from error
 
 
-def source_tokens(text: str) -> Iterator[str]:
-    return (match.group() for match in _TOKENS.finditer(text) if match.lastgroup != "skip")
+def source_tokens(text: str, *, keep_defines: bool = False) -> Iterator[str]:
+    for match in _TOKENS.finditer(text):
+        if match.lastgroup == "define":
+            if keep_defines:
+                yield "`define"
+        elif match.lastgroup != "skip":
+            yield match.group()
 
 
 def unit_name(tokens: Iterator[str]) -> str:

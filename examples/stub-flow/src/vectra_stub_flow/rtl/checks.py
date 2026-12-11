@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from vectra.api.errors import InvalidPackage
 from vectra.api.records import JSON
 from vectra.api.rtl import SourceList
 
@@ -17,10 +18,11 @@ def lint(
 ) -> dict[str, JSON]:
     """Report source files and optional macro abstracts for the lint stub."""
     sources = context.sources(module, target=target, exclude_macros=physical)
+    report = _source_report(sources)
     layouts = context.macro_layouts(sources) if physical else ()
     return {
         "check": "lint",
-        **_source_report(sources),
+        **report,
         "macro_files": [path.name for layout in layouts for path in (layout.liberty, layout.lef)],
     }
 
@@ -35,6 +37,10 @@ def simulate(context: RtlContext, *, module: str | None, target: str) -> dict[st
 
 
 def _source_report(sources: SourceList) -> dict[str, JSON]:
+    if not sources.files and not sources.vlibs:
+        raise InvalidPackage(
+            f"No RTL inputs for target {sources.target!r}. Check its File Sets in sources.yaml."
+        )
     return {
         "tops": list(sources.tops),
         "sources": [file.name for file in sources.files],

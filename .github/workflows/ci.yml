@@ -27,6 +27,23 @@ jobs:
           version: "0.13.4"
       - run: uv sync --frozen
       - run: uv run --frozen pytest --cov=vectra --cov-fail-under=95
+  rtl-corpus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VECTRA_RTL_CORPUS_DIR: rtl-corpus
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.4"
+      - run: uv sync --frozen
+      - run: |
+          uv tool install --no-build "verilator==5.48.0"
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - run: verilator-cli --version
+      - run: bash scripts/fetch-rtl-corpus.sh "$VECTRA_RTL_CORPUS_DIR"
+      - run: uv run --frozen pytest -m rtl_corpus tests/rtl_corpus
   performance:
     runs-on: ubuntu-latest
     timeout-minutes: 20

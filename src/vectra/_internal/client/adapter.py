@@ -6,14 +6,15 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from conan.api.output import ConanOutput  # type: ignore[import-untyped]
+from conan.api.model import RecipeReference  # type: ignore[import-untyped]
 from conan.api.subapi.lockfile import LockfileAPI  # type: ignore[import-untyped]
 from conan.errors import ConanException  # type: ignore[import-untyped]
 
-from ...api.errors import CatalogError, NotFound
+from ...api.errors import CatalogError, InvalidPackage, NotFound
 from ..types import NativeGraph, NativePackage, declared_requirements
 from . import registry, workspace
 from .commands import ConanCommands
+from .output import conan_detail, conan_output
 
 if TYPE_CHECKING:
     from ..recipe import Repository
@@ -21,6 +22,18 @@ if TYPE_CHECKING:
 
 def _require_args(references: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(argument for reference in references for argument in ("--requires", reference))
+
+
+def _unpinned_references(path: Path) -> set[str]:
+    lockfile = LockfileAPI.get_lockfile(lockfile=str(path))
+    contents = lockfile.serialize()
+    unpinned = set()
+    for group in ("requires", "build_requires", "python_requires", "config_requires"):
+        for entry in contents.get(group, ()):
+            reference = RecipeReference.loads(entry if isinstance(entry, str) else entry[0])
+            if not reference.revision:
+                unpinned.add(reference.repr_notime())
+    return unpinned
 
 
 class ConanClient(ConanCommands):
@@ -100,7 +113,7 @@ class ConanClient(ConanCommands):
     def workspace_members(self, directory: Path) -> dict[str, Path]:
         return workspace.workspace_members(self, directory)
 
-    def create_lockfile(self, recipe: Path) -> Path:
+    def create_lockfile(self, recipe: Path, *, update: bool = False) -> Path:
         """Resolve the recipe afresh and write its native lockfile alongside it."""
         output = recipe.with_name("conan.lock")
         self.run(
@@ -110,22 +123,37 @@ class ConanClient(ConanCommands):
             "--lockfile=",
             "--lockfile-out",
             str(output),
-            *(("--update",) if self.remote else ()),
+            *(("--update",) if update else ()),
             *self.source_args,
         )
         return output
 
+    def validate_release_lockfile(self, path: Path) -> None:
+        """Reject dependency entries without a concrete recipe revision."""
+        try:
+            with conan_output():
+                unpinned = _unpinned_references(path)
+        except (ConanException, OSError) as error:
+            raise InvalidPackage(
+                f"Invalid release lockfile {path}: {conan_detail(error)}"
+            ) from error
+        if unpinned:
+            refs = ", ".join(sorted(unpinned))
+            raise InvalidPackage(
+                f"Release lockfile {path} has dependencies without recipe revisions: {refs}. "
+                "Run 'lock' without active editable packages before publishing."
+            )
+
     def save_lockfile(self, graph: NativeGraph, output: Path) -> None:
         """Let Conan create an opaque lockfile from an already resolved graph."""
-        level = ConanOutput.get_output_level()
         try:
-            ConanOutput.set_output_level(ConanOutput.valid_log_levels()["quiet"])
-            lockfile = LockfileAPI.update_lockfile(None, graph, clean=True)
-            LockfileAPI.save_lockfile(lockfile, str(output))
+            with conan_output():
+                lockfile = LockfileAPI.update_lockfile(None, graph, clean=True)
+                LockfileAPI.save_lockfile(lockfile, str(output))
         except (ConanException, OSError) as error:
-            raise CatalogError(f"Could not save dependency lockfile {output}") from error
-        finally:
-            ConanOutput.set_output_level(level)
+            raise CatalogError(
+                f"Could not save dependency lockfile {output}: {conan_detail(error)}"
+            ) from error
 
     def export_package(
         self, path: Path, *, lockfile: Path | None = None, output: Path | None = None

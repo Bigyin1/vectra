@@ -112,7 +112,7 @@ top in `targets.synth.tops` and supplies one RTL model.
 
 When the models live on NFS, list their absolute paths in `rtl/sources.yaml`.
 List only the model files you want to embed in `rtl_models`. Leave it empty
-if all models come from NFS. [Models on shared storage](sources-yaml.md#models-on-shared-storage)
+if all models come from NFS. [Paths and include directories](sources-yaml.md#paths-and-include-directories)
 
 ```python
 from vectra_stub_flow.component_recipes import CompiledMemoryRecipe
@@ -172,20 +172,19 @@ uv pip install --no-deps -e examples/stub-flow
 source .venv/bin/activate
 ```
 
-Use a Conan home with a configured remote. When several remotes are enabled,
-pass `--remote <name>` before the command. Run `lock` once the recipe's inputs
-are available and commit the resulting `conan.lock` alongside the recipe.
-From a recipe directory, omit the path to use `./conanfile.py`.
+Configure a Conan home and a remote for the example. See the
+[CLI reference](cli.md) for workspace, dependency inspection, and logging
+options. Create and commit each recipe's lockfile before running the stages.
 
 ```sh
 vectra-stub-rtl lock
 vectra-stub-be lock examples/stub-flow/projects/soc/backend/synth/conanfile.py
 ```
 
-`lock` runs Conan's `lock create` with the Flow's Conan home, default profiles,
-and selected remote. It resolves the recipe afresh and writes `conan.lock`
-next to it. A configured remote is checked for current revisions. A Flow can
-register the same command with `vectra.tools.cli.add_lock_command(app)`.
+RTL `lint` and `simulate` require compilation files or Verilog libraries.
+Before publishing a Git-backed soft IP, the RTL CLI resolves its `default`
+target with the selected Conan options and EDA vendor. Publication requires
+exact recipe revisions for dependencies recorded in the lockfile.
 
 Publish the technology library first, then prepare the SRAM lockfiles so they
 pin its published revision. The technology example uses `track_sources = True`.
@@ -212,9 +211,9 @@ backend stages of SoC, publish the shared Tcl package with
 
 | CLI | Commands |
 |---|---|
-| `vectra-stub-rtl` | `lock`, `publish`, `lint`, `simulate`, `sources` |
-| `vectra-stub-dft` | `lock`, `dft-rtl`, `scan-tcl`, `dft-sim`, `lint` |
-| `vectra-stub-be` | `lock`, `synth`, `route`, `lint` |
+| `vectra-stub-rtl` | `lock`, `tree`, `publish`, `lint`, `simulate`, `compile-inputs` |
+| `vectra-stub-dft` | `lock`, `tree`, `dft-rtl`, `scan-tcl`, `dft-sim`, `lint` |
+| `vectra-stub-be` | `lock`, `tree`, `synth`, `route`, `lint` |
 | `vectra-stub-workspace` | `open`, `add`, `list`, `remove`, `init` |
 
 DFT and backend stage commands run locally by default. Each run gets a

@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
 from subprocess import SubprocessError
 from typing import TYPE_CHECKING
 
-from ...api._rtl_configuration import BuildContext
+from ...api._rtl_configuration import BuildContext, RtlTarget
 from ...api.errors import InvalidPackage
 from ...api.recipes import RtlRecipe
 from ...api.records import Record, Ref
@@ -35,6 +35,8 @@ from .tops import discover_testbench_tops, validate_tops
 if TYPE_CHECKING:
     from ...api.recipes import PackageRecipe
 
+log = logging.getLogger(__name__)
+
 
 def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     graph: Graph,
@@ -46,14 +48,16 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     recipe: PackageRecipe | None = None,
 ) -> SourceList:
     sources = _collect_sources(graph, target, context, exclude_macros=exclude_macros, recipe=recipe)
-    if top is None:
-        return sources
-    if recipe is None and _is_macro_primary(graph.record) and sources.tops != (top,):
-        fixed_top = sources.tops[0]
-        raise InvalidPackage(
-            f"Hard macro or compiled memory {graph.root_ref} fixes RTL top {fixed_top!r}"
-        )
-    return replace(sources, tops=(top,))
+    if top is not None:
+        if recipe is None and _is_macro_primary(graph.record) and sources.tops != (top,):
+            fixed_top = sources.tops[0]
+            raise InvalidPackage(
+                f"Hard macro or compiled memory {graph.root_ref} fixes RTL top {fixed_top!r}"
+            )
+        sources = replace(sources, tops=(top,))
+    if sources.tops:
+        log.info("Selected RTL tops: %s", ", ".join(sources.tops))
+    return sources
 
 
 def resolve_testbenches(
@@ -63,6 +67,7 @@ def resolve_testbenches(
     names = (module,) if module is not None else sources.tops
     if not names:
         raise InvalidPackage(f"Select a testbench top for {graph.root_ref}")
+    log.info("Selected testbenches: %s", ", ".join(names))
     return {name: replace(sources, tops=(name,)) for name in names}
 
 
@@ -74,7 +79,16 @@ def _collect_sources(
     exclude_macros: bool,
     recipe: PackageRecipe | None,
 ) -> SourceList:
+    log.info(
+        "Collecting RTL sources for %s (target %s, EDA vendor %s)",
+        graph.root_ref,
+        target if target is not None else RtlTarget.DEFAULT,
+        context.eda_vendor or "default",
+    )
     dependencies, macros = _rtl_dependencies(graph, exclude_macros=exclude_macros)
+    log.debug(
+        "Selected %d RTL dependencies (exclude macros: %s)", len(dependencies), exclude_macros
+    )
     materialized = _fetch_sources(graph, dependencies, include_root=recipe is None)
     root = (
         _declared_sources(graph, materialized[graph.root_ref], target)
@@ -82,7 +96,14 @@ def _collect_sources(
         else _working_sources(recipe, target)
     )
     selections = _select_sources(graph, materialized, root)
-    return _merge_sources(graph, selections, macros, context)
+    sources = _merge_sources(graph, selections, macros, context)
+    log.info(
+        "Collected RTL inputs (files=%d, include directories=%d, Verilog libraries=%d)",
+        len(sources.files),
+        len(sources.incdirs),
+        len(sources.vlibs),
+    )
+    return sources
 
 
 def _select_sources(
@@ -140,11 +161,16 @@ def _merge_sources(
     project = selections[graph.root_ref]
     resolved = {}
     for ref, selection in selections.items():
+        log.debug(
+            "RTL inputs for %s: target %s, file sets %s",
+            ref,
+            selection.configuration.name,
+            ", ".join(selection.configuration.filesets),
+        )
         sources = selection.resolve(ref, graph.options(ref), context)
         if selection.fixed_top is not None or selection.configuration.definition.tops is not None:
             validate_tops(sources, ref, selection.root / SOURCES_MANIFEST)
         resolved[ref] = sources
-    _validate_unique_filenames(resolved)
     blocks = resolved.values()
     return SourceList(
         files=tuple(dict.fromkeys(path for block in blocks for path in block.files)),
@@ -161,54 +187,6 @@ def _merge_sources(
     )
 
 
-def _validate_unique_filenames(blocks: Mapping[Ref, SourceList]) -> None:
-    filenames: dict[str, tuple[Ref, Path]] = {}
-    compiled = ((ref, path) for ref, sources in blocks.items() for path in sources.files)
-    duplicates = "\n".join(_filename_conflicts(compiled, filenames))
-    if duplicates:
-        raise InvalidPackage(
-            f"{duplicates}\nSelect distinct filenames with File Sets in sources.yaml."
-        )
-
-    libraries = (
-        (ref, path)
-        for ref, sources in blocks.items()
-        for path in _library_source_files(sources.vlibs)
-    )
-    for duplicate in _filename_conflicts(libraries, filenames):
-        logging.getLogger(__name__).warning("%s", duplicate)
-
-
-def _filename_conflicts(
-    files: Iterable[tuple[Ref, Path]], filenames: dict[str, tuple[Ref, Path]]
-) -> Iterator[str]:
-    reported: set[tuple[str, Path]] = set()
-    for ref, path in files:
-        previous_ref, previous_path = filenames.setdefault(path.name, (ref, path))
-        if path == previous_path:
-            continue
-        resolved = path.resolve()
-        key = (path.name, resolved)
-        if resolved != previous_path.resolve() and key not in reported:
-            reported.add(key)
-            yield (
-                f"Duplicate RTL filename {path.name!r}: "
-                f"{previous_ref} ({previous_path}) and {ref} ({path})"
-            )
-
-
-def _library_source_files(libraries: tuple[Path, ...]) -> Iterator[Path]:
-    for path in libraries:
-        if path.is_file():
-            yield path
-            continue
-        yield from sorted(
-            candidate
-            for candidate in path.iterdir()
-            if candidate.suffix.lower() in HDL_SUFFIXES and candidate.is_file()
-        )
-
-
 def _merge_defines(groups: Mapping[Ref, tuple[str, ...]]) -> tuple[str, ...]:
     origins: dict[str, Ref] = {}
     for ref, definitions in groups.items():
@@ -221,9 +199,7 @@ def _merge_defines(groups: Mapping[Ref, tuple[str, ...]]) -> tuple[str, ...]:
     for name, definitions_for_name in variants.items():
         if len(definitions_for_name) > 1:
             details = ", ".join(f"{value!r} ({origins[value]})" for value in definitions_for_name)
-            logging.getLogger(__name__).warning(
-                "Conflicting RTL definitions for %s: %s", name, details
-            )
+            log.warning("Conflicting RTL definitions for %s: %s", name, details)
     return tuple(origins)
 
 
@@ -387,7 +363,7 @@ class _SourceSelection:
         for name in self.configuration.filesets:
             definition = self.manifest.filesets.get(name) or FileSet()
             selectors = definition.selected(options, context, f"{ref}, File Set {name!r}")
-            result[name] = resolve_fileset(paths, definition, selectors)
+            result[name] = resolve_fileset(paths, definition, selectors, name=name)
         return result
 
 
