@@ -1,0 +1,4 @@
+filesets:
+  rtl:
+    add: ["src/*.sv"]
+    incdirs: [include]

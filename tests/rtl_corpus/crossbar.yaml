@@ -1,0 +1,8 @@
+filesets:
+  bench:
+    add: [axi_synth_bench.sv]
+
+targets:
+  lint:
+    filesets: [bench]
+    tops: [synth_axi_lite_xbar]

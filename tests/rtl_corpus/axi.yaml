@@ -1,0 +1,10 @@
+filesets:
+  rtl:
+    add: ["src/*.sv"]
+    exclude:
+      - src/axi_chan_compare.sv
+      - src/axi_dumper.sv
+      - src/axi_fifo_delay_dyn.sv
+      - src/axi_sim_mem.sv
+      - src/axi_test.sv
+    incdirs: [include]

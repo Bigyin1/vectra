@@ -37,6 +37,26 @@ mkdir -p .benchmarks
 uv run --frozen pytest tests/performance -m performance --benchmark-json=.benchmarks/results.json
 ```
 
+## RTL corpus
+
+The `rtl-corpus` CI job tests pinned revisions of PULP AXI and common_cells
+with Verilator. The test publishes both through a temporary Conan registry,
+resolves the crossbar's RTL inputs in a fresh cache, and elaborates the
+upstream two-port AXI-Lite crossbar configuration. It checks dependency
+ordering, SystemVerilog package ordering, and target-specific inputs.
+
+With Verilator installed, run the same check locally.
+
+```sh
+bash scripts/fetch-rtl-corpus.sh
+uv run --frozen pytest tests/test_rtl_corpus.py
+```
+
+The fetch script places the upstream checkouts in the Git-ignored
+`rtl-corpus/` directory. The regular test suite skips the corpus test when
+this directory is absent. To use checkouts in another directory, set
+`VECTRA_RTL_CORPUS_DIR` to that directory.
+
 ## Source schema
 
 Regenerate the editor schema after changing the `sources.yaml` model.

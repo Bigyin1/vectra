@@ -12,3 +12,4 @@ dist/
 
 .benchmarks/
 .build/
+rtl-corpus/
