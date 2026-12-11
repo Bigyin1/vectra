@@ -40,7 +40,7 @@ jobs:
       - run: uv sync --frozen
       - run: sudo apt-get update && sudo apt-get install -y verilator
       - run: bash scripts/fetch-rtl-corpus.sh "$VECTRA_RTL_CORPUS_DIR"
-      - run: uv run --frozen pytest tests/test_rtl_corpus.py
+      - run: uv run --frozen pytest -m rtl_corpus tests/rtl_corpus
   performance:
     runs-on: ubuntu-latest
     timeout-minutes: 20

@@ -80,5 +80,6 @@ markers = [
     "performance: opt-in public API timing and operation budgets",
     "conan: uses the real Conan command API in isolated caches",
     "conan_remote: uses an owned temporary Conan server",
+    "rtl_corpus: opt-in real RTL designs requiring fetched sources and Verilator",
 ]
-addopts = "-ra -m 'not performance'"
+addopts = "-ra -m 'not performance and not rtl_corpus'"

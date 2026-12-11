@@ -27,7 +27,7 @@ uv build
 Tests use separate Conan homes and temporary servers on local ports. CI
 requires 95% coverage across the unit and integration suites. To run only the
 tests marked as registry integration tests, run
-`uv run --frozen pytest -m conan_remote`.
+`uv run --frozen pytest -m 'conan_remote and not rtl_corpus'`.
 
 The performance suite measures SDK overhead and checks Conan operation counts.
 CI uploads its JSON report as the `api-performance` artifact.
@@ -39,22 +39,29 @@ uv run --frozen pytest tests/performance -m performance --benchmark-json=.benchm
 
 ## RTL corpus
 
-The `rtl-corpus` CI job tests pinned revisions of PULP AXI and common_cells
-with Verilator. The test publishes both through a temporary Conan registry,
-resolves the crossbar's RTL inputs in a fresh cache, and elaborates the
-upstream two-port AXI-Lite crossbar configuration. It checks dependency
-ordering, SystemVerilog package ordering, and target-specific inputs.
+Tests in `tests/rtl_corpus/` use the `rtl_corpus` marker. The dedicated
+`rtl-corpus` CI job runs them with Verilator.
+
+- The AXI-Lite crossbar test publishes pinned PULP AXI and common_cells releases
+  through a temporary Conan registry, resolves their RTL in a fresh cache, and
+  elaborates the upstream crossbar with two ports. It checks dependency
+  ordering, SystemVerilog packages, and target-specific inputs.
+- The CVA6 test uses the RV64 configuration in the PULP EDA Benchmarks 0.2.0
+  RTL archive. It splits the release filelist into a CVA6 project and four
+  Conan packages for AXI, common_cells, CVFPU and its divide/square-root unit.
+  Vectra resolves the shared dependencies once, moves a deliberately reordered
+  config package before its users, and supplies all 196 RTL inputs to Verilator.
 
 With Verilator installed, run the same check locally.
 
 ```sh
 bash scripts/fetch-rtl-corpus.sh
-uv run --frozen pytest tests/test_rtl_corpus.py
+uv run --frozen pytest -m rtl_corpus tests/rtl_corpus
 ```
 
-The fetch script places the upstream checkouts in the Git-ignored
-`rtl-corpus/` directory. The regular test suite skips the corpus test when
-this directory is absent. To use checkouts in another directory, set
+The fetch script places the upstream checkouts and verified benchmark archive
+contents in the Git-ignored `rtl-corpus/` directory. The regular test suite
+excludes the `rtl_corpus` marker. To use checkouts in another directory, set
 `VECTRA_RTL_CORPUS_DIR` to that directory.
 
 ## Source schema
