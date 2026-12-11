@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, replace
-from itertools import chain
+from itertools import chain, pairwise
 from typing import TYPE_CHECKING
 
 import networkx as nx  # type: ignore[import-untyped]
@@ -55,29 +55,45 @@ class _Ordering:
             path: index for index, block in enumerate(blocks) for path in block.files
         }
         self.regions = _regions(blocks, barriers)
-        self.explicit = {
-            path: index
-            for index, path in enumerate(chain.from_iterable(block.explicit for block in blocks))
-        }
+        self.dependencies = {path for block in blocks if block.dependency for path in block.files}
+        self.explicit: set[Path] = set()
         self.graph = nx.DiGraph()
         self.graph.add_nodes_from(sources.files)
+        for block in blocks:
+            if block.dependency:
+                continue
+            literals = tuple(path for path in block.explicit if path in self.graph)
+            self.explicit.update(literals)
+            for first, second in pairwise(literals):
+                reason = f"explicit order puts {first} before {second}"
+                self._add(first, second, reason)
 
     def add(self, edge: _Edge) -> None:
-        first, second = edge.before.owner, edge.after.owner
+        self._add(edge.before.owner, edge.after.owner, edge.describe())
+
+    def _add(self, first: Path, second: Path, reason: str) -> None:
         if first == second:
             return
-        before, after = self.regions[first], self.regions[second]
-        if before > after:
+        if self.regions[first] > self.regions[second]:
+            if first in self.dependencies or second in self.dependencies:
+                raise InvalidPackage(
+                    f"Single-unit order conflicts with the resolved dependency order: {reason}. "
+                    "Correct the source order in the originating component."
+                )
             raise InvalidPackage(
-                "Single-unit order conflicts with component order or a compiler directive in "
-                f"{edge.describe()}. Set the order explicitly."
+                f"Single-unit order conflicts with a component boundary or compiler directive: "
+                f"{reason}. Check the explicit order in sources.yaml."
             )
         if not self.graph.has_edge(first, second):
-            self.graph.add_edge(first, second, reason=edge.describe())
+            self.graph.add_edge(first, second, reason=reason)
 
     def constrained(self, first: Path, second: Path) -> bool:
-        return self.components[first] != self.components[second] or (
-            nx.has_path(self.graph, first, second) or nx.has_path(self.graph, second, first)
+        return (
+            self.components[first] != self.components[second]
+            or first in self.dependencies
+            or (first in self.explicit and second in self.explicit)
+            or nx.has_path(self.graph, first, second)
+            or nx.has_path(self.graph, second, first)
         )
 
     def files_in_order(self) -> tuple[Path, ...]:
@@ -96,7 +112,8 @@ class _Ordering:
             ]
             cycle = "\n".join(reasons)
             raise InvalidPackage(
-                f"Cycle in single-unit order\n{cycle}\nSet the order explicitly."
+                f"Cycle in single-unit order\n{cycle}\n"
+                "Check the dependencies and reorder the explicit paths in sources.yaml."
             ) from error
         return tuple(
             nx.lexicographical_topological_sort(
@@ -127,7 +144,7 @@ def _regions(blocks: tuple[SourceOrderBlock, ...], barriers: frozenset[Path]) ->
     region = 0
     for block in blocks:
         for path in block.files:
-            if path in barriers:
+            if block.dependency or path in barriers:
                 region += 1
                 regions[path] = region
                 region += 1
@@ -230,23 +247,6 @@ def _required_macros(sources: SourceList, inventory: MacroInventory) -> dict[_Ma
     return edges
 
 
-def _macro_constraints(
-    ordering: _Ordering, interactions: list[_MacroInteraction], repairs: set[_MacroKey]
-) -> list[_MacroInteraction]:
-    unresolved = []
-    for name, first, second in interactions:
-        if (name, first.owner, second.owner) in repairs and not second.conditional:
-            continue
-        if first.owner in ordering.explicit and second.owner in ordering.explicit:
-            before, after = sorted(
-                (first, second), key=lambda location: ordering.explicit[location.owner]
-            )
-            ordering.add(_Edge(before, after, f"explicit order affects macro {name}"))
-        else:
-            unresolved.append((name, first, second))
-    return unresolved
-
-
 def _report_ambiguity(interactions: list[_MacroInteraction]) -> None:
     if interactions:
         name, first, second = interactions[0]
@@ -333,8 +333,13 @@ def _active_includes(compilation: _Compilation) -> set[Path]:
 def _possible_include_only(sources: SourceList, inventory: MacroInventory) -> set[Path]:
     if not sources._order:
         return set()
-    explicit = {path for block in sources._order for path in block.explicit}
-    candidates = {path for path in sources.files if path.suffix in HEADER_SUFFIXES} - explicit
+    candidates = {
+        path
+        for block in _blocks(sources)
+        if not block.dependency
+        for path in set(block.files) - set(block.explicit)
+        if path.suffix in HEADER_SUFFIXES
+    }
     if not candidates:
         return set()
     # A header reached only from another header can still be include-only when
@@ -380,7 +385,7 @@ def _discover_headers(sources: SourceList) -> tuple[SourceList, dict[Path, int]]
         for header in chain.from_iterable(search.files() for search in block.header_searches):
             incdirs[header.parent.resolve()] = None
             path = header.resolve()
-            if path not in owned:
+            if not block.dependency and path not in owned:
                 candidates.setdefault(path, index)
     return replace(sources, incdirs=tuple(incdirs)), candidates
 
@@ -393,10 +398,16 @@ def _required_headers(
 ) -> set[Path]:
     if not candidates:
         return set()
+    target_files = {
+        path for block in _blocks(sources) if not block.dependency for path in block.files
+    }
     missing = {
         name
         for item in compilation.model.getAllDiagnostics()
-        if (name := _missing_macro(item)) is not None and name not in inventory.writes
+        if (name := _missing_macro(item)) is not None
+        and name not in inventory.writes
+        and (location := compilation.location(item.location)) is not None
+        and location.owner in target_files
     }
     if not missing:
         return set()
@@ -443,8 +454,14 @@ def _prepare_header_order(
     sources: SourceList,
 ) -> tuple[SourceList, _Compilation, MacroInventory, int]:
     sources, candidates = _discover_headers(sources)
-    original = _compile_inputs(sources)
     inventory = scan_macros(sources)
+    # Honor the literal sequence before preprocessing. A compiler directive
+    # found only by enumeration still bounds where files may move.
+    literals = {path for block in sources._order for path in block.explicit}
+    authored = _Ordering(sources, inventory.barriers - literals).files_in_order()
+    if authored != sources.files:
+        sources = _with_order(sources, authored)
+    original = _compile_inputs(sources)
     promoted = _promote_headers(sources, original, inventory, candidates)
     if promoted is sources:
         return sources, original, inventory, 0
@@ -460,7 +477,13 @@ def order_inputs(sources: SourceList) -> SourceList:
     if removed:
         inventory = scan_macros(selected)
 
-    result, final = _order_selected(selected, compiled, inventory, remaining=_MAX_TRIALS - trials)
+    result, final = _repair_inputs(
+        selected,
+        compiled,
+        inventory,
+        _required_macros(selected, inventory),
+        remaining=_MAX_TRIALS - trials,
+    )
     if removed:
         _verify_header_roles(sources, original, final, removed)
     return result
@@ -477,23 +500,6 @@ def _verify_header_roles(
         )
     if not _compilation_errors(original.driver, original.model, sources, report_omissions=False):
         _verify_design(original, final)
-
-
-def _order_selected(
-    sources: SourceList, original: _Compilation, inventory: MacroInventory, *, remaining: int
-) -> tuple[SourceList, _Compilation]:
-    interactions = _macro_interactions(inventory)
-    canonical = _Ordering(sources, inventory.barriers)
-    repairs = _required_macros(sources, inventory)
-    _macro_constraints(canonical, interactions, set(repairs))
-    ordered = canonical.files_in_order()
-    # A glob can encounter a file before its explicit occurrence in add.
-    # Use the authored macro order as the baseline in that case.
-    if ordered != sources.files:
-        sources = _with_order(sources, ordered)
-        original = _compile_inputs(sources)
-        remaining -= 1
-    return _repair_inputs(sources, original, inventory, repairs, remaining=remaining)
 
 
 def _repair_inputs(
@@ -540,11 +546,11 @@ def _order_trial(
     ordering = _Ordering(sources, inventory.barriers)
     for edge in chain(repairs.values(), _imports(compiled)):
         ordering.add(edge)
-    pending = _macro_constraints(ordering, interactions, set(repairs))
     ambiguous = [
         (name, first, second)
-        for name, first, second in pending
-        if not ordering.constrained(first.owner, second.owner)
+        for name, first, second in interactions
+        if (second.conditional or (name, first.owner, second.owner) not in repairs)
+        and not ordering.constrained(first.owner, second.owner)
     ]
     return ordering.files_in_order(), ambiguous
 

@@ -186,7 +186,7 @@ def test_fabric_prelude_respects_authored_macro_order(tmp_path: Path, *, authore
         width: "`define FABRIC_WIDTH 8\n",
     }
     add = (
-        (enable, select, "rtl/**/*.sv", _CONFIG, width)
+        (enable, select, "rtl/**/*.sv", _CONFIG, "configuration/width*.svh")
         if authored
         else ("configuration/*.svh", "rtl/**/*.sv", _CONFIG)
     )

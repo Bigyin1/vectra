@@ -21,11 +21,12 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class SourceOrderBlock:
-    """One component's inputs and literal file paths in manifest order."""
+    """A component's inputs, authored sequence, and dependency status."""
 
     files: tuple[Path, ...]
     explicit: tuple[Path, ...]
     header_searches: tuple[HeaderSearch, ...] = field(default=(), repr=False, compare=False)
+    dependency: bool = False
 
 
 @dataclass(frozen=True)

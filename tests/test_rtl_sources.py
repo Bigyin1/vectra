@@ -324,7 +324,9 @@ def test_single_unit_keeps_first_component_ownership_after_deduplication(
     inputs = rtl.source_list(catalog, locked_recipe(catalog, path), single_unit=True)
     assert inputs.files == (shared, library / "library.sv", root / "top.sv")
     assert inputs._order == (
-        rtl.SourceOrderBlock((shared, library / "library.sv"), (library / "library.sv",)),
+        rtl.SourceOrderBlock(
+            (shared, library / "library.sv"), (library / "library.sv",), dependency=True
+        ),
         rtl.SourceOrderBlock((root / "top.sv",), (root / "top.sv",)),
     )
 

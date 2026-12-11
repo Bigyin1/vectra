@@ -215,7 +215,11 @@ def _merge_sources(
         excluded_files=tuple(excluded),
         _omitted_filesets=tuple(item for block in blocks for item in block._omitted_filesets),
         _order=(
-            _merge_source_order(order for block in blocks for order in block._order)
+            _merge_source_order(
+                replace(order, dependency=(ref != graph.root_ref))
+                for ref, block in resolved.items()
+                for order in block._order
+            )
             if single_unit
             else ()
         ),
@@ -229,7 +233,7 @@ def _merge_source_order(blocks: Iterable[SourceOrderBlock]) -> tuple[SourceOrder
         files = tuple(path for path in block.files if path not in seen)
         if files or block.header_searches:
             explicit = tuple(path for path in block.explicit if path not in seen)
-            order.append(SourceOrderBlock(files, explicit, block.header_searches))
+            order.append(replace(block, files=files, explicit=explicit))
             seen.update(files)
     return tuple(order)
 

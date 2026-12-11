@@ -45,12 +45,8 @@ targets:
 
 @pytest.mark.parametrize(
     ("add", "extension"),
-    [
-        (("a_consumer.sv", "z_defines.sv", "top.sv"), "sv"),
-        (("a_consumer.svh", "z_defines.svh", "top.sv"), "svh"),
-        (("*.sv",), "sv"),
-    ],
-    ids=("literal-sources", "literal-headers", "glob"),
+    [(("*.sv",), "sv"), (("*.sv*",), "svh")],
+    ids=("source-glob", "header-glob"),
 )
 def test_order_repairs_unique_macro_definition(
     tmp_path: Path, add: tuple[str, ...], extension: str
@@ -78,29 +74,119 @@ def test_order_repairs_unique_macro_definition(
     assert not validate_single_unit(ordered).diagnostics
 
 
-def test_order_follows_macro_errors_through_an_include(tmp_path: Path) -> None:
-    files = write_files(
+@pytest.mark.parametrize("glob_first", [False, True], ids=("literal", "glob-then-literal"))
+@pytest.mark.parametrize(
+    ("provider", "consumer", "name"),
+    [
+        (
+            "`define REQUIRED_WIDTH 4\n",
+            "module top; logic [`REQUIRED_WIDTH-1:0] data; endmodule\n",
+            "REQUIRED_WIDTH",
+        ),
+        (
+            "package config_pkg; typedef logic word_t; endpackage\n",
+            "module top; import config_pkg::*; word_t data; endmodule\n",
+            "config_pkg",
+        ),
+    ],
+    ids=("required-macro", "active-package-import"),
+)
+def test_order_reports_conflicts_with_literal_precedence(
+    tmp_path: Path, provider: str, consumer: str, name: str, *, glob_first: bool
+) -> None:
+    provider_file = "a_provider.sv"
+    consumer_file = "z_top.sv"
+    literal = (consumer_file, provider_file)
+    sources = _project_sources(
         tmp_path,
+        ("*.sv", *literal) if glob_first else literal,
+        {provider_file: provider, consumer_file: consumer},
+    )
+    if glob_first:
+        assert tuple(path.name for path in sources.files) == (provider_file, consumer_file)
+        assert not validate_single_unit(sources).diagnostics
+
+    with pytest.raises(InvalidPackage) as error:
+        order_single_unit(sources)
+
+    detail = str(error.value)
+    assert all(value in detail for value in (provider_file, consumer_file, name))
+    assert any(value in detail.lower() for value in ("explicit", "literal", "declared"))
+
+
+@pytest.mark.parametrize("entry", ["rtl", "rtl/*.sv"], ids=("directory", "glob"))
+def test_order_can_repair_precedence_of_enumerated_files(tmp_path: Path, entry: str) -> None:
+    sources = _project_sources(
+        tmp_path,
+        (entry,),
         {
-            "top.sv": 'module top;\n`include "width.svh"\nendmodule\n',
-            "include/width.svh": "logic [`WIDTH-1:0] data;\n",
-            "wrap.svh": "`define WIDTH `BASE_WIDTH\n",
-            "base.svh": "`define BASE_WIDTH 4\n",
+            "rtl/a_top.sv": "module top; logic [`WIDTH-1:0] data; endmodule\n",
+            "rtl/z_width.sv": "`define WIDTH 4\n",
         },
     )
-    top = files["top.sv"]
-    sources = SourceList(
-        (top, files["wrap.svh"], files["base.svh"]),
-        "synth",
-        tops=("top",),
-        incdirs=(tmp_path / "include",),
+    assert tuple(path.name for path in sources.files) == ("a_top.sv", "z_width.sv")
+
+    ordered = order_single_unit(sources)
+
+    assert tuple(path.name for path in ordered.files) == ("z_width.sv", "a_top.sv")
+    assert not validate_single_unit(ordered).diagnostics
+
+
+def test_order_applies_literal_order_before_header_discovery(tmp_path: Path) -> None:
+    sources = _project_sources(
+        tmp_path,
+        ("*.sv", "z_mode.sv", "a_top.sv"),
+        {
+            "a_top.sv": (
+                "module top;\n`ifndef MODE\nlogic [`OPTIONAL-1:0] data;\n`endif\nendmodule\n"
+            ),
+            "z_mode.sv": "`define MODE\n",
+            "x/optional.svh": "`define OPTIONAL 4\n",
+            "y/optional.svh": "`define OPTIONAL 8\n",
+        },
     )
     assert validate_single_unit(sources).diagnostics
 
     ordered = order_single_unit(sources)
 
-    assert ordered.files[-1] == top
-    assert set(ordered.files[:-1]) == {files["wrap.svh"], files["base.svh"]}
+    assert tuple(path.name for path in ordered.files) == ("z_mode.sv", "a_top.sv")
+    assert not validate_single_unit(ordered).diagnostics
+
+
+def test_order_does_not_move_literals_across_discovered_compiler_directive(tmp_path: Path) -> None:
+    sources = _project_sources(
+        tmp_path,
+        ("*.sv", "z_defs.sv", "a_top.sv"),
+        {
+            "a_top.sv": "module top; endmodule\n",
+            "m_settings.sv": "`default_nettype none\n",
+            "z_defs.sv": "module spare; endmodule\n",
+        },
+    )
+    assert not validate_single_unit(sources).diagnostics
+
+    with pytest.raises(InvalidPackage, match="compiler directive"):
+        order_single_unit(sources)
+
+
+def test_order_follows_macro_errors_through_an_include(tmp_path: Path) -> None:
+    sources = _project_sources(
+        tmp_path,
+        ("*.sv*",),
+        {
+            "top.sv": 'module top;\n`include "width.svh"\nendmodule\n',
+            "include/width.svh": "logic [`WIDTH-1:0] data;\n",
+            "z_wrap.svh": "`define WIDTH `BASE_WIDTH\n",
+            "y_base.svh": "`define BASE_WIDTH 4\n",
+        },
+        incdirs=("include",),
+    )
+    assert validate_single_unit(sources).diagnostics
+
+    ordered = order_single_unit(sources)
+
+    assert ordered.files[-1].name == "top.sv"
+    assert {path.name for path in ordered.files[:-1]} == {"z_wrap.svh", "y_base.svh"}
     assert ordered.incdirs == sources.incdirs
     assert not validate_single_unit(ordered).diagnostics
 
@@ -290,7 +376,10 @@ def test_order_retains_header_with_no_active_include(tmp_path: Path) -> None:
     assert not validate_single_unit(ordered).diagnostics
 
 
-def test_order_discovery_keeps_header_only_components(tmp_path: Path) -> None:
+@pytest.mark.parametrize("textual_include", [True, False], ids=("include", "standalone"))
+def test_order_discovery_keeps_header_only_components(
+    tmp_path: Path, *, textual_include: bool
+) -> None:
     from dataclasses import replace
 
     library = _project_sources(
@@ -299,17 +388,21 @@ def test_order_discovery_keeps_header_only_components(tmp_path: Path) -> None:
         {"include/defs.svh": "`define WIDTH 4\n"},
         tops=(),
     )
+    include = '`include "defs.svh"\n' if textual_include else ""
     top = _project_sources(
         tmp_path / "top",
         ("rtl/*.sv",),
-        {
-            "rtl/top.sv": ('`include "defs.svh"\nmodule top; logic [`WIDTH-1:0] data; endmodule\n'),
-        },
+        {"rtl/top.sv": f"{include}module top; logic [`WIDTH-1:0] data; endmodule\n"},
         incdirs=(),
     )
-    sources = replace(top, _order=(*library._order, *top._order))
+    (library_block,) = library._order
+    sources = replace(top, _order=(replace(library_block, dependency=True), *top._order))
     assert sources.incdirs == ()
     assert not library.files
+    if not textual_include:
+        with pytest.raises(InvalidPackage, match="unknown macro or compiler directive"):
+            order_single_unit(sources)
+        return
 
     ordered = order_single_unit(sources)
 
@@ -387,17 +480,18 @@ def test_order_keeps_explicit_header_even_when_included(tmp_path: Path) -> None:
 def test_order_puts_package_before_active_import(tmp_path: Path) -> None:
     sources = _project_sources(
         tmp_path,
-        ("top.sv", "config_pkg.sv"),
+        ("*.sv",),
         {
-            "top.sv": "module top; import config_pkg::*; word_t value; endmodule\n",
-            "config_pkg.sv": "package config_pkg; typedef logic word_t; endpackage\n",
+            "a_top.sv": "module top; import config_pkg::*; word_t value; endmodule\n",
+            "z_config_pkg.sv": "package config_pkg; typedef logic word_t; endpackage\n",
         },
     )
+    assert sources.files[0].name == "a_top.sv"
 
     ordered = order_single_unit(sources)
 
-    assert tuple(path.name for path in ordered.files) == ("config_pkg.sv", "top.sv")
-    assert tuple(path.name for path in ordered.package_files) == ("config_pkg.sv",)
+    assert tuple(path.name for path in ordered.files) == ("z_config_pkg.sv", "a_top.sv")
+    assert tuple(path.name for path in ordered.package_files) == ("z_config_pkg.sv",)
     assert not validate_single_unit(ordered).diagnostics
 
 
@@ -622,7 +716,7 @@ endpackage
 
     with pytest.raises(InvalidPackage) as error:
         order_single_unit(sources)
-    assert all(name in str(error.value) for name in ("NARROW", "top.sv", "config_pkg.sv"))
+    assert all(name in str(error.value) for name in ("explicit order", "top.sv", "config_pkg.sv"))
 
 
 def test_order_keeps_independent_files_and_composes_with_narrowing(tmp_path: Path) -> None:
@@ -644,3 +738,64 @@ def test_order_keeps_independent_files_and_composes_with_narrowing(tmp_path: Pat
     assert narrowed.files == (files["top.sv"], files["cell_model.sv"])
     assert narrowed.tops == sources.tops
     assert narrowed.defines == sources.defines
+
+
+def test_order_preserves_resolved_dependency_prefix(tmp_path: Path) -> None:
+    from vectra.api.rtl import SourceOrderBlock
+
+    files = write_files(
+        tmp_path,
+        {
+            "dep/first.sv": '`include "defs.svh"\nmodule first; endmodule\n',
+            "dep/defs.svh": "`ifndef GUARD\n`define GUARD\n`define LIB_WIDTH 8\n`endif\n",
+            "dep/second.sv": "module second; endmodule\n",
+            "root/top.sv": (
+                "module top; first a(); second b(); logic [`WIDTH-1:0] data; endmodule\n"
+            ),
+            "root/width.sv": "`define WIDTH 4\n",
+        },
+    )
+    dependency = (files["dep/first.sv"], files["dep/defs.svh"], files["dep/second.sv"])
+    root = (files["root/top.sv"], files["root/width.sv"])
+    sources = SourceList(
+        (*dependency, *root),
+        "synth",
+        tops=("top",),
+        _order=(
+            SourceOrderBlock(dependency, (dependency[-1], dependency[0]), dependency=True),
+            SourceOrderBlock(root, ()),
+        ),
+    )
+
+    ordered = order_single_unit(sources)
+
+    assert ordered.files == (*dependency, *root[::-1])
+    assert not validate_single_unit(ordered).diagnostics
+
+
+def test_order_reports_conflict_with_resolved_dependency_order(tmp_path: Path) -> None:
+    from vectra.api.rtl import SourceOrderBlock
+
+    files = write_files(
+        tmp_path,
+        {
+            "dep/leaf.sv": "module leaf; logic [`WIDTH-1:0] data; endmodule\n",
+            "dep/width.sv": "`define WIDTH 4\n",
+            "root/top.sv": "module top; leaf instance_0(); endmodule\n",
+        },
+    )
+    dependency = (files["dep/leaf.sv"], files["dep/width.sv"])
+    root = (files["root/top.sv"],)
+    sources = SourceList(
+        (*dependency, *root),
+        "synth",
+        tops=("top",),
+        _order=(SourceOrderBlock(dependency, (), dependency=True), SourceOrderBlock(root, root)),
+    )
+
+    with pytest.raises(InvalidPackage) as error:
+        order_single_unit(sources)
+
+    detail = str(error.value)
+    assert "dependency" in detail.lower()
+    assert all(value in detail for value in ("leaf.sv", "width.sv", "WIDTH"))

@@ -50,8 +50,10 @@ def validate_single_unit(sources: SourceList) -> SingleUnitReport:
 def order_single_unit(sources: SourceList) -> SourceList:
     """Resolve a single-unit order from proven dependencies and authored intent.
 
-    Infer include directories where the manifest leaves them open. Add a
-    uniquely required macro header or use textual inclusion for a redundant one.
+    Preserve the resolved dependency prefix and the relative order of
+    literal file paths. Infer include directories where the manifest leaves
+    them open. Add a uniquely required macro header or use textual inclusion
+    for a redundant one.
     Raise InvalidPackage when a compilation or its order cannot be resolved.
     """
     try:

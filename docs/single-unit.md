@@ -93,17 +93,18 @@ resolved values.
   expansion. Vectra also follows simple forwarding macros with unambiguous
   definitions. An active package import establishes precedence when its
   package has a known source file.
-- When two explicitly listed files can change macro state or a conditional
-  branch depending on their order, their relative order in the manifest
-  expresses intent. An inferred dependency that contradicts that intent
-  raises an error. For lists assembled directly in Python, the supplied
-  sequence expresses that intent.
-- The expansion order of globs and directories is a tie-breaker for
-  independent files. When their order can change macro behavior and the
-  graph leaves it open, Vectra reports the macro and both locations.
-  List the relevant files explicitly or use the manual validation step.
-- Vectra preserves component boundaries and the placement of compiler
-  directives that affect a compilation unit. Textual includes contribute
+- The relative order of literal paths in `add` is required. This also
+  applies if a preceding glob already found the same path. For a list
+  assembled directly in Python, the supplied sequence is also required.
+  Conflicting dependencies are reported with the relevant files.
+- Globs and directory entries enumerate files. Their expansion order breaks
+  ties between independent inputs. When several positions would change
+  macro behavior, Vectra reports the macro and both locations. List the
+  relevant files literally to choose their order.
+- Files from dependencies keep their resolved sequence before files from
+  the current target. Inference and header promotion apply to the current
+  target's files. Vectra preserves the placement of compiler directives
+  that affect a compilation unit. Textual includes contribute
   to the file that loads them. A computed include, a directive emitted by
   a macro, or an `undefineall` can require explicit ordering with other
   macro users. Include and Verilog library search order comes from the
