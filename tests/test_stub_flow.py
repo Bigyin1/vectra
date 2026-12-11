@@ -8,7 +8,7 @@ from importlib import import_module
 from pathlib import Path
 from shlex import join
 from shutil import copytree
-from unittest.mock import patch
+from unittest.mock import PropertyMock, patch
 
 import pytest
 import yaml  # type: ignore[import-untyped]
@@ -23,6 +23,7 @@ from tests.fixture_publication import publish, registry_refs
 from tests.helpers import locked_recipe, resolve_published, write_rtl_recipe
 from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
+from vectra._internal.client import ConanClient
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
@@ -131,6 +132,53 @@ def _call(
     data = json.loads(result.stdout)
     assert isinstance(data, dict)
     return data
+
+
+def test_workspace_lint_looks_up_conan_storage_once(
+    stub_clis: dict[str, Typer], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = configured_home(tmp_path / "conan")
+    catalog = Catalog(home)
+    workspace = Workspace(catalog, tmp_path / "conanws.yml")
+    helpers = ("clock", "reset")
+    for name in helpers:
+        directory = tmp_path / name
+        write_rtl_recipe(directory, Ref(f"demo.{name}/1.0"))
+        (directory / f"{name}.sv").write_text(f"module {name}; endmodule\n")
+        (directory / "sources.yaml").write_text(
+            f"filesets: {{rtl: {{add: [{name}.sv]}}}}\ntargets: {{default: {{filesets: [rtl]}}}}\n"
+        )
+        workspace.add(directory)
+
+    requirements = tuple(f"demo.{name}/1.0" for name in helpers)
+    top = tmp_path / "top"
+    recipe = write_rtl_recipe(
+        top, Ref("demo.top/1.0"), f"    requires_packages = {requirements!r}\n"
+    )
+    (top / "top.sv").write_text("module top; endmodule\n")
+    (top / "sources.yaml").write_text(
+        "filesets: {rtl: {add: [top.sv]}}\ntargets: {lint: {filesets: [rtl], tops: [top]}}\n"
+    )
+    monkeypatch.chdir(top)
+    locked_recipe(catalog, recipe)
+
+    with (
+        patch.object(
+            ConanClient,
+            "cache_directory",
+            new_callable=PropertyMock,
+            return_value=catalog._client.cache_directory,
+        ) as cache,
+        trace_operations() as trace,
+    ):
+        result = _call(stub_clis["rtl"], home, "lint")
+
+    sources = result["sources"]
+    assert isinstance(sources, list)
+    assert sorted(sources) == ["clock.sv", "reset.sv", "top.sv"]
+    assert [command[:2] for command in trace.commands] == [("graph", "info")]
+    assert trace.source_clones == 0
+    cache.assert_called_once()
 
 
 def _publish_route(

@@ -81,8 +81,12 @@ class Graph:
             for ref, recipe in self._recipes.items()
             if recipe.is_editable
         }
+        if not self._fetched:
+            return
+
+        cache_directory = self._client.cache_directory
         if any(
-            record.source is not None and record.source.is_relative_to(self._client.cache_directory)
+            record.source is not None and record.source.is_relative_to(cache_directory)
             for record in self._fetched.values()
         ):
             raise InvalidPackage("Working package sources point into package storage")
