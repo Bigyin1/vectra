@@ -250,30 +250,15 @@ def resolve_fileset(
         )
     )
     files = tuple(dict.fromkeys(_source_files(paths, additions, excluded)))
-    incdirs = _fileset_incdirs(paths, additions, excluded=excluded, selected=selected)
+    include_entries = (entry for item in selected for entry in item.incdirs or ())
+    incdirs = _include_dirs(paths, include_entries)
     library_entries = (entry for item in selected for entry in item.vlibs)
     libraries = _library_paths(paths, library_entries, excluded)
     return FileInputs(files, incdirs, tuple(dict.fromkeys(libraries)))
 
 
-def _fileset_incdirs(
-    paths: SourcePaths,
-    additions: tuple[_PathMatch, ...],
-    *,
-    excluded: Set[Path],
-    selected: tuple[FileSelection, ...],
-) -> tuple[Path, ...]:
-    explicit = [item.incdirs for item in selected if item.incdirs is not None]
-    if explicit:
-        dirs = _include_dirs(paths, (entry for group in explicit for entry in group))
-    else:
-        headers = _header_files(paths, additions, excluded)
-        dirs = tuple(path.parent for path in headers)
-    return tuple(dict.fromkeys(dirs))
-
-
 def _include_dirs(paths: SourcePaths, entries: Iterable[str]) -> tuple[Path, ...]:
-    directories = tuple(paths.resolve(entries, glob_filter=Path.is_dir))
+    directories = tuple(dict.fromkeys(paths.resolve(entries, glob_filter=Path.is_dir)))
     if any(not path.is_dir() for path in directories):
         raise InvalidPackage(f"Include paths must be directories in {paths.root}")
     return directories
@@ -291,49 +276,6 @@ def _library_paths(
         if not (path.is_dir() or path.is_file()):
             raise InvalidPackage(f"Verilog libraries must be files or directories in {paths.root}")
         yield path
-
-
-def _header_files(
-    paths: SourcePaths, additions: tuple[_PathMatch, ...], excluded: Set[Path]
-) -> Iterable[Path]:
-    """Find headers in selected trees and alongside selected HDL files."""
-    if not additions:
-        return
-    implicit_exclusions = excluded | paths.ignored
-    explicit_headers = {
-        addition.path
-        for addition in additions
-        if addition.explicit
-        and addition.path.suffix in HEADER_SUFFIXES
-        and _kept(addition.path, excluded)
-    }
-    for directory, recursive in _header_scopes(additions, excluded, implicit_exclusions).items():
-        candidates = (
-            _walk_files(directory, implicit_exclusions) if recursive else directory.iterdir()
-        )
-        yield from sorted(
-            path
-            for path in candidates
-            if path.suffix in HEADER_SUFFIXES
-            and (_kept(path, implicit_exclusions) or path in explicit_headers)
-            and path.is_file()
-        )
-
-
-def _header_scopes(
-    additions: Iterable[_PathMatch], excluded: Set[Path], implicit_exclusions: Set[Path]
-) -> dict[Path, bool]:
-    scopes: dict[Path, bool] = {}
-    for addition in additions:
-        path = addition.path
-        if not _kept(path, excluded if addition.explicit else implicit_exclusions):
-            continue
-        if path.is_dir():
-            if _kept(path, implicit_exclusions):
-                scopes[path] = True
-        elif _hdl_file(path, include_headers=True):
-            scopes.setdefault(path.parent, False)
-    return scopes
 
 
 def _source_files(

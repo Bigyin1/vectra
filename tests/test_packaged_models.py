@@ -15,6 +15,7 @@ from tests.sandbox import Sandbox
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
+from vectra.api.recipes import PackageRecipe
 from vectra.api.records import ComponentKind, Ref
 from vectra.api.rtl import RtlPackage, source_list
 from vectra.api.workspace import Workspace
@@ -94,6 +95,63 @@ def test_external_library_models_participate_in_the_source_list(
     (shared / "stdcells.sv").unlink()
     with pytest.raises(InvalidPackage, match=r"Missing source path.*shared/stdcells\.sv"):
         source_list(reader, project, "top", target="synth")
+
+
+@pytest.mark.conan_remote
+@pytest.mark.parametrize("editable", [False, True], ids=["published", "partial-workspace"])
+def test_rtl_batches_git_sources_and_packaged_models(
+    conan_server: LocalServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, editable: bool
+) -> None:
+    env = Sandbox(conan_server, tmp_path / "inputs")
+    fileset = "filesets: {rtl: {add: [%s]}}\ntargets: {default: {filesets: [rtl]}}\n"
+    soft = env.publish(
+        env.package(
+            Ref("demo.shared/1.0"),
+            sources={
+                "sources.yaml": fileset % "shared.sv",
+                "shared.sv": "module shared; endmodule\n",
+            },
+        )
+    )
+    library = env.package(_TECH, files={"rtl/cells.sv": "module cells; endmodule\n"})
+    library.component_kind = ComponentKind.TECHLIB
+    env.publish(library)
+
+    requirements: tuple[str, ...] = (str(soft.ref.without_revision()), str(_TECH))
+    root = tmp_path / "project"
+    if editable:
+        local = Ref("demo.local/1.0")
+        write_rtl_recipe(tmp_path / "local", local)
+        write_files(
+            tmp_path / "local",
+            {"sources.yaml": fileset % "local.sv", "local.sv": "module local_design; endmodule\n"},
+        )
+        Workspace(env.catalog, root / "conanws.yml").add(tmp_path / "local")
+        requirements += (str(local),)
+
+    recipe = write_rtl_recipe(
+        root, Ref("demo.top/1.0"), f"    requires_packages = {requirements!r}\n"
+    )
+    write_files(root, {"sources.yaml": fileset % "top.sv", "top.sv": "module top; endmodule\n"})
+    monkeypatch.chdir(root)
+    project = locked_recipe(env.catalog, recipe)
+    _check_rtl_fetches(env.new_catalog(), project, editable=editable)
+
+
+def _check_rtl_fetches(reader: Catalog, project: PackageRecipe, *, editable: bool) -> None:
+    with trace_operations() as cold:
+        sources = source_list(reader, project)
+    with trace_operations() as warm:
+        assert source_list(reader, project) == sources
+
+    expected = {"top.sv", "shared.sv", "cells.sv"}
+    if editable:
+        expected.add("local.sv")
+    assert {path.name for path in sources.files} == expected
+    assert cold.source_clones == 1
+    assert warm.source_clones == warm.recipe_downloads == warm.package_downloads == 0
+    for trace in (cold, warm):
+        assert [command[0] for command in trace.commands] == ["graph", "install"]
 
 
 @pytest.mark.conan_remote
@@ -244,7 +302,7 @@ def test_external_memory_model_with_a_manifest(
     manifest = path.parent / "rtl/sources.yaml"
     manifest.parent.mkdir()
     manifest.write_text(f"""filesets:
-  rtl: {{add: ['{model}']}}
+  rtl: {{add: ['{model}'], incdirs: ['{compiled}']}}
 targets:
   synth:
     filesets: [rtl]

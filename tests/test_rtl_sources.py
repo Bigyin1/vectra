@@ -159,7 +159,7 @@ targets: {{synth: {{filesets: [rtl]}}}}
     assert sources.incdirs == (relative / "include/z", relative / "include/a", relative / "headers")
 
 
-def test_header_directories_follow_the_selected_sources(tmp_path: Path) -> None:
+def test_include_directories_come_from_selected_filesets_and_cases(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
@@ -169,9 +169,16 @@ def test_header_directories_follow_the_selected_sources(tmp_path: Path) -> None:
             "sources.yaml": """\
 filesets:
   rtl: {add: [rtl, 'vendor/*.v'], exclude: [rtl/unused]}
-  explicit: {add: [rtl, 'vendor/*.v'], incdirs: [manual]}
+  explicit:
+    add: [rtl, 'vendor/*.v']
+    incdirs: [manual]
+    select:
+      - context: eda_vendor
+        cases:
+          default: {}
+          cadence: {incdirs: [manual, vendor]}
   empty: {add: [rtl], incdirs: []}
-  testbench: {add: [tb]}
+  testbench: {add: [tb], incdirs: [tb/headers]}
 targets:
   synth: {filesets: [rtl]}
   sim: {filesets: [explicit, testbench]}
@@ -191,10 +198,14 @@ targets:
     recipe = locked_recipe(catalog, path)
     common = rtl.source_list(catalog, recipe, target="synth")
     assert common.files == (root / "rtl/top.sv", root / "vendor/leaf.v")
-    assert common.incdirs == (root / "rtl/include", root / "vendor")
+    assert common.incdirs == ()
     sim = rtl.source_list(catalog, recipe, target="sim")
     assert sim.files == common.files
     assert sim.incdirs == (root / "manual", root / "tb/headers")
+    cadence = rtl.source_list(
+        catalog, recipe, target="sim", context=rtl.BuildContext(eda_vendor="cadence")
+    )
+    assert cadence.incdirs == (root / "manual", root / "vendor", root / "tb/headers")
     assert rtl.source_list(catalog, recipe, target="fpga").incdirs == (root / "manual",)
     assert rtl.source_list(catalog, recipe, target="verif").incdirs == ()
 
@@ -238,7 +249,7 @@ targets:
         root / "rtl/constants.sv",
         root / "rtl/top.sv",
     )
-    assert common.incdirs == (root / "rtl", root / "rtl/include")
+    assert common.incdirs == ()
 
     sim = rtl.source_list(catalog, recipe, target="sim")
     assert sim.files == (*common.files, root / "tb/options.svh")
@@ -640,6 +651,7 @@ def test_selected_svh_packages_follow_package_order(tmp_path: Path) -> None:
             "sources.yaml": (
                 "filesets:\n  rtl:\n    add: [config.svh, packages/consumer.svh, "
                 "'packages/*_pkg.svh', mid.sv, top.sv, .]\n"
+                "    incdirs: [include]\n"
                 "targets: {synth: {filesets: [rtl]}}\n"
             ),
             "packages/consumer.svh": """\
@@ -741,6 +753,7 @@ def test_dependency_source_blocks_precede_the_consumer(
                 "sources.yaml": (
                     "filesets:\n  rtl:\n"
                     "    add: [library_config.vh, library_pkg.sv, library_types.sv, .]\n"
+                    "    incdirs: [include]\n"
                     "targets: {default: {filesets: [rtl]}}\n"
                 ),
                 "library_pkg.sv": """

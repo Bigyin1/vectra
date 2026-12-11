@@ -18,9 +18,13 @@ class ResolvedConanGraph:
             # Graph nodes own the recipe; dependency interfaces expose only resolved data.
             for reference in declared_requirements(node.conanfile):
                 Ref(reference)
-        self._packages = tuple(graph.root.conanfile.dependencies.host.topological_sort.values())
-        for package in self._packages:
+        self._packages: dict[str, NativePackage] = {}
+        for package in graph.root.conanfile.dependencies.host.topological_sort.values():
             self._validate_package(package)
+            key = str(package.ref)
+            previous = self._packages.setdefault(key, package)
+            if previous is not package and previous.ref.repr_notime() != package.ref.repr_notime():
+                raise InvalidPackage(f"Conan selected multiple revisions for {key}")
         if graph.options_conflicts:
             details = ", ".join(
                 f"{ref} ({', '.join(options)})" for ref, options in graph.options_conflicts.items()
@@ -49,7 +53,7 @@ class ResolvedConanGraph:
 
     @cached_property
     def references(self) -> tuple[str, ...]:
-        return tuple(package.ref.repr_notime() for package in self._packages)
+        return tuple(package.ref.repr_notime() for package in self._packages.values())
 
     @property
     def direct_references(self) -> tuple[str, ...]:
@@ -59,7 +63,7 @@ class ResolvedConanGraph:
         )
 
     def package(self, ref: Ref) -> NativePackage:
-        package = self.native.root.conanfile.dependencies.host[str(ref.without_revision())]
+        package = self._packages[str(ref.without_revision())]
         if ref.revision is not None and package.ref.repr_notime() != str(ref):
             raise InvalidPackage(f"Conan selected a different revision for {ref}")
         return package
@@ -92,7 +96,7 @@ class ResolvedConanGraph:
             if str(package.ref) != str(ref):
                 raise InvalidPackage("Conan graph root differs from the requested reference")
             self._validate_package(package)
-        elif any(package.ref.name == ref.package_name for package in self._packages):
+        elif any(package.ref.name == ref.package_name for package in self._packages.values()):
             raise InvalidPackage(f"Dependency cycle through the local root {ref}")
 
     @staticmethod

@@ -89,9 +89,10 @@ during the scan. Use `add` globs that match an input path. An unmatched
 Absolute paths, including shared storage, and
 `${NAME}` substitutions are supported. Substitutions can come
 from the process environment or the recipe's `source_variables_hook`.
-When `incdirs` is omitted, paths are inferred from selected `.svh` and
-`.vh` headers. An explicit `incdirs` list supplies the include paths for
-that File Set. Use `vlibs` for tool-side Verilog library lookup.
+Declare include search paths with `incdirs` in a File Set or a selector case.
+The selected File Sets and matching cases contribute their listed directories.
+Omitting `incdirs` is equivalent to an empty list. Use `vlibs` for tool-side
+Verilog library lookup.
 `exclude` also filters the paths contributed by `vlibs`, including entries
 from matching cases. To exclude specific library files, list files or a glob
 such as `vendor/*.v`. When a directory is passed as one entry, the EDA tool
@@ -210,7 +211,7 @@ relative order. Set the order in `add` for dependencies introduced through
 textual includes.
 
 To compile a header as an input, list its file path or a matching glob in
-`add`. Vectra can infer `incdirs` from headers found in listed directories.
+`add`.
 List macro headers before the inputs that use them. If a package reorder
 would move a file across an explicitly listed header with a macro definition
 or undefinition, Vectra keeps the declared order and reports a warning.
