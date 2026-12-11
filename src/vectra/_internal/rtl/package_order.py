@@ -14,7 +14,6 @@ from ...api.errors import InvalidPackage
 from .manifest import HEADER_SUFFIXES
 from .syntax import read_source, source_tokens, unit_name
 
-_CONDITIONAL_START = {"`ifdef", "`ifndef"}
 _MACRO_DIRECTIVES = {"`define", "`undef"}
 
 
@@ -30,20 +29,12 @@ def _scan_source(path: Path) -> tuple[tuple[str, ...], tuple[str, ...], bool]:
         if keyword == "package" and (name := unit_name(iter(tokens[index + 1 : index + 3])))
     )
     macro_header = is_header and not declarations and not _MACRO_DIRECTIVES.isdisjoint(tokens)
-    return declarations, _unconditional_references(tokens), macro_header
-
-
-def _unconditional_references(tokens: tuple[str, ...]) -> tuple[str, ...]:
-    depth = 0
-    references = []
-    for previous, name, following in zip(("", *tokens), tokens, tokens[1:], strict=False):
-        if name in _CONDITIONAL_START:
-            depth += 1
-        elif name == "`endif":
-            depth = max(0, depth - 1)
-        elif depth == 0 and following == "::" and previous != "::":
-            references.append(name.removeprefix("\\"))
-    return tuple(references)
+    references = tuple(
+        name.removeprefix("\\")
+        for previous, name, following in zip(("", *tokens), tokens, tokens[1:], strict=False)
+        if following == "::" and previous != "::"
+    )
+    return declarations, references, macro_header
 
 
 def order_sources(files: tuple[Path, ...]) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
