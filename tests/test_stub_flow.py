@@ -12,6 +12,7 @@ from unittest.mock import PropertyMock, patch
 
 import pytest
 import yaml  # type: ignore[import-untyped]
+from conan.api.subapi.workspace import WorkspaceAPI  # type: ignore[import-untyped]
 from requests import PreparedRequest, Response, Session
 from rich.text import Text
 from typer import Typer
@@ -134,7 +135,7 @@ def _call(
     return data
 
 
-def test_workspace_lint_looks_up_conan_storage_once(
+def test_workspace_lint_reuses_conan_storage_and_workspace_info(
     stub_clis: dict[str, Typer], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = configured_home(tmp_path / "conan")
@@ -169,16 +170,18 @@ def test_workspace_lint_looks_up_conan_storage_once(
             new_callable=PropertyMock,
             return_value=catalog._client.cache_directory,
         ) as cache,
+        patch.object(
+            WorkspaceAPI, "packages", autospec=True, side_effect=WorkspaceAPI.packages
+        ) as workspace_packages,
         trace_operations() as trace,
     ):
         result = _call(stub_clis["rtl"], home, "lint")
 
-    sources = result["sources"]
-    assert isinstance(sources, list)
-    assert sorted(sources) == ["clock.sv", "reset.sv", "top.sv"]
+    _assert_source_names(result, {"clock.sv", "reset.sv", "top.sv"})
     assert [command[:2] for command in trace.commands] == [("graph", "info")]
     assert trace.source_clones == 0
     cache.assert_called_once()
+    assert workspace_packages.call_count == 2  # Recipe inspection and graph resolution.
 
 
 def _publish_route(
@@ -320,7 +323,13 @@ def test_rtl_lock_and_lint_use_the_configured_profiles(
     host = profiles / ("host" if separate_profiles else "default")
     build = profiles / ("build" if separate_profiles else "default")
     assert f"vectra: Conan profiles for lock: host={host}, build={build}" in lock.stderr
-    assert f"vectra: Conan profiles for graph: host={host}, build={build}" in lint.stderr
+    assert "Profile host:" in lint.stderr
+    assert (
+        f"build_type={'Debug' if separate_profiles else 'Release'}"
+        in lint.stderr.partition("Profile build:")[0]
+    )
+    assert "build_type=Release" in lint.stderr.partition("Profile build:")[2]
+    assert "Conan profiles for graph" not in lint.stderr
     assert json.loads(lint.stdout)["sources"] == ["top.sv"]
     assert {path.name: path.read_bytes() for path in profiles.iterdir()} == before
 

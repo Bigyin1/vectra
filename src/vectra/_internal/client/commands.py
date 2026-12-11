@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from contextlib import ExitStack
+from functools import cache
 from pathlib import Path
 from typing import Protocol, TypedDict, cast
 
@@ -49,10 +51,9 @@ class _WorkspaceEntry(TypedDict):
 class _Workspace(Protocol):
     _folder: str | None
     _ws: object
+    packages: Callable[[], dict[NativeReference, _WorkspaceEntry] | None]
 
     def enable(self, value: bool) -> None: ...
-
-    def packages(self) -> dict[NativeReference, _WorkspaceEntry] | None: ...
 
     def open(self, ref: str, remotes: list[_Remote], *, cwd: str, folder: str) -> str: ...
 
@@ -190,8 +191,13 @@ class ConanCommands:
         return cast(_API, conan)
 
     def _execute(self, arguments: tuple[str, ...], *, workspace: Path | None = None) -> object:
-        with conan_output() as verbosity:
+        with conan_output() as verbosity, ExitStack() as cleanup:
             conan = self._api(workspace)
+            if arguments[:2] == ("graph", "info") and conan.workspace._folder is not None:
+                # Conan reads the same workspace to load the consumer and then its dependencies.
+                packages = conan.workspace.packages
+                cleanup.callback(setattr, conan.workspace, "packages", packages)
+                conan.workspace.packages = cache(packages)
             if arguments[:2] == ("lock", "create"):
                 _check_lock_editables(conan)
             _log_default_profiles(conan.profiles, arguments)
@@ -208,13 +214,7 @@ class ConanCommands:
                 raise_on_errors=False,
             )
         if isinstance(result, Mapping):
-            if "graph" in result:
-                cast(NativeGraph, result["graph"]).report_graph_error()
-            error = result.get("conan_error")
-            if isinstance(error, Exception):
-                raise error
-            if error:
-                raise ConanException(str(error))
+            _check_command_result(result)
         return result
 
     def inspect_recipe(self, path: Path) -> NativePackage:
@@ -249,13 +249,21 @@ class ConanCommands:
         return remotes[0].name if remotes else None
 
 
+def _check_command_result(result: Mapping[str, object]) -> None:
+    if "graph" in result:
+        cast(NativeGraph, result["graph"]).report_graph_error()
+    error = result.get("conan_error")
+    if isinstance(error, Exception):
+        raise error
+    if error:
+        raise ConanException(str(error))
+
+
 def _log_default_profiles(profiles: _Profiles, arguments: tuple[str, ...]) -> None:
     command = arguments[0]
-    resolves_graph = command in {"graph", "install", "export-pkg"} or arguments[:2] == (
-        "lock",
-        "create",
-    )
-    if not resolves_graph or not ConanOutput.level_allowed(LEVEL_STATUS):
+    # Commands such as graph info and install already print the profiles they load.
+    needs_profile_log = command == "export-pkg" or arguments[:2] == ("lock", "create")
+    if not needs_profile_log or not ConanOutput.level_allowed(LEVEL_STATUS):
         return
     try:
         host = profiles.get_default_host()
