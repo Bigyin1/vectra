@@ -65,8 +65,9 @@ All three commands use `./conanfile.py` when you omit the recipe path.
 `lock` requires a Conan profile and rejects active editables. Create and
 commit the lockfile before adding editable dependencies. `tree` and
 `compile-inputs` use the existing lockfile and respect active editables.
-`tree` resolves recipe metadata without downloading package binaries or
-checking out Git sources.
+`tree` lists each package's resolved Conan options next to its name, for
+example `demo.cells/1.0 [tracks=9]`. It reads recipe metadata without
+downloading package binaries or checking out Git sources.
 
 `compile-inputs` uses the `default` target unless you pass `-t`. Supply a
 top as the positional `TOP` argument or use the selected target's tops.

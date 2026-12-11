@@ -285,18 +285,30 @@ class Library(ConanFile):
     assert json.loads(output.read_text())["requires"] == []
 
 
-def test_tree_expands_each_shared_subtree_once(catalog: Catalog, tmp_path: Path) -> None:
+def test_tree_shows_resolved_options_and_expands_shared_subtrees_once(
+    catalog: Catalog, tmp_path: Path
+) -> None:
     leaf = publish(catalog, FIXTURE_RECIPE, local_record(release("leaf")))
-    shared = publish(
-        catalog, FIXTURE_RECIPE, local_record(release("shared")), dependencies=(leaf.ref,)
+    shared_path = write_rtl_recipe(
+        tmp_path / "shared",
+        release("shared").ref.without_revision(),
+        f"    requires_packages = ({str(leaf.ref)!r},)\n"
+        "    track_sources = False\n"
+        '    options = {"tracks": [7, 9], "layout": ["compact", "wide"]}\n'
+        '    default_options = {"tracks": 7, "layout": "compact"}\n',
     )
+    shared = locked_recipe(catalog, shared_path).publish(catalog)
     left, right = (
         publish(catalog, FIXTURE_RECIPE, local_record(release(side)), dependencies=(shared.ref,))
         for side in ("left", "right")
     )
     requires = tuple(str(record.ref.without_revision()) for record in (right, left))
     path = write_rtl_recipe(
-        tmp_path / "project", Ref("demo.root/1.0"), f"    requires_packages = {requires!r}\n"
+        tmp_path / "project",
+        Ref("demo.root/1.0"),
+        f"    requires_packages = {requires!r}\n"
+        '    options = {"trace": [True, False]}\n'
+        '    default_options = {"trace": False, "demo-ip.shared.release.default/*:tracks": 9}\n',
     )
     locked_recipe(catalog, path)
     app = typer.Typer(callback=lambda: None)
@@ -307,12 +319,12 @@ def test_tree_expands_each_shared_subtree_once(catalog: Catalog, tmp_path: Path)
 
     assert result.exit_code == 0, (result.output, result.exception)
     assert result.stdout.splitlines() == [
-        "demo.root/1.0",
+        "demo.root/1.0 [trace=False]",
         "├── demo-ip.left.release.default/v1",
-        "│   └── demo-ip.shared.release.default/v1",
+        "│   └── demo-ip.shared.release.default/v1 [layout=compact, tracks=9]",
         "│       └── demo-ip.leaf.release.default/v1",
         "└── demo-ip.right.release.default/v1",
-        "    └── demo-ip.shared.release.default/v1 (*)",
+        "    └── demo-ip.shared.release.default/v1 [layout=compact, tracks=9] (*)",
     ]
     assert trace.installs == trace.package_downloads == trace.source_clones == 0
 
