@@ -63,6 +63,7 @@ configure a Conan remote for publishing.
 - [Project plan and architecture](docs/plan.md)
 - [Organizing a flow with Vectra](docs/flow-design.md)
 - [RTL source lists](docs/sources-yaml.md)
+- [Single-unit RTL validation and narrowing](docs/single-unit.md)
 - [Vectra CLI commands and options](docs/cli.md)
 - [Experimental stub flow with diagrams](docs/stub-flow.md)
 - [Vectra development and verification](docs/development.md)

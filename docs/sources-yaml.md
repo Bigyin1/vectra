@@ -225,49 +225,9 @@ targets:
   default: {filesets: [rtl]}
 ```
 
-The flow selects the compilation unit mode when invoking the EDA tool.
-For a hand-ordered single unit, pass `single_unit=True` to `source_list`,
-`RtlPackage.sources`, or `testbench_sources`. File Set expansion keeps
-dependency components before their consumers and preserves the expanded
-order within each component.
-
-With the `slang` extra installed, validate the expanded inputs and their
-selected tops using PySlang.
-
-```python
-from vectra.api.rtl import source_list
-from vectra.api.single_unit import validate_single_unit
-
-inputs = source_list(catalog, recipe, target="synth", single_unit=True)
-report = validate_single_unit(inputs)
-```
-
-The report exposes `diagnostics`, `unused_files`, and `unused_vlibs`. Unused
-inputs are suggestions for the selected tops and defines. Files can still be
-needed by other targets. The check keeps macro and include inputs out of its
-unused-source suggestions. See the [CLI check](cli.md#check-a-single-compilation-unit)
-to validate from a shell.
-
-To pass a smaller single-unit list to an EDA tool, call `narrow_single_unit`
-with the resolved inputs. It validates the original list before removing
-candidates, then returns a `SourceList` with the remaining files and Verilog
-libraries in their original order.
-
-```python
-from vectra.api.rtl import source_list
-from vectra.api.single_unit import narrow_single_unit
-
-inputs = source_list(catalog, recipe, target="synth", single_unit=True)
-tool_inputs = narrow_single_unit(inputs)
-```
-
-Vectra tries one batch of clearly unused module files and Verilog libraries.
-It recompiles the reduced list and compares the active syntax, used
-definitions, DPI exports, and diagnostics with the original compilation. A
-difference keeps the original list and logs a warning. The reduction is
-specific to the selected tops and defines. It preserves files with compiler
-directives, package declarations, and include dependencies, plus the selected
-compiler options.
+The flow selects the compilation unit mode when invoking the EDA tool. See
+[Single-unit RTL validation and narrowing](single-unit.md) for preserving a
+hand-ordered list, checking it with PySlang, and narrowing it for an EDA tool.
 
 Distinct paths can share a filename in compilation inputs or Verilog
 libraries. Repeated paths appear once in the source list.

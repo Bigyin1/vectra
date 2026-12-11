@@ -1,0 +1,119 @@
+# Single-unit RTL validation and narrowing
+
+Use PySlang to check a hand-ordered single compilation unit or to produce a
+smaller `SourceList` for an EDA tool. Both operations use the resolved inputs
+for one build configuration.
+
+## Resolve the inputs
+
+Install `vectra[slang]` for the Python API or `vectra[cli,slang]` for the CLI.
+Resolve the list with `single_unit=True` through `source_list`,
+`RtlPackage.sources`, or `testbench_sources`. This preserves the expanded File
+Set order within each component and places dependency components before their
+consumers. Order macro and header inputs before their users in
+[`sources.yaml`](sources-yaml.md#compilation-order-and-tops).
+
+Supply at least one top and at least one HDL source or library. PySlang receives
+the selected tops, defines, include directories, and Verilog libraries. It
+opens an individual library file with `-v` and searches a library directory
+with `-y`. Vectra expands manifest globs during resolution. Resolved source
+and library paths with literal `*` or `?` are rejected because PySlang would
+expand them again.
+
+## Validate a list
+
+```python
+from vectra.api.rtl import source_list
+from vectra.api.single_unit import validate_single_unit
+
+inputs = source_list(catalog, recipe, target="synth", single_unit=True)
+report = validate_single_unit(inputs)
+```
+
+The report exposes `diagnostics`, `unused_files`, and `unused_vlibs`. Unused
+candidates are reported when the list passes validation. A compilation error
+appears in `diagnostics`. A setup failure, such as a missing PySlang
+installation or missing tops, raises `InvalidPackage`.
+
+From the CLI, pass `--check-single-unit` and supply a top on the command line
+or in the selected target.
+
+```sh
+vectra-stub-rtl compile-inputs soc -t synth --check-single-unit -o inputs.yml
+```
+
+On success, the command writes the checked list as YAML and reports unused
+candidates on stderr. On failure it reports the error on stderr and exits
+with status 1. Use the Python API below to obtain a reduced list.
+
+### Intentional omissions
+
+Vectra suppresses an unknown-module error only for an exact name it can
+identify as intentionally omitted.
+
+- With `exclude_macros=True` in the resolver or `--exclude-macros` in the
+  CLI, Vectra uses the published logical tops of excluded macro dependencies
+  as black boxes.
+- For an explicit `exclude` in a selected File Set, PySlang looks for the
+  matching module declaration in excluded source files and individual
+  Verilog library files. The declaration is parsed with the selected defines
+  and include directories.
+
+Modules from unselected File Sets or excluded library directories require
+explicit black-box names on `SourceList.blackboxes` for suppression. Errors
+involving other modules, packages, includes, or macros are still reported.
+
+## Narrow a list for an EDA tool
+
+```python
+from vectra.api.single_unit import narrow_single_unit
+
+tool_inputs = narrow_single_unit(inputs)
+```
+
+Pass `tool_inputs` to the tool for the same tops and defines. The function
+validates the original list itself and raises `InvalidPackage` if it fails.
+It returns a `SourceList` whose remaining inputs keep their original order,
+include directories, and compiler options.
+
+### Removal rules
+
+- A source file or individual Verilog library file is a candidate when its
+  active top-level declarations consist of one or more modules and none of
+  those modules has an elaborated instance. A file with even one used module
+  stays.
+- Include files and files containing a backtick are kept. This protects
+  preprocessor directives conservatively, including cases where a backtick
+  occurs only in a comment. Files containing packages or other top-level
+  constructs also stay.
+- A Verilog library directory can be removed as a whole when every file
+  loaded from it, if any, is itself an unused candidate. A retained
+  directory remains a search directory.
+- A plain module file whose only instantiation is in an inactive `ifdef`
+  branch can be a candidate. Resolve and narrow a fresh list whenever the
+  tops or defines change.
+
+### Verification and fallback
+
+Vectra first compiles the original list. When there are candidates, it tries
+to remove all of them in one batch and compiles the resulting list once.
+The trial must preserve the identity and instance counts of used
+definitions, DPI exports, raw PySlang errors, and the active syntax of retained
+files. It must load no new source paths, and every file that disappears
+must qualify as an unused candidate. This comparison includes intentionally
+suppressed unknown-module errors.
+
+For example, an unused module can cause PySlang to load a library file
+containing `default_nettype`. If removing the unused module also drops that
+protected library file, Vectra returns the original list and logs the reason.
+Any failed or inconclusive trial returns the original list as a whole.
+Vectra makes at most one removal attempt.
+
+### Limits
+
+The result is specific to the selected configuration and to PySlang's
+interpretation of it. Use the same compilation mode, tops, defines, and
+library search rules in the downstream tool. The comparison covers one
+build configuration as interpreted by PySlang. Cross-tool equivalence and
+minimum lists across targets are outside its scope. The flow controls the
+order of inputs within the compilation unit.

@@ -84,23 +84,9 @@ vectra-stub-rtl --eda-vendor cadence compile-inputs -t verif -o inputs.yml
 
 ### Check a single compilation unit
 
-Install `vectra[cli,slang]` and pass `--check-single-unit` to validate the
-expanded File Sets with PySlang in their declared order. Pass a top or declare
-`tops` in the selected target. PySlang receives the resolved defines, include
-directories, and Verilog libraries. On success, the command writes the
-checked YAML and reports unused input candidates on stderr. Compilation
-errors go to stderr and the command exits with status 1.
-
-```sh
-vectra-stub-rtl compile-inputs soc -t synth --check-single-unit -o inputs.yml
-```
-
-With `--exclude-macros`, the checker treats the logical tops of excluded hard
-macros as black boxes. An explicit `exclude` on a selected File Set also
-suppresses a missing-module error when the checker finds that module's
-declaration in an excluded source or individual Verilog library file. Missing
-modules without a matching exclusion, as well as missing packages, includes,
-and macros, still produce errors. See [Compilation order and tops](sources-yaml.md#compilation-order-and-tops).
+Pass `--check-single-unit` to validate the declared order with PySlang.
+See [Single-unit RTL validation and narrowing](single-unit.md#validate-a-list)
+for the command example, intentional exclusions, and diagnostics.
 
 Use `--help` on any command for its usage. The stub team CLIs expose Typer's
 `--install-completion` and `--show-completion` at the root. The RTL command
