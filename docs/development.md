@@ -62,6 +62,22 @@ Tests in `tests/rtl_corpus/` use the `rtl_corpus` marker. The dedicated
   the upstream ModelSim single-unit configuration.
   [Upstream VeeR EH1 configuration](https://github.com/chipsalliance/Cores-VeeR-EH1/blob/d04b1c7ae675a63dc4307cacfd10547ec937b928/veer.core)
 
+- The synthetic acquisition pipeline generates more than 250 HDL inputs
+  across 12 channels, two targets, and two model libraries. It checks
+  single-unit ordering through macro aliases and package imports, drops
+  144 unused models per target, and sends the reduced list to Verilator.
+
+The regular suite also generates a 119-file registered datapath with two
+lane implementations. It checks source ordering, configuration-specific
+narrowing, and ambiguous macro preludes. These fixtures need no upstream
+checkouts. Run the synthetic tests with a Verilator executable on PATH for
+the corpus case.
+
+```sh
+uv run --frozen pytest tests/test_single_unit_projects.py
+uv run --frozen pytest -m rtl_corpus tests/rtl_corpus/test_synthetic_single_unit.py
+```
+
 CI uses the Verilator 5.48 wheel. Run the same check locally with a compatible
 `verilator` or `verilator-cli` on your PATH.
 

@@ -1,0 +1,359 @@
+"""Order single-unit RTL files using PySlang and source-list intent."""
+
+from json import dumps
+from pathlib import Path
+
+import pytest
+
+from tests.fixture_git import write_files
+from tests.helpers import locked_recipe, write_rtl_recipe
+from vectra.api.catalog import Catalog
+from vectra.api.errors import InvalidPackage
+from vectra.api.records import Ref
+from vectra.api.rtl import SourceList, source_list
+from vectra.api.single_unit import narrow_single_unit, order_single_unit, validate_single_unit
+from vectra.testing.configuration import configured_home
+
+
+@pytest.fixture(autouse=True)
+def require_pyslang() -> None:
+    pytest.importorskip("pyslang")
+
+
+def _project_sources(tmp_path: Path, add: tuple[str, ...], files: dict[str, str]) -> SourceList:
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    manifest = f"""\
+filesets:
+  rtl:
+    add: {dumps(add)}
+targets:
+  synth: {{filesets: [rtl], tops: [top]}}
+"""
+    write_files(root, {**files, "sources.yaml": manifest})
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    return source_list(catalog, locked_recipe(catalog, path), target="synth", single_unit=True)
+
+
+@pytest.mark.parametrize(
+    ("add", "extension"),
+    [
+        (("a_consumer.sv", "z_defines.sv", "top.sv"), "sv"),
+        (("a_consumer.svh", "z_defines.svh", "top.sv"), "svh"),
+        (("*.sv",), "sv"),
+    ],
+    ids=("literal-sources", "literal-headers", "glob"),
+)
+def test_order_repairs_unique_macro_definition(
+    tmp_path: Path, add: tuple[str, ...], extension: str
+) -> None:
+    consumer = f"a_consumer.{extension}"
+    provider = f"z_defines.{extension}"
+    sources = _project_sources(
+        tmp_path,
+        add,
+        {
+            consumer: "localparam int WIDTH = `BUILD_WIDTH;\n",
+            provider: "`define BUILD_WIDTH 4\n",
+            "top.sv": "module top; logic [WIDTH-1:0] data; endmodule\n",
+        },
+    )
+
+    assert sources.files.index(tmp_path / "project" / consumer) < sources.files.index(
+        tmp_path / "project" / provider
+    )
+    assert validate_single_unit(sources).diagnostics
+
+    ordered = order_single_unit(sources)
+
+    assert tuple(path.name for path in ordered.files) == (provider, consumer, "top.sv")
+    assert not validate_single_unit(ordered).diagnostics
+
+
+def test_order_follows_macro_errors_through_an_include(tmp_path: Path) -> None:
+    files = write_files(
+        tmp_path,
+        {
+            "top.sv": 'module top;\n`include "width.svh"\nendmodule\n',
+            "include/width.svh": "logic [`WIDTH-1:0] data;\n",
+            "wrap.svh": "`define WIDTH `BASE_WIDTH\n",
+            "base.svh": "`define BASE_WIDTH 4\n",
+        },
+    )
+    top = files["top.sv"]
+    sources = SourceList(
+        (top, files["wrap.svh"], files["base.svh"]),
+        "synth",
+        tops=("top",),
+        incdirs=(tmp_path / "include",),
+    )
+    assert validate_single_unit(sources).diagnostics
+
+    ordered = order_single_unit(sources)
+
+    assert ordered.files[-1] == top
+    assert set(ordered.files[:-1]) == {files["wrap.svh"], files["base.svh"]}
+    assert ordered.incdirs == sources.incdirs
+    assert not validate_single_unit(ordered).diagnostics
+
+
+def test_order_puts_package_before_active_import(tmp_path: Path) -> None:
+    sources = _project_sources(
+        tmp_path,
+        ("top.sv", "config_pkg.sv"),
+        {
+            "top.sv": "module top; import config_pkg::*; word_t value; endmodule\n",
+            "config_pkg.sv": "package config_pkg; typedef logic word_t; endpackage\n",
+        },
+    )
+
+    ordered = order_single_unit(sources)
+
+    assert tuple(path.name for path in ordered.files) == ("config_pkg.sv", "top.sv")
+    assert tuple(path.name for path in ordered.package_files) == ("config_pkg.sv",)
+    assert not validate_single_unit(ordered).diagnostics
+
+
+def test_order_ignores_package_import_in_inactive_branch(tmp_path: Path) -> None:
+    sources = _project_sources(
+        tmp_path,
+        ("top.sv", "config_pkg.sv"),
+        {
+            "top.sv": "module top;\n`ifdef FEATURE\nimport config_pkg::*;\n`endif\nendmodule\n",
+            "config_pkg.sv": "package config_pkg; typedef logic word_t; endpackage\n",
+        },
+    )
+
+    assert order_single_unit(sources) == sources
+
+
+@pytest.mark.parametrize("literal", [True, False], ids=("literal", "glob"))
+def test_order_requires_intent_for_conditional_macro_semantics(
+    tmp_path: Path, *, literal: bool
+) -> None:
+    sources = _project_sources(
+        tmp_path,
+        ("top.sv", "feature.sv") if literal else ("*.sv",),
+        {
+            "feature.sv": "`define FEATURE\n",
+            "top.sv": """\
+module top(output logic out);
+`ifdef FEATURE
+  assign out = 1'b1;
+`else
+  assign out = 1'b0;
+`endif
+endmodule
+""",
+        },
+    )
+    assert not validate_single_unit(sources).diagnostics
+    if literal:
+        assert order_single_unit(sources) == sources
+        return
+
+    with pytest.raises(InvalidPackage) as error:
+        order_single_unit(sources)
+    assert all(name in str(error.value) for name in ("FEATURE", "feature.sv", "top.sv"))
+
+
+def test_order_accepts_an_already_ordered_required_macro_from_glob(tmp_path: Path) -> None:
+    sources = _project_sources(
+        tmp_path,
+        ("*.sv",),
+        {
+            "a_defines.sv": "`define WIDTH 4\n",
+            "top.sv": "module top; logic [`WIDTH-1:0] data; endmodule\n",
+        },
+    )
+
+    assert order_single_unit(sources) == sources
+
+
+def test_order_preserves_ambiguity_when_initial_define_can_satisfy_read(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    sources = _project_sources(
+        tmp_path,
+        ("*.sv",),
+        {
+            "a_defines.sv": "`define WIDTH 4\n",
+            "top.sv": "module top; logic [`WIDTH-1:0] data; endmodule\n",
+        },
+    )
+    configured = replace(sources, defines=("WIDTH=8",))
+
+    with pytest.raises(InvalidPackage, match="Ambiguous single-unit order for macro WIDTH"):
+        order_single_unit(configured)
+
+
+def test_order_repairs_a_macro_chain_discovered_by_glob(tmp_path: Path) -> None:
+    sources = _project_sources(
+        tmp_path,
+        ("*.sv",),
+        {
+            "a_top.sv": "module top; logic [`WIDTH-1:0] data; endmodule\n",
+            "b_wrap.sv": "`define WIDTH `BASE_WIDTH\n",
+            "c_base.sv": "`define BASE_WIDTH 4\n",
+        },
+    )
+    ordered = order_single_unit(sources)
+
+    assert ordered.files[-1].name == "a_top.sv"
+    assert not validate_single_unit(ordered).diagnostics
+
+
+def test_order_repairs_macro_alias_for_all_discovered_consumers(tmp_path: Path) -> None:
+    files = {
+        f"lane_{index}.sv": f"module lane_{index}; logic [`WIDTH-1:0] data; endmodule\n"
+        for index in range(24)
+    }
+    files["a_top.sv"] = "module top; lane_0 a(); lane_23 b(); endmodule\n"
+    files["z_wrap.sv"] = "`define WIDTH `BASE_WIDTH\n"
+    files["zz_base.sv"] = "`define BASE_WIDTH 4\n"
+    sources = _project_sources(tmp_path, ("*.sv",), files)
+    ordered = order_single_unit(sources)
+
+    assert {path.name for path in ordered.files[1:3]} == {"z_wrap.sv", "zz_base.sv"}
+    assert not validate_single_unit(ordered).diagnostics
+
+
+def test_order_uses_literal_macro_order_after_glob_deduplication(tmp_path: Path) -> None:
+    sources = _project_sources(
+        tmp_path,
+        ("*.sv", "top.sv", "feature.sv"),
+        {
+            "feature.sv": "`define FEATURE\n",
+            "top.sv": "module top;\n`ifdef FEATURE\nlogic enabled;\n`endif\nendmodule\n",
+        },
+    )
+
+    assert sources.files[0].name == "feature.sv"
+    ordered = order_single_unit(sources)
+
+    assert tuple(path.name for path in ordered.files) == ("top.sv", "feature.sv")
+    assert not validate_single_unit(ordered).diagnostics
+
+
+def test_order_does_not_treat_a_directive_barrier_as_authored_intent(tmp_path: Path) -> None:
+    sources = _project_sources(
+        tmp_path,
+        ("*.sv",),
+        {
+            "top.sv": "module top;\n`ifdef FEATURE\nlogic enabled;\n`endif\nendmodule\n",
+            "z_feature.sv": "`default_nettype none\n`define FEATURE\n",
+        },
+    )
+
+    with pytest.raises(InvalidPackage, match="Ambiguous single-unit order for macro FEATURE"):
+        order_single_unit(sources)
+
+
+@pytest.mark.parametrize(
+    ("prelude", "symbols"),
+    [
+        ('\x60define HEADER "feature.svh"\n\x60include \x60HEADER\n', ""),
+        ("\x60define ENABLE \x60define FEATURE\n\x60ENABLE\n", ""),
+        ("\x60undefineall\n", "\x60define FEATURE\n"),
+    ],
+    ids=("computed-include", "macro-generates-directive", "undefineall"),
+)
+def test_order_requires_explicit_dynamic_directive_order(
+    tmp_path: Path, prelude: str, symbols: str
+) -> None:
+    files = {
+        "symbols.sv": symbols,
+        "prelude.sv": prelude,
+        "feature.svh": "\x60define FEATURE\n",
+        "top.sv": (
+            "module top(output logic out);\n"
+            "\x60ifdef FEATURE\nassign out = 1;\n\x60else\nassign out = 0;\n\x60endif\nendmodule\n"
+        ),
+    }
+    sources = _project_sources(tmp_path / "glob", ("symbols.sv", "*.sv", "top.sv"), files)
+    explicit = _project_sources(tmp_path / "literal", ("symbols.sv", "prelude.sv", "top.sv"), files)
+
+    assert not validate_single_unit(sources).diagnostics
+    assert order_single_unit(explicit) == explicit
+    with pytest.raises(InvalidPackage, match="Ambiguous single-unit order for macro FEATURE"):
+        order_single_unit(sources)
+
+
+def test_order_reports_active_syntax_change_after_package_reorder(tmp_path: Path) -> None:
+    sources = _project_sources(
+        tmp_path,
+        ("*.sv",),
+        {
+            "a_top.sv": (
+                "module top; import config_pkg::*;\n"
+                "`ifdef FEATURE\nwire enabled;\n`endif\nendmodule\n"
+            ),
+            "z_config.sv": "`define FEATURE\npackage config_pkg; endpackage\n",
+        },
+    )
+    assert not validate_single_unit(sources).diagnostics
+
+    with pytest.raises(InvalidPackage, match=r"changes active syntax in .*a_top\.sv"):
+        order_single_unit(sources)
+
+
+def test_order_reports_conflicting_macro_providers(tmp_path: Path) -> None:
+    files = write_files(
+        tmp_path,
+        {
+            "top.sv": "module top; logic [`WIDTH-1:0] data; endmodule\n",
+            "first.svh": "`define WIDTH 4\n",
+            "second.svh": "`define WIDTH 8\n",
+        },
+    )
+    with pytest.raises(InvalidPackage) as error:
+        order_single_unit(SourceList(tuple(files.values()), "synth", tops=("top",)))
+
+    assert all(name in str(error.value) for name in ("WIDTH", "first.svh", "second.svh"))
+
+
+def test_order_reports_conflict_with_explicit_conditional_order(tmp_path: Path) -> None:
+    sources = _project_sources(
+        tmp_path,
+        ("top.sv", "config_pkg.sv"),
+        {
+            "top.sv": "\n".join(
+                ("`define NARROW", "module top; import config_pkg::*; word_t value; endmodule", "")
+            ),
+            "config_pkg.sv": """\
+package config_pkg;
+`ifdef NARROW
+  typedef logic [3:0] word_t;
+`else
+  typedef logic [7:0] word_t;
+`endif
+endpackage
+""",
+        },
+    )
+    assert not validate_single_unit(sources).diagnostics
+
+    with pytest.raises(InvalidPackage) as error:
+        order_single_unit(sources)
+    assert all(name in str(error.value) for name in ("NARROW", "top.sv", "config_pkg.sv"))
+
+
+def test_order_keeps_independent_files_and_composes_with_narrowing(tmp_path: Path) -> None:
+    files = write_files(
+        tmp_path,
+        {
+            "top.sv": "module top; cell_model used(); endmodule\n",
+            "spare.sv": "module spare; endmodule\n",
+            "cell_model.sv": "module cell_model; endmodule\n",
+        },
+    )
+    sources = SourceList(tuple(files.values()), "synth", tops=("top",), defines=("BUILD=1",))
+
+    ordered = order_single_unit(sources)
+
+    assert ordered == sources
+    assert not validate_single_unit(ordered).diagnostics
+    narrowed = narrow_single_unit(ordered)
+    assert narrowed.files == (files["top.sv"], files["cell_model.sv"])
+    assert narrowed.tops == sources.tops
+    assert narrowed.defines == sources.defines

@@ -1,0 +1,253 @@
+"""Generate and elaborate a multi-channel acquisition pipeline as a single unit."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from shutil import which
+from subprocess import run
+
+import pytest
+
+from tests.fixture_git import write_files
+from tests.helpers import locked_recipe, write_rtl_recipe
+from vectra.api.catalog import Catalog
+from vectra.api.records import Ref
+from vectra.api.rtl import SourceList, source_list
+from vectra.api.single_unit import narrow_single_unit, order_single_unit, validate_single_unit
+from vectra.testing.configuration import configured_home
+
+pytestmark = pytest.mark.rtl_corpus
+
+_CHANNELS = 12
+_STAGES = 8
+_SPARE_MODELS = 72
+
+_MANIFEST = """\
+filesets:
+  rtl:
+    add: [rtl/unit_constants.sv, rtl/design/*.sv, rtl/stages, rtl/channels, rtl/config/*.svh]
+    incdirs: [rtl/include]
+  models:
+    add: [models/technology, models/stdlib]
+  calibration:
+    add: [rtl/calibration.sv]
+targets:
+  capture:
+    filesets: [rtl, models]
+    tops: [acquisition_top]
+    defines: [BUILD_SAMPLE_BITS=12, BUILD_NOISE_FLOOR=5]
+  calibrated:
+    filesets: [rtl, calibration, models]
+    tops: [acquisition_top]
+    defines: [BUILD_SAMPLE_BITS=16, BUILD_NOISE_FLOOR=11, ACQ_CALIBRATED]
+"""
+
+
+def _pipeline_stage(name: str, offset: int) -> str:
+    return f"""\
+module {name} (
+    input logic clk,
+    input logic reset_n,
+    input logic [`ACQ_BITS-1:0] sample_i,
+    input logic valid_i,
+    output logic [`ACQ_BITS-1:0] sample_o,
+    output logic valid_o
+);
+    import measurement_pkg::*;
+    sample_t adjusted;
+    assign adjusted = sample_i + sample_t'(({offset} + acq_noise_floor) * GainScale);
+    capture_ff #(.Width(`ACQ_BITS)) data_ff (
+        .clk(clk), .reset_n(reset_n), .d(adjusted), .q(sample_o)
+    );
+    sample_valid valid_pipe (.clk(clk), .reset_n(reset_n), .valid_i(valid_i), .valid_o(valid_o));
+endmodule
+"""
+
+
+def _channel(index: int) -> str:
+    chain = "\n".join(
+        f"""\
+    stage_{index:02d}_{stage:02d} pipe_{stage} (
+        .clk(clk), .reset_n(reset_n),
+        .sample_i(samples[{stage}]), .valid_i(valid[{stage}]),
+        .sample_o(samples[{stage + 1}]), .valid_o(valid[{stage + 1}])
+    );"""
+        for stage in range(_STAGES)
+    )
+    return f"""\
+module channel_{index:02d} (
+    input logic clk,
+    input logic reset_n,
+    input logic [`ACQ_BITS-1:0] sample_i,
+    input logic valid_i,
+    output logic [`ACQ_BITS-1:0] sample_o,
+    output logic valid_o
+);
+    logic [`ACQ_BITS-1:0] samples [0:{_STAGES}];
+    logic valid [0:{_STAGES}];
+    assign samples[0] = sample_i;
+    assign valid[0] = valid_i;
+{chain}
+    assign sample_o = samples[{_STAGES}];
+    assign valid_o = valid[{_STAGES}];
+endmodule
+"""
+
+
+def _acquisition_top() -> str:
+    channels = "\n".join(
+        f"""\
+    channel_{index:02d} channel_{index} (
+        .clk(clk), .reset_n(reset_n),
+        .sample_i(samples_i[{index}]), .valid_i(valid_i[{index}]),
+        .sample_o(captured[{index}]), .valid_o(valid_o[{index}])
+    );"""
+        for index in range(_CHANNELS)
+    )
+    return f"""\
+module acquisition_top (
+    input logic clk,
+    input logic reset_n,
+    input logic [`ACQ_LANES-1:0][`ACQ_BITS-1:0] samples_i,
+    input logic [`ACQ_LANES-1:0] valid_i,
+    output logic [`ACQ_LANES-1:0][`ACQ_BITS-1:0] samples_o,
+    output logic [`ACQ_LANES-1:0] valid_o
+);
+    import measurement_pkg::*;
+    logic [`ACQ_LANES-1:0][`ACQ_BITS-1:0] captured;
+{channels}
+`ifdef ACQ_CALIBRATED
+    for (genvar lane = 0; lane < `ACQ_LANES; ++lane) begin : gen_calibration
+        calibration trim (.sample_i(captured[lane]), .sample_o(samples_o[lane]));
+    end
+`else
+    assign samples_o = captured;
+`endif
+endmodule
+"""
+
+
+def _unused_models(bank: str) -> dict[str, str]:
+    return {
+        f"models/{bank}/unused_{bank}_{index:03d}.v": (
+            f"module unused_{bank}_{index:03d}(input a, b, output y);\n"
+            f"  assign y = a {'&' if index % 2 else '|'} b;\n"
+            "endmodule\n"
+        )
+        for index in range(_SPARE_MODELS)
+    }
+
+
+def _project_files() -> dict[str, str]:
+    files = {
+        "sources.yaml": _MANIFEST,
+        "rtl/design/acquisition_top.sv": _acquisition_top(),
+        "rtl/design/measurement_pkg.sv": """\
+package measurement_pkg;
+    typedef logic [`ACQ_BITS-1:0] sample_t;
+    localparam int GainScale = 1;
+endpackage
+""",
+        "rtl/unit_constants.sv": '`include "measurement_constants.svh"\n',
+        "rtl/include/measurement_constants.svh": """\
+`ifndef ACQ_MEASUREMENT_CONSTANTS
+`define ACQ_MEASUREMENT_CONSTANTS
+`include "noise_config.svh"
+localparam int acq_configured_bits = `ACQ_BITS;
+`endif
+""",
+        "rtl/include/noise_config.svh": """\
+`ifndef ACQ_NOISE_CONFIG
+`define ACQ_NOISE_CONFIG
+localparam int acq_noise_floor = `BUILD_NOISE_FLOOR;
+`endif
+""",
+        "rtl/config/width_alias.svh": "`define ACQ_BITS `ACQ_SAMPLE_BITS\n",
+        "rtl/config/sample_config.svh": (
+            f"`define ACQ_SAMPLE_BITS `BUILD_SAMPLE_BITS\n`define ACQ_LANES {_CHANNELS}\n"
+        ),
+        "rtl/calibration.sv": """\
+module calibration (
+    input logic [`ACQ_BITS-1:0] sample_i,
+    output logic [`ACQ_BITS-1:0] sample_o
+);
+    assign sample_o = sample_i ^ acq_configured_bits'('h15);
+endmodule
+""",
+        "models/technology/capture_ff.sv": """\
+module capture_ff #(parameter int Width = 1) (
+    input logic clk,
+    input logic reset_n,
+    input logic [Width-1:0] d,
+    output logic [Width-1:0] q
+);
+    always_ff @(posedge clk or negedge reset_n) begin
+        if (!reset_n) q <= '0;
+        else q <= d;
+    end
+endmodule
+""",
+        "models/stdlib/sample_valid.v": """\
+module sample_valid(input clk, reset_n, valid_i, output reg valid_o);
+    always @(posedge clk or negedge reset_n) begin
+        if (!reset_n) valid_o <= 1'b0;
+        else valid_o <= valid_i;
+    end
+endmodule
+""",
+    }
+    for channel in range(_CHANNELS):
+        files[f"rtl/channels/channel_{channel:02d}.sv"] = _channel(channel)
+        for stage in range(_STAGES):
+            name = f"stage_{channel:02d}_{stage:02d}"
+            files[f"rtl/stages/{name}.sv"] = _pipeline_stage(name, channel + stage)
+    files.update(_unused_models("technology"))
+    files.update(_unused_models("stdlib"))
+    return files
+
+
+def _lint(inputs: SourceList, cwd: Path) -> None:
+    executable = which("verilator-cli") or which("verilator")
+    assert executable is not None, "Install Verilator to run the RTL corpus tests"
+    result = run(  # noqa: S603 - Execute the installed Verilator with local corpus inputs.
+        [
+            executable,
+            "--lint-only",
+            "--top-module",
+            inputs.tops[0],
+            *(f"-I{path}" for path in inputs.incdirs),
+            *(f"-D{define}" for define in inputs.defines),
+            *map(str, inputs.files),
+        ],
+        cwd=cwd,
+        check=False,
+        text=True,
+        capture_output=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("target", ["capture", "calibrated"])
+def test_acquisition_pipeline_single_unit(tmp_path: Path, target: str) -> None:
+    root = tmp_path / "acquisition"
+    write_files(root, _project_files())
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    recipe = locked_recipe(catalog, write_rtl_recipe(root, Ref("fixture.acquisition/1.0")))
+    inputs = source_list(catalog, recipe, target=target, single_unit=True)
+
+    assert len(inputs.files) > 250
+    assert validate_single_unit(inputs).diagnostics
+
+    ordered = order_single_unit(inputs)
+    narrowed = narrow_single_unit(ordered)
+    names = tuple(path.name for path in narrowed.files)
+    assert len(inputs.files) - len(narrowed.files) == 2 * _SPARE_MODELS
+    assert names.index("width_alias.svh") < names.index("unit_constants.sv")
+    assert names.index("sample_config.svh") < names.index("acquisition_top.sv")
+    assert names.index("measurement_pkg.sv") < names.index("acquisition_top.sv")
+    assert {"capture_ff.sv", "sample_valid.v"}.issubset(names)
+    assert all(not name.startswith("unused_") for name in names)
+    assert ("calibration.sv" in names) == (target == "calibrated")
+    assert not validate_single_unit(narrowed).diagnostics
+    _lint(narrowed, root)

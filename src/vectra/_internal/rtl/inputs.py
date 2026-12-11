@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
@@ -15,7 +15,7 @@ from ...api._rtl_configuration import BuildContext, RtlTarget
 from ...api.errors import InvalidPackage
 from ...api.recipes import RtlRecipe
 from ...api.records import Record, Ref
-from ...api.rtl import SourceList
+from ...api.rtl import SourceList, SourceOrderBlock
 from ..dependency_graph import Graph
 from .manifest import (
     HDL_SUFFIXES,
@@ -212,7 +212,24 @@ def _merge_sources(
         ),
         vlibs=tuple(libraries),
         excluded_files=tuple(excluded),
+        _order=(
+            _merge_source_order(order for block in blocks for order in block._order)
+            if single_unit
+            else ()
+        ),
     )
+
+
+def _merge_source_order(blocks: Iterable[SourceOrderBlock]) -> tuple[SourceOrderBlock, ...]:
+    seen: set[Path] = set()
+    order = []
+    for block in blocks:
+        files = tuple(path for path in block.files if path not in seen)
+        if files:
+            explicit = tuple(path for path in block.explicit if path not in seen)
+            order.append(SourceOrderBlock(files, explicit))
+            seen.update(files)
+    return tuple(order)
 
 
 def _merge_defines(groups: Mapping[Ref, tuple[str, ...]]) -> tuple[str, ...]:
@@ -371,9 +388,15 @@ class _SourceSelection:
         self, ref: Ref, options: Mapping[str, str], context: BuildContext, *, single_unit: bool
     ) -> SourceList:
         paths = SourcePaths(self.root, self._source_variables())
-        inputs = self._inputs(paths, ref, options, context, collect_excluded=single_unit)
+        inputs = self._inputs(paths, ref, options, context, single_unit=single_unit)
         files = tuple(dict.fromkeys(file for item in inputs.values() for file in item.files))
         files, package_files = order_sources(files, preserve_order=single_unit)
+        order: tuple[SourceOrderBlock, ...] = ()
+        if single_unit:
+            explicit = tuple(
+                dict.fromkeys(path for item in inputs.values() for path in item.explicit_files)
+            )
+            order = (SourceOrderBlock(files, explicit),)
         return SourceList(
             files=files,
             target=self.configuration.name,
@@ -384,6 +407,7 @@ class _SourceSelection:
             tops=self._tops(inputs),
             vlibs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.vlibs)),
             excluded_files=tuple(path for item in inputs.values() for path in item.excluded_files),
+            _order=order,
         )
 
     def _inputs(
@@ -393,7 +417,7 @@ class _SourceSelection:
         options: Mapping[str, str],
         context: BuildContext,
         *,
-        collect_excluded: bool,
+        single_unit: bool,
     ) -> dict[str, FileInputs]:
         if self.models:
             models = FileSet(add=list(map(str, self.models)))
@@ -403,7 +427,7 @@ class _SourceSelection:
             definition = self.manifest.filesets[name]
             selectors = definition.selected(options, context, f"{ref}, File Set {name!r}")
             result[name] = resolve_fileset(
-                paths, definition, selectors, name=name, collect_excluded=collect_excluded
+                paths, definition, selectors, name=name, single_unit=single_unit
             )
         return result
 

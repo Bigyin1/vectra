@@ -233,6 +233,7 @@ class FileInputs:
     incdirs: tuple[Path, ...]
     vlibs: tuple[Path, ...]
     excluded_files: tuple[Path, ...] = ()
+    explicit_files: tuple[Path, ...] = ()
 
 
 def resolve_fileset(
@@ -241,7 +242,7 @@ def resolve_fileset(
     cases: tuple[FileSelection, ...],
     *,
     name: str = "rtl",
-    collect_excluded: bool = False,
+    single_unit: bool = False,
 ) -> FileInputs:
     """Expand declared additions and apply exclusions in declaration order."""
     selected = (definition, *cases)
@@ -252,15 +253,15 @@ def resolve_fileset(
             (entry for item in selected for entry in item.exclude), optional=True
         )
     )
-    files = tuple(dict.fromkeys(_source_files(paths, additions, excluded)))
+    files, explicit = _source_files(paths, additions, excluded, collect_explicit=single_unit)
     include_entries = (entry for item in selected for entry in item.incdirs or ())
     incdirs = _include_dirs(paths, include_entries)
     library_entries = tuple(paths.matches(entry for item in selected for entry in item.vlibs))
     libraries = tuple(dict.fromkeys(_library_paths(paths, library_entries, excluded)))
     omitted: tuple[Path, ...] = ()
-    if collect_excluded and excluded:
+    if single_unit and excluded:
         omitted = tuple(dict.fromkeys(_excluded_files(paths, additions, library_entries, excluded)))
-    return FileInputs(files, incdirs, libraries, omitted)
+    return FileInputs(files, incdirs, libraries, omitted, explicit)
 
 
 def _include_dirs(paths: SourcePaths, entries: Iterable[str]) -> tuple[Path, ...]:
@@ -285,12 +286,22 @@ def _library_paths(
 
 
 def _source_files(
-    paths: SourcePaths, additions: tuple[_PathMatch, ...], excluded: Set[Path]
-) -> Iterable[Path]:
-    for candidate, boundary in _source_candidates(paths, additions, excluded):
-        resolved = _resolve(candidate, boundary)
-        if _kept(resolved, excluded):
-            yield resolved
+    paths: SourcePaths,
+    additions: tuple[_PathMatch, ...],
+    excluded: Set[Path],
+    *,
+    collect_explicit: bool,
+) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
+    files: dict[Path, None] = {}
+    explicit: dict[Path, None] = {}
+    for match in _source_candidates(paths, additions, excluded):
+        resolved = _resolve(match.path, paths.root if match.relative else None)
+        if not _kept(resolved, excluded):
+            continue
+        files[resolved] = None
+        if collect_explicit and match.explicit:
+            explicit[resolved] = None
+    return tuple(files), tuple(explicit)
 
 
 def _excluded_files(
@@ -300,22 +311,21 @@ def _excluded_files(
     excluded: Set[Path],
 ) -> Iterable[Path]:
     library_files = (
-        (entry.path, paths.root if entry.relative else None)
-        for entry in libraries
-        if entry.path.is_file() and _kept(entry.path, frozenset())
+        entry for entry in libraries if entry.path.is_file() and _kept(entry.path, frozenset())
     )
     candidates = chain(_source_candidates(paths, additions, frozenset()), library_files)
-    for candidate, boundary in candidates:
-        resolved = candidate.resolve()
+    for match in candidates:
+        boundary = paths.root if match.relative else None
+        resolved = match.path.resolve()
         if boundary is not None and not resolved.is_relative_to(boundary):
             continue
-        if not (_kept(candidate, excluded) and _kept(resolved, excluded)):
+        if not (_kept(match.path, excluded) and _kept(resolved, excluded)):
             yield resolved
 
 
 def _source_candidates(
     paths: SourcePaths, additions: tuple[_PathMatch, ...], excluded: Set[Path]
-) -> Iterable[tuple[Path, Path | None]]:
+) -> Iterable[_PathMatch]:
     if not additions:
         return
     implicit_exclusions = excluded | paths.ignored
@@ -325,10 +335,10 @@ def _source_candidates(
             continue
         recursive = path.is_dir()
         candidates = sorted(_walk_files(path, implicit_exclusions)) if recursive else (path,)
-        boundary = paths.root if addition.relative else None
+        explicit = addition.explicit and not recursive
         for candidate in candidates:
             if _hdl_file(candidate, include_headers=not recursive):
-                yield candidate, boundary
+                yield _PathMatch(candidate, explicit=explicit, relative=addition.relative)
 
 
 def _hdl_file(path: Path, *, include_headers: bool) -> bool:

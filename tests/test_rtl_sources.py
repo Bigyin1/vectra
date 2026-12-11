@@ -145,6 +145,88 @@ targets:
     }
 
 
+def test_single_unit_records_only_literal_files_from_selected_entries(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets:
+  rtl:
+    add: ["headers/*.svh", headers/b.svh, rtl, headers/skip.svh]
+    select:
+      - context: model
+        cases:
+          gate:
+            add: [headers/a.svh, rtl/top.sv]
+            exclude: [headers/skip.svh]
+          rtl: {add: [inactive.sv]}
+targets:
+  default: {filesets: [rtl]}
+""",
+            "headers/a.svh": "",
+            "headers/b.svh": "",
+            "headers/skip.svh": "",
+            "rtl/extra.sv": "module extra; endmodule\n",
+            "rtl/top.sv": "module top; endmodule\n",
+            "inactive.sv": "module inactive; endmodule\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    context = rtl.BuildContext(model="gate")
+    inputs = rtl.source_list(catalog, recipe, context=context, single_unit=True)
+    (block,) = inputs._order
+    assert block.files == inputs.files
+    assert tuple(path.name for path in block.files) == ("a.svh", "b.svh", "extra.sv", "top.sv")
+    assert tuple(path.name for path in block.explicit) == ("b.svh", "a.svh", "top.sv")
+    assert rtl.source_list(catalog, recipe, context=context)._order == ()
+
+
+def test_single_unit_keeps_first_component_ownership_after_deduplication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    shared = tmp_path / "shared/input.sv"
+    library = tmp_path / "library"
+    root = tmp_path / "project"
+    write_rtl_recipe(library, Ref("ip.library/1.0"))
+    path = write_rtl_recipe(
+        root, Ref("ip.top/1.0"), '    requires_packages = ("ip.library/1.0",)\n'
+    )
+    write_files(shared.parent, {"input.sv": "module common_input; endmodule\n"})
+    write_files(
+        library,
+        {
+            "sources.yaml": (
+                f"filesets: {{rtl: {{add: [{str(shared.parent)!r}, library.sv]}}}}\n"
+                "targets: {default: {filesets: [rtl]}}\n"
+            ),
+            "library.sv": "module library_module; endmodule\n",
+        },
+    )
+    write_files(
+        root,
+        {
+            "sources.yaml": (
+                f"filesets: {{rtl: {{add: [{str(shared)!r}, top.sv]}}}}\n"
+                "targets: {default: {filesets: [rtl]}}\n"
+            ),
+            "top.sv": "module top; endmodule\n",
+        },
+    )
+    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace.add(library)
+    monkeypatch.chdir(workspace.path.parent)
+    inputs = rtl.source_list(catalog, locked_recipe(catalog, path), single_unit=True)
+    assert inputs.files == (shared, library / "library.sv", root / "top.sv")
+    assert inputs._order == (
+        rtl.SourceOrderBlock((shared, library / "library.sv"), (library / "library.sv",)),
+        rtl.SourceOrderBlock((root / "top.sv",), (root / "top.sv",)),
+    )
+
+
 def test_undeclared_filesets_do_not_search_project_directories(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -16,6 +16,14 @@ _DEFAULT_CONTEXT = BuildContext()
 if TYPE_CHECKING:
     from .catalog import Catalog
     from .recipes import PackageRecipe, RtlRecipe
+
+
+@dataclass(frozen=True)
+class SourceOrderBlock:
+    """One component's inputs and literal file paths in manifest order."""
+
+    files: tuple[Path, ...]
+    explicit: tuple[Path, ...]
 
 
 @dataclass(frozen=True)
@@ -44,6 +52,7 @@ class SourceList:
     vlibs: tuple[Path, ...] = ()
     excluded_files: tuple[Path, ...] = ()
     blackboxes: tuple[str, ...] = ()
+    _order: tuple[SourceOrderBlock, ...] = field(default=(), repr=False, compare=False)
 
 
 @dataclass(frozen=True)

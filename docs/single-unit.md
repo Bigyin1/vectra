@@ -63,6 +63,44 @@ Modules from unselected File Sets or excluded library directories require
 explicit black-box names on `SourceList.blackboxes` for suppression. Errors
 involving other modules, packages, includes, or macros are still reported.
 
+## Resolve file order from dependencies
+
+```python
+from vectra.api.single_unit import order_single_unit
+
+ordered = order_single_unit(inputs)
+```
+
+This opt-in step repairs order before validation or narrowing. It uses
+PySlang for macro diagnostics and active package imports, and NetworkX
+for precedence and cycle checks. The remaining `SourceList` fields keep their
+resolved values.
+
+- A unique, unconditional macro definition can move before a required
+  expansion. Vectra also follows simple forwarding macros with unambiguous
+  definitions. An active package import establishes precedence when its
+  package has a known source file.
+- When two explicitly listed files can change macro state or a conditional
+  branch depending on their order, their relative order in the manifest
+  expresses intent. An inferred dependency that contradicts that intent
+  raises an error. For lists assembled directly in Python, the supplied
+  sequence expresses that intent.
+- The expansion order of globs and directories is a tie-breaker for
+  independent files. When their order can change macro behavior and the
+  graph leaves it open, Vectra reports the macro and both locations.
+  List the relevant files explicitly or use the manual validation step.
+- Vectra preserves component boundaries and the placement of compiler
+  directives that affect a compilation unit. Textual includes contribute
+  to the file that loads them. A computed include, a directive emitted by
+  a macro, or an `undefineall` can require explicit ordering with other
+  macro users. Include and Verilog library search order comes from the
+  resolved configuration.
+
+A candidate must pass PySlang within four trials. If the authored order
+already compiles, a repair must also preserve the active syntax and used
+definitions. Compiler directives, ambiguous definitions, and dependency
+cycles can require a manually ordered list.
+
 ## Narrow a list for an EDA tool
 
 ```python

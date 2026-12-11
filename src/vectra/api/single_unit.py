@@ -46,6 +46,23 @@ def validate_single_unit(sources: SourceList) -> SingleUnitReport:
     return _unused_inputs(sources, *_unused_paths(driver, compilation))
 
 
+def order_single_unit(sources: SourceList) -> SourceList:
+    """Resolve a single-unit order from proven dependencies and authored intent.
+
+    Raise InvalidPackage when a compilation or its order cannot be resolved.
+    """
+    try:
+        from .._internal.rtl.single_unit_order import order_inputs
+    except ModuleNotFoundError as error:
+        if error.name != "networkx":
+            raise
+        raise InvalidPackage(
+            "Single-unit ordering requires NetworkX. Install with pip install 'vectra[slang]'."
+        ) from error
+
+    return order_inputs(sources)
+
+
 def narrow_single_unit(sources: SourceList) -> SourceList:
     """Remove unused module files and libraries for the selected tops and defines.
 

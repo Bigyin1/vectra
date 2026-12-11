@@ -18,7 +18,7 @@ dependencies = [
 
 [project.optional-dependencies]
 cli = ["rich>=13.8,<16", "typer>=0.24,<1"]
-slang = ["pyslang>=11,<12"]
+slang = ["pyslang>=11,<12", "networkx>=3.4.2,<4"]
 testing = ["conan-server>=2.35,<2.36"]
 
 [dependency-groups]
@@ -32,6 +32,7 @@ dev = [
     "conan-server>=2.35,<2.36",
     "pytest-benchmark>=5.3,<6",
     "pyslang>=11,<12",
+    "networkx>=3.4.2,<4",
 ]
 
 [tool.hatch.build.targets.wheel]
