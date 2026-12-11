@@ -92,6 +92,10 @@ from the process environment or the recipe's `source_variables_hook`.
 When `incdirs` is omitted, paths are inferred from selected `.svh` and
 `.vh` headers. An explicit `incdirs` list supplies the include paths for
 that File Set. Use `vlibs` for tool-side Verilog library lookup.
+`exclude` also filters the paths contributed by `vlibs`, including entries
+from matching cases. To exclude specific library files, list files or a glob
+such as `vendor/*.v`. When a directory is passed as one entry, the EDA tool
+searches that entire directory.
 
 ## Conan options and EDA context
 
@@ -143,6 +147,27 @@ targets:
 
 Each group selects one Conan option or context field and requires a matching
 case. Vectra applies the chosen cases in the order of the groups in `select`.
+Within one File Set, put all cases for the same option or context field in one
+group. Reuse an identical selector list across File Sets with a YAML anchor.
+
+```yaml
+filesets:
+  rtl:
+    add: [rtl]
+    select: &vendor_models
+      - context: eda_vendor
+        cases:
+          default: {}
+          cadence: {vlibs: [models/cadence]}
+  testbench:
+    add: [tb]
+    select: *vendor_models
+
+targets:
+  synth: {filesets: [rtl]}
+  sim: {filesets: [rtl, testbench]}
+```
+
 Use an empty case `{}` when a value needs no changes. Quote values such as
 `"4"` to match their string representation in Conan. EDA vendor names are
 project-defined strings. If the flow omits the vendor, an `eda_vendor` selector

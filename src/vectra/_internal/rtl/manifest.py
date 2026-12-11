@@ -115,7 +115,10 @@ class FileSet(FileSelection):
         for selector in self.select:
             kind, field = _selector_key(selector)
             if (kind, field) in seen:
-                raise ValueError(f"Duplicate select group for {kind} {field!r}")
+                raise ValueError(
+                    f"Duplicate select group for {kind} {field!r}. "
+                    "Put all its cases in one select group in this File Set."
+                )
             seen.add((kind, field))
         return self
 
@@ -248,7 +251,8 @@ def resolve_fileset(
     )
     files = tuple(dict.fromkeys(_source_files(paths, additions, excluded)))
     incdirs = _fileset_incdirs(paths, additions, excluded=excluded, selected=selected)
-    libraries = _library_paths(paths, (entry for item in selected for entry in item.vlibs))
+    library_entries = (entry for item in selected for entry in item.vlibs)
+    libraries = _library_paths(paths, library_entries, excluded)
     return FileInputs(files, incdirs, tuple(dict.fromkeys(libraries)))
 
 
@@ -275,11 +279,18 @@ def _include_dirs(paths: SourcePaths, entries: Iterable[str]) -> tuple[Path, ...
     return directories
 
 
-def _library_paths(paths: SourcePaths, entries: Iterable[str]) -> tuple[Path, ...]:
-    libraries = tuple(paths.resolve(entries))
-    if any(not (path.is_dir() or path.is_file()) for path in libraries):
-        raise InvalidPackage(f"Verilog libraries must be files or directories in {paths.root}")
-    return libraries
+def _library_paths(
+    paths: SourcePaths, entries: Iterable[str], excluded: Set[Path]
+) -> Iterable[Path]:
+    for match in paths.matches(entries):
+        if not _kept(match.path, excluded):
+            continue
+        path = _resolve(match.path, paths.root if match.relative else None)
+        if not _kept(path, excluded):
+            continue
+        if not (path.is_dir() or path.is_file()):
+            raise InvalidPackage(f"Verilog libraries must be files or directories in {paths.root}")
+        yield path
 
 
 def _header_files(

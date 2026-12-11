@@ -885,6 +885,45 @@ targets:
         rtl.source_list(catalog, recipe, target="verif")
 
 
+def test_vlibs_respect_fileset_and_selected_case_exclusions(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets:
+  models:
+    vlibs: [vendor/search, vendor/legacy, 'vendor/*.v', 'vendor/legacy/*.v']
+    exclude: [vendor/legacy, 'vendor/*.obsolete.v', vendor/absent.v]
+    select:
+      - context: eda_vendor
+        cases:
+          default: {}
+          cadence:
+            exclude: [vendor/common.v, 'vendor/cadence/*.legacy.v']
+            vlibs: ['vendor/cadence/*.v']
+targets:
+  default: {filesets: [models]}
+""",
+            "vendor/search/cell.v": "",
+            "vendor/legacy/hidden.v": "",
+            "vendor/common.v": "",
+            "vendor/cell.obsolete.v": "",
+            "vendor/cadence/cell.v": "",
+            "vendor/cadence/cell.legacy.v": "",
+        },
+    )
+    (root / "vendor/alias.v").symlink_to("legacy/hidden.v")
+    recipe = locked_recipe(catalog, path)
+    generic = rtl.source_list(catalog, recipe)
+    cadence = rtl.source_list(catalog, recipe, context=rtl.BuildContext(eda_vendor="cadence"))
+
+    assert generic.vlibs == (root / "vendor/search", root / "vendor/common.v")
+    assert cadence.vlibs == (root / "vendor/search", root / "vendor/cadence/cell.v")
+
+
 def test_sources_schema_matches_manifest() -> None:
     schema = Path(__file__).resolve().parents[1] / "schemas/sources.schema.json"
     assert json.loads(schema.read_text()) == SourcesManifest.model_json_schema()
@@ -904,6 +943,11 @@ def test_sources_schema_matches_manifest() -> None:
             "[{conan_option: variant, cases: {small: {}}}, "
             "{conan_option: variant, cases: {large: {}}}]",
             "Duplicate select group for Conan option 'variant'",
+        ),
+        (
+            "[{context: eda_vendor, cases: {cadence: {}}}, "
+            "{context: eda_vendor, cases: {synopsys: {}}}]",
+            "Put all its cases in one select group in this File Set.",
         ),
         (
             "[{conan_option: variant, cases: {small: {}, small: {}}}]",
@@ -927,23 +971,31 @@ def test_eda_vendor_default_selects_files_without_an_explicit_vendor(tmp_path: P
             "sources.yaml": """\
 filesets:
   models:
-    select:
+    select: &vendor_select
       - context: eda_vendor
         cases:
           default: {add: [generic.sv]}
           vendor: {add: [vendor.sv]}
-targets: {verif: {filesets: [models]}}
+  wrappers:
+    add: [wrapper.sv]
+    select: *vendor_select
+targets: {verif: {filesets: [models, wrappers]}}
 """,
             "generic.sv": "module cell_model; endmodule\n",
             "vendor.sv": "module cell_model; endmodule\n",
+            "wrapper.sv": "module wrapper; endmodule\n",
         },
     )
     recipe = locked_recipe(catalog, path)
 
-    assert rtl.source_list(catalog, recipe, target="verif").files == (root / "generic.sv",)
+    assert rtl.source_list(catalog, recipe, target="verif").files == (
+        root / "generic.sv",
+        root / "wrapper.sv",
+    )
     vendor = rtl.BuildContext(eda_vendor="vendor")
     assert rtl.source_list(catalog, recipe, target="verif", context=vendor).files == (
         root / "vendor.sv",
+        root / "wrapper.sv",
     )
     unknown = rtl.BuildContext(eda_vendor="unknown")
     with pytest.raises(InvalidPackage, match=r"eda_vendor.*has no case for 'unknown'"):
