@@ -13,13 +13,14 @@ from ...api.errors import InvalidPackage
 from ...api.rtl import SourceOrderBlock
 from ...api.single_unit import _compilation_errors, _compile, _raw_errors
 from .manifest import HEADER_SUFFIXES
+from .package_order import order_sources
 from .single_unit_macros import MacroLocation, scan_macros
 from .single_unit_snapshot import capture_single_unit
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from pyslang import SourceLocation, SourceManager
+    from pyslang import Diagnostic, SourceLocation, SourceManager
     from pyslang.ast import Compilation
     from pyslang.driver import Driver
     from pyslang.syntax import PackageImportItemSyntax
@@ -112,9 +113,9 @@ def _blocks(sources: SourceList) -> tuple[SourceOrderBlock, ...]:
     for path in sources.files:
         groups[owners.get(path, len(sources._order))].append(path)
     blocks = [
-        SourceOrderBlock(tuple(groups[index]), block.explicit)
+        replace(block, files=tuple(groups.get(index, ())))
         for index, block in enumerate(sources._order)
-        if index in groups
+        if index in groups or block.header_searches
     ]
     if unknown := groups.get(len(sources._order)):
         blocks.append(SourceOrderBlock(tuple(unknown), tuple(unknown)))
@@ -179,14 +180,19 @@ def _imports(compilation: _Compilation) -> list[_Edge]:
     return edges
 
 
-def _macro_repairs(compilation: _Compilation, inventory: MacroInventory) -> dict[_MacroKey, _Edge]:
+def _missing_macro(diagnostic: Diagnostic) -> str | None:
     from pyslang import Diags
 
+    if diagnostic.code == Diags.UnknownDirective and diagnostic.args:
+        return str(diagnostic.args[0]).removeprefix("`")
+    return None
+
+
+def _macro_repairs(compilation: _Compilation, inventory: MacroInventory) -> dict[_MacroKey, _Edge]:
     repairs = {}
     for diagnostic in compilation.model.getAllDiagnostics():
-        if diagnostic.code != Diags.UnknownDirective or not diagnostic.args:
+        if not (name := _missing_macro(diagnostic)):
             continue
-        name = str(diagnostic.args[0]).removeprefix("`")
         location = compilation.location(diagnostic.location)
         writes = inventory.writes.get(name, ())
         if location is None or not writes:
@@ -363,28 +369,114 @@ def _resolve_header_roles(
     return reduced, _compile_inputs(reduced), 2
 
 
-def order_inputs(sources: SourceList) -> SourceList:
-    """Resolve and verify a single-unit order without searching permutations."""
+def _discover_headers(sources: SourceList) -> tuple[SourceList, dict[Path, int]]:
+    if not any(block.header_searches for block in sources._order):
+        return sources, {}
+
+    incdirs = dict.fromkeys(sources.incdirs)
+    owned = set(sources.files) | set(sources.excluded_files)
+    candidates: dict[Path, int] = {}
+    for index, block in enumerate(_blocks(sources)):
+        for header in chain.from_iterable(search.files() for search in block.header_searches):
+            incdirs[header.parent.resolve()] = None
+            path = header.resolve()
+            if path not in owned:
+                candidates.setdefault(path, index)
+    return replace(sources, incdirs=tuple(incdirs)), candidates
+
+
+def _required_headers(
+    sources: SourceList,
+    compilation: _Compilation,
+    inventory: MacroInventory,
+    candidates: tuple[Path, ...],
+) -> set[Path]:
+    if not candidates:
+        return set()
+    missing = {
+        name
+        for item in compilation.model.getAllDiagnostics()
+        if (name := _missing_macro(item)) is not None and name not in inventory.writes
+    }
+    if not missing:
+        return set()
+
+    inventory = scan_macros(replace(sources, files=candidates))
+    required = set()
+    for name in sorted(missing):
+        writes = inventory.writes.get(name, ())
+        if len(writes) > 1:
+            paths = ", ".join(str(path) for path in sorted({item.location.path for item in writes}))
+            raise InvalidPackage(
+                f"Cannot infer a standalone header for macro {name}. "
+                f"Multiple possible definitions in {paths}. List the required header explicitly."
+            )
+        if writes and writes[0].unconditional and writes[0].is_define:
+            required.add(writes[0].location.owner)
+    return required
+
+
+def _promote_headers(
+    sources: SourceList,
+    compilation: _Compilation,
+    inventory: MacroInventory,
+    candidates: dict[Path, int],
+) -> SourceList:
+    required = _required_headers(sources, compilation, inventory, tuple(candidates))
+    if not required:
+        return sources
+    by_block: dict[int, list[Path]] = defaultdict(list)
+    for path in sorted(required):
+        by_block[candidates[path]].append(path)
+    blocks = tuple(
+        replace(block, files=(*by_block[index], *block.files))
+        for index, block in enumerate(_blocks(sources))
+    )
+    files = tuple(path for block in blocks for path in block.files)
+    _, packages = order_sources(tuple(sorted(required)), preserve_order=True)
+    return _with_order(
+        replace(sources, _order=blocks, package_files=(*sources.package_files, *packages)), files
+    )
+
+
+def _prepare_header_order(
+    sources: SourceList,
+) -> tuple[SourceList, _Compilation, MacroInventory, int]:
+    sources, candidates = _discover_headers(sources)
     original = _compile_inputs(sources)
     inventory = scan_macros(sources)
-    selected, compiled, trials = _resolve_header_roles(sources, original, inventory)
+    promoted = _promote_headers(sources, original, inventory, candidates)
+    if promoted is sources:
+        return sources, original, inventory, 0
+    return promoted, _compile_inputs(promoted), scan_macros(promoted), 1
+
+
+def order_inputs(sources: SourceList) -> SourceList:
+    """Resolve and verify a single-unit order without searching permutations."""
+    sources, original, inventory, trials = _prepare_header_order(sources)
+    selected, compiled, role_trials = _resolve_header_roles(sources, original, inventory)
+    trials += role_trials
     removed = set(sources.files) - set(selected.files)
     if removed:
         inventory = scan_macros(selected)
 
     result, final = _order_selected(selected, compiled, inventory, remaining=_MAX_TRIALS - trials)
     if removed:
-        if missing := removed - _active_includes(final):
-            paths = ", ".join(map(str, sorted(missing)))
-            raise InvalidPackage(
-                f"Single-unit ordering could not confirm textual inclusion of {paths}. "
-                "List standalone headers explicitly."
-            )
-        if not _compilation_errors(
-            original.driver, original.model, sources, report_omissions=False
-        ):
-            _verify_design(original, final)
+        _verify_header_roles(sources, original, final, removed)
     return result
+
+
+def _verify_header_roles(
+    sources: SourceList, original: _Compilation, final: _Compilation, removed: set[Path]
+) -> None:
+    if missing := removed - _active_includes(final):
+        paths = ", ".join(map(str, sorted(missing)))
+        raise InvalidPackage(
+            f"Single-unit ordering could not confirm textual inclusion of {paths}. "
+            "List standalone headers explicitly."
+        )
+    if not _compilation_errors(original.driver, original.model, sources, report_omissions=False):
+        _verify_design(original, final)
 
 
 def _order_selected(

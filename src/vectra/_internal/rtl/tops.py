@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Iterator
+from dataclasses import replace
+from itertools import chain
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -21,7 +23,7 @@ def validate_tops(sources: SourceList, ref: Ref, manifest: Path) -> None:
     missing = {top.removeprefix("\\") for top in sources.tops}
     if not missing:
         return
-    for name in _design_units(sources):
+    for name in chain(_design_units(sources), _design_units_from_header_search(sources)):
         missing.discard(name)
         if not missing:
             return
@@ -30,6 +32,19 @@ def validate_tops(sources: SourceList, ref: Ref, manifest: Path) -> None:
         f"No RTL declarations for {names} in the selected sources of {ref}. "
         f"Check the selected target's tops and source paths in {manifest}."
     )
+
+
+def _design_units_from_header_search(sources: SourceList) -> Iterator[str]:
+    # Only check inferred paths after the explicit paths fail to find a top.
+    discovered = (
+        header.parent.resolve()
+        for block in sources._order
+        for search in block.header_searches
+        for header in search.files()
+    )
+    incdirs = tuple(dict.fromkeys(chain(sources.incdirs, discovered)))
+    if incdirs != sources.incdirs:
+        yield from _design_units(replace(sources, incdirs=incdirs))
 
 
 def _design_units(sources: SourceList) -> Iterator[str]:

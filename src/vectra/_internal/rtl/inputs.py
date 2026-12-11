@@ -227,9 +227,9 @@ def _merge_source_order(blocks: Iterable[SourceOrderBlock]) -> tuple[SourceOrder
     order = []
     for block in blocks:
         files = tuple(path for path in block.files if path not in seen)
-        if files:
+        if files or block.header_searches:
             explicit = tuple(path for path in block.explicit if path not in seen)
-            order.append(SourceOrderBlock(files, explicit))
+            order.append(SourceOrderBlock(files, explicit, block.header_searches))
             seen.update(files)
     return tuple(order)
 
@@ -398,7 +398,10 @@ class _SourceSelection:
             explicit = tuple(
                 dict.fromkeys(path for item in inputs.values() for path in item.explicit_files)
             )
-            order = (SourceOrderBlock(files, explicit),)
+            header_searches = tuple(
+                item.header_search for item in inputs.values() if item.header_search is not None
+            )
+            order = (SourceOrderBlock(files, explicit, header_searches),)
         return SourceList(
             files=files,
             target=self.configuration.name,

@@ -79,11 +79,16 @@ PySlang for macro diagnostics and active package imports, and NetworkX
 for precedence and cycle checks. The remaining `SourceList` fields keep their
 resolved values.
 
-- Headers found through globs can be include-only. Vectra can remove a
-  header from the positional list once PySlang confirms it is loaded by a
-  textual include from a retained source. A header with no active include
-  remains available as a standalone input. List a header by its literal
-  path to require a standalone input.
+- With no `incdirs` on a selected File Set, ordering searches for
+  `.svh` and `.vh` headers in its source trees and shared component
+  directories. Declared include paths stay first. An explicit list,
+  including `[]`, skips automatic discovery for that File Set.
+- Headers discovered this way are available through textual include.
+  When a required macro is unresolved and one header supplies a proven
+  definition, Vectra adds that header to the compilation list. If PySlang
+  confirms that a globbed input is loaded by a textual include from a
+  retained source, Vectra can remove the standalone occurrence. Listing
+  its literal path keeps it as an input.
 - A unique, unconditional macro definition can move before a required
   expansion. Vectra also follows simple forwarding macros with unambiguous
   definitions. An active package import establishes precedence when its

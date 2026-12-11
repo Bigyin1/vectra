@@ -89,10 +89,10 @@ during the scan. Use `add` globs that match an input path. An unmatched
 Absolute paths, including shared storage, and
 `${NAME}` substitutions are supported. Substitutions can come
 from the process environment or the recipe's `source_variables_hook`.
-Declare include search paths with `incdirs` in a File Set or a selector case.
-The selected File Sets and matching cases contribute their listed directories.
-Omitting `incdirs` is equivalent to an empty list. Use `vlibs` for tool-side
-Verilog library lookup.
+Declare include directories in `incdirs` on the selected File Sets or
+their matching cases. A File Set with no declaration contributes an empty
+include path. The experimental `order_single_unit()` call can infer include
+directories. Use `vlibs` for tool-side Verilog library lookup.
 `exclude` also filters the paths contributed by `vlibs`, including entries
 from matching cases. To exclude specific library files, list files or a glob
 such as `vendor/*.v`. When a directory is passed as one entry, the EDA tool

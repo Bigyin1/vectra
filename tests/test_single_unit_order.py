@@ -20,15 +20,23 @@ def require_pyslang() -> None:
     pytest.importorskip("pyslang")
 
 
-def _project_sources(tmp_path: Path, add: tuple[str, ...], files: dict[str, str]) -> SourceList:
+def _project_sources(
+    tmp_path: Path,
+    add: tuple[str, ...],
+    files: dict[str, str],
+    *,
+    incdirs: tuple[str, ...] | None = None,
+    tops: tuple[str, ...] = ("top",),
+) -> SourceList:
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    include_dirs = "" if incdirs is None else f"\n    incdirs: {dumps(incdirs)}"
     manifest = f"""\
 filesets:
   rtl:
-    add: {dumps(add)}
+    add: {dumps(add)}{include_dirs}
 targets:
-  synth: {{filesets: [rtl], tops: [top]}}
+  synth: {{filesets: [rtl], tops: {dumps(tops)}}}
 """
     write_files(root, {**files, "sources.yaml": manifest})
     catalog = Catalog(configured_home(tmp_path / "conan"))
@@ -97,6 +105,117 @@ def test_order_follows_macro_errors_through_an_include(tmp_path: Path) -> None:
     assert not validate_single_unit(ordered).diagnostics
 
 
+@pytest.mark.parametrize("extension", ["svh", "vh"])
+def test_order_discovers_include_only_headers_omitted_from_add(
+    tmp_path: Path, extension: str
+) -> None:
+    header = f"width.{extension}"
+    sources = _project_sources(
+        tmp_path,
+        ("**/*.sv",),
+        {
+            "rtl/a_top.sv": "module top; logic [`WIDTH-1:0] data; endmodule\n",
+            "rtl/z_provider.sv": f'`include "{header}"\nmodule provider; endmodule\n',
+            f"include/parts/{header}": "`define WIDTH 4\n",
+            "include/unused/unneeded.vh": "`define UNUSED 1\n",
+        },
+    )
+    root = tmp_path / "project"
+    top = root / "rtl/a_top.sv"
+    provider = root / "rtl/z_provider.sv"
+    assert sources.files == (top, provider)
+    assert sources.incdirs == ()
+    assert validate_single_unit(sources).diagnostics
+
+    ordered = order_single_unit(sources)
+
+    assert ordered.files == (provider, top)
+    assert root / "include/parts" in ordered.incdirs
+    assert not validate_single_unit(ordered).diagnostics
+
+
+def test_order_honors_explicit_empty_include_search(tmp_path: Path) -> None:
+    sources = _project_sources(
+        tmp_path,
+        ("**/*.sv",),
+        {
+            "rtl/top.sv": 'module top;\n`include "field.svh"\nendmodule\n',
+            "include/field.svh": "logic marker;\n",
+        },
+        incdirs=(),
+    )
+    assert sources.incdirs == ()
+
+    with pytest.raises(InvalidPackage, match=r"field\.svh"):
+        order_single_unit(sources)
+
+
+def test_order_promotes_unlisted_header_with_required_macro(tmp_path: Path) -> None:
+    sources = _project_sources(
+        tmp_path,
+        ("**/*.sv",),
+        {
+            "rtl/top.sv": "module top; logic [`WIDTH-1:0] data; endmodule\n",
+            "prelude/z_defs.svh": "`define WIDTH 4\n",
+            "prelude/unused.svh": "`define UNUSED 1\n",
+        },
+    )
+    root = tmp_path / "project"
+    top = root / "rtl/top.sv"
+    definitions = root / "prelude/z_defs.svh"
+    assert sources.files == (top,)
+    assert sources.incdirs == ()
+    assert validate_single_unit(sources).diagnostics
+
+    ordered = order_single_unit(sources)
+
+    assert ordered.files == (definitions, top)
+    assert not validate_single_unit(ordered).diagnostics
+
+
+def test_order_does_not_promote_ambiguous_unlisted_headers(tmp_path: Path) -> None:
+    sources = _project_sources(
+        tmp_path,
+        ("**/*.sv",),
+        {
+            "rtl/top.sv": "module top; logic [`WIDTH-1:0] data; endmodule\n",
+            "prelude/width.svh": "`define WIDTH 4\n",
+            "alternatives/width.svh": "`define WIDTH 8\n",
+        },
+    )
+
+    with pytest.raises(InvalidPackage, match="WIDTH"):
+        order_single_unit(sources)
+
+
+@pytest.mark.parametrize("header_entry", ["prelude/*.svh", "prelude/width.svh"])
+def test_order_keeps_selected_standalone_header_with_discovered_include(
+    tmp_path: Path, header_entry: str
+) -> None:
+    sources = _project_sources(
+        tmp_path,
+        ("**/*.sv", header_entry),
+        {
+            "rtl/top.sv": (
+                'module top;\n`include "field.vh"\nlogic [`WIDTH-1:0] data;\nendmodule\n'
+            ),
+            "include/required/field.vh": "logic marker;\n",
+            "prelude/width.svh": "`define WIDTH 4\n",
+        },
+    )
+    root = tmp_path / "project"
+    top = root / "rtl/top.sv"
+    header = root / "prelude/width.svh"
+    assert sources.files == (top, header)
+    assert sources.incdirs == ()
+
+    ordered = order_single_unit(sources)
+
+    assert ordered.files == (header, top)
+    assert root / "include/required" in ordered.incdirs
+    assert not validate_single_unit(ordered).diagnostics
+
+
 @pytest.mark.parametrize(
     ("consumer", "provider"),
     [("a_top.sv", "b_provider.sv"), ("b_top.sv", "a_provider.sv")],
@@ -130,10 +249,12 @@ def test_order_infers_guarded_include_only_role_even_when_header_comes_first(
 ) -> None:
     sources = _project_sources(
         tmp_path,
-        ("**/*",),
+        ("**/*.sv*",),
         {
-            "a_width.svh": "`ifndef WIDTH_HEADER\n`define WIDTH_HEADER\n`define WIDTH 4\n`endif\n",
-            "b_top.sv": "module top; logic [`WIDTH-1:0] data; endmodule\n",
+            "rtl/a_width.svh": (
+                "`ifndef WIDTH_HEADER\n`define WIDTH_HEADER\n`define WIDTH 4\n`endif\n"
+            ),
+            "rtl/b_top.sv": "module top; logic [`WIDTH-1:0] data; endmodule\n",
             "rtl/provider.sv": '`include "a_width.svh"\nmodule provider; endmodule\n',
         },
     )
@@ -143,7 +264,6 @@ def test_order_infers_guarded_include_only_role_even_when_header_comes_first(
     ordered = order_single_unit(sources)
 
     assert tuple(path.name for path in ordered.files) == ("provider.sv", "b_top.sv")
-    assert ordered.incdirs == sources.incdirs
     assert not validate_single_unit(ordered).diagnostics
 
 
@@ -167,6 +287,65 @@ def test_order_retains_header_with_no_active_include(tmp_path: Path) -> None:
     ordered = order_single_unit(sources)
 
     assert tuple(path.name for path in ordered.files) == ("z_width.vh", "a_top.sv")
+    assert not validate_single_unit(ordered).diagnostics
+
+
+def test_order_discovery_keeps_header_only_components(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    library = _project_sources(
+        tmp_path / "library",
+        ("include",),
+        {"include/defs.svh": "`define WIDTH 4\n"},
+        tops=(),
+    )
+    top = _project_sources(
+        tmp_path / "top",
+        ("rtl/*.sv",),
+        {
+            "rtl/top.sv": ('`include "defs.svh"\nmodule top; logic [`WIDTH-1:0] data; endmodule\n'),
+        },
+        incdirs=(),
+    )
+    sources = replace(top, _order=(*library._order, *top._order))
+    assert sources.incdirs == ()
+    assert not library.files
+
+    ordered = order_single_unit(sources)
+
+    assert ordered.files == sources.files
+    assert (tmp_path / "library/project/include") in ordered.incdirs
+    assert not validate_single_unit(ordered).diagnostics
+
+
+def test_single_unit_resolution_reports_missing_tops_with_header_search(tmp_path: Path) -> None:
+    with pytest.raises(InvalidPackage, match="No RTL declarations for 'missing'"):
+        _project_sources(
+            tmp_path,
+            ("rtl/*.sv",),
+            {
+                "rtl/top.sv": "module top; endmodule\n",
+                "include/unused.svh": "module missing; endmodule\n",
+            },
+            tops=("missing",),
+        )
+
+
+def test_order_finds_top_in_an_automatically_included_header(tmp_path: Path) -> None:
+    sources = _project_sources(
+        tmp_path,
+        ("rtl/*.sv",),
+        {
+            "rtl/wrapper.sv": '`include "design.svh"\n',
+            "include/rtl/design.svh": "module top; endmodule\n",
+        },
+    )
+    assert sources.incdirs == ()
+
+    ordered = order_single_unit(sources)
+
+    assert ordered.files == sources.files
+    assert (tmp_path / "project/include/rtl") in ordered.incdirs
     assert not validate_single_unit(ordered).diagnostics
 
 
@@ -382,7 +561,7 @@ def test_order_requires_explicit_dynamic_directive_order(
     explicit = _project_sources(tmp_path / "literal", ("symbols.sv", "prelude.sv", "top.sv"), files)
 
     assert not validate_single_unit(sources).diagnostics
-    assert order_single_unit(explicit) == explicit
+    assert order_single_unit(explicit).files == explicit.files
     with pytest.raises(InvalidPackage, match="Ambiguous single-unit order for macro FEATURE"):
         order_single_unit(sources)
 
