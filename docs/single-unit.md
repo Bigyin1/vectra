@@ -139,6 +139,13 @@ resolved values.
   macro users. Include and Verilog library search order comes from the
   resolved configuration.
 
+On designs with few cross-file macros, Vectra uses the original source
+text loaded by PySlang to skip redundant directive scans. It also skips
+the package traversal for self-contained declarations in files with no
+possible package references, classes or preprocessor directives. These
+shortcuts require no configuration. All inputs still go through PySlang
+together, including files that need no reordering.
+
 Vectra runs one initial PySlang compilation and at most four retries per
 ordering request. Adding standalone headers, checking textual includes and
 reordering files share this limit. Debug logging shows each retry and its

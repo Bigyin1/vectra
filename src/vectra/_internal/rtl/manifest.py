@@ -224,13 +224,18 @@ class HeaderSearch:
         """Resolve each include directory once, preserving symlink lookup paths."""
         directories: dict[Path, Path] = {}
         for header in _header_files(self.paths, self.additions, self.excluded, omitted_dirs):
-            parent = header.parent
-            if parent not in directories:
-                directories[parent] = parent.resolve()
-            directory = directories[parent]
-            path = header.resolve() if header.is_symlink() else directory / header.name
+            directory, path = resolve_file(header, directories)
             if path not in omitted:
                 yield directory, path
+
+
+def resolve_file(path: Path, directories: dict[Path, Path]) -> tuple[Path, Path]:
+    """Reuse the resolved parent while retaining the lookup directory of symlinks."""
+    parent = path.parent
+    if parent not in directories:
+        directories[parent] = parent.resolve()
+    directory = directories[parent]
+    return directory, path.resolve() if path.is_symlink() else directory / path.name
 
 
 @dataclass(frozen=True)

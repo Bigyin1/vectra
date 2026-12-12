@@ -1,5 +1,6 @@
 """Exercise the local single-unit corpus without external HDL tools."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -165,3 +166,27 @@ def test_inactive_include_does_not_hide_later_unconditional_include(tmp_path: Pa
         "conditional.sv",
         "top.sv",
     }
+
+
+def test_sparse_pipeline_keeps_symlink_paths_and_macro_precedence(tmp_path: Path) -> None:
+    from vectra.api.rtl import SourceOrderBlock
+
+    inputs = resolve(tmp_path, "soft-unit", "typed", size=8)
+    directory = tmp_path / "links"
+    directory.mkdir()
+    for path in inputs.files:
+        (directory / path.name).symlink_to(path)
+    alias = tmp_path / "alias"
+    alias.symlink_to(directory, target_is_directory=True)
+    links = tuple(alias / path.name for path in inputs.files)
+    linked = replace(
+        inputs,
+        files=links,
+        package_files=(alias / "word_pkg.sv",),
+        _order=(SourceOrderBlock(links, ()),),
+    )
+    ordered = order_single_unit(linked)
+    assert ordered.files[0] == alias / "reset.svh"
+    assert set(ordered.files) == set(links)
+    assert ordered.files.index(alias / "word_pkg.sv") < ordered.files.index(alias / "typed_top.sv")
+    assert not validate_single_unit(ordered).diagnostics

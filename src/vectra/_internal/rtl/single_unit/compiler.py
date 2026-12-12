@@ -3,23 +3,25 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from shlex import join
 from typing import TYPE_CHECKING
 
 from ....api.errors import InvalidPackage
-from .macros import MacroLocation
+from ..manifest import resolve_file
+from .macros import MacroLocation, scan_macros
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
     from pathlib import Path
 
-    from pyslang import Bag, Diagnostic, SourceLocation, SourceManager
+    from pyslang import Bag, BufferID, Diagnostic, SourceLocation, SourceManager
     from pyslang.ast import Compilation
     from pyslang.driver import Driver
     from pyslang.syntax import SyntaxNode, SyntaxTree
 
     from ....api.rtl import SourceList, _OmittedFileset
+    from .macros import MacroInventory
 
 
 log = logging.getLogger("vectra.api.single_unit")
@@ -187,6 +189,26 @@ class CompiledInputs:
     model: Compilation
     owners: dict[Path, Path]
 
+    def design_buffers(self) -> Iterator[tuple[BufferID, str]]:
+        """Yield the original primary file texts already loaded by Slang."""
+        from pyslang import BufferKind
+
+        manager = self.driver.sourceManager
+        for buffer in manager.getAllBuffers():
+            if manager.getBufferKind(buffer) == BufferKind.DesignFile:
+                yield buffer, manager.getSourceText(buffer)
+
+    def macros(self, sources: SourceList) -> MacroInventory:
+        """Only reopen inputs that could contain directives or macro expansions."""
+        manager = self.driver.sourceManager
+        plain = {
+            self.owners.get(manager.getFullPath(buffer))
+            for buffer, text in self.design_buffers()
+            if "`" not in text
+        }
+        files = tuple(path for path in sources.files if path not in plain)
+        return scan_macros(replace(sources, files=files))
+
     def location(self, location: SourceLocation) -> MacroLocation | None:
         if not location:
             return None
@@ -196,7 +218,9 @@ class CompiledInputs:
         owner = original
         while included := manager.getIncludedFrom(owner.buffer):
             owner = included
-        owner_path = self.owners.get(manager.getFullPath(owner.buffer))
+        owner_path = self.owners.get(
+            path if owner == original else manager.getFullPath(owner.buffer)
+        )
         if owner_path is None:
             return None
         return MacroLocation(owner_path, path, manager.getLineNumber(original))
@@ -212,9 +236,10 @@ class OrderingTrials:
         self._paths: dict[Path, Path] = {}
 
     def compile(self, sources: SourceList) -> CompiledInputs:
+        directories: dict[Path, Path] = {}
         for path in sources.files:
             if path not in self._paths:
-                self._paths[path] = path.resolve()
+                _, self._paths[path] = resolve_file(path, directories)
         files = tuple(self._paths[path] for path in sources.files)
         driver, model = compile_sources(sources, resolved_files=files)
         return CompiledInputs(driver, model, dict(zip(files, sources.files, strict=True)))

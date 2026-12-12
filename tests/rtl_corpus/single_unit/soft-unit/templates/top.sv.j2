@@ -1,0 +1,14 @@
+module pipeline_top (
+    input logic clk,
+    input logic reset_n,
+    input logic [31:0] data_i,
+    output logic [31:0] data_o
+);
+    wire clear = reset_n == `PIPELINE_RESET;
+    logic [31:0] data [0:{{ counts.index }}];
+    assign data[0] = data_i;
+{% for i in range(counts.index) %}
+    stage_{{ "%04d"|format(i) }} u{{ i }} (.clk, .clear, .data_i(data[{{ i }}]), .data_o(data[{{ i+1 }}]));
+{% endfor %}
+    assign data_o = data[{{ counts.index }}];
+endmodule

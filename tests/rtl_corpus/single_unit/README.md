@@ -37,6 +37,7 @@ in the benchmark JSON for comparisons on equivalent machines.
 
 | Design | Meaning of size | Expected behavior |
 | --- | --- | --- |
+| [soft-unit](soft-unit) | Independent pipeline stages with a reset macro shared by two files | Compare raw and ordered inputs for `synth` and `typed`. Only the latter uses a package in its wrapper. At most two inputs require a separate macro scan regardless of pipeline depth. |
 | [fanout](fanout) | Modules using one late macro | Move its provider once and retain the consumers' relative order. The `alias` target forwards a second macro. |
 | [package-chain](package-chain) | Packages in reverse import order | Recover the full chain in at most two compilations. |
 | [guarded-includes](guarded-includes) | Levels of two branches sharing the next guarded header | One compilation. Both header and line lookups should grow linearly as shared subtrees get deeper. |

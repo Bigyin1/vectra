@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import networkx as nx  # type: ignore[import-untyped]
 
 from ....api.errors import InvalidPackage
-from .compiler import OrderingTrials, compilation_errors, raw_errors
+from .compiler import OrderingTrials, compilation_errors, raw_errors, syntax_members
 from .headers import (
     active_includes,
     discover_headers,
@@ -23,6 +23,7 @@ from .macros import MacroLocation, scan_macros
 from .snapshot import capture_single_unit
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
     from pyslang import Diagnostic
@@ -108,6 +109,10 @@ class _Ordering:
 
     def files_in_order(self) -> tuple[Path, ...]:
         priority = {path: index for index, path in enumerate(self.files)}
+        if all(priority[first] < priority[second] for first, second in self.graph.edges) and all(
+            self.regions[first] <= self.regions[second] for first, second in pairwise(self.files)
+        ):
+            return self.files
         earliest = dict(priority)
         try:
             # Give a prerequisite its earliest consumer's priority so unrelated
@@ -182,17 +187,34 @@ class _PackageUses:
         self.uses.append((token, "qualified use"))
 
 
+def _possible_package_uses(compilation: CompiledInputs) -> Iterator[SyntaxNode]:
+    """Skip self-contained members with no package or preprocessor syntax."""
+    plain = {
+        buffer
+        for buffer, text in compilation.design_buffers()
+        if not any(marker in text for marker in ("::", "import", "class", "`"))
+    }
+    for tree in compilation.driver.syntaxTrees:
+        for member in syntax_members(tree):
+            span = member.sourceRange
+            if span.start.buffer != span.end.buffer or span.start.buffer not in plain:
+                yield member
+
+
 def _package_edges(compilation: CompiledInputs) -> list[_Edge]:
     from pyslang.syntax import SyntaxKind
 
+    model = compilation.model
+    if all(package is model.getStdPackage() for package in model.getPackages()):
+        return []
     active = _PackageUses()
     visitors = {
         SyntaxKind.PackageImportItem: active.add_import,
         SyntaxKind.ScopedName: active.add_scope,
         SyntaxKind.ClassDeclaration: active.add_class,
     }
-    for tree in compilation.driver.syntaxTrees:
-        tree.root.visit(lookup_table=visitors)
+    for member in _possible_package_uses(compilation):
+        member.visit(lookup_table=visitors)
     edges: list[_Edge] = []
     packages: dict[str, MacroLocation | None] = {}
     for token, use in active.uses:
@@ -326,26 +348,40 @@ def _verify_design(original: CompiledInputs, result: CompiledInputs) -> None:
         )
 
 
+def _needs_literal_order(sources: SourceList) -> bool:
+    positions = {path: i for i, path in enumerate(sources.files)}
+    for block in sources._order:
+        if block.dependency:
+            continue
+        indices = (positions[path] for path in block.explicit if path in positions)
+        if any(a > b for a, b in pairwise(indices)):
+            return True
+    return False
+
+
 def _prepare_header_order(
     sources: SourceList,
     trials: OrderingTrials,
 ) -> tuple[SourceList, CompiledInputs, MacroInventory]:
     sources, candidates = discover_headers(sources)
-    inventory = scan_macros(sources)
-    # Honor the literal sequence before preprocessing. A compiler directive
-    # found only by enumeration still bounds where files may move.
-    literals = {path for block in sources._order for path in block.explicit}
-    authored = _Ordering(sources, inventory.barriers - literals).files_in_order()
-    if authored != sources.files:
+    # Only an earlier glob overlapping a literal sequence normally requires
+    # a raw directive scan before the first compilation.
+    if _needs_literal_order(sources):
+        inventory = scan_macros(sources)
+        literals = {path for block in sources._order for path in block.explicit}
+        authored = _Ordering(sources, inventory.barriers - literals).files_in_order()
         sources = with_order(sources, authored)
-    original = trials.compile(sources)
+        original = trials.compile(sources)
+    else:
+        original = trials.compile(sources)
+        inventory = original.macros(sources)
     while True:
         promoted = promote_headers(sources, original, inventory, candidates)
         if promoted is sources:
             return sources, original, inventory
         original = trials.retry(promoted, original, "adding standalone headers")
         sources = promoted
-        inventory = scan_macros(sources)
+        inventory = original.macros(sources)
 
 
 def order_inputs(sources: SourceList) -> SourceList:
@@ -355,7 +391,7 @@ def order_inputs(sources: SourceList) -> SourceList:
     selected, compiled = resolve_header_roles(sources, original, inventory, trials)
     removed = set(sources.files) - set(selected.files)
     if removed:
-        inventory = scan_macros(selected)
+        inventory = compiled.macros(selected)
 
     result, final = _repair_inputs(
         selected,

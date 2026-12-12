@@ -1,0 +1,1 @@
+`define PIPELINE_RESET 1'b0

@@ -24,10 +24,17 @@ def _measure(
     from pyslang.driver import Driver
 
     # Count calls across the Python/Slang boundary in a separate warm-up.
+    read_source = SourceManager.readSource
+    reads = 0
     read_header = SourceManager.readHeader
     lookups = 0
     line_number = SourceManager.getLineNumber
     locations = 0
+
+    def counted_source(*args: object, **kwargs: object) -> object:
+        nonlocal reads
+        reads += 1
+        return read_source(*args, **kwargs)
 
     def counted_location(*args: object, **kwargs: object) -> object:
         nonlocal locations
@@ -41,6 +48,7 @@ def _measure(
 
     with (
         patch("pyslang.driver.Driver", wraps=Driver) as driver,
+        patch.object(SourceManager, "readSource", counted_source),
         patch.object(SourceManager, "readHeader", counted_lookup),
         patch.object(SourceManager, "getLineNumber", counted_location),
     ):
@@ -53,6 +61,7 @@ def _measure(
         output_files=len(expected.files),
         compilations=driver.call_count,
         header_lookups=lookups,
+        macro_source_reads=reads,
         location_lookups=locations,
     )
     ordered: SourceList = benchmark.pedantic(order_single_unit, args=(inputs,), rounds=5)
@@ -163,3 +172,27 @@ def test_header_search(
     ordered = _measure(benchmark, inputs, max_compilations=1)
     assert ordered.incdirs == (directory,)
     assert ordered.files == (tmp_path / "header-search/rtl/top.sv",)
+
+
+@pytest.mark.benchmark(group="single-unit-sparse-macros")
+@pytest.mark.parametrize("target", ["synth", "typed"])
+@pytest.mark.parametrize("size", [128, 1024])
+@pytest.mark.parametrize("prepared", [False, True], ids=("raw", "already-ordered"))
+def test_sparse_macro_pipeline(
+    benchmark: BenchmarkFixture, tmp_path: Path, target: str, size: int, *, prepared: bool
+) -> None:
+    inputs = resolve(tmp_path, "soft-unit", target, size=size)
+    if prepared:
+        inputs = order_single_unit(inputs)
+    ordered = _measure(benchmark, inputs, max_compilations=1 if prepared else 2)
+    # Only the macro provider and its consumer need a separate lexer pass.
+    assert benchmark.extra_info["macro_source_reads"] <= 2
+    assert ordered.files[0].name == "reset.svh"
+    stages = [path for path in ordered.files if path.parent.name == "stages"]
+    assert stages == sorted(stages)
+    assert len(stages) == size
+    if target == "typed":
+        names = [path.name for path in ordered.files]
+        assert names.index("word_pkg.sv") < names.index("typed_top.sv")
+    if prepared:
+        assert ordered == inputs
