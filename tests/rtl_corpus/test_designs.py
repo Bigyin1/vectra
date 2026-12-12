@@ -17,6 +17,7 @@ import yaml  # type: ignore[import-untyped]
 from tests.fixture_git import git_repository, git_upstream
 from tests.helpers import locked_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
+from vectra.api.config import VectraConfig
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, source_list
@@ -163,6 +164,12 @@ def test_veer_eh1_single_unit_rtl_corpus(rtl_corpus: Path, verilator: str, tmp_p
 
     assert inputs.files[0] == config / "common_defines.vh"
     assert project / "design/include/veer_types.sv" in inputs.package_files
+    for settings in (
+        VectraConfig.model_validate({"experimental": {"single_unit": "check"}}),
+        VectraConfig.model_validate({"experimental": {"single_unit": "sort_packages"}}),
+    ):
+        assert source_list(catalog, recipe, target="sim", config=settings) == inputs
+
     narrowed = narrow_single_unit(order_single_unit(inputs))
     assert spare in inputs.files
     assert spare not in narrowed.files

@@ -292,10 +292,17 @@ def _prepare_sources(sources: SourceList, config: VectraConfig | None) -> Source
     if config is None or not config.uses_single_unit:
         return sources
 
+    from .._internal.rtl.single_unit.reduction import check_single_unit
     from .config import SingleUnitMode
     from .single_unit import narrow_single_unit, order_single_unit
 
-    if config.experimental.single_unit is SingleUnitMode.ORDER:
+    mode = config.experimental.single_unit
+    if mode is SingleUnitMode.CHECK:
+        check_single_unit(sources)
+        return sources
+    if mode is SingleUnitMode.SORT_PACKAGES:
+        return order_single_unit(sources, packages_only=True)
+    if mode is SingleUnitMode.ORDER:
         sources = order_single_unit(sources)
     return narrow_single_unit(sources)
 

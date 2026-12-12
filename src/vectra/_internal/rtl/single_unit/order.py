@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import chain, pairwise
 from typing import TYPE_CHECKING
 
@@ -68,6 +68,7 @@ class _Ordering:
         self.components = {
             path: index for index, block in enumerate(blocks) for path in block.files
         }
+        self.barriers = barriers
         self.regions = _regions(blocks, barriers)
         self.dependencies = {path for block in blocks if block.dependency for path in block.files}
         self.explicit: set[Path] = set()
@@ -96,12 +97,24 @@ class _Ordering:
                     f"Single-unit order conflicts with the resolved dependency order: {reason}. "
                     "Correct the source order in the originating component."
                 )
+            boundary = self._boundary(first, second)
             raise InvalidPackage(
-                f"Single-unit order conflicts with a component boundary or compiler directive: "
-                f"{reason}. Check the explicit order in sources.yaml."
+                f"Single-unit order conflicts with {boundary}: {reason}. "
+                "Check the explicit order in sources.yaml."
             )
         if not self.graph.has_edge(first, second):
             self.graph.add_edge(first, second, reason=reason)
+
+    def _boundary(self, first: Path, second: Path) -> str:
+        if self.components[first] != self.components[second]:
+            return "a component boundary"
+        barrier = next(
+            path
+            for path in self.files
+            if path in self.barriers
+            and self.regions[second] <= self.regions[path] <= self.regions[first]
+        )
+        return f"a compiler directive in {source_location(barrier)}"
 
     def constrained(self, first: Path, second: Path) -> bool:
         return (
@@ -233,6 +246,44 @@ def _package_edges(compilation: CompiledInputs) -> list[_Edge]:
         if before is not None and (after := compilation.location(token.location)) is not None:
             edges.append(_Edge(before, after, f"package {name} must precede its {use}"))
     return edges
+
+
+def _package_order(sources: SourceList, compiled: CompiledInputs) -> tuple[Path, ...]:
+    edges = _package_edges(compiled)
+    positions = {path: i for i, path in enumerate(sources.files)}
+    if all(positions[edge.before.owner] <= positions[edge.after.owner] for edge in edges):
+        return sources.files
+
+    # As in ordinary package sorting, each component may sort its own packages.
+    # Only providers acquire successors, so all other inputs keep their order.
+    blocks = tuple(
+        replace(block, explicit=(), dependency=False) for block in source_blocks(sources)
+    )
+    inventory = compiled.macros(sources)
+    writes = {write.location.owner for group in inventory.writes.values() for write in group}
+    inventory = replace(inventory, barriers=inventory.barriers | writes)
+    ordering = _Ordering(replace(sources, _order=blocks), inventory.barriers)
+    for edge in edges:
+        ordering.add(edge)
+    debug.constraints(inventory, sources.files, ordering.graph.edges(data="reason"))
+    return ordering.files_in_order()
+
+
+def sort_packages(sources: SourceList) -> SourceList:
+    """Use only active package edges and check the final single unit."""
+    trials = OrderingTrials()
+    original = trials.compile(sources)
+    ordered = _package_order(sources, original)
+    if ordered == sources.files:
+        _check_result(original, original, sources, ())
+        return sources
+
+    debug.changes(sources.files, ordered)
+    result = with_order(sources, ordered)
+    errors = compilation_errors(original.driver, original.model, sources, report_omissions=False)
+    final = trials.retry(result, original, "sorting SystemVerilog packages")
+    _check_result(original, final, result, errors)
+    return result
 
 
 def _missing_macro(diagnostic: Diagnostic) -> str | None:

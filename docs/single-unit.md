@@ -5,11 +5,29 @@ build configuration.
 
 ## Configure an RTL flow
 
-Set `experimental.single_unit` in [`.vectra.yaml`](cli.md#vectra-configuration)
-to `narrow` to validate and narrow an existing order, or to `order` to resolve
-file order and header roles before narrowing the list. The default `off` keeps
-the ordinary source resolution. From Python, pass the loaded configuration to
-`source_list`, `RtlPackage.sources`, or `testbench_sources`.
+Choose one mode in [`.vectra.yaml`](cli.md#vectra-configuration). To check
+the hand-ordered input list before launching a tool, use this setting.
+
+```yaml
+experimental:
+  single_unit: check
+```
+
+| Mode | Order | Check with PySlang | Remove unused inputs |
+|---|---|---|---|
+| `off` (default) | Ordinary [package sorting](sources-yaml.md#compilation-order-and-tops) | No | No |
+| `check` | Declared order | Yes | No |
+| `sort_packages` | Active package dependencies only | Yes | No |
+| `narrow` | Declared order | Yes | Yes |
+| `order` | Full ordering and header resolution | Yes | Yes |
+
+All active modes require a top. A compilation error stops source resolution
+before the tool runs, subject to the [intentional omissions](#intentional-omissions)
+rules. `check` compiles once per resolved list and skips unused-input analysis.
+For simulation, each selected testbench top gets its own check.
+
+From Python, pass the loaded configuration to `source_list`,
+`RtlPackage.sources`, or `testbench_sources`.
 
 ```python
 from pathlib import Path
@@ -20,6 +38,26 @@ from vectra.api.rtl import source_list
 config = VectraConfig.load(Path(".vectra.yaml"))
 inputs = source_list(catalog, recipe, target="synth", config=config)
 ```
+
+### Sort packages only
+
+Use `sort_packages` when the only missing ordering information is which
+SystemVerilog packages must precede their users. PySlang sees active imports
+and qualified names such as `types_pkg::word_t` after preprocessing with
+the selected defines and includes. A reference in an inactive branch adds
+no constraint. The ordinary sorter in `off` considers both branches.
+
+Vectra can move a package file even when listed literally in `add`. It sorts
+inside each component, including dependencies, and preserves the relative
+order of other files. A required move across a component boundary or a
+macro definition that affects compiler state fails with a diagnostic.
+Declare standalone headers and include paths in `sources.yaml`. This mode
+leaves macro order, header roles and Verilog libraries alone.
+
+If the initial order already satisfies all package references, Vectra reuses
+that compilation for validation. A changed order gets one verification pass.
+Use `order_single_unit(inputs, packages_only=True)` for the same operation
+on an existing single-unit list.
 
 ## Debug a run
 
@@ -123,7 +161,8 @@ vectra-stub-rtl compile-inputs soc -t synth --check-single-unit -o inputs.yml
 ```
 
 On success, the command writes the checked list as YAML and reports unused
-candidates on stderr. On failure it reports the error on stderr and exits
+candidates on stderr. In `check` mode the flag requests this extra report
+in the same compilation. On failure it reports the error on stderr and exits
 with status 1. Use the Python API below to obtain a reduced list.
 
 ### Intentional omissions

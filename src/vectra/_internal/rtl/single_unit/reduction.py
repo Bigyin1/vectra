@@ -49,6 +49,20 @@ def validate_single_unit(sources: SourceList) -> SingleUnitReport:
         return _unused_inputs(sources, *_unused_paths(driver, compilation))
 
 
+def _checked_compilation(sources: SourceList) -> tuple[Driver, Compilation]:
+    driver, compilation = compile_sources(sources)
+    if errors := compilation_errors(driver, compilation, sources):
+        diagnostics = "\n".join(errors)
+        raise InvalidPackage(f"Single-unit compilation failed\n{diagnostics}")
+    return driver, compilation
+
+
+def check_single_unit(sources: SourceList) -> None:
+    """Fail on compilation errors without inspecting removal candidates."""
+    with debug.operation("check_single_unit", sources):
+        _checked_compilation(sources)
+
+
 def narrow_single_unit(sources: SourceList) -> SourceList:
     """Remove unused module files and libraries for the selected tops and defines.
 
@@ -57,11 +71,7 @@ def narrow_single_unit(sources: SourceList) -> SourceList:
     InvalidPackage if the original list fails validation.
     """
     with debug.operation("narrow_single_unit", sources):
-        driver, compilation = compile_sources(sources)
-        errors = compilation_errors(driver, compilation, sources)
-        if errors:
-            diagnostics = "\n".join(errors)
-            raise InvalidPackage(f"Single-unit compilation failed\n{diagnostics}")
+        driver, compilation = _checked_compilation(sources)
         loaded, unused = _unused_paths(driver, compilation)
         report = _unused_inputs(sources, loaded, unused)
         if not (report.unused_files or report.unused_vlibs):

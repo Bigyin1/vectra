@@ -201,8 +201,8 @@ returns one entry per local bench top.
 
 ## Compilation order and tops
 
-Dependency inputs precede their consumers. Within a component, Vectra
-sorts files that declare SystemVerilog packages by their direct package references.
+Dependency inputs precede their consumers. By default, within each component
+Vectra sorts files that declare SystemVerilog packages by their direct package references.
 It uses the original package positions and moves a package earlier when an
 earlier input references it. References in every conditional preprocessor
 branch contribute to the ordering, regardless of the active defines. A cycle
@@ -228,6 +228,10 @@ filesets:
 targets:
   default: {filesets: [rtl]}
 ```
+
+For a single unit, `check` and `narrow` use the expanded `add` order.
+[`sort_packages`](single-unit.md#sort-packages-only) uses the package
+dependencies active under the selected defines and keeps all inputs.
 
 In single-unit `order` mode, a glob with one match still leaves that file
 free to move. Use a single-character set to match one exact filename.

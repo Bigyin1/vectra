@@ -1172,9 +1172,23 @@ targets:
     assert json.loads(lint.stdout)["sources"] == ["cadence.sv"]
 
 
-@pytest.mark.parametrize("mode", ["off", "narrow", "order"])
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("off", ["spare.sv", "top.sv"]),
+        ("check", ["types.svh", "spare.sv", "top.sv"]),
+        ("sort_packages", ["spare.sv", "types.svh", "top.sv"]),
+        ("narrow", ["types.svh", "top.sv"]),
+        ("order", ["types.svh", "top.sv"]),
+    ],
+)
 def test_rtl_flow_applies_vectra_configuration(
-    stub_clis: dict[str, Typer], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+    stub_clis: dict[str, Typer],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    mode: str,
+    expected: list[str],
 ) -> None:
     if mode != "off":
         pytest.importorskip("pyslang")
@@ -1182,11 +1196,13 @@ def test_rtl_flow_applies_vectra_configuration(
     project = tmp_path / "project"
     recipe = write_rtl_recipe(project, Ref("demo.configured/1.0"))
     rtl = {"add": ["rtl"]}
-    if mode == "narrow":
+    if mode in {"check", "sort_packages", "narrow"}:
         rtl = {
             "add": ["rtl/include/types.svh", "rtl"],
             "incdirs": ["rtl/include"],
         }
+        if mode == "sort_packages":
+            rtl["add"].reverse()
     write_files(
         project,
         {
@@ -1216,9 +1232,11 @@ def test_rtl_flow_applies_vectra_configuration(
     assert result.exit_code == 0, (result.output, result.exception)
     assert "RTL build context for" in result.stderr
     assert ("Promoting standalone header" in result.stderr) is (mode == "order")
-    assert ("Reduction accepted" in result.stderr) is (mode != "off")
+    assert ("Reduction accepted" in result.stderr) is (mode in {"narrow", "order"})
+    assert ("Library lookup:" in result.stderr) is (mode in {"narrow", "order"})
+    if mode == "check":
+        assert result.stderr.count("Running PySlang") == 1
     report = yaml.safe_load(result.stdout)
-    expected = ["spare.sv", "top.sv"] if mode == "off" else ["types.svh", "top.sv"]
     assert [Path(path).name for path in report["files"]] == expected
     assert report.get("single_unit", False) is (mode != "off")
 
@@ -1233,6 +1251,57 @@ def test_rtl_flow_applies_vectra_configuration(
     result = runner.invoke(stub_clis["rtl"], [*flags, "simulate", *args])
     assert result.exit_code == 0, (result.output, result.exception)
     assert json.loads(result.stdout)["testbenches"]["top"]["sources"] == expected
+
+
+@pytest.mark.parametrize("command", ["compile-inputs", "lint", "simulate"])
+def test_check_stops_before_tool_output_on_invalid_order(
+    stub_clis: dict[str, Typer], tmp_path: Path, command: str
+) -> None:
+    pytest.importorskip("pyslang")
+    home = configured_home(tmp_path / "conan")
+    recipe = materialize("unit-import", tmp_path / "project")
+    locked_recipe(Catalog(home), recipe)
+    config = tmp_path / "settings.yaml"
+    config.write_text("experimental: {single_unit: check}\n", encoding="utf-8")
+    args = [
+        "--conan-home",
+        str(home),
+        "--config",
+        str(config),
+        command,
+        "--recipe",
+        str(recipe),
+        "-t",
+        "called",
+    ]
+
+    result = CliRunner().invoke(stub_clis["rtl"], args)
+
+    assert result.exit_code == 1, (result.output, result.exception)
+    assert not result.stdout
+    assert "Single-unit compilation failed" in result.stderr
+    assert "a_top.sv" in result.stderr and "SIZE" in result.stderr
+
+
+def test_explicit_report_in_check_mode_compiles_once(
+    stub_clis: dict[str, Typer], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("pyslang")
+    home = configured_home(tmp_path / "conan")
+    project = tmp_path / "project"
+    recipe = materialize("scoped-port", project)
+    locked_recipe(Catalog(home), recipe)
+    monkeypatch.chdir(project)
+    write_files(project, {".vectra.yaml": "log_level: debug\nexperimental: {single_unit: check}\n"})
+    args = ["--conan-home", str(home), "compile-inputs", "-t", "explicit", "--check-single-unit"]
+
+    result = CliRunner().invoke(stub_clis["rtl"], args)
+
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert "Single-unit compilation passed" in result.stderr
+    assert "Library lookup:" in result.stderr
+    assert result.stderr.count("Running PySlang") == 1
+    assert yaml.safe_load(result.stdout)["single_unit"]
 
 
 def test_foldable_debug_log_preserves_failure_and_resets_indentation(

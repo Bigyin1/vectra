@@ -7,6 +7,7 @@ import pytest
 
 from tests.rtl_corpus.projects import resolve
 from vectra.api.errors import InvalidPackage
+from vectra.api.rtl import SourceOrderBlock
 from vectra.api.single_unit import narrow_single_unit, order_single_unit, validate_single_unit
 
 
@@ -143,10 +144,65 @@ def test_shared_guarded_header_has_one_definition(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("target", ["synth", "included"])
-def test_package_precedes_scoped_port_type(tmp_path: Path, target: str) -> None:
+@pytest.mark.parametrize("packages_only", [True, False])
+def test_package_precedes_scoped_port_type(
+    tmp_path: Path, target: str, *, packages_only: bool
+) -> None:
     inputs = resolve(tmp_path, "scoped-port", target)
-    ordered = order_single_unit(inputs)
+    ordered = order_single_unit(inputs, packages_only=packages_only)
     assert [path.name for path in ordered.files] == ["types_pkg.sv", "top.sv"]
+
+
+def test_package_sort_handles_transitive_imports_and_is_idempotent(tmp_path: Path) -> None:
+    inputs = resolve(tmp_path, "package-chain")
+    ordered = order_single_unit(inputs, packages_only=True)
+    assert ordered.files == tuple(reversed(inputs.files))
+    assert ordered.package_files == ordered.files[:-1]
+    assert order_single_unit(ordered, packages_only=True) == ordered
+
+
+def test_package_sort_preserves_libraries_and_omissions(tmp_path: Path) -> None:
+    inputs = resolve(tmp_path, "library")
+    manual = replace(inputs, files=tuple(reversed(inputs.files)))
+    assert len(manual.vlibs) == 2
+    assert order_single_unit(manual, packages_only=True) == manual
+    with pytest.raises(InvalidPackage, match="delay_model"):
+        order_single_unit(replace(manual, _omitted_filesets=()), packages_only=True)
+
+
+def test_package_sort_does_not_repair_a_missing_macro(tmp_path: Path) -> None:
+    inputs = resolve(tmp_path, "library")
+    with pytest.raises(InvalidPackage, match="WIDTH"):
+        order_single_unit(inputs, packages_only=True)
+
+
+def test_package_sort_rejects_crossing_a_macro_definition(tmp_path: Path) -> None:
+    inputs = resolve(tmp_path, "unit-import", "called")
+    with pytest.raises(InvalidPackage, match="compiler directive") as error:
+        order_single_unit(inputs, packages_only=True)
+    assert "c_child.sv" in str(error.value)
+    assert "data_pkg" in str(error.value)
+
+
+def test_package_sort_respects_component_boundaries(tmp_path: Path) -> None:
+    inputs = resolve(tmp_path, "package-chain", size=3)
+    top, p0, p1, p2 = inputs.files
+    blocks = (
+        SourceOrderBlock((p1, p2), (), dependency=True),
+        SourceOrderBlock((top, p0), ()),
+    )
+    mixed = replace(inputs, files=(p1, p2, top, p0), _order=blocks)
+    assert order_single_unit(mixed, packages_only=True).files == (p2, p1, p0, top)
+
+    invalid = replace(
+        inputs,
+        _order=(
+            SourceOrderBlock((top, p0), (), dependency=True),
+            SourceOrderBlock((p1, p2), ()),
+        ),
+    )
+    with pytest.raises(InvalidPackage, match="component boundary"):
+        order_single_unit(invalid, packages_only=True)
 
 
 def test_selected_testbench_header_supplies_macro(tmp_path: Path) -> None:
@@ -187,9 +243,12 @@ def test_shared_define_does_not_hide_order_sensitive_access(tmp_path: Path, targ
         order_single_unit(inputs)
 
 
-def test_inactive_package_name_and_class_scope_do_not_constrain_order(tmp_path: Path) -> None:
+@pytest.mark.parametrize("packages_only", [True, False])
+def test_inactive_package_name_and_class_scope_do_not_constrain_order(
+    tmp_path: Path, *, packages_only: bool
+) -> None:
     inputs = resolve(tmp_path, "scoped-port", "inactive")
-    ordered = order_single_unit(inputs)
+    ordered = order_single_unit(inputs, packages_only=packages_only)
     assert ordered.files == inputs.files
     assert not validate_single_unit(ordered).diagnostics
 

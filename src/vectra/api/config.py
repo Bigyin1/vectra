@@ -39,6 +39,8 @@ class SingleUnitMode(str, Enum):
     """Ways for a flow to prepare an experimental single-unit list."""
 
     OFF = "off"
+    CHECK = "check"
+    SORT_PACKAGES = "sort_packages"
     NARROW = "narrow"
     ORDER = "order"
 

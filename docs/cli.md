@@ -84,6 +84,8 @@ experimental:
 | Mode | Effect |
 |---|---|
 | `off` | Use ordinary RTL source resolution. This is the default. |
+| `check` | Compile the declared single unit with PySlang before the tool runs. Keep all inputs in order. |
+| `sort_packages` | Move package providers before their active users within each component, then check the list. Keep all inputs. |
 | `narrow` | Validate the existing single-unit order and conservatively remove unused inputs. |
 | `order` | Resolve single-unit file order and header roles, then apply the same conservative narrowing. |
 
@@ -123,7 +125,9 @@ vectra-stub-rtl --eda-vendor cadence compile-inputs -t verif -o inputs.yml
 
 ### Check a single compilation unit
 
-Pass `--check-single-unit` to validate the resolved list with PySlang.
+Pass `--check-single-unit` to validate the resolved list with PySlang and
+report potentially unused files and libraries. For validation alone, set
+`experimental.single_unit` to `check` in `.vectra.yaml`.
 See [Single-unit RTL validation and narrowing](single-unit.md#validate-a-list)
 for the command example, intentional exclusions, and diagnostics.
 

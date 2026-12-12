@@ -1,5 +1,6 @@
 """Conservative SystemVerilog package ordering around preprocessor directives."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,8 @@ import pytest
 from tests.fixture_git import write_files
 from vectra._internal.rtl.package_order import order_sources
 from vectra.api.errors import InvalidPackage
+from vectra.api.rtl import SourceList
+from vectra.api.single_unit import order_single_unit
 
 
 @pytest.mark.parametrize(
@@ -29,8 +32,9 @@ def test_conditional_package_references_affect_order(tmp_path: Path, body: str) 
     assert order_sources((consumer, provider)) == ((provider, consumer), (provider,))
 
 
-def test_conditional_package_reference_can_create_a_cycle(tmp_path: Path) -> None:
+def _conditional_cycle(tmp_path: Path) -> tuple[Path, ...]:
     declarations = {
+        "top.sv": "module top; import second::*; endmodule\n",
         "second.sv": "package second; import first::*; endpackage\n",
         "first.sv": """\
 package first;
@@ -41,9 +45,23 @@ endpackage
 """,
     }
     write_files(tmp_path, declarations)
-    files = tuple(tmp_path / name for name in declarations)
+    return tuple(tmp_path / name for name in declarations)
+
+
+def test_conditional_package_reference_can_create_a_cycle(tmp_path: Path) -> None:
     with pytest.raises(InvalidPackage, match="Cycle between SystemVerilog package files"):
-        order_sources(files)
+        order_sources(_conditional_cycle(tmp_path))
+
+
+def test_single_unit_package_sort_follows_only_the_active_branch(tmp_path: Path) -> None:
+    pytest.importorskip("pyslang")
+    files = _conditional_cycle(tmp_path)
+    inputs = SourceList(files, "synth", tops=("top",), single_unit=True)
+    assert order_single_unit(inputs, packages_only=True).files == files[::-1]
+
+    enabled = replace(inputs, defines=("USE_SECOND",))
+    with pytest.raises(InvalidPackage, match="Cycle in single-unit order"):
+        order_single_unit(enabled, packages_only=True)
 
 
 @pytest.mark.parametrize("directive", ["`define WIDTH 8", "`undef WIDTH"])
