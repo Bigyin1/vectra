@@ -256,3 +256,32 @@ def test_mutual_class_references_keep_compiler_errors(
     with pytest.raises(InvalidPackage, match="used before its declaration"):
         order_single_unit(inputs)
     assert "mutual references" in caplog.text
+
+
+@pytest.mark.parametrize("target", ["synth", "extra"])
+def test_guarded_computed_and_nested_header_events(tmp_path: Path, target: str) -> None:
+    sources = resolve(tmp_path, "header-events", target)
+    assert len(sources.files) == 4
+    ordered = order_single_unit(sources)
+    expected = ["c_extra.svh", "top.sv"] if target == "synth" else ["top.sv"]
+    assert [path.name for path in ordered.files] == expected
+    assert not validate_single_unit(ordered).diagnostics
+    assert order_single_unit(ordered) == ordered
+
+
+def test_retries_reuse_contents_but_isolate_includes_and_macro_state(tmp_path: Path) -> None:
+    from vectra._internal.rtl.single_unit.compiler import OrderingTrials
+    from vectra._internal.rtl.single_unit.headers import active_includes
+
+    sources = resolve(tmp_path, "header-events", "extra")
+    config, word, extra, top = sources.files
+    trials = OrderingTrials()
+    initial = trials.compile(sources)
+    assert active_includes(initial) == {word}
+    top.write_text("module broken; endmodule\n")
+    reduced = replace(sources, files=(top,))
+    trial = trials.retry(reduced, initial, "checking cached input")
+    assert active_includes(trial) == {config, word, extra}
+    assert active_includes(initial) == {word}
+    assert not trial.model.getAllDiagnostics()
+    assert validate_single_unit(reduced).diagnostics

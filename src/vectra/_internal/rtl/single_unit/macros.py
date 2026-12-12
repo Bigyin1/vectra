@@ -100,7 +100,6 @@ class MacroInventory:
     reads: dict[str, tuple[MacroLocation, ...]]
     barriers: frozenset[Path]
     unknown_effects: tuple[MacroLocation, ...]
-    included: dict[Path, set[Path]]
     shared_defines: frozenset[str]
 
 
@@ -274,7 +273,6 @@ class _DirectiveIndex:
         self.headers: dict[SourceLocation, Path | None] = {}
         self.guarded: set[Path] = set()
         self.opaque = False
-        self.included: dict[Path, set[Path]] = defaultdict(set)
 
     def _read(self, path: Path) -> _FileDirectives:
         from pyslang import BumpAllocator, Diagnostics
@@ -360,7 +358,6 @@ class _DirectiveIndex:
                 continue
             header = self.headers[directive.location]
             if header is not None and header not in parents:
-                self.included[owner].add(header)
                 yield from self.visit(
                     owner, header, seen if depth == int(guarded) else set(), parents
                 )
@@ -517,7 +514,7 @@ def _summarize(
         if index.guarded and not unknown_writes
         else frozenset()
     )
-    return facts.inventory(predefined, index.included, shared, allow_aliases=not unknown_writes)
+    return facts.inventory(predefined, shared, allow_aliases=not unknown_writes)
 
 
 def _shared_defines(
@@ -601,7 +598,6 @@ class _MacroFacts:
     def inventory(
         self,
         predefined: set[str],
-        included: dict[Path, set[Path]],
         shared_defines: frozenset[str],
         *,
         allow_aliases: bool,
@@ -623,7 +619,6 @@ class _MacroFacts:
             reads,
             frozenset(self.barriers),
             tuple(dict.fromkeys(self.unknown_effects)),
-            included,
             shared_defines,
         )
 

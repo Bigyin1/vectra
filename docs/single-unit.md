@@ -120,7 +120,10 @@ resolved values.
   candidates for a missing package require explicit selection.
 - If PySlang confirms that a globbed header is loaded through a textual
   include from a retained source, Vectra can remove the standalone
-  occurrence. A literal header path requires standalone compilation.
+  occurrence. This includes nested headers and paths expanded from macros.
+  A guard skip suggests a candidate, but Vectra must observe the header
+  being read after removal. Inactive branches supply no such evidence.
+  A literal header path requires standalone compilation.
 - A unique, unconditional macro definition can move before a required
   expansion. Vectra also follows simple forwarding macros with unambiguous
   definitions. Multiple consumers can include the same private, guarded
@@ -165,6 +168,12 @@ the package traversal for self-contained declarations in files with no
 possible package references, classes or preprocessor directives. These
 shortcuts require no configuration. All inputs still go through PySlang
 together, including files that need no reordering.
+
+Each ordering call owns its Slang source cache. Retries reuse file contents
+and parse the new order with fresh preprocessor state and a new compilation.
+Only buffers from the current attempt count toward its include and design
+checks. With `vlibs`, each attempt runs the full driver so library lookup
+can follow the new order. A subsequent call reads the files again.
 
 Vectra runs one initial PySlang compilation and at most four retries per
 ordering request. Adding standalone headers, checking textual includes and

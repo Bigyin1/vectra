@@ -195,7 +195,7 @@ def _possible_package_uses(compilation: CompiledInputs) -> Iterator[SyntaxNode]:
         for buffer, text in compilation.design_buffers()
         if not any(marker in text for marker in ("::", "import", "class", "`"))
     }
-    for tree in compilation.driver.syntaxTrees:
+    for tree in compilation.model.getSyntaxTrees():
         for member in syntax_members(tree):
             span = member.sourceRange
             if span.start.buffer != span.end.buffer or span.start.buffer not in plain:
@@ -324,8 +324,8 @@ def _syntax_by_file(snapshot: SingleUnitSnapshot) -> dict[Path, list[bytes]]:
 
 
 def _verify_design(original: CompiledInputs, result: CompiledInputs) -> None:
-    before = capture_single_unit(original.driver, original.model)
-    after = capture_single_unit(result.driver, result.model)
+    before = capture_single_unit(original.driver, original.model, buffers=original.buffers)
+    after = capture_single_unit(result.driver, result.model, buffers=result.buffers)
     before_syntax = _syntax_by_file(before)
     after_syntax = _syntax_by_file(after)
     changed = [
@@ -389,7 +389,7 @@ def order_inputs(sources: SourceList) -> SourceList:
     """Resolve and verify a single-unit order without searching permutations."""
     trials = OrderingTrials()
     sources, original, inventory = _prepare_header_order(sources, trials)
-    selected, compiled = resolve_header_roles(sources, original, inventory, trials)
+    selected, compiled = resolve_header_roles(sources, original, trials)
     removed = set(sources.files) - set(selected.files)
     if removed:
         inventory = compiled.macros(selected)

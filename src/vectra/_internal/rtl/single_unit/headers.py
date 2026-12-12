@@ -46,16 +46,10 @@ def with_order(sources: SourceList, ordered: tuple[Path, ...]) -> SourceList:
 
 
 def active_includes(compilation: CompiledInputs) -> set[Path]:
-    manager = compilation.driver.sourceManager
-    return {
-        manager.getFullPath(include.buffer.id)
-        for tree in compilation.driver.syntaxTrees
-        for include in tree.getIncludeDirectives()
-        if compilation.location(include.syntax.sourceRange.start) is not None
-    }
+    return {path for _, path in compilation.header_paths(active_only=True)}
 
 
-def _possible_include_only(sources: SourceList, inventory: MacroInventory) -> set[Path]:
+def _possible_include_only(sources: SourceList, compilation: CompiledInputs) -> set[Path]:
     if not sources._order:
         return set()
     candidates = {
@@ -67,13 +61,21 @@ def _possible_include_only(sources: SourceList, inventory: MacroInventory) -> se
     }
     if not candidates:
         return set()
-    # A header reached only from another header can still be include-only when
-    # that other header stays primary. Preserve cycles without a retained root.
-    reached = set().union(*inventory.included.values())
-    roots = set(sources.files) - (reached & candidates)
-    return candidates.intersection(
-        path for owner in roots for path in inventory.included.get(owner, ())
-    )
+    # Follow real include attempts, including guarded headers that appeared
+    # earlier as primary inputs. A cycle without a retained root is not evidence.
+    edges: dict[Path, set[Path]] = defaultdict(set)
+    reached: set[Path] = set()
+    for owner, header in compilation.header_paths(active_only=False):
+        if header in candidates:
+            edges[owner].add(header)
+            reached.add(header)
+    pending = edges.keys() - reached
+    included: set[Path] = set()
+    while pending:
+        children = edges.pop(pending.pop(), set()) - included
+        included.update(children)
+        pending.update(children)
+    return included
 
 
 def _without_headers(sources: SourceList, headers: set[Path]) -> SourceList:
@@ -81,9 +83,9 @@ def _without_headers(sources: SourceList, headers: set[Path]) -> SourceList:
 
 
 def resolve_header_roles(
-    sources: SourceList, original: CompiledInputs, inventory: MacroInventory, trials: OrderingTrials
+    sources: SourceList, original: CompiledInputs, trials: OrderingTrials
 ) -> tuple[SourceList, CompiledInputs]:
-    candidates = _possible_include_only(sources, inventory)
+    candidates = _possible_include_only(sources, original)
     if not candidates:
         return sources, original
     # A primary header's guard can hide its later textual inclusion in the

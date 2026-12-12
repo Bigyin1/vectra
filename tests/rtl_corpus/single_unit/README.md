@@ -30,7 +30,7 @@ The renderer leaves existing output directories untouched.
 
 The `--size` option changes the `index` axis of a scalable project.
 The performance tests resolve each manifest once. They count Slang driver
-constructions, header lookups and source line lookups in a separate warm-up. Each timed sample runs only `order_single_unit` on the same raw inputs.
+constructions, buffer reparses, cache hits, header lookups and source line lookups in a separate warm-up. Each timed sample runs only `order_single_unit` on the same raw inputs.
 File creation, Conan, narrowing and the final correctness check are outside
 the five timed samples. CI enforces compilation counts and records timings
 in the benchmark JSON for comparisons on equivalent machines.
@@ -48,6 +48,9 @@ in the benchmark JSON for comparisons on equivalent machines.
 
 Run `uv run --frozen pytest tests/test_single_unit_projects.py`.
 
+- [header-events](header-events) combines a macro-generated include path,
+  nested guards, duplicate includes and an inactive include. Only `extra`
+  loads all three headers textually after removing their standalone copies.
 - [unit-scope](unit-scope) puts a testbench before its classes, typedef,
   function and task. Compare automatic ordering with a parameterized class
   and with an explicit order that keeps a forward reference.

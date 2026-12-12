@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
     from pathlib import Path
 
-    from pyslang import Bag, BufferID, Diagnostic, SourceLocation, SourceManager
+    from pyslang import Bag, BufferID, Diagnostic, SourceBuffer, SourceLocation, SourceManager
     from pyslang.ast import Compilation
     from pyslang.driver import Driver
     from pyslang.syntax import SyntaxNode, SyntaxTree
@@ -28,7 +28,10 @@ log = logging.getLogger("vectra.api.single_unit")
 
 
 def compile_sources(
-    sources: SourceList, *, resolved_files: tuple[Path, ...] | None = None
+    sources: SourceList,
+    *,
+    resolved_files: tuple[Path, ...] | None = None,
+    includes: dict[BufferID, bool] | None = None,
 ) -> tuple[Driver, Compilation]:
     if not sources.tops:
         raise InvalidPackage(
@@ -38,7 +41,7 @@ def compile_sources(
         raise InvalidPackage("Single-unit validation requires HDL sources or Verilog libraries.")
     if resolved_files is None:
         resolved_files = tuple(path.resolve() for path in sources.files)
-    driver = _parse_sources(_arguments(sources, resolved_files))
+    driver = _parse_sources(_arguments(sources, resolved_files), includes)
     return driver, driver.createCompilation()
 
 
@@ -46,7 +49,7 @@ def raw_errors(driver: Driver, compilation: Compilation) -> tuple[str, ...]:
     return tuple(sorted(_format_errors(driver, _error_diagnostics(compilation))))
 
 
-def _parse_sources(arguments: list[str]) -> Driver:
+def _parse_sources(arguments: list[str], includes: dict[BufferID, bool] | None) -> Driver:
     try:
         from pyslang.driver import CommandLineOptions, Driver
     except ImportError as error:
@@ -62,7 +65,14 @@ def _parse_sources(arguments: list[str]) -> Driver:
     driver.addStandardArgs()
     if not driver.parseCommandLine(join(arguments), options) or not driver.processOptions():
         raise InvalidPackage("PySlang could not configure single-unit compilation")
-    if not driver.parseAllSources():
+
+    manager = driver.sourceManager
+
+    def entered(buffer: BufferID, returning: bool, skipped: bool) -> None:
+        if includes is not None and not returning and manager.getIncludedFrom(buffer):
+            includes[buffer] = not skipped
+
+    if not driver.parseAllSources(entered if includes is not None else None):
         details = "\n".join(driver.sourceLoader.errors)
         raise InvalidPackage(f"PySlang could not load single-unit sources:\n{details}")
     return driver
@@ -203,13 +213,26 @@ class CompiledInputs:
     driver: Driver
     model: Compilation
     owners: dict[Path, Path]
+    buffers: list[BufferID]
+    includes: dict[BufferID, bool]
+
+    def header_paths(self, *, active_only: bool) -> Iterator[tuple[Path, Path]]:
+        """Yield primary input and included path, optionally retaining guard skips."""
+        manager = self.driver.sourceManager
+        for buffer, entered in self.includes.items():
+            if active_only and not entered:
+                continue
+            parent = manager.getIncludedFrom(buffer)
+            if parent and (location := self.location(parent)) is not None:
+                path = manager.getFullPath(buffer)
+                yield location.owner, self.owners.get(path, path)
 
     def design_buffers(self) -> Iterator[tuple[BufferID, str]]:
         """Yield the original primary file texts already loaded by Slang."""
         from pyslang import BufferKind
 
         manager = self.driver.sourceManager
-        for buffer in manager.getAllBuffers():
+        for buffer in self.buffers:
             if manager.getBufferKind(buffer) == BufferKind.DesignFile:
                 yield buffer, manager.getSourceText(buffer)
 
@@ -250,14 +273,21 @@ class OrderingTrials:
         self.count = 0
         self._paths: dict[Path, Path] = {}
 
-    def compile(self, sources: SourceList) -> CompiledInputs:
+    def compile(
+        self, sources: SourceList, previous: CompiledInputs | None = None
+    ) -> CompiledInputs:
         directories: dict[Path, Path] = {}
         for path in sources.files:
             if path not in self._paths:
                 _, self._paths[path] = resolve_file(path, directories)
         files = tuple(self._paths[path] for path in sources.files)
-        driver, model = compile_sources(sources, resolved_files=files)
-        return CompiledInputs(driver, model, dict(zip(files, sources.files, strict=True)))
+        owners = dict(zip(files, sources.files, strict=True))
+        # Library lookup depends on the new parse. Keep it under Slang's driver.
+        if previous is not None and not sources.vlibs and files:
+            return _reparse(previous, files, owners)
+        includes: dict[BufferID, bool] = {}
+        driver, model = compile_sources(sources, resolved_files=files, includes=includes)
+        return CompiledInputs(driver, model, owners, driver.sourceManager.getAllBuffers(), includes)
 
     def retry(self, sources: SourceList, previous: CompiledInputs, action: str) -> CompiledInputs:
         if self.count >= self.limit:
@@ -272,4 +302,45 @@ class OrderingTrials:
             raise InvalidPackage("\n".join((message, *diagnostics)))
         self.count += 1
         log.debug("Single-unit trial %d/%d: %s", self.count, self.limit, action)
-        return self.compile(sources)
+        return self.compile(sources, previous)
+
+
+def _trial_buffers(previous: CompiledInputs, files: tuple[Path, ...]) -> list[SourceBuffer]:
+    manager = previous.driver.sourceManager
+    # Paths already loaded are canonical cache keys. Only skip canonicalization
+    # for these lookups, never for new headers or for relative includes.
+    manager.setDisableProximatePaths(previous.owners.keys() >= set(files))
+    try:
+        return [manager.readSource(str(path)) for path in files]
+    except OSError as error:
+        raise InvalidPackage(f"Cannot read single-unit source: {error}") from error
+    finally:
+        manager.setDisableProximatePaths(False)
+
+
+def _reparse(
+    previous: CompiledInputs, files: tuple[Path, ...], owners: dict[Path, Path]
+) -> CompiledInputs:
+    """Reuse Slang's file contents but give each trial new locations and macro state."""
+    from pyslang import BufferKind
+    from pyslang.ast import Compilation
+    from pyslang.syntax import SyntaxTree
+
+    driver = previous.driver
+    manager = driver.sourceManager
+    start = len(manager.getAllBuffers())
+    inputs = _trial_buffers(previous, files)
+    options = driver.createOptionBag()
+    tree = SyntaxTree.fromBuffers(inputs, manager, options)
+    model = Compilation(options)
+    model.addSyntaxTree(tree)
+    buffers = manager.getAllBuffers()[start:]
+    # fromBuffers has no callback. A guard skip creates a buffer but leaves
+    # the include directive's source buffer empty.
+    active = {item.buffer.id for item in tree.getIncludeDirectives()}
+    includes = {
+        buf: buf in active
+        for buf in buffers
+        if manager.getBufferKind(buf) == BufferKind.IncludeFile
+    }
+    return CompiledInputs(driver, model, owners, buffers, includes)

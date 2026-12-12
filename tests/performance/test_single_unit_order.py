@@ -22,19 +22,24 @@ def _measure(
 ) -> SourceList:
     from pyslang import SourceManager
     from pyslang.driver import Driver
+    from pyslang.syntax import SyntaxTree
 
     # Count calls across the Python/Slang boundary in a separate warm-up.
     read_source = SourceManager.readSource
     reads = 0
+    cached = 0
     read_header = SourceManager.readHeader
     lookups = 0
     line_number = SourceManager.getLineNumber
     locations = 0
 
-    def counted_source(*args: object, **kwargs: object) -> object:
-        nonlocal reads
-        reads += 1
-        return read_source(*args, **kwargs)
+    def counted_source(manager: SourceManager, path: str) -> object:
+        nonlocal reads, cached
+        if manager.isCached(path):
+            cached += 1
+        else:
+            reads += 1
+        return read_source(manager, path)
 
     def counted_location(*args: object, **kwargs: object) -> object:
         nonlocal locations
@@ -48,20 +53,22 @@ def _measure(
 
     with (
         patch("pyslang.driver.Driver", wraps=Driver) as driver,
+        patch.object(SyntaxTree, "fromBuffers", wraps=SyntaxTree.fromBuffers) as reparse,
         patch.object(SourceManager, "readSource", counted_source),
         patch.object(SourceManager, "readHeader", counted_lookup),
         patch.object(SourceManager, "getLineNumber", counted_location),
     ):
         expected = order_single_unit(inputs)
-    assert 1 <= driver.call_count <= max_compilations
+    assert 1 <= driver.call_count + reparse.call_count <= max_compilations
     benchmark.extra_info.update(
         pyslang=version("pyslang"),
         networkx=version("networkx"),
         input_files=len(inputs.files),
         output_files=len(expected.files),
-        compilations=driver.call_count,
+        compilations=driver.call_count + reparse.call_count,
+        cached_sources=cached,
         header_lookups=lookups,
-        macro_source_reads=reads,
+        uncached_sources=reads,
         location_lookups=locations,
     )
     ordered: SourceList = benchmark.pedantic(order_single_unit, args=(inputs,), rounds=5)
@@ -143,9 +150,13 @@ def test_guarded_include_diamonds(benchmark: BenchmarkFixture, tmp_path: Path, d
 def test_combined_trial_limit(tmp_path: Path, depth: int) -> None:
     """One initial compile plus at most four trials shared by header discovery and repair."""
     from pyslang.driver import Driver
+    from pyslang.syntax import SyntaxTree
 
     inputs = resolve(tmp_path, "trial-limit", size=depth)
-    with patch("pyslang.driver.Driver", wraps=Driver) as driver:
+    with (
+        patch("pyslang.driver.Driver", wraps=Driver) as driver,
+        patch.object(SyntaxTree, "fromBuffers", wraps=SyntaxTree.fromBuffers) as reparse,
+    ):
         if depth == 4:
             with pytest.raises(
                 InvalidPackage, match=r"limit of 4 trials.*reordering files.*sources.yaml"
@@ -155,7 +166,8 @@ def test_combined_trial_limit(tmp_path: Path, depth: int) -> None:
             ordered = order_single_unit(inputs)
             assert len(ordered.package_files) == depth
             assert ordered.files[-1].name == "a_top.sv"
-    assert driver.call_count == 5
+    assert driver.call_count == 1
+    assert reparse.call_count == 4
 
 
 @pytest.mark.benchmark(group="single-unit-header-search")
@@ -186,7 +198,8 @@ def test_sparse_macro_pipeline(
         inputs = order_single_unit(inputs)
     ordered = _measure(benchmark, inputs, max_compilations=1 if prepared else 2)
     # Only the macro provider and its consumer need a separate lexer pass.
-    assert benchmark.extra_info["macro_source_reads"] <= 2
+    assert benchmark.extra_info["uncached_sources"] <= 2
+    assert benchmark.extra_info["cached_sources"] == (0 if prepared else len(inputs.files))
     assert ordered.files[0].name == "reset.svh"
     stages = [path for path in ordered.files if path.parent.name == "stages"]
     assert stages == sorted(stages)
