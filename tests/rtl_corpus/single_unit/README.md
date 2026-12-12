@@ -48,6 +48,12 @@ in the benchmark JSON for comparisons on equivalent machines.
 
 Run `uv run --frozen pytest tests/test_single_unit_projects.py`.
 
+- [unit-import](unit-import) moves a macro provider ahead of its first
+  consumer. A shared import must still precede the provider when it uses
+  a package type, function or constant. Other targets exercise local imports,
+  qualified references and a local type with the same name.
+- [macro-cycle](macro-cycle) also covers a multiline macro argument
+  (`locked`) and nested expansions with competing providers (`conflicts`).
 - [header-events](header-events) combines a macro-generated include path,
   nested guards, duplicate includes and an inactive include. Only `extra`
   loads all three headers textually after removing their standalone copies.

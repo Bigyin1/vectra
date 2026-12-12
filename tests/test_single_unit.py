@@ -207,6 +207,37 @@ def test_narrow_single_unit_omits_unused_sources_and_vlibs(tmp_path: Path) -> No
     assert sources.files == tuple(files.values())
 
 
+def test_search_directory_is_independent_of_direct_files_and_includes(tmp_path: Path) -> None:
+    top = _write(
+        tmp_path, "top.sv", '`include "params.svh"\nmodule top; cell_a a(); cell_b b(); endmodule'
+    )
+    _write(tmp_path, "include/params.svh", "`define CELL_WIDTH 8")
+    direct = _write(tmp_path, "direct/cells.v", "module cell_a; endmodule")
+    used = _write(tmp_path, "search/cell_b.v", "module cell_b; endmodule").parent
+    spare = _write(tmp_path, "later/cell_b.v", "module cell_b; endmodule").parent
+    libs = (tmp_path, direct.parent, direct, used, spare, tmp_path / "include")
+    inputs = SourceList((top,), "synth", tops=("top",), incdirs=(tmp_path / "include",), vlibs=libs)
+    assert validate_single_unit(inputs).unused_vlibs == (
+        tmp_path,
+        direct.parent,
+        spare,
+        tmp_path / "include",
+    )
+    assert narrow_single_unit(inputs) == replace(inputs, vlibs=(direct, used))
+
+
+def test_search_directory_with_external_symlink_has_uncertain_origin(tmp_path: Path) -> None:
+    top = _write(tmp_path, "top.sv", "module top; cell_a a(); endmodule")
+    model = _write(tmp_path, "shared/cells.v", "module cell_a; endmodule")
+    library = tmp_path / "cells"
+    library.mkdir()
+    (library / "cell_a.v").symlink_to(model)
+    unused = _write(tmp_path, "spare.v", "module spare; endmodule")
+    sources = SourceList((top,), "synth", tops=("top",), vlibs=(library, unused))
+    assert validate_single_unit(sources) == SingleUnitReport(unused_vlibs=(unused,))
+    assert narrow_single_unit(sources) == replace(sources, vlibs=(library,))
+
+
 def test_narrow_single_unit_batches_unused_technology_and_standard_cells(tmp_path: Path) -> None:
     sources = resolve(tmp_path, "cell-bank")
     assert len(sources.files) == 65

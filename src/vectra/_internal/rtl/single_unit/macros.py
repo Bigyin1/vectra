@@ -85,6 +85,13 @@ class MacroLocation:
     line: int
     conditional: bool = False
     required: bool = False
+    expansion: tuple[str, ...] = ()
+
+    def describe(self) -> str:
+        position = f"{self.path}:{self.line}"
+        if self.expansion:
+            return f"{position} (expanded through {' -> '.join(self.expansion)})"
+        return position
 
 
 @dataclass(frozen=True)

@@ -143,7 +143,8 @@ def _loaded_files(manager: SourceManager) -> tuple[set[Path], set[Path]]:
         if kind not in {BufferKind.DesignFile, BufferKind.LibraryFile, BufferKind.IncludeFile}:
             continue
         path = manager.getFullPath(buffer)
-        paths.add(path)
+        if kind != BufferKind.IncludeFile:
+            paths.add(path)
         # Directives (including macros) and includes may be used outside the file's modules.
         if kind == BufferKind.IncludeFile or "`" in manager.getSourceText(buffer):
             keep.add(path)
@@ -164,15 +165,22 @@ def _unused_paths(driver: Driver, compilation: Compilation) -> tuple[set[Path], 
 def _unused_inputs(
     sources: SourceList, loaded: set[Path], candidates: set[Path]
 ) -> SingleUnitReport:
+    files = {path: path.resolve() for path in sources.files}
+    libraries = {path: path.resolve() for path in sources.vlibs}
+    # Slang may label a file found via -y as a design input. Only paths that
+    # were not passed directly (as sources or -v) prove a search directory was used.
+    searched = loaded - candidates - set(files.values()) - set(libraries.values())
+    # Command-line defines create synthetic buffers without filesystem paths.
+    used_dirs = {path.parent for path in searched if path.is_absolute()}
+    # Slang resolves symlinks. An external target can hide the directory
+    # that supplied a cell, so keep the search path intact in that case.
+    known_dirs = used_dirs.issubset(libraries.values())
     return SingleUnitReport(
-        unused_files=tuple(path for path in sources.files if path.resolve() in candidates),
+        unused_files=tuple(path for path, resolved in files.items() if resolved in candidates),
         unused_vlibs=tuple(
-            path for path in sources.vlibs if _unused_library(path.resolve(), loaded, candidates)
+            path
+            for path, resolved in libraries.items()
+            if resolved in candidates
+            or (known_dirs and resolved.is_dir() and resolved not in used_dirs)
         ),
     )
-
-
-def _unused_library(path: Path, loaded: set[Path], candidates: set[Path]) -> bool:
-    if path.is_dir():
-        return not any(file not in candidates and file.is_relative_to(path) for file in loaded)
-    return path in candidates

@@ -109,6 +109,10 @@ def discover_headers(sources: SourceList) -> tuple[SourceList, dict[Path, int]]:
     owned = set(sources.files) | set(sources.excluded_files)
     omitted = {path for group in sources._omitted_filesets for path in group.files} - owned
     omitted_dirs = {path for group in sources._omitted_filesets for path in group.directories}
+    # Search libraries are not implicit providers of standalone headers.
+    library_dirs = {path for path in sources.vlibs if path.is_dir()}
+    omitted_dirs.update(library_dirs)
+    omitted.update(set(sources.vlibs) - library_dirs - owned)
     candidates: dict[Path, int] = {}
     for index, block in enumerate(source_blocks(sources)):
         headers = chain.from_iterable(

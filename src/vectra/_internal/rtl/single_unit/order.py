@@ -54,7 +54,7 @@ class _Edge:
 
     def describe(self) -> str:
         first, second = self.before, self.after
-        return f"{self.reason} ({first.path}:{first.line} before {second.path}:{second.line})"
+        return f"{self.reason} ({first.describe()} before {second.describe()})"
 
 
 class _Ordering:
@@ -196,6 +196,8 @@ def _possible_package_uses(compilation: CompiledInputs) -> Iterator[SyntaxNode]:
         if not any(marker in text for marker in ("::", "import", "class", "`"))
     }
     for tree in compilation.model.getSyntaxTrees():
+        if tree.isLibraryUnit:
+            continue
         for member in syntax_members(tree):
             span = member.sourceRange
             if span.start.buffer != span.end.buffer or span.start.buffer not in plain:
@@ -253,7 +255,7 @@ def _macro_repairs(
             paths = ", ".join(f"{item.location.path}:{item.location.line}" for item in writes)
             raise InvalidPackage(
                 f"Cannot infer single-unit order for macro {name} at "
-                f"{location.path}:{location.line}. Definitions or undefinitions at {paths}. "
+                f"{location.describe()}. Definitions or undefinitions at {paths}. "
                 "Set the order explicitly."
             )
         if write.location.owner != location.owner:
@@ -286,7 +288,7 @@ def _report_ambiguity(interactions: list[_MacroInteraction]) -> None:
         name, first, second = interactions[0]
         raise InvalidPackage(
             f"Ambiguous single-unit order for macro {name} between "
-            f"{first.path}:{first.line} and {second.path}:{second.line}. "
+            f"{first.describe()} and {second.describe()}. "
             "List both files explicitly in the intended order."
         )
 
@@ -461,7 +463,12 @@ def _order_trial(
     repairs: dict[_MacroKey, _Edge],
 ) -> tuple[tuple[Path, ...], list[_MacroInteraction]]:
     ordering = _Ordering(sources, inventory.barriers)
-    for edge in chain(repairs.values(), _package_edges(compiled)):
+    references = UnitReferences(compiled)
+    imports = (
+        _Edge(before, after, f"{name} before use")
+        for before, after, name in references.import_edges.values()
+    )
+    for edge in chain(repairs.values(), _package_edges(compiled), imports):
         ordering.add(edge)
     ambiguous = [
         (name, first, second)
@@ -469,7 +476,6 @@ def _order_trial(
         if (second.conditional or (name, first.owner, second.owner) not in repairs)
         and not ordering.constrained(first.owner, second.owner)
     ]
-    references = UnitReferences(compiled)
     for (first, second), (before, after, name) in references.edges.items():
         # A forward reference may be legal. Never override a required order for it.
         if (second, first) in references.edges:

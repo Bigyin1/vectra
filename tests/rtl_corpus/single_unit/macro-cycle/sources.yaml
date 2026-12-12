@@ -1,4 +1,8 @@
 filesets:
   rtl: {add: [rtl]}
+  locked: {add: [consumer.sv, provider.sv]}
+  conflicts: {add: [consumer.sv, first.svh, second.svh]}
 targets:
+  locked: {filesets: [locked], tops: [top]}
+  conflicts: {filesets: [conflicts], tops: [top], defines: [MISSING]}
   synth: {filesets: [rtl], tops: [top]}

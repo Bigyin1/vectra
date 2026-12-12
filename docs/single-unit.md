@@ -133,6 +133,13 @@ resolved values.
   require the package source to precede the consumer. This applies to
   port types and to references inside included headers. A package
   declaration alone does not make its members visible without qualification.
+- For a visible compilation-unit import such as `import p::*;` or
+  `import p::word_t;`, Vectra uses PySlang's `declaringPackage` to keep the
+  import ahead of unqualified references to bound types, calls and values.
+  This matters when another dependency moves the consumer earlier. An
+  unresolved name alone cannot identify its package. Place the import
+  before the first use. Re-exports and complex scopes can still require
+  explicit ordering.
 - For declarations outside modules and packages (`$unit`), Vectra follows
   simple class inheritance, direct variable and argument types, and calls
   to functions, tasks and class methods that PySlang binds. It keeps an
@@ -159,8 +166,12 @@ resolved values.
   that affect a compilation unit. Textual includes contribute
   to the file that loads them. A computed include, a directive emitted by
   a macro, or an `undefineall` can require explicit ordering with other
-  macro users. Include and Verilog library search order comes from the
-  resolved configuration.
+  macro users. When an ordering constraint comes from a macro expansion,
+  diagnostics show the call chain and the available definition locations.
+  For a multiline macro argument the reported line points to the argument.
+- Library search order comes from the resolved configuration. Ordering
+  leaves `vlibs` intact and skips library-only directories during automatic
+  header discovery. Declare shared headers separately in `incdirs` or `add`.
 
 On designs with few cross-file macros, Vectra uses the original source
 text loaded by PySlang to skip redundant directive scans. It also skips
@@ -210,9 +221,12 @@ include directories, and compiler options.
   preprocessor directives conservatively, including cases where a backtick
   occurs only in a comment. Files containing packages or other top-level
   constructs also stay.
-- A Verilog library directory can be removed as a whole when every file
-  loaded from it, if any, is itself an unused candidate. A retained
-  directory remains a search directory.
+- A Verilog library directory can be removed as a whole when Slang found
+  no required files through it. A primary input, textual include or direct
+  `-v` file under the same directory does not by itself require a `-y` entry.
+  Retained directories remain search directories in their original order.
+  If a symlink points outside all search directories and Slang reports only
+  its destination, Vectra conservatively keeps the directory list.
 - A plain module file whose only instantiation is in an inactive `ifdef`
   branch can be a candidate. Resolve and narrow a fresh list whenever the
   tops or defines change.

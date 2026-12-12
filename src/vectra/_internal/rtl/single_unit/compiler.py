@@ -208,6 +208,23 @@ def syntax_members(tree: SyntaxTree) -> tuple[SyntaxNode, ...]:
     return tuple(root.members) if isinstance(root, CompilationUnitSyntax) else (root,)
 
 
+def _macro_trace(manager: SourceManager, location: SourceLocation) -> tuple[str, ...]:
+    """Follow nested calls back to the argument or invocation written by the engineer."""
+    frames = []
+    while manager.isMacroLoc(location):
+        name = manager.getMacroName(location)
+        body = manager.getExpansionLoc(location) if manager.isMacroArgLoc(location) else location
+        origin = manager.getFullyOriginalLoc(body)
+        path = manager.getFullPath(origin.buffer)
+        if name:
+            frame = f"`{name}"
+            if path.is_absolute():
+                frame += f" at {path}:{manager.getLineNumber(origin)}"
+            frames.append(frame)
+        location = manager.getMacroCallerLoc(location)
+    return tuple(reversed(frames))
+
+
 @dataclass(frozen=True)
 class CompiledInputs:
     driver: Driver
@@ -251,17 +268,22 @@ class CompiledInputs:
         if not location:
             return None
         manager: SourceManager = self.driver.sourceManager
-        original = manager.getFullyExpandedLoc(location)
+        original = manager.getFileLoc(location)
         path = manager.getFullPath(original.buffer)
         owner = original
         while included := manager.getIncludedFrom(owner.buffer):
-            owner = included
+            owner = manager.getFileLoc(included)
         owner_path = self.owners.get(
             path if owner == original else manager.getFullPath(owner.buffer)
         )
         if owner_path is None:
             return None
-        return MacroLocation(owner_path, path, manager.getLineNumber(original))
+        return MacroLocation(
+            owner_path,
+            path,
+            manager.getLineNumber(original),
+            expansion=_macro_trace(manager, location),
+        )
 
 
 class OrderingTrials:

@@ -67,6 +67,40 @@ def test_fabric_prelude_respects_authored_macro_order(tmp_path: Path, *, authore
     assert _models(narrow_single_unit(ordered).files) == _expected_lanes("fast")
 
 
+@pytest.mark.parametrize("target", ["typed", "called", "constant", "local", "qualified", "shadow"])
+def test_unit_import_before_bound_consumer(tmp_path: Path, target: str) -> None:
+    sources = resolve(tmp_path, "unit-import", target)
+    top, imports, child, package = sources.files
+    assert top.stem == "a_top" and child.stem == "c_child"
+    ordered = order_single_unit(sources)
+    assert ordered.files.index(child) < ordered.files.index(top)
+    if target in {"typed", "called", "constant"}:
+        assert ordered.files == (package, imports, child, top)
+    else:
+        assert ordered.files.index(child) < ordered.files.index(imports)
+    assert not validate_single_unit(ordered).diagnostics
+
+
+def test_order_error_traces_macro_argument_to_its_own_line(tmp_path: Path) -> None:
+    sources = resolve(tmp_path, "macro-cycle", "locked")
+    with pytest.raises(InvalidPackage, match="Cycle in single-unit order") as error:
+        order_single_unit(sources)
+    detail = str(error.value)
+    assert "consumer.sv:7" in detail
+    assert detail.index("`FIELD at") < detail.index("`PKG_TYPE at")
+    assert "calls.svh:2" in detail and "calls.svh:1" in detail
+
+
+def test_multiple_macro_providers_show_nested_call_chain(tmp_path: Path) -> None:
+    sources = resolve(tmp_path, "macro-cycle", "conflicts")
+    with pytest.raises(InvalidPackage, match="macro MISSING_WIDTH") as error:
+        order_single_unit(sources)
+    detail = str(error.value)
+    assert "consumer.sv:4" in detail
+    assert detail.index("`WRAP_WIDTH at") < detail.index("`INNER_WIDTH at")
+    assert all(path in detail for path in ("first.svh:1", "second.svh:1", "calls.svh:3"))
+
+
 def test_cycle_reports_both_edges(tmp_path: Path) -> None:
     inputs = resolve(tmp_path, "macro-cycle")
     with pytest.raises(InvalidPackage, match="Cycle in single-unit order") as error:
@@ -86,6 +120,7 @@ def test_order_preserves_library_priority_and_model_selection(tmp_path: Path, ta
 
     ordered = order_single_unit(inputs)
     assert ordered.vlibs == inputs.vlibs
+    assert inputs.vlibs[0] not in ordered.incdirs
     assert tuple(path.name for path in ordered.files[:2]) == ("width.sv", "top.sv")
     assert order_single_unit(ordered) == ordered
     narrowed = narrow_single_unit(ordered)
