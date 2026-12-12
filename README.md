@@ -57,8 +57,9 @@ flowchart LR
    using their declared dependencies and the checked-in `conan.lock`.
 
 Working from this repository requires Python 3.10 or later, uv, and a configured
-profile for Conan 2.35. Run `uv sync --frozen` to install the dependencies and
-configure a Conan remote for publishing.
+profile for Conan 2.35. This branch builds [PySlang from a local checkout](docs/development.md#local-checks)
+in `../slang`. Run `uv sync --frozen` to install the dependencies and configure
+a Conan remote for publishing.
 
 - [Project plan and architecture](docs/plan.md)
 - [Organizing a flow with Vectra](docs/flow-design.md)

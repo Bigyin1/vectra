@@ -25,7 +25,9 @@ The functions below let a flow run each operation directly.
 
 ## Resolve the inputs
 
-Install `vectra[slang]` for the Python API or `vectra[cli,slang]` for the CLI.
+In this checkout, follow the [local PySlang setup](development.md#local-checks).
+When installing Vectra with pip on Python 3.10, install the fork's wheel
+alongside `vectra[slang]` for the Python API or `vectra[cli,slang]` for the CLI.
 Resolve the list with `single_unit=True` through `source_list`,
 `RtlPackage.sources`, or `testbench_sources`. This preserves the expanded File
 Set order within each component and places dependency components before their

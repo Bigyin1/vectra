@@ -263,12 +263,13 @@ def _single_guard_branch(body: list[_Directive]) -> bool:
 
 class _DirectiveIndex:
     def __init__(self, incdirs: tuple[Path, ...]) -> None:
-        from pyslang import SourceManager
+        from pyslang import SourceLibrary, SourceManager
 
         manager = SourceManager()
         for directory in incdirs:
             manager.addUserDirectories(str(directory.resolve()))
         self.manager: SourceManager = manager
+        self.library = SourceLibrary()
         self.files: dict[Path, _FileDirectives] = {}
         self.headers: dict[SourceLocation, Path | None] = {}
         self.guarded: set[Path] = set()
@@ -304,7 +305,7 @@ class _DirectiveIndex:
             return None
         try:
             buffer = self.manager.readHeader(
-                directive.include, directive.location, None, directive.system_include
+                directive.include, directive.location, self.library, directive.system_include
             )
         except OSError:
             return None

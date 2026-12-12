@@ -18,7 +18,7 @@ dependencies = [
 
 [project.optional-dependencies]
 cli = ["rich>=13.8,<16", "typer>=0.24,<1"]
-slang = ["pyslang>=11,<12", "networkx>=3.4.2,<4"]
+slang = ["pyslang==12.2.0", "networkx>=3.4.2,<4"]
 testing = ["conan-server>=2.35,<2.36"]
 
 [dependency-groups]
@@ -32,9 +32,12 @@ dev = [
     "dulwich>=1.2.18,<2",
     "conan-server>=2.35,<2.36",
     "pytest-benchmark>=5.3,<6",
-    "pyslang>=11,<12",
+    "pyslang==12.2.0",
     "networkx>=3.4.2,<4",
 ]
+
+[tool.uv.sources]
+pyslang = { path = "../slang" }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/vectra"]
@@ -80,7 +83,7 @@ files = ["src", "tests"]
 
 [[tool.mypy.overrides]]
 module = ["pyslang", "pyslang.*"]
-# PySlang 11 generates stubs with invalid Python signatures.
+# Generated stubs expose base symbols even when the API returns a concrete subtype.
 follow_imports = "skip"
 follow_imports_for_stubs = true
 

@@ -5,7 +5,10 @@ The Conan 2.35 adapter lives in `src/vectra/_internal`.
 
 ## Local checks
 
-Use Python 3.10 or later and uv. Install the environment from `uv.lock`.
+Use Python 3.10 or later and uv. For now, keep the Python 3.10 fork of
+PySlang 12.2.0 in `../slang` next to the Vectra checkout. The local source
+override in `pyproject.toml` applies to development and the `slang` extra.
+The first sync builds the native extension and needs a C++ toolchain.
 
 ```sh
 uv sync --frozen
