@@ -355,8 +355,10 @@ When the original list compiles, a reorder must preserve active syntax and
 used definitions. Vectra also checks package defaults and the values and
 types of package parameters, including local parameters. When repairing a
 failed compilation, it compares settings and resolved parameters available
-in both passes. These checks can detect a change even when both lists
-compile. They cannot prove that two designs are equivalent.
+in both passes. If a macro was missing in a parameter type or initializer,
+Slang can supply a temporary value. Vectra skips that comparison while
+repairing the order and still checks the other resolved parameters.
+These checks can detect a change even when both lists compile. They cannot prove that two designs are equivalent.
 
 ## Narrow a list for an EDA tool
 

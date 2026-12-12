@@ -1,4 +1,4 @@
-"""Summarize PySlang's compilation for single-unit input pruning."""
+"""Compare PySlang compilations before and after ordering or pruning inputs."""
 
 from __future__ import annotations
 
@@ -6,11 +6,19 @@ from dataclasses import dataclass
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
+from .compiler import syntax_members, user_packages
+
 if TYPE_CHECKING:
     from pathlib import Path
 
     from pyslang import BufferID, ConstantValue, SourceLocation, SourceManager
-    from pyslang.ast import Compilation, DefinitionSymbol, PackageSymbol
+    from pyslang.ast import (
+        Compilation,
+        DefinitionSymbol,
+        PackageSymbol,
+        ParameterSymbol,
+        TypeParameterSymbol,
+    )
     from pyslang.driver import Driver
 
 _Definition = tuple[str, "Path", int, int, str, str, str, str, bool]
@@ -34,13 +42,11 @@ def _location(manager: SourceManager, location: SourceLocation) -> tuple[Path, i
 
 
 def _members_snapshot(driver: Driver, compilation: Compilation) -> tuple[_Member, ...]:
-    from pyslang.syntax import CompilationUnitSyntax, CSTJsonMode
+    from pyslang.syntax import CSTJsonMode
 
     active = []
     for tree in compilation.getSyntaxTrees():
-        root = tree.root
-        nodes = root.members if isinstance(root, CompilationUnitSyntax) else (root,)
-        for node in nodes:
+        for node in syntax_members(tree):
             path, _ = _location(driver.sourceManager, node.sourceRange.start)
             tokens = node.to_json(CSTJsonMode.SimpleTokens)
             active.append((path, sha256(tokens.encode()).digest()))
@@ -70,18 +76,51 @@ def directive_states(
     }
 
 
-def _package_values(package: PackageSymbol) -> dict[str, tuple[str, ConstantValue | None]]:
+def _unresolved_macros(model: Compilation) -> tuple[SourceLocation, ...]:
+    from pyslang import Diags
+
+    return tuple(d.location for d in model.getAllDiagnostics() if d.code == Diags.UnknownDirective)
+
+
+def _missing_parameter_macro(
+    symbol: ParameterSymbol | TypeParameterSymbol, missing: tuple[SourceLocation, ...]
+) -> bool:
+    # Slang can recover a missing type as logic or a broken vector range as [-1:0].
+    # A shared type affects all declarators, an initializer affects only its own.
+    node = symbol.syntax
+    if node is None:
+        return False
+    own = node.sourceRange
+    declaration = node.parent
+    start = declaration.sourceRange.start
+    first = declaration.declarators[0].sourceRange.start
+    return _contains_macro(missing, start, first) or _contains_macro(missing, own.start, own.end)
+
+
+def _contains_macro(
+    missing: tuple[SourceLocation, ...], start: SourceLocation, end: SourceLocation
+) -> bool:
+    return any(
+        start.buffer == loc.buffer == end.buffer and start.offset <= loc.offset < end.offset
+        for loc in missing
+    )
+
+
+def _package_values(
+    package: PackageSymbol, missing: tuple[SourceLocation, ...] = ()
+) -> dict[str, tuple[str, ConstantValue | None]]:
     from pyslang.ast import ParameterSymbol, TypeParameterSymbol
 
     values: dict[str, tuple[str, ConstantValue | None]] = {}
     for symbol in package:
-        if isinstance(symbol, ParameterSymbol):
-            # A missing macro can leave an unset value until the next pass.
-            value = symbol.value
-            if value:
-                values[symbol.name] = (str(symbol.type), value)
-        elif isinstance(symbol, TypeParameterSymbol):
+        if not isinstance(symbol, (ParameterSymbol, TypeParameterSymbol)):
+            continue
+        if missing and _missing_parameter_macro(symbol, missing):
+            continue
+        if isinstance(symbol, TypeParameterSymbol):
             values[symbol.name] = (str(symbol.targetType.type), None)
+        elif value := symbol.value:
+            values[symbol.name] = (str(symbol.type), value)
     return values
 
 
@@ -89,30 +128,33 @@ def package_change(
     before: Compilation, after: Compilation, *, repairing: bool = False
 ) -> str | None:
     """Compare the package defaults and constants that module snapshots miss."""
-    previous = {p.name: p for p in before.getPackages() if p is not before.getStdPackage()}
-    current = {p.name: p for p in after.getPackages() if p is not after.getStdPackage()}
+    previous = user_packages(before)
+    current = user_packages(after)
     if not repairing and previous.keys() != current.keys():
         return "changed the set of packages"
+    missing = _unresolved_macros(before) if repairing and previous else ()
     for name in sorted(previous.keys() & current.keys()):
-        if reason := _compare_package(previous[name], current[name], repairing=repairing):
+        if reason := _compare_package(previous[name], current[name], missing, repairing=repairing):
             return reason
     return None
 
 
-def _compare_package(old: PackageSymbol, new: PackageSymbol, *, repairing: bool) -> str | None:
-    name = old.name
-    if (str(old.timeScale), old.defaultNetType.name, old.defaultLifetime) != (
-        str(new.timeScale),
-        new.defaultNetType.name,
-        new.defaultLifetime,
-    ):
-        return f"changed compiler settings for package {name}"
-    original, final = _package_values(old), _package_values(new)
+def _package_settings(package: PackageSymbol) -> tuple[str, str, str]:
+    return str(package.timeScale), package.defaultNetType.name, package.defaultLifetime.name
+
+
+def _compare_package(
+    old: PackageSymbol, new: PackageSymbol, missing: tuple[SourceLocation, ...], *, repairing: bool
+) -> str | None:
+    if _package_settings(old) != _package_settings(new):
+        return f"changed compiler settings for package {old.name}"
+    original = _package_values(old, missing)
+    final = _package_values(new)
     if not repairing and original.keys() != final.keys():
-        return f"changed parameters of package {name}"
-    for key, value in original.items():
-        if key in final and value != final[key]:
-            return f"changed the value or type of {name}::{key}"
+        return f"changed parameters of package {old.name}"
+    for key in sorted(original.keys() & final.keys()):
+        if original[key] != final[key]:
+            return f"changed the value or type of {old.name}::{key}"
     return None
 
 

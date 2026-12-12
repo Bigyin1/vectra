@@ -351,3 +351,19 @@ def test_package_snapshot_checks_known_values_even_when_repairing(
             package_change(original, modified, repairing=repairing)
             == "changed the value or type of words::WIDTH"
         )
+
+
+def test_repair_keeps_checking_other_parameters_in_the_same_declaration(tmp_path: Path) -> None:
+    package = _write(
+        tmp_path, "words.sv", "package words; localparam int KEEP = `KNOWN, FIX = `LATE; endpackage"
+    )
+    top = _write(tmp_path, "top.sv", "module top; endmodule")
+    sources = SourceList(
+        (package, top), "synth", tops=("top",), defines=("KNOWN=0",), single_unit=True
+    )
+    _, original = compile_sources(sources)
+    _, changed = compile_sources(replace(sources, defines=("KNOWN=1", "LATE=8")))
+    assert (
+        package_change(original, changed, repairing=True)
+        == "changed the value or type of words::KEEP"
+    )

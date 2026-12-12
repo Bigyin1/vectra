@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from pyslang import Bag, BufferID, Diagnostic, SourceBuffer, SourceLocation, SourceManager
-    from pyslang.ast import Compilation
+    from pyslang.ast import Compilation, PackageSymbol
     from pyslang.driver import Driver
     from pyslang.syntax import SyntaxNode, SyntaxTree
 
@@ -208,6 +208,12 @@ def _declared_modules(paths: Iterable[Path], manager: SourceManager, options: Ba
                 yield node.header.name.valueText
 
 
+def user_packages(model: Compilation) -> dict[str, PackageSymbol]:
+    """Index the design's packages once, excluding Slang's built-in std package."""
+    standard = model.getStdPackage()
+    return {package.name: package for package in model.getPackages() if package is not standard}
+
+
 def syntax_members(tree: SyntaxTree) -> tuple[SyntaxNode, ...]:
     from pyslang.syntax import CompilationUnitSyntax
 
@@ -259,6 +265,16 @@ class CompiledInputs:
         for buffer in self.buffers:
             if manager.getBufferKind(buffer) == BufferKind.DesignFile:
                 yield buffer, buffer_text(manager, buffer)
+
+    def design_members(self, *, skip: set[BufferID]) -> Iterator[SyntaxNode]:
+        """Skip only complete declarations in known plain files, never mixed spans."""
+        for tree in self.model.getSyntaxTrees():
+            if tree.isLibraryUnit:
+                continue
+            for member in syntax_members(tree):
+                span = member.sourceRange
+                if span.start.buffer != span.end.buffer or span.start.buffer not in skip:
+                    yield member
 
     def macros(self, sources: SourceList) -> MacroInventory:
         """Only reopen inputs that could contain directives or macro expansions."""

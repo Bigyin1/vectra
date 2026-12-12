@@ -12,14 +12,13 @@ from typing import TYPE_CHECKING
 from ....api.errors import InvalidPackage
 from ...log_sections import source_location
 from ..syntax import buffer_text
+from .directives import STATE_DIRECTIVES
 
 if TYPE_CHECKING:
-    from pyslang import BufferID, SourceLocation, SourceManager
+    from pyslang import SourceLocation, SourceManager
     from pyslang.parsing import Token
-    from pyslang.syntax import SyntaxNode
 
     from ....api.rtl import SourceList
-    from .compiler import CompiledInputs
 
 
 class _DirectiveKind(Enum):
@@ -48,103 +47,6 @@ _SYMBOL_DIRECTIVES = _CONDITIONS | {_DirectiveKind.UNDEF}
 _READS = _CONDITIONS | {_DirectiveKind.READ}
 _WRITES = {_DirectiveKind.DEFINE, _DirectiveKind.UNDEF}
 _BUILT_INS = {"__FILE__", "__LINE__"}
-_STATE_DIRECTIVES = {
-    "accelerate",
-    "begin_keywords",
-    "celldefine",
-    "default_decay_time",
-    "default_nettype",
-    "default_trireg_strength",
-    "delay_mode_distributed",
-    "delay_mode_path",
-    "delay_mode_unit",
-    "delay_mode_zero",
-    "disable_portfaults",
-    "enable_portfaults",
-    "end_keywords",
-    "endcelldefine",
-    "endprotect",
-    "endprotected",
-    "line",
-    "noaccelerate",
-    "nosuppress_faults",
-    "nounconnected_drive",
-    "pragma",
-    "protect",
-    "protected",
-    "resetall",
-    "suppress_faults",
-    "timescale",
-    "unconnected_drive",
-    "uselib",
-}
-
-
-_STATE_TOKENS = frozenset("`" + name for name in _STATE_DIRECTIVES | {"undefineall"})
-
-
-def _state_tokens(node: object) -> Iterator[Token]:
-    from pyslang.parsing import Token, TriviaKind
-
-    if not isinstance(node, Token):
-        return
-    for item in node.trivia:
-        if item.kind == TriviaKind.Directive:
-            directive = item.syntax().getFirstToken()
-            if directive.rawText in _STATE_TOKENS:
-                yield directive
-
-
-def _directive_buffers(compiled: CompiledInputs) -> set[BufferID]:
-    """Filter Slang's loaded inputs before visiting the active syntax."""
-    from pyslang import BufferKind
-
-    manager = compiled.driver.sourceManager
-    candidates = set()
-    for buffer in compiled.buffers:
-        if manager.getBufferKind(buffer) not in {BufferKind.DesignFile, BufferKind.IncludeFile}:
-            continue
-        text = buffer_text(manager, buffer)
-        if "`" in text and any(token in text for token in _STATE_TOKENS):
-            candidates.add(buffer)
-    return candidates
-
-
-def _boundary_tokens(root: SyntaxNode) -> Iterator[Token]:
-    """Directives between declarations attach to the next declaration or EOF."""
-    from pyslang.syntax import CompilationUnitSyntax
-
-    if isinstance(root, CompilationUnitSyntax):
-        for member in root.members:
-            yield member.getFirstToken()
-        yield root.endOfFile
-
-
-def _active_directives(compiled: CompiledInputs) -> list[Token]:
-    pending = _directive_buffers(compiled)
-    directives: list[Token] = []
-    for tree in compiled.model.getSyntaxTrees():
-        if tree.isLibraryUnit or not pending:
-            continue
-        found = [d for token in _boundary_tokens(tree.root) for d in _state_tokens(token)]
-        # One directive already pins the entire file. Slang assigns each
-        # textual inclusion a separate source buffer.
-        pending.difference_update(d.location.buffer for d in found)
-        if pending:
-            # A directive can also appear inside a declaration.
-            tree.root.visit(lambda node: directives.extend(_state_tokens(node)))
-        else:
-            directives.extend(found)
-    return directives
-
-
-def active_barriers(compiled: CompiledInputs) -> frozenset[Path]:
-    """Find primary inputs that change compilation-unit state, including via headers."""
-    return frozenset(
-        location.owner
-        for directive in _active_directives(compiled)
-        if (location := compiled.location(directive.location))
-    )
 
 
 @dataclass(frozen=True)
@@ -264,7 +166,7 @@ def _define(tokens: tuple[Token, ...], index: int, end: int) -> _Directive:
     name, *body = tokens[index + 1 : end] or (tokens[index],)
     macros = [token.rawText[1:] for token in body if token.kind == TokenKind.Directive]
     reads = tuple(name for name in macros if name not in _BUILT_INS)
-    opaque = any(name in _STATE_DIRECTIVES or name in _RAW_DIRECTIVES for name in reads)
+    opaque = any(name in STATE_DIRECTIVES or name in _RAW_DIRECTIVES for name in reads)
     return _Directive(
         _DirectiveKind.DEFINE,
         tokens[index].location,
@@ -291,7 +193,7 @@ def _read_directive(tokens: tuple[Token, ...], index: int) -> tuple[_Directive, 
         names = tuple(item.rawText for item in tokens[start:end] if _identifier(item))
         simple = end == start + 1 and len(names) == 1
         return _Directive(kind, token.location, names, simple_condition=simple), end
-    if kind is None and name not in _STATE_DIRECTIVES:
+    if kind is None and name not in STATE_DIRECTIVES:
         return _Directive(_DirectiveKind.READ, token.location, (name,)), start
     return _Directive(kind or _DirectiveKind.STATE, token.location), start
 

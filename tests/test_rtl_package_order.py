@@ -319,3 +319,42 @@ def test_directive_before_the_region_does_not_prevent_local_sorting(
     )
     result = order_single_unit(inputs, packages_only=packages_only)
     assert result.files == (files[0], files[2], files[1])
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        "parameter type T = `WORD_TYPE;",
+        "localparam logic [`WIDTH-1:0] MASK = '1;",
+    ],
+)
+def test_order_repairs_a_package_parameter_with_a_late_macro(
+    tmp_path: Path, declaration: str
+) -> None:
+    paths = write_files(
+        tmp_path,
+        {
+            "words.sv": f"package words; {declaration} endpackage\n",
+            "top.sv": "module top; import words::*; endmodule\n",
+            "config.svh": "`define WORD_TYPE int\n`define WIDTH 4\n",
+        },
+    )
+    files = tuple(paths.values())
+    inputs = SourceList(
+        files, "synth", tops=("top",), single_unit=True, _order=(SourceOrderBlock(files, ()),)
+    )
+    ordered = order_single_unit(inputs)
+    assert ordered.files == (paths["config.svh"], paths["words.sv"], paths["top.sv"])
+
+
+def test_package_sort_respects_directives_inside_a_module(tmp_path: Path) -> None:
+    paths = write_files(
+        tmp_path,
+        {
+            "top.sv": "module top; import words::*;\n`pragma diagnostic push\nendmodule\n",
+            "words.sv": "package words; typedef int word_t; endpackage\n",
+        },
+    )
+    inputs = SourceList(tuple(paths.values()), "synth", tops=("top",), single_unit=True)
+    with pytest.raises(InvalidPackage, match=r"compiler directive in .*top\.sv"):
+        order_single_unit(inputs, packages_only=True)

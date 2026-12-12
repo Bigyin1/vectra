@@ -226,3 +226,13 @@ def test_narrow_reuses_the_sorted_compilation(tmp_path: Path, *, packages_only: 
         assert driver.call_count == 1
         assert reparse.call_count == int(sources.files != ordered.files)
         assert not validate_single_unit(ordered).diagnostics
+
+
+def test_order_checks_omitted_models_once_for_a_ready_list(tmp_path: Path) -> None:
+    from pyslang.syntax import SyntaxTree
+
+    ready = order_single_unit(resolve(tmp_path, "library"))
+    with patch.object(SyntaxTree, "fromFile", wraps=SyntaxTree.fromFile) as parse:
+        assert order_single_unit(ready) == ready
+    models = [Path(call.args[0]).name for call in parse.call_args_list]
+    assert models.count("delay_model.sv") == 1

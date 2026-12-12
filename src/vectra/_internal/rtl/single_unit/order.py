@@ -3,11 +3,8 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, replace
 from itertools import chain, pairwise
 from typing import TYPE_CHECKING
-
-import networkx as nx  # type: ignore[import-untyped]
 
 from ....api.errors import InvalidPackage, SingleUnitCheckError
 from ...log_sections import section, source_location
@@ -17,34 +14,26 @@ from .compiler import (
     check_compilation,
     compilation_errors,
     raw_errors,
-    syntax_members,
 )
+from .graph import Constraint, FileOrder
 from .headers import (
     active_includes,
     discover_headers,
     promote_headers,
     resolve_header_roles,
-    source_blocks,
     with_order,
 )
-from .macros import MacroLocation, active_barriers, scan_macros
+from .macros import MacroLocation, scan_macros
+from .packages import package_edges, package_order
 from .snapshot import capture_single_unit, directive_states, package_change
 from .unit_scope import UnitReferences
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
     from pathlib import Path
 
     from pyslang import Diagnostic
-    from pyslang.parsing import Token
-    from pyslang.syntax import (
-        ClassDeclarationSyntax,
-        PackageImportItemSyntax,
-        ScopedNameSyntax,
-        SyntaxNode,
-    )
 
-    from ....api.rtl import SourceList, SourceOrderBlock
+    from ....api.rtl import SourceList
     from .compiler import CompiledInputs
     from .macros import MacroInventory
     from .snapshot import SingleUnitSnapshot
@@ -54,223 +43,11 @@ _MacroKey = tuple[str, "Path", "Path"]
 _MacroInteraction = tuple[str, MacroLocation, MacroLocation]
 
 
-@dataclass(frozen=True)
-class _Edge:
-    before: MacroLocation
-    after: MacroLocation
-    reason: str
-
-    def describe(self) -> str:
-        first, second = self.before, self.after
-        return f"{self.reason} ({first.describe()} before {second.describe()})"
-
-
-class _Ordering:
-    """Precedence constraints and the tie-break order for files that can move."""
-
-    def __init__(self, sources: SourceList, barriers: frozenset[Path]) -> None:
-        blocks = source_blocks(sources)
-        self.files = sources.files
-        self.components = {
-            path: index for index, block in enumerate(blocks) for path in block.files
-        }
-        self.barriers = barriers
-        self.regions = _regions(blocks, barriers)
-        self.explicit: set[Path] = set()
-        self.graph = nx.DiGraph()
-        self.graph.add_nodes_from(sources.files)
-        for block in blocks:
-            literals = tuple(path for path in block.explicit if path in self.graph)
-            self.explicit.update(literals)
-            for first, second in pairwise(literals):
-                reason = (
-                    f"explicit order puts {source_location(first)} before {source_location(second)}"
-                )
-                self._add(first, second, reason)
-
-    def add(self, edge: _Edge) -> None:
-        self._add(edge.before.owner, edge.after.owner, edge.describe())
-
-    def _add(self, first: Path, second: Path, reason: str) -> None:
-        if first == second:
-            return
-        if self.regions[first] > self.regions[second]:
-            boundary = self._boundary(first, second)
-            raise InvalidPackage(
-                f"Single-unit order conflicts with {boundary}: {reason}. "
-                "Check the explicit order in sources.yaml."
-            )
-        if not self.graph.has_edge(first, second):
-            self.graph.add_edge(first, second, reason=reason)
-
-    def _boundary(self, first: Path, second: Path) -> str:
-        if self.components[first] != self.components[second]:
-            return "a component boundary"
-        barrier = next(
-            path
-            for path in self.files
-            if path in self.barriers
-            and self.regions[second] <= self.regions[path] <= self.regions[first]
-        )
-        return f"a compiler directive in {source_location(barrier)}"
-
-    def constrained(self, first: Path, second: Path, *, conditional: bool) -> bool:
-        if self.components[first] != self.components[second]:
-            return True
-        if first in self.explicit and second in self.explicit:
-            return True
-        # An inferred package edge cannot decide which branch an engineer intended.
-        if conditional:
-            return False
-        return bool(
-            nx.has_path(self.graph, first, second) or nx.has_path(self.graph, second, first)
-        )
-
-    def files_in_order(self) -> tuple[Path, ...]:
-        priority = {path: index for index, path in enumerate(self.files)}
-        if all(priority[first] < priority[second] for first, second in self.graph.edges) and all(
-            self.regions[first] <= self.regions[second] for first, second in pairwise(self.files)
-        ):
-            return self.files
-        earliest = dict(priority)
-        try:
-            # Give a prerequisite its earliest consumer's priority so unrelated
-            # files do not get moved ahead of a blocked consumer.
-            for path in reversed(tuple(nx.topological_sort(self.graph))):
-                for provider in self.graph.predecessors(path):
-                    earliest[provider] = min(earliest[provider], earliest[path])
-        except nx.NetworkXUnfeasible as error:
-            reasons = [
-                self.graph.edges[first, second]["reason"]
-                for first, second in nx.find_cycle(self.graph)
-            ]
-            cycle = "\n".join(reasons)
-            raise InvalidPackage(
-                f"Cycle in single-unit order\n{cycle}\n"
-                "Check the dependencies and reorder the explicit paths in sources.yaml."
-            ) from error
-        return tuple(
-            nx.lexicographical_topological_sort(
-                self.graph, key=lambda path: (self.regions[path], earliest[path], priority[path])
-            )
-        )
-
-
-def _regions(blocks: tuple[SourceOrderBlock, ...], barriers: frozenset[Path]) -> dict[Path, int]:
-    regions = {}
-    region = 0
-    for block in blocks:
-        for path in block.files:
-            if path in barriers:
-                region += 1
-                regions[path] = region
-                region += 1
-            else:
-                regions[path] = region
-        region += 1
-    return regions
-
-
-class _PackageUses:
-    """Collect active package uses, ignoring names shadowed by a local class."""
-
-    def __init__(self) -> None:
-        self.uses: list[tuple[Token, str]] = []
-        self.classes: dict[str, set[SyntaxNode]] = defaultdict(set)
-
-    def add_class(self, node: ClassDeclarationSyntax) -> None:
-        self.classes[node.name.valueText].add(node.parent)
-
-    def add_import(self, node: PackageImportItemSyntax) -> None:
-        from pyslang.syntax import SyntaxKind
-
-        if node.parent.kind == SyntaxKind.PackageImportDeclaration:
-            self.uses.append((node.package, "import"))
-
-    def add_scope(self, node: ScopedNameSyntax) -> None:
-        from pyslang.parsing import TokenKind
-        from pyslang.syntax import SyntaxKind
-
-        if (
-            node.separator.kind != TokenKind.DoubleColon
-            or node.left.kind != SyntaxKind.IdentifierName
-        ):
-            return
-        token = node.left.identifier
-        if scopes := self.classes.get(token.valueText):
-            parent = node.parent
-            while parent is not None:
-                if parent in scopes:
-                    return
-                parent = parent.parent
-        self.uses.append((token, "qualified use"))
-
-
-def _possible_package_uses(compilation: CompiledInputs) -> Iterator[SyntaxNode]:
-    """Skip self-contained members with no package or preprocessor syntax."""
-    plain = {
-        buffer
-        for buffer, text in compilation.design_buffers()
-        if not any(marker in text for marker in ("::", "import", "class", "`"))
-    }
-    for tree in compilation.model.getSyntaxTrees():
-        if tree.isLibraryUnit:
-            continue
-        for member in syntax_members(tree):
-            span = member.sourceRange
-            if span.start.buffer != span.end.buffer or span.start.buffer not in plain:
-                yield member
-
-
-def _package_edges(compilation: CompiledInputs) -> list[_Edge]:
-    from pyslang.syntax import SyntaxKind
-
-    model = compilation.model
-    if all(package is model.getStdPackage() for package in model.getPackages()):
-        return []
-    active = _PackageUses()
-    visitors = {
-        SyntaxKind.PackageImportItem: active.add_import,
-        SyntaxKind.ScopedName: active.add_scope,
-        SyntaxKind.ClassDeclaration: active.add_class,
-    }
-    for member in _possible_package_uses(compilation):
-        member.visit(lookup_table=visitors)
-    edges: list[_Edge] = []
-    packages: dict[str, MacroLocation | None] = {}
-    for token, use in active.uses:
-        name = token.valueText
-        if name not in packages:
-            package = compilation.model.getPackage(name)
-            packages[name] = compilation.location(package.location) if package is not None else None
-        before = packages[name]
-        if before is not None and (after := compilation.location(token.location)) is not None:
-            edges.append(_Edge(before, after, f"package {name} must precede its {use}"))
-    return edges
-
-
-def _package_order(sources: SourceList, compiled: CompiledInputs) -> tuple[Path, ...]:
-    edges = _package_edges(compiled)
-    positions = {path: i for i, path in enumerate(sources.files)}
-    if all(positions[edge.before.owner] <= positions[edge.after.owner] for edge in edges):
-        return sources.files
-
-    # As in ordinary package sorting, each component may sort its own packages.
-    # Only providers acquire successors, so all other inputs keep their order.
-    blocks = tuple(replace(block, explicit=()) for block in source_blocks(sources))
-    barriers = active_barriers(compiled)
-    ordering = _Ordering(replace(sources, _order=blocks), barriers)
-    for edge in edges:
-        ordering.add(edge)
-    debug.constraints(None, sources.files, ordering.graph.edges(data="reason"))
-    return ordering.files_in_order()
-
-
 def sort_packages(sources: SourceList) -> tuple[SourceList, CompiledInputs]:
     """Use only active package edges and check the final single unit."""
     trials = OrderingTrials()
     original = trials.compile(sources)
-    ordered = _package_order(sources, original)
+    ordered = package_order(sources, original)
     if ordered == sources.files:
         check_compilation(original.driver, original.model, sources)
         return sources, original
@@ -282,7 +59,7 @@ def sort_packages(sources: SourceList) -> tuple[SourceList, CompiledInputs]:
     # Force elaboration before comparing instance counts. Even a failed
     # compilation can reveal a preprocessor branch changed by the move.
     errors = compilation_errors(final.driver, final.model, result)
-    _verify_design(original, final, syntax_only=bool(baseline or errors))
+    _verify_design(original, final, repairing=bool(baseline or errors))
     if errors:
         raise SingleUnitCheckError(result, errors)
     return result, final
@@ -298,7 +75,7 @@ def _missing_macro(diagnostic: Diagnostic) -> str | None:
 
 def _macro_repairs(
     compilation: CompiledInputs, inventory: MacroInventory
-) -> dict[_MacroKey, _Edge]:
+) -> dict[_MacroKey, Constraint]:
     repairs = {}
     for diagnostic in compilation.model.getAllDiagnostics():
         if not (name := _missing_macro(diagnostic)):
@@ -317,13 +94,13 @@ def _macro_repairs(
             )
         if write.location.owner != location.owner:
             key = (name, write.location.owner, location.owner)
-            repairs[key] = _Edge(
+            repairs[key] = Constraint(
                 write.location, location, f"macro {name} must be defined before use"
             )
     return repairs
 
 
-def _required_macros(sources: SourceList, inventory: MacroInventory) -> dict[_MacroKey, _Edge]:
+def _required_macros(sources: SourceList, inventory: MacroInventory) -> dict[_MacroKey, Constraint]:
     # An initial value can make both orders valid with different semantics.
     predefined = {option.partition("=")[0].partition("(")[0].strip() for option in sources.defines}
     edges = {}
@@ -336,7 +113,9 @@ def _required_macros(sources: SourceList, inventory: MacroInventory) -> dict[_Ma
         for read in inventory.reads.get(name, ()):
             if read.required and write.location.owner != read.owner:
                 key = (name, write.location.owner, read.owner)
-                edges[key] = _Edge(write.location, read, f"macro {name} must be defined before use")
+                edges[key] = Constraint(
+                    write.location, read, f"macro {name} must be defined before use"
+                )
     return edges
 
 
@@ -406,7 +185,7 @@ def _verify_packages(original: CompiledInputs, result: CompiledInputs, *, repair
 
 
 def _verify_design(
-    original: CompiledInputs, result: CompiledInputs, *, syntax_only: bool = False
+    original: CompiledInputs, result: CompiledInputs, *, repairing: bool = False
 ) -> None:
     debug.log.debug("Checking reordered design against the original compilation")
     before = capture_single_unit(original.driver, original.model, buffers=original.buffers)
@@ -424,7 +203,7 @@ def _verify_design(
             f"The inferred single-unit order changes active syntax in {paths}. "
             "Set the order explicitly."
         )
-    if syntax_only:
+    if repairing:
         _verify_directives(original, result)
         return
     _verify_packages(original, result, repairing=False)
@@ -457,7 +236,7 @@ def _prepare_header_order(
     if _needs_literal_order(sources):
         inventory = scan_macros(sources)
         literals = {path for block in sources._order for path in block.explicit}
-        authored = _Ordering(sources, inventory.barriers - literals).files_in_order()
+        authored = FileOrder(sources, inventory.barriers - literals).files_in_order()
         debug.log.debug("Restoring literal file order after overlapping globs")
         debug.changes(sources.files, authored)
         sources = with_order(sources, authored)
@@ -514,15 +293,14 @@ def _verify_header_roles(
             f"Single-unit ordering could not confirm textual inclusion of {paths}. "
             "List standalone headers explicitly."
         )
-    errors = compilation_errors(original.driver, original.model, sources, report_omissions=False)
-    _verify_repair(original, final, errors)
+    _verify_repair(original, final, sources)
 
 
-def _verify_repair(
-    original: CompiledInputs, final: CompiledInputs, errors: tuple[str, ...]
-) -> None:
+def _verify_repair(original: CompiledInputs, final: CompiledInputs, sources: SourceList) -> None:
     if original is final:
         return
+    errors = compilation_errors(original.driver, original.model, sources, report_omissions=False)
+    debug.log.debug("Ordering baseline: %d errors after omission filtering", len(errors))
     if errors:
         # Repairing missing macro definitions can legitimately introduce tokens.
         _verify_directives(original, final)
@@ -534,14 +312,10 @@ def _repair_inputs(
     sources: SourceList,
     original: CompiledInputs,
     inventory: MacroInventory,
-    repairs: dict[_MacroKey, _Edge],
+    repairs: dict[_MacroKey, Constraint],
     *,
     trials: OrderingTrials,
 ) -> tuple[SourceList, CompiledInputs]:
-    baseline_errors = compilation_errors(
-        original.driver, original.model, sources, report_omissions=False
-    )
-    debug.log.debug("Ordering baseline: %d errors after omission filtering", len(baseline_errors))
     interactions = _macro_interactions(inventory)
     current, compiled = sources, original
     tried = {sources.files}
@@ -552,7 +326,7 @@ def _repair_inputs(
         )
         if ordered == current.files:
             _report_ambiguity(ambiguous)
-            _verify_repair(original, compiled, baseline_errors)
+            _verify_repair(original, compiled, sources)
             return current, compiled
         if ordered in tried:
             raise InvalidPackage(
@@ -570,15 +344,15 @@ def _order_trial(
     inventory: MacroInventory,
     interactions: list[_MacroInteraction],
     *,
-    repairs: dict[_MacroKey, _Edge],
+    repairs: dict[_MacroKey, Constraint],
 ) -> tuple[tuple[Path, ...], list[_MacroInteraction]]:
-    ordering = _Ordering(sources, inventory.barriers)
+    ordering = FileOrder(sources, inventory.barriers)
     references = UnitReferences(compiled)
     imports = (
-        _Edge(before, after, f"{name} before use")
+        Constraint(before, after, f"{name} before use")
         for before, after, name in references.import_edges.values()
     )
-    for edge in chain(repairs.values(), _package_edges(compiled), imports):
+    for edge in chain(repairs.values(), package_edges(compiled), imports):
         ordering.add(edge)
     ambiguous = [
         (name, first, second)
@@ -590,12 +364,10 @@ def _order_trial(
         # A forward reference may be legal. Never override a required order for it.
         if (second, first) in references.edges:
             references.note_limit(after, "mutual references")
-        elif ordering.regions[first] > ordering.regions[second] or nx.has_path(
-            ordering.graph, second, first
-        ):
+        elif ordering.conflicts(first, second):
             references.note_limit(after, f"a forward reference to {name}")
         else:
-            ordering.add(_Edge(before, after, f"$unit declaration {name} before use"))
+            ordering.add(Constraint(before, after, f"$unit declaration {name} before use"))
     debug.constraints(inventory, sources.files, ordering.graph.edges(data="reason"))
     ordered = ordering.files_in_order()
     debug.changes(sources.files, ordered)
