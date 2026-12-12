@@ -1,0 +1,17 @@
+module packet_router (
+    input logic clk,
+    input logic reset_in,
+    input logic push,
+    input packet_pkg::packet_t payload,
+    output packet_pkg::packet_t digest
+);
+    logic rst;
+    assign rst = (reset_in == `ROUTER_RESET_ACTIVE);
+    packet_pkg::packet_t digests [{{ counts.bank }}];
+{% for bank in range(counts.bank) %}
+    packet_bank_{{ bank }} bank{{ bank }} (
+        .clk(clk), .push(push && !rst), .payload(payload), .digest(digests[{{ bank }}])
+    );
+{% endfor %}
+    assign digest = {% for bank in range(counts.bank) %}{{ " ^ " if not loop.first }}digests[{{ bank }}]{% endfor %};
+endmodule

@@ -1,25 +1,12 @@
-"""Exercise single-unit ordering on complete, generated hardware projects."""
+"""Exercise the local single-unit corpus without external HDL tools."""
 
-from json import dumps
 from pathlib import Path
 
 import pytest
 
-from tests.fixture_git import write_files
-from tests.helpers import locked_recipe, write_rtl_recipe
-from vectra.api.catalog import Catalog
+from tests.rtl_corpus.projects import resolve
 from vectra.api.errors import InvalidPackage
-from vectra.api.records import Ref
-from vectra.api.rtl import SourceList, source_list
 from vectra.api.single_unit import narrow_single_unit, order_single_unit, validate_single_unit
-from vectra.testing.configuration import configured_home
-
-_BANKS = 4
-_LANES = 12
-_SPARES = 16
-_CONFIG = "rtl/z_config.sv"
-_WORDS = "rtl/y_words.sv"
-_TOP = "rtl/a_fabric_top.sv"
 
 
 @pytest.fixture(autouse=True)
@@ -27,133 +14,18 @@ def require_pyslang() -> None:
     pytest.importorskip("pyslang")
 
 
-def _lane(name: str, offset: int) -> str:
-    operator = "^" if name.startswith("fast_") else "+"
-    return f"""\
-module {name} #(parameter int Width = 8) (
-    input logic clk,
-    input logic [Width-1:0] data_in,
-    output logic [Width-1:0] data_out
-);
-    always_ff @(posedge clk) data_out <= data_in {operator} Width'({offset});
-endmodule
-"""
-
-
-def _lane_instances(bank: int, kind: str) -> str:
-    return "\n".join(
-        f"        {kind}_lane_{bank}_{lane} #(.Width(DATA_WIDTH)) u{lane} "
-        f"(.clk(clk), .data_in(words[{lane}]), .data_out(words[{lane + 1}]));"
-        for lane in range(_LANES)
-    )
-
-
-def _bank(bank: int) -> str:
-    return f"""\
-module bank_{bank} (
-    input logic clk,
-    input logic [fabric_config::DATA_WIDTH-1:0] data_in,
-    output logic [fabric_config::DATA_WIDTH-1:0] data_out
-);
-    import fabric_config::*;
-    import fabric_words::*;
-    word_t words [0:{_LANES}];
-    assign words[0] = data_in;
-    if (FAST_ENABLED) begin : gen_fast
-{_lane_instances(bank, "fast")}
-    end else begin : gen_base
-{_lane_instances(bank, "base")}
-    end
-    assign data_out = words[{_LANES}];
-endmodule
-"""
-
-
-def _top() -> str:
-    banks = "\n".join(
-        f"    bank_{bank} u{bank} (.clk(clk), .data_in(words[{bank}]), "
-        f".data_out(words[{bank + 1}]));"
-        for bank in range(_BANKS)
-    )
-    return f"""\
-module fabric_top (
-    input logic clk,
-    input logic [fabric_config::DATA_WIDTH-1:0] data_in,
-    output logic [fabric_config::DATA_WIDTH-1:0] data_out
-);
-    import fabric_words::*;
-    word_t words [0:{_BANKS}];
-    assign words[0] = data_in;
-{banks}
-    assign data_out = words[{_BANKS}];
-endmodule
-"""
-
-
-def _fabric(*, require_width_define: bool = False) -> dict[str, str]:
-    width = "`FABRIC_WIDTH" if require_width_define else "8"
-    files = {
-        _CONFIG: f"""\
-package fabric_config;
-    localparam int DATA_WIDTH = {width};
-`ifdef FAST_MODEL
-    localparam bit FAST_ENABLED = 1;
-`else
-    localparam bit FAST_ENABLED = 0;
-`endif
-endpackage
-""",
-        _WORDS: """\
-package fabric_words;
-    import fabric_config::*;
-    typedef logic [DATA_WIDTH-1:0] word_t;
-endpackage
-""",
-        _TOP: _top(),
-    }
-    for bank in range(_BANKS):
-        files[f"rtl/banks/bank_{bank}.sv"] = _bank(bank)
-        for lane in range(_LANES):
-            for kind in ("base", "fast"):
-                name = f"{kind}_lane_{bank}_{lane}"
-                files[f"rtl/lanes/{name}.sv"] = _lane(name, bank * _LANES + lane + 1)
-    for spare in range(_SPARES):
-        name = f"spare_lane_{spare}"
-        files[f"rtl/spares/{name}.sv"] = _lane(name, spare + 1)
-    return files
-
-
-def _resolve(
-    tmp_path: Path, files: dict[str, str], add: tuple[str, ...], target: str
-) -> SourceList:
-    project = tmp_path / "project"
-    path = write_rtl_recipe(project, Ref("ip.fabric/1.0"))
-    manifest = f"""\
-filesets:
-  rtl:
-    add: {dumps(add)}
-targets:
-  synth: {{filesets: [rtl], tops: [fabric_top]}}
-  fast: {{filesets: [rtl], tops: [fabric_top], defines: [FAST_MODEL]}}
-"""
-    write_files(project, {**files, "sources.yaml": manifest})
-    catalog = Catalog(configured_home(tmp_path / "conan"))
-    return source_list(catalog, locked_recipe(catalog, path), target=target, single_unit=True)
-
-
 def _models(paths: tuple[Path, ...]) -> set[str]:
     return {path.stem for path in paths if path.parent.name in {"lanes", "spares"}}
 
 
 def _expected_lanes(kind: str) -> set[str]:
-    return {f"{kind}_lane_{bank}_{lane}" for bank in range(_BANKS) for lane in range(_LANES)}
+    return {f"{kind}_lane_{bank}_{lane}" for bank in range(4) for lane in range(12)}
 
 
 @pytest.mark.parametrize(("target", "selected"), [("synth", "base"), ("fast", "fast")])
-def test_order_and_narrow_generated_fabric(tmp_path: Path, target: str, selected: str) -> None:
-    files = _fabric()
-    sources = _resolve(tmp_path, files, ("rtl/**/*.sv",), target)
-    assert len(sources.files) == len(files) == 119
+def test_order_and_narrow_fabric(tmp_path: Path, target: str, selected: str) -> None:
+    sources = resolve(tmp_path, "fabric", target)
+    assert len(sources.files) == 119
     assert sources.files[0].name == "a_fabric_top.sv"
     assert tuple(path.name for path in sources.package_files) == ("y_words.sv", "z_config.sv")
 
@@ -176,33 +48,116 @@ def test_order_and_narrow_generated_fabric(tmp_path: Path, target: str, selected
 
 @pytest.mark.parametrize("authored", [True, False], ids=("hand-ordered", "ambiguous-glob"))
 def test_fabric_prelude_respects_authored_macro_order(tmp_path: Path, *, authored: bool) -> None:
-    enable = "configuration/z_enable.svh"
-    select = "configuration/a_select.svh"
-    width = "configuration/width.svh"
-    files = {
-        **_fabric(require_width_define=True),
-        enable: "`define ENABLE_FAST\n",
-        select: "`ifdef ENABLE_FAST\n`define FAST_MODEL\n`endif\n",
-        width: "`define FABRIC_WIDTH 8\n",
-    }
-    add = (
-        (enable, select, "rtl/**/*.sv", _CONFIG, "configuration/width*.svh")
-        if authored
-        else ("configuration/*.svh", "rtl/**/*.sv", _CONFIG)
-    )
-    sources = _resolve(tmp_path, files, add, "synth")
+    sources = resolve(tmp_path, "fabric", "explicit" if authored else "ambiguous")
 
     if not authored:
         assert not validate_single_unit(sources).diagnostics
         with pytest.raises(InvalidPackage, match="Ambiguous single-unit order") as error:
             order_single_unit(sources)
-        assert Path(select).name in str(error.value)
+        assert "a_select.svh" in str(error.value)
         return
     assert validate_single_unit(sources).diagnostics
 
     ordered = order_single_unit(sources)
     paths = [path.name for path in ordered.files]
-    assert paths.index(Path(enable).name) < paths.index(Path(select).name)
-    assert paths.index(Path(width).name) < paths.index(Path(_CONFIG).name)
+    assert paths.index("z_enable.svh") < paths.index("a_select.svh")
+    assert paths.index("width.svh") < paths.index("z_config.sv")
     assert not validate_single_unit(ordered).diagnostics
     assert _models(narrow_single_unit(ordered).files) == _expected_lanes("fast")
+
+
+def test_cycle_reports_both_edges(tmp_path: Path) -> None:
+    inputs = resolve(tmp_path, "macro-cycle")
+    with pytest.raises(InvalidPackage, match="Cycle in single-unit order") as error:
+        order_single_unit(inputs)
+    assert all(
+        term in str(error.value) for term in ("DATA_WIDTH", "ADDR_WIDTH", "leaf.sv", "top.sv")
+    )
+
+
+@pytest.mark.parametrize("target", ["synth", "sim", "filtered"])
+def test_order_preserves_library_priority_and_model_selection(tmp_path: Path, target: str) -> None:
+    inputs = resolve(tmp_path, "library", target)
+    if target == "filtered":
+        with pytest.raises(InvalidPackage, match="unknown module 'delay_model'"):
+            order_single_unit(inputs)
+        return
+
+    ordered = order_single_unit(inputs)
+    assert ordered.vlibs == inputs.vlibs
+    assert tuple(path.name for path in ordered.files[:2]) == ("width.sv", "top.sv")
+    assert order_single_unit(ordered) == ordered
+    narrowed = narrow_single_unit(ordered)
+    assert [path.name for path in narrowed.vlibs] == ["cells"]
+    assert ("delay_model.sv" in {path.name for path in narrowed.files}) == (target == "sim")
+    assert not validate_single_unit(narrowed).diagnostics
+
+
+@pytest.mark.parametrize("name", ["scoped-port", "shared-header"])
+def test_explicit_order_compiles(tmp_path: Path, name: str) -> None:
+    inputs = resolve(tmp_path, name, "explicit")
+    assert order_single_unit(inputs) == inputs
+    assert not validate_single_unit(inputs).diagnostics
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=InvalidPackage,
+    reason="Repeated inclusion of a guarded macro is reported as conflicting definitions",
+)
+def test_shared_guarded_header_has_one_definition(tmp_path: Path) -> None:
+    inputs = resolve(tmp_path, "shared-header")
+    assert not validate_single_unit(inputs).diagnostics
+    assert order_single_unit(inputs) == inputs
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason="Package references in port types do not create an order edge",
+)
+def test_package_precedes_scoped_port_type(tmp_path: Path) -> None:
+    inputs = resolve(tmp_path, "scoped-port")
+    ordered = order_single_unit(inputs)
+    assert [path.name for path in ordered.files] == ["types_pkg.sv", "top.sv"]
+
+
+def test_selected_testbench_header_supplies_macro(tmp_path: Path) -> None:
+    inputs = resolve(tmp_path, "selection", "sim")
+    assert [path.name for path in order_single_unit(inputs).files] == ["overrides.svh", "top.sv"]
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "restricted",
+        pytest.param(
+            "synth",
+            marks=pytest.mark.xfail(
+                strict=True,
+                raises=pytest.fail.Exception,
+                reason="Automatic discovery promotes headers from unselected File Sets",
+            ),
+        ),
+    ],
+)
+def test_unavailable_testbench_header_cannot_supply_macro(tmp_path: Path, target: str) -> None:
+    inputs = resolve(tmp_path, "selection", target)
+    with pytest.raises(InvalidPackage, match="BUS_WIDTH"):
+        order_single_unit(inputs)
+
+
+@pytest.mark.parametrize("target", ["local", "unit"])
+def test_visible_import_allows_unqualified_port_type(tmp_path: Path, target: str) -> None:
+    inputs = resolve(tmp_path, "scoped-port", target)
+    assert order_single_unit(inputs) == inputs
+    assert not validate_single_unit(inputs).diagnostics
+
+
+@pytest.mark.parametrize("target", ["bare", "other"])
+def test_single_unit_does_not_import_package_members_implicitly(
+    tmp_path: Path, target: str
+) -> None:
+    inputs = resolve(tmp_path, "scoped-port", target)
+    with pytest.raises(InvalidPackage, match="undeclared identifier 'word_t'"):
+        order_single_unit(inputs)

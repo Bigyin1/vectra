@@ -1,0 +1,6 @@
+filesets:
+  rtl: {add: [rtl], incdirs: [include]}
+  hand_ordered: {add: [rtl/leaf.sv, rtl/top.sv], incdirs: [include]}
+targets:
+  synth: {filesets: [rtl], tops: [top]}
+  explicit: {filesets: [hand_ordered], tops: [top]}

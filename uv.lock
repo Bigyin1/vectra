@@ -1777,6 +1777,7 @@ testing = [
 dev = [
     { name = "conan-server" },
     { name = "dulwich" },
+    { name = "jinja2" },
     { name = "mypy" },
     { name = "networkx", version = "3.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
@@ -1808,6 +1809,7 @@ provides-extras = ["cli", "slang", "testing"]
 dev = [
     { name = "conan-server", specifier = ">=2.35,<2.36" },
     { name = "dulwich", specifier = ">=1.2.18,<2" },
+    { name = "jinja2", specifier = ">=3.1,<4" },
     { name = "mypy", specifier = ">=1.18" },
     { name = "networkx", specifier = ">=3.4.2,<4" },
     { name = "pyslang", specifier = ">=11,<12" },

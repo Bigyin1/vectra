@@ -1,0 +1,10 @@
+axes:
+  bank: 4
+  lane: 12
+  kind: [base, fast]
+  spare: 16
+files:
+  rtl/a_fabric_top.sv: top.sv.j2
+  rtl/banks/bank_{bank}.sv: bank.sv.j2
+  rtl/lanes/{kind}_lane_{bank}_{lane}.sv: lane.sv.j2
+  rtl/spares/spare_lane_{spare}.sv: lane.sv.j2

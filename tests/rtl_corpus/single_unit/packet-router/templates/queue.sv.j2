@@ -1,0 +1,11 @@
+module {{ stem }} (
+    input logic clk,
+    input logic push,
+    input packet_pkg::packet_t payload,
+    output packet_pkg::packet_t queued
+);
+    import packet_pkg::*;
+    import queue_policy_pkg::*;
+    always_ff @(posedge clk)
+        if (push) queued <= tag_packet(payload, packet_t'({{ bank * counts.queue + queue }}));
+endmodule

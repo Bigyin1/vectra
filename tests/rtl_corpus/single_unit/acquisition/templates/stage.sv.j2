@@ -1,0 +1,16 @@
+module {{ stem }} (
+    input logic clk,
+    input logic reset_n,
+    input logic [`ACQ_BITS-1:0] sample_i,
+    input logic valid_i,
+    output logic [`ACQ_BITS-1:0] sample_o,
+    output logic valid_o
+);
+    import measurement_pkg::*;
+    sample_t adjusted;
+    assign adjusted = sample_i + sample_t'(({{ channel + stage }} + acq_noise_floor) * GainScale);
+    capture_ff #(.Width(`ACQ_BITS)) data_ff (
+        .clk(clk), .reset_n(reset_n), .d(adjusted), .q(sample_o)
+    );
+    sample_valid valid_pipe (.clk(clk), .reset_n(reset_n), .valid_i(valid_i), .valid_o(valid_o));
+endmodule

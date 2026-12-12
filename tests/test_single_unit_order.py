@@ -7,6 +7,7 @@ import pytest
 
 from tests.fixture_git import write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
+from tests.rtl_corpus.projects import resolve
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
@@ -292,13 +293,7 @@ def test_order_discovers_unlisted_packages_in_selected_tree(
 def test_order_checks_newly_discovered_package_chains_within_trial_budget(
     tmp_path: Path, depth: int
 ) -> None:
-    files = {"rtl/top.sv": "module top; import step_0::*; word_t data; endmodule"}
-    for index in range(depth):
-        declaration = "typedef logic word_t;"
-        if index + 1 < depth:
-            declaration = f"import step_{index + 1}::*; typedef step_{index + 1}::word_t word_t;"
-        files[f"rtl/pkgs/step_{index}.svh"] = f"package step_{index}; {declaration} endpackage"
-    sources = _project_sources(tmp_path, ("rtl",), files)
+    sources = resolve(tmp_path, "trial-limit", "headers", size=depth)
 
     if depth == 5:
         with pytest.raises(InvalidPackage, match=r"unknown package 'step_4'"):
@@ -653,14 +648,8 @@ def test_order_repairs_a_macro_chain_discovered_by_glob(tmp_path: Path) -> None:
 
 
 def test_order_repairs_macro_alias_for_all_discovered_consumers(tmp_path: Path) -> None:
-    files = {
-        f"lane_{index}.sv": f"module lane_{index}; logic [`WIDTH-1:0] data; endmodule\n"
-        for index in range(24)
-    }
-    files["a_top.sv"] = "module top; lane_0 a(); lane_23 b(); endmodule\n"
-    files["z_wrap.sv"] = "`define WIDTH `BASE_WIDTH\n"
-    files["zz_base.sv"] = "`define BASE_WIDTH 4\n"
-    sources = _project_sources(tmp_path, ("*.sv",), files)
+    sources = resolve(tmp_path, "fanout", "alias", size=24)
+    assert len(sources.files) == 27
     ordered = order_single_unit(sources)
 
     assert {path.name for path in ordered.files[1:3]} == {"z_wrap.sv", "zz_base.sv"}

@@ -1,0 +1,1 @@
+`define ACQ_BITS `ACQ_SAMPLE_BITS

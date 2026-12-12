@@ -1,0 +1,7 @@
+axes:
+  bank: 8
+  queue: 24
+files:
+  rtl/a_packet_router.sv: router.sv.j2
+  rtl/banks/packet_bank_{bank}.sv: bank.sv.j2
+  rtl/queues/queue_{bank}_{queue}.sv: queue.sv.j2

@@ -1,0 +1,11 @@
+axes:
+  channel: 12
+  stage: 8
+  bank: [technology, stdlib]
+  model: 72
+files:
+  rtl/design/acquisition_top.sv: top.sv.j2
+  rtl/config/sample_config.svh: sample_config.svh.j2
+  rtl/channels/channel_{channel:02}.sv: channel.sv.j2
+  rtl/stages/stage_{channel:02}_{stage:02}.sv: stage.sv.j2
+  models/{bank}/unused_{bank}_{model:03}.v: unused.v.j2

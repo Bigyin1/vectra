@@ -1,0 +1,5 @@
+axes:
+  library: [cells, stdlib]
+  cell: 32
+files:
+  "{library}/{library}_{cell}.v": cell.v.j2

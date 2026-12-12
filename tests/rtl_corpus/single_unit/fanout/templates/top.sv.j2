@@ -1,0 +1,5 @@
+module top;
+{% for i in range(counts.index) %}
+    lane_{{ i }} u{{ i }}();
+{% endfor %}
+endmodule

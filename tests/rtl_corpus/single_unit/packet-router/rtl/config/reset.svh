@@ -1,0 +1,1 @@
+`define ROUTER_RESET_ACTIVE 1'b0

@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.rtl_corpus.projects import resolve
 from vectra._internal.rtl.single_unit import reduction
 from vectra._internal.rtl.single_unit.compiler import compile_sources
 from vectra.api.errors import InvalidPackage
@@ -207,13 +208,8 @@ def test_narrow_single_unit_omits_unused_sources_and_vlibs(tmp_path: Path) -> No
 
 
 def test_narrow_single_unit_batches_unused_technology_and_standard_cells(tmp_path: Path) -> None:
-    models = tuple(
-        _write(tmp_path, f"{library}/{library}_{index}.v", f"module {library}_{index}; endmodule")
-        for library in ("cells", "stdlib")
-        for index in range(32)
-    )
-    top = _write(tmp_path, "top.sv", "module top; cells_7 a(); stdlib_13 b(); endmodule")
-    sources = SourceList((*models, top), "synth", tops=("top",))
+    sources = resolve(tmp_path, "cell-bank")
+    assert len(sources.files) == 65
 
     with patch.object(reduction, "compile_sources", wraps=compile_sources) as compile_calls:
         result = narrow_single_unit(sources)

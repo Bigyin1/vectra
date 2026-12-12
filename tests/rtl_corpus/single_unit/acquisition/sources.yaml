@@ -1,0 +1,33 @@
+filesets:
+  listed:
+    add: [rtl/unit_constants.sv, rtl/design/*.sv, rtl/stages, rtl/channels, rtl/config/*.svh]
+    incdirs: [rtl/include]
+  discovered:
+    add:
+      - rtl/unit_constants.sv
+      - rtl/design/acquisition*.sv
+      - rtl/stages
+      - rtl/channels
+      - rtl/config/*.svh
+      - rtl/include/noise*.svh
+  models:
+    add: [models/technology, models/stdlib]
+  calibration:
+    add: [rtl/calibration.sv]
+targets:
+  capture:
+    filesets: [listed, models]
+    tops: [acquisition_top]
+    defines: [BUILD_SAMPLE_BITS=12, BUILD_NOISE_FLOOR=5]
+  calibrated:
+    filesets: [listed, calibration, models]
+    tops: [acquisition_top]
+    defines: [BUILD_SAMPLE_BITS=16, BUILD_NOISE_FLOOR=11, ACQ_CALIBRATED]
+  capture_auto:
+    filesets: [discovered, models]
+    tops: [acquisition_top]
+    defines: [BUILD_SAMPLE_BITS=12, BUILD_NOISE_FLOOR=5]
+  calibrated_auto:
+    filesets: [discovered, calibration, models]
+    tops: [acquisition_top]
+    defines: [BUILD_SAMPLE_BITS=16, BUILD_NOISE_FLOOR=11, ACQ_CALIBRATED]

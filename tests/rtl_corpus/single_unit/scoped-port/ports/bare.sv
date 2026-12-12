@@ -1,0 +1,3 @@
+module top(input word_t data_i, output word_t data_o);
+    assign data_o = data_i;
+endmodule

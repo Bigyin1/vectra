@@ -1,0 +1,21 @@
+module {{ stem }} (
+    input logic clk,
+    input logic [fabric_config::DATA_WIDTH-1:0] data_in,
+    output logic [fabric_config::DATA_WIDTH-1:0] data_out
+);
+    import fabric_config::*;
+    import fabric_words::*;
+    word_t words [0:{{ counts.lane }}];
+    assign words[0] = data_in;
+{% for kind in ["fast", "base"] %}
+    {% if loop.first %}if (FAST_ENABLED) begin : gen_fast{% else %}end else begin : gen_base{% endif %}
+
+{% for lane in range(counts.lane) %}
+        {{ kind }}_lane_{{ bank }}_{{ lane }} #(.Width(DATA_WIDTH)) u{{ lane }} (
+            .clk(clk), .data_in(words[{{ lane }}]), .data_out(words[{{ lane + 1 }}])
+        );
+{% endfor %}
+{% endfor %}
+    end
+    assign data_out = words[{{ counts.lane }}];
+endmodule
