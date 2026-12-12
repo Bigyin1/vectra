@@ -5,6 +5,30 @@ Install `vectra[cli]` in your flow's Python environment. The
 flow's own CLI. The examples below use the executable names from the
 [stub flow](stub-flow.md#running-the-example).
 
+## Initialize an RTL project
+
+```sh
+vectra-stub-rtl init demo.counter --project-dir counter
+cd counter
+# Add counter.sv and review the recipe and targets.
+vectra-stub-rtl lock
+vectra-stub-rtl compile-inputs counter
+```
+
+`init [PACKAGE]` defaults to the current directory, `local.<directory>`
+in lowercase and version `0.1.0`. Pass a `namespace.component` name or set
+`--version` to choose different coordinates. The command creates a soft IP
+recipe in `conanfile.py`, a [source manifest](sources-yaml.md) in `sources.yaml`
+and project defaults in `vectra.yaml`. The starter includes all Verilog and
+SystemVerilog sources under the project root. The comments show how to separate
+a testbench and define explicit targets.
+
+Run `init` again to fill in missing files. It keeps existing project files and
+appends missing ignore rules for local Conan workspaces, environments, build
+outputs, reports and logs. It requires no Conan profile. Run `lock` separately
+after configuring Conan and declaring dependencies. Commit `conan.lock` with
+the project.
+
 ## Conan and logging options
 
 The stub team CLIs and workspace CLI accept these options before the subcommand.
@@ -244,6 +268,7 @@ from vectra.tools.cli import (
     LogFileOption,
     LogLevelOption,
     add_compile_inputs_command,
+    add_init_rtl_project_command,
     add_lock_command,
     add_tree_command,
     create_workspace_app,
@@ -276,6 +301,7 @@ def build_context(ctx: typer.Context) -> BuildContext:
     return BuildContext(simulation_mode=mode.value)
 
 
+add_init_rtl_project_command(app)  # Or pass name="init-rtl-project".
 add_lock_command(app)
 add_tree_command(app)
 add_compile_inputs_command(app, context_factory=build_context)
