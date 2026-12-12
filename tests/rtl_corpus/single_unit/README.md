@@ -48,6 +48,9 @@ in the benchmark JSON for comparisons on equivalent machines.
 
 Run `uv run --frozen pytest tests/test_single_unit_projects.py`.
 
+- [duplicate-definitions](duplicate-definitions) declares a module and a
+  package twice under `SECOND`. Both conflicts must fail before narrowing,
+  even when the selected top uses neither definition.
 - [selection](selection) keeps testbench headers out of synthesis. The
   `sim` and `restricted` targets exercise selection and exclusion.
 - [shared-header](shared-header) includes the same guarded macro from two

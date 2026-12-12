@@ -190,3 +190,29 @@ def test_sparse_pipeline_keeps_symlink_paths_and_macro_precedence(tmp_path: Path
     assert set(ordered.files) == set(links)
     assert ordered.files.index(alias / "word_pkg.sv") < ordered.files.index(alias / "typed_top.sv")
     assert not validate_single_unit(ordered).diagnostics
+
+
+@pytest.mark.parametrize("target", ["conflict", "unused"])
+def test_active_duplicate_definitions_fail_before_narrowing(tmp_path: Path, target: str) -> None:
+    inputs = resolve(tmp_path, "duplicate-definitions", target)
+    report = validate_single_unit(inputs)
+    assert report.unused_files == report.unused_vlibs == ()
+    assert len(report.diagnostics) == 2
+    for name in ("types_pkg", "leaf"):
+        diagnostic = next(
+            item for item in report.diagnostics if f"duplicate definition of '{name}'" in item
+        )
+        assert "error:" in diagnostic
+        assert "first.sv:" in diagnostic
+        assert "second.sv:" in diagnostic
+    for operation in (order_single_unit, narrow_single_unit):
+        with pytest.raises(InvalidPackage, match="duplicate definition") as error:
+            operation(inputs)
+        assert all(item in str(error.value) for item in report.diagnostics)
+
+
+def test_inactive_duplicate_definitions_are_ignored(tmp_path: Path) -> None:
+    inputs = resolve(tmp_path, "duplicate-definitions")
+    assert not validate_single_unit(inputs).diagnostics
+    assert order_single_unit(inputs) == inputs
+    assert not validate_single_unit(narrow_single_unit(inputs)).diagnostics

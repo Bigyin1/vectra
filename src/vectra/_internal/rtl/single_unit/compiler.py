@@ -113,15 +113,30 @@ def compilation_errors(
 
 
 def _error_diagnostics(compilation: Compilation) -> list[Diagnostic]:
-    return [item for item in compilation.getAllDiagnostics() if item.isError()]
+    from pyslang import Diags
+
+    return [
+        item
+        for item in compilation.getAllDiagnostics()
+        if item.isError() or item.code == Diags.DuplicateDefinition
+    ]
 
 
 def _format_errors(driver: Driver, errors: list[Diagnostic]) -> tuple[str, ...]:
-    from pyslang import DiagnosticEngine
+    from pyslang import DiagnosticEngine, DiagnosticSeverity, Diags, TextDiagnosticClient
 
-    return tuple(
-        DiagnosticEngine.reportAll(driver.sourceManager, [item]).rstrip() for item in errors
-    )
+    if not errors:
+        return ()
+    engine = DiagnosticEngine(driver.sourceManager)
+    engine.setSeverity(Diags.DuplicateDefinition, DiagnosticSeverity.Error)
+    client = TextDiagnosticClient()
+    engine.addClient(client)
+    messages = []
+    for item in errors:
+        engine.issue(item)
+        messages.append(client.getString().rstrip())
+        client.clear()
+    return tuple(messages)
 
 
 def _unknown_module(item: Diagnostic) -> str | None:

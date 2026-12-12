@@ -54,6 +54,12 @@ candidates are reported when the list passes validation. A compilation error
 appears in `diagnostics`. A setup failure, such as a missing PySlang
 installation or missing tops, raises `InvalidPackage`.
 
+Vectra treats PySlang's `DuplicateDefinition` warning as an error. Two
+active declarations of the same module or package fail validation even if
+the top uses neither. The diagnostic identifies both locations. Ordering
+and narrowing reject these conflicts. Inactive preprocessor branches and
+matching filenames alone do not trigger this check.
+
 From the CLI, pass `--check-single-unit` and supply a top on the command line
 or in the selected target.
 
