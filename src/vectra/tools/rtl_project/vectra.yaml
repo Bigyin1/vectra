@@ -1,0 +1,23 @@
+# Shared defaults for this project. The CLI can override logging per run.
+log_level: warning
+# log_file: vectra.log
+
+# Use none to check the declared order, packages to sort SV packages,
+# or full for experimental ordering and header discovery.
+single_unit:
+  ordering: packages
+  narrow: false
+  # discover_headers: true
+  # respect_explicit_order: true
+  # max_retries: 4
+
+# Save diagnostic YAML files from the current run.
+# reports:
+#   directory: .vectra/reports
+#   compile_inputs: true
+#   dependency_tree: true
+#   single_unit: true
+
+# diagnostics:
+#   max_items: 12
+#   file_links: true

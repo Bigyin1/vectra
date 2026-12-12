@@ -1,0 +1,32 @@
+# Paths are relative to this file. Start with all RTL in the repository.
+filesets:
+  rtl:
+    add: ["."]
+    # To separate design and testbench files, replace add above with [rtl].
+    # exclude: [rtl/unused]
+    # incdirs: [include]
+    # vlibs: [vendor/cells]
+
+  # testbench:
+  #   add: [tb]
+
+targets:
+  # Standard targets such as lint and synth fall back to default.
+  default:
+    filesets: [rtl]
+    # tops: [counter]
+
+  # List all File Sets for each target.
+  # synth:
+  #   filesets: [rtl]
+  #   tops: [counter]
+  #   defines: [SYNTHESIS]
+  #   dependency_targets:
+  #     demo.stdlib: default
+
+  # Enable the testbench File Set above before using sim.
+  # Omit tops to discover tb_* and *_tb files in the testbench File Set.
+  # sim:
+  #   filesets: [rtl, testbench]
+  #   defines: [SIMULATION]
+  #   tops: [counter_tb]
