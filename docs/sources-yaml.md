@@ -91,7 +91,7 @@ Absolute paths, including shared storage, and
 from the process environment or the recipe's `source_variables_hook`.
 Declare include directories in `incdirs` on the selected File Sets or
 their matching cases. A File Set with no declaration contributes an empty
-include path. The experimental single-unit `order` mode can infer include
+include path. The `ordering: full` setting can infer include
 directories. Use `vlibs` for tool-side Verilog library lookup.
 `exclude` also filters the paths contributed by `vlibs`, including entries
 from matching cases. To exclude specific library files, list files or a glob
@@ -202,7 +202,7 @@ returns one entry per local bench top.
 ## Compilation order and tops
 
 Dependency inputs precede their consumers. The default
-[`sort_packages` mode](single-unit.md#sort-packages-only) uses PySlang to
+[`ordering: packages` setting](single-unit.md#sort-packages-only) uses PySlang to
 identify package imports and qualified names under the selected defines
 and includes. Within each component, Vectra moves package files before
 their users and preserves the relative order of other files. References
@@ -210,7 +210,7 @@ in inactive branches add no ordering constraints. Slang checks the result
 even if all packages were already in order.
 
 A literal header path or a matching glob in `add` contributes a
-compilation input. In the experimental single-unit `order` mode, Vectra
+compilation input. In `ordering: full`, Vectra
 can discover headers under directory entries such as `add: [rtl]`, select
 a standalone header for a missing package or macro, and remove redundant
 standalone occurrences of globbed headers. List a header by its literal path
@@ -227,10 +227,10 @@ targets:
   default: {filesets: [rtl]}
 ```
 
-The `off`, `check` and `narrow` modes use the expanded `add` order.
-Only `off` skips the Slang check.
+Use `single_unit.ordering: none` in `.vectra.yaml` for the expanded `add`
+order with validation. Set `single_unit: false` to skip validation as well.
 
-In single-unit `order` mode, a glob with one match still leaves that file
+With `ordering: full`, a glob with one match still leaves that file
 free to move. Use a single-character set to match one exact filename.
 
 ```yaml
@@ -256,3 +256,6 @@ Declare design tops in `targets.<mode>.tops`. A hard macro or compiled memory
 publishes one logical design top across the resolved `synth`, `fpga`, and
 `verif` settings. Local simulation tops can be different. Libraries can omit
 tops. Vectra validates declared tops against the selected local inputs.
+Use `vlibs` for instance lookup. To use a library model as a top, list
+the file explicitly in `add` and select the name in `tops`. Vectra never
+searches `vlibs` to locate a top.

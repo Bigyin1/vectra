@@ -22,7 +22,7 @@ from .snapshot import capture_single_unit
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from pyslang import SourceManager
+    from pyslang import BufferID, SourceManager
     from pyslang.ast import Compilation
     from pyslang.driver import Driver
 
@@ -49,11 +49,15 @@ def validate_single_unit(sources: SourceList) -> SingleUnitReport:
     unselected File Sets. Explicit exclusions may still cause compilation errors.
     """
     with debug.operation("validate_single_unit", sources):
+        if not sources.files and not sources.tops:
+            return SingleUnitReport()
         driver, compilation = compile_sources(sources)
         errors = compilation_errors(driver, compilation, sources)
-        if errors:
+        if errors or not sources.tops:
             return SingleUnitReport(diagnostics=errors)
-        return _unused_inputs(sources, *_unused_paths(driver, compilation))
+        return _unused_inputs(
+            sources, *_unused_paths(driver, compilation, driver.sourceManager.getAllBuffers())
+        )
 
 
 def _checked_compilation(sources: SourceList) -> tuple[Driver, Compilation]:
@@ -64,6 +68,8 @@ def _checked_compilation(sources: SourceList) -> tuple[Driver, Compilation]:
 
 def check_single_unit(sources: SourceList) -> None:
     """Fail on compilation errors without inspecting removal candidates."""
+    if not sources.files and not sources.tops:
+        return
     with debug.operation("check_single_unit", sources):
         _checked_compilation(sources)
 
@@ -75,33 +81,43 @@ def narrow_single_unit(sources: SourceList) -> SourceList:
     active design, log a warning and return the original list. Raise
     InvalidPackage if the original list fails validation.
     """
+    if not sources.tops:
+        check_single_unit(sources)
+        return sources
     with debug.operation("narrow_single_unit", sources):
         driver, compilation = _checked_compilation(sources)
-        loaded, unused = _unused_paths(driver, compilation)
-        report = _unused_inputs(sources, loaded, unused)
-        if not (report.unused_files or report.unused_vlibs):
-            return sources
+        return narrow_checked(sources, driver, compilation, driver.sourceManager.getAllBuffers())
 
-        reduced = _without_unused(sources, report)
-        with section(
-            log, "Checking reduction: files=%d vlibs=%d", len(reduced.files), len(reduced.vlibs)
-        ):
-            reason = _check_reduction(driver, compilation, reduced, unused)
-        if reason:
-            log.warning(
-                "Kept the original single-unit source list because the trial %s "
-                "(source files=%d, Verilog libraries=%d)",
-                reason,
-                len(report.unused_files),
-                len(report.unused_vlibs),
-            )
-            return sources
-        log.debug(
-            "Reduction accepted: removed files=%d vlibs=%d",
+
+def narrow_checked(
+    sources: SourceList, driver: Driver, compilation: Compilation, buffers: list[BufferID]
+) -> SourceList:
+    """Narrow one verified pass, ignoring buffers retained from older order trials."""
+    loaded, unused = _unused_paths(driver, compilation, buffers)
+    report = _unused_inputs(sources, loaded, unused)
+    if not (report.unused_files or report.unused_vlibs):
+        return sources
+
+    reduced = _without_unused(sources, report)
+    with section(
+        log, "Checking reduction: files=%d vlibs=%d", len(reduced.files), len(reduced.vlibs)
+    ):
+        reason = _check_reduction(driver, compilation, reduced, unused, buffers=buffers)
+    if reason:
+        log.warning(
+            "Kept the original single-unit source list because the trial %s "
+            "(source files=%d, Verilog libraries=%d)",
+            reason,
             len(report.unused_files),
             len(report.unused_vlibs),
         )
-        return reduced
+        return sources
+    log.debug(
+        "Reduction accepted: removed files=%d vlibs=%d",
+        len(report.unused_files),
+        len(report.unused_vlibs),
+    )
+    return reduced
 
 
 def _without_unused(sources: SourceList, report: SingleUnitReport) -> SourceList:
@@ -116,7 +132,12 @@ def _without_unused(sources: SourceList, report: SingleUnitReport) -> SourceList
 
 
 def _check_reduction(
-    driver: Driver, compilation: Compilation, reduced: SourceList, unused: set[Path]
+    driver: Driver,
+    compilation: Compilation,
+    reduced: SourceList,
+    unused: set[Path],
+    *,
+    buffers: list[BufferID],
 ) -> str | None:
     try:
         trial_driver, trial_compilation = compile_sources(reduced)
@@ -124,7 +145,7 @@ def _check_reduction(
         return f"prevented recompilation: {error}"
     if raw_errors(trial_driver, trial_compilation) != raw_errors(driver, compilation):
         return "changed PySlang errors"
-    before = capture_single_unit(driver, compilation)
+    before = capture_single_unit(driver, compilation, buffers=buffers)
     after = capture_single_unit(trial_driver, trial_compilation)
     return _input_change(before, after, unused)
 
@@ -145,13 +166,13 @@ def _input_change(
     return None
 
 
-def _module_only_files(driver: Driver) -> set[Path]:
+def _module_only_files(compilation: Compilation) -> set[Path]:
     from pyslang.syntax import SyntaxKind
 
     modules: set[Path] = set()
     other: set[Path] = set()
-    manager: SourceManager = driver.sourceManager
-    for tree in driver.syntaxTrees:
+    manager: SourceManager = compilation.sourceManager
+    for tree in compilation.getSyntaxTrees():
         for node in syntax_members(tree):
             path = manager.getFullPath(node.sourceRange.start.buffer)
             if node.kind == SyntaxKind.ModuleDeclaration:
@@ -161,12 +182,12 @@ def _module_only_files(driver: Driver) -> set[Path]:
     return modules - other
 
 
-def _loaded_files(manager: SourceManager) -> tuple[set[Path], set[Path]]:
+def _loaded_files(manager: SourceManager, buffers: list[BufferID]) -> tuple[set[Path], set[Path]]:
     from pyslang import BufferKind
 
     paths: set[Path] = set()
     keep: set[Path] = set()
-    for buffer in manager.getAllBuffers():
+    for buffer in buffers:
         kind = manager.getBufferKind(buffer)
         if kind not in {BufferKind.DesignFile, BufferKind.LibraryFile, BufferKind.IncludeFile}:
             continue
@@ -179,15 +200,17 @@ def _loaded_files(manager: SourceManager) -> tuple[set[Path], set[Path]]:
     return paths, keep
 
 
-def _unused_paths(driver: Driver, compilation: Compilation) -> tuple[set[Path], set[Path]]:
+def _unused_paths(
+    driver: Driver, compilation: Compilation, buffers: list[BufferID]
+) -> tuple[set[Path], set[Path]]:
     manager: SourceManager = driver.sourceManager
-    loaded, keep = _loaded_files(manager)
+    loaded, keep = _loaded_files(manager, buffers)
     keep.update(
         manager.getFullPath(definition.location.buffer)
         for definition in compilation.getDefinitions()
         if definition.instanceCount > 0
     )
-    return loaded, _module_only_files(driver) - keep
+    return loaded, _module_only_files(compilation) - keep
 
 
 def _unused_inputs(

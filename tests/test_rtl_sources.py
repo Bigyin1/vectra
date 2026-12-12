@@ -287,7 +287,7 @@ targets:
     assert tuple(path.name for path in block.files) == ("a.svh", "b.svh", "extra.sv", "top.sv")
     assert tuple(path.name for path in block.explicit) == ("b.svh", "a.svh", "top.sv")
     assert rtl.source_list(catalog, recipe, context=context)._order == inputs._order
-    disabled = VectraConfig.model_validate({"experimental": {"single_unit": "off"}})
+    disabled = VectraConfig(single_unit=False)
     assert rtl.source_list(catalog, recipe, context=context, config=disabled)._order == ()
 
 
@@ -333,6 +333,48 @@ def test_single_unit_keeps_first_component_ownership_after_deduplication(
             (shared, library / "library.sv"), (library / "library.sv",), dependency=True
         ),
         rtl.SourceOrderBlock((root / "top.sv",), (root / "top.sv",)),
+    )
+
+
+@pytest.mark.parametrize("ordering", ["packages", "full"])
+def test_sorting_in_a_workspace_keeps_each_dependency_together(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ordering: str
+) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    library = tmp_path / "library"
+    root = tmp_path / "project"
+    write_rtl_recipe(library, Ref("ip.library/1.0"))
+    path = write_rtl_recipe(
+        root, Ref("ip.top/1.0"), '    requires_packages = ("ip.library/1.0",)\n'
+    )
+    manifest = "filesets: {rtl: {add: ['*.sv']}}\ntargets: {default: {filesets: [rtl]}}\n"
+    write_files(
+        library,
+        {
+            "sources.yaml": manifest,
+            "leaf.sv": "module leaf; import words::*; word_t value; endmodule\n",
+            "words.sv": "package words; typedef int word_t; endpackage\n",
+        },
+    )
+    write_files(
+        root,
+        {
+            "sources.yaml": manifest,
+            "top.sv": "module top; import widths::*; leaf child(); endmodule\n",
+            "widths.sv": "package widths; import words::*; endpackage\n",
+        },
+    )
+    workspace.add(library)
+    monkeypatch.chdir(workspace.path.parent)
+    recipe = locked_recipe(catalog, path)
+    config = VectraConfig.model_validate({"single_unit": {"ordering": ordering, "narrow": True}})
+    result = rtl.source_list(catalog, recipe, "top", config=config)
+    assert result.files == (
+        library / "words.sv",
+        library / "leaf.sv",
+        root / "widths.sv",
+        root / "top.sv",
     )
 
 
@@ -757,7 +799,7 @@ endprogram
         rtl.testbench_sources(catalog, recipe)
 
 
-def test_declared_tops_in_headers_and_verilog_libraries(tmp_path: Path) -> None:
+def test_declared_tops_in_headers_but_not_verilog_libraries(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
@@ -771,7 +813,8 @@ filesets:
     incdirs: [include]
     vlibs: [vendor/bundle.v, models]
 targets:
-  sim: {filesets: [rtl], tops: [selected, included, bundled, model]}
+  sim: {filesets: [rtl], tops: [selected, included]}
+  synth: {filesets: [rtl], tops: [bundled, model]}
 """,
             "wrapper.sv": '`include "header.svh"\n',
             "selected.svh": "module selected; endmodule\n",
@@ -783,7 +826,9 @@ targets:
     recipe = locked_recipe(catalog, path)
     assert isinstance(recipe, RtlRecipe)
     sources = rtl.source_list(catalog, recipe, target="sim")
-    assert sources.tops == ("selected", "included", "bundled", "model")
+    with pytest.raises(InvalidPackage, match="No RTL declarations for 'bundled', 'model'"):
+        rtl.source_list(catalog, recipe, target="synth")
+    assert sources.tops == ("selected", "included")
     assert sources.files == (root / "wrapper.sv", root / "selected.svh")
     assert tuple(rtl.testbench_sources(catalog, recipe)) == sources.tops
 

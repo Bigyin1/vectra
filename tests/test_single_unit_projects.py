@@ -185,7 +185,8 @@ def test_check_error_carries_the_sorted_list_without_repairing_macros(tmp_path: 
     assert "SIZE" in error.value.diagnostics[0]
 
 
-def test_package_sort_respects_component_boundaries(tmp_path: Path) -> None:
+@pytest.mark.parametrize("packages_only", [True, False])
+def test_package_sort_respects_component_boundaries(tmp_path: Path, *, packages_only: bool) -> None:
     inputs = resolve(tmp_path, "package-chain", size=3)
     top, p0, p1, p2 = inputs.files
     blocks = (
@@ -193,7 +194,7 @@ def test_package_sort_respects_component_boundaries(tmp_path: Path) -> None:
         SourceOrderBlock((top, p0), ()),
     )
     mixed = replace(inputs, files=(p1, p2, top, p0), _order=blocks)
-    assert order_single_unit(mixed, packages_only=True).files == (p2, p1, p0, top)
+    assert order_single_unit(mixed, packages_only=packages_only).files == (p2, p1, p0, top)
 
     invalid = replace(
         inputs,
@@ -203,7 +204,7 @@ def test_package_sort_respects_component_boundaries(tmp_path: Path) -> None:
         ),
     )
     with pytest.raises(InvalidPackage, match="component boundary"):
-        order_single_unit(invalid, packages_only=True)
+        order_single_unit(invalid, packages_only=packages_only)
 
 
 def test_selected_testbench_header_supplies_macro(tmp_path: Path) -> None:

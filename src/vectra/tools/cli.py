@@ -14,7 +14,7 @@ from rich.console import Console
 from .._internal.log_sections import cli_message, file_links, source_location
 from .._internal.rtl.report import source_list_yaml
 from ..api.catalog import Catalog
-from ..api.config import CONFIG_FILENAME, LogLevel, SingleUnitMode, VectraConfig, _verbosity
+from ..api.config import CONFIG_FILENAME, LogLevel, Ordering, VectraConfig, _verbosity
 from ..api.errors import CatalogError, InvalidPackage
 from ..api.recipes import RtlRecipe
 from ..api.records import Ref
@@ -277,8 +277,9 @@ def add_compile_inputs_command(
                 raise InvalidPackage(f"{path} must inherit from RtlRecipe")
             config = vectra_config(ctx)
             # The explicit report already checks the same unmodified inputs.
+            unit = config.single_unit
             manual_check = (
-                check_single_unit and config.experimental.single_unit is SingleUnitMode.CHECK
+                check_single_unit and unit and unit.ordering is Ordering.NONE and not unit.narrow
             )
             resolved = source_list(
                 catalog,

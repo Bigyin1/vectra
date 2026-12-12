@@ -486,14 +486,9 @@ def test_order_discovery_keeps_header_only_components(
     sources = replace(top, _order=(replace(library_block, dependency=True), *top._order))
     assert sources.incdirs == ()
     assert not library.files
-    if not textual_include:
-        with pytest.raises(InvalidPackage, match="unknown macro or compiler directive"):
-            order_single_unit(sources)
-        return
-
     ordered = order_single_unit(sources)
-
-    assert ordered.files == sources.files
+    expected = () if textual_include else (tmp_path / "library/project/include/defs.svh",)
+    assert ordered.files == (*expected, *sources.files)
     assert (tmp_path / "library/project/include") in ordered.incdirs
     assert not validate_single_unit(ordered).diagnostics
 
@@ -755,7 +750,7 @@ def test_order_reports_active_syntax_change_after_package_reorder(tmp_path: Path
     )
     assert not validate_single_unit(sources).diagnostics
 
-    with pytest.raises(InvalidPackage, match=r"changes active syntax in .*a_top\.sv"):
+    with pytest.raises(InvalidPackage, match=r"Ambiguous single-unit order for macro FEATURE"):
         order_single_unit(sources)
 
 
@@ -821,7 +816,7 @@ def test_order_keeps_independent_files_and_composes_with_narrowing(tmp_path: Pat
     assert narrowed.defines == sources.defines
 
 
-def test_order_preserves_resolved_dependency_prefix(tmp_path: Path) -> None:
+def test_order_respects_authored_dependency_order_and_resolves_headers(tmp_path: Path) -> None:
     from vectra.api.rtl import SourceOrderBlock
 
     files = write_files(
@@ -850,11 +845,13 @@ def test_order_preserves_resolved_dependency_prefix(tmp_path: Path) -> None:
 
     ordered = order_single_unit(sources)
 
-    assert ordered.files == (*dependency, *root[::-1])
+    assert ordered.files == (dependency[-1], dependency[0], *root[::-1])
     assert not validate_single_unit(ordered).diagnostics
 
 
-def test_order_reports_conflict_with_resolved_dependency_order(tmp_path: Path) -> None:
+def test_order_repairs_dependency_macros_without_crossing_component_boundaries(
+    tmp_path: Path,
+) -> None:
     from vectra.api.rtl import SourceOrderBlock
 
     files = write_files(
@@ -874,9 +871,17 @@ def test_order_reports_conflict_with_resolved_dependency_order(tmp_path: Path) -
         _order=(SourceOrderBlock(dependency, (), dependency=True), SourceOrderBlock(root, root)),
     )
 
-    with pytest.raises(InvalidPackage) as error:
-        order_single_unit(sources)
-
-    detail = str(error.value)
-    assert "dependency" in detail.lower()
-    assert all(value in detail for value in ("leaf.sv", "width.sv", "WIDTH"))
+    assert order_single_unit(sources).files == (*dependency[::-1], *root)
+    invalid = SourceList(
+        sources.files,
+        "synth",
+        tops=("top",),
+        _order=(
+            SourceOrderBlock(dependency[:1], (), dependency=True),
+            SourceOrderBlock(dependency[1:], (), dependency=True),
+            SourceOrderBlock(root, root),
+        ),
+    )
+    with pytest.raises(InvalidPackage, match="component boundary") as error:
+        order_single_unit(invalid)
+    assert all(value in str(error.value) for value in ("leaf.sv", "width.sv", "WIDTH"))

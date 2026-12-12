@@ -28,7 +28,7 @@ from .headers import (
     with_order,
 )
 from .macros import MacroLocation, scan_macros
-from .snapshot import capture_single_unit
+from .snapshot import capture_single_unit, directive_states
 from .unit_scope import UnitReferences
 
 if TYPE_CHECKING:
@@ -76,13 +76,10 @@ class _Ordering:
         }
         self.barriers = barriers
         self.regions = _regions(blocks, barriers)
-        self.dependencies = {path for block in blocks if block.dependency for path in block.files}
         self.explicit: set[Path] = set()
         self.graph = nx.DiGraph()
         self.graph.add_nodes_from(sources.files)
         for block in blocks:
-            if block.dependency:
-                continue
             literals = tuple(path for path in block.explicit if path in self.graph)
             self.explicit.update(literals)
             for first, second in pairwise(literals):
@@ -98,11 +95,6 @@ class _Ordering:
         if first == second:
             return
         if self.regions[first] > self.regions[second]:
-            if first in self.dependencies or second in self.dependencies:
-                raise InvalidPackage(
-                    f"Single-unit order conflicts with the resolved dependency order: {reason}. "
-                    "Correct the source order in the originating component."
-                )
             boundary = self._boundary(first, second)
             raise InvalidPackage(
                 f"Single-unit order conflicts with {boundary}: {reason}. "
@@ -122,13 +114,16 @@ class _Ordering:
         )
         return f"a compiler directive in {source_location(barrier)}"
 
-    def constrained(self, first: Path, second: Path) -> bool:
-        return (
-            self.components[first] != self.components[second]
-            or first in self.dependencies
-            or (first in self.explicit and second in self.explicit)
-            or nx.has_path(self.graph, first, second)
-            or nx.has_path(self.graph, second, first)
+    def constrained(self, first: Path, second: Path, *, conditional: bool) -> bool:
+        if self.components[first] != self.components[second]:
+            return True
+        if first in self.explicit and second in self.explicit:
+            return True
+        # An inferred package edge cannot decide which branch an engineer intended.
+        if conditional:
+            return False
+        return bool(
+            nx.has_path(self.graph, first, second) or nx.has_path(self.graph, second, first)
         )
 
     def files_in_order(self) -> tuple[Path, ...]:
@@ -166,7 +161,7 @@ def _regions(blocks: tuple[SourceOrderBlock, ...], barriers: frozenset[Path]) ->
     region = 0
     for block in blocks:
         for path in block.files:
-            if block.dependency or path in barriers:
+            if path in barriers:
                 region += 1
                 regions[path] = region
                 region += 1
@@ -262,9 +257,7 @@ def _package_order(sources: SourceList, compiled: CompiledInputs) -> tuple[Path,
 
     # As in ordinary package sorting, each component may sort its own packages.
     # Only providers acquire successors, so all other inputs keep their order.
-    blocks = tuple(
-        replace(block, explicit=(), dependency=False) for block in source_blocks(sources)
-    )
+    blocks = tuple(replace(block, explicit=()) for block in source_blocks(sources))
     ordering = _Ordering(replace(sources, _order=blocks), frozenset())
     for edge in edges:
         ordering.add(edge)
@@ -272,20 +265,14 @@ def _package_order(sources: SourceList, compiled: CompiledInputs) -> tuple[Path,
     return ordering.files_in_order()
 
 
-def sort_packages(sources: SourceList) -> SourceList:
+def sort_packages(sources: SourceList) -> tuple[SourceList, CompiledInputs]:
     """Use only active package edges and check the final single unit."""
-    if not sources.files and not sources.vlibs:
-        if sources.tops:
-            raise InvalidPackage(
-                f"No RTL inputs for target {sources.target!r}. Check its File Sets in sources.yaml."
-            )
-        return sources
-    trials = OrderingTrials(infer_tops=True)
+    trials = OrderingTrials()
     original = trials.compile(sources)
     ordered = _package_order(sources, original)
     if ordered == sources.files:
         check_compilation(original.driver, original.model, sources)
-        return sources
+        return sources, original
 
     debug.changes(sources.files, ordered)
     result = with_order(sources, ordered)
@@ -297,7 +284,7 @@ def sort_packages(sources: SourceList) -> SourceList:
     _verify_design(original, final, syntax_only=bool(baseline or errors))
     if errors:
         raise SingleUnitCheckError(result, errors)
-    return result
+    return result, final
 
 
 def _missing_macro(diagnostic: Diagnostic) -> str | None:
@@ -395,6 +382,19 @@ def _syntax_by_file(snapshot: SingleUnitSnapshot) -> dict[Path, list[bytes]]:
     return syntax
 
 
+def _verify_directives(original: CompiledInputs, result: CompiledInputs) -> None:
+    # Failed elaboration can change instance counts. Directive state is still
+    # comparable for declarations present in both parses.
+    before = directive_states(original.model)
+    for key, state in directive_states(result.model).items():
+        if key in before and before[key] != state:
+            name, path = key
+            raise InvalidPackage(
+                f"Ambiguous single-unit order changes compiler directives for {name} "
+                f"in {source_location(path)}. List the files explicitly in the intended order."
+            )
+
+
 def _verify_design(
     original: CompiledInputs, result: CompiledInputs, *, syntax_only: bool = False
 ) -> None:
@@ -415,6 +415,7 @@ def _verify_design(
             "Set the order explicitly."
         )
     if syntax_only:
+        _verify_directives(original, result)
         return
     if (before.definitions, before.exports, before.loaded) != (
         after.definitions,
@@ -429,8 +430,6 @@ def _verify_design(
 def _needs_literal_order(sources: SourceList) -> bool:
     positions = {path: i for i, path in enumerate(sources.files)}
     for block in sources._order:
-        if block.dependency:
-            continue
         indices = (positions[path] for path in block.explicit if path in positions)
         if any(a > b for a, b in pairwise(indices)):
             return True
@@ -464,7 +463,7 @@ def _prepare_header_order(
         inventory = original.macros(sources)
 
 
-def order_inputs(sources: SourceList) -> SourceList:
+def order_inputs(sources: SourceList) -> tuple[SourceList, CompiledInputs]:
     """Resolve and verify a single-unit order without searching permutations."""
     trials = OrderingTrials()
     with section(debug.log, "Resolve header roles"):
@@ -492,7 +491,7 @@ def order_inputs(sources: SourceList) -> SourceList:
         len(result.files),
         len(removed),
     )
-    return result
+    return result, final
 
 
 def _verify_header_roles(
@@ -504,7 +503,19 @@ def _verify_header_roles(
             f"Single-unit ordering could not confirm textual inclusion of {paths}. "
             "List standalone headers explicitly."
         )
-    if not compilation_errors(original.driver, original.model, sources, report_omissions=False):
+    errors = compilation_errors(original.driver, original.model, sources, report_omissions=False)
+    _verify_repair(original, final, errors)
+
+
+def _verify_repair(
+    original: CompiledInputs, final: CompiledInputs, errors: tuple[str, ...]
+) -> None:
+    if original is final:
+        return
+    if errors:
+        # Repairing missing macro definitions can legitimately introduce tokens.
+        _verify_directives(original, final)
+    else:
         _verify_design(original, final)
 
 
@@ -530,8 +541,7 @@ def _repair_inputs(
         )
         if ordered == current.files:
             _report_ambiguity(ambiguous)
-            if original is not compiled and not baseline_errors:
-                _verify_design(original, compiled)
+            _verify_repair(original, compiled, baseline_errors)
             return current, compiled
         if ordered in tried:
             raise InvalidPackage(
@@ -563,7 +573,7 @@ def _order_trial(
         (name, first, second)
         for name, first, second in interactions
         if (second.conditional or (name, first.owner, second.owner) not in repairs)
-        and not ordering.constrained(first.owner, second.owner)
+        and not ordering.constrained(first.owner, second.owner, conditional=second.conditional)
     ]
     for (first, second), (before, after, name) in references.edges.items():
         # A forward reference may be legal. Never override a required order for it.

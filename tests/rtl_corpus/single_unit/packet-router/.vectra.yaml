@@ -1,1 +1,1 @@
-experimental: {single_unit: order}
+single_unit: {ordering: full, narrow: true}

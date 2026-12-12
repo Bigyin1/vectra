@@ -7,9 +7,10 @@ from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from enum import Enum
 from pathlib import Path
+from typing import Literal
 
 import yaml  # type: ignore[import-untyped]
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import Self
 
 from .._internal.yaml import UniqueKeyLoader
@@ -35,36 +36,21 @@ _LOG_LEVELS = {
 }
 
 
-class SingleUnitMode(str, Enum):
-    """Ways for a flow to prepare an experimental single-unit list."""
+class Ordering(str, Enum):
+    """Ordering constraints to apply before checking a compilation unit."""
 
-    OFF = "off"
-    CHECK = "check"
-    SORT_PACKAGES = "sort_packages"
-    NARROW = "narrow"
-    ORDER = "order"
+    NONE = "none"
+    PACKAGES = "packages"
+    FULL = "full"
 
 
-class CheckErrorPolicy(str, Enum):
-    """How the flow handles diagnostics on a prepared single unit."""
-
-    ERROR = "error"
-    WARN = "warn"
-
-
-class ExperimentalOptions(BaseModel):
-    """Source preparation settings for one Vectra invocation."""
+class SingleUnitOptions(BaseModel):
+    """Check the prepared list before optional narrowing for selected tops."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    single_unit: SingleUnitMode = SingleUnitMode.SORT_PACKAGES
-    on_check_error: CheckErrorPolicy = CheckErrorPolicy.ERROR
-
-    @field_validator("single_unit", mode="before")
-    @classmethod
-    def _mode(cls, value: object) -> object:
-        # PyYAML also reads an unquoted "off" as false.
-        return SingleUnitMode.OFF if value is False else value
+    ordering: Ordering = Ordering.PACKAGES
+    narrow: bool = False
 
 
 class VectraConfig(BaseModel):
@@ -73,12 +59,7 @@ class VectraConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     log_level: LogLevel | None = None
-    experimental: ExperimentalOptions = Field(default_factory=ExperimentalOptions)
-
-    @property
-    def uses_single_unit(self) -> bool:
-        """Whether to prepare a single-unit list for this invocation."""
-        return self.experimental.single_unit is not SingleUnitMode.OFF
+    single_unit: SingleUnitOptions | Literal[False] = Field(default_factory=SingleUnitOptions)
 
     @classmethod
     def load(cls, path: Path) -> Self:

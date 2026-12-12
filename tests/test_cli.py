@@ -69,7 +69,7 @@ def test_flow_can_use_the_public_logger(tmp_path: Path, level: str) -> None:
 @pytest.mark.parametrize(
     ("contents", "message"),
     [
-        ("experimental: {single_unit: fast}\n", "single_unit"),
+        ("single_unit: {ordering: fast}\n", "single_unit"),
         ("log_level: debug\nlog_level: status\n", "duplicate key"),
         ("missing_setting: true\n", "missing_setting"),
     ],

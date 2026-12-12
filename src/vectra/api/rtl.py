@@ -221,7 +221,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     Published hard macros and compiled memories retain their fixed logical top.
     By default, sort active package dependencies and check the single unit.
     Set ``single_unit=True`` without ``config`` for the raw single-unit inputs.
-    Pass ``config`` to apply the flow's logging and experimental RTL options.
+    Pass ``config`` to apply the flow's logging and RTL options.
     """
     from .._internal.dependency_graph import Graph
     from .._internal.rtl.inputs import resolve_sources
@@ -284,48 +284,37 @@ def _source_options(
 
         config = VectraConfig()
     with config._logging() if config is not None else nullcontext():
-        enabled = single_unit or (config is not None and config.uses_single_unit)
+        options = config.single_unit if config else False
+        enabled = single_unit or bool(options)
         log = logging.getLogger(__name__)
         if log.isEnabledFor(logging.DEBUG):
             log.debug(
-                "RTL resolution: %s single_unit=%s experimental.single_unit=%s",
+                "RTL resolution: %s single_unit=%s ordering=%s narrow=%s",
                 datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
                 enabled,
-                config.experimental.single_unit.value if config is not None else "off",
+                options.ordering.value if options else "off",
+                options.narrow if options else False,
             )
         yield enabled, config
 
 
 def _prepare_sources(sources: SourceList, config: VectraConfig | None) -> SourceList:
-    if config is None or not config.uses_single_unit:
+    if not config or not config.single_unit:
         return sources
 
-    from .config import CheckErrorPolicy
-    from .errors import SingleUnitCheckError
-
-    try:
-        return _run_single_unit(sources, config)
-    except SingleUnitCheckError as error:
-        if config.experimental.on_check_error is CheckErrorPolicy.ERROR:
-            raise
-        logging.getLogger(__name__).warning("%s\nContinuing with the prepared source list.", error)
-        return error.sources
-
-
-def _run_single_unit(sources: SourceList, config: VectraConfig) -> SourceList:
     from .._internal.rtl.single_unit.reduction import check_single_unit
-    from .config import SingleUnitMode
+    from .config import Ordering
     from .single_unit import narrow_single_unit, order_single_unit
 
-    mode = config.experimental.single_unit
-    if mode is SingleUnitMode.CHECK:
-        check_single_unit(sources)
-        return sources
-    if mode is SingleUnitMode.SORT_PACKAGES:
-        return order_single_unit(sources, packages_only=True)
-    if mode is SingleUnitMode.ORDER:
-        sources = order_single_unit(sources)
-    return narrow_single_unit(sources)
+    options = config.single_unit
+    if options.ordering is not Ordering.NONE:
+        return order_single_unit(
+            sources, packages_only=options.ordering is Ordering.PACKAGES, narrow=options.narrow
+        )
+    if options.narrow:
+        return narrow_single_unit(sources)
+    check_single_unit(sources)
+    return sources
 
 
 __all__ = [

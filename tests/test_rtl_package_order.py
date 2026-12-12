@@ -8,7 +8,7 @@ import pytest
 from tests.fixture_git import write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
-from vectra.api.config import CheckErrorPolicy, ExperimentalOptions, SingleUnitMode, VectraConfig
+from vectra.api.config import Ordering, SingleUnitOptions, VectraConfig
 from vectra.api.errors import InvalidPackage, SingleUnitCheckError
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, source_list
@@ -41,9 +41,6 @@ def test_single_unit_package_sort_follows_only_the_active_branch(tmp_path: Path)
     enabled = replace(inputs, defines=("USE_SECOND",))
     with pytest.raises(InvalidPackage, match="Cycle in single-unit order"):
         order_single_unit(enabled, packages_only=True)
-
-
-_WARN = VectraConfig.model_validate({"experimental": {"on_check_error": "warn"}})
 
 
 def test_default_checks_sorted_list_and_distinguishes_omissions(
@@ -79,17 +76,13 @@ targets:
     with pytest.raises(SingleUnitCheckError, match="unknown module 'cell_model'") as error:
         source_list(catalog, recipe, target="filtered")
     assert error.value.sources.files == expected
-    continued = source_list(catalog, recipe, target="filtered", config=_WARN)
-    assert continued == error.value.sources
-    assert "unknown module 'cell_model'" in caplog.text
-    assert "Continuing" in caplog.text
+    assert "unknown module 'cell_model'" in error.value.diagnostics[0]
 
 
-@pytest.mark.parametrize(
-    "mode", [SingleUnitMode.CHECK, SingleUnitMode.NARROW, SingleUnitMode.ORDER]
-)
-def test_warn_returns_unpruned_inputs_after_a_failed_check(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, mode: SingleUnitMode
+@pytest.mark.parametrize("ordering", list(Ordering))
+@pytest.mark.parametrize("narrow", [False, True])
+def test_check_error_carries_unpruned_inputs(
+    tmp_path: Path, ordering: Ordering, *, narrow: bool
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
@@ -105,15 +98,14 @@ targets: {default: {filesets: [rtl], tops: [top]}}
             "unused.sv": "module unused; endmodule\n",
         },
     )
-    config = VectraConfig(
-        experimental=ExperimentalOptions(single_unit=mode, on_check_error=CheckErrorPolicy.WARN)
-    )
-    inputs = source_list(catalog, locked_recipe(catalog, path), config=config)
-    assert inputs.files == (root / "top.sv", root / "unused.sv")
-    assert "missing_cell" in caplog.text
+    config = VectraConfig(single_unit=SingleUnitOptions(ordering=ordering, narrow=narrow))
+    with pytest.raises(SingleUnitCheckError) as error:
+        source_list(catalog, locked_recipe(catalog, path), config=config)
+    assert error.value.sources.files == (root / "top.sv", root / "unused.sv")
+    assert "missing_cell" in error.value.diagnostics[0]
 
 
-def test_allowing_check_errors_does_not_hide_package_cycles(tmp_path: Path) -> None:
+def test_package_cycles_provide_no_recoverable_list(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.cycle/1.0"))
@@ -127,8 +119,9 @@ targets: {default: {filesets: [rtl], defines: [USE_SECOND], tops: [top]}}
 """
         },
     )
-    with pytest.raises(InvalidPackage, match="Cycle in single-unit order"):
-        source_list(catalog, locked_recipe(catalog, path), config=_WARN)
+    with pytest.raises(InvalidPackage, match="Cycle in single-unit order") as caught:
+        source_list(catalog, locked_recipe(catalog, path))
+    assert not isinstance(caught.value, SingleUnitCheckError)
 
 
 def test_package_sort_rejects_a_changed_preprocessor_branch(tmp_path: Path) -> None:
@@ -151,3 +144,104 @@ endpackage
     inputs = SourceList(tuple(files.values()), "synth", tops=("top",), single_unit=True)
     with pytest.raises(InvalidPackage, match="changes active syntax"):
         order_single_unit(inputs, packages_only=True)
+
+
+@pytest.mark.parametrize("narrow", [False, True])
+def test_full_order_cannot_hide_a_missing_module_behind_a_package_define(
+    tmp_path: Path, *, narrow: bool
+) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.conditional/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets:
+  rtl: {add: ['*.sv']}
+  fixed: {add: [words.sv, top.sv]}
+targets:
+  synth: {filesets: [rtl], tops: [top]}
+  sim: {filesets: [fixed], tops: [top]}
+""",
+            "top.sv": """\
+module top;
+import words::*;
+`ifdef FEATURE
+localparam int X = 3;
+`else
+missing_cell u();
+`endif
+endmodule
+""",
+            "words.sv": "`define FEATURE\npackage words; typedef int word_t; endpackage\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    config = VectraConfig.model_validate({"single_unit": {"ordering": "full", "narrow": narrow}})
+    with pytest.raises(InvalidPackage, match="Ambiguous single-unit order") as caught:
+        source_list(catalog, recipe, target="synth", config=config)
+    assert not isinstance(caught.value, SingleUnitCheckError)
+    assert all(
+        term in str(caught.value) for term in ("FEATURE", "top.sv", "words.sv", "explicitly")
+    )
+    assert source_list(catalog, recipe, target="sim", config=config).files == (
+        root / "words.sv",
+        root / "top.sv",
+    )
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "body"),
+    [
+        ("`default_nettype none", "`default_nettype wire", "assign implicit_net = 1'b0;"),
+        ("`timescale 1ns/1ps", "`timescale 1ps/1ps", "missing_cell u();"),
+    ],
+)
+def test_sorting_cannot_change_directives_even_if_the_baseline_fails(
+    tmp_path: Path, before: str, after: str, body: str
+) -> None:
+    files = write_files(
+        tmp_path,
+        {
+            "pre.sv": before + "\n",
+            "top.sv": f"module top; import words::*; {body} endmodule\n",
+            "words.sv": after + "\npackage words; typedef int word_t; endpackage\n",
+        },
+    )
+    inputs = SourceList(tuple(files.values()), "synth", tops=("top",), single_unit=True)
+    with pytest.raises(InvalidPackage, match="changes compiler directives for top"):
+        order_single_unit(inputs, packages_only=True)
+
+
+@pytest.mark.parametrize("ordering", list(Ordering))
+def test_no_top_preserves_soft_ip_and_library_lookup_is_lazy(
+    tmp_path: Path, ordering: Ordering
+) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.library/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets:
+  rtl: {add: ['*.sv'], vlibs: [library]}
+targets:
+  default: {filesets: [rtl]}
+  synth: {filesets: [rtl], tops: [top]}
+""",
+            "top.sv": "module top; used_cell u(); endmodule\n",
+            "unused.sv": "module unused; endmodule\n",
+            "library/top.sv": "module top; missing u(); endmodule\n",
+            "library/used_cell.v": "module used_cell; endmodule\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    config = VectraConfig(single_unit=SingleUnitOptions(ordering=ordering, narrow=True))
+    library = source_list(catalog, recipe, config=config)
+    assert not library.tops
+    assert library.files == (root / "top.sv", root / "unused.sv")
+    selected = source_list(catalog, recipe, target="synth", config=config)
+    assert selected.files == (root / "top.sv",)
+    assert selected.vlibs == (root / "library",)

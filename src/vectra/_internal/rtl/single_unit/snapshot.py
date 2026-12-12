@@ -10,7 +10,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from pyslang import BufferID, SourceLocation, SourceManager
-    from pyslang.ast import Compilation
+    from pyslang.ast import Compilation, DefinitionSymbol
     from pyslang.driver import Driver
 
 _Definition = tuple[str, "Path", int, int, str, str, str, str, bool]
@@ -47,6 +47,29 @@ def _members_snapshot(driver: Driver, compilation: Compilation) -> tuple[_Member
     return tuple(active)
 
 
+def _directive_state(definition: DefinitionSymbol) -> tuple[str, str, str, str, bool]:
+    return (
+        str(definition.timeScale),
+        definition.defaultNetType.name,
+        definition.unconnectedDrive.name,
+        definition.defaultLifetime.name,
+        definition.cellDefine,
+    )
+
+
+def directive_states(
+    compilation: Compilation,
+) -> dict[tuple[str, Path], tuple[str, str, str, str, bool]]:
+    """Compare declaration settings independently of elaboration success."""
+    return {
+        (
+            definition.name,
+            _location(compilation.sourceManager, definition.location)[0],
+        ): _directive_state(definition)
+        for definition in compilation.getDefinitions()
+    }
+
+
 def _live_definitions(compilation: Compilation) -> tuple[_Definition, ...]:
     return tuple(
         sorted(
@@ -54,11 +77,7 @@ def _live_definitions(compilation: Compilation) -> tuple[_Definition, ...]:
                 definition.name,
                 *_location(compilation.sourceManager, definition.location),
                 definition.instanceCount,
-                str(definition.timeScale),
-                definition.defaultNetType.name,
-                definition.unconnectedDrive.name,
-                definition.defaultLifetime.name,
-                definition.cellDefine,
+                *_directive_state(definition),
             )
             for definition in compilation.getDefinitions()
             if definition.instanceCount

@@ -77,28 +77,28 @@ An explicit `--log-level` overrides the file.
 
 ```yaml
 log_level: debug
-experimental:
-  single_unit: sort_packages
-  on_check_error: error
+single_unit:
+  ordering: packages
+  narrow: false
 ```
 
-| Mode | Effect |
+The stub RTL CLI applies these settings to `compile-inputs`, `lint`,
+`simulate` and source resolution during RTL publication. The example uses
+the defaults for source preparation.
+
+| `single_unit.ordering` | Preparation before the PySlang check |
 |---|---|
-| `off` | Preserve the expanded list without sorting or compiling it. |
-| `check` | Compile the declared single unit with PySlang before the tool runs. Keep all inputs in order. |
-| `sort_packages` (default) | Move package providers before their active users within each component, then check the list. Keep all inputs. |
-| `narrow` | Validate the existing single-unit order and conservatively remove unused inputs. |
-| `order` | Resolve single-unit file order and header roles, then apply the same conservative narrowing. |
+| `none` | Keep the expanded File Set order. |
+| `packages` | Move active package providers before their users inside each component. |
+| `full` | Resolve header roles, macros, package and compilation-unit dependencies inside each component. |
 
-The stub RTL CLI applies the selected mode to `compile-inputs`, `lint`,
-`simulate`, and source resolution during RTL publication. In `sort_packages`,
-Slang can select roots when the target has no tops. Other checking modes
-require a selected top.
+Set `narrow: true` with any ordering to remove unused inputs after a
+successful check for a selected top. Without a top, Vectra keeps all
+modules. Set `single_unit: false` to skip ordering, validation and narrowing.
 
-Set `experimental.on_check_error` to `warn` to log compiler diagnostics and
-continue with the prepared list. The default `error` stops the command.
-[Failures to establish an order](single-unit.md#handle-a-failed-check)
-always stop the command.
+The stub CLI stops on check failures. A Python flow can
+[inspect diagnostics and forward a prepared list](single-unit.md#handle-a-failed-check)
+to its tool. An ambiguous order or a cycle always stops preparation.
 
 ## Recipe commands
 
@@ -133,9 +133,8 @@ vectra-stub-rtl --eda-vendor cadence compile-inputs -t verif -o inputs.yml
 
 Pass `--check-single-unit` to validate the resolved list with PySlang and
 report potentially unused files and libraries. This explicit check exits
-with status 1 on compiler errors even when the flow uses
-`on_check_error: warn`. For validation alone, set
-`experimental.single_unit` to `check` in `.vectra.yaml`.
+with status 1 on compiler errors. For validation alone, set
+`single_unit.ordering` to `none` and leave `narrow` disabled in `.vectra.yaml`.
 See [Single-unit RTL validation and narrowing](single-unit.md#validate-a-list)
 for the command example, intentional exclusions, and diagnostics.
 

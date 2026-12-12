@@ -10,24 +10,29 @@ compilation check. These [`.vectra.yaml`](cli.md#vectra-configuration)
 settings are optional.
 
 ```yaml
-experimental:
-  single_unit: sort_packages
-  on_check_error: error
+single_unit:
+  ordering: packages
+  narrow: false
 ```
 
-| Mode | Order | Check with PySlang | Remove unused inputs |
-|---|---|---|---|
-| `sort_packages` (default) | Active package dependencies only | Yes | No |
-| `off` | Declared order | No | No |
-| `check` | Declared order | Yes | No |
-| `narrow` | Declared order | Yes | Yes |
-| `order` | Full ordering and header resolution | Yes | Yes |
+Choose the ordering strategy and narrowing independently. Every enabled
+combination checks the list with PySlang before invoking the target tool.
 
-For a soft IP without declared tops, `sort_packages` lets Slang determine the
-roots and leaves `SourceList.tops` empty. This also supports package-only
-lists. Empty targets with no tops or HDL inputs can supply defines alone.
-Other checking modes require a top. Each selected simulation bench gets its
-own check. `check` compiles once and skips unused-input analysis.
+| `ordering` | `narrow: false` | `narrow: true` |
+|---|---|---|
+| `none` | Check the supplied order | Check, then narrow |
+| `packages` | Sort packages and check | Sort packages, check, then narrow |
+| `full` | Resolve file order and header roles, then check | Resolve, check, then narrow |
+
+Set `single_unit: false` to pass the expanded list through unchanged.
+Changing the ordering strategy requires an explicit configuration change.
+A failed full ordering never silently switches to package sorting.
+
+If no top is selected, Slang infers compilation roots. Vectra leaves
+`SourceList.tops` empty and skips narrowing so a library keeps all its
+modules. A component with only defines or library search paths can
+contribute these without standalone compilation. Each selected simulation
+bench gets its own check.
 
 From Python, pass the loaded configuration to `source_list`,
 `RtlPackage.sources`, or `testbench_sources`.
@@ -44,7 +49,7 @@ inputs = source_list(catalog, recipe, target="synth", config=config)
 
 ### Sort packages only
 
-Use `sort_packages` when the only missing ordering information is which
+Use `ordering: packages` when the only missing ordering information is which
 SystemVerilog packages must precede their users. PySlang sees active imports
 and qualified names such as `types_pkg::word_t` after preprocessing with
 the selected defines and includes. A reference in an inactive branch adds
@@ -64,28 +69,17 @@ on an existing single-unit list.
 
 ### Handle a failed check
 
-By default, compiler errors stop source resolution after Vectra accounts
+Compiler errors stop source resolution after Vectra accounts
 for [intentional omissions](#intentional-omissions). For example, a model
 from an unselected File Set can be absent, while an explicit `exclude` of
 a required model still produces a diagnostic.
 
-If a target tool accepts a construct that Slang rejects, use this policy
-in `.vectra.yaml`.
-
-```yaml
-experimental:
-  on_check_error: warn
-```
-
-Vectra still runs the check. It logs the remaining diagnostics and returns
-the prepared list, keeping any completed ordering. A failed check skips
-narrowing. The target tool can then decide whether to accept the design.
-The policy only covers compiler diagnostics on a prepared list. Missing
-inputs, a failed Slang setup, a package cycle or an ambiguous order still
-stop the flow.
-
-A Python flow can decide for each failure using the default strict policy.
-The exception carries the prepared list and individual diagnostic messages.
+A Python flow decides whether its tool should run after a compilation
+error. `SingleUnitCheckError.sources` preserves the prepared list with
+any completed ordering. `diagnostics` contains the individual messages.
+A failed check skips narrowing. Setup failures, missing input files,
+cycles and ambiguous orderings raise `InvalidPackage` directly. They
+provide no verified order to forward.
 
 ```python
 from vectra.api.errors import SingleUnitCheckError
@@ -101,15 +95,14 @@ except SingleUnitCheckError as error:
 run_tool(inputs)
 ```
 
-Here `tool_accepts` and `run_tool` belong to the flow. A flow that always
-continues on check errors can instead pass
-`VectraConfig.model_validate({"experimental": {"on_check_error": "warn"}})`
-as `config`.
+Here `tool_accepts` and `run_tool` belong to the flow. To check a list and
+read its diagnostics without raising on compiler errors, use
+[`validate_single_unit`](#validate-a-list).
 
 ## Debug a run
 
-Use the same recipe, target, top and experimental mode as the failing flow.
-For example, with `experimental.single_unit` set to `order` in `.vectra.yaml`,
+Use the same recipe, target, top and ordering strategy as the failing flow.
+For example, with `single_unit.ordering` set to `full` in `.vectra.yaml`,
 run the following from the project directory.
 
 ```sh
@@ -172,10 +165,12 @@ Set order within each component and places dependency components before their
 consumers. Order macro and header inputs before their users in
 [`sources.yaml`](sources-yaml.md#compilation-order-and-tops).
 
-For manual validation, supply a top and an HDL source or library. PySlang receives
+For manual validation, supply HDL sources. A top is optional. PySlang receives
 the selected tops, defines, include directories, and Verilog libraries. It
 opens an individual library file with `-v` and searches a library directory
-with `-y`. Vectra expands manifest globs during resolution. Resolved source
+with `-y`. These are instance search inputs. To use a library model as a
+top, declare the source in `add` and select the top explicitly.
+Vectra expands manifest globs during resolution. Resolved source
 and library paths with literal `*` or `?` are rejected because PySlang would
 expand them again.
 
@@ -192,7 +187,7 @@ report = validate_single_unit(inputs)
 The report exposes `diagnostics`, `unused_files`, and `unused_vlibs`. Unused
 candidates are reported when the list passes validation. A compilation error
 appears in `diagnostics`. A setup failure, such as a missing PySlang
-installation or missing tops, raises `InvalidPackage`.
+installation, raises `InvalidPackage`.
 
 Vectra treats PySlang's `DuplicateDefinition` warning as an error. Two
 active declarations of the same module or package fail validation even if
@@ -200,18 +195,16 @@ the top uses neither. The diagnostic identifies both locations. The default
 strict policy rejects these conflicts. Inactive preprocessor branches and
 matching filenames alone do not trigger this check.
 
-From the CLI, pass `--check-single-unit` and supply a top on the command line
-or in the selected target.
+From the CLI, pass `--check-single-unit`. Supply a top to obtain the unused-input report.
 
 ```sh
 vectra-stub-rtl compile-inputs soc -t synth --check-single-unit -o inputs.yml
 ```
 
 On success, the command writes the checked list as YAML and reports unused
-candidates on stderr. In `check` mode the flag requests this extra report
+candidates on stderr. With `ordering: none` and `narrow: false` the flag requests the report
 in the same compilation. On failure it reports the error on stderr and exits
-with status 1, even with `on_check_error: warn`. Omit the flag to use the
-flow's error policy. Use the Python API below to obtain a reduced list.
+with status 1. Use the Python API below to obtain a reduced list.
 
 ### Intentional omissions
 
@@ -300,9 +293,17 @@ resolved values.
   When several positions would change
   macro behavior, Vectra reports the macro and both locations. List the
   relevant files literally to choose their order.
-- Files from dependencies keep their resolved sequence before files from
-  the current target. Inference and header promotion apply to the current
-  target's files. Vectra preserves the placement of compiler directives
+- Each component has its own block. The root and every dependency can
+  reorder files and promote headers inside their block. The order of
+  blocks follows Conan. An edge that requires moving a provider across a
+  component boundary stops the run.
+- A package import can force a provider ahead of its user. It cannot
+  establish which branch of `ifdef` the engineer intended. For example,
+  if `words.sv` declares a package and defines `FEATURE` while `top.sv`
+  imports that package and tests `FEATURE`, declare both paths literally
+  in `add` in the intended order. A compiler error in one branch does
+  not justify switching branches.
+- Vectra preserves the placement of compiler directives
   that affect a compilation unit. Textual includes contribute
   to the file that loads them. A computed include, a directive emitted by
   a macro, or an `undefineall` can require explicit ordering with other
@@ -334,8 +335,10 @@ and includes the last compiler errors. A repeated order or a cycle stops
 the search immediately. List the required headers and precedence-sensitive
 paths explicitly in `add` to resolve these cases.
 
-If the authored order already compiles, a repair must also preserve the active syntax and used
-definitions. Compiler directives, ambiguous definitions, and dependency
+If the authored order already compiles, a repair must also preserve
+the active syntax and used definitions. Even after an unsuccessful check,
+Vectra compares directive settings such as `timescale` and `default_nettype`
+for definitions present in both passes. Compiler directives, ambiguous definitions, and dependency
 cycles can require a manually ordered list.
 
 ## Narrow a list for an EDA tool
@@ -373,7 +376,10 @@ include directories, and compiler options.
 
 ### Verification and fallback
 
-Vectra first compiles the original list. When there are candidates, it tries
+When ordering and narrowing are enabled together, Vectra reuses the
+checked compilation from the final ordering pass. For the same behavior
+in Python, pass `narrow=True` to `order_single_unit`, optionally with
+`packages_only=True`. When there are candidates, Vectra tries
 to remove all of them in one batch and compiles the resulting list once.
 The trial must preserve the identity and instance counts of used
 definitions, DPI exports, raw PySlang errors, and the active syntax of retained

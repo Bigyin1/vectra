@@ -58,7 +58,6 @@ def _possible_include_only(sources: SourceList, compilation: CompiledInputs) -> 
     candidates = {
         path
         for block in source_blocks(sources)
-        if not block.dependency
         for path in set(block.files) - set(block.explicit)
         if path.suffix in HEADER_SUFFIXES
     }
@@ -128,7 +127,7 @@ def discover_headers(sources: SourceList) -> tuple[SourceList, dict[Path, int]]:
         )
         for directory, path in headers:
             incdirs[directory] = None
-            if not block.dependency and path not in owned:
+            if path not in owned:
                 candidates.setdefault(path, index)
     if log.isEnabledFor(logging.DEBUG):
         log.debug("Header discovery: candidates=%d", len(candidates))
@@ -144,10 +143,7 @@ def _required_headers(
 ) -> set[Path]:
     if not candidates:
         return set()
-    target_files = {
-        path for block in source_blocks(sources) if not block.dependency for path in block.files
-    }
-    macros, packages = _missing_header_symbols(compilation, target_files)
+    macros, packages = _missing_header_symbols(compilation, set(sources.files))
     if log.isEnabledFor(logging.DEBUG):
         log.debug(
             "Standalone header search: candidates=%d missing macros=%s packages=%s",

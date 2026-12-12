@@ -209,3 +209,20 @@ def test_sparse_macro_pipeline(
         assert names.index("word_pkg.sv") < names.index("typed_top.sv")
     if prepared:
         assert ordered == inputs
+
+
+@pytest.mark.parametrize("packages_only", [True, False])
+def test_narrow_reuses_the_sorted_compilation(tmp_path: Path, *, packages_only: bool) -> None:
+    from pyslang.driver import Driver
+    from pyslang.syntax import SyntaxTree
+
+    inputs = resolve(tmp_path, "package-chain", size=128)
+    for sources in (inputs, order_single_unit(inputs)):
+        with (
+            patch("pyslang.driver.Driver", wraps=Driver) as driver,
+            patch.object(SyntaxTree, "fromBuffers", wraps=SyntaxTree.fromBuffers) as reparse,
+        ):
+            ordered = order_single_unit(sources, packages_only=packages_only, narrow=True)
+        assert driver.call_count == 1
+        assert reparse.call_count == int(sources.files != ordered.files)
+        assert not validate_single_unit(ordered).diagnostics

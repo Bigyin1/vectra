@@ -11,7 +11,6 @@ from ....api.errors import InvalidPackage, SingleUnitCheckError
 from ...log_sections import section, source_location
 from ..manifest import resolve_file
 from ..syntax import buffer_text
-from ..tops import library_files
 from . import debug
 from .macros import MacroLocation, scan_macros
 
@@ -36,14 +35,12 @@ def compile_sources(
     *,
     resolved_files: tuple[Path, ...] | None = None,
     includes: dict[BufferID, bool] | None = None,
-    infer_tops: bool = False,
 ) -> tuple[Driver, Compilation]:
-    if not sources.tops and not infer_tops:
+    if not sources.files:
         raise InvalidPackage(
-            "Single-unit validation requires at least one top. Select a top first."
+            f"No RTL inputs for target {sources.target!r}. A top requires HDL sources in add. "
+            "Use vlibs only for instance lookup."
         )
-    if not sources.files and not sources.vlibs:
-        raise InvalidPackage("Single-unit validation requires HDL sources or Verilog libraries.")
     if resolved_files is None:
         resolved_files = tuple(path.resolve() for path in sources.files)
     driver = _parse_sources(_arguments(sources, resolved_files), includes)
@@ -96,21 +93,10 @@ def _arguments(sources: SourceList, resolved_files: tuple[Path, ...]) -> list[st
         arguments.extend(("-D", define))
     for directory in sources.incdirs:
         arguments.extend(("-I", str(directory.resolve())))
-    arguments.extend(_library_arguments(sources))
+    for library in sources.vlibs:
+        arguments.extend(("-y" if library.is_dir() else "-v", _driver_path(library.resolve())))
     arguments.extend(_driver_path(path) for path in resolved_files)
     return arguments
-
-
-def _library_arguments(sources: SourceList) -> Iterator[str]:
-    for library in sources.vlibs:
-        yield "-y" if library.is_dir() else "-v"
-        yield _driver_path(library.resolve())
-    # Slang does not search -y directories for a command-line top.
-    directories = tuple(path for path in sources.vlibs if path.is_dir())
-    for file in library_files(directories, sources.tops):
-        if file not in sources.vlibs and file not in sources.files:
-            yield "-v"
-            yield _driver_path(file.resolve())
 
 
 def _driver_path(path: Path) -> str:
@@ -312,8 +298,7 @@ class OrderingTrials:
 
     limit = 4
 
-    def __init__(self, *, infer_tops: bool = False) -> None:
-        self.infer_tops = infer_tops
+    def __init__(self) -> None:
         self.count = 0
         self._paths: dict[Path, Path] = {}
 
@@ -340,9 +325,7 @@ class OrderingTrials:
                 compiled = _reparse(previous, files, owners)
             else:
                 includes: dict[BufferID, bool] = {}
-                driver, model = compile_sources(
-                    sources, resolved_files=files, includes=includes, infer_tops=self.infer_tops
-                )
+                driver, model = compile_sources(sources, resolved_files=files, includes=includes)
                 compiled = CompiledInputs(
                     driver, model, owners, driver.sourceManager.getAllBuffers(), includes
                 )

@@ -145,10 +145,14 @@ def test_single_unit_still_reports_errors_other_than_unknown_modules(tmp_path: P
     assert any("expected expression" in error for error in result.diagnostics)
 
 
-def test_single_unit_requires_a_top(tmp_path: Path) -> None:
+def test_single_unit_preserves_all_files_without_a_selected_top(tmp_path: Path) -> None:
     top = _write(tmp_path, "top.sv", "module top; endmodule")
-    with pytest.raises(InvalidPackage, match="Select a top"):
-        validate_single_unit(SourceList((top,), "default"))
+    unused = _write(tmp_path, "unused.sv", "module unused; endmodule")
+    sources = SourceList((top, unused), "default")
+    assert validate_single_unit(sources) == SingleUnitReport()
+    assert narrow_single_unit(sources) == sources
+    top.write_text("module top; missing x(); endmodule")
+    assert validate_single_unit(sources).diagnostics
 
 
 def test_single_unit_does_not_expand_a_literal_wildcard(tmp_path: Path) -> None:
