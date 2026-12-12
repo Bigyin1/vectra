@@ -238,6 +238,31 @@ def _list(ctx: typer.Context, project_dir: ProjectDir = Path(".")) -> None:
             typer.echo(f"{ref}\t{path}")
 
 
+def add_init_rtl_project_command(app: typer.Typer, *, name: str = "init") -> None:
+    """Register a project initializer on an RTL flow without requiring a Conan profile."""
+
+    @app.command(name)
+    def init_rtl_project(
+        package: Annotated[
+            str | None, typer.Argument(help="namespace.component (default local.<directory>).")
+        ] = None,
+        *,
+        version: Annotated[str, typer.Option(help="Initial Conan version.")] = "0.1.0",
+        project_dir: Annotated[
+            Path, typer.Option(file_okay=False, help="RTL project directory.")
+        ] = Path("."),
+    ) -> None:
+        """Create an RTL recipe, source manifest and project settings."""
+        from ._init import initialize_project
+
+        with _command_errors():
+            for message in initialize_project(project_dir.resolve(), package, version):
+                typer.echo(message)
+            typer.echo(
+                "Next, review the files and run the flow's lock command in the project directory."
+            )
+
+
 def add_lock_command(
     app: typer.Typer, *, catalog_factory: Callable[[typer.Context], Catalog] = _catalog
 ) -> None:
@@ -393,6 +418,7 @@ __all__ = [
     "RtlTarget",
     "RtlTop",
     "add_compile_inputs_command",
+    "add_init_rtl_project_command",
     "add_lock_command",
     "add_tree_command",
     "create_workspace_app",

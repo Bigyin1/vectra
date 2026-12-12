@@ -53,6 +53,40 @@ def stub_clis(monkeypatch: pytest.MonkeyPatch) -> dict[str, Typer]:
     return apps
 
 
+def test_init_rtl_project_before_conan_setup(
+    stub_clis: dict[str, Typer], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "counter"
+    home = tmp_path / "conan"
+    runner = CliRunner()
+    app = stub_clis["rtl"]
+    options = ["--conan-home", str(home)]
+    result = runner.invoke(
+        app, [*options, "init", "demo.counter", "--project-dir", str(root), "--version", "1.2.0"]
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert not home.exists()
+    assert {path.name for path in root.iterdir()} == {
+        "conanfile.py",
+        "sources.yaml",
+        "vectra.yaml",
+        ".gitignore",
+    }
+
+    monkeypatch.chdir(root)
+    source = root / "counter.sv"
+    source.write_text("module counter; endmodule\n")
+    recipe = Catalog(configured_home(home)).read_recipe(root / "conanfile.py")
+    assert recipe.name == "demo.counter"
+    assert recipe.version == "1.2.0"
+    locked = runner.invoke(app, [*options, "lock"])
+    assert locked.exit_code == 0, locked.output
+    assert (root / "conan.lock").is_file()
+    inputs = runner.invoke(app, [*options, "compile-inputs", "counter"])
+    assert inputs.exit_code == 0, (inputs.output, inputs.exception)
+    assert yaml.safe_load(inputs.stdout)["files"] == [str(source)]
+
+
 @pytest.mark.parametrize(
     ("words", "expected"),
     [
