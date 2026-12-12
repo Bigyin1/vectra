@@ -8,7 +8,7 @@ from shlex import join
 from typing import TYPE_CHECKING
 
 from ....api.errors import InvalidPackage
-from ...log_sections import section
+from ...log_sections import section, source_location
 from ..manifest import resolve_file
 from . import debug
 from .macros import MacroLocation, scan_macros
@@ -221,7 +221,7 @@ def _macro_trace(manager: SourceManager, location: SourceLocation) -> tuple[str,
         if name:
             frame = f"`{name}"
             if path.is_absolute():
-                frame += f" at {path}:{manager.getLineNumber(origin)}"
+                frame += f" at {source_location(path, manager.getLineNumber(origin))}"
             frames.append(frame)
         location = manager.getMacroCallerLoc(location)
     return tuple(reversed(frames))

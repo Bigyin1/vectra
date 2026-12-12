@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from ....api.errors import InvalidPackage
 from ....api.rtl import SourceOrderBlock
+from ...log_sections import source_location
 from ..manifest import HEADER_SUFFIXES
 from ..package_order import order_sources, scan_source
 from .debug import listing, log, preview
@@ -193,12 +194,12 @@ def _required_package_headers(candidates: tuple[Path, ...], packages: set[str]) 
     required = set()
     for name, (provider, *others) in sorted(providers.items()):
         if others:
-            paths = ", ".join(map(str, (provider, *others)))
+            paths = ", ".join(map(source_location, (provider, *others)))
             raise InvalidPackage(
                 f"Cannot infer a standalone header for package {name}. "
                 f"Multiple possible definitions in {paths}. List the required header explicitly."
             )
-        log.debug("Promoting standalone header %s for package %s", provider, name)
+        log.debug("Promoting standalone header %s for package %s", source_location(provider), name)
         required.add(provider)
     return required
 
@@ -213,14 +214,20 @@ def _required_macro_headers(
     for name in sorted(missing):
         writes = inventory.writes.get(name, ())
         if len(writes) > 1:
-            paths = ", ".join(str(path) for path in sorted({item.location.path for item in writes}))
+            paths = ", ".join(map(source_location, sorted({item.location.path for item in writes})))
             raise InvalidPackage(
                 f"Cannot infer a standalone header for macro {name}. "
                 f"Multiple possible definitions in {paths}. List the required header explicitly."
             )
         if writes and writes[0].unconditional and writes[0].is_define:
-            log.debug("Promoting standalone header %s for macro %s", writes[0].location.owner, name)
-            required.add(writes[0].location.owner)
+            location = writes[0].location
+            line = location.line if location.owner == location.path else 0
+            log.debug(
+                "Promoting standalone header %s for macro %s",
+                source_location(location.owner, line),
+                name,
+            )
+            required.add(location.owner)
     return required
 
 

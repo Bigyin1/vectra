@@ -11,7 +11,7 @@ from typing import Annotated, TextIO, cast
 import typer
 from rich.console import Console
 
-from .._internal.log_sections import cli_message
+from .._internal.log_sections import cli_message, file_links, source_location
 from .._internal.rtl.report import source_list_yaml
 from ..api.catalog import Catalog
 from ..api.config import CONFIG_FILENAME, LogLevel, VectraConfig, _verbosity
@@ -132,6 +132,7 @@ def _set_log_file(ctx: typer.Context, path: Path | None) -> Path | None:
         )
     except (OSError, RuntimeError) as error:
         raise typer.BadParameter(str(error), param_hint="--log-file") from error
+    ctx.with_resource(file_links())
     ctx.with_resource(redirect_stderr(cast(TextIO, _DiagnosticLog(sys.stderr, log))))
     return path
 
@@ -300,9 +301,9 @@ def _report_single_unit(sources: SourceList) -> None:
         raise InvalidPackage(f"Single-unit compilation failed\n{diagnostics}")
     typer.echo("Single-unit compilation passed", err=True)
     for path in report.unused_files:
-        typer.echo(f"Unused source: {path}", err=True)
+        typer.echo(f"Unused source: {source_location(path)}", err=True)
     for path in report.unused_vlibs:
-        typer.echo(f"Unused Verilog library: {path}", err=True)
+        typer.echo(f"Unused Verilog library: {source_location(path)}", err=True)
 
 
 def add_tree_command(

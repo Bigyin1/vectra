@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ...api.errors import InvalidPackage
+from ..log_sections import source_location
 from .manifest import HDL_SUFFIXES
 from .single_unit.headers import discover_headers
 from .syntax import read_source, source_tokens, unit_name
@@ -30,7 +31,7 @@ def validate_tops(sources: SourceList, ref: Ref, manifest: Path) -> None:
     names = ", ".join(repr(top) for top in sources.tops if top.removeprefix("\\") in missing)
     raise InvalidPackage(
         f"No RTL declarations for {names} in the selected sources of {ref}. "
-        f"Check the selected target's tops and source paths in {manifest}."
+        f"Check the selected target's tops and source paths in {source_location(manifest)}."
     )
 
 

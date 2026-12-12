@@ -17,7 +17,7 @@ from ...api.recipes import RtlRecipe
 from ...api.records import Record, Ref
 from ...api.rtl import SourceList, SourceOrderBlock, _OmittedFileset
 from ..dependency_graph import Graph
-from ..log_sections import section
+from ..log_sections import section, source_location
 from .manifest import (
     HDL_SUFFIXES,
     PACKAGED_SOURCES_MANIFEST,
@@ -382,7 +382,9 @@ class _SourceSelection:
         try:
             return self.manifest.select(self.target)
         except InvalidPackage as error:
-            raise InvalidPackage(f"{self.root / SOURCES_MANIFEST}: {error}") from error
+            raise InvalidPackage(
+                f"{source_location(self.root / SOURCES_MANIFEST)}: {error}"
+            ) from error
 
     def _tops(self, inputs: Mapping[str, FileInputs]) -> tuple[str, ...]:
         if self.fixed_top is not None:
@@ -416,7 +418,9 @@ class _SourceSelection:
     def resolve(
         self, ref: Ref, options: Mapping[str, str], context: BuildContext, *, single_unit: bool
     ) -> SourceList:
-        log.debug("Preparing source variables for %s in %s", ref, self.root)
+        if log.isEnabledFor(logging.DEBUG) and self.manifest.filesets:
+            log.debug("Source manifest: %s", source_location(self.root / SOURCES_MANIFEST))
+        log.debug("Preparing source variables for %s", ref)
         paths = SourcePaths(self.root, self._source_variables())
         inputs = self._inputs(paths, ref, options, context, single_unit=single_unit)
         files = tuple(dict.fromkeys(file for item in inputs.values() for file in item.files))

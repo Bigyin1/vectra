@@ -6,16 +6,16 @@ import logging
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from itertools import islice
+from pathlib import Path
 from platform import python_version
 from time import perf_counter
 from typing import TYPE_CHECKING
 
 from ....api.errors import InvalidPackage
-from ...log_sections import section
+from ...log_sections import section, source_location
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Iterator
-    from pathlib import Path
 
     from pyslang import Diagnostic
     from pyslang.driver import Driver
@@ -28,9 +28,13 @@ log = logging.getLogger("vectra.api.single_unit")
 _LIMIT = 12
 
 
+def _display(item: object) -> str:
+    return source_location(item) if isinstance(item, Path) else str(item)
+
+
 def preview(items: Collection[object]) -> str:
     """Keep long lists bounded without losing counts or reordering suggestions."""
-    examples = ", ".join(map(str, islice(items, _LIMIT)))
+    examples = ", ".join(_display(item) for item in islice(items, _LIMIT))
     if len(items) > _LIMIT:
         examples += f", ... (+{len(items) - _LIMIT} more)"
     return f"{len(items)} [{examples}]"
@@ -40,7 +44,7 @@ def listing(title: str, items: Collection[object]) -> None:
     """Give each file or ordering constraint its own line in a foldable group."""
     with section(log, "%s: %d", title, len(items)):
         for item in islice(items, _LIMIT):
-            log.debug("%s", item)
+            log.debug("%s", _display(item))
         if len(items) > _LIMIT:
             log.debug("... (+%d more)", len(items) - _LIMIT)
 
@@ -109,7 +113,9 @@ def diagnostics(driver: Driver, errors: list[Diagnostic]) -> None:
             if error.location and manager.getLineNumber(error.location):
                 loc = manager.getFileLoc(error.location)
                 path = manager.getFullPath(loc.buffer)
-                where = f"{path}:{manager.getLineNumber(loc)}:{manager.getColumnNumber(loc)}"
+                where = source_location(
+                    path, manager.getLineNumber(loc), manager.getColumnNumber(loc)
+                )
             log.debug("%s %s %s", where, error.code, driver.diagEngine.formatMessage(error))
 
 
@@ -137,11 +143,10 @@ def includes(compiled: CompiledInputs) -> None:
         for buffer, entered in islice(compiled.includes.items(), _LIMIT):
             parent = manager.getFileLoc(manager.getIncludedFrom(buffer))
             log.debug(
-                "%s:%d %s %s",
-                manager.getFullPath(parent.buffer),
-                manager.getLineNumber(parent),
+                "%s %s %s",
+                source_location(manager.getFullPath(parent.buffer), manager.getLineNumber(parent)),
                 "included" if entered else "skipped",
-                manager.getFullPath(buffer),
+                source_location(manager.getFullPath(buffer)),
             )
 
 
@@ -173,7 +178,7 @@ def changes(before: tuple[Path, ...], after: tuple[Path, ...]) -> None:
         return
     positions = {path: i for i, path in enumerate(before, 1)}
     moved = [
-        f"{path} #{positions[path]} -> #{i}"
+        f"{source_location(path)} #{positions[path]} -> #{i}"
         for i, path in enumerate(after, 1)
         if path in positions and positions[path] > i
     ]

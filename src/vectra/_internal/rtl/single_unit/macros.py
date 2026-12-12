@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ....api.errors import InvalidPackage
+from ...log_sections import source_location
 
 if TYPE_CHECKING:
     from pyslang import SourceLocation, SourceManager
@@ -88,7 +89,7 @@ class MacroLocation:
     expansion: tuple[str, ...] = ()
 
     def describe(self) -> str:
-        position = f"{self.path}:{self.line}"
+        position = source_location(self.path, self.line)
         if self.expansion:
             return f"{position} (expanded through {' -> '.join(self.expansion)})"
         return position

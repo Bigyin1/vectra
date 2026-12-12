@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import cast
 
 from ...api.errors import InvalidPackage
+from ..log_sections import source_location
 from .manifest import HEADER_SUFFIXES
 from .syntax import read_source, source_tokens, unit_name
 
@@ -53,7 +54,7 @@ def order_sources(
         logging.getLogger(__name__).warning(
             "Keeping the declared RTL source order because sorting packages would cross a "
             "header with a `define or `undef directive in %s",
-            ", ".join(str(path) for path in files if path in macro_headers),
+            ", ".join(source_location(path) for path in files if path in macro_headers),
         )
         return files, tuple(package_paths)
 
@@ -128,7 +129,7 @@ def _topological_order(dependencies: dict[Path, tuple[Path, ...]]) -> tuple[Path
     try:
         graph.prepare()
     except CycleError as error:
-        cycle = " -> ".join(map(str, cast(list[Path], error.args[1])))
+        cycle = " -> ".join(map(source_location, cast(list[Path], error.args[1])))
         raise InvalidPackage(f"Cycle between SystemVerilog package files: {cycle}") from error
 
     paths = tuple(dependencies)

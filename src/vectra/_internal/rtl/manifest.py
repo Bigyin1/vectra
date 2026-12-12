@@ -21,6 +21,7 @@ from typing_extensions import Self
 
 from ...api._rtl_configuration import BuildContext, RtlTarget
 from ...api.errors import InvalidPackage
+from ..log_sections import source_location
 from ..yaml import UniqueKeyLoader
 from .gitignore import ignored_paths
 
@@ -191,7 +192,9 @@ class SourcesManifest(BaseModel):
                 data = yaml.load(stream, Loader=UniqueKeyLoader)  # noqa: S506 - safe loader subclass
             return cls.model_validate({} if data is None else data)
         except (OSError, ValueError, yaml.YAMLError) as error:
-            raise InvalidPackage(f"Invalid source manifest {path}: {error}") from error
+            raise InvalidPackage(
+                f"Invalid source manifest {source_location(path)}: {error}"
+            ) from error
 
     @property
     def target_names(self) -> tuple[str, ...]:

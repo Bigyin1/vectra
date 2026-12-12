@@ -604,7 +604,7 @@ def test_cli_logs_vectra_source_resolution(
     assert result.exit_code == 0, (result.output, result.exception)
     assert yaml.safe_load(result.stdout)["files"] == [str(recipe.with_name("top.sv"))]
     assert ("vectra: Collected RTL inputs (files=1" in result.stderr) is (level != "quiet")
-    assert ("vectra: RTL inputs for demo.sources/1.0" in result.stderr) is (level == "debug")
+    assert ("\n    RTL inputs for demo.sources/1.0" in result.stderr) is (level == "debug")
     assert "Computing dependency graph" not in result.stderr
     assert log.read_text(encoding="utf-8") == result.stderr
 
@@ -1269,13 +1269,16 @@ def test_foldable_debug_log_preserves_failure_and_resets_indentation(
     assert text == result.stderr
     assert "\nvectra: RTL resolution:" in "\n" + text
     assert "\nvectra: Resolve RTL components for fixture.macro-cycle" in text
-    assert "\n    vectra: RTL inputs for fixture.macro-cycle" in text
-    assert "\n        vectra: Resolving File Set 'rtl'" in text
+    assert "\n    RTL inputs for fixture.macro-cycle" in text
+    assert "\n        Resolving File Set 'rtl'" in text
     assert "\nvectra: order_single_unit start" in text
-    assert "\n    vectra: Resolve header roles" in text
-    assert "\n        vectra: Order attempt 0" in text
-    assert "\n            vectra: Running PySlang" in text
-    assert "DiagCode(UnknownDirective)" in text
+    assert "\n    Resolve header roles" in text
+    assert "\n        Order attempt 0" in text
+    assert "\n            Running PySlang" in text
+    assert "    vectra:" not in text
+    assert recipe.with_name("sources.yaml").as_uri() in text
+    assert "leaf.sv#L3,12 DiagCode(UnknownDirective)" in text
+    assert "leaf.sv#L1 before " in text
     assert "\nvectra: order_single_unit stopped" in text
     assert "\nError: Cycle in single-unit order" in text
     assert all(term in text for term in ("DATA_WIDTH", "ADDR_WIDTH", "leaf.sv", "top.sv"))
@@ -1283,6 +1286,35 @@ def test_foldable_debug_log_preserves_failure_and_resets_indentation(
     again = runner.invoke(stub_clis["rtl"], args, env={"CONAN_LOG_LEVEL": "quiet"})
     assert "\nvectra: RTL resolution:" in "\n" + again.stderr
     assert log.read_text(encoding="utf-8") == text + again.stderr
+
+
+def test_log_file_links_escape_rtl_paths_and_stay_out_of_yaml(
+    stub_clis: dict[str, Typer], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("pyslang")
+    home = configured_home(tmp_path / "conan")
+    recipe = materialize("unit-import", tmp_path / "блок #1 %")
+    locked_recipe(Catalog(home), recipe)
+    monkeypatch.chdir(recipe.parent)
+    monkeypatch.setenv("CONAN_LOG_LEVEL", "quiet")
+    Path(".vectra.yaml").write_text(
+        "log_level: debug\nexperimental: {single_unit: order}\n", encoding="utf-8"
+    )
+    args = ["--conan-home", str(home), "compile-inputs", "-t", "called"]
+    runner = CliRunner()
+    saved = runner.invoke(stub_clis["rtl"], ["--log-file", "vectra.log", *args])
+    plain = runner.invoke(stub_clis["rtl"], args)
+
+    assert saved.exit_code == plain.exit_code == 0, (saved.exception, plain.exception)
+    assert saved.stdout == plain.stdout
+    assert "file://" not in saved.stdout
+    assert "file://" not in plain.stderr
+    assert "a_top.sv:2:19 DiagCode(UnknownDirective)" in plain.stderr
+    text = Path("vectra.log").read_text(encoding="utf-8")
+    top = (recipe.parent / "rtl/a_top.sv").as_uri()
+    assert f"{top}#L2,19 DiagCode(UnknownDirective)" in text
+    assert f"before {top}#L2)" in text
+    assert f"{recipe.with_name('wildcard.sv').as_uri()}#L1" in text
 
 
 def test_compile_inputs_prints_the_target_as_yaml_in_compilation_order(

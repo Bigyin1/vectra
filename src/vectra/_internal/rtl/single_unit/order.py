@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import networkx as nx  # type: ignore[import-untyped]
 
 from ....api.errors import InvalidPackage
-from ...log_sections import section
+from ...log_sections import section, source_location
 from . import debug
 from .compiler import OrderingTrials, compilation_errors, raw_errors, syntax_members
 from .headers import (
@@ -79,7 +79,9 @@ class _Ordering:
             literals = tuple(path for path in block.explicit if path in self.graph)
             self.explicit.update(literals)
             for first, second in pairwise(literals):
-                reason = f"explicit order puts {first} before {second}"
+                reason = (
+                    f"explicit order puts {source_location(first)} before {source_location(second)}"
+                )
                 self._add(first, second, reason)
 
     def add(self, edge: _Edge) -> None:
@@ -254,7 +256,7 @@ def _macro_repairs(
             continue
         (write, *alternatives) = writes
         if alternatives or not (write.unconditional and write.is_define):
-            paths = ", ".join(f"{item.location.path}:{item.location.line}" for item in writes)
+            paths = ", ".join(item.location.describe() for item in writes)
             raise InvalidPackage(
                 f"Cannot infer single-unit order for macro {name} at "
                 f"{location.describe()}. Definitions or undefinitions at {paths}. "
@@ -340,7 +342,7 @@ def _verify_design(original: CompiledInputs, result: CompiledInputs) -> None:
         if before_syntax.get(path) != after_syntax.get(path)
     ]
     if changed:
-        paths = ", ".join(str(path) for path in changed[:3])
+        paths = ", ".join(map(source_location, changed[:3]))
         raise InvalidPackage(
             f"The inferred single-unit order changes active syntax in {paths}. "
             "Set the order explicitly."
@@ -427,7 +429,7 @@ def _verify_header_roles(
     sources: SourceList, original: CompiledInputs, final: CompiledInputs, removed: set[Path]
 ) -> None:
     if missing := removed - active_includes(final):
-        paths = ", ".join(map(str, sorted(missing)))
+        paths = ", ".join(map(source_location, sorted(missing)))
         raise InvalidPackage(
             f"Single-unit ordering could not confirm textual inclusion of {paths}. "
             "List standalone headers explicitly."

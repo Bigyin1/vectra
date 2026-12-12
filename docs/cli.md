@@ -53,11 +53,18 @@ go to stderr, so stdout can be piped or redirected.
 vectra-stub-rtl --log-level debug --log-file vectra.log compile-inputs -t synth
 ```
 
-The CLI indents Vectra debug sections by four spaces per level. Enable
-indentation-based folding in your editor to collapse a component, File Set,
-compiler attempt, or list of paths. Final errors and operation summaries
-stay at the outer level. Conan keeps its own output format. For an RTL
-investigation, set `CONAN_LOG_LEVEL=warning` to reduce Conan progress output.
+The CLI prefixes top-level records with `vectra:` and indents nested sections
+by four spaces per level. Use indentation-based folding to collapse a component,
+File Set, compiler attempt, or list of paths. Final errors and operation
+summaries stay at the outer level.
+
+With `--log-file`, Vectra formats RTL source locations in both the log and
+stderr as local file links. In VS Code, Cmd+click on macOS or Ctrl+click on
+Linux and Windows opens `file:///work/rtl/top.sv#L12,7` at line 12, column 7.
+Open the log where the same absolute paths are accessible. Without
+`--log-file`, the terminal keeps the usual `path:line:column` format.
+YAML output and native tool diagnostics retain their original format.
+Set `CONAN_LOG_LEVEL=warning` to reduce Conan progress output.
 
 The log accumulates runs. Look for the latest `RTL resolution` timestamp
 and follow the [single-unit debugging guide](single-unit.md#debug-a-run).

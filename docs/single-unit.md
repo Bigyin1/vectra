@@ -39,20 +39,20 @@ example shows how to follow a macro from a failing use to its provider.
 
 ```text
 vectra: order_single_unit start ... target=synth tops=1 [top] files=2
-    vectra: Resolve header roles
-        vectra: Order attempt 0: files=2 reuse buffers=False vlibs=2
-            vectra: PySlang errors before omission filtering: 2
-                vectra: rtl/top.sv:2:12 DiagCode(UnknownDirective) ...
-    vectra: Resolve file order
-        vectra: Violated order constraints out of 1: 1
-            vectra: #2 before #1: macro WIDTH must be defined before use ...
-        vectra: Moved earlier: 1
-            vectra: rtl/width.sv #2 -> #1
-        vectra: Single-unit trial 1/4: reordering files
-        vectra: Order attempt 1: files=2 reuse buffers=False vlibs=2
+    Resolve header roles
+        Order attempt 0: files=2 reuse buffers=False vlibs=2
+            PySlang errors before omission filtering: 2
+                file:///work/rtl/top.sv#L2,12 DiagCode(UnknownDirective) ...
+    Resolve file order
+        Violated order constraints out of 1: 1
+            #2 before #1: macro WIDTH must be defined before use ...
+        Moved earlier: 1
+            file:///work/rtl/width.sv #2 -> #1
+        Single-unit trial 1/4: reordering files
+        Order attempt 1: files=2 reuse buffers=False vlibs=2
             ...
-        vectra: Single-unit errors after omission filtering: 0
-    vectra: Order accepted: retries=1/4 files=2 textual headers removed=0
+        Single-unit errors after omission filtering: 0
+    Order accepted: retries=1/4 files=2 textual headers removed=0
 vectra: order_single_unit finished in 16.8 ms
 ```
 

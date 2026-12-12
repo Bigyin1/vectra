@@ -5,6 +5,8 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from ...log_sections import source_location
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -196,10 +198,9 @@ class UnitReferences:
         if self.limitation:
             location, reason = self.limitation
             log.warning(
-                "Single-unit ordering may be incomplete for %s at %s:%d. "
+                "Single-unit ordering may be incomplete for %s at %s. "
                 "Check the order manually, especially for testbench code. "
                 "List affected files explicitly in sources.yaml.",
                 reason,
-                location.path,
-                location.line,
+                source_location(location.path, location.line),
             )
