@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from .._internal.rtl.single_unit.debug import operation
 from .._internal.rtl.single_unit.reduction import (
     SingleUnitReport,
     narrow_single_unit,
@@ -33,7 +34,8 @@ def order_single_unit(sources: SourceList) -> SourceList:
             "Single-unit ordering requires NetworkX. Install with pip install 'vectra[slang]'."
         ) from error
 
-    return order_inputs(sources)
+    with operation("order_single_unit", sources):
+        return order_inputs(sources)
 
 
 __all__ = ["SingleUnitReport", "narrow_single_unit", "order_single_unit", "validate_single_unit"]

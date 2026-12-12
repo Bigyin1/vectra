@@ -7,6 +7,8 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from ....api.errors import InvalidPackage
+from ...log_sections import section
+from . import debug
 from .compiler import compilation_errors, compile_sources, raw_errors, syntax_members
 from .snapshot import capture_single_unit
 
@@ -39,11 +41,12 @@ def validate_single_unit(sources: SourceList) -> SingleUnitReport:
     Filter unknown-module diagnostics for known black boxes and modules in
     unselected File Sets. Explicit exclusions may still cause compilation errors.
     """
-    driver, compilation = compile_sources(sources)
-    errors = compilation_errors(driver, compilation, sources)
-    if errors:
-        return SingleUnitReport(diagnostics=errors)
-    return _unused_inputs(sources, *_unused_paths(driver, compilation))
+    with debug.operation("validate_single_unit", sources):
+        driver, compilation = compile_sources(sources)
+        errors = compilation_errors(driver, compilation, sources)
+        if errors:
+            return SingleUnitReport(diagnostics=errors)
+        return _unused_inputs(sources, *_unused_paths(driver, compilation))
 
 
 def narrow_single_unit(sources: SourceList) -> SourceList:
@@ -53,27 +56,37 @@ def narrow_single_unit(sources: SourceList) -> SourceList:
     active design, log a warning and return the original list. Raise
     InvalidPackage if the original list fails validation.
     """
-    driver, compilation = compile_sources(sources)
-    errors = compilation_errors(driver, compilation, sources)
-    if errors:
-        diagnostics = "\n".join(errors)
-        raise InvalidPackage(f"Single-unit compilation failed\n{diagnostics}")
-    loaded, unused = _unused_paths(driver, compilation)
-    report = _unused_inputs(sources, loaded, unused)
-    if not (report.unused_files or report.unused_vlibs):
-        return sources
+    with debug.operation("narrow_single_unit", sources):
+        driver, compilation = compile_sources(sources)
+        errors = compilation_errors(driver, compilation, sources)
+        if errors:
+            diagnostics = "\n".join(errors)
+            raise InvalidPackage(f"Single-unit compilation failed\n{diagnostics}")
+        loaded, unused = _unused_paths(driver, compilation)
+        report = _unused_inputs(sources, loaded, unused)
+        if not (report.unused_files or report.unused_vlibs):
+            return sources
 
-    reduced = _without_unused(sources, report)
-    if reason := _check_reduction(driver, compilation, reduced, unused):
-        log.warning(
-            "Kept the original single-unit source list because the trial %s "
-            "(source files=%d, Verilog libraries=%d)",
-            reason,
+        reduced = _without_unused(sources, report)
+        with section(
+            log, "Checking reduction: files=%d vlibs=%d", len(reduced.files), len(reduced.vlibs)
+        ):
+            reason = _check_reduction(driver, compilation, reduced, unused)
+        if reason:
+            log.warning(
+                "Kept the original single-unit source list because the trial %s "
+                "(source files=%d, Verilog libraries=%d)",
+                reason,
+                len(report.unused_files),
+                len(report.unused_vlibs),
+            )
+            return sources
+        log.debug(
+            "Reduction accepted: removed files=%d vlibs=%d",
             len(report.unused_files),
             len(report.unused_vlibs),
         )
-        return sources
-    return reduced
+        return reduced
 
 
 def _without_unused(sources: SourceList, report: SingleUnitReport) -> SourceList:
@@ -175,7 +188,7 @@ def _unused_inputs(
     # Slang resolves symlinks. An external target can hide the directory
     # that supplied a cell, so keep the search path intact in that case.
     known_dirs = used_dirs.issubset(libraries.values())
-    return SingleUnitReport(
+    report = SingleUnitReport(
         unused_files=tuple(path for path, resolved in files.items() if resolved in candidates),
         unused_vlibs=tuple(
             path
@@ -184,3 +197,9 @@ def _unused_inputs(
             or (known_dirs and resolved.is_dir() and resolved not in used_dirs)
         ),
     )
+    if log.isEnabledFor(logging.DEBUG):
+        with section(log, "Library lookup: origins known=%s", known_dirs):
+            debug.listing("Used directories", sorted(used_dirs))
+            debug.listing("Unused file candidates", report.unused_files)
+            debug.listing("Unused vlib candidates", report.unused_vlibs)
+    return report

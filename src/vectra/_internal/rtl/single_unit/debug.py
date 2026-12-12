@@ -1,0 +1,180 @@
+"""Debug-only observations of the single-unit compiler and its ordering decisions."""
+
+from __future__ import annotations
+
+import logging
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from itertools import islice
+from platform import python_version
+from time import perf_counter
+from typing import TYPE_CHECKING
+
+from ....api.errors import InvalidPackage
+from ...log_sections import section
+
+if TYPE_CHECKING:
+    from collections.abc import Collection, Iterable, Iterator
+    from pathlib import Path
+
+    from pyslang import Diagnostic
+    from pyslang.driver import Driver
+
+    from ....api.rtl import SourceList, _OmittedFileset
+    from .compiler import CompiledInputs
+    from .macros import MacroInventory
+
+log = logging.getLogger("vectra.api.single_unit")
+_LIMIT = 12
+
+
+def preview(items: Collection[object]) -> str:
+    """Keep long lists bounded without losing counts or reordering suggestions."""
+    examples = ", ".join(map(str, islice(items, _LIMIT)))
+    if len(items) > _LIMIT:
+        examples += f", ... (+{len(items) - _LIMIT} more)"
+    return f"{len(items)} [{examples}]"
+
+
+def listing(title: str, items: Collection[object]) -> None:
+    """Give each file or ordering constraint its own line in a foldable group."""
+    with section(log, "%s: %d", title, len(items)):
+        for item in islice(items, _LIMIT):
+            log.debug("%s", item)
+        if len(items) > _LIMIT:
+            log.debug("... (+%d more)", len(items) - _LIMIT)
+
+
+@contextmanager
+def operation(name: str, sources: SourceList) -> Iterator[None]:
+    """Mark each public call, including calls made directly by a flow."""
+    if not log.isEnabledFor(logging.DEBUG):
+        yield
+        return
+    started = perf_counter()
+    try:
+        with section(
+            log,
+            "%s start %s Python=%s target=%s tops=%s files=%d",
+            name,
+            datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+            python_version(),
+            sources.target,
+            preview(sources.tops),
+            len(sources.files),
+        ):
+            _inputs(sources)
+            yield
+    except InvalidPackage as error:
+        log.debug(
+            "%s stopped after %.1f ms: %s",
+            name,
+            (perf_counter() - started) * 1000,
+            str(error).partition("\n")[0],
+        )
+        raise
+    except Exception:
+        log.debug("%s failed unexpectedly", name, exc_info=True)
+        raise
+    log.debug("%s finished in %.1f ms", name, (perf_counter() - started) * 1000)
+
+
+def _inputs(sources: SourceList) -> None:
+    with section(log, "Single-unit inputs"):
+        listing("Files", sources.files)
+        listing("Package files", sources.package_files)
+        listing("Include directories", sources.incdirs)
+        listing("Verilog libraries", sources.vlibs)
+        listing("Explicit exclusions", sources.excluded_files)
+        listing(
+            "Omitted File Sets",
+            [
+                f"{item.component}/{item.name} ({len(item.files)} files)"
+                for item in sources._omitted_filesets
+            ],
+        )
+        log.debug(
+            "Define names=%s blackboxes=%s",
+            preview([entry.partition("=")[0] for entry in sources.defines]),
+            preview(sources.blackboxes),
+        )
+
+
+def diagnostics(driver: Driver, errors: list[Diagnostic]) -> None:
+    """Summarize intermediate errors without dumping the HDL text for each attempt."""
+    manager = driver.sourceManager
+    with section(log, "PySlang errors before omission filtering: %d", len(errors)):
+        for error in errors[:_LIMIT]:
+            where = "<no location>"
+            if error.location and manager.getLineNumber(error.location):
+                loc = manager.getFileLoc(error.location)
+                path = manager.getFullPath(loc.buffer)
+                where = f"{path}:{manager.getLineNumber(loc)}:{manager.getColumnNumber(loc)}"
+            log.debug("%s %s %s", where, error.code, driver.diagEngine.formatMessage(error))
+
+
+def unknown_modules(
+    missing: set[str], blackboxes: set[str], omitted: dict[str, _OmittedFileset], target: str
+) -> None:
+    with section(log, "Unknown modules: %d", len(missing)):
+        log.debug("Blackboxed: %s", preview(sorted(missing & blackboxes)))
+        listing(
+            "Unselected",
+            [
+                f"{name} from {item.component}, File Set {item.name!r} (target {target})"
+                for name, item in sorted(omitted.items())
+            ],
+        )
+        log.debug("Unresolved: %s", preview(sorted(missing - blackboxes - omitted.keys())))
+
+
+def includes(compiled: CompiledInputs) -> None:
+    manager = compiled.driver.sourceManager
+    active = sum(compiled.includes.values())
+    with section(
+        log, "Include events: entered=%d skipped=%d", active, len(compiled.includes) - active
+    ):
+        for buffer, entered in islice(compiled.includes.items(), _LIMIT):
+            parent = manager.getFileLoc(manager.getIncludedFrom(buffer))
+            log.debug(
+                "%s:%d %s %s",
+                manager.getFullPath(parent.buffer),
+                manager.getLineNumber(parent),
+                "included" if entered else "skipped",
+                manager.getFullPath(buffer),
+            )
+
+
+def constraints(
+    inventory: MacroInventory, files: tuple[Path, ...], edges: Iterable[tuple[Path, Path, str]]
+) -> None:
+    if not log.isEnabledFor(logging.DEBUG):
+        return
+    log.debug(
+        "Macro analysis: read names=%d written names=%d shared=%d barriers=%s dynamic effects=%d",
+        len(inventory.reads),
+        len(inventory.writes),
+        len(inventory.shared_defines),
+        preview(sorted(inventory.barriers)),
+        len(inventory.unknown_effects),
+    )
+    positions = {path: i for i, path in enumerate(files, 1)}
+    unsatisfied = []
+    total = 0
+    for first, second, reason in edges:
+        total += 1
+        if positions[first] > positions[second]:
+            unsatisfied.append(f"#{positions[first]} before #{positions[second]}: {reason}")
+    listing(f"Violated order constraints out of {total}", unsatisfied)
+
+
+def changes(before: tuple[Path, ...], after: tuple[Path, ...]) -> None:
+    if not log.isEnabledFor(logging.DEBUG) or before == after:
+        return
+    positions = {path: i for i, path in enumerate(before, 1)}
+    moved = [
+        f"{path} #{positions[path]} -> #{i}"
+        for i, path in enumerate(after, 1)
+        if path in positions and positions[path] > i
+    ]
+    listing("Moved earlier", moved)

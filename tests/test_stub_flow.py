@@ -23,6 +23,7 @@ from tests.fixture_git import git_commit, git_repository, git_upstream, write_fi
 from tests.fixture_publication import publish, registry_refs
 from tests.helpers import locked_recipe, resolve_published, write_rtl_recipe
 from tests.operation_trace import trace_operations
+from tests.rtl_corpus.projects import materialize
 from tests.sandbox import Sandbox
 from vectra._internal.client import ConanClient
 from vectra._internal.publication import PackageInput
@@ -1214,6 +1215,8 @@ def test_rtl_flow_applies_vectra_configuration(
 
     assert result.exit_code == 0, (result.output, result.exception)
     assert "RTL build context for" in result.stderr
+    assert ("Promoting standalone header" in result.stderr) is (mode == "order")
+    assert ("Reduction accepted" in result.stderr) is (mode != "off")
     report = yaml.safe_load(result.stdout)
     expected = ["spare.sv", "top.sv"] if mode == "off" else ["types.svh", "top.sv"]
     assert [Path(path).name for path in report["files"]] == expected
@@ -1230,6 +1233,56 @@ def test_rtl_flow_applies_vectra_configuration(
     result = runner.invoke(stub_clis["rtl"], [*flags, "simulate", *args])
     assert result.exit_code == 0, (result.output, result.exception)
     assert json.loads(result.stdout)["testbenches"]["top"]["sources"] == expected
+
+
+def test_foldable_debug_log_preserves_failure_and_resets_indentation(
+    stub_clis: dict[str, Typer], tmp_path: Path
+) -> None:
+    pytest.importorskip("pyslang")
+    home = configured_home(tmp_path / "conan")
+    recipe = materialize("macro-cycle", tmp_path / "project")
+    locked_recipe(Catalog(home), recipe)
+    config = tmp_path / ".vectra.yaml"
+    config.write_text("experimental: {single_unit: order}\n", encoding="utf-8")
+    log = tmp_path / "vectra.log"
+    args = [
+        "--conan-home",
+        str(home),
+        "--config",
+        str(config),
+        "--log-level",
+        "debug",
+        "--log-file",
+        str(log),
+        "compile-inputs",
+        "--recipe",
+        str(recipe),
+        "-t",
+        "synth",
+    ]
+    runner = CliRunner()
+    result = runner.invoke(stub_clis["rtl"], args, env={"CONAN_LOG_LEVEL": "quiet"})
+
+    assert result.exit_code == 1, (result.output, result.exception)
+    assert result.stdout == ""
+    text = log.read_text(encoding="utf-8")
+    assert text == result.stderr
+    assert "\nvectra: RTL resolution:" in "\n" + text
+    assert "\nvectra: Resolve RTL components for fixture.macro-cycle" in text
+    assert "\n    vectra: RTL inputs for fixture.macro-cycle" in text
+    assert "\n        vectra: Resolving File Set 'rtl'" in text
+    assert "\nvectra: order_single_unit start" in text
+    assert "\n    vectra: Resolve header roles" in text
+    assert "\n        vectra: Order attempt 0" in text
+    assert "\n            vectra: Running PySlang" in text
+    assert "DiagCode(UnknownDirective)" in text
+    assert "\nvectra: order_single_unit stopped" in text
+    assert "\nError: Cycle in single-unit order" in text
+    assert all(term in text for term in ("DATA_WIDTH", "ADDR_WIDTH", "leaf.sv", "top.sv"))
+
+    again = runner.invoke(stub_clis["rtl"], args, env={"CONAN_LOG_LEVEL": "quiet"})
+    assert "\nvectra: RTL resolution:" in "\n" + again.stderr
+    assert log.read_text(encoding="utf-8") == text + again.stderr
 
 
 def test_compile_inputs_prints_the_target_as_yaml_in_compilation_order(

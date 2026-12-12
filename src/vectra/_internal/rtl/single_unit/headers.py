@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections import defaultdict
 from dataclasses import replace
 from itertools import chain
@@ -11,6 +12,7 @@ from ....api.errors import InvalidPackage
 from ....api.rtl import SourceOrderBlock
 from ..manifest import HEADER_SUFFIXES
 from ..package_order import order_sources, scan_source
+from .debug import listing, log, preview
 from .macros import scan_macros
 
 if TYPE_CHECKING:
@@ -90,9 +92,14 @@ def resolve_header_roles(
         return sources, original
     # A primary header's guard can hide its later textual inclusion in the
     # original compilation. Probe with the probable duplicates removed.
+    if log.isEnabledFor(logging.DEBUG):
+        listing("Testing standalone headers for textual inclusion", sorted(candidates))
     reduced = _without_headers(sources, candidates)
     trial = trials.retry(reduced, original, "checking textual includes")
     included = candidates & active_includes(trial)
+    if log.isEnabledFor(logging.DEBUG):
+        listing("Textually included headers", sorted(included))
+        listing("Retained standalone headers", sorted(candidates - included))
     if included == candidates:
         return reduced, trial
     if not included:
@@ -122,6 +129,9 @@ def discover_headers(sources: SourceList) -> tuple[SourceList, dict[Path, int]]:
             incdirs[directory] = None
             if not block.dependency and path not in owned:
                 candidates.setdefault(path, index)
+    if log.isEnabledFor(logging.DEBUG):
+        log.debug("Header discovery: candidates=%d", len(candidates))
+        listing("Effective include directories", incdirs)
     return replace(sources, incdirs=tuple(incdirs)), candidates
 
 
@@ -137,6 +147,13 @@ def _required_headers(
         path for block in source_blocks(sources) if not block.dependency for path in block.files
     }
     macros, packages = _missing_header_symbols(compilation, target_files)
+    if log.isEnabledFor(logging.DEBUG):
+        log.debug(
+            "Standalone header search: candidates=%d missing macros=%s packages=%s",
+            len(candidates),
+            preview(sorted(macros - inventory.writes.keys())),
+            preview(sorted(packages)),
+        )
     return _required_macro_headers(sources, candidates, macros - inventory.writes.keys()) | (
         _required_package_headers(candidates, packages)
     )
@@ -181,6 +198,7 @@ def _required_package_headers(candidates: tuple[Path, ...], packages: set[str]) 
                 f"Cannot infer a standalone header for package {name}. "
                 f"Multiple possible definitions in {paths}. List the required header explicitly."
             )
+        log.debug("Promoting standalone header %s for package %s", provider, name)
         required.add(provider)
     return required
 
@@ -201,6 +219,7 @@ def _required_macro_headers(
                 f"Multiple possible definitions in {paths}. List the required header explicitly."
             )
         if writes and writes[0].unconditional and writes[0].is_define:
+            log.debug("Promoting standalone header %s for macro %s", writes[0].location.owner, name)
             required.add(writes[0].location.owner)
     return required
 

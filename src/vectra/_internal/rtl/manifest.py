@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable, Iterable, Mapping, Set
 from contextlib import suppress
@@ -126,6 +127,9 @@ class FileSet(FileSelection):
                 raise InvalidPackage(f"{description}: {kind} {field!r} is missing")
             if value not in selector.cases:
                 raise InvalidPackage(f"{description}: {kind} {field!r} has no case for {value!r}")
+            logging.getLogger(__name__).debug(
+                "Selected case for %s: %s %s=%r", description, kind, field, value
+            )
             matching.append(selector.cases[value])
         return tuple(matching)
 

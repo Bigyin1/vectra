@@ -21,7 +21,60 @@ config = VectraConfig.load(Path(".vectra.yaml"))
 inputs = source_list(catalog, recipe, target="synth", config=config)
 ```
 
-The functions below let a flow run each operation directly.
+## Debug a run
+
+Use the same recipe, target, top and experimental mode as the failing flow.
+For example, with `experimental.single_unit` set to `order` in `.vectra.yaml`,
+run the following from the project directory.
+
+```sh
+CONAN_LOG_LEVEL=warning vectra-stub-rtl --log-level debug --log-file vectra.log \
+  compile-inputs --recipe conanfile.py -t synth > inputs.yaml
+```
+
+Open `vectra.log` with indentation-based folding. Start at the final error
+or the operation's `stopped` line and expand the preceding section. A failed
+intermediate compilation can be part of a successful repair. This shortened
+example shows how to follow a macro from a failing use to its provider.
+
+```text
+vectra: order_single_unit start ... target=synth tops=1 [top] files=2
+    vectra: Resolve header roles
+        vectra: Order attempt 0: files=2 reuse buffers=False vlibs=2
+            vectra: PySlang errors before omission filtering: 2
+                vectra: rtl/top.sv:2:12 DiagCode(UnknownDirective) ...
+    vectra: Resolve file order
+        vectra: Violated order constraints out of 1: 1
+            vectra: #2 before #1: macro WIDTH must be defined before use ...
+        vectra: Moved earlier: 1
+            vectra: rtl/width.sv #2 -> #1
+        vectra: Single-unit trial 1/4: reordering files
+        vectra: Order attempt 1: files=2 reuse buffers=False vlibs=2
+            ...
+        vectra: Single-unit errors after omission filtering: 0
+    vectra: Order accepted: retries=1/4 files=2 textual headers removed=0
+vectra: order_single_unit finished in 16.8 ms
+```
+
+- **Resolve RTL components** shows target fallback, dependency overrides,
+  selected cases and File Set counts. A literal path constrains file order.
+- **Resolve header roles** records include events, skipped headers and
+  standalone providers. Attempt 0 is the initial compilation.
+- **Resolve file order** shows unsatisfied dependencies, one-based positions
+  in that attempt, retries and the remaining errors. Check whether an
+  unknown module was blackboxed, came from an unselected File Set or
+  remained unresolved.
+- **narrow_single_unit** shows library lookup, removal candidates and the
+  outcome of recompiling the reduced list. A warning explains any fallback.
+
+The input preview prints define names and limits long lists to 12 examples.
+For a report, include the command, the Vectra revision, and the failing run
+from `RTL resolution` through the final diagnostic. Preserve the PySlang build,
+relative file order and line numbers. Review paths, context values, Conan
+messages and compiler excerpts for sensitive information before sharing.
+
+Python callers can enable the `vectra.api.single_unit` logger at `DEBUG` with
+their own logging handlers. The CLI supplies the indentation.
 
 ## Resolve the inputs
 

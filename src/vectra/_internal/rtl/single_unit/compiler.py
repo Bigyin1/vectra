@@ -8,7 +8,9 @@ from shlex import join
 from typing import TYPE_CHECKING
 
 from ....api.errors import InvalidPackage
+from ...log_sections import section
 from ..manifest import resolve_file
+from . import debug
 from .macros import MacroLocation, scan_macros
 
 if TYPE_CHECKING:
@@ -42,7 +44,10 @@ def compile_sources(
     if resolved_files is None:
         resolved_files = tuple(path.resolve() for path in sources.files)
     driver = _parse_sources(_arguments(sources, resolved_files), includes)
-    return driver, driver.createCompilation()
+    model = driver.createCompilation()
+    if includes is None and log.isEnabledFor(logging.DEBUG):
+        debug.diagnostics(driver, _error_diagnostics(model))
+    return driver, model
 
 
 def raw_errors(driver: Driver, compilation: Compilation) -> tuple[str, ...]:
@@ -51,6 +56,7 @@ def raw_errors(driver: Driver, compilation: Compilation) -> tuple[str, ...]:
 
 def _parse_sources(arguments: list[str], includes: dict[BufferID, bool] | None) -> Driver:
     try:
+        from pyslang import VersionInfo
         from pyslang.driver import CommandLineOptions, Driver
     except ImportError as error:
         raise InvalidPackage(
@@ -58,6 +64,7 @@ def _parse_sources(arguments: list[str], includes: dict[BufferID, bool] | None) 
             f"PySlang import failed: {error}"
         ) from error
 
+    log.debug("Running PySlang %s with a fresh driver", VersionInfo.getVersionString())
     options = CommandLineOptions()
     options.expandEnvVars = False
     options.ignoreProgramName = True
@@ -108,17 +115,12 @@ def compilation_errors(
     if missing:
         blackboxes = set(sources.blackboxes)
         omitted = _omitted_modules(driver, sources, missing - blackboxes)
-        if report_omissions:
-            for name, fileset in omitted.items():
-                log.debug(
-                    "Module %r is unavailable from unselected File Set %r in %s (target %s)",
-                    name,
-                    fileset.name,
-                    fileset.component,
-                    sources.target,
-                )
         allowed = blackboxes | omitted.keys()
         errors = [item for item in errors if _unknown_module(item) not in allowed]
+        if report_omissions and log.isEnabledFor(logging.DEBUG):
+            debug.unknown_modules(missing, blackboxes, omitted, sources.target)
+    if report_omissions:
+        log.debug("Single-unit errors after omission filtering: %d", len(errors))
     return _format_errors(driver, errors)
 
 
@@ -305,11 +307,27 @@ class OrderingTrials:
         files = tuple(self._paths[path] for path in sources.files)
         owners = dict(zip(files, sources.files, strict=True))
         # Library lookup depends on the new parse. Keep it under Slang's driver.
-        if previous is not None and not sources.vlibs and files:
-            return _reparse(previous, files, owners)
-        includes: dict[BufferID, bool] = {}
-        driver, model = compile_sources(sources, resolved_files=files, includes=includes)
-        return CompiledInputs(driver, model, owners, driver.sourceManager.getAllBuffers(), includes)
+        reuse = previous is not None and not sources.vlibs and bool(files)
+        with section(
+            log,
+            "Order attempt %d: files=%d reuse buffers=%s vlibs=%d",
+            self.count,
+            len(files),
+            reuse,
+            len(sources.vlibs),
+        ):
+            if previous is not None and reuse:
+                compiled = _reparse(previous, files, owners)
+            else:
+                includes: dict[BufferID, bool] = {}
+                driver, model = compile_sources(sources, resolved_files=files, includes=includes)
+                compiled = CompiledInputs(
+                    driver, model, owners, driver.sourceManager.getAllBuffers(), includes
+                )
+            if log.isEnabledFor(logging.DEBUG):
+                debug.diagnostics(compiled.driver, _error_diagnostics(compiled.model))
+                debug.includes(compiled)
+        return compiled
 
     def retry(self, sources: SourceList, previous: CompiledInputs, action: str) -> CompiledInputs:
         if self.count >= self.limit:

@@ -10,6 +10,8 @@ from typing import TYPE_CHECKING
 import networkx as nx  # type: ignore[import-untyped]
 
 from ....api.errors import InvalidPackage
+from ...log_sections import section
+from . import debug
 from .compiler import OrderingTrials, compilation_errors, raw_errors, syntax_members
 from .headers import (
     active_includes,
@@ -285,6 +287,7 @@ def _required_macros(sources: SourceList, inventory: MacroInventory) -> dict[_Ma
 
 def _report_ambiguity(interactions: list[_MacroInteraction]) -> None:
     if interactions:
+        debug.log.debug("Unresolved macro interactions: %d", len(interactions))
         name, first, second = interactions[0]
         raise InvalidPackage(
             f"Ambiguous single-unit order for macro {name} between "
@@ -326,6 +329,7 @@ def _syntax_by_file(snapshot: SingleUnitSnapshot) -> dict[Path, list[bytes]]:
 
 
 def _verify_design(original: CompiledInputs, result: CompiledInputs) -> None:
+    debug.log.debug("Checking reordered design against the original compilation")
     before = capture_single_unit(original.driver, original.model, buffers=original.buffers)
     after = capture_single_unit(result.driver, result.model, buffers=result.buffers)
     before_syntax = _syntax_by_file(before)
@@ -373,6 +377,8 @@ def _prepare_header_order(
         inventory = scan_macros(sources)
         literals = {path for block in sources._order for path in block.explicit}
         authored = _Ordering(sources, inventory.barriers - literals).files_in_order()
+        debug.log.debug("Restoring literal file order after overlapping globs")
+        debug.changes(sources.files, authored)
         sources = with_order(sources, authored)
         original = trials.compile(sources)
     else:
@@ -390,21 +396,30 @@ def _prepare_header_order(
 def order_inputs(sources: SourceList) -> SourceList:
     """Resolve and verify a single-unit order without searching permutations."""
     trials = OrderingTrials()
-    sources, original, inventory = _prepare_header_order(sources, trials)
-    selected, compiled = resolve_header_roles(sources, original, trials)
+    with section(debug.log, "Resolve header roles"):
+        sources, original, inventory = _prepare_header_order(sources, trials)
+        selected, compiled = resolve_header_roles(sources, original, trials)
     removed = set(sources.files) - set(selected.files)
     if removed:
         inventory = compiled.macros(selected)
 
-    result, final = _repair_inputs(
-        selected,
-        compiled,
-        inventory,
-        _required_macros(selected, inventory),
-        trials=trials,
-    )
+    with section(debug.log, "Resolve file order"):
+        result, final = _repair_inputs(
+            selected,
+            compiled,
+            inventory,
+            _required_macros(selected, inventory),
+            trials=trials,
+        )
     if removed:
         _verify_header_roles(sources, original, final, removed)
+    debug.log.debug(
+        "Order accepted: retries=%d/%d files=%d textual headers removed=%d",
+        trials.count,
+        trials.limit,
+        len(result.files),
+        len(removed),
+    )
     return result
 
 
@@ -432,6 +447,7 @@ def _repair_inputs(
     baseline_errors = compilation_errors(
         original.driver, original.model, sources, report_omissions=False
     )
+    debug.log.debug("Ordering baseline: %d errors after omission filtering", len(baseline_errors))
     interactions = _macro_interactions(inventory)
     current, compiled = sources, original
     tried = {sources.files}
@@ -486,7 +502,9 @@ def _order_trial(
             references.note_limit(after, f"a forward reference to {name}")
         else:
             ordering.add(_Edge(before, after, f"$unit declaration {name} before use"))
+    debug.constraints(inventory, sources.files, ordering.graph.edges(data="reason"))
     ordered = ordering.files_in_order()
+    debug.changes(sources.files, ordered)
     if ordered == sources.files:
         references.warn_if_incomplete()
     return ordered, ambiguous

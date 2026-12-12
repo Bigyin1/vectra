@@ -11,6 +11,7 @@ from typing import Annotated, TextIO, cast
 import typer
 from rich.console import Console
 
+from .._internal.log_sections import cli_message
 from .._internal.rtl.report import source_list_yaml
 from ..api.catalog import Catalog
 from ..api.config import CONFIG_FILENAME, LogLevel, VectraConfig, _verbosity
@@ -30,7 +31,7 @@ _DEFAULT_CONFIG = VectraConfig()
 
 class _CliLogHandler(logging.Handler):
     def emit(self, record: logging.LogRecord) -> None:
-        typer.echo(f"vectra: {record.getMessage()}", err=True)
+        typer.echo(cli_message(self.format(record)), err=True)
 
 
 _CLI_LOG_HANDLER = _CliLogHandler()

@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -274,7 +276,16 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
 @contextmanager
 def _source_options(config: VectraConfig | None, single_unit: bool) -> Iterator[bool]:
     with config._logging() if config is not None else nullcontext():
-        yield single_unit or (config is not None and config.uses_single_unit)
+        enabled = single_unit or (config is not None and config.uses_single_unit)
+        log = logging.getLogger(__name__)
+        if log.isEnabledFor(logging.DEBUG):
+            log.debug(
+                "RTL resolution: %s single_unit=%s experimental.single_unit=%s",
+                datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+                enabled,
+                config.experimental.single_unit.value if config is not None else "off",
+            )
+        yield enabled
 
 
 def _prepare_sources(sources: SourceList, config: VectraConfig | None) -> SourceList:

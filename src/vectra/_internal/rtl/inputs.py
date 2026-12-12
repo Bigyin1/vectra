@@ -17,6 +17,7 @@ from ...api.recipes import RtlRecipe
 from ...api.records import Record, Ref
 from ...api.rtl import SourceList, SourceOrderBlock, _OmittedFileset
 from ..dependency_graph import Graph
+from ..log_sections import section
 from .manifest import (
     HDL_SUFFIXES,
     PACKAGED_SOURCES_MANIFEST,
@@ -113,8 +114,9 @@ def _collect_sources(  # noqa: PLR0913 - Separate graph, target and compiler inp
         if recipe is None
         else _working_sources(recipe, target)
     )
-    selections = _select_sources(graph, materialized, root)
-    sources = _merge_sources(graph, selections, macros, context, single_unit=single_unit)
+    with section(log, "Resolve RTL components for %s", graph.root_ref):
+        selections = _select_sources(graph, materialized, root)
+        sources = _merge_sources(graph, selections, macros, context, single_unit=single_unit)
     if single_unit and exclude_macros:
         sources = replace(sources, blackboxes=_macro_blackboxes(graph, macros))
     log.info(
@@ -138,10 +140,19 @@ def _select_sources(
         selected = (
             root if ref == graph.root_ref else _declared_sources(graph, materialized[ref], target)
         )
-        selections[ref] = selected
-        _request_dependency_targets(
-            graph, ref, selected.configuration, requests, materialized=materialized
-        )
+        with section(
+            log,
+            "RTL component %s: root=%s requested=%s selected=%s dependency default=%s",
+            ref,
+            selected.root,
+            selected.target or RtlTarget.DEFAULT,
+            selected.configuration.name,
+            selected.configuration.dependency_default,
+        ):
+            selections[ref] = selected
+            _request_dependency_targets(
+                graph, ref, selected.configuration, requests, materialized=materialized
+            )
     return dict(reversed(selections.items()))
 
 
@@ -162,6 +173,13 @@ def _request_dependency_targets(
         if child not in materialized:
             continue
         requested = overrides.get(name, selection.dependency_default)
+        log.debug(
+            "RTL dependency %s -> %s: target=%s override=%s",
+            parent,
+            child,
+            requested,
+            name in overrides,
+        )
         previous, requester = requests.setdefault(child, (requested, parent))
         if previous != requested:
             raise InvalidPackage(
@@ -181,16 +199,20 @@ def _merge_sources(
     project = selections[graph.root_ref]
     resolved = {}
     for ref, selection in selections.items():
-        log.debug(
+        with section(
+            log,
             "RTL inputs for %s: target %s, file sets %s",
             ref,
             selection.configuration.name,
             ", ".join(selection.configuration.filesets),
-        )
-        sources = selection.resolve(ref, graph.options(ref), context, single_unit=single_unit)
-        if selection.fixed_top is not None or selection.configuration.definition.tops is not None:
-            validate_tops(sources, ref, selection.root / SOURCES_MANIFEST)
-        resolved[ref] = sources
+        ):
+            sources = selection.resolve(ref, graph.options(ref), context, single_unit=single_unit)
+            if (
+                selection.fixed_top is not None
+                or selection.configuration.definition.tops is not None
+            ):
+                validate_tops(sources, ref, selection.root / SOURCES_MANIFEST)
+            resolved[ref] = sources
     blocks = resolved.values()
     files = dict.fromkeys(path for block in blocks for path in block.files)
     libraries = dict.fromkeys(path for block in blocks for path in block.vlibs)
@@ -394,6 +416,7 @@ class _SourceSelection:
     def resolve(
         self, ref: Ref, options: Mapping[str, str], context: BuildContext, *, single_unit: bool
     ) -> SourceList:
+        log.debug("Preparing source variables for %s in %s", ref, self.root)
         paths = SourcePaths(self.root, self._source_variables())
         inputs = self._inputs(paths, ref, options, context, single_unit=single_unit)
         files = tuple(dict.fromkeys(file for item in inputs.values() for file in item.files))
@@ -439,11 +462,22 @@ class _SourceSelection:
             return {"rtl": resolve_fileset(paths, models, ())}
         result = {}
         for name in self.configuration.filesets:
-            definition = self.manifest.filesets[name]
-            selectors = definition.selected(options, context, f"{ref}, File Set {name!r}")
-            result[name] = resolve_fileset(
-                paths, definition, selectors, name=name, single_unit=single_unit
-            )
+            with section(log, "Resolving File Set %r in %s", name, ref):
+                definition = self.manifest.filesets[name]
+                selectors = definition.selected(options, context, f"{ref}, File Set {name!r}")
+                item = resolve_fileset(
+                    paths, definition, selectors, name=name, single_unit=single_unit
+                )
+                result[name] = item
+                log.debug(
+                    "Files=%d literal=%d exclusions=%d incdirs=%d header search=%s vlibs=%d",
+                    len(item.files),
+                    len(item.explicit_files),
+                    len(item.excluded_files),
+                    len(item.incdirs),
+                    item.header_search is not None,
+                    len(item.vlibs),
+                )
         return result
 
     def _unselected_filesets(
