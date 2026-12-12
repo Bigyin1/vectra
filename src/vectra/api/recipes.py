@@ -328,14 +328,13 @@ class RtlRecipe(PackageRecipe):
         data = super()._package_payload(payload)
         if isinstance(data, Mapping) and "rtl" in data:
             raise InvalidPackage("RtlRecipe reserves the 'rtl' payload field for sources.yaml")
-        sources = self._release_sources()
-        top = self._release_top(sources)
-        return {**cast(Mapping[str, JSON], data), "rtl": {"top": top}} if top else data
-
-    def _release_top(self, sources: SourcesManifest) -> str | None:
         kind = self.component_kind
         if kind is None or not kind.is_macro:
-            return None
+            return data
+        return {**cast(Mapping[str, JSON], data), "rtl": {"top": self._release_top()}}
+
+    def _release_top(self) -> str:
+        sources = self._release_sources()
         tops = {
             top
             for name in (RtlTarget.SYNTH, RtlTarget.FPGA, RtlTarget.VERIF)

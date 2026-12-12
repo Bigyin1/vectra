@@ -422,26 +422,54 @@ def test_rtl_lint_skips_ignored_checkout_content_and_identifies_an_unmatched_glo
 
 
 @pytest.mark.conan_remote
-def test_rtl_publish_rejects_broken_soft_ip_sources_before_export(
-    stub_clis: dict[str, Typer], conan_server: LocalServer, tmp_path: Path
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("SOFT_IP", "filesets: {rtl: {add: [missing.sv]}}", "missing.sv"),
+        ("SOFT_IP", "filesets: {}", "Unknown File Sets"),
+        ("HARD_MACRO", "filesets: {rtl: {add: [top.sv]}}", "unknown module 'absent'"),
+    ],
+)
+def test_rtl_publish_leaves_source_checks_to_ci(
+    stub_clis: dict[str, Typer],
+    conan_server: LocalServer,
+    tmp_path: Path,
+    case: tuple[str, str, str],
 ) -> None:
+    kind, manifest, diagnostic = case
     home = conan_server.configure(tmp_path / "conan")
-    recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.missing/1.0"))
-    recipe.with_name("sources.yaml").write_text(
-        "filesets: {rtl: {add: [missing.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
+    recipe = write_rtl_recipe(
+        tmp_path / "project",
+        Ref("demo.release/1.0"),
+        f"    component_kind = ComponentKind.{kind}\n",
+    )
+    write_files(
+        recipe.parent,
+        {
+            "sources.yaml": f"{manifest}\ntargets: {{default: {{filesets: [rtl], tops: [top]}}}}\n",
+            "top.sv": "module top; absent u(); endmodule\n",
+        },
     )
     git_repository(recipe.parent)
     git_upstream(recipe.parent, tmp_path / "origin.git")
     locked_recipe(Catalog(home), recipe, commit=True)
+    args = ["--conan-home", str(home), "--log-level", "debug"]
+    check = CliRunner().invoke(stub_clis["rtl"], [*args, "lint", "--recipe", str(recipe)])
+    assert check.exit_code == 1, (check.output, check.exception)
+    assert diagnostic in check.stderr
 
     with trace_operations() as trace:
-        result = CliRunner().invoke(
-            stub_clis["rtl"], ["--conan-home", str(home), "publish", str(recipe)]
-        )
-    assert result.exit_code == 1, (result.output, result.exception)
-    assert "Missing source path" in result.stderr
-    assert "missing.sv" in result.stderr
-    assert not {"export-pkg", "upload"}.intersection(command[0] for command in trace.commands)
+        result = CliRunner().invoke(stub_clis["rtl"], [*args, "publish", str(recipe)])
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert "RTL resolution:" not in result.stderr
+    commands = {command[0] for command in trace.commands}
+    assert {"export-pkg", "upload"} <= commands
+    assert commands.isdisjoint({"graph", "install", "build", "create", "test"})
+    record = json.loads(result.stdout)
+    assert record["ref"]["revision"]
+    assert record["has_source"]
+    if kind == "HARD_MACRO":
+        assert record["payload"]["rtl"] == {"top": "top"}
 
 
 @pytest.mark.conan_remote

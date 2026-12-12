@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
 from vectra.api.recipes import RtlRecipe
-from vectra.api.records import ComponentKind, Record
+from vectra.api.records import Record
 from vectra.api.rtl import BuildContext, RtlTarget, SourceList, source_list, testbench_sources
 
 from ..be.packages import MacroLayout, macro_layouts
@@ -61,14 +61,6 @@ class RtlContext:
     def publish(self) -> Record:
         """Publish the primary package with its selected dependencies."""
         recipe = self._recipe
-        kind = recipe.component_kind
-        target = None
-        if kind is not None and kind.is_macro:
-            target = RtlTarget.SYNTH
-        elif kind is ComponentKind.SOFT_IP and recipe.track_sources:
-            target = RtlTarget.DEFAULT
-        if target is not None:
-            self.sources(target=target)
         external = (
             recipe.external_names if isinstance(recipe, PhysicalComponentRecipe) else frozenset()
         )
