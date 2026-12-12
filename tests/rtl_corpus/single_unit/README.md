@@ -48,6 +48,9 @@ in the benchmark JSON for comparisons on equivalent machines.
 
 Run `uv run --frozen pytest tests/test_single_unit_projects.py`.
 
+- [unit-scope](unit-scope) puts a testbench before its classes, typedef,
+  function and task. Compare automatic ordering with a parameterized class
+  and with an explicit order that keeps a forward reference.
 - [duplicate-definitions](duplicate-definitions) declares a module and a
   package twice under `SECOND`. Both conflicts must fail before narrowing,
   even when the selected top uses neither definition.

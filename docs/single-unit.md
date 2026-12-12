@@ -128,6 +128,16 @@ resolved values.
   require the package source to precede the consumer. This applies to
   port types and to references inside included headers. A package
   declaration alone does not make its members visible without qualification.
+- For declarations outside modules and packages (`$unit`), Vectra follows
+  simple class inheritance, direct variable and argument types, and calls
+  to functions, tasks and class methods that PySlang binds. It keeps an
+  existing constraint if a forward reference conflicts with it.
+  Parameterized classes, unresolved bases, method prototypes, forward
+  declarations, mutual references and imports at unit scope can require
+  manual ordering. Vectra warns once per ordering run when
+  it encounters these cases or a conflicting constraint. Check the indicated
+  location and list the affected files explicitly. The warning does not
+  suppress compilation errors or guarantee detection of every dependency.
 - The relative order of literal paths in `add` is required. This also
   applies if a preceding glob already found the same path. For a list
   assembled directly in Python, the supplied sequence is also required.

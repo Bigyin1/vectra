@@ -21,6 +21,7 @@ from .headers import (
 )
 from .macros import MacroLocation, scan_macros
 from .snapshot import capture_single_unit
+from .unit_scope import UnitReferences
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -468,7 +469,21 @@ def _order_trial(
         if (second.conditional or (name, first.owner, second.owner) not in repairs)
         and not ordering.constrained(first.owner, second.owner)
     ]
-    return ordering.files_in_order(), ambiguous
+    references = UnitReferences(compiled)
+    for (first, second), (before, after, name) in references.edges.items():
+        # A forward reference may be legal. Never override a required order for it.
+        if (second, first) in references.edges:
+            references.note_limit(after, "mutual references")
+        elif ordering.regions[first] > ordering.regions[second] or nx.has_path(
+            ordering.graph, second, first
+        ):
+            references.note_limit(after, f"a forward reference to {name}")
+        else:
+            ordering.add(_Edge(before, after, f"$unit declaration {name} before use"))
+    ordered = ordering.files_in_order()
+    if ordered == sources.files:
+        references.warn_if_incomplete()
+    return ordered, ambiguous
 
 
 def _check_result(

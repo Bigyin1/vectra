@@ -127,10 +127,13 @@ def test_unavailable_testbench_header_cannot_supply_macro(tmp_path: Path, target
 
 
 @pytest.mark.parametrize("target", ["local", "unit"])
-def test_visible_import_allows_unqualified_port_type(tmp_path: Path, target: str) -> None:
+def test_visible_import_allows_unqualified_port_type(
+    tmp_path: Path, target: str, caplog: pytest.LogCaptureFixture
+) -> None:
     inputs = resolve(tmp_path, "scoped-port", target)
     assert order_single_unit(inputs) == inputs
     assert not validate_single_unit(inputs).diagnostics
+    assert ("compilation-unit import" in caplog.text) == (target == "unit")
 
 
 @pytest.mark.parametrize("target", ["bare", "other"])
@@ -216,3 +219,40 @@ def test_inactive_duplicate_definitions_are_ignored(tmp_path: Path) -> None:
     assert not validate_single_unit(inputs).diagnostics
     assert order_single_unit(inputs) == inputs
     assert not validate_single_unit(narrow_single_unit(inputs)).diagnostics
+
+
+def test_direct_unit_references(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    inputs = resolve(tmp_path, "unit-scope", "sim")
+    assert inputs.files[0].stem == "a_tb"
+    ordered = order_single_unit(inputs)
+    names = [path.stem for path in ordered.files]
+    assert names.index("y_increment") < names.index("c_base") < names.index("b_driver")
+    assert names.index("x_types") < names.index("b_driver") < names.index("a_tb")
+    assert names.index("z_task") < names.index("a_tb")
+    assert names.index("z_helpers") < names.index("a_tb")
+    assert not validate_single_unit(ordered).diagnostics
+    assert "ordering may be incomplete" not in caplog.text
+
+
+@pytest.mark.parametrize(("target", "filename"), [("generic", "generic.sv"), ("locked", "a_tb.sv")])
+def test_unit_order_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, target: str, filename: str
+) -> None:
+    inputs = resolve(tmp_path, "unit-scope", target)
+    ordered = order_single_unit(inputs)
+    assert ordered.files != inputs.files
+    if target == "locked":
+        names = [path.stem for path in ordered.files]
+        assert names.index("a_tb") < names.index("z_helpers")
+    assert caplog.text.count("ordering may be incomplete") == 1
+    assert filename in caplog.text
+    assert "sources.yaml" in caplog.text
+
+
+def test_mutual_class_references_keep_compiler_errors(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    inputs = resolve(tmp_path, "unit-scope", "mutual")
+    with pytest.raises(InvalidPackage, match="used before its declaration"):
+        order_single_unit(inputs)
+    assert "mutual references" in caplog.text
