@@ -100,24 +100,15 @@ def test_explicit_order_compiles(tmp_path: Path, name: str) -> None:
     assert not validate_single_unit(inputs).diagnostics
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=InvalidPackage,
-    reason="Repeated inclusion of a guarded macro is reported as conflicting definitions",
-)
 def test_shared_guarded_header_has_one_definition(tmp_path: Path) -> None:
     inputs = resolve(tmp_path, "shared-header")
     assert not validate_single_unit(inputs).diagnostics
     assert order_single_unit(inputs) == inputs
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason="Package references in port types do not create an order edge",
-)
-def test_package_precedes_scoped_port_type(tmp_path: Path) -> None:
-    inputs = resolve(tmp_path, "scoped-port")
+@pytest.mark.parametrize("target", ["synth", "included"])
+def test_package_precedes_scoped_port_type(tmp_path: Path, target: str) -> None:
+    inputs = resolve(tmp_path, "scoped-port", target)
     ordered = order_single_unit(inputs)
     assert [path.name for path in ordered.files] == ["types_pkg.sv", "top.sv"]
 
@@ -127,20 +118,7 @@ def test_selected_testbench_header_supplies_macro(tmp_path: Path) -> None:
     assert [path.name for path in order_single_unit(inputs).files] == ["overrides.svh", "top.sv"]
 
 
-@pytest.mark.parametrize(
-    "target",
-    [
-        "restricted",
-        pytest.param(
-            "synth",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=pytest.fail.Exception,
-                reason="Automatic discovery promotes headers from unselected File Sets",
-            ),
-        ),
-    ],
-)
+@pytest.mark.parametrize("target", ["restricted", "synth"])
 def test_unavailable_testbench_header_cannot_supply_macro(tmp_path: Path, target: str) -> None:
     inputs = resolve(tmp_path, "selection", target)
     with pytest.raises(InvalidPackage, match="BUS_WIDTH"):
@@ -161,3 +139,29 @@ def test_single_unit_does_not_import_package_members_implicitly(
     inputs = resolve(tmp_path, "scoped-port", target)
     with pytest.raises(InvalidPackage, match="undeclared identifier 'word_t'"):
         order_single_unit(inputs)
+
+
+@pytest.mark.parametrize("target", ["early", "reset"])
+def test_shared_define_does_not_hide_order_sensitive_access(tmp_path: Path, target: str) -> None:
+    inputs = resolve(tmp_path, "shared-header", target)
+    with pytest.raises(InvalidPackage, match="Ambiguous single-unit order for macro WIDTH"):
+        order_single_unit(inputs)
+
+
+def test_inactive_package_name_and_class_scope_do_not_constrain_order(tmp_path: Path) -> None:
+    inputs = resolve(tmp_path, "scoped-port", "inactive")
+    ordered = order_single_unit(inputs)
+    assert ordered.files == inputs.files
+    assert not validate_single_unit(ordered).diagnostics
+
+
+def test_inactive_include_does_not_hide_later_unconditional_include(tmp_path: Path) -> None:
+    from vectra._internal.rtl.single_unit.macros import scan_macros
+
+    inputs = resolve(tmp_path, "shared-header", "guarded")
+    inventory = scan_macros(inputs)
+    assert order_single_unit(inputs) == inputs
+    assert {write.location.owner.name for write in inventory.writes["WIDTH"]} == {
+        "conditional.sv",
+        "top.sv",
+    }

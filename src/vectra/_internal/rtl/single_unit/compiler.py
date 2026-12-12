@@ -25,14 +25,18 @@ if TYPE_CHECKING:
 log = logging.getLogger("vectra.api.single_unit")
 
 
-def compile_sources(sources: SourceList) -> tuple[Driver, Compilation]:
+def compile_sources(
+    sources: SourceList, *, resolved_files: tuple[Path, ...] | None = None
+) -> tuple[Driver, Compilation]:
     if not sources.tops:
         raise InvalidPackage(
             "Single-unit validation requires at least one top. Select a top first."
         )
     if not sources.files and not sources.vlibs:
         raise InvalidPackage("Single-unit validation requires HDL sources or Verilog libraries.")
-    driver = _parse_sources(sources)
+    if resolved_files is None:
+        resolved_files = tuple(path.resolve() for path in sources.files)
+    driver = _parse_sources(_arguments(sources, resolved_files))
     return driver, driver.createCompilation()
 
 
@@ -40,7 +44,7 @@ def raw_errors(driver: Driver, compilation: Compilation) -> tuple[str, ...]:
     return tuple(sorted(_format_errors(driver, _error_diagnostics(compilation))))
 
 
-def _parse_sources(sources: SourceList) -> Driver:
+def _parse_sources(arguments: list[str]) -> Driver:
     try:
         from pyslang.driver import CommandLineOptions, Driver
     except ImportError as error:
@@ -54,10 +58,7 @@ def _parse_sources(sources: SourceList) -> Driver:
     options.ignoreProgramName = True
     driver = Driver()
     driver.addStandardArgs()
-    if (
-        not driver.parseCommandLine(join(_arguments(sources)), options)
-        or not driver.processOptions()
-    ):
+    if not driver.parseCommandLine(join(arguments), options) or not driver.processOptions():
         raise InvalidPackage("PySlang could not configure single-unit compilation")
     if not driver.parseAllSources():
         details = "\n".join(driver.sourceLoader.errors)
@@ -65,7 +66,7 @@ def _parse_sources(sources: SourceList) -> Driver:
     return driver
 
 
-def _arguments(sources: SourceList) -> list[str]:
+def _arguments(sources: SourceList, resolved_files: tuple[Path, ...]) -> list[str]:
     arguments = ["--single-unit"]
     for top in sources.tops:
         arguments.extend(("--top", top))
@@ -74,13 +75,13 @@ def _arguments(sources: SourceList) -> list[str]:
     for directory in sources.incdirs:
         arguments.extend(("-I", str(directory.resolve())))
     for library in sources.vlibs:
-        arguments.extend(("-y" if library.is_dir() else "-v", _driver_path(library)))
-    arguments.extend(_driver_path(path) for path in sources.files)
+        arguments.extend(("-y" if library.is_dir() else "-v", _driver_path(library.resolve())))
+    arguments.extend(_driver_path(path) for path in resolved_files)
     return arguments
 
 
 def _driver_path(path: Path) -> str:
-    absolute = str(path.resolve())
+    absolute = str(path)
     if "*" in absolute or "?" in absolute:
         # Slang treats literal wildcard characters in its file arguments as glob patterns.
         raise InvalidPackage(f"PySlang cannot pass this path literally: {absolute}")
@@ -201,6 +202,34 @@ class CompiledInputs:
         return MacroLocation(owner_path, path, manager.getLineNumber(original))
 
 
-def compile_inputs(sources: SourceList) -> CompiledInputs:
-    driver, compilation = compile_sources(sources)
-    return CompiledInputs(driver, compilation, {path.resolve(): path for path in sources.files})
+class OrderingTrials:
+    """Share a retry limit and resolved input paths across one ordering run."""
+
+    limit = 4
+
+    def __init__(self) -> None:
+        self.count = 0
+        self._paths: dict[Path, Path] = {}
+
+    def compile(self, sources: SourceList) -> CompiledInputs:
+        for path in sources.files:
+            if path not in self._paths:
+                self._paths[path] = path.resolve()
+        files = tuple(self._paths[path] for path in sources.files)
+        driver, model = compile_sources(sources, resolved_files=files)
+        return CompiledInputs(driver, model, dict(zip(files, sources.files, strict=True)))
+
+    def retry(self, sources: SourceList, previous: CompiledInputs, action: str) -> CompiledInputs:
+        if self.count >= self.limit:
+            diagnostics = compilation_errors(
+                previous.driver, previous.model, sources, report_omissions=False
+            )
+            message = (
+                f"Single-unit ordering reached the limit of {self.count} trials after the "
+                f"initial compilation. Another trial is needed for {action}. "
+                "List the required headers and file order explicitly in sources.yaml."
+            )
+            raise InvalidPackage("\n".join((message, *diagnostics)))
+        self.count += 1
+        log.debug("Single-unit trial %d/%d: %s", self.count, self.limit, action)
+        return self.compile(sources)

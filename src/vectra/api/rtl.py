@@ -38,6 +38,7 @@ class _OmittedFileset:
     component: Ref
     name: str
     files: tuple[Path, ...]
+    directories: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)

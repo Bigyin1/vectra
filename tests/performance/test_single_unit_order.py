@@ -26,6 +26,13 @@ def _measure(
     # Count calls across the Python/Slang boundary in a separate warm-up.
     read_header = SourceManager.readHeader
     lookups = 0
+    line_number = SourceManager.getLineNumber
+    locations = 0
+
+    def counted_location(*args: object, **kwargs: object) -> object:
+        nonlocal locations
+        locations += 1
+        return line_number(*args, **kwargs)
 
     def counted_lookup(*args: object, **kwargs: object) -> object:
         nonlocal lookups
@@ -35,6 +42,7 @@ def _measure(
     with (
         patch("pyslang.driver.Driver", wraps=Driver) as driver,
         patch.object(SourceManager, "readHeader", counted_lookup),
+        patch.object(SourceManager, "getLineNumber", counted_location),
     ):
         expected = order_single_unit(inputs)
     assert 1 <= driver.call_count <= max_compilations
@@ -45,6 +53,7 @@ def _measure(
         output_files=len(expected.files),
         compilations=driver.call_count,
         header_lookups=lookups,
+        location_lookups=locations,
     )
     ordered: SourceList = benchmark.pedantic(order_single_unit, args=(inputs,), rounds=5)
     assert ordered == expected
@@ -107,7 +116,7 @@ def test_reverse_package_chain(benchmark: BenchmarkFixture, tmp_path: Path, dept
 
 
 @pytest.mark.benchmark(group="single-unit-guarded-includes")
-@pytest.mark.parametrize("depth", [3, 6, 9])
+@pytest.mark.parametrize("depth", [3, 6, 9, 20])
 def test_guarded_include_diamonds(benchmark: BenchmarkFixture, tmp_path: Path, depth: int) -> None:
     # At every level two different headers share the next guarded header.
     inputs = resolve(tmp_path, "guarded-includes", size=depth)
@@ -116,6 +125,9 @@ def test_guarded_include_diamonds(benchmark: BenchmarkFixture, tmp_path: Path, d
     benchmark.extra_info["headers"] = len(headers)
 
     assert _measure(benchmark, inputs, max_compilations=1) == inputs
+    assert benchmark.extra_info["header_lookups"] <= 2 * len(headers)
+    # A cached header path can still hide exponential expansion of its directives.
+    assert benchmark.extra_info["location_lookups"] <= 4 * len(headers)
 
 
 @pytest.mark.parametrize("depth", [3, 4], ids=("last-trial", "over-budget"))
@@ -126,13 +138,15 @@ def test_combined_trial_limit(tmp_path: Path, depth: int) -> None:
     inputs = resolve(tmp_path, "trial-limit", size=depth)
     with patch("pyslang.driver.Driver", wraps=Driver) as driver:
         if depth == 4:
-            with pytest.raises(InvalidPackage, match="within four trials"):
+            with pytest.raises(
+                InvalidPackage, match=r"limit of 4 trials.*reordering files.*sources.yaml"
+            ):
                 order_single_unit(inputs)
         else:
             ordered = order_single_unit(inputs)
             assert len(ordered.package_files) == depth
             assert ordered.files[-1].name == "a_top.sv"
-    assert 1 <= driver.call_count <= 5
+    assert driver.call_count == 5
 
 
 @pytest.mark.benchmark(group="single-unit-header-search")

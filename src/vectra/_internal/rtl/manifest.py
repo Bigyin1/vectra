@@ -220,8 +220,17 @@ class HeaderSearch:
     additions: tuple[_PathMatch, ...]
     excluded: frozenset[Path]
 
-    def files(self) -> Iterable[Path]:
-        return _header_files(self.paths, self.additions, self.excluded)
+    def files(self, omitted: set[Path], omitted_dirs: set[Path]) -> Iterable[tuple[Path, Path]]:
+        """Resolve each include directory once, preserving symlink lookup paths."""
+        directories: dict[Path, Path] = {}
+        for header in _header_files(self.paths, self.additions, self.excluded, omitted_dirs):
+            parent = header.parent
+            if parent not in directories:
+                directories[parent] = parent.resolve()
+            directory = directories[parent]
+            path = header.resolve() if header.is_symlink() else directory / header.name
+            if path not in omitted:
+                yield directory, path
 
 
 @dataclass(frozen=True)
@@ -275,10 +284,10 @@ def resolve_fileset(
     )
 
 
-def unselected_files(
+def unselected_inputs(
     paths: SourcePaths, definition: FileSet, cases: tuple[FileSelection, ...]
-) -> Iterable[Path]:
-    """Collect available RTL for omission diagnostics without preparing tool inputs."""
+) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
+    """Collect unavailable RTL and scopes to skip during fallback header discovery."""
     selected = (definition, *cases)
     excluded = frozenset(
         Path(abspath(match.path))
@@ -291,10 +300,15 @@ def unselected_files(
             paths, (entry for item in selected for entry in (*item.add, *item.vlibs))
         )
     )
+    directories = tuple(
+        match.path for match in additions if match.path.is_dir() and _kept(match.path, excluded)
+    )
+    files = []
     for match in _source_candidates(paths, additions, excluded):
         path = match.path.resolve()
         if (not match.relative or path.is_relative_to(paths.root)) and _kept(path, excluded):
-            yield path
+            files.append(path)
+    return tuple(files), directories
 
 
 def _available_matches(paths: SourcePaths, entries: Iterable[str]) -> Iterable[_PathMatch]:
@@ -325,7 +339,10 @@ def _library_paths(
 
 
 def _header_files(
-    paths: SourcePaths, additions: tuple[_PathMatch, ...], excluded: Set[Path]
+    paths: SourcePaths,
+    additions: tuple[_PathMatch, ...],
+    excluded: Set[Path],
+    omitted_dirs: set[Path],
 ) -> Iterable[Path]:
     """Find headers in selected trees and alongside selected HDL files."""
     if not additions:
@@ -343,10 +360,16 @@ def _header_files(
         directory.resolve().is_relative_to(paths.root) for directory, _ in scopes
     ):
         scopes += ((paths.root, True),)
+    # Selected directories take precedence when two targets share an RTL tree.
+    scanned = omitted_dirs - {path for path, recursive in scopes if recursive}
     for directory, recursive in scopes:
         candidates = (
-            _walk_files(directory, implicit_exclusions) if recursive else directory.iterdir()
+            _walk_files(directory, implicit_exclusions | scanned)
+            if recursive
+            else directory.iterdir()
         )
+        if recursive:
+            scanned.add(directory)
         yield from sorted(
             path
             for path in candidates

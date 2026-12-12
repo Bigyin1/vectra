@@ -30,8 +30,7 @@ The renderer leaves existing output directories untouched.
 
 The `--size` option changes the `index` axis of a scalable project.
 The performance tests resolve each manifest once. They count Slang driver
-constructions and Python calls to `SourceManager.readHeader` in a separate
-warm-up. Each timed sample runs only `order_single_unit` on the same raw inputs.
+constructions, header lookups and source line lookups in a separate warm-up. Each timed sample runs only `order_single_unit` on the same raw inputs.
 File creation, Conan, narrowing and the final correctness check are outside
 the five timed samples. CI enforces compilation counts and records timings
 in the benchmark JSON for comparisons on equivalent machines.
@@ -40,22 +39,20 @@ in the benchmark JSON for comparisons on equivalent machines.
 | --- | --- | --- |
 | [fanout](fanout) | Modules using one late macro | Move its provider once and retain the consumers' relative order. The `alias` target forwards a second macro. |
 | [package-chain](package-chain) | Packages in reverse import order | Recover the full chain in at most two compilations. |
-| [guarded-includes](guarded-includes) | Levels of two branches sharing the next guarded header | One compilation. Compare header lookups against the number of unique headers. Start small because the current traversal revisits shared subtrees. |
+| [guarded-includes](guarded-includes) | Levels of two branches sharing the next guarded header | One compilation. Both header and line lookups should grow linearly as shared subtrees get deeper. |
 | [header-search](header-search) | Unused headers beside a required include | Compare automatic discovery and an explicit include path for the same RTL. |
 | [trial-limit](trial-limit) | Packages discovered through successive header imports | Three promotions leave one trial for a macro repair. Four exhaust the trial budget. The `headers` target isolates promotion without a macro repair. |
 
-## Reproduce open findings
+## Regression cases
 
-Run `uv run --frozen pytest tests/test_single_unit_projects.py --runxfail`
-to see the failures directly. The ordinary suite marks these cases as strict
-expected failures. A fix that makes one pass requires removing its mark.
+Run `uv run --frozen pytest tests/test_single_unit_projects.py`.
 
-- [selection](selection) shows how a testbench header can supply a missing
-  synthesis macro even when its File Set was omitted. The `sim` and
-  `restricted` targets show explicit selection and exclusion.
+- [selection](selection) keeps testbench headers out of synthesis. The
+  `sim` and `restricted` targets exercise selection and exclusion.
 - [shared-header](shared-header) includes the same guarded macro from two
-  modules. The inferred order reports an ambiguity between the same source
-  locations. The `explicit` target compiles.
+  modules. The `early` and `reset` targets require explicit ordering due to
+  a conditional read or an undefinition. The `guarded` target skips an
+  inactive include before the first active inclusion.
 - [scoped-port](scoped-port) references a package type in a port without an
   import. PySlang accepts a forward reference. Icarus requires the package
   first, as in the `explicit` target. The `local` and `unit` targets import

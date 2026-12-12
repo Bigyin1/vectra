@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Iterator
-from dataclasses import replace
 from itertools import chain
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ...api.errors import InvalidPackage
 from .manifest import HDL_SUFFIXES
+from .single_unit.headers import discover_headers
 from .syntax import read_source, source_tokens, unit_name
 
 if TYPE_CHECKING:
@@ -36,15 +36,9 @@ def validate_tops(sources: SourceList, ref: Ref, manifest: Path) -> None:
 
 def _design_units_from_header_search(sources: SourceList) -> Iterator[str]:
     # Only check inferred paths after the explicit paths fail to find a top.
-    discovered = (
-        header.parent.resolve()
-        for block in sources._order
-        for search in block.header_searches
-        for header in search.files()
-    )
-    incdirs = tuple(dict.fromkeys(chain(sources.incdirs, discovered)))
-    if incdirs != sources.incdirs:
-        yield from _design_units(replace(sources, incdirs=incdirs))
+    discovered, _ = discover_headers(sources)
+    if discovered.incdirs != sources.incdirs:
+        yield from _design_units(discovered)
 
 
 def _design_units(sources: SourceList) -> Iterator[str]:

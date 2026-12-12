@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
@@ -101,6 +101,7 @@ class MacroInventory:
     barriers: frozenset[Path]
     unknown_effects: tuple[MacroLocation, ...]
     included: dict[Path, set[Path]]
+    shared_defines: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -269,6 +270,9 @@ class _DirectiveIndex:
             manager.addUserDirectories(str(directory.resolve()))
         self.manager: SourceManager = manager
         self.files: dict[Path, _FileDirectives] = {}
+        self.headers: dict[SourceLocation, Path | None] = {}
+        self.guarded: set[Path] = set()
+        self.opaque = False
         self.included: dict[Path, set[Path]] = defaultdict(set)
 
     def _read(self, path: Path) -> _FileDirectives:
@@ -306,20 +310,59 @@ class _DirectiveIndex:
             return None
         return Path(self.manager.getFullPath(buffer.id)).resolve()
 
+    def index(self, paths: Iterable[Path], predefined: set[str]) -> set[str]:
+        """Resolve each literal include once before expanding it for individual owners."""
+        pending = list(paths)
+        while pending:
+            path = pending.pop()
+            if path not in self.files:
+                pending.extend(self._includes(path))
+        guards = self.private_include_guards(predefined)
+        if not self.opaque:
+            self.guarded = {path for path, data in self.files.items() if data.guard in guards}
+        return guards
+
+    def _includes(self, path: Path) -> Iterator[Path]:
+        for directive in self._read(path).directives:
+            if directive.kind == _DirectiveKind.INCLUDE:
+                header = self._header(directive)
+                self.headers[directive.location] = header
+                if header is not None:
+                    yield header
+                else:
+                    self.opaque = True
+            elif directive.opaque or directive.kind == _DirectiveKind.UNDEFINE_ALL:
+                self.opaque = True
+
     def visit(
-        self, owner: Path, path: Path, parents: frozenset[Path] = frozenset()
+        self,
+        owner: Path,
+        path: Path,
+        seen: set[Path],
+        parents: frozenset[Path] = frozenset(),
     ) -> Iterator[_LocatedDirective]:
         parents = parents | {path}
-        for directive in self._read(path).directives:
+        # Only a guaranteed first visit can suppress a later expansion in this owner.
+        guarded = path in self.guarded
+        if guarded:
+            if path in seen:
+                return
+            seen.add(path)
+        depth = 0
+        for directive in self.files[path].directives:
             line = self.manager.getLineNumber(directive.location)
             location = MacroLocation(owner, path, line, directive.kind in _CONDITIONS)
             if directive.kind != _DirectiveKind.INCLUDE:
+                depth += directive.kind in _OPEN_CONDITIONS
+                depth -= directive.kind == _DirectiveKind.ENDIF
                 yield _LocatedDirective(directive, location)
                 continue
-            header = self._header(directive)
+            header = self.headers[directive.location]
             if header is not None and header not in parents:
                 self.included[owner].add(header)
-                yield from self.visit(owner, header, parents)
+                yield from self.visit(
+                    owner, header, seen if depth == int(guarded) else set(), parents
+                )
             else:
                 kind = _DirectiveKind.INCLUDE if directive.include is None else _DirectiveKind.STATE
                 yield _LocatedDirective(replace(directive, kind=kind, opaque=True), location)
@@ -337,13 +380,15 @@ class _DirectiveIndex:
         } - predefined
 
     def guard_boundaries(
-        self, events: tuple[_LocatedDirective, ...], guards: set[str]
+        self, events: tuple[_LocatedDirective, ...] | None = None
     ) -> set[tuple[Path, int]]:
         bounds = {
             path: (data.directives[0].location.offset, data.directives[-1].location.offset)
             for path, data in self.files.items()
-            if data.guard in guards
+            if path in self.guarded
         }
+        if events is None:
+            return {(path, offset) for path, offsets in bounds.items() for offset in offsets}
         visits = Counter(
             event.location.path
             for event in events
@@ -452,6 +497,7 @@ def _summarize(
     originals: dict[Path, tuple[_LocatedDirective, ...]],
     predefined: set[str],
     index: _DirectiveIndex,
+    guards: set[str],
 ) -> MacroInventory:
     all_events = tuple(event for events in originals.values() for event in events)
     raw = [event.directive for event in all_events]
@@ -459,14 +505,52 @@ def _summarize(
     unknown_writes = any(
         directive.kind == _DirectiveKind.UNDEFINE_ALL or directive.opaque for directive in raw
     )
-    guards = index.private_include_guards(predefined)
-    guard_boundaries = set() if unknown_writes else index.guard_boundaries(all_events, guards)
+    guard_boundaries = set() if unknown_writes else index.guard_boundaries(all_events)
     facts = _MacroFacts()
     for events in originals.values():
         state = _BranchState(predefined, varying, unknown_writes)
         for event, unconditional in _possible(events, state, guard_boundaries):
             facts.record(event, unconditional, guards)
-    return facts.inventory(predefined, index.included, allow_aliases=not unknown_writes)
+    shared = (
+        _shared_defines(originals, index, predefined, varying)
+        if index.guarded and not unknown_writes
+        else frozenset()
+    )
+    return facts.inventory(predefined, index.included, shared, allow_aliases=not unknown_writes)
+
+
+def _shared_defines(
+    originals: dict[Path, tuple[_LocatedDirective, ...]],
+    index: _DirectiveIndex,
+    predefined: set[str],
+    varying: set[str],
+) -> frozenset[str]:
+    """Prove that every reader already includes the same guarded definition."""
+    providers: dict[str, SourceLocation] = {}
+    unsafe = set(predefined)
+    # A private guard either executes here or already ran in an earlier input.
+    boundaries = index.guard_boundaries()
+    for events in originals.values():
+        available: set[str] = set()
+        state = _BranchState(predefined, varying, unknown_writes=False)
+        for event, unconditional in _possible(events, state, boundaries):
+            directive = event.directive
+            kind = directive.kind
+            unsafe.update(directive.body_reads)
+            if kind in _READS:
+                unsafe.update(name for name in directive.names if name not in available)
+            if kind not in _WRITES or not directive.names:
+                continue
+            name = directive.names[0]
+            if (
+                kind != _DirectiveKind.DEFINE
+                or not unconditional
+                or event.location.path not in index.guarded
+                or providers.setdefault(name, directive.location) != directive.location
+            ):
+                unsafe.add(name)
+            available.add(name)
+    return frozenset(providers.keys() - unsafe)
 
 
 class _MacroFacts:
@@ -514,7 +598,12 @@ class _MacroFacts:
                     self.aliases[name] = directive.alias
 
     def inventory(
-        self, predefined: set[str], included: dict[Path, set[Path]], *, allow_aliases: bool
+        self,
+        predefined: set[str],
+        included: dict[Path, set[Path]],
+        shared_defines: frozenset[str],
+        *,
+        allow_aliases: bool,
     ) -> MacroInventory:
         writes = {name: tuple(dict.fromkeys(writers)) for name, writers in self.writes.items()}
         aliases = {
@@ -534,12 +623,15 @@ class _MacroFacts:
             frozenset(self.barriers),
             tuple(dict.fromkeys(self.unknown_effects)),
             included,
+            shared_defines,
         )
 
 
 def scan_macros(sources: SourceList) -> MacroInventory:
     """Catalog directives in primary inputs and in their literal textual includes."""
     index = _DirectiveIndex(sources.incdirs)
-    events = {owner: tuple(index.visit(owner, owner.resolve())) for owner in sources.files}
     predefined = {define.partition("=")[0].partition("(")[0].strip() for define in sources.defines}
-    return _summarize(events, predefined, index)
+    owners = {owner: owner.resolve() for owner in sources.files}
+    guards = index.index(owners.values(), predefined)
+    events = {owner: tuple(index.visit(owner, path, set())) for owner, path in owners.items()}
+    return _summarize(events, predefined, index, guards)

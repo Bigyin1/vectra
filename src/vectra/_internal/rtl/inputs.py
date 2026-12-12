@@ -27,7 +27,7 @@ from .manifest import (
     SourcePaths,
     SourcesManifest,
     resolve_fileset,
-    unselected_files,
+    unselected_inputs,
 )
 from .metadata import has_rtl_inputs, is_rtl_model_package, read_rtl_metadata
 from .package_order import order_sources
@@ -453,8 +453,9 @@ class _SourceSelection:
         for name, definition in self.manifest.filesets.items():
             if name not in selected:
                 cases = definition.selected(options, context, name, required=False)
-                if files := tuple(unselected_files(paths, definition, cases)):
-                    yield _OmittedFileset(ref, name, files)
+                files, directories = unselected_inputs(paths, definition, cases)
+                if files or directories:
+                    yield _OmittedFileset(ref, name, files, directories)
 
 
 def _packaged_sources(

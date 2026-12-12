@@ -11,14 +11,13 @@ from ....api.errors import InvalidPackage
 from ....api.rtl import SourceOrderBlock
 from ..manifest import HEADER_SUFFIXES
 from ..package_order import order_sources, scan_source
-from .compiler import compile_inputs
 from .macros import scan_macros
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from ....api.rtl import SourceList
-    from .compiler import CompiledInputs
+    from .compiler import CompiledInputs, OrderingTrials
     from .macros import MacroInventory
 
 
@@ -82,24 +81,22 @@ def _without_headers(sources: SourceList, headers: set[Path]) -> SourceList:
 
 
 def resolve_header_roles(
-    sources: SourceList, original: CompiledInputs, inventory: MacroInventory, *, remaining: int
-) -> tuple[SourceList, CompiledInputs, int]:
-    if not remaining:
-        return sources, original, 0
+    sources: SourceList, original: CompiledInputs, inventory: MacroInventory, trials: OrderingTrials
+) -> tuple[SourceList, CompiledInputs]:
     candidates = _possible_include_only(sources, inventory)
     if not candidates:
-        return sources, original, 0
+        return sources, original
     # A primary header's guard can hide its later textual inclusion in the
     # original compilation. Probe with the probable duplicates removed.
     reduced = _without_headers(sources, candidates)
-    trial = compile_inputs(reduced)
+    trial = trials.retry(reduced, original, "checking textual includes")
     included = candidates & active_includes(trial)
     if included == candidates:
-        return reduced, trial, 1
-    if not included or remaining == 1:
-        return sources, original, 1
+        return reduced, trial
+    if not included:
+        return sources, original
     reduced = _without_headers(sources, included)
-    return reduced, compile_inputs(reduced), 2
+    return reduced, trials.retry(reduced, trial, "confirming standalone headers")
 
 
 def discover_headers(sources: SourceList) -> tuple[SourceList, dict[Path, int]]:
@@ -108,11 +105,15 @@ def discover_headers(sources: SourceList) -> tuple[SourceList, dict[Path, int]]:
 
     incdirs = dict.fromkeys(sources.incdirs)
     owned = set(sources.files) | set(sources.excluded_files)
+    omitted = {path for group in sources._omitted_filesets for path in group.files} - owned
+    omitted_dirs = {path for group in sources._omitted_filesets for path in group.directories}
     candidates: dict[Path, int] = {}
     for index, block in enumerate(source_blocks(sources)):
-        for header in chain.from_iterable(search.files() for search in block.header_searches):
-            incdirs[header.parent.resolve()] = None
-            path = header.resolve()
+        headers = chain.from_iterable(
+            search.files(omitted, omitted_dirs) for search in block.header_searches
+        )
+        for directory, path in headers:
+            incdirs[directory] = None
             if not block.dependency and path not in owned:
                 candidates.setdefault(path, index)
     return replace(sources, incdirs=tuple(incdirs)), candidates

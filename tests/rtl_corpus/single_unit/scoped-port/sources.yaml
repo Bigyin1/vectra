@@ -5,6 +5,8 @@ filesets:
   unit: {add: [rtl/types_pkg.sv, ports/import.sv, ports/bare.sv]}
   other: {add: [rtl/types_pkg.sv, ports/other.sv, ports/bare.sv]}
   bare: {add: [rtl/types_pkg.sv, ports/bare.sv]}
+  inactive: {add: [ports/inactive.sv, rtl/types_pkg.sv]}
+  included: {add: [include, rtl/*.sv], exclude: [rtl/top.sv]}
 targets:
   synth: {filesets: [rtl], tops: [top]}
   explicit: {filesets: [hand_ordered], tops: [top]}
@@ -12,3 +14,5 @@ targets:
   unit: {filesets: [unit], tops: [top]}
   other: {filesets: [other], tops: [top]}
   bare: {filesets: [bare], tops: [top]}
+  inactive: {filesets: [inactive], tops: [top]}
+  included: {filesets: [included], tops: [top]}

@@ -94,7 +94,7 @@ ordered = order_single_unit(inputs)
 ```
 
 This opt-in step repairs order before validation or narrowing. It uses
-PySlang for macro diagnostics and active package imports, and NetworkX
+PySlang for macro diagnostics, imports and qualified package references, and NetworkX
 for precedence and cycle checks. The remaining `SourceList` fields keep their
 resolved values.
 
@@ -102,6 +102,9 @@ resolved values.
   `.svh` and `.vh` headers in its source trees and shared component
   directories. Declared include paths stay first. An explicit list,
   including `[]`, skips automatic discovery for that File Set.
+  Discovery skips headers and directories belonging only to unselected
+  File Sets. Explicit include paths and direct textual includes still
+  follow the compiler's normal lookup rules.
 - An entry such as `add: [rtl]` makes headers under `rtl` candidates for
   discovery. They are available through textual inclusion. When PySlang
   reports a missing macro or package and a single candidate provides it,
@@ -112,8 +115,13 @@ resolved values.
   occurrence. A literal header path requires standalone compilation.
 - A unique, unconditional macro definition can move before a required
   expansion. Vectra also follows simple forwarding macros with unambiguous
-  definitions. An active package import establishes precedence when its
-  package has a known source file.
+  definitions. Multiple consumers can include the same private, guarded
+  definition when each reads it only after inclusion. Reading it earlier,
+  redefining it or using `undef` can still require an explicit order.
+- Both an active import and a qualified use such as `types_pkg::word_t`
+  require the package source to precede the consumer. This applies to
+  port types and to references inside included headers. A package
+  declaration alone does not make its members visible without qualification.
 - The relative order of literal paths in `add` is required. This also
   applies if a preceding glob already found the same path. For a list
   assembled directly in Python, the supplied sequence is also required.
@@ -131,8 +139,15 @@ resolved values.
   macro users. Include and Verilog library search order comes from the
   resolved configuration.
 
-A candidate must pass PySlang within four trials. If the authored order
-already compiles, a repair must also preserve the active syntax and used
+Vectra runs one initial PySlang compilation and at most four retries per
+ordering request. Adding standalone headers, checking textual includes and
+reordering files share this limit. Debug logging shows each retry and its
+purpose. If another attempt is needed, the error identifies that operation
+and includes the last compiler errors. A repeated order or a cycle stops
+the search immediately. List the required headers and precedence-sensitive
+paths explicitly in `add` to resolve these cases.
+
+If the authored order already compiles, a repair must also preserve the active syntax and used
 definitions. Compiler directives, ambiguous definitions, and dependency
 cycles can require a manually ordered list.
 

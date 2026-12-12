@@ -296,8 +296,10 @@ def test_order_checks_newly_discovered_package_chains_within_trial_budget(
     sources = resolve(tmp_path, "trial-limit", "headers", size=depth)
 
     if depth == 5:
-        with pytest.raises(InvalidPackage, match=r"unknown package 'step_4'"):
+        with pytest.raises(InvalidPackage, match=r"unknown package 'step_4'") as error:
             order_single_unit(sources)
+        assert "limit of 4 trials" in str(error.value)
+        assert "adding standalone headers" in str(error.value)
     else:
         ordered = order_single_unit(sources)
         expected = tuple(f"step_{index}.svh" for index in reversed(range(depth)))

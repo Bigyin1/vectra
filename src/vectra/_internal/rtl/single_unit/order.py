@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 import networkx as nx  # type: ignore[import-untyped]
 
 from ....api.errors import InvalidPackage
-from .compiler import compilation_errors, compile_inputs, raw_errors
+from .compiler import OrderingTrials, compilation_errors, raw_errors
 from .headers import (
     active_includes,
     discover_headers,
@@ -26,7 +26,13 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from pyslang import Diagnostic
-    from pyslang.syntax import PackageImportItemSyntax
+    from pyslang.parsing import Token
+    from pyslang.syntax import (
+        ClassDeclarationSyntax,
+        PackageImportItemSyntax,
+        ScopedNameSyntax,
+        SyntaxNode,
+    )
 
     from ....api.rtl import SourceList, SourceOrderBlock
     from .compiler import CompiledInputs
@@ -34,7 +40,6 @@ if TYPE_CHECKING:
     from .snapshot import SingleUnitSnapshot
 
 
-_MAX_TRIALS = 4
 _MacroKey = tuple[str, "Path", "Path"]
 _MacroInteraction = tuple[str, MacroLocation, MacroLocation]
 
@@ -142,25 +147,62 @@ def _regions(blocks: tuple[SourceOrderBlock, ...], barriers: frozenset[Path]) ->
     return regions
 
 
-def _imports(compilation: CompiledInputs) -> list[_Edge]:
+class _PackageUses:
+    """Collect active package uses, ignoring names shadowed by a local class."""
+
+    def __init__(self) -> None:
+        self.uses: list[tuple[Token, str]] = []
+        self.classes: dict[str, set[SyntaxNode]] = defaultdict(set)
+
+    def add_class(self, node: ClassDeclarationSyntax) -> None:
+        self.classes[node.name.valueText].add(node.parent)
+
+    def add_import(self, node: PackageImportItemSyntax) -> None:
+        from pyslang.syntax import SyntaxKind
+
+        if node.parent.kind == SyntaxKind.PackageImportDeclaration:
+            self.uses.append((node.package, "import"))
+
+    def add_scope(self, node: ScopedNameSyntax) -> None:
+        from pyslang.parsing import TokenKind
+        from pyslang.syntax import SyntaxKind
+
+        if (
+            node.separator.kind != TokenKind.DoubleColon
+            or node.left.kind != SyntaxKind.IdentifierName
+        ):
+            return
+        token = node.left.identifier
+        if scopes := self.classes.get(token.valueText):
+            parent = node.parent
+            while parent is not None:
+                if parent in scopes:
+                    return
+                parent = parent.parent
+        self.uses.append((token, "qualified use"))
+
+
+def _package_edges(compilation: CompiledInputs) -> list[_Edge]:
     from pyslang.syntax import SyntaxKind
 
-    edges: list[_Edge] = []
-
-    def add_import(node: PackageImportItemSyntax) -> None:
-        if node.parent.kind != SyntaxKind.PackageImportDeclaration:
-            return
-        name = node.package.valueText
-        package = compilation.model.getPackage(name)
-        if package is None:
-            return
-        before = compilation.location(package.location)
-        after = compilation.location(node.package.location)
-        if before is not None and after is not None:
-            edges.append(_Edge(before, after, f"package {name} must precede its import"))
-
+    active = _PackageUses()
+    visitors = {
+        SyntaxKind.PackageImportItem: active.add_import,
+        SyntaxKind.ScopedName: active.add_scope,
+        SyntaxKind.ClassDeclaration: active.add_class,
+    }
     for tree in compilation.driver.syntaxTrees:
-        tree.root.visit(lookup_table={SyntaxKind.PackageImportItem: add_import})
+        tree.root.visit(lookup_table=visitors)
+    edges: list[_Edge] = []
+    packages: dict[str, MacroLocation | None] = {}
+    for token, use in active.uses:
+        name = token.valueText
+        if name not in packages:
+            package = compilation.model.getPackage(name)
+            packages[name] = compilation.location(package.location) if package is not None else None
+        before = packages[name]
+        if before is not None and (after := compilation.location(token.location)) is not None:
+            edges.append(_Edge(before, after, f"package {name} must precede its {use}"))
     return edges
 
 
@@ -229,7 +271,7 @@ def _report_ambiguity(interactions: list[_MacroInteraction]) -> None:
 def _macro_interactions(inventory: MacroInventory) -> list[_MacroInteraction]:
     interactions: list[_MacroInteraction] = []
     names = inventory.writes.keys() | inventory.reads.keys()
-    for name in sorted(names):
+    for name in sorted(names - inventory.shared_defines):
         writers = {write.location.owner: write.location for write in inventory.writes.get(name, ())}
         readers = {}
         # A conditional observation cannot be overridden by an inferred macro repair.
@@ -286,7 +328,8 @@ def _verify_design(original: CompiledInputs, result: CompiledInputs) -> None:
 
 def _prepare_header_order(
     sources: SourceList,
-) -> tuple[SourceList, CompiledInputs, MacroInventory, int]:
+    trials: OrderingTrials,
+) -> tuple[SourceList, CompiledInputs, MacroInventory]:
     sources, candidates = discover_headers(sources)
     inventory = scan_macros(sources)
     # Honor the literal sequence before preprocessing. A compiler directive
@@ -295,26 +338,21 @@ def _prepare_header_order(
     authored = _Ordering(sources, inventory.barriers - literals).files_in_order()
     if authored != sources.files:
         sources = with_order(sources, authored)
-    original = compile_inputs(sources)
-    trials = 0
-    while trials < _MAX_TRIALS:
+    original = trials.compile(sources)
+    while True:
         promoted = promote_headers(sources, original, inventory, candidates)
         if promoted is sources:
-            break
+            return sources, original, inventory
+        original = trials.retry(promoted, original, "adding standalone headers")
         sources = promoted
-        original = compile_inputs(sources)
         inventory = scan_macros(sources)
-        trials += 1
-    return sources, original, inventory, trials
 
 
 def order_inputs(sources: SourceList) -> SourceList:
     """Resolve and verify a single-unit order without searching permutations."""
-    sources, original, inventory, trials = _prepare_header_order(sources)
-    selected, compiled, role_trials = resolve_header_roles(
-        sources, original, inventory, remaining=_MAX_TRIALS - trials
-    )
-    trials += role_trials
+    trials = OrderingTrials()
+    sources, original, inventory = _prepare_header_order(sources, trials)
+    selected, compiled = resolve_header_roles(sources, original, inventory, trials)
     removed = set(sources.files) - set(selected.files)
     if removed:
         inventory = scan_macros(selected)
@@ -324,7 +362,7 @@ def order_inputs(sources: SourceList) -> SourceList:
         compiled,
         inventory,
         _required_macros(selected, inventory),
-        remaining=_MAX_TRIALS - trials,
+        trials=trials,
     )
     if removed:
         _verify_header_roles(sources, original, final, removed)
@@ -350,7 +388,7 @@ def _repair_inputs(
     inventory: MacroInventory,
     repairs: dict[_MacroKey, _Edge],
     *,
-    remaining: int,
+    trials: OrderingTrials,
 ) -> tuple[SourceList, CompiledInputs]:
     baseline_errors = compilation_errors(
         original.driver, original.model, sources, report_omissions=False
@@ -358,7 +396,7 @@ def _repair_inputs(
     interactions = _macro_interactions(inventory)
     current, compiled = sources, original
     tried = {sources.files}
-    for _ in range(remaining + 1):
+    while True:
         repairs.update(_macro_repairs(compiled, inventory))
         ordered, ambiguous = _order_trial(
             current, compiled, inventory, interactions, repairs=repairs
@@ -367,14 +405,14 @@ def _repair_inputs(
             _report_ambiguity(ambiguous)
             _check_result(original, compiled, current, baseline_errors)
             return current, compiled
-        if ordered in tried or len(tried) > remaining:
-            break
+        if ordered in tried:
+            raise InvalidPackage(
+                f"Single-unit ordering repeated a previous order after {trials.count} trials. "
+                "List the affected files explicitly in sources.yaml."
+            )
         tried.add(ordered)
         current = with_order(current, ordered)
-        compiled = compile_inputs(current)
-    raise InvalidPackage(
-        "Could not confirm a single-unit order within four trials. Set it explicitly."
-    )
+        compiled = trials.retry(current, compiled, "reordering files")
 
 
 def _order_trial(
@@ -386,7 +424,7 @@ def _order_trial(
     repairs: dict[_MacroKey, _Edge],
 ) -> tuple[tuple[Path, ...], list[_MacroInteraction]]:
     ordering = _Ordering(sources, inventory.barriers)
-    for edge in chain(repairs.values(), _imports(compiled)):
+    for edge in chain(repairs.values(), _package_edges(compiled)):
         ordering.add(edge)
     ambiguous = [
         (name, first, second)
