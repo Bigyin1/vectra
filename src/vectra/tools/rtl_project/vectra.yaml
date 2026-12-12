@@ -2,14 +2,11 @@
 log_level: warning
 # log_file: vectra.log
 
-# Use none to check the declared order, packages to sort SV packages,
-# or full for experimental ordering and header discovery.
+# Use none to check the declared order or packages to sort SV packages first.
+# Enable narrow to prune unused inputs for the selected tops after checking.
 single_unit:
   ordering: packages
   narrow: false
-  # discover_headers: true
-  # respect_explicit_order: true
-  # max_retries: 4
 
 # Save diagnostic YAML files from the current run.
 # reports:

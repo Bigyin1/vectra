@@ -1,12 +1,6 @@
 filesets:
   rtl: {add: [rtl], incdirs: [include]}
   hand_ordered: {add: [rtl/leaf.sv, rtl/top.sv], incdirs: [include]}
-  early: {add: [readers/early.sv]}
-  reset: {add: [readers/reset.sv]}
-  guarded: {add: [readers/conditional.sv, rtl/top.sv], incdirs: [include]}
 targets:
   synth: {filesets: [rtl], tops: [top]}
   explicit: {filesets: [hand_ordered], tops: [top]}
-  early: {filesets: [early, rtl], tops: [top]}
-  reset: {filesets: [reset, rtl], tops: [top]}
-  guarded: {filesets: [guarded], tops: [top]}

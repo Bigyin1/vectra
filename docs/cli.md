@@ -104,7 +104,7 @@ Commit `vectra.yaml` alongside `conanfile.py` to share the project's defaults.
 `--config` selects the root configuration for this run. Dependencies can
 [override ordering for their own files](single-unit.md#ordering-across-components).
 
-This example turns on detailed logs and reports for a full ordering run.
+This example turns on detailed logs and reports for package sorting and narrowing.
 
 ```yaml
 log_level: debug
@@ -114,11 +114,8 @@ diagnostics:
   max_errors: 100
   file_links: true
 single_unit:
-  ordering: full
+  ordering: packages
   narrow: true
-  max_retries: 4
-  discover_headers: true
-  respect_explicit_order: true
 reports:
   directory: .vectra/reports
   compile_inputs: true
@@ -158,7 +155,6 @@ The default ordering is `packages` with `narrow: false`.
 |---|---|
 | `none` | Keep the expanded File Set order. |
 | `packages` | Move active package providers before their users inside each component. |
-| `full` | Resolve header roles, macros, package and compilation-unit dependencies inside each component. |
 
 Set `narrow: true` with any ordering to remove unused inputs after a
 successful check for a selected top. Without a top, Vectra keeps all
@@ -177,7 +173,7 @@ resolving inputs, using the existing Conan graph and PySlang results.
 |---|---|---|
 | `compile_inputs` | `compile-inputs.yaml` | Prepared tool inputs in the same format as `compile-inputs`. |
 | `dependency_tree` | `dependency-tree.yaml` | Root reference, package options and direct dependencies. Shared nodes appear once. |
-| `single_unit` | `single-unit.yaml` | Status, ordering options, input and output order, constraints, retries, header changes, removed files and libraries, suppressed modules, diagnostics and preparation time. |
+| `single_unit` | `single-unit.yaml` | Status, ordering options, input and output order, package constraints, removed files and libraries, suppressed modules, diagnostics and preparation time. |
 
 Vectra creates `reports.directory` (default `.vectra/reports`) on demand.
 Each call replaces the selected reports. A single call resolving multiple

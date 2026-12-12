@@ -13,7 +13,7 @@ from tests.rtl_corpus.projects import materialize, resolve
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
 from vectra.api.rtl import SourceList, source_list
-from vectra.api.single_unit import narrow_single_unit, order_single_unit, validate_single_unit
+from vectra.api.single_unit import narrow_single_unit, sort_packages, validate_single_unit
 from vectra.testing.configuration import configured_home
 
 pytestmark = pytest.mark.rtl_corpus
@@ -42,27 +42,28 @@ def _lint(inputs: SourceList, cwd: Path) -> None:
 
 
 @pytest.mark.parametrize("target", ["capture", "calibrated"])
-@pytest.mark.parametrize("discover_packages", [False, True], ids=("listed", "discovered"))
+@pytest.mark.parametrize("header_packages", [False, True], ids=("listed", "headers"))
 def test_acquisition_pipeline_single_unit(
-    tmp_path: Path, target: str, *, discover_packages: bool
+    tmp_path: Path, target: str, *, header_packages: bool
 ) -> None:
     root = tmp_path / "acquisition"
-    selected = f"{target}_auto" if discover_packages else target
+    selected = f"{target}_headers" if header_packages else target
     inputs = resolve(tmp_path, "acquisition", selected)
 
     assert len(inputs.files) > 250
-    assert (root / "rtl/include/noise_config.svh" in inputs.files) is discover_packages
-    assert validate_single_unit(inputs).diagnostics
+    assert root / "rtl/include/noise_config.svh" not in inputs.files
+    assert inputs.incdirs == (root / "rtl/include",)
 
-    ordered = order_single_unit(inputs)
+    ordered = sort_packages(inputs)
+    assert ordered.files != inputs.files
     narrowed = narrow_single_unit(ordered)
     names = tuple(path.name for path in narrowed.files)
     assert len(ordered.files) - len(narrowed.files) == 144
     assert names.index("width_alias.svh") < names.index("unit_constants.sv")
     assert names.index("sample_config.svh") < names.index("acquisition_top.sv")
-    package_name = "measurement_pkg.svh" if discover_packages else "measurement_pkg.sv"
+    package_name = "measurement_pkg.svh" if header_packages else "measurement_pkg.sv"
     assert names.index(package_name) < names.index("acquisition_top.sv")
-    if discover_packages:
+    if header_packages:
         assert names.index("acquisition_scale_pkg.svh") < names.index(package_name)
         assert root / "rtl/include" in narrowed.incdirs
     assert {"measurement_constants.svh", "noise_config.svh"}.isdisjoint(names)
@@ -80,15 +81,13 @@ def test_order_nearly_separable_packet_router(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
     raw = source_list(catalog, recipe, target="synth", single_unit=True)
-    assert len(raw.files) == 203
-    assert raw.files[0].name == "a_packet_router.sv"
-    assert validate_single_unit(raw).diagnostics
+    assert len(raw.files) == 204
+    assert raw.files[0].name == "reset.svh"
 
     ordered = source_list(catalog, recipe, target="synth", config=config)
 
     assert ordered.single_unit
-    assert set(ordered.files) - set(raw.files) == {root / "rtl/config/reset.svh"}
-    assert set(raw.files).issubset(ordered.files)
+    assert set(ordered.files) == set(raw.files)
     assert tuple(path.name for path in ordered.package_files) == (
         "z_packet_pkg.sv",
         "y_queue_policy_pkg.sv",
@@ -96,6 +95,6 @@ def test_order_nearly_separable_packet_router(tmp_path: Path) -> None:
     names = tuple(path.name for path in ordered.files)
     assert names.index("reset.svh") < names.index("a_packet_router.sv")
     assert names.index("y_queue_policy_pkg.sv") < names.index("queue_0_0.sv")
-    assert order_single_unit(ordered) == ordered
+    assert sort_packages(ordered) == ordered
     assert not validate_single_unit(ordered).diagnostics
     _lint(ordered, root)

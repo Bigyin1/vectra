@@ -253,15 +253,12 @@ def _merge_sources(
 
 
 def _dependency_order(block: SourceOrderBlock, path: Path | None) -> SourceOrderBlock:
-    block = replace(block, dependency=True)
     if path is None or not path.is_file():
         return block
     options = VectraConfig.load(path).single_unit
     if options is False:
         return replace(block, ordering=Ordering.NONE)
-    overrides = options.model_dump(
-        include={"ordering", "discover_headers", "respect_explicit_order"}, exclude_unset=True
-    )
+    overrides = options.model_dump(include={"ordering"}, exclude_unset=True)
     log.debug("Dependency ordering from %s: %s", source_location(path), overrides)
     return replace(block, **overrides)
 
@@ -271,7 +268,7 @@ def _merge_source_order(blocks: Iterable[SourceOrderBlock]) -> tuple[SourceOrder
     order = []
     for block in blocks:
         files = tuple(path for path in block.files if path not in seen)
-        if files or block.header_searches:
+        if files:
             explicit = tuple(path for path in block.explicit if path not in seen)
             order.append(replace(block, files=files, explicit=explicit))
             seen.update(files)
@@ -448,10 +445,7 @@ class _SourceSelection:
             explicit = tuple(
                 dict.fromkeys(path for item in inputs.values() for path in item.explicit_files)
             )
-            header_searches = tuple(
-                item.header_search for item in inputs.values() if item.header_search is not None
-            )
-            order = (SourceOrderBlock(files, explicit, header_searches),)
+            order = (SourceOrderBlock(files, explicit),)
         return SourceList(
             files=files,
             target=self.configuration.name,
@@ -492,12 +486,11 @@ class _SourceSelection:
                 )
                 result[name] = item
                 log.debug(
-                    "Files=%d literal=%d exclusions=%d incdirs=%d header search=%s vlibs=%d",
+                    "Files=%d literal=%d exclusions=%d incdirs=%d vlibs=%d",
                     len(item.files),
                     len(item.explicit_files),
                     len(item.excluded_files),
                     len(item.incdirs),
-                    item.header_search is not None,
                     len(item.vlibs),
                 )
         return result
@@ -509,9 +502,9 @@ class _SourceSelection:
         for name, definition in self.manifest.filesets.items():
             if name not in selected:
                 cases = definition.selected(options, context, name, required=False)
-                files, directories = unselected_inputs(paths, definition, cases)
-                if files or directories:
-                    yield _OmittedFileset(ref, name, files, directories)
+                files = unselected_inputs(paths, definition, cases)
+                if files:
+                    yield _OmittedFileset(ref, name, files)
 
 
 def _packaged_sources(

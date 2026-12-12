@@ -10,9 +10,8 @@ import pytest
 from pytest_benchmark.fixture import BenchmarkFixture
 
 from tests.rtl_corpus.projects import resolve
-from vectra.api.errors import InvalidPackage
 from vectra.api.rtl import SourceList
-from vectra.api.single_unit import order_single_unit, validate_single_unit
+from vectra.api.single_unit import sort_packages, validate_single_unit
 
 pytestmark = pytest.mark.performance
 
@@ -58,7 +57,7 @@ def _measure(
         patch.object(SourceManager, "readHeader", counted_lookup),
         patch.object(SourceManager, "getLineNumber", counted_location),
     ):
-        expected = order_single_unit(inputs)
+        expected = sort_packages(inputs)
     assert 1 <= driver.call_count + reparse.call_count <= max_compilations
     benchmark.extra_info.update(
         pyslang=version("pyslang-py310"),
@@ -71,7 +70,7 @@ def _measure(
         uncached_sources=reads,
         location_lookups=locations,
     )
-    ordered: SourceList = benchmark.pedantic(order_single_unit, args=(inputs,), rounds=5)
+    ordered: SourceList = benchmark.pedantic(sort_packages, args=(inputs,), rounds=5)
     assert ordered == expected
     assert not validate_single_unit(ordered).diagnostics
     return ordered
@@ -79,16 +78,16 @@ def _measure(
 
 @pytest.mark.benchmark(group="single-unit-corpus")
 @pytest.mark.parametrize("target", ["capture", "calibrated"])
-@pytest.mark.parametrize("discover", [False, True], ids=("listed", "discovered"))
+@pytest.mark.parametrize("headers", [False, True], ids=("listed", "headers"))
 def test_acquisition_order(
-    benchmark: BenchmarkFixture, tmp_path: Path, target: str, *, discover: bool
+    benchmark: BenchmarkFixture, tmp_path: Path, target: str, *, headers: bool
 ) -> None:
-    inputs = resolve(tmp_path, "acquisition", f"{target}_auto" if discover else target)
-    ordered = _measure(benchmark, inputs, max_compilations=5 if discover else 2)
+    inputs = resolve(tmp_path, "acquisition", f"{target}_headers" if headers else target)
+    ordered = _measure(benchmark, inputs, max_compilations=2)
 
-    assert len(ordered.files) == len(inputs.files) + int(discover)
+    assert len(ordered.files) == len(inputs.files)
     assert tuple(path.stem for path in ordered.package_files) == (
-        ("acquisition_scale_pkg", "measurement_pkg") if discover else ("measurement_pkg",)
+        ("acquisition_scale_pkg", "measurement_pkg") if headers else ("measurement_pkg",)
     )
 
 
@@ -99,26 +98,15 @@ def test_packet_router_order(
 ) -> None:
     inputs = resolve(tmp_path, "packet-router")
     if prepared:
-        inputs = order_single_unit(inputs)
-    ordered = _measure(benchmark, inputs, max_compilations=1 if prepared else 3)
+        inputs = sort_packages(inputs)
+    ordered = _measure(benchmark, inputs, max_compilations=1 if prepared else 2)
 
     if prepared:
         assert ordered == inputs
     else:
-        assert set(ordered.files) - set(inputs.files) == {
-            tmp_path / "packet-router/rtl/config/reset.svh"
-        }
-
-
-@pytest.mark.benchmark(group="single-unit-macro-fanout")
-@pytest.mark.parametrize("width", [64, 256, 1024])
-def test_one_macro_many_consumers(benchmark: BenchmarkFixture, tmp_path: Path, width: int) -> None:
-    inputs = resolve(tmp_path, "fanout", size=width)
-    assert len(inputs.files) == width + 2
-    assert inputs.files[-1].name == "z_width.sv"
-
-    ordered = _measure(benchmark, inputs, max_compilations=2)
-    assert ordered.files == (inputs.files[-1], *inputs.files[:-1])
+        assert ordered.files != inputs.files
+        assert ordered.files[0] == inputs.files[0]
+        assert set(ordered.files) == set(inputs.files)
 
 
 @pytest.mark.benchmark(group="single-unit-package-chain")
@@ -142,48 +130,6 @@ def test_guarded_include_diamonds(benchmark: BenchmarkFixture, tmp_path: Path, d
 
     assert _measure(benchmark, inputs, max_compilations=1) == inputs
     assert benchmark.extra_info["header_lookups"] <= 2 * len(headers)
-    # A cached header path can still hide exponential expansion of its directives.
-    assert benchmark.extra_info["location_lookups"] <= 4 * len(headers)
-
-
-@pytest.mark.parametrize("depth", [3, 4], ids=("last-trial", "over-budget"))
-def test_combined_trial_limit(tmp_path: Path, depth: int) -> None:
-    """One initial compile plus at most four trials shared by header discovery and repair."""
-    from pyslang.driver import Driver
-    from pyslang.syntax import SyntaxTree
-
-    inputs = resolve(tmp_path, "trial-limit", size=depth)
-    with (
-        patch("pyslang.driver.Driver", wraps=Driver) as driver,
-        patch.object(SyntaxTree, "fromBuffers", wraps=SyntaxTree.fromBuffers) as reparse,
-    ):
-        if depth == 4:
-            with pytest.raises(
-                InvalidPackage, match=r"limit of 4 trials.*reordering files.*sources.yaml"
-            ):
-                order_single_unit(inputs)
-        else:
-            ordered = order_single_unit(inputs)
-            assert len(ordered.package_files) == depth
-            assert ordered.files[-1].name == "a_top.sv"
-    assert driver.call_count == 1
-    assert reparse.call_count == 4
-
-
-@pytest.mark.benchmark(group="single-unit-header-search")
-@pytest.mark.parametrize("target", ["explicit", "synth"], ids=["explicit", "auto"])
-@pytest.mark.parametrize("spares", [64, 256, 1024])
-def test_header_search(
-    benchmark: BenchmarkFixture, tmp_path: Path, target: str, spares: int
-) -> None:
-    inputs = resolve(tmp_path, "header-search", target, size=spares)
-    directory = tmp_path / "header-search/rtl/include"
-    assert len(list(directory.glob("*.svh"))) == spares + 1
-    assert bool(inputs.incdirs) == (target == "explicit")
-
-    ordered = _measure(benchmark, inputs, max_compilations=1)
-    assert ordered.incdirs == (directory,)
-    assert ordered.files == (tmp_path / "header-search/rtl/top.sv",)
 
 
 @pytest.mark.benchmark(group="single-unit-sparse-macros")
@@ -195,11 +141,12 @@ def test_sparse_macro_pipeline(
 ) -> None:
     inputs = resolve(tmp_path, "soft-unit", target, size=size)
     if prepared:
-        inputs = order_single_unit(inputs)
+        inputs = sort_packages(inputs)
     ordered = _measure(benchmark, inputs, max_compilations=1 if prepared else 2)
-    # Only the macro provider and its consumer need a separate lexer pass.
-    assert benchmark.extra_info["uncached_sources"] <= 2
-    assert benchmark.extra_info["cached_sources"] == (0 if prepared else len(inputs.files))
+    assert benchmark.extra_info["uncached_sources"] == 0
+    assert benchmark.extra_info["cached_sources"] == (
+        0 if prepared or target == "synth" else len(inputs.files)
+    )
     assert ordered.files[0].name == "reset.svh"
     stages = [path for path in ordered.files if path.parent.name == "stages"]
     assert stages == sorted(stages)
@@ -211,18 +158,17 @@ def test_sparse_macro_pipeline(
         assert ordered == inputs
 
 
-@pytest.mark.parametrize("packages_only", [True, False])
-def test_narrow_reuses_the_sorted_compilation(tmp_path: Path, *, packages_only: bool) -> None:
+def test_narrow_reuses_the_sorted_compilation(tmp_path: Path) -> None:
     from pyslang.driver import Driver
     from pyslang.syntax import SyntaxTree
 
     inputs = resolve(tmp_path, "package-chain", size=128)
-    for sources in (inputs, order_single_unit(inputs)):
+    for sources in (inputs, sort_packages(inputs)):
         with (
             patch("pyslang.driver.Driver", wraps=Driver) as driver,
             patch.object(SyntaxTree, "fromBuffers", wraps=SyntaxTree.fromBuffers) as reparse,
         ):
-            ordered = order_single_unit(sources, packages_only=packages_only, narrow=True)
+            ordered = sort_packages(sources, narrow=True)
         assert driver.call_count == 1
         assert reparse.call_count == int(sources.files != ordered.files)
         assert not validate_single_unit(ordered).diagnostics
@@ -231,8 +177,8 @@ def test_narrow_reuses_the_sorted_compilation(tmp_path: Path, *, packages_only: 
 def test_order_checks_omitted_models_once_for_a_ready_list(tmp_path: Path) -> None:
     from pyslang.syntax import SyntaxTree
 
-    ready = order_single_unit(resolve(tmp_path, "library"))
+    ready = sort_packages(resolve(tmp_path, "library"))
     with patch.object(SyntaxTree, "fromFile", wraps=SyntaxTree.fromFile) as parse:
-        assert order_single_unit(ready) == ready
+        assert sort_packages(ready) == ready
     models = [Path(call.args[0]).name for call in parse.call_args_list]
     assert models.count("delay_model.sv") == 1

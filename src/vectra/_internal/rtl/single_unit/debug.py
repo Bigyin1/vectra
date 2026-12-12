@@ -23,7 +23,6 @@ if TYPE_CHECKING:
 
     from ....api.rtl import SourceList, _OmittedFileset
     from .compiler import CompiledInputs
-    from .macros import MacroInventory
 
 log = logging.getLogger("vectra.api.single_unit")
 
@@ -151,22 +150,12 @@ def includes(compiled: CompiledInputs) -> None:
 
 
 def constraints(
-    inventory: MacroInventory | None,
     files: tuple[Path, ...],
     edges: Iterable[tuple[Path, Path, str]],
 ) -> None:
     trace = decisions.get()
     if trace is None and not log.isEnabledFor(logging.DEBUG):
         return
-    if inventory is not None and log.isEnabledFor(logging.DEBUG):
-        log.debug(
-            "Macro analysis: read names=%d written names=%d shared=%d barriers=%s effects=%d",
-            len(inventory.reads),
-            len(inventory.writes),
-            len(inventory.shared_defines),
-            preview(sorted(inventory.barriers)),
-            len(inventory.unknown_effects),
-        )
     positions = {path: i for i, path in enumerate(files, 1)}
     unsatisfied = []
     total = 0

@@ -1,4 +1,0 @@
-`define PKG_TYPE(P) P::word_t
-`define FIELD(P) `PKG_TYPE(P)
-`define INNER_WIDTH `MISSING_WIDTH
-`define WRAP_WIDTH `INNER_WIDTH

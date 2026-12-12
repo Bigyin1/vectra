@@ -24,8 +24,7 @@ if TYPE_CHECKING:
 
     from ....api.config import SingleUnitOptions
     from ....api.rtl import SourceList
-    from .compiler import CompiledInputs
-    from .macros import MacroLocation
+    from .compiler import CompiledInputs, InputLocation
 
 
 class _PackageUses:
@@ -74,7 +73,7 @@ def _possible_package_uses(compilation: CompiledInputs) -> Iterator[SyntaxNode]:
 
 
 def package_edges(compilation: CompiledInputs) -> list[Constraint]:
-    """Collect provider-before-user constraints shared by both ordering modes."""
+    """Collect provider-before-user constraints."""
     from pyslang.syntax import SyntaxKind
 
     providers = user_packages(compilation.model)
@@ -89,7 +88,7 @@ def package_edges(compilation: CompiledInputs) -> list[Constraint]:
     for member in _possible_package_uses(compilation):
         member.visit(lookup_table=visitors)
     edges: list[Constraint] = []
-    packages: dict[str, MacroLocation | None] = {}
+    packages: dict[str, InputLocation | None] = {}
     for token, use in active.uses:
         name = token.valueText
         if name not in packages:
@@ -113,8 +112,8 @@ def package_order(
         # Only package providers can move ahead of earlier users, including literal paths.
         ordering = FileOrder(sources, barriers, options)
         for edge in edges:
-            ordering.add(edge, package=True)
-        debug.constraints(None, sources.files, ordering.graph.edges(data="reason"))
+            ordering.add(edge)
+        debug.constraints(sources.files, ordering.graph.edges(data="reason"))
         result = ordering.files_in_order()
     check_directive_order(sources, barriers, options)
     return result

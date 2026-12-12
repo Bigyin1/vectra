@@ -1,5 +1,5 @@
 filesets:
-  pipeline: {add: [rtl, config/*.svh], incdirs: []}
+  pipeline: {add: [config/*.svh, rtl], incdirs: []}
   typed: {add: [types], incdirs: []}
 targets:
   synth: {filesets: [pipeline], tops: [pipeline_top]}

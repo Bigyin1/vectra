@@ -4,14 +4,12 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Iterator
-from itertools import chain
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ...api.errors import InvalidPackage
 from ..log_sections import source_location
 from .manifest import HDL_SUFFIXES
-from .single_unit.headers import discover_headers
 from .syntax import read_source, source_tokens, unit_name
 
 if TYPE_CHECKING:
@@ -24,7 +22,7 @@ def validate_tops(sources: SourceList, ref: Ref, manifest: Path) -> None:
     missing = {top.removeprefix("\\") for top in sources.tops}
     if not missing:
         return
-    for name in chain(_design_units(sources), _design_units_from_header_search(sources)):
+    for name in _design_units(sources):
         missing.discard(name)
         if not missing:
             return
@@ -33,13 +31,6 @@ def validate_tops(sources: SourceList, ref: Ref, manifest: Path) -> None:
         f"No RTL declarations for {names} in the selected sources of {ref}. "
         f"Check the selected target's tops and source paths in {source_location(manifest)}."
     )
-
-
-def _design_units_from_header_search(sources: SourceList) -> Iterator[str]:
-    # Only check inferred paths after the explicit paths fail to find a top.
-    discovered, _ = discover_headers(sources)
-    if discovered.incdirs != sources.incdirs:
-        yield from _design_units(discovered)
 
 
 def _design_units(sources: SourceList) -> Iterator[str]:

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections import defaultdict
+from dataclasses import dataclass, replace
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
@@ -10,25 +11,42 @@ import networkx as nx  # type: ignore[import-untyped]
 
 from ....api.config import Ordering, SingleUnitOptions
 from ....api.errors import InvalidPackage
+from ....api.rtl import SourceOrderBlock
 from ...log_sections import source_location
-from .headers import source_blocks
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from ....api.rtl import SourceList, SourceOrderBlock
-    from .macros import MacroLocation
+    from ....api.rtl import SourceList
+    from .compiler import InputLocation
 
 
 @dataclass(frozen=True)
 class Constraint:
-    before: MacroLocation
-    after: MacroLocation
+    before: InputLocation
+    after: InputLocation
     reason: str
 
     def describe(self) -> str:
         first, second = self.before, self.after
         return f"{self.reason} ({first.describe()} before {second.describe()})"
+
+
+def source_blocks(sources: SourceList) -> tuple[SourceOrderBlock, ...]:
+    if not sources._order:
+        return (SourceOrderBlock(sources.files, sources.files),)
+    owners = {path: index for index, block in enumerate(sources._order) for path in block.files}
+    groups: dict[int, list[Path]] = defaultdict(list)
+    for path in sources.files:
+        groups[owners.get(path, len(sources._order))].append(path)
+    blocks = [
+        replace(block, files=tuple(groups.get(index, ())))
+        for index, block in enumerate(sources._order)
+        if index in groups
+    ]
+    if unknown := groups.get(len(sources._order)):
+        blocks.append(SourceOrderBlock(tuple(unknown), tuple(unknown)))
+    return tuple(blocks)
 
 
 class FileOrder:
@@ -45,37 +63,17 @@ class FileOrder:
         }
         self.barriers = barriers
         self.regions = _regions(blocks, barriers)
-        self.explicit: set[Path] = set()
         self.graph = nx.DiGraph()
         self.graph.add_nodes_from(sources.files)
-        self._add_literals(blocks, options)
 
-    def full_order(self, path: Path) -> bool:
-        return self.modes[self.components[path]] is Ordering.FULL
-
-    def _add_literals(
-        self, blocks: tuple[SourceOrderBlock, ...], options: SingleUnitOptions
-    ) -> None:
-        for block in blocks:
-            literals = tuple(path for path in block.literals(options) if path in self.graph)
-            self.explicit.update(literals)
-            for first, second in pairwise(literals):
-                reason = (
-                    f"explicit order puts {source_location(first)} before {source_location(second)}"
-                )
-                self._add(first, second, reason)
-
-    def add(self, edge: Constraint, *, package: bool = False) -> None:
+    def add(self, edge: Constraint) -> None:
         first, second = edge.before.owner, edge.after.owner
-        if self.components[first] == self.components[second]:
-            mode = self.modes[self.components[first]]
-            if mode is Ordering.NONE or (mode is Ordering.PACKAGES and not package):
-                return
-        self._add(first, second, edge.describe())
-
-    def _add(self, first: Path, second: Path, reason: str) -> None:
+        component = self.components[first]
+        if component == self.components[second] and self.modes[component] is Ordering.NONE:
+            return
         if first == second:
             return
+        reason = edge.describe()
         if self.regions[first] > self.regions[second]:
             boundary = self._boundary(first, second)
             raise InvalidPackage(
@@ -95,24 +93,6 @@ class FileOrder:
             and self.regions[second] <= self.regions[path] <= self.regions[first]
         )
         return f"a compiler directive in {source_location(barrier)}"
-
-    def constrained(self, first: Path, second: Path, *, conditional: bool) -> bool:
-        if self.components[first] != self.components[second] or not self.full_order(first):
-            return True
-        if first in self.explicit and second in self.explicit:
-            return True
-        # An inferred package edge cannot decide which branch an engineer intended.
-        if conditional:
-            return False
-        return bool(
-            nx.has_path(self.graph, first, second) or nx.has_path(self.graph, second, first)
-        )
-
-    def conflicts(self, first: Path, second: Path) -> bool:
-        """Would an optional constraint contradict a boundary or a required edge?"""
-        return self.regions[first] > self.regions[second] or bool(
-            nx.has_path(self.graph, second, first)
-        )
 
     def files_in_order(self) -> tuple[Path, ...]:
         priority = {path: index for index, path in enumerate(self.files)}

@@ -25,7 +25,6 @@ if TYPE_CHECKING:
 
 @dataclass
 class Decisions:
-    retries: list[str] = field(default_factory=list)
     constraints: list[dict[str, str]] = field(default_factory=list)
     suppressed: dict[str, str] = field(default_factory=dict)
     reduction_fallback: str | None = None
@@ -71,7 +70,6 @@ class _Run:
         data: dict[str, object] = {
             "elapsed_ms": self.elapsed_ms,
             "input_files": list(map(str, self.inputs.files)),
-            "retries": trace.retries,
             "constraints": trace.constraints,
             "suppressed_modules": trace.suppressed,
             "diagnostics": list(self.errors),
@@ -80,8 +78,6 @@ class _Run:
         if self.output is not None:
             data.update(
                 output_files=list(map(str, self.output.files)),
-                added_headers=_difference(self.output.files, self.inputs.files),
-                added_incdirs=_difference(self.output.incdirs, self.inputs.incdirs),
                 removed_files=_difference(self.inputs.files, self.output.files),
                 removed_vlibs=_difference(self.inputs.vlibs, self.output.vlibs),
             )

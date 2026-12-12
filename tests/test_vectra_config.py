@@ -13,7 +13,7 @@ from tests.operation_trace import trace_operations
 from tests.rtl_corpus.projects import materialize
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
-from vectra.api.errors import InvalidPackage, SingleUnitCheckError
+from vectra.api.errors import SingleUnitCheckError
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
 from vectra.api.rtl import BuildContext, source_list
@@ -82,7 +82,6 @@ targets:
     assert unit["suppressed_modules"]["cell_model"].endswith("/models")
     assert unit["removed_files"] == [str(root / "rtl/unused.sv")]
     assert unit["removed_vlibs"] == [str(root / "lib")]
-    assert unit["retries"] == ["sorting SystemVerilog packages"]
 
 
 def test_limits_only_shorten_displayed_errors(tmp_path: Path) -> None:
@@ -124,52 +123,6 @@ def test_limits_only_shorten_displayed_errors(tmp_path: Path) -> None:
     with pytest.raises(SingleUnitCheckError, match="missing_two"):
         source_list(catalog, recipe)
     assert log.read_text() == text
-
-
-def test_header_discovery_and_shared_budget(tmp_path: Path) -> None:
-    catalog = Catalog(configured_home(tmp_path / "conan"))
-    path = materialize("trial-limit", tmp_path / "chain", size=5)
-    recipe = locked_recipe(catalog, path)
-
-    def run(**options: object) -> None:
-        settings = VectraConfig.model_validate(
-            {
-                "single_unit": {"ordering": "full", **options},
-                "reports": {"directory": tmp_path, "single_unit": True, "compile_inputs": True},
-            }
-        )
-        source_list(catalog, recipe, target="headers", config=settings)
-
-    run(max_retries=5)
-    unit = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
-    assert len(unit["added_headers"]) == len(unit["retries"]) == 5
-    with pytest.raises(InvalidPackage, match="limit of 0 trials"):
-        run(max_retries=0)
-    assert yaml.safe_load((tmp_path / "compile-inputs.yaml").read_text())["status"] == "failed"
-    with pytest.raises(SingleUnitCheckError, match="step_0"):
-        run(discover_headers=False)
-
-
-def test_literal_order_can_be_released_in_full_mode(tmp_path: Path) -> None:
-    catalog = Catalog(configured_home(tmp_path / "conan"))
-    path = materialize("scoped-port", tmp_path / "project")
-    manifest = path.with_name("sources.yaml")
-    manifest.write_text(
-        manifest.read_text().replace("rtl/types_pkg.sv, rtl/top.sv", "rtl/top.sv, rtl/types_pkg.sv")
-    )
-    recipe = locked_recipe(catalog, path)
-    with pytest.raises(InvalidPackage, match="explicit order"):
-        source_list(
-            catalog,
-            recipe,
-            target="explicit",
-            config=VectraConfig.model_validate({"single_unit": {"ordering": "full"}}),
-        )
-    config = VectraConfig.model_validate(
-        {"single_unit": {"ordering": "full", "respect_explicit_order": False}}
-    )
-    result = source_list(catalog, recipe, target="explicit", config=config)
-    assert [path.name for path in result.files] == ["types_pkg.sv", "top.sv"]
 
 
 def test_multiple_benches_have_separate_reports(tmp_path: Path) -> None:

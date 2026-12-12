@@ -104,7 +104,7 @@ def narrow_single_unit(sources: SourceList) -> SourceList:
 def narrow_checked(
     sources: SourceList, driver: Driver, compilation: Compilation, buffers: list[BufferID]
 ) -> SourceList:
-    """Narrow one verified pass, ignoring buffers retained from older order trials."""
+    """Narrow one verified pass, ignoring buffers retained from the initial parse."""
     loaded, unused = _unused_paths(driver, compilation, buffers)
     report = _unused_inputs(sources, loaded, unused)
     if not (report.unused_files or report.unused_vlibs):

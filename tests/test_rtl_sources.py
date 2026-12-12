@@ -329,16 +329,13 @@ def test_single_unit_keeps_first_component_ownership_after_deduplication(
     inputs = rtl.source_list(catalog, locked_recipe(catalog, path), single_unit=True)
     assert inputs.files == (shared, library / "library.sv", root / "top.sv")
     assert inputs._order == (
-        rtl.SourceOrderBlock(
-            (shared, library / "library.sv"), (library / "library.sv",), dependency=True
-        ),
+        rtl.SourceOrderBlock((shared, library / "library.sv"), (library / "library.sv",)),
         rtl.SourceOrderBlock((root / "top.sv",), (root / "top.sv",)),
     )
 
 
-@pytest.mark.parametrize("ordering", ["packages", "full"])
 def test_sorting_in_a_workspace_keeps_each_dependency_together(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ordering: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
@@ -368,7 +365,7 @@ def test_sorting_in_a_workspace_keeps_each_dependency_together(
     workspace.add(library)
     monkeypatch.chdir(workspace.path.parent)
     recipe = locked_recipe(catalog, path)
-    config = VectraConfig.model_validate({"single_unit": {"ordering": ordering, "narrow": True}})
+    config = VectraConfig.model_validate({"single_unit": {"ordering": "packages", "narrow": True}})
     result = rtl.source_list(catalog, recipe, "top", config=config)
     assert result.files == (
         library / "words.sv",

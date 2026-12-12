@@ -65,9 +65,6 @@ class SingleUnitOptions(BaseModel):
 
     ordering: Ordering = Ordering.PACKAGES
     narrow: bool = False
-    max_retries: int = Field(default=4, ge=0, strict=True)
-    discover_headers: bool = True
-    respect_explicit_order: bool = True
 
 
 class VectraConfig(BaseModel):

@@ -1,1 +1,0 @@
-`define MISSING_WIDTH 8

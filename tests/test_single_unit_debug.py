@@ -8,7 +8,7 @@ import pytest
 
 from tests.rtl_corpus.projects import resolve
 from vectra.api.errors import InvalidPackage
-from vectra.api.single_unit import narrow_single_unit, order_single_unit, validate_single_unit
+from vectra.api.single_unit import narrow_single_unit, sort_packages, validate_single_unit
 
 
 @pytest.fixture(autouse=True)
@@ -20,22 +20,19 @@ def enable_debug(caplog: pytest.LogCaptureFixture) -> None:
 def test_repair_explains_diagnostics_and_dependency_edges(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    sources = resolve(tmp_path, "unit-import", "called")
-    ordered = order_single_unit(sources)
+    sources = resolve(tmp_path, "unit-import", "prepared")
+    ordered = sort_packages(sources)
     assert ordered.files != sources.files
-    assert "a_top.sv:2:19 DiagCode(UnknownDirective)" in caplog.text
-    assert "#3 before #1: macro SIZE" in caplog.text
     assert "package data_pkg must precede its import" in caplog.text
     assert "z_pkg.sv #4 -> #1" in caplog.text
     assert "reuse buffers=True" in caplog.text
-    assert "Order accepted: retries=1/4" in caplog.text
-    assert "order_single_unit finished in" in caplog.text
+    assert "sort_packages finished in" in caplog.text
 
 
 def test_debug_explains_library_and_model_decisions(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    ordered = order_single_unit(resolve(tmp_path, "library"))
+    ordered = sort_packages(resolve(tmp_path, "library"))
     narrowed = narrow_single_unit(ordered)
     assert len(narrowed.vlibs) == 1
     assert "delay_model from fixture.library/1.0, File Set 'models' (target synth)" in caplog.text
@@ -52,19 +49,16 @@ def test_debug_explains_library_and_model_decisions(
 def test_include_events_explain_textual_headers(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    order_single_unit(resolve(tmp_path, "header-events", "extra"))
+    sort_packages(resolve(tmp_path, "header-events", "extra"))
     assert "Include events: entered=1 skipped=3" in caplog.text
-    assert "Textually included headers: 3" in caplog.text
-    assert "Checking reordered design" in caplog.text
 
 
-def test_debug_reports_trial_budget(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    sources = resolve(tmp_path, "trial-limit", size=4)
-    with pytest.raises(InvalidPackage, match="limit of 4"):
-        order_single_unit(sources)
-    assert "Single-unit trial 4/4" in caplog.text
-    assert "order_single_unit stopped after" in caplog.text
-    assert "Another trial is needed for reordering files" in caplog.text
+def test_debug_reports_missing_define(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    sources = resolve(tmp_path, "unit-import", "called")
+    with pytest.raises(InvalidPackage, match="SIZE"):
+        sort_packages(sources)
+    assert "a_top.sv:2:19 DiagCode(UnknownDirective)" in caplog.text
+    assert "sort_packages stopped after" in caplog.text
 
 
 def test_large_input_preview_omits_define_values(
@@ -72,7 +66,7 @@ def test_large_input_preview_omits_define_values(
 ) -> None:
     sources = resolve(tmp_path, "soft-unit", "typed", size=128)
     inputs = replace(sources, defines=(*sources.defines, "EXAMPLE=87654321"))
-    ordered = order_single_unit(inputs)
+    ordered = sort_packages(inputs)
     assert ordered.defines == inputs.defines
     assert f"Files: {len(inputs.files)}" in caplog.messages
     assert f"... (+{len(inputs.files) - 12} more)" in caplog.messages
@@ -90,7 +84,7 @@ def test_unexpected_binding_failure_retains_the_traceback(
 
     monkeypatch.setattr("pyslang.driver.Driver.parseAllSources", fail)
     with pytest.raises(RuntimeError, match="unexpected compiler failure"):
-        order_single_unit(sources)
-    assert "order_single_unit failed unexpectedly" in caplog.text
+        sort_packages(sources)
+    assert "sort_packages failed unexpectedly" in caplog.text
     assert "Traceback (most recent call last)" in caplog.text
     assert "RuntimeError: unexpected compiler failure" in caplog.text

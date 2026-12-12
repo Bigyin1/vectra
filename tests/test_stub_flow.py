@@ -1242,10 +1242,8 @@ targets:
         (("off", False), ["spare.sv", "top.sv"]),
         (("none", False), ["types.svh", "spare.sv", "top.sv"]),
         (("packages", False), ["spare.sv", "types.svh", "top.sv"]),
-        (("full", False), ["types.svh", "spare.sv", "top.sv"]),
         (("none", True), ["types.svh", "top.sv"]),
         (("packages", True), ["types.svh", "top.sv"]),
-        (("full", True), ["types.svh", "top.sv"]),
     ],
 )
 def test_rtl_flow_applies_vectra_configuration(
@@ -1302,7 +1300,6 @@ def test_rtl_flow_applies_vectra_configuration(
 
     assert result.exit_code == 0, (result.output, result.exception)
     assert "RTL build context for" in result.stderr
-    assert ("Promoting standalone header" in result.stderr) is (mode == "full")
     assert ("Reduction accepted" in result.stderr) is narrow
     assert ("Library lookup:" in result.stderr) is narrow
     if mode == "none" and not narrow:
@@ -1409,7 +1406,7 @@ def test_foldable_debug_log_preserves_failure_and_resets_indentation(
     recipe = materialize("macro-cycle", tmp_path / "project")
     locked_recipe(Catalog(home), recipe)
     config = tmp_path / "vectra.yaml"
-    config.write_text("single_unit: {ordering: full, narrow: true}\n", encoding="utf-8")
+    config.write_text("single_unit: {ordering: packages, narrow: true}\n", encoding="utf-8")
     log = tmp_path / "vectra.log"
     args = [
         "--conan-home",
@@ -1437,17 +1434,15 @@ def test_foldable_debug_log_preserves_failure_and_resets_indentation(
     assert "\nvectra: Resolve RTL components for fixture.macro-cycle" in text
     assert "\n    RTL inputs for fixture.macro-cycle" in text
     assert "\n        Resolving File Set 'rtl'" in text
-    assert "\nvectra: order_single_unit start" in text
-    assert "\n    Resolve header roles" in text
-    assert "\n        Order attempt 0" in text
-    assert "\n            Running PySlang" in text
+    assert "\nvectra: sort_packages start" in text
+    assert "\n    Package sort:" in text
+    assert "\n        Running PySlang" in text
     assert "    vectra:" not in text
     assert recipe.with_name("sources.yaml").as_uri() in text
     assert "leaf.sv#L3,12 DiagCode(UnknownDirective)" in text
-    assert "leaf.sv#L1 before " in text
-    assert "\nvectra: order_single_unit stopped" in text
-    assert "\nError: Cycle in single-unit order" in text
-    assert all(term in text for term in ("DATA_WIDTH", "ADDR_WIDTH", "leaf.sv", "top.sv"))
+    assert "\nvectra: sort_packages stopped" in text
+    assert "\nError:" in text
+    assert all(term in text for term in ("ADDR_WIDTH", "leaf.sv", "top.sv"))
 
     again = runner.invoke(stub_clis["rtl"], args, env={"CONAN_LOG_LEVEL": "quiet"})
     assert "\nvectra: RTL resolution:" in "\n" + again.stderr
@@ -1464,9 +1459,9 @@ def test_log_file_links_escape_rtl_paths_and_stay_out_of_yaml(
     monkeypatch.chdir(recipe.parent)
     monkeypatch.setenv("CONAN_LOG_LEVEL", "quiet")
     Path("vectra.yaml").write_text(
-        "log_level: debug\nsingle_unit: {ordering: full, narrow: true}\n", encoding="utf-8"
+        "log_level: debug\nsingle_unit: {ordering: packages, narrow: true}\n", encoding="utf-8"
     )
-    args = ["--conan-home", str(home), "compile-inputs", "-t", "called"]
+    args = ["--conan-home", str(home), "compile-inputs", "-t", "prepared"]
     runner = CliRunner()
     saved = runner.invoke(stub_clis["rtl"], ["--log-file", "vectra.log", *args])
     plain = runner.invoke(stub_clis["rtl"], args)
@@ -1475,11 +1470,9 @@ def test_log_file_links_escape_rtl_paths_and_stay_out_of_yaml(
     assert saved.stdout == plain.stdout
     assert "file://" not in saved.stdout
     assert "file://" not in plain.stderr
-    assert "a_top.sv:2:19 DiagCode(UnknownDirective)" in plain.stderr
+    assert "wildcard.sv:1" in plain.stderr
     text = Path("vectra.log").read_text(encoding="utf-8")
-    top = (recipe.parent / "rtl/a_top.sv").as_uri()
-    assert f"{top}#L2,19 DiagCode(UnknownDirective)" in text
-    assert f"before {top}#L2)" in text
+    assert f"{(recipe.parent / 'rtl/z_pkg.sv').as_uri()}#L1" in text
     assert f"{recipe.with_name('wildcard.sv').as_uri()}#L1" in text
 
 

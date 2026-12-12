@@ -69,7 +69,7 @@ def test_flow_can_use_the_public_logger(tmp_path: Path, level: str) -> None:
 @pytest.mark.parametrize(
     ("contents", "message"),
     [
-        ("single_unit: {ordering: fast}\n", "single_unit"),
+        ("single_unit: {ordering: full}\n", "ordering"),
         ("single_unit: {max_retries: -1}\n", "max_retries"),
         ("diagnostics: {max_errors: 0}\n", "max_errors"),
         ("diagnostics: {max_items: false}\n", "max_items"),

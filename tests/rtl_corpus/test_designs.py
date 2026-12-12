@@ -22,7 +22,7 @@ from vectra.api.errors import SingleUnitCheckError
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, source_list
-from vectra.api.single_unit import narrow_single_unit, order_single_unit
+from vectra.api.single_unit import narrow_single_unit, sort_packages
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
@@ -174,7 +174,7 @@ def test_veer_eh1_single_unit_rtl_corpus(rtl_corpus: Path, verilator: str, tmp_p
     ):
         assert source_list(catalog, recipe, target="sim", config=settings) == inputs
 
-    narrowed = narrow_single_unit(order_single_unit(inputs))
+    narrowed = narrow_single_unit(sort_packages(inputs))
     assert spare in inputs.files
     assert spare not in narrowed.files
     assert narrowed.files[0] == config / "common_defines.vh"

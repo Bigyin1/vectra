@@ -91,8 +91,7 @@ Absolute paths, including shared storage, and
 from the process environment or the recipe's `source_variables_hook`.
 Declare include directories in `incdirs` on the selected File Sets or
 their matching cases. A File Set with no declaration contributes an empty
-include path. The `ordering: full` setting can infer include
-directories. Use `vlibs` for tool-side Verilog library lookup.
+include path. Use `vlibs` for tool-side Verilog library lookup.
 `exclude` also filters the paths contributed by `vlibs`, including entries
 from matching cases. To exclude specific library files, list files or a glob
 such as `vendor/*.v`. When a directory is passed as one entry, the EDA tool
@@ -210,11 +209,9 @@ in inactive branches add no ordering constraints. Slang checks the result
 even if all packages were already in order.
 
 A literal header path or a matching glob in `add` contributes a
-compilation input. In `ordering: full`, Vectra
-can discover headers under directory entries such as `add: [rtl]`, select
-a standalone header for a missing package or macro, and remove redundant
-standalone occurrences of globbed headers. List a header by its literal path
-to require standalone compilation.
+compilation input. A directory entry selects `.sv` and `.v` files recursively.
+For textual inclusion, declare the search path in `incdirs` and use the
+SystemVerilog include directive in the consuming file.
 List macro headers before their users. If a package move changes active
 syntax or crosses a [compiler directive](single-unit.md#when-to-set-the-order-manually)
 such as `timescale` or `default_nettype`, Vectra asks for an explicit order.
@@ -231,20 +228,9 @@ targets:
 Use `single_unit.ordering: none` in `vectra.yaml` for the expanded `add`
 order with validation. Set `single_unit: false` to skip validation as well.
 
-With `ordering: full`, a glob with one match still leaves that file
-free to move. Use a single-character set to match one exact filename.
-
-```yaml
-filesets:
-  rtl:
-    add: [top.sv, "rtl/[w]idth.sv", monitor.sv]
-```
-
-Here `[w]` matches only `w`. If `top.sv` needs a macro defined in
-`rtl/width.sv`, Vectra can move that file before `top.sv`. The two literal
-paths keep their relative order. Listing `rtl/width.sv` literally elsewhere
-in the selected inputs also fixes its relative order. An existing literal
-path containing brackets takes precedence over glob expansion.
+If one file defines a macro used by another, list the provider first.
+Place a glob after the explicitly ordered files to pick up the rest of the
+directory. Each file appears once, at its first match before package sorting.
 
 The flow selects the compilation unit mode when invoking the EDA tool. See
 [Single-unit RTL validation and narrowing](single-unit.md) for preserving a

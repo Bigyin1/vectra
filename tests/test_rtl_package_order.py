@@ -12,7 +12,7 @@ from vectra.api.config import Ordering, SingleUnitOptions, VectraConfig
 from vectra.api.errors import InvalidPackage, SingleUnitCheckError
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, SourceOrderBlock, source_list
-from vectra.api.single_unit import order_single_unit
+from vectra.api.single_unit import sort_packages
 from vectra.testing.configuration import configured_home
 
 
@@ -36,11 +36,11 @@ def test_single_unit_package_sort_follows_only_the_active_branch(tmp_path: Path)
     pytest.importorskip("pyslang")
     files = _conditional_cycle(tmp_path)
     inputs = SourceList(files, "synth", tops=("top",), single_unit=True)
-    assert order_single_unit(inputs, packages_only=True).files == files[::-1]
+    assert sort_packages(inputs).files == files[::-1]
 
     enabled = replace(inputs, defines=("USE_SECOND",))
     with pytest.raises(InvalidPackage, match="Cycle in single-unit order"):
-        order_single_unit(enabled, packages_only=True)
+        sort_packages(enabled)
 
 
 def test_default_checks_sorted_list_and_distinguishes_omissions(
@@ -143,11 +143,11 @@ endpackage
     )
     inputs = SourceList(tuple(files.values()), "synth", tops=("top",), single_unit=True)
     with pytest.raises(InvalidPackage, match="changes active syntax"):
-        order_single_unit(inputs, packages_only=True)
+        sort_packages(inputs)
 
 
 @pytest.mark.parametrize("narrow", [False, True])
-def test_full_order_cannot_hide_a_missing_module_behind_a_package_define(
+def test_package_sort_cannot_hide_a_missing_module_behind_a_package_define(
     tmp_path: Path, *, narrow: bool
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
@@ -178,13 +178,11 @@ endmodule
         },
     )
     recipe = locked_recipe(catalog, path)
-    config = VectraConfig.model_validate({"single_unit": {"ordering": "full", "narrow": narrow}})
-    with pytest.raises(InvalidPackage, match="Ambiguous single-unit order") as caught:
+    config = VectraConfig.model_validate({"single_unit": {"narrow": narrow}})
+    with pytest.raises(InvalidPackage, match="changes active syntax") as caught:
         source_list(catalog, recipe, target="synth", config=config)
     assert not isinstance(caught.value, SingleUnitCheckError)
-    assert all(
-        term in str(caught.value) for term in ("FEATURE", "top.sv", "words.sv", "explicitly")
-    )
+    assert all(term in str(caught.value) for term in ("top.sv", "explicitly"))
     assert source_list(catalog, recipe, target="sim", config=config).files == (
         root / "words.sv",
         root / "top.sv",
@@ -211,7 +209,7 @@ def test_sorting_cannot_change_directives_even_if_the_baseline_fails(
     )
     inputs = SourceList(tuple(files.values()), "synth", tops=("top",), single_unit=True)
     with pytest.raises(InvalidPackage, match=r"compiler directive in .*words\.sv"):
-        order_single_unit(inputs, packages_only=True)
+        sort_packages(inputs)
 
 
 @pytest.mark.parametrize("ordering", list(Ordering))
@@ -247,10 +245,7 @@ targets:
     assert selected.vlibs == (root / "library",)
 
 
-@pytest.mark.parametrize("packages_only", [True, False])
-def test_moving_a_time_literal_across_timescales_requires_manual_order(
-    tmp_path: Path, *, packages_only: bool
-) -> None:
+def test_moving_a_time_literal_across_timescales_requires_manual_order(tmp_path: Path) -> None:
     paths = write_files(
         tmp_path,
         {
@@ -266,17 +261,16 @@ def test_moving_a_time_literal_across_timescales_requires_manual_order(
     )
     # Both orders compile, but DELAY would silently change from 1000 to 1.
     with pytest.raises(InvalidPackage, match=r"compiler directive in .*top\.sv") as caught:
-        order_single_unit(inputs, packages_only=packages_only)
+        sort_packages(inputs)
     assert not isinstance(caught.value, SingleUnitCheckError)
     assert "words.sv" in str(caught.value)
     manual = replace(inputs, files=(files[0], files[2], files[1]), _order=())
-    assert order_single_unit(manual, packages_only=packages_only).files == manual.files
+    assert sort_packages(manual).files == manual.files
 
 
-@pytest.mark.parametrize("packages_only", [True, False])
 @pytest.mark.parametrize("directive", ["`default_nettype none", "`celldefine", "`resetall"])
 def test_directive_in_a_textual_include_pins_the_file_loading_it(
-    tmp_path: Path, directive: str, *, packages_only: bool
+    tmp_path: Path, directive: str
 ) -> None:
     write_files(tmp_path, {"state.svh": directive + "\n"})
     paths = write_files(
@@ -297,13 +291,10 @@ def test_directive_in_a_textual_include_pins_the_file_loading_it(
         _order=(SourceOrderBlock(files, ()),),
     )
     with pytest.raises(InvalidPackage, match=r"compiler directive in .*config\.sv"):
-        order_single_unit(inputs, packages_only=packages_only)
+        sort_packages(inputs)
 
 
-@pytest.mark.parametrize("packages_only", [True, False])
-def test_directive_before_the_region_does_not_prevent_local_sorting(
-    tmp_path: Path, *, packages_only: bool
-) -> None:
+def test_directive_before_the_region_does_not_prevent_local_sorting(tmp_path: Path) -> None:
     paths = write_files(
         tmp_path,
         {
@@ -317,7 +308,7 @@ def test_directive_before_the_region_does_not_prevent_local_sorting(
     inputs = SourceList(
         files, "synth", tops=("top",), single_unit=True, _order=(SourceOrderBlock(files, ()),)
     )
-    result = order_single_unit(inputs, packages_only=packages_only)
+    result = sort_packages(inputs)
     assert result.files == (files[0], files[2], files[1])
 
 
@@ -328,9 +319,7 @@ def test_directive_before_the_region_does_not_prevent_local_sorting(
         "localparam logic [`WIDTH-1:0] MASK = '1;",
     ],
 )
-def test_order_repairs_a_package_parameter_with_a_late_macro(
-    tmp_path: Path, declaration: str
-) -> None:
+def test_sort_keeps_late_macros_in_place(tmp_path: Path, declaration: str) -> None:
     paths = write_files(
         tmp_path,
         {
@@ -343,8 +332,9 @@ def test_order_repairs_a_package_parameter_with_a_late_macro(
     inputs = SourceList(
         files, "synth", tops=("top",), single_unit=True, _order=(SourceOrderBlock(files, ()),)
     )
-    ordered = order_single_unit(inputs)
-    assert ordered.files == (paths["config.svh"], paths["words.sv"], paths["top.sv"])
+    with pytest.raises(SingleUnitCheckError) as error:
+        sort_packages(inputs)
+    assert error.value.sources.files == inputs.files
 
 
 def test_package_sort_respects_directives_inside_a_module(tmp_path: Path) -> None:
@@ -357,4 +347,4 @@ def test_package_sort_respects_directives_inside_a_module(tmp_path: Path) -> Non
     )
     inputs = SourceList(tuple(paths.values()), "synth", tops=("top",), single_unit=True)
     with pytest.raises(InvalidPackage, match=r"compiler directive in .*top\.sv"):
-        order_single_unit(inputs, packages_only=True)
+        sort_packages(inputs)

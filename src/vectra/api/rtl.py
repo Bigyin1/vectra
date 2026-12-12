@@ -18,7 +18,6 @@ _DEFAULT_CONTEXT = BuildContext()
 
 if TYPE_CHECKING:
     from .._internal.dependency_graph import Graph
-    from .._internal.rtl.manifest import HeaderSearch
     from .catalog import Catalog
     from .config import SingleUnitOptions, VectraConfig
     from .recipes import PackageRecipe, RtlRecipe
@@ -26,30 +25,11 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class SourceOrderBlock:
-    """A component's inputs, authored sequence, and dependency status."""
+    """Files, explicitly listed paths and package ordering policy for one component."""
 
     files: tuple[Path, ...]
     explicit: tuple[Path, ...]
-    header_searches: tuple[HeaderSearch, ...] = field(default=(), repr=False, compare=False)
-    dependency: bool = False
     ordering: Ordering | None = None
-    discover_headers: bool | None = None
-    respect_explicit_order: bool | None = None
-
-    def full_order(self, options: SingleUnitOptions) -> bool:
-        return (self.ordering or options.ordering) is Ordering.FULL
-
-    def search_headers(self, options: SingleUnitOptions) -> bool:
-        discover = self.discover_headers
-        if discover is None:
-            discover = options.discover_headers
-        return discover and self.full_order(options)
-
-    def literals(self, options: SingleUnitOptions) -> tuple[Path, ...]:
-        respect = self.respect_explicit_order
-        if respect is None:
-            respect = options.respect_explicit_order
-        return self.explicit if respect and self.full_order(options) else ()
 
 
 @dataclass(frozen=True)
@@ -59,7 +39,6 @@ class _OmittedFileset:
     component: Ref
     name: str
     files: tuple[Path, ...]
-    directories: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -95,8 +74,6 @@ class SourceList:
     def _ordering(self, options: SingleUnitOptions) -> Ordering:
         """Choose the shared compiler pass while keeping each block's own rules."""
         modes = {options.ordering, *(block.ordering for block in self._order)}
-        if Ordering.FULL in modes:
-            return Ordering.FULL
         if Ordering.PACKAGES in modes:
             return Ordering.PACKAGES
         return Ordering.NONE
@@ -351,10 +328,10 @@ def _apply_options(sources: SourceList, options: SingleUnitOptions | bool) -> So
         return sources
 
     from .._internal.rtl.single_unit.reduction import check_single_unit
-    from .single_unit import _ordered_sources, narrow_single_unit
+    from .single_unit import _sort_packages, narrow_single_unit
 
     if sources._ordering(options) is not Ordering.NONE:
-        return _ordered_sources(sources, options)
+        return _sort_packages(sources, options)
     if options.narrow:
         return narrow_single_unit(sources)
     check_single_unit(sources)

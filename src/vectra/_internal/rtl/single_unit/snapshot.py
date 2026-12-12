@@ -16,12 +16,9 @@ if TYPE_CHECKING:
         Compilation,
         DefinitionSymbol,
         PackageSymbol,
-        ParameterSymbol,
-        TypeParameterSymbol,
     )
     from pyslang.driver import Driver
 
-    from .compiler import CompiledInputs
 
 _Definition = tuple[str, "Path", int, int, str, str, str, str, bool]
 _Export = tuple[str, "Path", int, str]
@@ -78,84 +75,12 @@ def directive_states(
     }
 
 
-def _unresolved_macros(model: Compilation) -> tuple[SourceLocation, ...]:
-    from pyslang import Diags
-
-    return tuple(d.location for d in model.getAllDiagnostics() if d.code == Diags.UnknownDirective)
-
-
-def _repair_tokens(
-    compiled: CompiledInputs, missing: set[tuple[Path, int]]
-) -> dict[Path, list[str]]:
-    """Compare active tokens except expansions at originally missing macro calls."""
-    from pyslang.parsing import Token, TokenKind
-
-    manager = compiled.model.sourceManager
-    plain = {buffer for buffer, text in compiled.design_buffers() if "`" not in text}
-    result: dict[Path, list[str]] = {}
-
-    def collect(item: object) -> None:
-        # Slang recovers a missing type with a placeholder instead of a missing token.
-        if not isinstance(item, Token) or item.isMissing or item.kind == TokenKind.Placeholder:
-            return
-        if manager.isMacroLoc(item.location) and _location(manager, item.location) in missing:
-            return
-        tokens.append(item.rawText)
-
-    for member in compiled.design_members(skip=plain):
-        path, _ = _location(manager, member.sourceRange.start)
-        tokens = result.setdefault(path, [])
-        member.visit(collect)
-    return result
-
-
-def changed_after_repair(before: CompiledInputs, after: CompiledInputs) -> list[Path]:
-    """Find files whose active tokens changed outside the missing expansions."""
-    missing = {
-        _location(before.model.sourceManager, loc) for loc in _unresolved_macros(before.model)
-    }
-    original = _repair_tokens(before, missing)
-    final = _repair_tokens(after, missing)
-    # A newly promoted header may introduce its own package declarations.
-    added = after.owners.keys() - before.owners.keys()
-    paths = original.keys() | (final.keys() - added)
-    return sorted(path for path in paths if original.get(path) != final.get(path))
-
-
-def _missing_parameter_macro(
-    symbol: ParameterSymbol | TypeParameterSymbol, missing: tuple[SourceLocation, ...]
-) -> bool:
-    # Slang can recover a missing type as logic or a broken vector range as [-1:0].
-    # A shared type affects all declarators, an initializer affects only its own.
-    node = symbol.syntax
-    if node is None:
-        return False
-    own = node.sourceRange
-    declaration = node.parent
-    start = declaration.sourceRange.start
-    first = declaration.declarators[0].sourceRange.start
-    return _contains_macro(missing, start, first) or _contains_macro(missing, own.start, own.end)
-
-
-def _contains_macro(
-    missing: tuple[SourceLocation, ...], start: SourceLocation, end: SourceLocation
-) -> bool:
-    return any(
-        start.buffer == loc.buffer == end.buffer and start.offset <= loc.offset < end.offset
-        for loc in missing
-    )
-
-
-def _package_values(
-    package: PackageSymbol, missing: tuple[SourceLocation, ...] = ()
-) -> dict[str, tuple[str, ConstantValue | None]]:
+def _package_values(package: PackageSymbol) -> dict[str, tuple[str, ConstantValue | None]]:
     from pyslang.ast import ParameterSymbol, TypeParameterSymbol
 
     values: dict[str, tuple[str, ConstantValue | None]] = {}
     for symbol in package:
         if not isinstance(symbol, (ParameterSymbol, TypeParameterSymbol)):
-            continue
-        if missing and _missing_parameter_macro(symbol, missing):
             continue
         if isinstance(symbol, TypeParameterSymbol):
             values[symbol.name] = (str(symbol.targetType.type), None)
@@ -172,9 +97,8 @@ def package_change(
     current = user_packages(after)
     if not repairing and previous.keys() != current.keys():
         return "changed the set of packages"
-    missing = _unresolved_macros(before) if repairing and previous else ()
     for name in sorted(previous.keys() & current.keys()):
-        if reason := _compare_package(previous[name], current[name], missing, repairing=repairing):
+        if reason := _compare_package(previous[name], current[name], repairing=repairing):
             return reason
     return None
 
@@ -183,12 +107,10 @@ def _package_settings(package: PackageSymbol) -> tuple[str, str, str]:
     return str(package.timeScale), package.defaultNetType.name, package.defaultLifetime.name
 
 
-def _compare_package(
-    old: PackageSymbol, new: PackageSymbol, missing: tuple[SourceLocation, ...], *, repairing: bool
-) -> str | None:
+def _compare_package(old: PackageSymbol, new: PackageSymbol, *, repairing: bool) -> str | None:
     if _package_settings(old) != _package_settings(new):
         return f"changed compiler settings for package {old.name}"
-    original = _package_values(old, missing)
+    original = _package_values(old)
     final = _package_values(new)
     if not repairing and original.keys() != final.keys():
         return f"changed parameters of package {old.name}"

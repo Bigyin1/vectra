@@ -1,5 +1,0 @@
-axes: {index: 256}
-files:
-  rtl/top.sv: top.sv.j2
-  rtl/lane_{index:04}.sv: lane.sv.j2
-  alias/a_top.sv: alias_top.sv.j2

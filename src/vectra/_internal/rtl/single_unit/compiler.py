@@ -3,18 +3,15 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from shlex import join
 from typing import TYPE_CHECKING
 
-from ....api.config import SingleUnitOptions
 from ....api.errors import InvalidPackage, SingleUnitCheckError
-from ...log_sections import display_errors, section, source_location
-from ..manifest import resolve_file
+from ...log_sections import section, source_location
 from ..run_report import decisions
 from ..syntax import buffer_text
 from . import debug
-from .macros import MacroLocation, scan_macros
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
@@ -26,7 +23,6 @@ if TYPE_CHECKING:
     from pyslang.syntax import SyntaxNode, SyntaxTree
 
     from ....api.rtl import SourceList, _OmittedFileset
-    from .macros import MacroInventory
 
 
 log = logging.getLogger("vectra.api.single_unit")
@@ -246,23 +242,28 @@ def _macro_trace(manager: SourceManager, location: SourceLocation) -> tuple[str,
 
 
 @dataclass(frozen=True)
+class InputLocation:
+    """A package declaration or use and the input file responsible for it."""
+
+    owner: Path
+    path: Path
+    line: int
+    expansion: tuple[str, ...] = ()
+
+    def describe(self) -> str:
+        position = source_location(self.path, self.line)
+        if self.expansion:
+            return f"{position} (expanded through {' -> '.join(self.expansion)})"
+        return position
+
+
+@dataclass(frozen=True)
 class CompiledInputs:
     driver: Driver
     model: Compilation
     owners: dict[Path, Path]
     buffers: list[BufferID]
     includes: dict[BufferID, bool]
-
-    def header_paths(self, *, active_only: bool) -> Iterator[tuple[Path, Path]]:
-        """Yield primary input and included path, optionally retaining guard skips."""
-        manager = self.driver.sourceManager
-        for buffer, entered in self.includes.items():
-            if active_only and not entered:
-                continue
-            parent = manager.getIncludedFrom(buffer)
-            if parent and (location := self.location(parent)) is not None:
-                path = manager.getFullPath(buffer)
-                yield location.owner, self.owners.get(path, path)
 
     def design_buffers(self) -> Iterator[tuple[BufferID, str]]:
         """Yield the original primary file texts already loaded by Slang."""
@@ -283,18 +284,7 @@ class CompiledInputs:
                 if span.start.buffer != span.end.buffer or span.start.buffer not in skip:
                     yield member
 
-    def macros(self, sources: SourceList) -> MacroInventory:
-        """Only reopen inputs that could contain directives or macro expansions."""
-        manager = self.driver.sourceManager
-        plain = {
-            self.owners.get(manager.getFullPath(buffer))
-            for buffer, text in self.design_buffers()
-            if "`" not in text
-        }
-        files = tuple(path for path in sources.files if path not in plain)
-        return scan_macros(replace(sources, files=files))
-
-    def location(self, location: SourceLocation) -> MacroLocation | None:
+    def location(self, location: SourceLocation) -> InputLocation | None:
         if not location:
             return None
         manager: SourceManager = self.driver.sourceManager
@@ -308,7 +298,7 @@ class CompiledInputs:
         )
         if owner_path is None:
             return None
-        return MacroLocation(
+        return InputLocation(
             owner_path,
             path,
             manager.getLineNumber(original),
@@ -316,70 +306,54 @@ class CompiledInputs:
         )
 
 
-class OrderingTrials:
-    """Share a retry limit and resolved input paths across one ordering run."""
+def _resolve_files(files: tuple[Path, ...]) -> tuple[Path, ...]:
+    """Resolve each ordinary file's parent only once per compilation."""
+    directories = {parent: parent.resolve() for parent in {path.parent for path in files}}
+    return tuple(
+        path.resolve() if path.is_symlink() else directories[path.parent] / path.name
+        for path in files
+    )
 
-    def __init__(self, options: SingleUnitOptions | None = None) -> None:
-        self.options = options or SingleUnitOptions()
-        self.limit = self.options.max_retries
-        self.count = 0
-        self._paths: dict[Path, Path] = {}
 
-    def compile(
-        self, sources: SourceList, previous: CompiledInputs | None = None
-    ) -> CompiledInputs:
-        directories: dict[Path, Path] = {}
-        for path in sources.files:
-            if path not in self._paths:
-                _, self._paths[path] = resolve_file(path, directories)
-        files = tuple(self._paths[path] for path in sources.files)
+def compile_inputs(sources: SourceList, previous: CompiledInputs | None = None) -> CompiledInputs:
+    """Parse the original inputs or check the same files after a package move."""
+    if previous is None:
+        files = _resolve_files(sources.files)
         owners = dict(zip(files, sources.files, strict=True))
-        # Library lookup depends on the new parse. Keep it under Slang's driver.
-        reuse = previous is not None and not sources.vlibs and bool(files)
-        with section(
-            log,
-            "Order attempt %d: files=%d reuse buffers=%s vlibs=%d",
-            self.count,
-            len(files),
-            reuse,
-            len(sources.vlibs),
-        ):
-            if previous is not None and reuse:
-                compiled = _reparse(previous, files, owners)
-            else:
-                includes: dict[BufferID, bool] = {}
-                driver, model = compile_sources(sources, resolved_files=files, includes=includes)
-                compiled = CompiledInputs(
-                    driver, model, owners, driver.sourceManager.getAllBuffers(), includes
-                )
-            if log.isEnabledFor(logging.DEBUG):
-                debug.diagnostics(compiled.driver, _error_diagnostics(compiled.model))
-                debug.includes(compiled)
-        return compiled
-
-    def retry(self, sources: SourceList, previous: CompiledInputs, action: str) -> CompiledInputs:
-        if self.count >= self.limit:
-            diagnostics = compilation_errors(
-                previous.driver, previous.model, sources, report_omissions=False
+    else:
+        owners = previous.owners
+        resolved = {path: real for real, path in owners.items()}
+        files = tuple(
+            resolved[path] if path in resolved else path.resolve() for path in sources.files
+        )
+    # Library resolution depends on the new parse, so leave it to the driver.
+    reuse = previous is not None and not sources.vlibs
+    with section(
+        log,
+        "Package sort: files=%d reuse buffers=%s vlibs=%d",
+        len(files),
+        reuse,
+        len(sources.vlibs),
+    ):
+        if reuse and previous is not None:
+            compiled = _reparse(previous, files, owners)
+        else:
+            includes: dict[BufferID, bool] = {}
+            driver, model = compile_sources(sources, resolved_files=files, includes=includes)
+            compiled = CompiledInputs(
+                driver, model, owners, driver.sourceManager.getAllBuffers(), includes
             )
-            message = (
-                f"Single-unit ordering reached the limit of {self.count} trials after the "
-                f"initial compilation. Another trial is needed for {action}. "
-                "List the required headers and file order explicitly in sources.yaml."
-            )
-            raise InvalidPackage(f"{message}\n{display_errors(diagnostics)}".rstrip())
-        self.count += 1
-        if trace := decisions.get():
-            trace.retries.append(action)
-        log.debug("Single-unit trial %d/%d: %s", self.count, self.limit, action)
-        return self.compile(sources, previous)
+        if log.isEnabledFor(logging.DEBUG):
+            debug.diagnostics(compiled.driver, _error_diagnostics(compiled.model))
+            debug.includes(compiled)
+    return compiled
 
 
 def _trial_buffers(previous: CompiledInputs, files: tuple[Path, ...]) -> list[SourceBuffer]:
     manager = previous.driver.sourceManager
     # Paths already loaded are canonical cache keys. Only skip canonicalization
     # for these lookups, never for new headers or for relative includes.
-    manager.setDisableProximatePaths(previous.owners.keys() >= set(files))
+    manager.setDisableProximatePaths(True)
     try:
         return [manager.readSource(str(path)) for path in files]
     except OSError as error:
@@ -391,7 +365,7 @@ def _trial_buffers(previous: CompiledInputs, files: tuple[Path, ...]) -> list[So
 def _reparse(
     previous: CompiledInputs, files: tuple[Path, ...], owners: dict[Path, Path]
 ) -> CompiledInputs:
-    """Reuse Slang's file contents but give each trial new locations and macro state."""
+    """Reuse Slang's file contents but give the new order fresh locations and macro state."""
     from pyslang import BufferKind
     from pyslang.ast import Compilation
     from pyslang.syntax import SyntaxTree

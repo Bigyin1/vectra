@@ -1,7 +1,7 @@
 # Single-unit RTL validation and narrowing
 
-Use PySlang to validate, order, and narrow an RTL compilation list for one
-build configuration.
+Use PySlang to sort SystemVerilog packages, check a compilation unit and
+narrow its inputs for one build configuration.
 
 ## Configure an RTL flow
 
@@ -22,23 +22,11 @@ combination checks the list with PySlang before invoking the target tool.
 |---|---|---|
 | `none` | Check the supplied order | Check, then narrow |
 | `packages` | Sort packages and check | Sort packages, check, then narrow |
-| `full` | Resolve file order and header roles, then check | Resolve, check, then narrow |
 
 Set `single_unit: false` to pass the expanded list through unchanged.
-Changing the ordering strategy requires an explicit configuration change.
-A failed full ordering never silently switches to package sorting.
-
-Two options control `ordering: full`. Both default to `true`.
-
-- `discover_headers` allows Vectra to infer include directories and promote
-  needed headers where the File Set leaves header search open. Set it to
-  `false` to use only declared inputs and include paths. Headers already
-  selected by a glob still participate in textual inclusion checks.
-- `respect_explicit_order` preserves the relative order of literal paths.
-  Set it to `false` to let Vectra reorder them when dependencies require it.
-  Explicitly listed headers stay standalone. Component boundaries,
-  directive barriers and ambiguity checks still apply. Re-enable this
-  option to resolve an ambiguity by listing paths in the intended order.
+Specify the order of ordinary sources and standalone headers in
+[`sources.yaml`](sources-yaml.md#compilation-order-and-tops).
+Declare include directories in `incdirs`.
 
 If no top is selected, Slang infers compilation roots. Vectra leaves
 `SourceList.tops` empty and skips narrowing so a library keeps all its
@@ -62,23 +50,23 @@ inputs = source_list(catalog, recipe, target="synth", config=config)
 ### Ordering across components
 
 Commit `vectra.yaml` next to each component's `conanfile.py` to override
-how Vectra orders that component's files. For example, a dependency can
-limit sorting to packages even when its consumer uses full ordering.
+how Vectra orders that component's files. For example, a dependency
+with a manually prepared list can keep its order under a root that sorts
+packages.
 
 ```yaml
 single_unit:
-  ordering: packages
+  ordering: none
 ```
 
-Each component inherits missing values for `ordering`, `discover_headers`
-and `respect_explicit_order` directly from the root configuration. An
-intermediate dependency's settings apply only to its own files. A dependency
-can request `full` even when the root uses `none` or `packages`. Files
-never move across Conan component boundaries.
+Each component inherits a missing `ordering` directly from the root.
+An intermediate dependency's settings apply only to its own files.
+A dependency can request `packages` when the root uses `none`.
+Files never move across Conan component boundaries.
 
 Vectra reads the dependency's configuration from the workspace checkout,
 the pinned Git revision or the published package for `track_sources = False`.
-The root controls narrowing, retry limits, logs and reports. All components
+The root controls narrowing, logs and reports. All components
 share one compilation check. Setting `single_unit: false` in a dependency
 preserves its file order like `ordering: none`. At the root, `single_unit: false`
 disables single-unit processing for the entire run.
@@ -101,8 +89,13 @@ leaves macro order, header roles and Verilog libraries alone.
 
 If the initial order already satisfies all package references, Vectra reuses
 that compilation for validation. A changed order gets one verification pass.
-Use `order_single_unit(inputs, packages_only=True)` for the same operation
-on an existing single-unit list.
+To sort an existing single-unit list and narrow it in one call, use
+
+```python
+from vectra.api.single_unit import sort_packages
+
+tool_inputs = sort_packages(inputs, narrow=True)
+```
 
 ### Handle a failed check
 
@@ -139,8 +132,7 @@ read its diagnostics without raising on compiler errors, use
 ## Debug a run
 
 Use the same recipe, target, top and ordering strategy as the failing flow.
-For example, with `single_unit.ordering` set to `full` in `vectra.yaml`,
-run the following from the project directory.
+For example, run the following from the project directory.
 
 ```sh
 CONAN_LOG_LEVEL=warning vectra-stub-rtl --log-level debug --log-file vectra.log \
@@ -148,37 +140,26 @@ CONAN_LOG_LEVEL=warning vectra-stub-rtl --log-level debug --log-file vectra.log 
 ```
 
 Open `vectra.log` with indentation-based folding. Start at the final error
-or the operation's `stopped` line and expand the preceding section. A failed
-intermediate compilation can be part of a successful repair. This shortened
-example shows how to follow a macro from a failing use to its provider.
+or the operation's `stopped` line and expand the preceding section. A package move appears with the original
+positions and the locations of the declaration and its use.
 
 ```text
-vectra: order_single_unit start ... target=synth tops=1 [top] files=2
-    Resolve header roles
-        Order attempt 0: files=2 reuse buffers=False vlibs=2
-            PySlang errors before omission filtering: 2
-                file:///work/rtl/top.sv#L2,12 DiagCode(UnknownDirective) ...
-    Resolve file order
-        Violated order constraints out of 1: 1
-            #2 before #1: macro WIDTH must be defined before use ...
-        Moved earlier: 1
-            file:///work/rtl/width.sv #2 -> #1
-        Single-unit trial 1/4: reordering files
-        Order attempt 1: files=2 reuse buffers=False vlibs=2
-            ...
-        Single-unit errors after omission filtering: 0
-    Order accepted: retries=1/4 files=2 textual headers removed=0
-vectra: order_single_unit finished in 16.8 ms
+vectra: sort_packages start ... target=synth tops=1 [top] files=2
+    Package sort: files=2 reuse buffers=False vlibs=0
+    Violated order constraints out of 1: 1
+        #2 before #1: package words must precede its import ...
+    Moved earlier: 1
+        file:///work/rtl/words.sv #2 -> #1
+    Package sort: files=2 reuse buffers=True vlibs=0
+    Checking reordered design against the original compilation
+vectra: sort_packages finished in 16.8 ms
 ```
 
 - **Resolve RTL components** shows target fallback, dependency overrides,
-  selected cases and File Set counts. A literal path constrains file order.
-- **Resolve header roles** records include events, skipped headers and
-  standalone providers. Attempt 0 is the initial compilation.
-- **Resolve file order** shows unsatisfied dependencies, one-based positions
-  in that attempt, retries and the remaining errors. Check whether an
-  unknown module was blackboxed, came from an unselected File Set or
-  remained unresolved.
+  selected cases and File Set counts.
+- **Package sort** shows the compiler inputs, include events, package
+  dependencies and diagnostics. Check whether an unknown module was
+  blackboxed, came from an unselected File Set or remained unresolved.
 - **narrow_single_unit** shows library lookup, removal candidates and the
   outcome of recompiling the reduced list. A warning explains any fallback.
 
@@ -266,175 +247,28 @@ Use explicit names in `SourceList.blackboxes` to allow additional missing
 models by name. Errors involving other modules, packages, includes, or
 macros are still reported.
 
-## Resolve file order from dependencies
+## When to set the order manually
 
-```python
-from vectra.api.single_unit import order_single_unit
+- Put macro providers, compilation-unit imports, typedefs and other
+  shared declarations before their consumers. Their relative order is
+  preserved. PySlang can accept more than one order when a macro selects
+  an `ifdef` branch. A successful check alone cannot establish intent.
+- Include a standalone header in `add` explicitly or through a glob.
+  Headers used only for textual inclusion belong on the include path.
+  An input that includes a package declaration moves as one file.
+- An active directive such as `timescale` or `default_nettype` pins the
+  file containing it, including a file that loads it through an include.
+  List files with competing state changes explicitly. A package move
+  cannot cross such a file or a Conan component boundary.
+- If a package move changes active syntax, Vectra stops. Resolve a cycle
+  by changing the dependencies or splitting the source files. For a list
+  with the intended package order already specified, use `ordering: none`
+  to validate it as supplied.
 
-ordered = order_single_unit(inputs)
-```
-
-This opt-in step repairs order before validation or narrowing. It uses
-PySlang for macro diagnostics, imports and qualified package references, and NetworkX
-for precedence and cycle checks. The remaining `SourceList` fields keep their
-resolved values.
-
-- With no `incdirs` on a selected File Set, ordering searches for
-  `.svh` and `.vh` headers in its source trees and shared component
-  directories. Declared include paths stay first. An explicit list,
-  including `[]`, skips automatic discovery for that File Set.
-  Discovery skips headers and directories belonging only to unselected
-  File Sets. Explicit include paths and direct textual includes still
-  follow the compiler's normal lookup rules.
-- An entry such as `add: [rtl]` makes headers under `rtl` candidates for
-  discovery. They are available through textual inclusion. When PySlang
-  reports a missing macro or package and a single candidate provides it,
-  Vectra tries that header as a standalone compilation input. Multiple
-  candidates for a missing package require explicit selection.
-- If PySlang confirms that a globbed header is loaded through a textual
-  include from a retained source, Vectra can remove the standalone
-  occurrence. This includes nested headers and paths expanded from macros.
-  A guard skip suggests a candidate, but Vectra must observe the header
-  being read after removal. Inactive branches supply no such evidence.
-  A literal header path requires standalone compilation.
-- A unique, unconditional macro definition can move before a required
-  expansion. Vectra also follows simple forwarding macros with unambiguous
-  definitions. Multiple consumers can include the same private, guarded
-  definition when each reads it only after inclusion. Reading it earlier,
-  redefining it or using `undef` can still require an explicit order.
-- Both an active import and a qualified use such as `types_pkg::word_t`
-  require the package source to precede the consumer. This applies to
-  port types and to references inside included headers. A package
-  declaration alone does not make its members visible without qualification.
-- For a visible compilation-unit import such as `import p::*;` or
-  `import p::word_t;`, Vectra uses PySlang's `declaringPackage` to keep the
-  import ahead of unqualified references to bound types, calls and values.
-  This matters when another dependency moves the consumer earlier. An
-  unresolved name alone cannot identify its package. Place the import
-  before the first use. Re-exports and complex scopes can still require
-  explicit ordering.
-- For declarations outside modules and packages (`$unit`), Vectra follows
-  simple class inheritance, direct variable and argument types, and calls
-  to functions, tasks and class methods that PySlang binds. It keeps an
-  existing constraint if a forward reference conflicts with it.
-  Parameterized classes, unresolved bases, method prototypes, forward
-  declarations, mutual references and imports at unit scope can require
-  manual ordering. Vectra warns once per ordering run when
-  it encounters these cases or a conflicting constraint. Check the indicated
-  location and list the affected files explicitly. The warning does not
-  suppress compilation errors or guarantee detection of every dependency.
-- The relative order of literal paths in `add` is required. This also
-  applies if a preceding glob already found the same path. For a list
-  assembled directly in Python, the supplied sequence is also required.
-  Conflicting dependencies are reported with the relevant files.
-- Globs and directory entries enumerate files. Their expansion order breaks
-  ties between independent inputs. A glob with one match still permits
-  reordering, as in the [exact filename example](sources-yaml.md#compilation-order-and-tops).
-  When several positions would change
-  macro behavior, Vectra reports the macro and both locations. List the
-  relevant files literally to choose their order.
-- Each component has its own block. The root and every dependency can
-  reorder files and promote headers inside their block. The order of
-  blocks follows Conan. An edge that requires moving a provider across a
-  component boundary stops the run.
-- A package import can force a provider ahead of its user. It cannot
-  establish which branch of `ifdef` the engineer intended. For example,
-  if `words.sv` declares a package and defines `FEATURE` while `top.sv`
-  imports that package and tests `FEATURE`, declare both paths literally
-  in `add` in the intended order. A compiler error in one branch does
-  not justify switching branches.
-- Vectra preserves the placement of compiler directives
-  that affect a compilation unit. Textual includes contribute
-  to the file that loads them. A computed include, a directive emitted by
-  a macro, or an `undefineall` can require explicit ordering with other
-  macro users. When an ordering constraint comes from a macro expansion,
-  diagnostics show the call chain and the available definition locations.
-  For a multiline macro argument the reported line points to the argument.
-- Library search order comes from the resolved configuration. Ordering
-  leaves `vlibs` intact and skips library-only directories during automatic
-  header discovery. Declare shared headers separately in `incdirs` or `add`.
-
-On designs with few cross-file macros, Vectra uses the original source
-text loaded by PySlang to skip redundant directive scans. It also skips
-the package traversal for self-contained declarations in files with no
-possible package references, classes or preprocessor directives. These
-shortcuts require no configuration. All inputs still go through PySlang
-together, including files that need no reordering.
-
-Each ordering call owns its Slang source cache. Retries reuse file contents
-and parse the new order with fresh preprocessor state and a new compilation.
-Only buffers from the current attempt count toward its include and design
-checks. With `vlibs`, each attempt runs the full driver so library lookup
-can follow the new order. A subsequent call reads the files again.
-
-Vectra runs one initial PySlang compilation and allows up to
-`single_unit.max_retries` additional ordering attempts (default 4).
-A limit of 0 accepts an already ordered list and stops if a retry is
-needed. Adding standalone headers, checking textual includes and reordering
-files share this limit. Narrowing uses a separate verification pass.
-Debug logging shows each retry and its purpose. If another attempt is
-needed, the error identifies that operation
-and includes the last compiler errors. A repeated order or a cycle stops
-the search immediately. List the required headers and precedence-sensitive
-paths explicitly in `add` to resolve these cases.
-
-### When to set the order manually
-
-In both `packages` and `full`, a file with an active directive such as
-`timescale`, `default_nettype`, `celldefine`, `endcelldefine` or `resetall`
-divides the input into regions. Vectra can sort each side independently.
-It stops if a dependency requires moving that file or crossing it. A directive
-in a textual include belongs to the primary file that includes it.
-
-For example, `pre.sv` sets a time unit of 1 ns. Then `top.sv` sets it to
-1 ps and imports a package from `words.sv`. Moving `words.sv` before
-`top.sv` changes the package's `localparam time DELAY = 1ns` from 1000 to 1.
-Both lists can compile. To keep the 1 ps unit, put that directive in a
-separate file before `words.sv` and list `top.sv` after the package.
-To check a fully manual list without moving anything, use `ordering: none`.
-
-If two or more primary files in one component carry active state directives,
-list all of them explicitly in the intended order. This applies even when the
-current glob order compiles. Vectra treats the directives conservatively
-without trying to prove that their effects are equivalent. A single such
-file already in the list remains a barrier. A header discovered by `full`
-that sets compiler state must be listed explicitly before it can serve as
-a standalone input.
-
-```yaml
-filesets:
-  rtl:
-    add: [config/time.svh, config/defaults.svh, "rtl/*.sv"]
-```
-
-### What Vectra accepts automatically
-
-| Situation | Decision |
-|---|---|
-| A package must precede an active user | Move the provider within its component if the order is unambiguous. |
-| A required macro has one unconditional provider | In `full`, try placing the provider first. |
-| A move switches an `ifdef` branch and changes active code | Stop and identify the affected file. |
-| Adding or removing a standalone header changes other active code | Stop and require explicit inputs. |
-| The order is ambiguous, cyclic, crosses a component boundary or exceeds the retry budget | Stop without returning an inferred order. |
-| Slang cannot resolve all dependencies of a complex testbench construct | Warn about the limitation. Compilation errors still stop the run. |
-
-When the original list compiles, Vectra compares active syntax, used definitions
-and package settings and parameters. When repairing a failed compilation,
-a missing macro permits new tokens at that expansion site. Slang's temporary
-parser placeholders are ignored. Vectra checks the remaining active tokens
-in inputs affected by preprocessing, including those in other components.
-A promoted header can contribute its own declarations.
-
-For example, fixing a missing `WIDTH` in a dependency must not enable an
-unrelated `TRACE` branch in the consumer. This rule also applies if both
-macros occur in the same file. Vectra compares compiler settings and resolved
-package parameters available in both passes. A parameter with an unresolved
-macro in its type or initializer can have a temporary Slang value, so Vectra
-skips that parameter's value comparison.
-
-These checks cannot prove design equivalence. If Vectra rejects a valid
-repair, specify the intended sequence and include directories explicitly
-and validate with `ordering: none` in the affected components.
+A package sort uses one compilation for an already ordered list or two
+when a move is necessary. For the second compilation Vectra can reuse
+the source buffers. With `vlibs` it runs the driver again to repeat
+library lookup. Narrowing may add one more compilation.
 
 ## Narrow a list for an EDA tool
 
@@ -473,8 +307,7 @@ include directories, and compiler options.
 
 When ordering and narrowing are enabled together, Vectra reuses the
 checked compilation from the final ordering pass. For the same behavior
-in Python, pass `narrow=True` to `order_single_unit`, optionally with
-`packages_only=True`. When there are candidates, Vectra tries
+in Python, call `sort_packages(inputs, narrow=True)`. When there are candidates, Vectra tries
 to remove all of them in one batch and compiles the resulting list once.
 The trial must preserve the identity and instance counts of used
 definitions, package settings and parameters, DPI exports, raw PySlang
