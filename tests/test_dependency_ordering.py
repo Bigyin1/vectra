@@ -64,6 +64,45 @@ def test_full_dependency_only_repairs_its_own_inputs(
     assert caught.value.sources.files == (*expected, root / "width.sv")
 
 
+@pytest.mark.parametrize("promote", [False, True], ids=("move-package", "promote-header"))
+def test_repair_in_dependency_cannot_change_consumer_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, promote: bool
+) -> None:
+    provider = "width.svh" if promote else "width.sv"
+    trace = "`define TRACE\n"
+    library = tmp_path / "library"
+    write_files(
+        library,
+        {
+            "sources.yaml": _FILES,
+            "vectra.yaml": "single_unit: {ordering: full}\n",
+            "leaf.sv": _MACRO,
+            provider: trace + _DEF if promote else _DEF,
+        },
+    )
+    catalog = _workspace(tmp_path, monkeypatch)
+    root = tmp_path / "root"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
+    write_files(
+        root,
+        {
+            "sources.yaml": _FILES,
+            "top.sv": "module top; import words::*; leaf dut();\n"
+            "`ifdef TRACE\nlogic enabled;\n`endif\nendmodule\n",
+            "words.sv": ("" if promote else trace) + "package words; endpackage\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    with pytest.raises(InvalidPackage, match=r"changes active syntax in .*top\.sv"):
+        source_list(catalog, recipe, "top")
+
+    # The same moves are safe without the change to TRACE.
+    (library / provider).write_text(_DEF)
+    (root / "words.sv").write_text("package words; endpackage\n")
+    ordered = source_list(catalog, recipe, "top")
+    assert [file.name for file in ordered.files] == [provider, "leaf.sv", "words.sv", "top.sv"]
+
+
 @pytest.mark.parametrize("root_mode", ["packages", "full"])
 @pytest.mark.parametrize("local_mode", ["{ordering: none}", "false"])
 def test_dependency_can_keep_its_declared_order(

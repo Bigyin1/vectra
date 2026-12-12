@@ -440,6 +440,44 @@ def test_order_infers_guarded_include_only_role_even_when_header_comes_first(
     assert not validate_single_unit(ordered).diagnostics
 
 
+@pytest.mark.parametrize("same_file", [False, True])
+def test_macro_repair_cannot_hide_a_branch_change_after_header_removal(
+    tmp_path: Path, *, same_file: bool
+) -> None:
+    width = "logic [`WIDTH-1:0] data;"
+    files = {
+        "first.svh": "`ifndef FIRST_H\n`define FIRST_H\n`define TRACE\n`endif\n",
+        "z_size.sv": "`define WIDTH 4\n",
+        "top.sv": "module top;\n`ifdef TRACE\nlogic enabled;\n`endif\n"
+        '`include "first.svh"\n' + (width if same_file else "") + "\nendmodule\n",
+    }
+    if not same_file:
+        files["leaf.sv"] = f"module leaf; {width} endmodule\n"
+    sources = _project_sources(tmp_path, ("*.sv*",), files)
+    with pytest.raises(InvalidPackage, match=r"changes active syntax in .*top\.sv"):
+        order_single_unit(sources)
+
+
+@pytest.mark.parametrize(
+    ("entry", "packages_only"), [("*.sv", False), ("*.sv*", False), ("*.sv*", True)]
+)
+def test_competing_timescales_require_explicit_order(
+    tmp_path: Path, entry: str, *, packages_only: bool
+) -> None:
+    files = {
+        "a.svh": "`timescale 1ns/1ps\n`define WIDTH 3\n",
+        "b.svh": "`timescale 1ps/1ps\n`define DEPTH 12\n",
+        "top.sv": "module top; logic [`WIDTH:0] x; logic [`DEPTH:0] y; "
+        "localparam time DELAY = 1ns; endmodule\n",
+    }
+    inputs = _project_sources(tmp_path / "auto", (entry,), files)
+    with pytest.raises(InvalidPackage, match="compiler directive") as caught:
+        order_single_unit(inputs, packages_only=packages_only)
+    assert all(term in str(caught.value) for term in ("a.svh", "b.svh", "explicitly"))
+    manual = _project_sources(tmp_path / "manual", ("b.svh", "a.svh", "*.sv"), files)
+    assert order_single_unit(manual, packages_only=packages_only).files == manual.files
+
+
 def test_order_retains_header_with_no_active_include(tmp_path: Path) -> None:
     sources = _project_sources(
         tmp_path,

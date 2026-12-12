@@ -393,14 +393,48 @@ Both lists can compile. To keep the 1 ps unit, put that directive in a
 separate file before `words.sv` and list `top.sv` after the package.
 To check a fully manual list without moving anything, use `ordering: none`.
 
-When the original list compiles, a reorder must preserve active syntax and
-used definitions. Vectra also checks package defaults and the values and
-types of package parameters, including local parameters. When repairing a
-failed compilation, it compares settings and resolved parameters available
-in both passes. If a macro was missing in a parameter type or initializer,
-Slang can supply a temporary value. Vectra skips that comparison while
-repairing the order and still checks the other resolved parameters.
-These checks can detect a change even when both lists compile. They cannot prove that two designs are equivalent.
+If two or more primary files in one component carry active state directives,
+list all of them explicitly in the intended order. This applies even when the
+current glob order compiles. Vectra treats the directives conservatively
+without trying to prove that their effects are equivalent. A single such
+file already in the list remains a barrier. A header discovered by `full`
+that sets compiler state must be listed explicitly before it can serve as
+a standalone input.
+
+```yaml
+filesets:
+  rtl:
+    add: [config/time.svh, config/defaults.svh, "rtl/*.sv"]
+```
+
+### What Vectra accepts automatically
+
+| Situation | Decision |
+|---|---|
+| A package must precede an active user | Move the provider within its component if the order is unambiguous. |
+| A required macro has one unconditional provider | In `full`, try placing the provider first. |
+| A move switches an `ifdef` branch and changes active code | Stop and identify the affected file. |
+| Adding or removing a standalone header changes other active code | Stop and require explicit inputs. |
+| The order is ambiguous, cyclic, crosses a component boundary or exceeds the retry budget | Stop without returning an inferred order. |
+| Slang cannot resolve all dependencies of a complex testbench construct | Warn about the limitation. Compilation errors still stop the run. |
+
+When the original list compiles, Vectra compares active syntax, used definitions
+and package settings and parameters. When repairing a failed compilation,
+a missing macro permits new tokens at that expansion site. Slang's temporary
+parser placeholders are ignored. Vectra checks the remaining active tokens
+in inputs affected by preprocessing, including those in other components.
+A promoted header can contribute its own declarations.
+
+For example, fixing a missing `WIDTH` in a dependency must not enable an
+unrelated `TRACE` branch in the consumer. This rule also applies if both
+macros occur in the same file. Vectra compares compiler settings and resolved
+package parameters available in both passes. A parameter with an unresolved
+macro in its type or initializer can have a temporary Slang value, so Vectra
+skips that parameter's value comparison.
+
+These checks cannot prove design equivalence. If Vectra rejects a valid
+repair, specify the intended sequence and include directories explicitly
+and validate with `ordering: none` in the affected components.
 
 ## Narrow a list for an EDA tool
 

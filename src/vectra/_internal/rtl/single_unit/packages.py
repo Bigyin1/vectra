@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from . import debug
 from .compiler import user_packages
-from .directives import active_barriers
+from .directives import active_barriers, check_directive_order
 from .graph import Constraint, FileOrder
 
 if TYPE_CHECKING:
@@ -106,15 +106,15 @@ def package_order(
 ) -> tuple[Path, ...]:
     """Preserve non-package order and keep every provider in its own component."""
     edges = package_edges(compiled)
-    if not edges:
-        return sources.files
+    barriers = active_barriers(compiled)
     positions = {path: i for i, path in enumerate(sources.files)}
-    if all(positions[edge.before.owner] <= positions[edge.after.owner] for edge in edges):
-        return sources.files
-
-    # Only package providers can move ahead of earlier users, including literal paths.
-    ordering = FileOrder(sources, active_barriers(compiled), options)
-    for edge in edges:
-        ordering.add(edge, package=True)
-    debug.constraints(None, sources.files, ordering.graph.edges(data="reason"))
-    return ordering.files_in_order()
+    result = sources.files
+    if any(positions[edge.before.owner] > positions[edge.after.owner] for edge in edges):
+        # Only package providers can move ahead of earlier users, including literal paths.
+        ordering = FileOrder(sources, barriers, options)
+        for edge in edges:
+            ordering.add(edge, package=True)
+        debug.constraints(None, sources.files, ordering.graph.edges(data="reason"))
+        result = ordering.files_in_order()
+    check_directive_order(sources, barriers, options)
+    return result

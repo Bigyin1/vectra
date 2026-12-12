@@ -15,6 +15,7 @@ from .compiler import (
     compilation_errors,
     raw_errors,
 )
+from .directives import active_barriers, check_directive_order
 from .graph import Constraint, FileOrder
 from .headers import (
     active_includes,
@@ -25,7 +26,7 @@ from .headers import (
 )
 from .macros import MacroLocation, scan_macros
 from .packages import package_edges, package_order
-from .snapshot import capture_single_unit, directive_states, package_change
+from .snapshot import capture_single_unit, changed_after_repair, directive_states, package_change
 from .unit_scope import UnitReferences
 
 if TYPE_CHECKING:
@@ -187,6 +188,15 @@ def _verify_packages(original: CompiledInputs, result: CompiledInputs, *, repair
         )
 
 
+def _check_active_syntax(changed: list[Path]) -> None:
+    if changed:
+        paths = ", ".join(map(source_location, changed[:3]))
+        raise InvalidPackage(
+            f"The inferred single-unit order changes active syntax in {paths}. "
+            "Set the order explicitly."
+        )
+
+
 def _verify_design(
     original: CompiledInputs, result: CompiledInputs, *, repairing: bool = False
 ) -> None:
@@ -200,12 +210,7 @@ def _verify_design(
         for path in sorted(before_syntax.keys() | after_syntax.keys())
         if before_syntax.get(path) != after_syntax.get(path)
     ]
-    if changed:
-        paths = ", ".join(map(source_location, changed[:3]))
-        raise InvalidPackage(
-            f"The inferred single-unit order changes active syntax in {paths}. "
-            "Set the order explicitly."
-        )
+    _check_active_syntax(changed)
     if repairing:
         _verify_directives(original, result)
         return
@@ -253,9 +258,17 @@ def _prepare_header_order(
         promoted = promote_headers(sources, original, inventory, candidates)
         if promoted is sources:
             return sources, original, inventory
-        original = trials.retry(promoted, original, "adding standalone headers")
-        sources = promoted
-        inventory = original.macros(sources)
+        trial = trials.retry(promoted, original, "adding standalone headers")
+        inventory = trial.macros(promoted)
+        stateful = inventory.barriers.intersection(set(promoted.files) - set(sources.files))
+        if stateful:
+            paths = ", ".join(map(source_location, sorted(stateful)))
+            raise InvalidPackage(
+                f"Standalone headers with compiler directives require manual ordering in {paths}. "
+                "List these headers explicitly in sources.yaml."
+            )
+        _check_active_syntax(changed_after_repair(original, trial))
+        sources, original = promoted, trial
 
 
 def order_inputs(
@@ -280,6 +293,8 @@ def order_inputs(
         )
     if removed:
         _verify_header_roles(sources, original, final, removed)
+    if len(inventory.barriers) > 1:
+        check_directive_order(result, active_barriers(final), options)
     check_compilation(final.driver, final.model, result)
     debug.log.debug(
         "Order accepted: retries=%d/%d files=%d textual headers removed=%d",
@@ -309,7 +324,7 @@ def _verify_repair(original: CompiledInputs, final: CompiledInputs, sources: Sou
     errors = compilation_errors(original.driver, original.model, sources, report_omissions=False)
     debug.log.debug("Ordering baseline: %d errors after omission filtering", len(errors))
     if errors:
-        # Repairing missing macro definitions can legitimately introduce tokens.
+        _check_active_syntax(changed_after_repair(original, final))
         _verify_directives(original, final)
     else:
         _verify_design(original, final)

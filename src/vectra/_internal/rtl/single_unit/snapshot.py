@@ -21,6 +21,8 @@ if TYPE_CHECKING:
     )
     from pyslang.driver import Driver
 
+    from .compiler import CompiledInputs
+
 _Definition = tuple[str, "Path", int, int, str, str, str, str, bool]
 _Export = tuple[str, "Path", int, str]
 _Member = tuple["Path", bytes]
@@ -80,6 +82,44 @@ def _unresolved_macros(model: Compilation) -> tuple[SourceLocation, ...]:
     from pyslang import Diags
 
     return tuple(d.location for d in model.getAllDiagnostics() if d.code == Diags.UnknownDirective)
+
+
+def _repair_tokens(
+    compiled: CompiledInputs, missing: set[tuple[Path, int]]
+) -> dict[Path, list[str]]:
+    """Compare active tokens except expansions at originally missing macro calls."""
+    from pyslang.parsing import Token, TokenKind
+
+    manager = compiled.model.sourceManager
+    plain = {buffer for buffer, text in compiled.design_buffers() if "`" not in text}
+    result: dict[Path, list[str]] = {}
+
+    def collect(item: object) -> None:
+        # Slang recovers a missing type with a placeholder instead of a missing token.
+        if not isinstance(item, Token) or item.isMissing or item.kind == TokenKind.Placeholder:
+            return
+        if manager.isMacroLoc(item.location) and _location(manager, item.location) in missing:
+            return
+        tokens.append(item.rawText)
+
+    for member in compiled.design_members(skip=plain):
+        path, _ = _location(manager, member.sourceRange.start)
+        tokens = result.setdefault(path, [])
+        member.visit(collect)
+    return result
+
+
+def changed_after_repair(before: CompiledInputs, after: CompiledInputs) -> list[Path]:
+    """Find files whose active tokens changed outside the missing expansions."""
+    missing = {
+        _location(before.model.sourceManager, loc) for loc in _unresolved_macros(before.model)
+    }
+    original = _repair_tokens(before, missing)
+    final = _repair_tokens(after, missing)
+    # A newly promoted header may introduce its own package declarations.
+    added = after.owners.keys() - before.owners.keys()
+    paths = original.keys() | (final.keys() - added)
+    return sorted(path for path in paths if original.get(path) != final.get(path))
 
 
 def _missing_parameter_macro(
