@@ -157,9 +157,9 @@ their own logging handlers. The CLI supplies the indentation.
 
 ## Resolve the inputs
 
-In this checkout, follow the [local PySlang setup](development.md#local-checks).
-When installing Vectra with pip on Python 3.10, install the fork's wheel
-alongside `vectra` for the Python API or `vectra[cli]` for the CLI.
+Installing `vectra` or `vectra[cli]` also installs
+[PySlang](development.md#local-checks).
+
 For manual processing, pass `single_unit=True` without `config` to `source_list`,
 `RtlPackage.sources`, or `testbench_sources`. This preserves the expanded File
 Set order within each component and places dependency components before their

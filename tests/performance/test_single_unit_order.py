@@ -61,7 +61,7 @@ def _measure(
         expected = order_single_unit(inputs)
     assert 1 <= driver.call_count + reparse.call_count <= max_compilations
     benchmark.extra_info.update(
-        pyslang=version("pyslang"),
+        pyslang=version("pyslang-py310"),
         networkx=version("networkx"),
         input_files=len(inputs.files),
         output_files=len(expected.files),

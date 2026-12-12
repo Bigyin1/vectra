@@ -5,11 +5,10 @@ The Conan 2.35 adapter lives in `src/vectra/_internal`.
 
 ## Local checks
 
-Use Python 3.10 or later and uv. For now, keep the Python 3.10 fork of
-PySlang 12.2.0 in `../slang` next to the Vectra checkout. PySlang and
-NetworkX are runtime dependencies. The local source override in
-`pyproject.toml` selects the fork when uv installs Vectra in this repository.
-The first sync builds the native extension and needs a C++ toolchain.
+The repository pins Python 3.10 for development. uv installs
+`pyslang-py310==12.2.0` from PyPI. The distribution provides the
+`pyslang` module. Python 3.10 wheels are available for macOS and Linux
+x86-64. Other platforms may need a C++ toolchain to build from source.
 
 ```sh
 uv sync --frozen

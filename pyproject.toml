@@ -14,7 +14,7 @@ dependencies = [
  "pydantic>=2.14,<3",
  "frozendict>=2.4.7,<3",
  "typing-extensions>=4.12,<5",
- "pyslang==12.2.0",
+ "pyslang-py310==12.2.0",
  "networkx>=3.4.2,<4",
 ]
 
@@ -34,9 +34,6 @@ dev = [
     "conan-server>=2.35,<2.36",
     "pytest-benchmark>=5.3,<6",
 ]
-
-[tool.uv.sources]
-pyslang = { path = "../slang" }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/vectra"]
