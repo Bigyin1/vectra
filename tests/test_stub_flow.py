@@ -1239,7 +1239,7 @@ def test_rtl_flow_applies_vectra_configuration(
     write_files(
         project,
         {
-            ".vectra.yaml": yaml.safe_dump(
+            "vectra.yaml": yaml.safe_dump(
                 {
                     "log_level": "debug",
                     "single_unit": False if mode == "off" else {"ordering": mode, "narrow": narrow},
@@ -1279,7 +1279,7 @@ def test_rtl_flow_applies_vectra_configuration(
 
     result = CliRunner().invoke(
         stub_clis["rtl"],
-        [*flags, "--config", str(project / ".vectra.yaml"), "--log-level", "quiet", "lint", *args],
+        [*flags, "--config", str(project / "vectra.yaml"), "--log-level", "quiet", "lint", *args],
     )
     assert result.exit_code == 0, (result.output, result.exception)
     assert "RTL build context for" not in result.stderr
@@ -1349,7 +1349,7 @@ def test_explicit_report_in_check_mode_compiles_once(
     write_files(
         project,
         {
-            ".vectra.yaml": "log_level: debug\nsingle_unit: {ordering: none}\n"
+            "vectra.yaml": "log_level: debug\nsingle_unit: {ordering: none}\n"
             "reports: {compile_inputs: true, single_unit: true}\n"
         },
     )
@@ -1374,7 +1374,7 @@ def test_foldable_debug_log_preserves_failure_and_resets_indentation(
     home = configured_home(tmp_path / "conan")
     recipe = materialize("macro-cycle", tmp_path / "project")
     locked_recipe(Catalog(home), recipe)
-    config = tmp_path / ".vectra.yaml"
+    config = tmp_path / "vectra.yaml"
     config.write_text("single_unit: {ordering: full, narrow: true}\n", encoding="utf-8")
     log = tmp_path / "vectra.log"
     args = [
@@ -1429,7 +1429,7 @@ def test_log_file_links_escape_rtl_paths_and_stay_out_of_yaml(
     locked_recipe(Catalog(home), recipe)
     monkeypatch.chdir(recipe.parent)
     monkeypatch.setenv("CONAN_LOG_LEVEL", "quiet")
-    Path(".vectra.yaml").write_text(
+    Path("vectra.yaml").write_text(
         "log_level: debug\nsingle_unit: {ordering: full, narrow: true}\n", encoding="utf-8"
     )
     args = ["--conan-home", str(home), "compile-inputs", "-t", "called"]

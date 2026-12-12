@@ -12,6 +12,7 @@ from subprocess import SubprocessError
 from typing import TYPE_CHECKING
 
 from ...api._rtl_configuration import BuildContext, RtlTarget
+from ...api.config import CONFIG_FILENAME, Ordering, VectraConfig
 from ...api.errors import InvalidPackage
 from ...api.recipes import RtlRecipe
 from ...api.records import Record, Ref
@@ -239,7 +240,9 @@ def _merge_sources(
         _omitted_filesets=tuple(item for block in blocks for item in block._omitted_filesets),
         _order=(
             _merge_source_order(
-                replace(order, dependency=(ref != graph.root_ref))
+                _dependency_order(order, selections[ref].config_path)
+                if ref != graph.root_ref
+                else order
                 for ref, block in resolved.items()
                 for order in block._order
             )
@@ -247,6 +250,20 @@ def _merge_sources(
             else ()
         ),
     )
+
+
+def _dependency_order(block: SourceOrderBlock, path: Path | None) -> SourceOrderBlock:
+    block = replace(block, dependency=True)
+    if path is None or not path.is_file():
+        return block
+    options = VectraConfig.load(path).single_unit
+    if options is False:
+        return replace(block, ordering=Ordering.NONE)
+    overrides = options.model_dump(
+        include={"ordering", "discover_headers", "respect_explicit_order"}, exclude_unset=True
+    )
+    log.debug("Dependency ordering from %s: %s", source_location(path), overrides)
+    return replace(block, **overrides)
 
 
 def _merge_source_order(blocks: Iterable[SourceOrderBlock]) -> tuple[SourceOrderBlock, ...]:
@@ -354,7 +371,8 @@ def _declared_sources(graph: Graph, record: Record, target: str | None) -> _Sour
     else:
         root = graph.recipe_source_directory(record)
         manifest, models = SourcesManifest.load(root), ()
-    return _SourceSelection(root, manifest, target, models, recipe, fixed_top)
+    config_path = root / CONFIG_FILENAME if from_checkout else record.files.get(CONFIG_FILENAME)
+    return _SourceSelection(root, manifest, target, models, recipe, fixed_top, config_path)
 
 
 def _published_top(record: Record) -> str | None:
@@ -376,6 +394,7 @@ class _SourceSelection:
     models: tuple[Path, ...]
     recipe: RtlRecipe | None
     fixed_top: str | None = None
+    config_path: Path | None = None
 
     @cached_property
     def configuration(self) -> SelectedTarget:

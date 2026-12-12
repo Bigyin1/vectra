@@ -14,9 +14,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import Self
 
 from .._internal.yaml import UniqueKeyLoader
+from ._rtl_configuration import Ordering as Ordering
 from .errors import InvalidPackage
 
-CONFIG_FILENAME = ".vectra.yaml"
+CONFIG_FILENAME = "vectra.yaml"
 
 
 class LogLevel(str, Enum):
@@ -34,14 +35,6 @@ _LOG_LEVELS = {
     LogLevel.STATUS: logging.INFO,
     LogLevel.DEBUG: logging.DEBUG,
 }
-
-
-class Ordering(str, Enum):
-    """Ordering constraints to apply before checking a compilation unit."""
-
-    NONE = "none"
-    PACKAGES = "packages"
-    FULL = "full"
 
 
 class DiagnosticsOptions(BaseModel):

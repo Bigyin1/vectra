@@ -71,10 +71,14 @@ and follow the [single-unit debugging guide](single-unit.md#debug-a-run).
 
 ## Vectra configuration
 
-The stub RTL CLI reads `.vectra.yaml` in the invocation directory when
+The stub RTL CLI reads `vectra.yaml` in the invocation directory when
 present. Select a different file with `--config PATH` before the subcommand.
 Explicit `--log-level` and `--log-file` options take precedence regardless
 of argument order. Relative paths start at the working directory.
+
+Commit `vectra.yaml` alongside `conanfile.py` to share the project's defaults.
+`--config` selects the root configuration for this run. Dependencies can
+[override ordering for their own files](single-unit.md#ordering-across-components).
 
 This example turns on detailed logs and reports for a full ordering run.
 
@@ -104,7 +108,7 @@ including the EDA vendor. The CLI mirrors stderr to `log_file`. When using
 the Python API directly, the file receives Vectra log records during RTL
 resolution. Both append to the file. The parent directory must exist.
 
-Flows can add their own top-level fields to `.vectra.yaml`. For example,
+Flows can add their own top-level fields to `vectra.yaml`. For example,
 a flow can group its settings under a key of its choice.
 
 ```yaml
@@ -197,7 +201,8 @@ vectra-stub-rtl --eda-vendor cadence compile-inputs -t verif -o inputs.yml
 Pass `--check-single-unit` to validate the resolved list with PySlang and
 report potentially unused files and libraries. This explicit check exits
 with status 1 on compiler errors. For validation alone, set
-`single_unit.ordering` to `none` and leave `narrow` disabled in `.vectra.yaml`.
+`single_unit.ordering` to `none` and leave `narrow` disabled in `vectra.yaml`.
+Dependencies with their own ordering mode still apply it.
 See [Single-unit RTL validation and narrowing](single-unit.md#validate-a-list)
 for the command example, intentional exclusions, and diagnostics.
 

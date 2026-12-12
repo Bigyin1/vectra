@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 import networkx as nx  # type: ignore[import-untyped]
 
+from ....api.config import Ordering, SingleUnitOptions
 from ....api.errors import InvalidPackage
 from ...log_sections import source_location
 from .headers import source_blocks
@@ -34,10 +35,11 @@ class FileOrder:
     """Precedence constraints and the tie-break order for files that can move."""
 
     def __init__(
-        self, sources: SourceList, barriers: frozenset[Path], *, respect_literals: bool = True
+        self, sources: SourceList, barriers: frozenset[Path], options: SingleUnitOptions
     ) -> None:
         blocks = source_blocks(sources)
         self.files = sources.files
+        self.modes = tuple(block.ordering or options.ordering for block in blocks)
         self.components = {
             path: index for index, block in enumerate(blocks) for path in block.files
         }
@@ -46,12 +48,16 @@ class FileOrder:
         self.explicit: set[Path] = set()
         self.graph = nx.DiGraph()
         self.graph.add_nodes_from(sources.files)
-        if respect_literals:
-            self._add_literals(blocks)
+        self._add_literals(blocks, options)
 
-    def _add_literals(self, blocks: tuple[SourceOrderBlock, ...]) -> None:
+    def full_order(self, path: Path) -> bool:
+        return self.modes[self.components[path]] is Ordering.FULL
+
+    def _add_literals(
+        self, blocks: tuple[SourceOrderBlock, ...], options: SingleUnitOptions
+    ) -> None:
         for block in blocks:
-            literals = tuple(path for path in block.explicit if path in self.graph)
+            literals = tuple(path for path in block.literals(options) if path in self.graph)
             self.explicit.update(literals)
             for first, second in pairwise(literals):
                 reason = (
@@ -59,8 +65,13 @@ class FileOrder:
                 )
                 self._add(first, second, reason)
 
-    def add(self, edge: Constraint) -> None:
-        self._add(edge.before.owner, edge.after.owner, edge.describe())
+    def add(self, edge: Constraint, *, package: bool = False) -> None:
+        first, second = edge.before.owner, edge.after.owner
+        if self.components[first] == self.components[second]:
+            mode = self.modes[self.components[first]]
+            if mode is Ordering.NONE or (mode is Ordering.PACKAGES and not package):
+                return
+        self._add(first, second, edge.describe())
 
     def _add(self, first: Path, second: Path, reason: str) -> None:
         if first == second:
@@ -86,7 +97,7 @@ class FileOrder:
         return f"a compiler directive in {source_location(barrier)}"
 
     def constrained(self, first: Path, second: Path, *, conditional: bool) -> bool:
-        if self.components[first] != self.components[second]:
+        if self.components[first] != self.components[second] or not self.full_order(first):
             return True
         if first in self.explicit and second in self.explicit:
             return True

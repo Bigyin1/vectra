@@ -22,6 +22,7 @@ if TYPE_CHECKING:
         SyntaxNode,
     )
 
+    from ....api.config import SingleUnitOptions
     from ....api.rtl import SourceList
     from .compiler import CompiledInputs
     from .macros import MacroLocation
@@ -100,7 +101,9 @@ def package_edges(compilation: CompiledInputs) -> list[Constraint]:
     return edges
 
 
-def package_order(sources: SourceList, compiled: CompiledInputs) -> tuple[Path, ...]:
+def package_order(
+    sources: SourceList, compiled: CompiledInputs, options: SingleUnitOptions
+) -> tuple[Path, ...]:
     """Preserve non-package order and keep every provider in its own component."""
     edges = package_edges(compiled)
     if not edges:
@@ -110,8 +113,8 @@ def package_order(sources: SourceList, compiled: CompiledInputs) -> tuple[Path, 
         return sources.files
 
     # Only package providers can move ahead of earlier users, including literal paths.
-    ordering = FileOrder(sources, active_barriers(compiled), respect_literals=False)
+    ordering = FileOrder(sources, active_barriers(compiled), options)
     for edge in edges:
-        ordering.add(edge)
+        ordering.add(edge, package=True)
     debug.constraints(None, sources.files, ordering.graph.edges(data="reason"))
     return ordering.files_in_order()

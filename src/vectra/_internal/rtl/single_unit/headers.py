@@ -19,6 +19,7 @@ from .macros import scan_macros
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from ....api.config import SingleUnitOptions
     from ....api.rtl import SourceList
     from .compiler import CompiledInputs, OrderingTrials
     from .macros import MacroInventory
@@ -52,12 +53,15 @@ def active_includes(compilation: CompiledInputs) -> set[Path]:
     return {path for _, path in compilation.header_paths(active_only=True)}
 
 
-def _possible_include_only(sources: SourceList, compilation: CompiledInputs) -> set[Path]:
+def _possible_include_only(
+    sources: SourceList, compilation: CompiledInputs, options: SingleUnitOptions
+) -> set[Path]:
     if not sources._order:
         return set()
     candidates = {
         path
         for block in source_blocks(sources)
+        if block.full_order(options)
         for path in set(block.files) - set(block.explicit)
         if path.suffix in HEADER_SUFFIXES
     }
@@ -87,7 +91,7 @@ def _without_headers(sources: SourceList, headers: set[Path]) -> SourceList:
 def resolve_header_roles(
     sources: SourceList, original: CompiledInputs, trials: OrderingTrials
 ) -> tuple[SourceList, CompiledInputs]:
-    candidates = _possible_include_only(sources, original)
+    candidates = _possible_include_only(sources, original, trials.options)
     if not candidates:
         return sources, original
     # A primary header's guard can hide its later textual inclusion in the
@@ -108,8 +112,15 @@ def resolve_header_roles(
     return reduced, trials.retry(reduced, trial, "confirming standalone headers")
 
 
-def discover_headers(sources: SourceList) -> tuple[SourceList, dict[Path, int]]:
-    if not any(block.header_searches for block in sources._order):
+def discover_headers(
+    sources: SourceList, options: SingleUnitOptions | None = None
+) -> tuple[SourceList, dict[Path, int]]:
+    searches = {
+        index: block.header_searches
+        for index, block in enumerate(source_blocks(sources))
+        if block.header_searches and (options is None or block.search_headers(options))
+    }
+    if not searches:
         return sources, {}
 
     incdirs = dict.fromkeys(sources.incdirs)
@@ -121,10 +132,8 @@ def discover_headers(sources: SourceList) -> tuple[SourceList, dict[Path, int]]:
     omitted_dirs.update(library_dirs)
     omitted.update(set(sources.vlibs) - library_dirs - owned)
     candidates: dict[Path, int] = {}
-    for index, block in enumerate(source_blocks(sources)):
-        headers = chain.from_iterable(
-            search.files(omitted, omitted_dirs) for search in block.header_searches
-        )
+    for index, group in searches.items():
+        headers = chain.from_iterable(search.files(omitted, omitted_dirs) for search in group)
         for directory, path in headers:
             incdirs[directory] = None
             if path not in owned:

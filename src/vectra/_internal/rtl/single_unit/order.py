@@ -50,7 +50,7 @@ def sort_packages(
     """Use only active package edges and check the final single unit."""
     trials = OrderingTrials(options)
     original = trials.compile(sources)
-    ordered = package_order(sources, original)
+    ordered = package_order(sources, original, options)
     if ordered == sources.files:
         check_compilation(original.driver, original.model, sources)
         return sources, original
@@ -77,7 +77,7 @@ def _missing_macro(diagnostic: Diagnostic) -> str | None:
 
 
 def _macro_repairs(
-    compilation: CompiledInputs, inventory: MacroInventory
+    compilation: CompiledInputs, inventory: MacroInventory, ordering: FileOrder
 ) -> dict[_MacroKey, Constraint]:
     repairs = {}
     for diagnostic in compilation.model.getAllDiagnostics():
@@ -85,7 +85,7 @@ def _macro_repairs(
             continue
         location = compilation.location(diagnostic.location)
         writes = inventory.writes.get(name, ())
-        if location is None or not writes:
+        if location is None or not writes or not ordering.full_order(location.owner):
             continue
         (write, *alternatives) = writes
         if alternatives or not (write.unconditional and write.is_define):
@@ -220,10 +220,10 @@ def _verify_design(
         )
 
 
-def _needs_literal_order(sources: SourceList) -> bool:
+def _needs_literal_order(sources: SourceList, options: SingleUnitOptions) -> bool:
     positions = {path: i for i, path in enumerate(sources.files)}
     for block in sources._order:
-        indices = (positions[path] for path in block.explicit if path in positions)
+        indices = (positions[path] for path in block.literals(options) if path in positions)
         if any(a > b for a, b in pairwise(indices)):
             return True
     return False
@@ -233,15 +233,15 @@ def _prepare_header_order(
     sources: SourceList,
     trials: OrderingTrials,
 ) -> tuple[SourceList, CompiledInputs, MacroInventory]:
-    sources, candidates = (
-        discover_headers(sources) if trials.options.discover_headers else (sources, {})
-    )
+    sources, candidates = discover_headers(sources, trials.options)
     # Only an earlier glob overlapping a literal sequence normally requires
     # a raw directive scan before the first compilation.
-    if trials.options.respect_explicit_order and _needs_literal_order(sources):
+    if _needs_literal_order(sources, trials.options):
         inventory = scan_macros(sources)
-        literals = {path for block in sources._order for path in block.explicit}
-        authored = FileOrder(sources, inventory.barriers - literals).files_in_order()
+        literals = {path for block in sources._order for path in block.literals(trials.options)}
+        authored = FileOrder(
+            sources, inventory.barriers - literals, trials.options
+        ).files_in_order()
         debug.log.debug("Restoring literal file order after overlapping globs")
         debug.changes(sources.files, authored)
         sources = with_order(sources, authored)
@@ -327,11 +327,10 @@ def _repair_inputs(
     current, compiled = sources, original
     tried = {sources.files}
     while True:
-        repairs.update(_macro_repairs(compiled, inventory))
+        ordering = FileOrder(current, inventory.barriers, trials.options)
+        repairs.update(_macro_repairs(compiled, inventory, ordering))
         ordered, ambiguous = _order_trial(
-            FileOrder(
-                current, inventory.barriers, respect_literals=trials.options.respect_explicit_order
-            ),
+            ordering,
             compiled,
             inventory,
             interactions,
@@ -364,7 +363,9 @@ def _order_trial(
         Constraint(before, after, f"{name} before use")
         for before, after, name in references.import_edges.values()
     )
-    for edge in chain(repairs.values(), package_edges(compiled), imports):
+    for edge in package_edges(compiled):
+        ordering.add(edge, package=True)
+    for edge in chain(repairs.values(), imports):
         ordering.add(edge)
     ambiguous = [
         (name, first, second)
@@ -372,17 +373,23 @@ def _order_trial(
         if (second.conditional or (name, first.owner, second.owner) not in repairs)
         and not ordering.constrained(first.owner, second.owner, conditional=second.conditional)
     ]
-    for (first, second), (before, after, name) in references.edges.items():
-        # A forward reference may be legal. Never override a required order for it.
-        if (second, first) in references.edges:
-            references.note_limit(after, "mutual references")
-        elif ordering.conflicts(first, second):
-            references.note_limit(after, f"a forward reference to {name}")
-        else:
-            ordering.add(Constraint(before, after, f"$unit declaration {name} before use"))
+    _add_unit_references(ordering, references)
     debug.constraints(inventory, ordering.files, ordering.graph.edges(data="reason"))
     ordered = ordering.files_in_order()
     debug.changes(ordering.files, ordered)
     if ordered == ordering.files:
         references.warn_if_incomplete()
     return ordered, ambiguous
+
+
+def _add_unit_references(ordering: FileOrder, references: UnitReferences) -> None:
+    for (first, second), (before, after, name) in references.edges.items():
+        # A forward reference may be legal. Never override a required order for it.
+        if not ordering.full_order(second):
+            continue
+        if (second, first) in references.edges:
+            references.note_limit(after, "mutual references")
+        elif ordering.conflicts(first, second):
+            references.note_limit(after, f"a forward reference to {name}")
+        else:
+            ordering.add(Constraint(before, after, f"$unit declaration {name} before use"))

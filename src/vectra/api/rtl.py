@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ._rtl_configuration import BuildContext, RtlTarget
+from ._rtl_configuration import BuildContext, Ordering, RtlTarget
 from .errors import InvalidPackage
 from .records import ComponentKind, Record, Ref
 
@@ -32,6 +32,24 @@ class SourceOrderBlock:
     explicit: tuple[Path, ...]
     header_searches: tuple[HeaderSearch, ...] = field(default=(), repr=False, compare=False)
     dependency: bool = False
+    ordering: Ordering | None = None
+    discover_headers: bool | None = None
+    respect_explicit_order: bool | None = None
+
+    def full_order(self, options: SingleUnitOptions) -> bool:
+        return (self.ordering or options.ordering) is Ordering.FULL
+
+    def search_headers(self, options: SingleUnitOptions) -> bool:
+        discover = self.discover_headers
+        if discover is None:
+            discover = options.discover_headers
+        return discover and self.full_order(options)
+
+    def literals(self, options: SingleUnitOptions) -> tuple[Path, ...]:
+        respect = self.respect_explicit_order
+        if respect is None:
+            respect = options.respect_explicit_order
+        return self.explicit if respect and self.full_order(options) else ()
 
 
 @dataclass(frozen=True)
@@ -73,6 +91,15 @@ class SourceList:
     single_unit: bool = False
     _order: tuple[SourceOrderBlock, ...] = field(default=(), repr=False, compare=False)
     _omitted_filesets: tuple[_OmittedFileset, ...] = field(default=(), repr=False, compare=False)
+
+    def _ordering(self, options: SingleUnitOptions) -> Ordering:
+        """Choose the shared compiler pass while keeping each block's own rules."""
+        modes = {options.ordering, *(block.ordering for block in self._order)}
+        if Ordering.FULL in modes:
+            return Ordering.FULL
+        if Ordering.PACKAGES in modes:
+            return Ordering.PACKAGES
+        return Ordering.NONE
 
 
 @dataclass(frozen=True)
@@ -324,10 +351,9 @@ def _apply_options(sources: SourceList, options: SingleUnitOptions | bool) -> So
         return sources
 
     from .._internal.rtl.single_unit.reduction import check_single_unit
-    from .config import Ordering
     from .single_unit import _ordered_sources, narrow_single_unit
 
-    if options.ordering is not Ordering.NONE:
+    if sources._ordering(options) is not Ordering.NONE:
         return _ordered_sources(sources, options)
     if options.narrow:
         return narrow_single_unit(sources)

@@ -22,8 +22,8 @@ def order_single_unit(
 ) -> SourceList:
     """Resolve a single-unit order from proven dependencies and authored intent.
 
-    With ``packages_only``, sort active package providers within each component
-    and check the result. Leave all other files in their relative order.
+    With ``packages_only``, default to moving only active package providers.
+    Dependencies can override the default for their own files in ``vectra.yaml``.
 
     Keep each component in its resolved position. By default, respect the order of
     literal file paths. Infer include directories where the manifest leaves
@@ -39,7 +39,7 @@ def order_single_unit(
 def _ordered_sources(sources: SourceList, options: SingleUnitOptions) -> SourceList:
     from .._internal.rtl.single_unit.order import order_inputs, sort_packages
 
-    packages_only = options.ordering is Ordering.PACKAGES
+    packages_only = sources._ordering(options) is Ordering.PACKAGES
 
     if not sources.files and not sources.tops:
         return sources

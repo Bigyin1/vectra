@@ -104,7 +104,7 @@ ConfigOption = Annotated[
     typer.Option(
         "--config",
         dir_okay=False,
-        help="Vectra settings file. Defaults to .vectra.yaml in the working directory.",
+        help=f"Vectra settings file. Defaults to {CONFIG_FILENAME} in the working directory.",
         callback=_load_vectra_config,
     ),
 ]
@@ -314,7 +314,11 @@ def add_compile_inputs_command(
                 )
             finally:
                 check_report.reset(token)
-            if check_single_unit and not manual_check:
+            if (
+                check_single_unit
+                and unit
+                and (not manual_check or resolved._ordering(unit) is not Ordering.NONE)
+            ):
                 _report_single_unit(resolved)
             report = source_list_yaml(resolved)
             if output is None:

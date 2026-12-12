@@ -6,7 +6,7 @@ build configuration.
 ## Configure an RTL flow
 
 The CLI and Python source-list API default to package sorting and a strict
-compilation check. These [`.vectra.yaml`](cli.md#vectra-configuration)
+compilation check. These [`vectra.yaml`](cli.md#vectra-configuration)
 settings are optional.
 
 ```yaml
@@ -55,9 +55,33 @@ from pathlib import Path
 from vectra.api.config import VectraConfig
 from vectra.api.rtl import source_list
 
-config = VectraConfig.load(Path(".vectra.yaml"))
+config = VectraConfig.load(Path("vectra.yaml"))
 inputs = source_list(catalog, recipe, target="synth", config=config)
 ```
+
+### Ordering across components
+
+Commit `vectra.yaml` next to each component's `conanfile.py` to override
+how Vectra orders that component's files. For example, a dependency can
+limit sorting to packages even when its consumer uses full ordering.
+
+```yaml
+single_unit:
+  ordering: packages
+```
+
+Each component inherits missing values for `ordering`, `discover_headers`
+and `respect_explicit_order` directly from the root configuration. An
+intermediate dependency's settings apply only to its own files. A dependency
+can request `full` even when the root uses `none` or `packages`. Files
+never move across Conan component boundaries.
+
+Vectra reads the dependency's configuration from the workspace checkout,
+the pinned Git revision or the published package for `track_sources = False`.
+The root controls narrowing, retry limits, logs and reports. All components
+share one compilation check. Setting `single_unit: false` in a dependency
+preserves its file order like `ordering: none`. At the root, `single_unit: false`
+disables single-unit processing for the entire run.
 
 ### Sort packages only
 
@@ -68,7 +92,7 @@ the selected defines and includes. A reference in an inactive branch adds
 no constraint.
 
 Vectra can move a package file even when listed literally in `add`. It sorts
-inside each component, including dependencies, and preserves the relative
+inside each component using this mode and preserves the relative
 order of other files. A required move across a component boundary or a
 change in active syntax after the move fails with a diagnostic.
 [Compiler directives](#when-to-set-the-order-manually) can also constrain the move.
@@ -115,7 +139,7 @@ read its diagnostics without raising on compiler errors, use
 ## Debug a run
 
 Use the same recipe, target, top and ordering strategy as the failing flow.
-For example, with `single_unit.ordering` set to `full` in `.vectra.yaml`,
+For example, with `single_unit.ordering` set to `full` in `vectra.yaml`,
 run the following from the project directory.
 
 ```sh

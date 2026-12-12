@@ -228,7 +228,7 @@ targets:
   default: {filesets: [rtl]}
 ```
 
-Use `single_unit.ordering: none` in `.vectra.yaml` for the expanded `add`
+Use `single_unit.ordering: none` in `vectra.yaml` for the expanded `add`
 order with validation. Set `single_unit: false` to skip validation as well.
 
 With `ordering: full`, a glob with one match still leaves that file

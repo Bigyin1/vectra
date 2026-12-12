@@ -76,7 +76,7 @@ def test_acquisition_pipeline_single_unit(
 def test_order_nearly_separable_packet_router(tmp_path: Path) -> None:
     root = tmp_path / "packet-router"
     path = materialize("packet-router", root)
-    config = VectraConfig.load(root / ".vectra.yaml")
+    config = VectraConfig.load(root / "vectra.yaml")
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
     raw = source_list(catalog, recipe, target="synth", single_unit=True)

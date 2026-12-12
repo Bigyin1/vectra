@@ -208,7 +208,7 @@ def test_custom_flow_owns_context_and_cli_log_overrides(
     path = materialize("scoped-port", tmp_path / "project")
     recipe = locked_recipe(catalog, path)
     monkeypatch.chdir(tmp_path)
-    Path(".vectra.yaml").write_text("""\
+    Path("vectra.yaml").write_text("""\
 log_level: debug
 log_file: configured.log
 my_flow: {vendor: custom}
@@ -234,7 +234,7 @@ reports: {compile_inputs: true}
         )
         typer.echo("ok")
 
-    args = ["--config", ".vectra.yaml", "--log-file", "explicit.log"] if override else []
+    args = ["--config", "vectra.yaml", "--log-file", "explicit.log"] if override else []
     result = CliRunner().invoke(app, [*args, "elaborate"])
     assert result.exit_code == 0, (result.exception, result.output)
     assert result.stdout == "ok\n"
