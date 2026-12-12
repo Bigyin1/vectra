@@ -104,6 +104,19 @@ including the EDA vendor. The CLI mirrors stderr to `log_file`. When using
 the Python API directly, the file receives Vectra log records during RTL
 resolution. Both append to the file. The parent directory must exist.
 
+Flows can add their own top-level fields to `.vectra.yaml`. For example,
+a flow can group its settings under a key of its choice.
+
+```yaml
+my_flow:
+  simulator: xcelium
+```
+
+Read these fields through `config.model_extra` after `VectraConfig.load(path)`
+or `vectra_config(ctx)`. The flow validates its own settings. Vectra still
+rejects unknown fields inside `diagnostics`, `single_unit` and `reports`.
+A misspelled top-level key is treated as a flow setting.
+
 `diagnostics.max_items` limits debug previews to 12 items by default.
 `max_errors` limits the number of PySlang errors displayed per attempt and
 in the final exception message. By default intermediate previews use

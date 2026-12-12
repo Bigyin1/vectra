@@ -75,7 +75,9 @@ def test_flow_can_use_the_public_logger(tmp_path: Path, level: str) -> None:
         ("diagnostics: {max_items: false}\n", "max_items"),
         ("reports: {unknown: true}\n", "unknown"),
         ("log_level: debug\nlog_level: status\n", "duplicate key"),
-        ("missing_setting: true\n", "missing_setting"),
+        ("diagnostics: {unknown: true}\n", "unknown"),
+        ("single_unit: {unknown: true}\n", "unknown"),
+        ("my_flow: {}\nmy_flow: {}\n", "duplicate key"),
     ],
 )
 def test_flow_reports_invalid_vectra_configuration(

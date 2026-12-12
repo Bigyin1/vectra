@@ -211,6 +211,7 @@ def test_custom_flow_owns_context_and_cli_log_overrides(
     Path(".vectra.yaml").write_text("""\
 log_level: debug
 log_file: configured.log
+my_flow: {vendor: custom}
 diagnostics: {file_links: false}
 reports: {compile_inputs: true}
 """)
@@ -222,12 +223,14 @@ reports: {compile_inputs: true}
 
     @app.command()
     def elaborate(ctx: typer.Context) -> None:
+        config = vectra_config(ctx)
+        assert config.model_extra == {"my_flow": {"vendor": "custom"}}
         source_list(
             catalog,
             recipe,
             target="explicit",
-            context=BuildContext(eda_vendor="custom"),
-            config=vectra_config(ctx),
+            context=BuildContext(eda_vendor=config.model_extra["my_flow"]["vendor"]),
+            config=config,
         )
         typer.echo("ok")
 

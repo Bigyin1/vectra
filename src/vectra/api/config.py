@@ -78,9 +78,9 @@ class SingleUnitOptions(BaseModel):
 
 
 class VectraConfig(BaseModel):
-    """Configuration loaded and passed to Vectra by its calling flow."""
+    """Vectra settings with flow-specific top-level fields available in model_extra."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="allow", frozen=True)
 
     log_level: LogLevel | None = None
     log_file: Path | None = None
