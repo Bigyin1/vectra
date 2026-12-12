@@ -229,6 +229,21 @@ targets:
   default: {filesets: [rtl]}
 ```
 
+In single-unit `order` mode, a glob with one match still leaves that file
+free to move. Use a single-character set to match one exact filename.
+
+```yaml
+filesets:
+  rtl:
+    add: [top.sv, "rtl/[w]idth.sv", monitor.sv]
+```
+
+Here `[w]` matches only `w`. If `top.sv` needs a macro defined in
+`rtl/width.sv`, Vectra can move that file before `top.sv`. The two literal
+paths keep their relative order. Listing `rtl/width.sv` literally elsewhere
+in the selected inputs also fixes its relative order. An existing literal
+path containing brackets takes precedence over glob expansion.
+
 The flow selects the compilation unit mode when invoking the EDA tool. See
 [Single-unit RTL validation and narrowing](single-unit.md) for preserving a
 hand-ordered list, checking it with PySlang, and narrowing it for an EDA tool.

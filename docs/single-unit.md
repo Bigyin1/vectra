@@ -127,7 +127,9 @@ resolved values.
   assembled directly in Python, the supplied sequence is also required.
   Conflicting dependencies are reported with the relevant files.
 - Globs and directory entries enumerate files. Their expansion order breaks
-  ties between independent inputs. When several positions would change
+  ties between independent inputs. A glob with one match still permits
+  reordering, as in the [exact filename example](sources-yaml.md#compilation-order-and-tops).
+  When several positions would change
   macro behavior, Vectra reports the macro and both locations. List the
   relevant files literally to choose their order.
 - Files from dependencies keep their resolved sequence before files from

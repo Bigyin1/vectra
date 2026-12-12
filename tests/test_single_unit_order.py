@@ -133,6 +133,28 @@ def test_order_can_repair_precedence_of_enumerated_files(tmp_path: Path, entry: 
     assert not validate_single_unit(ordered).diagnostics
 
 
+@pytest.mark.parametrize("pattern", ["rtl/[w]idth.sv", "rtl/width*.sv"])
+def test_single_glob_match_can_move_across_literal_paths(tmp_path: Path, pattern: str) -> None:
+    sources = _project_sources(
+        tmp_path,
+        ("top.sv", pattern, "monitor.sv"),
+        {
+            "top.sv": "module top; logic [`WIDTH-1:0] data; endmodule\n",
+            "rtl/width.sv": "`define WIDTH 4\n",
+            "rtl/xidth.sv": "module xidth; endmodule\n",
+            "monitor.sv": "module monitor; endmodule\n",
+        },
+    )
+    top, width, monitor = sources.files
+    assert (top.name, width.name, monitor.name) == ("top.sv", "width.sv", "monitor.sv")
+    assert sources._order[0].explicit == (top, monitor)
+
+    ordered = order_single_unit(sources)
+
+    assert ordered.files == (width, top, monitor)
+    assert not validate_single_unit(ordered).diagnostics
+
+
 def test_order_applies_literal_order_before_header_discovery(tmp_path: Path) -> None:
     sources = _project_sources(
         tmp_path,
