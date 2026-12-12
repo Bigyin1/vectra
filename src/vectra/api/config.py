@@ -4,18 +4,20 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
-from contextlib import AbstractContextManager, contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager
 from enum import Enum
 from pathlib import Path
+from typing import Literal
 
 import yaml  # type: ignore[import-untyped]
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import Self
 
 from .._internal.yaml import UniqueKeyLoader
+from ._rtl_configuration import Ordering as Ordering
 from .errors import InvalidPackage
 
-CONFIG_FILENAME = ".vectra.yaml"
+CONFIG_FILENAME = "vectra.yaml"
 
 
 class LogLevel(str, Enum):
@@ -35,40 +37,49 @@ _LOG_LEVELS = {
 }
 
 
-class SingleUnitMode(str, Enum):
-    """Ways for a flow to prepare an experimental single-unit list."""
-
-    OFF = "off"
-    NARROW = "narrow"
-    ORDER = "order"
-
-
-class ExperimentalOptions(BaseModel):
-    """Opt-in features for one Vectra invocation."""
+class DiagnosticsOptions(BaseModel):
+    """Display limits leave the underlying compiler diagnostics intact."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    single_unit: SingleUnitMode = SingleUnitMode.OFF
+    max_items: int = Field(default=12, gt=0, strict=True)
+    max_errors: int | None = Field(default=None, gt=0, strict=True)
+    file_links: bool | None = None
 
-    @field_validator("single_unit", mode="before")
-    @classmethod
-    def _mode(cls, value: object) -> object:
-        # PyYAML also reads an unquoted "off" as false.
-        return SingleUnitMode.OFF if value is False else value
+
+class ReportOptions(BaseModel):
+    """Optional snapshots of one RTL resolution."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    directory: Path = Path(".vectra/reports")
+    compile_inputs: bool = False
+    dependency_tree: bool = False
+    single_unit: bool = False
+
+
+class SingleUnitOptions(BaseModel):
+    """Check the prepared list before optional narrowing for selected tops."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    ordering: Ordering = Ordering.PACKAGES
+    narrow: bool = False
+    max_retries: int = Field(default=4, ge=0, strict=True)
+    discover_headers: bool = True
+    respect_explicit_order: bool = True
 
 
 class VectraConfig(BaseModel):
-    """Configuration loaded and passed to Vectra by its calling flow."""
+    """Vectra settings with flow-specific top-level fields available in model_extra."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="allow", frozen=True)
 
     log_level: LogLevel | None = None
-    experimental: ExperimentalOptions = Field(default_factory=ExperimentalOptions)
-
-    @property
-    def uses_single_unit(self) -> bool:
-        """Whether to prepare a single-unit list for this invocation."""
-        return self.experimental.single_unit is not SingleUnitMode.OFF
+    log_file: Path | None = None
+    diagnostics: DiagnosticsOptions = Field(default_factory=DiagnosticsOptions)
+    reports: ReportOptions = Field(default_factory=ReportOptions)
+    single_unit: SingleUnitOptions | Literal[False] = Field(default_factory=SingleUnitOptions)
 
     @classmethod
     def load(cls, path: Path) -> Self:
@@ -80,8 +91,17 @@ class VectraConfig(BaseModel):
         except (OSError, ValueError, yaml.YAMLError) as error:
             raise InvalidPackage(f"Invalid Vectra configuration {path}: {error}") from error
 
-    def _logging(self) -> AbstractContextManager[None]:
-        return nullcontext() if self.log_level is None else _verbosity(self.log_level)
+    @contextmanager
+    def _logging(self) -> Iterator[None]:
+        from .._internal.log_sections import diagnostic_settings, log_to_file
+
+        with ExitStack() as stack:
+            if self.log_level is not None:
+                stack.enter_context(_verbosity(self.log_level))
+            if self.log_file is not None:
+                stack.enter_context(log_to_file(self.log_file))
+            stack.enter_context(diagnostic_settings(self.diagnostics))
+            yield
 
 
 @contextmanager

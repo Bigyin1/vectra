@@ -1,0 +1,4 @@
+filesets:
+  rtl: {add: [rtl], incdirs: []}
+targets:
+  synth: {filesets: [rtl], tops: [top]}

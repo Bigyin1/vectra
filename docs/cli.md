@@ -5,6 +5,30 @@ Install `vectra[cli]` in your flow's Python environment. The
 flow's own CLI. The examples below use the executable names from the
 [stub flow](stub-flow.md#running-the-example).
 
+## Initialize an RTL project
+
+```sh
+vectra-stub-rtl init demo.counter --project-dir counter
+cd counter
+# Add counter.sv and review the recipe and targets.
+vectra-stub-rtl lock
+vectra-stub-rtl compile-inputs counter
+```
+
+`init [PACKAGE]` defaults to the current directory, `local.<directory>`
+in lowercase and version `0.1.0`. Pass a `namespace.component` name or set
+`--version` to choose different coordinates. The command creates a soft IP
+recipe in `conanfile.py`, a [source manifest](sources-yaml.md) in `sources.yaml`
+and project defaults in `vectra.yaml`. The starter includes all Verilog and
+SystemVerilog sources under the project root. The comments show how to separate
+a testbench and define explicit targets.
+
+Run `init` again to fill in missing files. It keeps existing project files and
+appends missing ignore rules for local Conan workspaces, environments, build
+outputs, reports and logs. It requires no Conan profile. Run `lock` separately
+after configuring Conan and declaring dependencies. Commit `conan.lock` with
+the project.
+
 ## Conan and logging options
 
 The stub team CLIs and workspace CLI accept these options before the subcommand.
@@ -53,28 +77,119 @@ go to stderr, so stdout can be piped or redirected.
 vectra-stub-rtl --log-level debug --log-file vectra.log compile-inputs -t synth
 ```
 
+The CLI prefixes top-level records with `vectra:` and indents nested sections
+by four spaces per level. Use indentation-based folding to collapse a component,
+File Set, compiler attempt, or list of paths. Final errors and operation
+summaries stay at the outer level.
+
+By default, when logging to a file, Vectra formats RTL source locations in the log and
+stderr as local file links. In VS Code, Cmd+click on macOS or Ctrl+click on
+Linux and Windows opens `file:///work/rtl/top.sv#L12,7` at line 12, column 7.
+Open the log where the same absolute paths are accessible. With no log file,
+the terminal keeps the usual `path:line:column` format.
+YAML output and native tool diagnostics retain their original format.
+Set `CONAN_LOG_LEVEL=warning` to reduce Conan progress output.
+
+The log accumulates runs. Look for the latest `RTL resolution` timestamp
+and follow the [single-unit debugging guide](single-unit.md#debug-a-run).
+
 ## Vectra configuration
 
-The stub RTL CLI reads `.vectra.yaml` in the invocation directory when
+The stub RTL CLI reads `vectra.yaml` in the invocation directory when
 present. Select a different file with `--config PATH` before the subcommand.
-An explicit `--log-level` overrides the file.
+Explicit `--log-level` and `--log-file` options take precedence regardless
+of argument order. Relative paths start at the working directory.
+
+Commit `vectra.yaml` alongside `conanfile.py` to share the project's defaults.
+`--config` selects the root configuration for this run. Dependencies can
+[override ordering for their own files](single-unit.md#ordering-across-components).
+
+This example turns on detailed logs and reports for a full ordering run.
 
 ```yaml
 log_level: debug
-experimental:
-  single_unit: order
+log_file: vectra.log
+diagnostics:
+  max_items: 50
+  max_errors: 100
+  file_links: true
+single_unit:
+  ordering: full
+  narrow: true
+  max_retries: 4
+  discover_headers: true
+  respect_explicit_order: true
+reports:
+  directory: .vectra/reports
+  compile_inputs: true
+  dependency_tree: true
+  single_unit: true
 ```
 
-| Mode | Effect |
-|---|---|
-| `off` | Use ordinary RTL source resolution. This is the default. |
-| `narrow` | Validate the existing single-unit order and conservatively remove unused inputs. |
-| `order` | Resolve single-unit file order and header roles, then apply the same conservative narrowing. |
+The same configuration works with any flow that passes `vectra_config(ctx)`
+to the RTL API. The flow chooses its command names, target and build context,
+including the EDA vendor. The CLI mirrors stderr to `log_file`. When using
+the Python API directly, the file receives Vectra log records during RTL
+resolution. Both append to the file. The parent directory must exist.
 
-The active modes require `vectra[slang]` and a selected top. The stub RTL
-CLI applies them to `compile-inputs`, `lint`, and `simulate`. See
-[Single-unit RTL validation and narrowing](single-unit.md) for ordering
-and removal rules.
+Flows can add their own top-level fields to `vectra.yaml`. For example,
+a flow can group its settings under a key of its choice.
+
+```yaml
+my_flow:
+  simulator: xcelium
+```
+
+Read these fields through `config.model_extra` after `VectraConfig.load(path)`
+or `vectra_config(ctx)`. The flow validates its own settings. Vectra still
+rejects unknown fields inside `diagnostics`, `single_unit` and `reports`.
+A misspelled top-level key is treated as a flow setting.
+
+`diagnostics.max_items` limits debug previews to 12 items by default.
+`max_errors` limits the number of PySlang errors displayed per attempt and
+in the final exception message. By default intermediate previews use
+`max_items` and the final error list is unlimited. Both limits must be
+positive integers. The API retains all `SingleUnitCheckError.diagnostics`.
+Set `file_links` to `true` or `false` to override automatic link formatting.
+
+The default ordering is `packages` with `narrow: false`.
+
+| `single_unit.ordering` | Preparation before the PySlang check |
+|---|---|
+| `none` | Keep the expanded File Set order. |
+| `packages` | Move active package providers before their users inside each component. |
+| `full` | Resolve header roles, macros, package and compilation-unit dependencies inside each component. |
+
+Set `narrow: true` with any ordering to remove unused inputs after a
+successful check for a selected top. Without a top, Vectra keeps all
+modules. Set `single_unit: false` to skip ordering, validation and narrowing.
+
+The stub CLI stops on check failures. A Python flow can
+[inspect diagnostics and forward a prepared list](single-unit.md#handle-a-failed-check)
+to its tool. An ambiguous order or a cycle always stops preparation.
+
+### Resolution reports
+
+All three reports are opt-in. The RTL API writes the selected files after
+resolving inputs, using the existing Conan graph and PySlang results.
+
+| Switch under `reports` | File | Contents |
+|---|---|---|
+| `compile_inputs` | `compile-inputs.yaml` | Prepared tool inputs in the same format as `compile-inputs`. |
+| `dependency_tree` | `dependency-tree.yaml` | Root reference, package options and direct dependencies. Shared nodes appear once. |
+| `single_unit` | `single-unit.yaml` | Status, ordering options, input and output order, constraints, retries, header changes, removed files and libraries, suppressed modules, diagnostics and preparation time. |
+
+Vectra creates `reports.directory` (default `.vectra/reports`) on demand.
+Each call replaces the selected reports. A single call resolving multiple
+testbenches writes one set per `tb-<top>` subdirectory. Choose separate
+directories for concurrent runs.
+
+A failed compilation preserves the prepared list for inspection. When
+ordering itself fails, `compile-inputs.yaml` instead contains a failed
+status and diagnostics. Failures before input resolution completes, such
+as a missing Conan dependency, leave previous reports untouched. Check
+the log for those failures. Reports may contain absolute paths, defines
+and source excerpts. Review them before sharing.
 
 ## Recipe commands
 
@@ -107,7 +222,11 @@ vectra-stub-rtl --eda-vendor cadence compile-inputs -t verif -o inputs.yml
 
 ### Check a single compilation unit
 
-Pass `--check-single-unit` to validate the resolved list with PySlang.
+Pass `--check-single-unit` to validate the resolved list with PySlang and
+report potentially unused files and libraries. This explicit check exits
+with status 1 on compiler errors. For validation alone, set
+`single_unit.ordering` to `none` and leave `narrow` disabled in `vectra.yaml`.
+Dependencies with their own ordering mode still apply it.
 See [Single-unit RTL validation and narrowing](single-unit.md#validate-a-list)
 for the command example, intentional exclusions, and diagnostics.
 
@@ -149,6 +268,7 @@ from vectra.tools.cli import (
     LogFileOption,
     LogLevelOption,
     add_compile_inputs_command,
+    add_init_rtl_project_command,
     add_lock_command,
     add_tree_command,
     create_workspace_app,
@@ -181,6 +301,7 @@ def build_context(ctx: typer.Context) -> BuildContext:
     return BuildContext(simulation_mode=mode.value)
 
 
+add_init_rtl_project_command(app)  # Or pass name="init-rtl-project".
 add_lock_command(app)
 add_tree_command(app)
 add_compile_inputs_command(app, context_factory=build_context)

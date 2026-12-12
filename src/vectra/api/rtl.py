@@ -2,22 +2,25 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ._rtl_configuration import BuildContext, RtlTarget
+from ._rtl_configuration import BuildContext, Ordering, RtlTarget
 from .errors import InvalidPackage
 from .records import ComponentKind, Record, Ref
 
 _DEFAULT_CONTEXT = BuildContext()
 
 if TYPE_CHECKING:
+    from .._internal.dependency_graph import Graph
     from .._internal.rtl.manifest import HeaderSearch
     from .catalog import Catalog
-    from .config import VectraConfig
+    from .config import SingleUnitOptions, VectraConfig
     from .recipes import PackageRecipe, RtlRecipe
 
 
@@ -29,6 +32,24 @@ class SourceOrderBlock:
     explicit: tuple[Path, ...]
     header_searches: tuple[HeaderSearch, ...] = field(default=(), repr=False, compare=False)
     dependency: bool = False
+    ordering: Ordering | None = None
+    discover_headers: bool | None = None
+    respect_explicit_order: bool | None = None
+
+    def full_order(self, options: SingleUnitOptions) -> bool:
+        return (self.ordering or options.ordering) is Ordering.FULL
+
+    def search_headers(self, options: SingleUnitOptions) -> bool:
+        discover = self.discover_headers
+        if discover is None:
+            discover = options.discover_headers
+        return discover and self.full_order(options)
+
+    def literals(self, options: SingleUnitOptions) -> tuple[Path, ...]:
+        respect = self.respect_explicit_order
+        if respect is None:
+            respect = options.respect_explicit_order
+        return self.explicit if respect and self.full_order(options) else ()
 
 
 @dataclass(frozen=True)
@@ -38,6 +59,7 @@ class _OmittedFileset:
     component: Ref
     name: str
     files: tuple[Path, ...]
+    directories: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -45,8 +67,8 @@ class SourceList:
     """HDL paths and compiler options prepared for an EDA tool.
 
     ``files`` lists each dependency's sources before its consumers' sources.
-    Within each component, package files are sorted by their dependencies
-    within the positions reserved by their declarations in the source list.
+    By default PySlang checks the single unit and Vectra moves package files
+    ahead of their active users within each component.
     ``incdirs`` contains the declared include search path. The tool elaborates
     the requested ``tops``.
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
@@ -69,6 +91,15 @@ class SourceList:
     single_unit: bool = False
     _order: tuple[SourceOrderBlock, ...] = field(default=(), repr=False, compare=False)
     _omitted_filesets: tuple[_OmittedFileset, ...] = field(default=(), repr=False, compare=False)
+
+    def _ordering(self, options: SingleUnitOptions) -> Ordering:
+        """Choose the shared compiler pass while keeping each block's own rules."""
+        modes = {options.ordering, *(block.ordering for block in self._order)}
+        if Ordering.FULL in modes:
+            return Ordering.FULL
+        if Ordering.PACKAGES in modes:
+            return Ordering.PACKAGES
+        return Ordering.NONE
 
 
 @dataclass(frozen=True)
@@ -159,7 +190,7 @@ class RtlPackage:
         from .._internal.dependency_graph import Graph
         from .._internal.rtl.inputs import resolve_sources
 
-        with _source_options(config, single_unit) as resolved_single_unit:
+        with _source_options(config, single_unit) as (enabled, settings):
             graph = Graph(catalog, self.ref, lockfile=lockfile)
             sources = resolve_sources(
                 graph,
@@ -167,9 +198,9 @@ class RtlPackage:
                 target,
                 context,
                 exclude_macros=exclude_macros,
-                single_unit=resolved_single_unit,
+                single_unit=enabled,
             )
-            return _prepare_sources(sources, config)
+            return _prepare_sources(sources, settings, graph)
 
     def physical_dependencies(
         self,
@@ -216,13 +247,14 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     With ``exclude_macros``, macro branches contribute their exact references.
     Shared inputs reachable along another branch still contribute files.
     Published hard macros and compiled memories retain their fixed logical top.
-    Set ``single_unit`` to keep each component's declared file order.
-    Pass ``config`` to apply the flow's logging and experimental RTL options.
+    By default, sort active package dependencies and check the single unit.
+    Set ``single_unit=True`` without ``config`` for the raw single-unit inputs.
+    Pass ``config`` to apply the flow's logging and RTL options.
     """
     from .._internal.dependency_graph import Graph
     from .._internal.rtl.inputs import resolve_sources
 
-    with _source_options(config, single_unit) as resolved_single_unit:
+    with _source_options(config, single_unit) as (enabled, settings):
         recipe = None if isinstance(project, Ref) else project
         graph = Graph(catalog, project) if isinstance(project, Ref) else project._resolve(catalog)
         sources = resolve_sources(
@@ -232,9 +264,9 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
             context,
             exclude_macros=exclude_macros,
             recipe=recipe,
-            single_unit=resolved_single_unit,
+            single_unit=enabled,
         )
-        return _prepare_sources(sources, config)
+        return _prepare_sources(sources, settings, graph)
 
 
 def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
@@ -258,34 +290,75 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
 
     if target is None:
         raise InvalidPackage("Testbench target cannot be None. Omit target to use 'sim'.")
-    with _source_options(config, single_unit) as resolved_single_unit:
+    with _source_options(config, single_unit) as (enabled, settings):
+        graph = project._resolve(catalog)
         benches = resolve_testbenches(
-            project._resolve(catalog),
+            graph,
             project,
             module,
             context,
             target=target,
-            single_unit=resolved_single_unit,
+            single_unit=enabled,
         )
-        return {name: _prepare_sources(sources, config) for name, sources in benches.items()}
+        return {
+            name: _prepare_sources(sources, settings, graph, name if len(benches) > 1 else None)
+            for name, sources in benches.items()
+        }
 
 
 @contextmanager
-def _source_options(config: VectraConfig | None, single_unit: bool) -> Iterator[bool]:
+def _source_options(
+    config: VectraConfig | None, single_unit: bool
+) -> Iterator[tuple[bool, VectraConfig | None]]:
+    # Manual single-unit callers prepare the resolved inputs themselves.
+    if config is None and not single_unit:
+        from .config import VectraConfig
+
+        config = VectraConfig()
     with config._logging() if config is not None else nullcontext():
-        yield single_unit or (config is not None and config.uses_single_unit)
+        options = config.single_unit if config else False
+        enabled = single_unit or bool(options)
+        log = logging.getLogger(__name__)
+        if log.isEnabledFor(logging.DEBUG):
+            log.debug(
+                "RTL resolution: %s single_unit=%s ordering=%s narrow=%s",
+                datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
+                enabled,
+                options.ordering.value if options else "off",
+                options.narrow if options else False,
+            )
+        yield enabled, config
 
 
-def _prepare_sources(sources: SourceList, config: VectraConfig | None) -> SourceList:
-    if config is None or not config.uses_single_unit:
+def _prepare_sources(
+    sources: SourceList, config: VectraConfig | None, graph: Graph, bench: str | None = None
+) -> SourceList:
+    if config is None:
+        return sources
+    reports = config.reports
+    if not (reports.compile_inputs or reports.dependency_tree or reports.single_unit):
+        return _apply_options(sources, config.single_unit)
+
+    from .._internal.rtl.run_report import report_run
+
+    with report_run(config, graph, sources, bench) as run:
+        run.output = _apply_options(sources, config.single_unit)
+        return run.output
+
+
+def _apply_options(sources: SourceList, options: SingleUnitOptions | bool) -> SourceList:
+    if isinstance(options, bool):
         return sources
 
-    from .config import SingleUnitMode
-    from .single_unit import narrow_single_unit, order_single_unit
+    from .._internal.rtl.single_unit.reduction import check_single_unit
+    from .single_unit import _ordered_sources, narrow_single_unit
 
-    if config.experimental.single_unit is SingleUnitMode.ORDER:
-        sources = order_single_unit(sources)
-    return narrow_single_unit(sources)
+    if sources._ordering(options) is not Ordering.NONE:
+        return _ordered_sources(sources, options)
+    if options.narrow:
+        return narrow_single_unit(sources)
+    check_single_unit(sources)
+    return sources
 
 
 __all__ = [

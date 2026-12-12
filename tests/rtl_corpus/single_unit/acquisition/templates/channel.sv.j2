@@ -1,0 +1,22 @@
+module {{ stem }} (
+    input logic clk,
+    input logic reset_n,
+    input logic [`ACQ_BITS-1:0] sample_i,
+    input logic valid_i,
+    output logic [`ACQ_BITS-1:0] sample_o,
+    output logic valid_o
+);
+    logic [`ACQ_BITS-1:0] samples [0:{{ counts.stage }}];
+    logic valid [0:{{ counts.stage }}];
+    assign samples[0] = sample_i;
+    assign valid[0] = valid_i;
+{% for stage in range(counts.stage) %}
+    stage_{{ "%02d"|format(channel) }}_{{ "%02d"|format(stage) }} pipe_{{ stage }} (
+        .clk(clk), .reset_n(reset_n),
+        .sample_i(samples[{{ stage }}]), .valid_i(valid[{{ stage }}]),
+        .sample_o(samples[{{ stage + 1 }}]), .valid_o(valid[{{ stage + 1 }}])
+    );
+{% endfor %}
+    assign sample_o = samples[{{ counts.stage }}];
+    assign valid_o = valid[{{ counts.stage }}];
+endmodule

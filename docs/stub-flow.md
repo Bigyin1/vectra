@@ -182,9 +182,12 @@ vectra-stub-be lock examples/stub-flow/projects/soc/backend/synth/conanfile.py
 ```
 
 RTL `lint` and `simulate` require compilation files or Verilog libraries.
-Before publishing a Git-backed soft IP, the RTL CLI resolves its `default`
-target with the selected Conan options and EDA vendor. Publication requires
-exact recipe revisions for dependencies recorded in the lockfile.
+Run the required builds and checks as separate CI steps for the targets
+and tools chosen by the flow. Gate `vectra-stub-rtl publish` on their success.
+Publication exports and uploads the prepared package without resolving RTL
+File Sets, invoking source hooks or running PySlang. A hard macro or compiled
+memory still records its logical top from `sources.yaml`. Conan dependencies
+must have exact recipe revisions in the lockfile.
 
 Publish the technology library first, then prepare the SRAM lockfiles so they
 pin its published revision. The technology example uses `track_sources = True`.

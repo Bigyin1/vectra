@@ -91,7 +91,7 @@ Absolute paths, including shared storage, and
 from the process environment or the recipe's `source_variables_hook`.
 Declare include directories in `incdirs` on the selected File Sets or
 their matching cases. A File Set with no declaration contributes an empty
-include path. The experimental single-unit `order` mode can infer include
+include path. The `ordering: full` setting can infer include
 directories. Use `vlibs` for tool-side Verilog library lookup.
 `exclude` also filters the paths contributed by `vlibs`, including entries
 from matching cases. To exclude specific library files, list files or a glob
@@ -201,24 +201,23 @@ returns one entry per local bench top.
 
 ## Compilation order and tops
 
-Dependency inputs precede their consumers. Within a component, Vectra
-sorts files that declare SystemVerilog packages by their direct package references.
-It uses the original package positions and moves a package earlier when an
-earlier input references it. References in every conditional preprocessor
-branch contribute to the ordering, regardless of the active defines. A cycle
-across those references is reported as an error. Other inputs keep their
-relative order. Set the order in `add` for dependencies introduced through
-textual includes.
+Dependency inputs precede their consumers. The default
+[`ordering: packages` setting](single-unit.md#sort-packages-only) uses PySlang to
+identify package imports and qualified names under the selected defines
+and includes. Within each component, Vectra moves package files before
+their users and preserves the relative order of other files. References
+in inactive branches add no ordering constraints. Slang checks the result
+even if all packages were already in order.
 
 A literal header path or a matching glob in `add` contributes a
-compilation input. In the experimental single-unit `order` mode, Vectra
+compilation input. In `ordering: full`, Vectra
 can discover headers under directory entries such as `add: [rtl]`, select
 a standalone header for a missing package or macro, and remove redundant
 standalone occurrences of globbed headers. List a header by its literal path
 to require standalone compilation.
-List macro headers before the inputs that use them. If a package reorder
-would move a file across an explicitly listed header with a macro definition
-or undefinition, Vectra keeps the declared order and reports a warning.
+List macro headers before their users. If a package move changes active
+syntax or crosses a [compiler directive](single-unit.md#when-to-set-the-order-manually)
+such as `timescale` or `default_nettype`, Vectra asks for an explicit order.
 
 ```yaml
 filesets:
@@ -228,6 +227,24 @@ filesets:
 targets:
   default: {filesets: [rtl]}
 ```
+
+Use `single_unit.ordering: none` in `vectra.yaml` for the expanded `add`
+order with validation. Set `single_unit: false` to skip validation as well.
+
+With `ordering: full`, a glob with one match still leaves that file
+free to move. Use a single-character set to match one exact filename.
+
+```yaml
+filesets:
+  rtl:
+    add: [top.sv, "rtl/[w]idth.sv", monitor.sv]
+```
+
+Here `[w]` matches only `w`. If `top.sv` needs a macro defined in
+`rtl/width.sv`, Vectra can move that file before `top.sv`. The two literal
+paths keep their relative order. Listing `rtl/width.sv` literally elsewhere
+in the selected inputs also fixes its relative order. An existing literal
+path containing brackets takes precedence over glob expansion.
 
 The flow selects the compilation unit mode when invoking the EDA tool. See
 [Single-unit RTL validation and narrowing](single-unit.md) for preserving a
@@ -240,3 +257,6 @@ Declare design tops in `targets.<mode>.tops`. A hard macro or compiled memory
 publishes one logical design top across the resolved `synth`, `fpga`, and
 `verif` settings. Local simulation tops can be different. Libraries can omit
 tops. Vectra validates declared tops against the selected local inputs.
+Use `vlibs` for instance lookup. To use a library model as a top, list
+the file explicitly in `add` and select the name in `tops`. Vectra never
+searches `vlibs` to locate a top.

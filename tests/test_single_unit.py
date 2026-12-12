@@ -7,8 +7,10 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.rtl_corpus.projects import resolve
 from vectra._internal.rtl.single_unit import reduction
 from vectra._internal.rtl.single_unit.compiler import compile_sources
+from vectra._internal.rtl.single_unit.snapshot import package_change
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, _OmittedFileset
@@ -144,10 +146,14 @@ def test_single_unit_still_reports_errors_other_than_unknown_modules(tmp_path: P
     assert any("expected expression" in error for error in result.diagnostics)
 
 
-def test_single_unit_requires_a_top(tmp_path: Path) -> None:
+def test_single_unit_preserves_all_files_without_a_selected_top(tmp_path: Path) -> None:
     top = _write(tmp_path, "top.sv", "module top; endmodule")
-    with pytest.raises(InvalidPackage, match="Select a top"):
-        validate_single_unit(SourceList((top,), "default"))
+    unused = _write(tmp_path, "unused.sv", "module unused; endmodule")
+    sources = SourceList((top, unused), "default")
+    assert validate_single_unit(sources) == SingleUnitReport()
+    assert narrow_single_unit(sources) == sources
+    top.write_text("module top; missing x(); endmodule")
+    assert validate_single_unit(sources).diagnostics
 
 
 def test_single_unit_does_not_expand_a_literal_wildcard(tmp_path: Path) -> None:
@@ -166,7 +172,7 @@ def test_single_unit_explains_binding_import_error(
 ) -> None:
     top = _write(tmp_path, "top.sv", "module top; endmodule")
     monkeypatch.setitem(modules, "pyslang.driver", None)
-    with pytest.raises(InvalidPackage, match=r"pip install.*vectra\[slang\].*import failed"):
+    with pytest.raises(InvalidPackage, match=r"requires PySlang.*import failed"):
         validate_single_unit(SourceList((top,), "default", tops=("top",)))
 
 
@@ -206,14 +212,40 @@ def test_narrow_single_unit_omits_unused_sources_and_vlibs(tmp_path: Path) -> No
     assert sources.files == tuple(files.values())
 
 
-def test_narrow_single_unit_batches_unused_technology_and_standard_cells(tmp_path: Path) -> None:
-    models = tuple(
-        _write(tmp_path, f"{library}/{library}_{index}.v", f"module {library}_{index}; endmodule")
-        for library in ("cells", "stdlib")
-        for index in range(32)
+def test_search_directory_is_independent_of_direct_files_and_includes(tmp_path: Path) -> None:
+    top = _write(
+        tmp_path, "top.sv", '`include "params.svh"\nmodule top; cell_a a(); cell_b b(); endmodule'
     )
-    top = _write(tmp_path, "top.sv", "module top; cells_7 a(); stdlib_13 b(); endmodule")
-    sources = SourceList((*models, top), "synth", tops=("top",))
+    _write(tmp_path, "include/params.svh", "`define CELL_WIDTH 8")
+    direct = _write(tmp_path, "direct/cells.v", "module cell_a; endmodule")
+    used = _write(tmp_path, "search/cell_b.v", "module cell_b; endmodule").parent
+    spare = _write(tmp_path, "later/cell_b.v", "module cell_b; endmodule").parent
+    libs = (tmp_path, direct.parent, direct, used, spare, tmp_path / "include")
+    inputs = SourceList((top,), "synth", tops=("top",), incdirs=(tmp_path / "include",), vlibs=libs)
+    assert validate_single_unit(inputs).unused_vlibs == (
+        tmp_path,
+        direct.parent,
+        spare,
+        tmp_path / "include",
+    )
+    assert narrow_single_unit(inputs) == replace(inputs, vlibs=(direct, used))
+
+
+def test_search_directory_with_external_symlink_has_uncertain_origin(tmp_path: Path) -> None:
+    top = _write(tmp_path, "top.sv", "module top; cell_a a(); endmodule")
+    model = _write(tmp_path, "shared/cells.v", "module cell_a; endmodule")
+    library = tmp_path / "cells"
+    library.mkdir()
+    (library / "cell_a.v").symlink_to(model)
+    unused = _write(tmp_path, "spare.v", "module spare; endmodule")
+    sources = SourceList((top,), "synth", tops=("top",), vlibs=(library, unused))
+    assert validate_single_unit(sources) == SingleUnitReport(unused_vlibs=(unused,))
+    assert narrow_single_unit(sources) == replace(sources, vlibs=(library,))
+
+
+def test_narrow_single_unit_batches_unused_technology_and_standard_cells(tmp_path: Path) -> None:
+    sources = resolve(tmp_path, "cell-bank")
+    assert len(sources.files) == 65
 
     with patch.object(reduction, "compile_sources", wraps=compile_sources) as compile_calls:
         result = narrow_single_unit(sources)
@@ -292,3 +324,46 @@ def test_narrow_single_unit_preserves_intentional_missing_modules(tmp_path: Path
         narrow_single_unit(sources)
     assert "unknown module 'intentional'" not in str(error.value)
     assert "unknown module 'fixed'" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("declaration", "initial", "changed"),
+    [
+        ("parameter int WIDTH = `ARG;", "0", "1"),
+        ("localparam int WIDTH = `ARG;", "8", "16"),
+        ("parameter type WIDTH = `ARG;", "byte", "int"),
+    ],
+)
+def test_package_snapshot_checks_known_values_even_when_repairing(
+    tmp_path: Path, declaration: str, initial: str, changed: str
+) -> None:
+    package = _write(tmp_path, "words.sv", f"package words; {declaration} endpackage")
+    top = _write(tmp_path, "top.sv", "module top; endmodule")
+    sources = SourceList(
+        (package, top), "synth", tops=("top",), defines=(f"ARG={initial}",), single_unit=True
+    )
+    _, original = compile_sources(sources)
+    _, unchanged = compile_sources(sources)
+    _, modified = compile_sources(replace(sources, defines=(f"ARG={changed}",)))
+    assert package_change(original, unchanged) is None
+    for repairing in (False, True):
+        assert (
+            package_change(original, modified, repairing=repairing)
+            == "changed the value or type of words::WIDTH"
+        )
+
+
+def test_repair_keeps_checking_other_parameters_in_the_same_declaration(tmp_path: Path) -> None:
+    package = _write(
+        tmp_path, "words.sv", "package words; localparam int KEEP = `KNOWN, FIX = `LATE; endpackage"
+    )
+    top = _write(tmp_path, "top.sv", "module top; endmodule")
+    sources = SourceList(
+        (package, top), "synth", tops=("top",), defines=("KNOWN=0",), single_unit=True
+    )
+    _, original = compile_sources(sources)
+    _, changed = compile_sources(replace(sources, defines=("KNOWN=1", "LATE=8")))
+    assert (
+        package_change(original, changed, repairing=True)
+        == "changed the value or type of words::KEEP"
+    )

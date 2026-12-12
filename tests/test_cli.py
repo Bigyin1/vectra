@@ -69,9 +69,15 @@ def test_flow_can_use_the_public_logger(tmp_path: Path, level: str) -> None:
 @pytest.mark.parametrize(
     ("contents", "message"),
     [
-        ("experimental: {single_unit: fast}\n", "single_unit"),
+        ("single_unit: {ordering: fast}\n", "single_unit"),
+        ("single_unit: {max_retries: -1}\n", "max_retries"),
+        ("diagnostics: {max_errors: 0}\n", "max_errors"),
+        ("diagnostics: {max_items: false}\n", "max_items"),
+        ("reports: {unknown: true}\n", "unknown"),
         ("log_level: debug\nlog_level: status\n", "duplicate key"),
-        ("missing_setting: true\n", "missing_setting"),
+        ("diagnostics: {unknown: true}\n", "unknown"),
+        ("single_unit: {unknown: true}\n", "unknown"),
+        ("my_flow: {}\nmy_flow: {}\n", "duplicate key"),
     ],
 )
 def test_flow_reports_invalid_vectra_configuration(
@@ -192,9 +198,9 @@ filesets:
 targets:
   custom: {filesets: [suites]}
 """,
-            "tb_behavioral.sv": "",
-            "tb_default.sv": "",
-            "tb_gate.sv": "",
+            "tb_behavioral.sv": "module tb_behavioral; endmodule\n",
+            "tb_default.sv": "module tb_default; endmodule\n",
+            "tb_gate.sv": "module tb_gate; endmodule\n",
         },
     )
     locked_recipe(catalog, recipe)

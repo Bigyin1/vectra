@@ -1,0 +1,1 @@
+`define WIDTH `BASE_WIDTH

@@ -3,165 +3,70 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
 from itertools import chain, pairwise
 from typing import TYPE_CHECKING
 
-import networkx as nx  # type: ignore[import-untyped]
-
-from ....api.errors import InvalidPackage
-from .compiler import compilation_errors, compile_inputs, raw_errors
+from ....api.errors import InvalidPackage, SingleUnitCheckError
+from ...log_sections import section, source_location
+from . import debug
+from .compiler import (
+    OrderingTrials,
+    check_compilation,
+    compilation_errors,
+    raw_errors,
+)
+from .directives import active_barriers, check_directive_order
+from .graph import Constraint, FileOrder
 from .headers import (
     active_includes,
     discover_headers,
     promote_headers,
     resolve_header_roles,
-    source_blocks,
     with_order,
 )
 from .macros import MacroLocation, scan_macros
-from .snapshot import capture_single_unit
+from .packages import package_edges, package_order
+from .snapshot import capture_single_unit, changed_after_repair, directive_states, package_change
+from .unit_scope import UnitReferences
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from pyslang import Diagnostic
-    from pyslang.syntax import PackageImportItemSyntax
 
-    from ....api.rtl import SourceList, SourceOrderBlock
+    from ....api.config import SingleUnitOptions
+    from ....api.rtl import SourceList
     from .compiler import CompiledInputs
     from .macros import MacroInventory
     from .snapshot import SingleUnitSnapshot
 
 
-_MAX_TRIALS = 4
 _MacroKey = tuple[str, "Path", "Path"]
 _MacroInteraction = tuple[str, MacroLocation, MacroLocation]
 
 
-@dataclass(frozen=True)
-class _Edge:
-    before: MacroLocation
-    after: MacroLocation
-    reason: str
+def sort_packages(
+    sources: SourceList, options: SingleUnitOptions
+) -> tuple[SourceList, CompiledInputs]:
+    """Use only active package edges and check the final single unit."""
+    trials = OrderingTrials(options)
+    original = trials.compile(sources)
+    ordered = package_order(sources, original, options)
+    if ordered == sources.files:
+        check_compilation(original.driver, original.model, sources)
+        return sources, original
 
-    def describe(self) -> str:
-        first, second = self.before, self.after
-        return f"{self.reason} ({first.path}:{first.line} before {second.path}:{second.line})"
-
-
-class _Ordering:
-    """Precedence constraints and the tie-break order for files that can move."""
-
-    def __init__(self, sources: SourceList, barriers: frozenset[Path]) -> None:
-        blocks = source_blocks(sources)
-        self.files = sources.files
-        self.components = {
-            path: index for index, block in enumerate(blocks) for path in block.files
-        }
-        self.regions = _regions(blocks, barriers)
-        self.dependencies = {path for block in blocks if block.dependency for path in block.files}
-        self.explicit: set[Path] = set()
-        self.graph = nx.DiGraph()
-        self.graph.add_nodes_from(sources.files)
-        for block in blocks:
-            if block.dependency:
-                continue
-            literals = tuple(path for path in block.explicit if path in self.graph)
-            self.explicit.update(literals)
-            for first, second in pairwise(literals):
-                reason = f"explicit order puts {first} before {second}"
-                self._add(first, second, reason)
-
-    def add(self, edge: _Edge) -> None:
-        self._add(edge.before.owner, edge.after.owner, edge.describe())
-
-    def _add(self, first: Path, second: Path, reason: str) -> None:
-        if first == second:
-            return
-        if self.regions[first] > self.regions[second]:
-            if first in self.dependencies or second in self.dependencies:
-                raise InvalidPackage(
-                    f"Single-unit order conflicts with the resolved dependency order: {reason}. "
-                    "Correct the source order in the originating component."
-                )
-            raise InvalidPackage(
-                f"Single-unit order conflicts with a component boundary or compiler directive: "
-                f"{reason}. Check the explicit order in sources.yaml."
-            )
-        if not self.graph.has_edge(first, second):
-            self.graph.add_edge(first, second, reason=reason)
-
-    def constrained(self, first: Path, second: Path) -> bool:
-        return (
-            self.components[first] != self.components[second]
-            or first in self.dependencies
-            or (first in self.explicit and second in self.explicit)
-            or nx.has_path(self.graph, first, second)
-            or nx.has_path(self.graph, second, first)
-        )
-
-    def files_in_order(self) -> tuple[Path, ...]:
-        priority = {path: index for index, path in enumerate(self.files)}
-        earliest = dict(priority)
-        try:
-            # Give a prerequisite its earliest consumer's priority so unrelated
-            # files do not get moved ahead of a blocked consumer.
-            for path in reversed(tuple(nx.topological_sort(self.graph))):
-                for provider in self.graph.predecessors(path):
-                    earliest[provider] = min(earliest[provider], earliest[path])
-        except nx.NetworkXUnfeasible as error:
-            reasons = [
-                self.graph.edges[first, second]["reason"]
-                for first, second in nx.find_cycle(self.graph)
-            ]
-            cycle = "\n".join(reasons)
-            raise InvalidPackage(
-                f"Cycle in single-unit order\n{cycle}\n"
-                "Check the dependencies and reorder the explicit paths in sources.yaml."
-            ) from error
-        return tuple(
-            nx.lexicographical_topological_sort(
-                self.graph, key=lambda path: (self.regions[path], earliest[path], priority[path])
-            )
-        )
-
-
-def _regions(blocks: tuple[SourceOrderBlock, ...], barriers: frozenset[Path]) -> dict[Path, int]:
-    regions = {}
-    region = 0
-    for block in blocks:
-        for path in block.files:
-            if block.dependency or path in barriers:
-                region += 1
-                regions[path] = region
-                region += 1
-            else:
-                regions[path] = region
-        region += 1
-    return regions
-
-
-def _imports(compilation: CompiledInputs) -> list[_Edge]:
-    from pyslang.syntax import SyntaxKind
-
-    edges: list[_Edge] = []
-
-    def add_import(node: PackageImportItemSyntax) -> None:
-        if node.parent.kind != SyntaxKind.PackageImportDeclaration:
-            return
-        name = node.package.valueText
-        package = compilation.model.getPackage(name)
-        if package is None:
-            return
-        before = compilation.location(package.location)
-        after = compilation.location(node.package.location)
-        if before is not None and after is not None:
-            edges.append(_Edge(before, after, f"package {name} must precede its import"))
-
-    for tree in compilation.driver.syntaxTrees:
-        tree.root.visit(lookup_table={SyntaxKind.PackageImportItem: add_import})
-    return edges
+    debug.changes(sources.files, ordered)
+    result = with_order(sources, ordered)
+    baseline = compilation_errors(original.driver, original.model, sources, report_omissions=False)
+    final = trials.retry(result, original, "sorting SystemVerilog packages")
+    # Force elaboration before comparing instance counts. Even a failed
+    # compilation can reveal a preprocessor branch changed by the move.
+    errors = compilation_errors(final.driver, final.model, result)
+    _verify_design(original, final, repairing=bool(baseline or errors))
+    if errors:
+        raise SingleUnitCheckError(result, errors)
+    return result, final
 
 
 def _missing_macro(diagnostic: Diagnostic) -> str | None:
@@ -173,33 +78,33 @@ def _missing_macro(diagnostic: Diagnostic) -> str | None:
 
 
 def _macro_repairs(
-    compilation: CompiledInputs, inventory: MacroInventory
-) -> dict[_MacroKey, _Edge]:
+    compilation: CompiledInputs, inventory: MacroInventory, ordering: FileOrder
+) -> dict[_MacroKey, Constraint]:
     repairs = {}
     for diagnostic in compilation.model.getAllDiagnostics():
         if not (name := _missing_macro(diagnostic)):
             continue
         location = compilation.location(diagnostic.location)
         writes = inventory.writes.get(name, ())
-        if location is None or not writes:
+        if location is None or not writes or not ordering.full_order(location.owner):
             continue
         (write, *alternatives) = writes
         if alternatives or not (write.unconditional and write.is_define):
-            paths = ", ".join(f"{item.location.path}:{item.location.line}" for item in writes)
+            paths = ", ".join(item.location.describe() for item in writes)
             raise InvalidPackage(
                 f"Cannot infer single-unit order for macro {name} at "
-                f"{location.path}:{location.line}. Definitions or undefinitions at {paths}. "
+                f"{location.describe()}. Definitions or undefinitions at {paths}. "
                 "Set the order explicitly."
             )
         if write.location.owner != location.owner:
             key = (name, write.location.owner, location.owner)
-            repairs[key] = _Edge(
+            repairs[key] = Constraint(
                 write.location, location, f"macro {name} must be defined before use"
             )
     return repairs
 
 
-def _required_macros(sources: SourceList, inventory: MacroInventory) -> dict[_MacroKey, _Edge]:
+def _required_macros(sources: SourceList, inventory: MacroInventory) -> dict[_MacroKey, Constraint]:
     # An initial value can make both orders valid with different semantics.
     predefined = {option.partition("=")[0].partition("(")[0].strip() for option in sources.defines}
     edges = {}
@@ -212,16 +117,19 @@ def _required_macros(sources: SourceList, inventory: MacroInventory) -> dict[_Ma
         for read in inventory.reads.get(name, ()):
             if read.required and write.location.owner != read.owner:
                 key = (name, write.location.owner, read.owner)
-                edges[key] = _Edge(write.location, read, f"macro {name} must be defined before use")
+                edges[key] = Constraint(
+                    write.location, read, f"macro {name} must be defined before use"
+                )
     return edges
 
 
 def _report_ambiguity(interactions: list[_MacroInteraction]) -> None:
     if interactions:
+        debug.log.debug("Unresolved macro interactions: %d", len(interactions))
         name, first, second = interactions[0]
         raise InvalidPackage(
             f"Ambiguous single-unit order for macro {name} between "
-            f"{first.path}:{first.line} and {second.path}:{second.line}. "
+            f"{first.describe()} and {second.describe()}. "
             "List both files explicitly in the intended order."
         )
 
@@ -229,7 +137,7 @@ def _report_ambiguity(interactions: list[_MacroInteraction]) -> None:
 def _macro_interactions(inventory: MacroInventory) -> list[_MacroInteraction]:
     interactions: list[_MacroInteraction] = []
     names = inventory.writes.keys() | inventory.reads.keys()
-    for name in sorted(names):
+    for name in sorted(names - inventory.shared_defines):
         writers = {write.location.owner: write.location for write in inventory.writes.get(name, ())}
         readers = {}
         # A conditional observation cannot be overridden by an inferred macro repair.
@@ -258,9 +166,43 @@ def _syntax_by_file(snapshot: SingleUnitSnapshot) -> dict[Path, list[bytes]]:
     return syntax
 
 
-def _verify_design(original: CompiledInputs, result: CompiledInputs) -> None:
-    before = capture_single_unit(original.driver, original.model)
-    after = capture_single_unit(result.driver, result.model)
+def _verify_directives(original: CompiledInputs, result: CompiledInputs) -> None:
+    # Failed elaboration can change instance counts. Directive state is still
+    # comparable for declarations present in both parses.
+    _verify_packages(original, result, repairing=True)
+    before = directive_states(original.model)
+    for key, state in directive_states(result.model).items():
+        if key in before and before[key] != state:
+            name, path = key
+            raise InvalidPackage(
+                f"Ambiguous single-unit order changes compiler directives for {name} "
+                f"in {source_location(path)}. List the files explicitly in the intended order."
+            )
+
+
+def _verify_packages(original: CompiledInputs, result: CompiledInputs, *, repairing: bool) -> None:
+    if reason := package_change(original.model, result.model, repairing=repairing):
+        raise InvalidPackage(
+            f"Ambiguous single-unit order: reordering {reason}. "
+            "List the files explicitly in the intended order."
+        )
+
+
+def _check_active_syntax(changed: list[Path]) -> None:
+    if changed:
+        paths = ", ".join(map(source_location, changed[:3]))
+        raise InvalidPackage(
+            f"The inferred single-unit order changes active syntax in {paths}. "
+            "Set the order explicitly."
+        )
+
+
+def _verify_design(
+    original: CompiledInputs, result: CompiledInputs, *, repairing: bool = False
+) -> None:
+    debug.log.debug("Checking reordered design against the original compilation")
+    before = capture_single_unit(original.driver, original.model, buffers=original.buffers)
+    after = capture_single_unit(result.driver, result.model, buffers=result.buffers)
     before_syntax = _syntax_by_file(before)
     after_syntax = _syntax_by_file(after)
     changed = [
@@ -268,12 +210,11 @@ def _verify_design(original: CompiledInputs, result: CompiledInputs) -> None:
         for path in sorted(before_syntax.keys() | after_syntax.keys())
         if before_syntax.get(path) != after_syntax.get(path)
     ]
-    if changed:
-        paths = ", ".join(str(path) for path in changed[:3])
-        raise InvalidPackage(
-            f"The inferred single-unit order changes active syntax in {paths}. "
-            "Set the order explicitly."
-        )
+    _check_active_syntax(changed)
+    if repairing:
+        _verify_directives(original, result)
+        return
+    _verify_packages(original, result, repairing=False)
     if (before.definitions, before.exports, before.loaded) != (
         after.definitions,
         after.exports,
@@ -284,63 +225,108 @@ def _verify_design(original: CompiledInputs, result: CompiledInputs) -> None:
         )
 
 
+def _needs_literal_order(sources: SourceList, options: SingleUnitOptions) -> bool:
+    positions = {path: i for i, path in enumerate(sources.files)}
+    for block in sources._order:
+        indices = (positions[path] for path in block.literals(options) if path in positions)
+        if any(a > b for a, b in pairwise(indices)):
+            return True
+    return False
+
+
 def _prepare_header_order(
     sources: SourceList,
-) -> tuple[SourceList, CompiledInputs, MacroInventory, int]:
-    sources, candidates = discover_headers(sources)
-    inventory = scan_macros(sources)
-    # Honor the literal sequence before preprocessing. A compiler directive
-    # found only by enumeration still bounds where files may move.
-    literals = {path for block in sources._order for path in block.explicit}
-    authored = _Ordering(sources, inventory.barriers - literals).files_in_order()
-    if authored != sources.files:
+    trials: OrderingTrials,
+) -> tuple[SourceList, CompiledInputs, MacroInventory]:
+    sources, candidates = discover_headers(sources, trials.options)
+    # Only an earlier glob overlapping a literal sequence normally requires
+    # a raw directive scan before the first compilation.
+    if _needs_literal_order(sources, trials.options):
+        inventory = scan_macros(sources)
+        literals = {path for block in sources._order for path in block.literals(trials.options)}
+        authored = FileOrder(
+            sources, inventory.barriers - literals, trials.options
+        ).files_in_order()
+        debug.log.debug("Restoring literal file order after overlapping globs")
+        debug.changes(sources.files, authored)
         sources = with_order(sources, authored)
-    original = compile_inputs(sources)
-    trials = 0
-    while trials < _MAX_TRIALS:
+        original = trials.compile(sources)
+    else:
+        original = trials.compile(sources)
+        inventory = original.macros(sources)
+    while True:
         promoted = promote_headers(sources, original, inventory, candidates)
         if promoted is sources:
-            break
-        sources = promoted
-        original = compile_inputs(sources)
-        inventory = scan_macros(sources)
-        trials += 1
-    return sources, original, inventory, trials
+            return sources, original, inventory
+        trial = trials.retry(promoted, original, "adding standalone headers")
+        inventory = trial.macros(promoted)
+        stateful = inventory.barriers.intersection(set(promoted.files) - set(sources.files))
+        if stateful:
+            paths = ", ".join(map(source_location, sorted(stateful)))
+            raise InvalidPackage(
+                f"Standalone headers with compiler directives require manual ordering in {paths}. "
+                "List these headers explicitly in sources.yaml."
+            )
+        _check_active_syntax(changed_after_repair(original, trial))
+        sources, original = promoted, trial
 
 
-def order_inputs(sources: SourceList) -> SourceList:
+def order_inputs(
+    sources: SourceList, options: SingleUnitOptions
+) -> tuple[SourceList, CompiledInputs]:
     """Resolve and verify a single-unit order without searching permutations."""
-    sources, original, inventory, trials = _prepare_header_order(sources)
-    selected, compiled, role_trials = resolve_header_roles(
-        sources, original, inventory, remaining=_MAX_TRIALS - trials
-    )
-    trials += role_trials
+    trials = OrderingTrials(options)
+    with section(debug.log, "Resolve header roles"):
+        sources, original, inventory = _prepare_header_order(sources, trials)
+        selected, compiled = resolve_header_roles(sources, original, trials)
     removed = set(sources.files) - set(selected.files)
     if removed:
-        inventory = scan_macros(selected)
+        inventory = compiled.macros(selected)
 
-    result, final = _repair_inputs(
-        selected,
-        compiled,
-        inventory,
-        _required_macros(selected, inventory),
-        remaining=_MAX_TRIALS - trials,
-    )
+    with section(debug.log, "Resolve file order"):
+        result, final = _repair_inputs(
+            selected,
+            compiled,
+            inventory,
+            _required_macros(selected, inventory),
+            trials=trials,
+        )
     if removed:
         _verify_header_roles(sources, original, final, removed)
-    return result
+    if len(inventory.barriers) > 1:
+        check_directive_order(result, active_barriers(final), options)
+    check_compilation(final.driver, final.model, result)
+    debug.log.debug(
+        "Order accepted: retries=%d/%d files=%d textual headers removed=%d",
+        trials.count,
+        trials.limit,
+        len(result.files),
+        len(removed),
+    )
+    return result, final
 
 
 def _verify_header_roles(
     sources: SourceList, original: CompiledInputs, final: CompiledInputs, removed: set[Path]
 ) -> None:
     if missing := removed - active_includes(final):
-        paths = ", ".join(map(str, sorted(missing)))
+        paths = ", ".join(map(source_location, sorted(missing)))
         raise InvalidPackage(
             f"Single-unit ordering could not confirm textual inclusion of {paths}. "
             "List standalone headers explicitly."
         )
-    if not compilation_errors(original.driver, original.model, sources, report_omissions=False):
+    _verify_repair(original, final, sources)
+
+
+def _verify_repair(original: CompiledInputs, final: CompiledInputs, sources: SourceList) -> None:
+    if original is final:
+        return
+    errors = compilation_errors(original.driver, original.model, sources, report_omissions=False)
+    debug.log.debug("Ordering baseline: %d errors after omission filtering", len(errors))
+    if errors:
+        _check_active_syntax(changed_after_repair(original, final))
+        _verify_directives(original, final)
+    else:
         _verify_design(original, final)
 
 
@@ -348,66 +334,77 @@ def _repair_inputs(
     sources: SourceList,
     original: CompiledInputs,
     inventory: MacroInventory,
-    repairs: dict[_MacroKey, _Edge],
+    repairs: dict[_MacroKey, Constraint],
     *,
-    remaining: int,
+    trials: OrderingTrials,
 ) -> tuple[SourceList, CompiledInputs]:
-    baseline_errors = compilation_errors(
-        original.driver, original.model, sources, report_omissions=False
-    )
     interactions = _macro_interactions(inventory)
     current, compiled = sources, original
     tried = {sources.files}
-    for _ in range(remaining + 1):
-        repairs.update(_macro_repairs(compiled, inventory))
+    while True:
+        ordering = FileOrder(current, inventory.barriers, trials.options)
+        repairs.update(_macro_repairs(compiled, inventory, ordering))
         ordered, ambiguous = _order_trial(
-            current, compiled, inventory, interactions, repairs=repairs
+            ordering,
+            compiled,
+            inventory,
+            interactions,
+            repairs=repairs,
         )
         if ordered == current.files:
             _report_ambiguity(ambiguous)
-            _check_result(original, compiled, current, baseline_errors)
+            _verify_repair(original, compiled, sources)
             return current, compiled
-        if ordered in tried or len(tried) > remaining:
-            break
+        if ordered in tried:
+            raise InvalidPackage(
+                f"Single-unit ordering repeated a previous order after {trials.count} trials. "
+                "List the affected files explicitly in sources.yaml."
+            )
         tried.add(ordered)
         current = with_order(current, ordered)
-        compiled = compile_inputs(current)
-    raise InvalidPackage(
-        "Could not confirm a single-unit order within four trials. Set it explicitly."
-    )
+        compiled = trials.retry(current, compiled, "reordering files")
 
 
 def _order_trial(
-    sources: SourceList,
+    ordering: FileOrder,
     compiled: CompiledInputs,
     inventory: MacroInventory,
     interactions: list[_MacroInteraction],
     *,
-    repairs: dict[_MacroKey, _Edge],
+    repairs: dict[_MacroKey, Constraint],
 ) -> tuple[tuple[Path, ...], list[_MacroInteraction]]:
-    ordering = _Ordering(sources, inventory.barriers)
-    for edge in chain(repairs.values(), _imports(compiled)):
+    references = UnitReferences(compiled)
+    imports = (
+        Constraint(before, after, f"{name} before use")
+        for before, after, name in references.import_edges.values()
+    )
+    for edge in package_edges(compiled):
+        ordering.add(edge, package=True)
+    for edge in chain(repairs.values(), imports):
         ordering.add(edge)
     ambiguous = [
         (name, first, second)
         for name, first, second in interactions
         if (second.conditional or (name, first.owner, second.owner) not in repairs)
-        and not ordering.constrained(first.owner, second.owner)
+        and not ordering.constrained(first.owner, second.owner, conditional=second.conditional)
     ]
-    return ordering.files_in_order(), ambiguous
+    _add_unit_references(ordering, references)
+    debug.constraints(inventory, ordering.files, ordering.graph.edges(data="reason"))
+    ordered = ordering.files_in_order()
+    debug.changes(ordering.files, ordered)
+    if ordered == ordering.files:
+        references.warn_if_incomplete()
+    return ordered, ambiguous
 
 
-def _check_result(
-    original: CompiledInputs,
-    compiled: CompiledInputs,
-    sources: SourceList,
-    baseline_errors: tuple[str, ...],
-) -> None:
-    errors = compilation_errors(compiled.driver, compiled.model, sources)
-    if errors:
-        diagnostics = "\n".join(errors)
-        raise InvalidPackage(
-            f"Single-unit ordering could not resolve compilation errors\n{diagnostics}"
-        )
-    if original is not compiled and not baseline_errors:
-        _verify_design(original, compiled)
+def _add_unit_references(ordering: FileOrder, references: UnitReferences) -> None:
+    for (first, second), (before, after, name) in references.edges.items():
+        # A forward reference may be legal. Never override a required order for it.
+        if not ordering.full_order(second):
+            continue
+        if (second, first) in references.edges:
+            references.note_limit(after, "mutual references")
+        elif ordering.conflicts(first, second):
+            references.note_limit(after, f"a forward reference to {name}")
+        else:
+            ordering.add(Constraint(before, after, f"$unit declaration {name} before use"))

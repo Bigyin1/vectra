@@ -1,0 +1,14 @@
+module {{ stem }} (
+    input logic clk,
+    input logic push,
+    input packet_pkg::packet_t payload,
+    output packet_pkg::packet_t digest
+);
+    packet_pkg::packet_t packets [{{ counts.queue }}];
+{% for queue in range(counts.queue) %}
+    queue_{{ bank }}_{{ queue }} u{{ queue }} (
+        .clk(clk), .push(push), .payload(payload), .queued(packets[{{ queue }}])
+    );
+{% endfor %}
+    assign digest = {% for queue in range(counts.queue) %}{{ " ^ " if not loop.first }}packets[{{ queue }}]{% endfor %};
+endmodule

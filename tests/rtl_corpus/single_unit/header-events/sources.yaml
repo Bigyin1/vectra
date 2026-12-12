@@ -1,0 +1,5 @@
+filesets:
+  rtl: {add: ["*.sv*"]}
+targets:
+  synth: {filesets: [rtl], tops: [top]}
+  extra: {filesets: [rtl], tops: [top], defines: [EXTRA]}

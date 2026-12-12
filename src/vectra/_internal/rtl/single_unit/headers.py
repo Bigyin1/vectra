@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections import defaultdict
 from dataclasses import replace
 from itertools import chain
@@ -9,16 +10,18 @@ from typing import TYPE_CHECKING
 
 from ....api.errors import InvalidPackage
 from ....api.rtl import SourceOrderBlock
+from ...log_sections import source_location
 from ..manifest import HEADER_SUFFIXES
-from ..package_order import order_sources, scan_source
-from .compiler import compile_inputs
+from ..syntax import package_names
+from .debug import listing, log, preview
 from .macros import scan_macros
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from ....api.config import SingleUnitOptions
     from ....api.rtl import SourceList
-    from .compiler import CompiledInputs
+    from .compiler import CompiledInputs, OrderingTrials
     from .macros import MacroInventory
 
 
@@ -47,34 +50,38 @@ def with_order(sources: SourceList, ordered: tuple[Path, ...]) -> SourceList:
 
 
 def active_includes(compilation: CompiledInputs) -> set[Path]:
-    manager = compilation.driver.sourceManager
-    return {
-        manager.getFullPath(include.buffer.id)
-        for tree in compilation.driver.syntaxTrees
-        for include in tree.getIncludeDirectives()
-        if compilation.location(include.syntax.sourceRange.start) is not None
-    }
+    return {path for _, path in compilation.header_paths(active_only=True)}
 
 
-def _possible_include_only(sources: SourceList, inventory: MacroInventory) -> set[Path]:
+def _possible_include_only(
+    sources: SourceList, compilation: CompiledInputs, options: SingleUnitOptions
+) -> set[Path]:
     if not sources._order:
         return set()
     candidates = {
         path
         for block in source_blocks(sources)
-        if not block.dependency
+        if block.full_order(options)
         for path in set(block.files) - set(block.explicit)
         if path.suffix in HEADER_SUFFIXES
     }
     if not candidates:
         return set()
-    # A header reached only from another header can still be include-only when
-    # that other header stays primary. Preserve cycles without a retained root.
-    reached = set().union(*inventory.included.values())
-    roots = set(sources.files) - (reached & candidates)
-    return candidates.intersection(
-        path for owner in roots for path in inventory.included.get(owner, ())
-    )
+    # Follow real include attempts, including guarded headers that appeared
+    # earlier as primary inputs. A cycle without a retained root is not evidence.
+    edges: dict[Path, set[Path]] = defaultdict(set)
+    reached: set[Path] = set()
+    for owner, header in compilation.header_paths(active_only=False):
+        if header in candidates:
+            edges[owner].add(header)
+            reached.add(header)
+    pending = edges.keys() - reached
+    included: set[Path] = set()
+    while pending:
+        children = edges.pop(pending.pop(), set()) - included
+        included.update(children)
+        pending.update(children)
+    return included
 
 
 def _without_headers(sources: SourceList, headers: set[Path]) -> SourceList:
@@ -82,39 +89,58 @@ def _without_headers(sources: SourceList, headers: set[Path]) -> SourceList:
 
 
 def resolve_header_roles(
-    sources: SourceList, original: CompiledInputs, inventory: MacroInventory, *, remaining: int
-) -> tuple[SourceList, CompiledInputs, int]:
-    if not remaining:
-        return sources, original, 0
-    candidates = _possible_include_only(sources, inventory)
+    sources: SourceList, original: CompiledInputs, trials: OrderingTrials
+) -> tuple[SourceList, CompiledInputs]:
+    candidates = _possible_include_only(sources, original, trials.options)
     if not candidates:
-        return sources, original, 0
+        return sources, original
     # A primary header's guard can hide its later textual inclusion in the
     # original compilation. Probe with the probable duplicates removed.
+    if log.isEnabledFor(logging.DEBUG):
+        listing("Testing standalone headers for textual inclusion", sorted(candidates))
     reduced = _without_headers(sources, candidates)
-    trial = compile_inputs(reduced)
+    trial = trials.retry(reduced, original, "checking textual includes")
     included = candidates & active_includes(trial)
+    if log.isEnabledFor(logging.DEBUG):
+        listing("Textually included headers", sorted(included))
+        listing("Retained standalone headers", sorted(candidates - included))
     if included == candidates:
-        return reduced, trial, 1
-    if not included or remaining == 1:
-        return sources, original, 1
+        return reduced, trial
+    if not included:
+        return sources, original
     reduced = _without_headers(sources, included)
-    return reduced, compile_inputs(reduced), 2
+    return reduced, trials.retry(reduced, trial, "confirming standalone headers")
 
 
-def discover_headers(sources: SourceList) -> tuple[SourceList, dict[Path, int]]:
-    if not any(block.header_searches for block in sources._order):
+def discover_headers(
+    sources: SourceList, options: SingleUnitOptions | None = None
+) -> tuple[SourceList, dict[Path, int]]:
+    searches = {
+        index: block.header_searches
+        for index, block in enumerate(source_blocks(sources))
+        if block.header_searches and (options is None or block.search_headers(options))
+    }
+    if not searches:
         return sources, {}
 
     incdirs = dict.fromkeys(sources.incdirs)
     owned = set(sources.files) | set(sources.excluded_files)
+    omitted = {path for group in sources._omitted_filesets for path in group.files} - owned
+    omitted_dirs = {path for group in sources._omitted_filesets for path in group.directories}
+    # Search libraries are not implicit providers of standalone headers.
+    library_dirs = {path for path in sources.vlibs if path.is_dir()}
+    omitted_dirs.update(library_dirs)
+    omitted.update(set(sources.vlibs) - library_dirs - owned)
     candidates: dict[Path, int] = {}
-    for index, block in enumerate(source_blocks(sources)):
-        for header in chain.from_iterable(search.files() for search in block.header_searches):
-            incdirs[header.parent.resolve()] = None
-            path = header.resolve()
-            if not block.dependency and path not in owned:
+    for index, group in searches.items():
+        headers = chain.from_iterable(search.files(omitted, omitted_dirs) for search in group)
+        for directory, path in headers:
+            incdirs[directory] = None
+            if path not in owned:
                 candidates.setdefault(path, index)
+    if log.isEnabledFor(logging.DEBUG):
+        log.debug("Header discovery: candidates=%d", len(candidates))
+        listing("Effective include directories", incdirs)
     return replace(sources, incdirs=tuple(incdirs)), candidates
 
 
@@ -126,10 +152,14 @@ def _required_headers(
 ) -> set[Path]:
     if not candidates:
         return set()
-    target_files = {
-        path for block in source_blocks(sources) if not block.dependency for path in block.files
-    }
-    macros, packages = _missing_header_symbols(compilation, target_files)
+    macros, packages = _missing_header_symbols(compilation, set(sources.files))
+    if log.isEnabledFor(logging.DEBUG):
+        log.debug(
+            "Standalone header search: candidates=%d missing macros=%s packages=%s",
+            len(candidates),
+            preview(sorted(macros - inventory.writes.keys())),
+            preview(sorted(packages)),
+        )
     return _required_macro_headers(sources, candidates, macros - inventory.writes.keys()) | (
         _required_package_headers(candidates, packages)
     )
@@ -162,18 +192,18 @@ def _required_package_headers(candidates: tuple[Path, ...], packages: set[str]) 
         return set()
     providers: dict[str, list[Path]] = defaultdict(list)
     for path in candidates:
-        declarations, _, _ = scan_source(path)
-        for package in packages.intersection(declarations):
+        for package in packages.intersection(package_names(path)):
             providers[package].append(path)
 
     required = set()
     for name, (provider, *others) in sorted(providers.items()):
         if others:
-            paths = ", ".join(map(str, (provider, *others)))
+            paths = ", ".join(map(source_location, (provider, *others)))
             raise InvalidPackage(
                 f"Cannot infer a standalone header for package {name}. "
                 f"Multiple possible definitions in {paths}. List the required header explicitly."
             )
+        log.debug("Promoting standalone header %s for package %s", source_location(provider), name)
         required.add(provider)
     return required
 
@@ -188,13 +218,20 @@ def _required_macro_headers(
     for name in sorted(missing):
         writes = inventory.writes.get(name, ())
         if len(writes) > 1:
-            paths = ", ".join(str(path) for path in sorted({item.location.path for item in writes}))
+            paths = ", ".join(map(source_location, sorted({item.location.path for item in writes})))
             raise InvalidPackage(
                 f"Cannot infer a standalone header for macro {name}. "
                 f"Multiple possible definitions in {paths}. List the required header explicitly."
             )
         if writes and writes[0].unconditional and writes[0].is_define:
-            required.add(writes[0].location.owner)
+            location = writes[0].location
+            line = location.line if location.owner == location.path else 0
+            log.debug(
+                "Promoting standalone header %s for macro %s",
+                source_location(location.owner, line),
+                name,
+            )
+            required.add(location.owner)
     return required
 
 
@@ -217,7 +254,7 @@ def promote_headers(
         for index, block in enumerate(source_blocks(sources))
     )
     files = tuple(path for block in blocks for path in block.files)
-    _, packages = order_sources(tuple(sorted(required)), preserve_order=True)
+    packages = tuple(path for path in required if package_names(path))
     return with_order(
         replace(sources, _order=blocks, package_files=(*sources.package_files, *packages)), files
     )

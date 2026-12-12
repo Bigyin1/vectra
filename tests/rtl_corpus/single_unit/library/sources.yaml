@@ -1,0 +1,14 @@
+filesets:
+  rtl:
+    add: [rtl]
+    vlibs: [unused, cells]
+  models:
+    add: [models]
+  filtered:
+    add: [rtl, models]
+    exclude: [models]
+    vlibs: [unused, cells]
+targets:
+  synth: {filesets: [rtl], tops: [top]}
+  sim: {filesets: [rtl, models], tops: [top]}
+  filtered: {filesets: [filtered], tops: [top]}

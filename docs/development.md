@@ -5,7 +5,10 @@ The Conan 2.35 adapter lives in `src/vectra/_internal`.
 
 ## Local checks
 
-Use Python 3.10 or later and uv. Install the environment from `uv.lock`.
+The repository pins Python 3.10 for development. uv installs
+`pyslang-py310==12.2.0` from PyPI. The distribution provides the
+`pyslang` module. Python 3.10 wheels are available for macOS and Linux
+x86-64. Other platforms may need a C++ toolchain to build from source.
 
 ```sh
 uv sync --frozen
@@ -29,7 +32,8 @@ requires 95% coverage across the unit and integration suites. To run only the
 tests marked as registry integration tests, run
 `uv run --frozen pytest -m 'conan_remote and not rtl_corpus'`.
 
-The performance suite measures SDK overhead and checks Conan operation counts.
+The performance suite measures SDK overhead and single-unit RTL ordering.
+It also checks the number of Conan commands and PySlang compilations.
 CI uploads its JSON report as the `api-performance` artifact.
 
 ```sh
@@ -39,8 +43,7 @@ uv run --frozen pytest tests/performance -m performance --benchmark-json=.benchm
 
 ## RTL corpus
 
-Tests in `tests/rtl_corpus/` use the `rtl_corpus` marker. The dedicated
-`rtl-corpus` CI job runs them with Verilator.
+The dedicated `rtl-corpus` CI job runs tests marked `rtl_corpus` with Verilator.
 
 - The AXI-Lite crossbar test publishes pinned PULP AXI and common_cells releases
   through a temporary Conan registry, resolves their RTL in a fresh cache, and
@@ -51,7 +54,6 @@ Tests in `tests/rtl_corpus/` use the `rtl_corpus` marker. The dedicated
   Conan packages for AXI, common_cells, CVFPU and its divide/square-root unit.
   Vectra resolves the shared dependencies once, moves a deliberately reordered
   config package before its users, and supplies all 196 RTL inputs to Verilator.
-
 - The Cheshire SoC test uses the same archive. It publishes the selected
   benchmark dependencies as 24 Conan packages and resolves them from a fresh
   cache. It verifies that shared packages such as AXI and common_cells
@@ -62,25 +64,15 @@ Tests in `tests/rtl_corpus/` use the `rtl_corpus` marker. The dedicated
   the upstream ModelSim single-unit configuration.
   [Upstream VeeR EH1 configuration](https://github.com/chipsalliance/Cores-VeeR-EH1/blob/d04b1c7ae675a63dc4307cacfd10547ec937b928/veer.core)
 
-- The synthetic acquisition pipeline generates more than 250 HDL inputs
-  across 12 channels, two targets, and two model libraries. It exercises
-  macro aliases, package headers discovered transitively, and a globbed
-  header that belongs only in a textual include. It drops 144 unused models
-  per target and sends both target variants to Verilator.
-- The synthetic packet router has 203 ordinary SystemVerilog inputs and one
-  shared reset macro header. It checks package ordering and header discovery
-  through the configured `order` mode, then verifies that a second ordering
-  pass produces the same list and Verilator accepts it.
-
-The regular suite also generates a 119-file registered datapath with two
-lane implementations. It checks source ordering, configuration-specific
-narrowing, and ambiguous macro preludes. A separate test checks chains of four
-and five package headers at the reordering trial limit. These fixtures need no upstream
-checkouts. Run the synthetic tests with a Verilator executable on PATH for
-the corpus case.
+The [local single-unit corpus](../tests/rtl_corpus/single_unit/README.md)
+contains complete designs, performance workloads and small reproductions of
+ordering problems. Its files live in the repository. You can expand a project
+for inspection without running pytest or fetching any upstream checkouts.
 
 ```sh
+uv run --frozen python -m tests.rtl_corpus.projects packet-router .build/packet-router
 uv run --frozen pytest tests/test_single_unit_projects.py
+uv run --frozen pytest -m performance tests/performance/test_single_unit_order.py
 uv run --frozen pytest -m rtl_corpus tests/rtl_corpus/test_synthetic_single_unit.py
 ```
 

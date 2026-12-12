@@ -1,0 +1,6 @@
+axes:
+  index: 6
+  side: [left, right]
+files:
+  rtl/level_{index}.svh: level.svh.j2
+  rtl/{side}_{index}.svh: branch.svh.j2

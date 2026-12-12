@@ -1,0 +1,13 @@
+module fabric_top (
+    input logic clk,
+    input logic [fabric_config::DATA_WIDTH-1:0] data_in,
+    output logic [fabric_config::DATA_WIDTH-1:0] data_out
+);
+    import fabric_words::*;
+    word_t words [0:{{ counts.bank }}];
+    assign words[0] = data_in;
+{% for bank in range(counts.bank) %}
+    bank_{{ bank }} u{{ bank }} (.clk(clk), .data_in(words[{{ bank }}]), .data_out(words[{{ bank + 1 }}]));
+{% endfor %}
+    assign data_out = words[{{ counts.bank }}];
+endmodule

@@ -1,0 +1,3 @@
+axes: {index: 64}
+files:
+  rtl/pkg_{index:03}.sv: pkg.sv.j2

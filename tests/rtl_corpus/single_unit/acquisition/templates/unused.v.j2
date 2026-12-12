@@ -1,0 +1,3 @@
+module {{ stem }}(input a, b, output y);
+    assign y = a {{ "&" if model % 2 else "|" }} b;
+endmodule

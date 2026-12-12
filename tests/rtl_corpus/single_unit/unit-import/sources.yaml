@@ -1,0 +1,12 @@
+filesets:
+  rtl: {add: [rtl/a*.sv]}
+  design: {add: [rtl]}
+  named: {add: [named.sv]}
+  wildcard: {add: [wildcard.sv]}
+targets:
+  typed: {filesets: [rtl, named, design], tops: [top]}
+  called: {filesets: [rtl, wildcard, design], tops: [top], defines: [CALL]}
+  constant: {filesets: [rtl, named, design], tops: [top], defines: [CONSTANT]}
+  local: {filesets: [rtl, wildcard, design], tops: [top], defines: [LOCAL]}
+  qualified: {filesets: [rtl, named, design], tops: [top], defines: [QUALIFIED]}
+  shadow: {filesets: [rtl, wildcard, design], tops: [top], defines: [SHADOW]}

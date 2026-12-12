@@ -1,0 +1,10 @@
+module {{ stem }} (
+    input logic clk,
+    input logic clear,
+    input logic [31:0] data_i,
+    output logic [31:0] data_o
+);
+    always_ff @(posedge clk)
+        if (clear) data_o <= '0;
+        else data_o <= data_i ^ 32'd{{ index }};
+endmodule

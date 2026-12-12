@@ -1,0 +1,3 @@
+axes: {index: 3}
+files:
+  pkgs/step_{index}.svh: pkg.svh.j2

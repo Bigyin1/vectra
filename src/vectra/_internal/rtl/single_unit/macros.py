@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ....api.errors import InvalidPackage
+from ...log_sections import source_location
+from ..syntax import buffer_text
+from .directives import STATE_DIRECTIVES
 
 if TYPE_CHECKING:
     from pyslang import SourceLocation, SourceManager
@@ -44,36 +47,6 @@ _SYMBOL_DIRECTIVES = _CONDITIONS | {_DirectiveKind.UNDEF}
 _READS = _CONDITIONS | {_DirectiveKind.READ}
 _WRITES = {_DirectiveKind.DEFINE, _DirectiveKind.UNDEF}
 _BUILT_INS = {"__FILE__", "__LINE__"}
-_STATE_DIRECTIVES = {
-    "accelerate",
-    "begin_keywords",
-    "celldefine",
-    "default_decay_time",
-    "default_nettype",
-    "default_trireg_strength",
-    "delay_mode_distributed",
-    "delay_mode_path",
-    "delay_mode_unit",
-    "delay_mode_zero",
-    "disable_portfaults",
-    "enable_portfaults",
-    "end_keywords",
-    "endcelldefine",
-    "endprotect",
-    "endprotected",
-    "line",
-    "noaccelerate",
-    "nosuppress_faults",
-    "nounconnected_drive",
-    "pragma",
-    "protect",
-    "protected",
-    "resetall",
-    "suppress_faults",
-    "timescale",
-    "unconnected_drive",
-    "uselib",
-}
 
 
 @dataclass(frozen=True)
@@ -85,6 +58,13 @@ class MacroLocation:
     line: int
     conditional: bool = False
     required: bool = False
+    expansion: tuple[str, ...] = ()
+
+    def describe(self) -> str:
+        position = source_location(self.path, self.line)
+        if self.expansion:
+            return f"{position} (expanded through {' -> '.join(self.expansion)})"
+        return position
 
 
 @dataclass(frozen=True)
@@ -100,7 +80,7 @@ class MacroInventory:
     reads: dict[str, tuple[MacroLocation, ...]]
     barriers: frozenset[Path]
     unknown_effects: tuple[MacroLocation, ...]
-    included: dict[Path, set[Path]]
+    shared_defines: frozenset[str]
 
 
 @dataclass(frozen=True)
@@ -186,7 +166,7 @@ def _define(tokens: tuple[Token, ...], index: int, end: int) -> _Directive:
     name, *body = tokens[index + 1 : end] or (tokens[index],)
     macros = [token.rawText[1:] for token in body if token.kind == TokenKind.Directive]
     reads = tuple(name for name in macros if name not in _BUILT_INS)
-    opaque = any(name in _STATE_DIRECTIVES or name in _RAW_DIRECTIVES for name in reads)
+    opaque = any(name in STATE_DIRECTIVES or name in _RAW_DIRECTIVES for name in reads)
     return _Directive(
         _DirectiveKind.DEFINE,
         tokens[index].location,
@@ -213,7 +193,7 @@ def _read_directive(tokens: tuple[Token, ...], index: int) -> tuple[_Directive, 
         names = tuple(item.rawText for item in tokens[start:end] if _identifier(item))
         simple = end == start + 1 and len(names) == 1
         return _Directive(kind, token.location, names, simple_condition=simple), end
-    if kind is None and name not in _STATE_DIRECTIVES:
+    if kind is None and name not in STATE_DIRECTIVES:
         return _Directive(_DirectiveKind.READ, token.location, (name,)), start
     return _Directive(kind or _DirectiveKind.STATE, token.location), start
 
@@ -262,14 +242,17 @@ def _single_guard_branch(body: list[_Directive]) -> bool:
 
 class _DirectiveIndex:
     def __init__(self, incdirs: tuple[Path, ...]) -> None:
-        from pyslang import SourceManager
+        from pyslang import SourceLibrary, SourceManager
 
         manager = SourceManager()
         for directory in incdirs:
             manager.addUserDirectories(str(directory.resolve()))
         self.manager: SourceManager = manager
+        self.library = SourceLibrary()
         self.files: dict[Path, _FileDirectives] = {}
-        self.included: dict[Path, set[Path]] = defaultdict(set)
+        self.headers: dict[SourceLocation, Path | None] = {}
+        self.guarded: set[Path] = set()
+        self.opaque = False
 
     def _read(self, path: Path) -> _FileDirectives:
         from pyslang import BumpAllocator, Diagnostics
@@ -280,7 +263,7 @@ class _DirectiveIndex:
                 buffer = self.manager.readSource(str(path))
             except OSError as error:
                 raise InvalidPackage(f"Cannot read single-unit source {path}: {error}") from error
-            if "`" not in self.manager.getSourceText(buffer.id):
+            if "`" not in buffer_text(self.manager, buffer.id):
                 data = _FileDirectives((), None)
                 self.files[path] = data
                 return data
@@ -300,26 +283,64 @@ class _DirectiveIndex:
             return None
         try:
             buffer = self.manager.readHeader(
-                directive.include, directive.location, None, directive.system_include
+                directive.include, directive.location, self.library, directive.system_include
             )
         except OSError:
             return None
         return Path(self.manager.getFullPath(buffer.id)).resolve()
 
+    def index(self, paths: Iterable[Path], predefined: set[str]) -> set[str]:
+        """Resolve each literal include once before expanding it for individual owners."""
+        pending = list(paths)
+        while pending:
+            path = pending.pop()
+            if path not in self.files:
+                pending.extend(self._includes(path))
+        guards = self.private_include_guards(predefined)
+        if not self.opaque:
+            self.guarded = {path for path, data in self.files.items() if data.guard in guards}
+        return guards
+
+    def _includes(self, path: Path) -> Iterator[Path]:
+        for directive in self._read(path).directives:
+            if directive.kind == _DirectiveKind.INCLUDE:
+                header = self._header(directive)
+                self.headers[directive.location] = header
+                if header is not None:
+                    yield header
+                else:
+                    self.opaque = True
+            elif directive.opaque or directive.kind == _DirectiveKind.UNDEFINE_ALL:
+                self.opaque = True
+
     def visit(
-        self, owner: Path, path: Path, parents: frozenset[Path] = frozenset()
+        self,
+        owner: Path,
+        path: Path,
+        seen: set[Path],
+        parents: frozenset[Path] = frozenset(),
     ) -> Iterator[_LocatedDirective]:
         parents = parents | {path}
-        for directive in self._read(path).directives:
+        # Only a guaranteed first visit can suppress a later expansion in this owner.
+        guarded = path in self.guarded
+        if guarded:
+            if path in seen:
+                return
+            seen.add(path)
+        depth = 0
+        for directive in self.files[path].directives:
             line = self.manager.getLineNumber(directive.location)
             location = MacroLocation(owner, path, line, directive.kind in _CONDITIONS)
             if directive.kind != _DirectiveKind.INCLUDE:
+                depth += directive.kind in _OPEN_CONDITIONS
+                depth -= directive.kind == _DirectiveKind.ENDIF
                 yield _LocatedDirective(directive, location)
                 continue
-            header = self._header(directive)
+            header = self.headers[directive.location]
             if header is not None and header not in parents:
-                self.included[owner].add(header)
-                yield from self.visit(owner, header, parents)
+                yield from self.visit(
+                    owner, header, seen if depth == int(guarded) else set(), parents
+                )
             else:
                 kind = _DirectiveKind.INCLUDE if directive.include is None else _DirectiveKind.STATE
                 yield _LocatedDirective(replace(directive, kind=kind, opaque=True), location)
@@ -337,13 +358,15 @@ class _DirectiveIndex:
         } - predefined
 
     def guard_boundaries(
-        self, events: tuple[_LocatedDirective, ...], guards: set[str]
+        self, events: tuple[_LocatedDirective, ...] | None = None
     ) -> set[tuple[Path, int]]:
         bounds = {
             path: (data.directives[0].location.offset, data.directives[-1].location.offset)
             for path, data in self.files.items()
-            if data.guard in guards
+            if path in self.guarded
         }
+        if events is None:
+            return {(path, offset) for path, offsets in bounds.items() for offset in offsets}
         visits = Counter(
             event.location.path
             for event in events
@@ -452,6 +475,7 @@ def _summarize(
     originals: dict[Path, tuple[_LocatedDirective, ...]],
     predefined: set[str],
     index: _DirectiveIndex,
+    guards: set[str],
 ) -> MacroInventory:
     all_events = tuple(event for events in originals.values() for event in events)
     raw = [event.directive for event in all_events]
@@ -459,14 +483,52 @@ def _summarize(
     unknown_writes = any(
         directive.kind == _DirectiveKind.UNDEFINE_ALL or directive.opaque for directive in raw
     )
-    guards = index.private_include_guards(predefined)
-    guard_boundaries = set() if unknown_writes else index.guard_boundaries(all_events, guards)
+    guard_boundaries = set() if unknown_writes else index.guard_boundaries(all_events)
     facts = _MacroFacts()
     for events in originals.values():
         state = _BranchState(predefined, varying, unknown_writes)
         for event, unconditional in _possible(events, state, guard_boundaries):
             facts.record(event, unconditional, guards)
-    return facts.inventory(predefined, index.included, allow_aliases=not unknown_writes)
+    shared = (
+        _shared_defines(originals, index, predefined, varying)
+        if index.guarded and not unknown_writes
+        else frozenset()
+    )
+    return facts.inventory(predefined, shared, allow_aliases=not unknown_writes)
+
+
+def _shared_defines(
+    originals: dict[Path, tuple[_LocatedDirective, ...]],
+    index: _DirectiveIndex,
+    predefined: set[str],
+    varying: set[str],
+) -> frozenset[str]:
+    """Prove that every reader already includes the same guarded definition."""
+    providers: dict[str, SourceLocation] = {}
+    unsafe = set(predefined)
+    # A private guard either executes here or already ran in an earlier input.
+    boundaries = index.guard_boundaries()
+    for events in originals.values():
+        available: set[str] = set()
+        state = _BranchState(predefined, varying, unknown_writes=False)
+        for event, unconditional in _possible(events, state, boundaries):
+            directive = event.directive
+            kind = directive.kind
+            unsafe.update(directive.body_reads)
+            if kind in _READS:
+                unsafe.update(name for name in directive.names if name not in available)
+            if kind not in _WRITES or not directive.names:
+                continue
+            name = directive.names[0]
+            if (
+                kind != _DirectiveKind.DEFINE
+                or not unconditional
+                or event.location.path not in index.guarded
+                or providers.setdefault(name, directive.location) != directive.location
+            ):
+                unsafe.add(name)
+            available.add(name)
+    return frozenset(providers.keys() - unsafe)
 
 
 class _MacroFacts:
@@ -514,7 +576,11 @@ class _MacroFacts:
                     self.aliases[name] = directive.alias
 
     def inventory(
-        self, predefined: set[str], included: dict[Path, set[Path]], *, allow_aliases: bool
+        self,
+        predefined: set[str],
+        shared_defines: frozenset[str],
+        *,
+        allow_aliases: bool,
     ) -> MacroInventory:
         writes = {name: tuple(dict.fromkeys(writers)) for name, writers in self.writes.items()}
         aliases = {
@@ -533,13 +599,15 @@ class _MacroFacts:
             reads,
             frozenset(self.barriers),
             tuple(dict.fromkeys(self.unknown_effects)),
-            included,
+            shared_defines,
         )
 
 
 def scan_macros(sources: SourceList) -> MacroInventory:
     """Catalog directives in primary inputs and in their literal textual includes."""
     index = _DirectiveIndex(sources.incdirs)
-    events = {owner: tuple(index.visit(owner, owner.resolve())) for owner in sources.files}
     predefined = {define.partition("=")[0].partition("(")[0].strip() for define in sources.defines}
-    return _summarize(events, predefined, index)
+    owners = {owner: owner.resolve() for owner in sources.files}
+    guards = index.index(owners.values(), predefined)
+    events = {owner: tuple(index.visit(owner, path, set())) for owner, path in owners.items()}
+    return _summarize(events, predefined, index, guards)

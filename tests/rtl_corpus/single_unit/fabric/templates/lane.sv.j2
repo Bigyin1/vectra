@@ -1,0 +1,12 @@
+{% if spare is defined %}
+{% set offset = spare + 1 %}
+{% else %}
+{% set offset = bank * counts.lane + lane + 1 %}
+{% endif %}
+module {{ stem }} #(parameter int Width = 8) (
+    input logic clk,
+    input logic [Width-1:0] data_in,
+    output logic [Width-1:0] data_out
+);
+    always_ff @(posedge clk) data_out <= data_in {{ '^' if kind|default('base') == 'fast' else '+' }} Width'({{ offset }});
+endmodule

@@ -15,6 +15,7 @@ from .._internal.dependency_graph import Graph
 from .._internal.publication import PackageInput, publication_for, publish
 from .._internal.rtl.manifest import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST, SourcesManifest
 from ._rtl_configuration import RtlTarget
+from .config import CONFIG_FILENAME
 from .errors import InvalidPackage
 from .records import JSON, ComponentKind, Record, Ref
 
@@ -295,10 +296,14 @@ class RtlRecipe(PackageRecipe):
         return {}
 
     def _artifact_paths(self) -> Mapping[str, str]:
-        manifest = PACKAGED_SOURCES_MANIFEST
-        if not self.track_sources and (Path(self.recipe_folder) / manifest).is_file():
-            return {manifest: manifest, **self.artifacts}
-        return self.artifacts
+        if self.track_sources:
+            return self.artifacts
+        root = Path(self.recipe_folder)
+        paths = dict(self.artifacts)
+        for name in (PACKAGED_SOURCES_MANIFEST, CONFIG_FILENAME):
+            if (root / name).is_file():
+                paths.setdefault(name, name)
+        return paths
 
     def _set_publication_files(
         self,
@@ -306,12 +311,14 @@ class RtlRecipe(PackageRecipe):
         files: Mapping[str, Path] | None,
         external_names: frozenset[str],
     ) -> None:
-        name = PACKAGED_SOURCES_MANIFEST
-        manifest = record.files.get(name)
+        declared = record.files
         super()._set_publication_files(record, files, external_names)
-        if self.track_sources:
-            return
+        if not self.track_sources:
+            for name in (PACKAGED_SOURCES_MANIFEST, CONFIG_FILENAME):
+                self._include_manifest(record, name, declared.get(name))
 
+    @staticmethod
+    def _include_manifest(record: PackageInput, name: str, manifest: Path | None) -> None:
         supplied = record.files.get(name)
         if (
             supplied is not None
@@ -320,7 +327,7 @@ class RtlRecipe(PackageRecipe):
         ):
             raise InvalidPackage(f"Publication must use the declared {name}")
         if manifest is not None:
-            if name in external_names:
+            if name in record.external_names:
                 raise InvalidPackage(f"{name} must be included in the Conan package")
             record.files[name] = manifest
 
@@ -328,14 +335,13 @@ class RtlRecipe(PackageRecipe):
         data = super()._package_payload(payload)
         if isinstance(data, Mapping) and "rtl" in data:
             raise InvalidPackage("RtlRecipe reserves the 'rtl' payload field for sources.yaml")
-        sources = self._release_sources()
-        top = self._release_top(sources)
-        return {**cast(Mapping[str, JSON], data), "rtl": {"top": top}} if top else data
-
-    def _release_top(self, sources: SourcesManifest) -> str | None:
         kind = self.component_kind
         if kind is None or not kind.is_macro:
-            return None
+            return data
+        return {**cast(Mapping[str, JSON], data), "rtl": {"top": self._release_top()}}
+
+    def _release_top(self) -> str:
+        sources = self._release_sources()
         tops = {
             top
             for name in (RtlTarget.SYNTH, RtlTarget.FPGA, RtlTarget.VERIF)

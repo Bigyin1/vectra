@@ -1,0 +1,6 @@
+filesets:
+  rtl: {add: [rtl], incdirs: []}
+  aliases: {add: [alias/a_*.sv, rtl/lane_*.sv, alias/z*.sv], incdirs: []}
+targets:
+  synth: {filesets: [rtl], tops: [top]}
+  alias: {filesets: [aliases], tops: [top]}

@@ -51,14 +51,17 @@ flowchart LR
 2. Declare the outputs of previous stages in `upstream` and add stage-specific
    dependencies such as shared Tcl scripts.
 3. Resolve inputs with Vectra in your Python CLI and pass them to the tools.
+   By default, Vectra orders active SystemVerilog package dependencies with
+   PySlang and checks the result before the EDA tool runs. A flow can
+   [keep the sorted list after a failed check](docs/single-unit.md#handle-a-failed-check).
    For physical linting from the RTL CLI, use the same component graph to
    collect RTL source files alongside Liberty and LEF views.
 4. Publish completed stage outputs from CI. Downstream teams retrieve them
    using their declared dependencies and the checked-in `conan.lock`.
 
-Working from this repository requires Python 3.10 or later, uv, and a configured
-profile for Conan 2.35. Run `uv sync --frozen` to install the dependencies and
-configure a Conan remote for publishing.
+Use Python 3.10 or later, uv, and a configured Conan 2.35 profile.
+Run `uv sync --frozen` to install Vectra and its dependencies, including
+[PySlang](docs/development.md#local-checks). Configure a Conan remote for publishing.
 
 - [Project plan and architecture](docs/plan.md)
 - [Organizing a flow with Vectra](docs/flow-design.md)

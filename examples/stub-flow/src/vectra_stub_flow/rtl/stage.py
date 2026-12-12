@@ -8,5 +8,5 @@ from .context import RtlContext
 
 
 def publish(context: RtlContext) -> Record:
-    """Validate the release top and publish the primary package."""
+    """Publish the primary package from the prepared checkout."""
     return context.publish()

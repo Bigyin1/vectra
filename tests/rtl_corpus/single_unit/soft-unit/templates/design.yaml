@@ -1,0 +1,4 @@
+axes: {index: 256}
+files:
+  rtl/pipeline_top.sv: top.sv.j2
+  rtl/stages/stage_{index:04}.sv: stage.sv.j2

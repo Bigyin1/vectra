@@ -1,0 +1,6 @@
+filesets:
+  pipeline: {add: [rtl, config/*.svh], incdirs: []}
+  typed: {add: [types], incdirs: []}
+targets:
+  synth: {filesets: [pipeline], tops: [pipeline_top]}
+  typed: {filesets: [pipeline, typed], tops: [typed_top]}

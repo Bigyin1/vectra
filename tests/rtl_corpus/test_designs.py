@@ -17,6 +17,8 @@ import yaml  # type: ignore[import-untyped]
 from tests.fixture_git import git_repository, git_upstream
 from tests.helpers import locked_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
+from vectra.api.config import VectraConfig
+from vectra.api.errors import SingleUnitCheckError
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, source_list
@@ -117,7 +119,10 @@ def test_pulp_axi_rtl_corpus(
     recipe = locked_recipe(reader, path)
     assert isinstance(recipe, RtlRecipe)
 
-    design = source_list(reader, recipe, target="synth")
+    # Without the bench, implicit AXI roots lack their concrete parameter types.
+    with pytest.raises(SingleUnitCheckError) as incomplete:
+        source_list(reader, recipe, target="synth")
+    design = incomplete.value.sources
     files = tuple(file.name for file in design.files)
     assert len(files) == 139
     assert files.index("cf_math_pkg.sv") < files.index("fifo_v3.sv") < files.index("axi_pkg.sv")
@@ -163,6 +168,12 @@ def test_veer_eh1_single_unit_rtl_corpus(rtl_corpus: Path, verilator: str, tmp_p
 
     assert inputs.files[0] == config / "common_defines.vh"
     assert project / "design/include/veer_types.sv" in inputs.package_files
+    for settings in (
+        VectraConfig.model_validate({"single_unit": {"ordering": "none"}}),
+        VectraConfig.model_validate({"single_unit": {"ordering": "packages"}}),
+    ):
+        assert source_list(catalog, recipe, target="sim", config=settings) == inputs
+
     narrowed = narrow_single_unit(order_single_unit(inputs))
     assert spare in inputs.files
     assert spare not in narrowed.files
@@ -220,8 +231,11 @@ def _publish_benchmark_dependencies(
         recipe = write_rtl_recipe(
             directory, Ref(_benchmark_ref(project, name)), f"    requires_packages = {requires!r}\n"
         )
+        filesets = {"rtl": inputs.fileset(directory)}
+        if name == "cva6":
+            filesets["tracing"] = {"add": ["common/local/util/instr_tracer.sv"]}
         manifest = {
-            "filesets": {"rtl": inputs.fileset(directory)},
+            "filesets": filesets,
             "targets": {"default": {"filesets": ["rtl"]}},
         }
         (directory / "sources.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
@@ -240,8 +254,11 @@ def _write_benchmark_manifest(
     if move_last is not None:
         fileset["add"].remove(move_last)
         fileset["add"].append(move_last)
+    filesets = {"rtl": fileset}
+    if top == "cva6":
+        filesets["tracing"] = {"add": ["main/common/local/util/instr_tracer.sv"]}
     manifest = {
-        "filesets": {"rtl": fileset},
+        "filesets": filesets,
         "targets": {"synth": {"filesets": ["rtl"], "tops": [top], "defines": list(inputs.defines)}},
     }
     (project / "sources.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
@@ -311,12 +328,19 @@ def _prepare_cheshire(
 
 @pytest.mark.conan_remote
 def test_cheshire_rtl_corpus(
-    rtl_corpus: Path, verilator: str, conan_server: LocalServer, tmp_path: Path
+    rtl_corpus: Path,
+    verilator: str,
+    conan_server: LocalServer,
+    tmp_path: Path,
 ) -> None:
     reader, recipe = _prepare_cheshire(rtl_corpus, conan_server, tmp_path)
     assert len(recipe._resolve(reader).records) == 24
 
-    inputs = source_list(reader, recipe, target="synth")
+    # Slang rejects a forward reference in dmi_jtag. The target tool accepts it.
+    with pytest.raises(SingleUnitCheckError, match="dtmcs_q") as rejected:
+        source_list(reader, recipe, target="synth")
+    assert "unknown module 'instr_tracer'" not in str(rejected.value)
+    inputs = rejected.value.sources
     files = tuple(path.name for path in inputs.files)
     assert len(files) == 434
     assert files.count("cf_math_pkg.sv") == files.count("axi_pkg.sv") == 1

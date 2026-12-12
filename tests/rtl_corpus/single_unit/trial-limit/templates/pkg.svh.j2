@@ -1,0 +1,8 @@
+package {{ stem }};
+{% if index + 1 < counts.index %}
+    import step_{{ index + 1 }}::*;
+    typedef step_{{ index + 1 }}::word_t word_t;
+{% else %}
+    typedef logic word_t;
+{% endif %}
+endpackage

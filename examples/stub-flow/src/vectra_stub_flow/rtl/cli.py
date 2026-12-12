@@ -22,6 +22,7 @@ from vectra.tools.cli import (
     RecipeOption,
     RtlTarget,
     add_compile_inputs_command,
+    add_init_rtl_project_command,
     rtl_top_argument,
     vectra_config,
 )
@@ -67,6 +68,7 @@ app = team_app(
     "Publish RTL, a technology library or compiled memory, or run developer checks.",
     callback=_configure_rtl,
 )
+add_init_rtl_project_command(app)
 add_compile_inputs_command(app, context_factory=_build_context)
 
 

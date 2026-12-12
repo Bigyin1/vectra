@@ -13,7 +13,8 @@ from tests.sandbox import Sandbox
 from vectra._internal.rtl.manifest import SourcesManifest
 from vectra.api import rtl
 from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
+from vectra.api.config import VectraConfig
+from vectra.api.errors import InvalidPackage, SingleUnitCheckError
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
 from vectra.api.single_unit import validate_single_unit
@@ -85,8 +86,10 @@ def test_common_sources_include_the_full_candidate_set(project: tuple[Catalog, R
     )
     assert common.defines == ("COMMON",)
     assert common.tops == ()
-    overridden = rtl.source_list(catalog, recipe, "any_top", target="synth")
-    assert overridden.tops == ("any_top",)
+    with pytest.raises(SingleUnitCheckError, match="any_top"):
+        rtl.source_list(catalog, recipe, "any_top", target="synth")
+    overridden = rtl.source_list(catalog, recipe, "implementation", target="synth")
+    assert overridden.tops == ("implementation",)
     assert overridden.files == common.files
 
 
@@ -283,7 +286,9 @@ targets:
     assert block.files == inputs.files
     assert tuple(path.name for path in block.files) == ("a.svh", "b.svh", "extra.sv", "top.sv")
     assert tuple(path.name for path in block.explicit) == ("b.svh", "a.svh", "top.sv")
-    assert rtl.source_list(catalog, recipe, context=context)._order == ()
+    assert rtl.source_list(catalog, recipe, context=context)._order == inputs._order
+    disabled = VectraConfig(single_unit=False)
+    assert rtl.source_list(catalog, recipe, context=context, config=disabled)._order == ()
 
 
 def test_single_unit_keeps_first_component_ownership_after_deduplication(
@@ -328,6 +333,48 @@ def test_single_unit_keeps_first_component_ownership_after_deduplication(
             (shared, library / "library.sv"), (library / "library.sv",), dependency=True
         ),
         rtl.SourceOrderBlock((root / "top.sv",), (root / "top.sv",)),
+    )
+
+
+@pytest.mark.parametrize("ordering", ["packages", "full"])
+def test_sorting_in_a_workspace_keeps_each_dependency_together(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ordering: str
+) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    library = tmp_path / "library"
+    root = tmp_path / "project"
+    write_rtl_recipe(library, Ref("ip.library/1.0"))
+    path = write_rtl_recipe(
+        root, Ref("ip.top/1.0"), '    requires_packages = ("ip.library/1.0",)\n'
+    )
+    manifest = "filesets: {rtl: {add: ['*.sv']}}\ntargets: {default: {filesets: [rtl]}}\n"
+    write_files(
+        library,
+        {
+            "sources.yaml": manifest,
+            "leaf.sv": "module leaf; import words::*; word_t value; endmodule\n",
+            "words.sv": "package words; typedef int word_t; endpackage\n",
+        },
+    )
+    write_files(
+        root,
+        {
+            "sources.yaml": manifest,
+            "top.sv": "module top; import widths::*; leaf child(); endmodule\n",
+            "widths.sv": "package widths; import words::*; endpackage\n",
+        },
+    )
+    workspace.add(library)
+    monkeypatch.chdir(workspace.path.parent)
+    recipe = locked_recipe(catalog, path)
+    config = VectraConfig.model_validate({"single_unit": {"ordering": ordering, "narrow": True}})
+    result = rtl.source_list(catalog, recipe, "top", config=config)
+    assert result.files == (
+        library / "words.sv",
+        library / "leaf.sv",
+        root / "widths.sv",
+        root / "top.sv",
     )
 
 
@@ -608,7 +655,7 @@ def test_target_edits_sources_and_can_provide_multiple_tops(
     assert tuple(benches) == ("tb_b", "tb_a")
     assert tuple(sources.tops for sources in benches.values()) == (("tb_b",), ("tb_a",))
     assert all(sources.files == sim.files for sources in benches.values())
-    assert tuple(rtl.testbench_sources(catalog, recipe, "tb")) == ("tb",)
+    assert tuple(rtl.testbench_sources(catalog, recipe, "tb_a")) == ("tb_a",)
 
 
 def test_target_replacement_controls_discovered_packages(
@@ -647,11 +694,11 @@ targets:
   verif: {filesets: [rtl, models]}
   sim: {filesets: [rtl, models, testbench]}
 """,
-            "rtl/design.sv": "module design; endmodule",
+            "rtl/design.sv": "module core_design; endmodule",
             "models/behavior.sv": "module behavior; endmodule",
-            "tb/tb_empty.sv": "// The tool resolves the top declaration.\n",
+            "tb/tb_empty.sv": "module tb_empty; endmodule\n",
             "tb/tb_smoke.sv": "module helper; endmodule\nmodule tb_smoke; endmodule",
-            "testbench/clock_TB.v": "module clock_test; endmodule",
+            "testbench/clock_TB.v": "module clock_test; endmodule\nmodule clock_TB; endmodule",
             "tb/support.sv": "module hidden_tb; endmodule",
             "rtl/build/generated.sv": "module generated; endmodule",
         },
@@ -730,16 +777,16 @@ filesets:
   rtl: {add: [design.sv], incdirs: [include]}
   testbench: {add: [bench.sv], incdirs: [include]}
 targets:
-  synth: {filesets: [rtl], tops: [design]}
-  sim: {filesets: [testbench], tops: [bench, design, unused]}
+  synth: {filesets: [rtl], tops: [core_design]}
+  sim: {filesets: [testbench], tops: [bench, core_design, unused]}
 """,
-            "design.sv": "module design; endmodule\n",
+            "design.sv": "module core_design; endmodule\n",
             "bench.sv": """\
-// module design; endmodule
+// module core_design; endmodule
 extern module unused;
 `define UNUSED module unused; endmodule
 program bench;
-  string example = "module design; endmodule";
+  string example = "module core_design; endmodule";
 endprogram
 """,
             "include/unused.svh": "module unused; endmodule\n",
@@ -747,12 +794,12 @@ endprogram
     )
     recipe = locked_recipe(catalog, path)
     assert isinstance(recipe, RtlRecipe)
-    assert rtl.source_list(catalog, recipe, target="synth").tops == ("design",)
-    with pytest.raises(InvalidPackage, match="No RTL declarations for 'design', 'unused'"):
+    assert rtl.source_list(catalog, recipe, target="synth").tops == ("core_design",)
+    with pytest.raises(InvalidPackage, match="No RTL declarations for 'core_design', 'unused'"):
         rtl.testbench_sources(catalog, recipe)
 
 
-def test_declared_tops_in_headers_and_verilog_libraries(tmp_path: Path) -> None:
+def test_declared_tops_in_headers_but_not_verilog_libraries(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
@@ -766,7 +813,8 @@ filesets:
     incdirs: [include]
     vlibs: [vendor/bundle.v, models]
 targets:
-  sim: {filesets: [rtl], tops: [selected, included, bundled, model]}
+  sim: {filesets: [rtl], tops: [selected, included]}
+  synth: {filesets: [rtl], tops: [bundled, model]}
 """,
             "wrapper.sv": '`include "header.svh"\n',
             "selected.svh": "module selected; endmodule\n",
@@ -778,7 +826,9 @@ targets:
     recipe = locked_recipe(catalog, path)
     assert isinstance(recipe, RtlRecipe)
     sources = rtl.source_list(catalog, recipe, target="sim")
-    assert sources.tops == ("selected", "included", "bundled", "model")
+    with pytest.raises(InvalidPackage, match="No RTL declarations for 'bundled', 'model'"):
+        rtl.source_list(catalog, recipe, target="synth")
+    assert sources.tops == ("selected", "included")
     assert sources.files == (root / "wrapper.sv", root / "selected.svh")
     assert tuple(rtl.testbench_sources(catalog, recipe)) == sources.tops
 
@@ -938,7 +988,7 @@ def test_package_order_cycle_identifies_the_files(tmp_path: Path) -> None:
             "second.sv": "package second; import first::*; endpackage\n",
         },
     )
-    with pytest.raises(InvalidPackage, match="Cycle between SystemVerilog package files") as error:
+    with pytest.raises(InvalidPackage, match="Cycle in single-unit order") as error:
         rtl.source_list(catalog, locked_recipe(catalog, path), target="synth")
     assert "first.sv" in str(error.value)
     assert "second.sv" in str(error.value)
@@ -1313,8 +1363,8 @@ filesets:
           generic: {}
 targets: {verif: {filesets: [models]}}
 """,
-            "models/7t.sv": "module cell; endmodule",
-            "models/9t.sv": "module cell; endmodule",
+            "models/7t.sv": "module std_cell; endmodule",
+            "models/9t.sv": "module std_cell; endmodule",
             "models/custom.sv": "module interface_model; endmodule",
             "models/other.sv": "module interface_model; endmodule",
         },
@@ -1542,8 +1592,8 @@ targets:
   synth: {{filesets: [rtl]}}
   verif: {{filesets: [rtl, models]}}
 """,
-            "design/cell.sv": "module cell; endmodule\n",
-            "design/cell.v": "module cell; endmodule\n",
+            "design/cell.sv": "module std_cell; endmodule\n",
+            "design/cell.v": "module verilog_cell; endmodule\n",
             "design/nested/cell.sv": "module nested_cell; endmodule\n",
             "vendor/cell.sv": "module vendor_cell; endmodule\n",
         },

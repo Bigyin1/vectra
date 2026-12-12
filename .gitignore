@@ -13,3 +13,5 @@ dist/
 .benchmarks/
 .build/
 rtl-corpus/
+.vectra/reports/
+vectra.log

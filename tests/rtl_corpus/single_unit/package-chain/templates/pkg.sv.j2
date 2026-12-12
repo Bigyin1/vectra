@@ -1,0 +1,8 @@
+package p{{ index }};
+{% if index + 1 < counts.index %}
+    import p{{ index + 1 }}::*;
+    localparam int K{{ index }} = K{{ index + 1 }} + 1;
+{% else %}
+    localparam int K{{ index }} = 1;
+{% endif %}
+endpackage

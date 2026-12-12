@@ -1,0 +1,6 @@
+filesets:
+  rtl: {add: [first.sv, second.sv, top.sv]}
+targets:
+  synth: {filesets: [rtl], tops: [top]}
+  conflict: {filesets: [rtl], tops: [top], defines: [SECOND]}
+  unused: {filesets: [rtl], tops: [empty_top], defines: [SECOND]}
