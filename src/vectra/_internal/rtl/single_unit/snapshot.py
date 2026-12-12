@@ -9,8 +9,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from pyslang import BufferID, SourceLocation, SourceManager
-    from pyslang.ast import Compilation, DefinitionSymbol
+    from pyslang import BufferID, ConstantValue, SourceLocation, SourceManager
+    from pyslang.ast import Compilation, DefinitionSymbol, PackageSymbol
     from pyslang.driver import Driver
 
 _Definition = tuple[str, "Path", int, int, str, str, str, str, bool]
@@ -68,6 +68,52 @@ def directive_states(
         ): _directive_state(definition)
         for definition in compilation.getDefinitions()
     }
+
+
+def _package_values(package: PackageSymbol) -> dict[str, tuple[str, ConstantValue | None]]:
+    from pyslang.ast import ParameterSymbol, TypeParameterSymbol
+
+    values: dict[str, tuple[str, ConstantValue | None]] = {}
+    for symbol in package:
+        if isinstance(symbol, ParameterSymbol):
+            # A missing macro can leave an unset value until the next pass.
+            value = symbol.value
+            if value:
+                values[symbol.name] = (str(symbol.type), value)
+        elif isinstance(symbol, TypeParameterSymbol):
+            values[symbol.name] = (str(symbol.targetType.type), None)
+    return values
+
+
+def package_change(
+    before: Compilation, after: Compilation, *, repairing: bool = False
+) -> str | None:
+    """Compare the package defaults and constants that module snapshots miss."""
+    previous = {p.name: p for p in before.getPackages() if p is not before.getStdPackage()}
+    current = {p.name: p for p in after.getPackages() if p is not after.getStdPackage()}
+    if not repairing and previous.keys() != current.keys():
+        return "changed the set of packages"
+    for name in sorted(previous.keys() & current.keys()):
+        if reason := _compare_package(previous[name], current[name], repairing=repairing):
+            return reason
+    return None
+
+
+def _compare_package(old: PackageSymbol, new: PackageSymbol, *, repairing: bool) -> str | None:
+    name = old.name
+    if (str(old.timeScale), old.defaultNetType.name, old.defaultLifetime) != (
+        str(new.timeScale),
+        new.defaultNetType.name,
+        new.defaultLifetime,
+    ):
+        return f"changed compiler settings for package {name}"
+    original, final = _package_values(old), _package_values(new)
+    if not repairing and original.keys() != final.keys():
+        return f"changed parameters of package {name}"
+    for key, value in original.items():
+        if key in final and value != final[key]:
+            return f"changed the value or type of {name}::{key}"
+    return None
 
 
 def _live_definitions(compilation: Compilation) -> tuple[_Definition, ...]:

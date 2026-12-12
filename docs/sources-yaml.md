@@ -216,7 +216,8 @@ a standalone header for a missing package or macro, and remove redundant
 standalone occurrences of globbed headers. List a header by its literal path
 to require standalone compilation.
 List macro headers before their users. If a package move changes active
-syntax, Vectra stops and asks for an explicit order.
+syntax or crosses a [compiler directive](single-unit.md#when-to-set-the-order-manually)
+such as `timescale` or `default_nettype`, Vectra asks for an explicit order.
 
 ```yaml
 filesets:

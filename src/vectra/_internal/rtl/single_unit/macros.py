@@ -14,10 +14,12 @@ from ...log_sections import source_location
 from ..syntax import buffer_text
 
 if TYPE_CHECKING:
-    from pyslang import SourceLocation, SourceManager
+    from pyslang import BufferID, SourceLocation, SourceManager
     from pyslang.parsing import Token
+    from pyslang.syntax import SyntaxNode
 
     from ....api.rtl import SourceList
+    from .compiler import CompiledInputs
 
 
 class _DirectiveKind(Enum):
@@ -76,6 +78,73 @@ _STATE_DIRECTIVES = {
     "unconnected_drive",
     "uselib",
 }
+
+
+_STATE_TOKENS = frozenset("`" + name for name in _STATE_DIRECTIVES | {"undefineall"})
+
+
+def _state_tokens(node: object) -> Iterator[Token]:
+    from pyslang.parsing import Token, TriviaKind
+
+    if not isinstance(node, Token):
+        return
+    for item in node.trivia:
+        if item.kind == TriviaKind.Directive:
+            directive = item.syntax().getFirstToken()
+            if directive.rawText in _STATE_TOKENS:
+                yield directive
+
+
+def _directive_buffers(compiled: CompiledInputs) -> set[BufferID]:
+    """Filter Slang's loaded inputs before visiting the active syntax."""
+    from pyslang import BufferKind
+
+    manager = compiled.driver.sourceManager
+    candidates = set()
+    for buffer in compiled.buffers:
+        if manager.getBufferKind(buffer) not in {BufferKind.DesignFile, BufferKind.IncludeFile}:
+            continue
+        text = buffer_text(manager, buffer)
+        if "`" in text and any(token in text for token in _STATE_TOKENS):
+            candidates.add(buffer)
+    return candidates
+
+
+def _boundary_tokens(root: SyntaxNode) -> Iterator[Token]:
+    """Directives between declarations attach to the next declaration or EOF."""
+    from pyslang.syntax import CompilationUnitSyntax
+
+    if isinstance(root, CompilationUnitSyntax):
+        for member in root.members:
+            yield member.getFirstToken()
+        yield root.endOfFile
+
+
+def _active_directives(compiled: CompiledInputs) -> list[Token]:
+    pending = _directive_buffers(compiled)
+    directives: list[Token] = []
+    for tree in compiled.model.getSyntaxTrees():
+        if tree.isLibraryUnit or not pending:
+            continue
+        found = [d for token in _boundary_tokens(tree.root) for d in _state_tokens(token)]
+        # One directive already pins the entire file. Slang assigns each
+        # textual inclusion a separate source buffer.
+        pending.difference_update(d.location.buffer for d in found)
+        if pending:
+            # A directive can also appear inside a declaration.
+            tree.root.visit(lambda node: directives.extend(_state_tokens(node)))
+        else:
+            directives.extend(found)
+    return directives
+
+
+def active_barriers(compiled: CompiledInputs) -> frozenset[Path]:
+    """Find primary inputs that change compilation-unit state, including via headers."""
+    return frozenset(
+        location.owner
+        for directive in _active_directives(compiled)
+        if (location := compiled.location(directive.location))
+    )
 
 
 @dataclass(frozen=True)

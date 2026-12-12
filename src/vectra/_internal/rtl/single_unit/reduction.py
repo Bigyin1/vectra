@@ -17,7 +17,7 @@ from .compiler import (
     raw_errors,
     syntax_members,
 )
-from .snapshot import capture_single_unit
+from .snapshot import capture_single_unit, package_change
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -145,6 +145,8 @@ def _check_reduction(
         return f"prevented recompilation: {error}"
     if raw_errors(trial_driver, trial_compilation) != raw_errors(driver, compilation):
         return "changed PySlang errors"
+    if reason := package_change(compilation, trial_compilation):
+        return reason
     before = capture_single_unit(driver, compilation, buffers=buffers)
     after = capture_single_unit(trial_driver, trial_compilation)
     return _input_change(before, after, unused)

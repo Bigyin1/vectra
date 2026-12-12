@@ -59,6 +59,7 @@ Vectra can move a package file even when listed literally in `add`. It sorts
 inside each component, including dependencies, and preserves the relative
 order of other files. A required move across a component boundary or a
 change in active syntax after the move fails with a diagnostic.
+[Compiler directives](#when-to-set-the-order-manually) can also constrain the move.
 Declare standalone headers and include paths in `sources.yaml`. This mode
 leaves macro order, header roles and Verilog libraries alone.
 
@@ -335,11 +336,27 @@ and includes the last compiler errors. A repeated order or a cycle stops
 the search immediately. List the required headers and precedence-sensitive
 paths explicitly in `add` to resolve these cases.
 
-If the authored order already compiles, a repair must also preserve
-the active syntax and used definitions. Even after an unsuccessful check,
-Vectra compares directive settings such as `timescale` and `default_nettype`
-for definitions present in both passes. Compiler directives, ambiguous definitions, and dependency
-cycles can require a manually ordered list.
+### When to set the order manually
+
+In both `packages` and `full`, a file with an active directive such as
+`timescale`, `default_nettype`, `celldefine`, `endcelldefine` or `resetall`
+divides the input into regions. Vectra can sort each side independently.
+It stops if a dependency requires moving that file or crossing it. A directive
+in a textual include belongs to the primary file that includes it.
+
+For example, `pre.sv` sets a time unit of 1 ns. Then `top.sv` sets it to
+1 ps and imports a package from `words.sv`. Moving `words.sv` before
+`top.sv` changes the package's `localparam time DELAY = 1ns` from 1000 to 1.
+Both lists can compile. To keep the 1 ps unit, put that directive in a
+separate file before `words.sv` and list `top.sv` after the package.
+To check a fully manual list without moving anything, use `ordering: none`.
+
+When the original list compiles, a reorder must preserve active syntax and
+used definitions. Vectra also checks package defaults and the values and
+types of package parameters, including local parameters. When repairing a
+failed compilation, it compares settings and resolved parameters available
+in both passes. These checks can detect a change even when both lists
+compile. They cannot prove that two designs are equivalent.
 
 ## Narrow a list for an EDA tool
 
@@ -382,10 +399,10 @@ in Python, pass `narrow=True` to `order_single_unit`, optionally with
 `packages_only=True`. When there are candidates, Vectra tries
 to remove all of them in one batch and compiles the resulting list once.
 The trial must preserve the identity and instance counts of used
-definitions, DPI exports, raw PySlang errors, and the active syntax of retained
-files. It must load no new source paths, and every file that disappears
-must qualify as an unused candidate. This comparison includes intentionally
-suppressed unknown-module errors.
+definitions, package settings and parameters, DPI exports, raw PySlang
+errors, and the active syntax of retained files. It must load no new source
+paths, and every file that disappears must qualify as an unused candidate.
+This comparison includes intentionally suppressed unknown-module errors.
 
 For example, an unused module can cause PySlang to load a library file
 containing `default_nettype`. If removing the unused module also drops that

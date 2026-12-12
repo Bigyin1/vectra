@@ -11,7 +11,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.config import Ordering, SingleUnitOptions, VectraConfig
 from vectra.api.errors import InvalidPackage, SingleUnitCheckError
 from vectra.api.records import Ref
-from vectra.api.rtl import SourceList, source_list
+from vectra.api.rtl import SourceList, SourceOrderBlock, source_list
 from vectra.api.single_unit import order_single_unit
 from vectra.testing.configuration import configured_home
 
@@ -210,7 +210,7 @@ def test_sorting_cannot_change_directives_even_if_the_baseline_fails(
         },
     )
     inputs = SourceList(tuple(files.values()), "synth", tops=("top",), single_unit=True)
-    with pytest.raises(InvalidPackage, match="changes compiler directives for top"):
+    with pytest.raises(InvalidPackage, match=r"compiler directive in .*words\.sv"):
         order_single_unit(inputs, packages_only=True)
 
 
@@ -245,3 +245,77 @@ targets:
     selected = source_list(catalog, recipe, target="synth", config=config)
     assert selected.files == (root / "top.sv",)
     assert selected.vlibs == (root / "library",)
+
+
+@pytest.mark.parametrize("packages_only", [True, False])
+def test_moving_a_time_literal_across_timescales_requires_manual_order(
+    tmp_path: Path, *, packages_only: bool
+) -> None:
+    paths = write_files(
+        tmp_path,
+        {
+            "pre.sv": "`timescale 1ns/1ps\n",
+            "top.sv": "`timescale 1ps/1ps\n"
+            "module top; import words::*; localparam time actual = DELAY; endmodule\n",
+            "words.sv": "package words; localparam time DELAY = 1ns; endpackage\n",
+        },
+    )
+    files = tuple(paths.values())
+    inputs = SourceList(
+        files, "synth", tops=("top",), single_unit=True, _order=(SourceOrderBlock(files, ()),)
+    )
+    # Both orders compile, but DELAY would silently change from 1000 to 1.
+    with pytest.raises(InvalidPackage, match=r"compiler directive in .*top\.sv") as caught:
+        order_single_unit(inputs, packages_only=packages_only)
+    assert not isinstance(caught.value, SingleUnitCheckError)
+    assert "words.sv" in str(caught.value)
+    manual = replace(inputs, files=(files[0], files[2], files[1]), _order=())
+    assert order_single_unit(manual, packages_only=packages_only).files == manual.files
+
+
+@pytest.mark.parametrize("packages_only", [True, False])
+@pytest.mark.parametrize("directive", ["`default_nettype none", "`celldefine", "`resetall"])
+def test_directive_in_a_textual_include_pins_the_file_loading_it(
+    tmp_path: Path, directive: str, *, packages_only: bool
+) -> None:
+    write_files(tmp_path, {"state.svh": directive + "\n"})
+    paths = write_files(
+        tmp_path,
+        {
+            "top.sv": "module top; import words::*; endmodule\n",
+            "config.sv": '`include "state.svh"\n',
+            "words.sv": "package words; typedef int word_t; endpackage\n",
+        },
+    )
+    files = tuple(paths.values())
+    inputs = SourceList(
+        files,
+        "synth",
+        tops=("top",),
+        single_unit=True,
+        incdirs=(tmp_path,),
+        _order=(SourceOrderBlock(files, ()),),
+    )
+    with pytest.raises(InvalidPackage, match=r"compiler directive in .*config\.sv"):
+        order_single_unit(inputs, packages_only=packages_only)
+
+
+@pytest.mark.parametrize("packages_only", [True, False])
+def test_directive_before_the_region_does_not_prevent_local_sorting(
+    tmp_path: Path, *, packages_only: bool
+) -> None:
+    paths = write_files(
+        tmp_path,
+        {
+            "pre.sv": "`default_nettype none\n",
+            "top.sv": "// `timescale 1ps/1ps\n`ifdef OFF\n`celldefine\n`endif\n"
+            "module top; import words::*; endmodule\n",
+            "words.sv": "package words; typedef int word_t; endpackage\n",
+        },
+    )
+    files = tuple(paths.values())
+    inputs = SourceList(
+        files, "synth", tops=("top",), single_unit=True, _order=(SourceOrderBlock(files, ()),)
+    )
+    result = order_single_unit(inputs, packages_only=packages_only)
+    assert result.files == (files[0], files[2], files[1])

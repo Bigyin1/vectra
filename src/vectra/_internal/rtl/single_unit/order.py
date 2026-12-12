@@ -27,8 +27,8 @@ from .headers import (
     source_blocks,
     with_order,
 )
-from .macros import MacroLocation, scan_macros
-from .snapshot import capture_single_unit, directive_states
+from .macros import MacroLocation, active_barriers, scan_macros
+from .snapshot import capture_single_unit, directive_states, package_change
 from .unit_scope import UnitReferences
 
 if TYPE_CHECKING:
@@ -258,7 +258,8 @@ def _package_order(sources: SourceList, compiled: CompiledInputs) -> tuple[Path,
     # As in ordinary package sorting, each component may sort its own packages.
     # Only providers acquire successors, so all other inputs keep their order.
     blocks = tuple(replace(block, explicit=()) for block in source_blocks(sources))
-    ordering = _Ordering(replace(sources, _order=blocks), frozenset())
+    barriers = active_barriers(compiled)
+    ordering = _Ordering(replace(sources, _order=blocks), barriers)
     for edge in edges:
         ordering.add(edge)
     debug.constraints(None, sources.files, ordering.graph.edges(data="reason"))
@@ -385,6 +386,7 @@ def _syntax_by_file(snapshot: SingleUnitSnapshot) -> dict[Path, list[bytes]]:
 def _verify_directives(original: CompiledInputs, result: CompiledInputs) -> None:
     # Failed elaboration can change instance counts. Directive state is still
     # comparable for declarations present in both parses.
+    _verify_packages(original, result, repairing=True)
     before = directive_states(original.model)
     for key, state in directive_states(result.model).items():
         if key in before and before[key] != state:
@@ -393,6 +395,14 @@ def _verify_directives(original: CompiledInputs, result: CompiledInputs) -> None
                 f"Ambiguous single-unit order changes compiler directives for {name} "
                 f"in {source_location(path)}. List the files explicitly in the intended order."
             )
+
+
+def _verify_packages(original: CompiledInputs, result: CompiledInputs, *, repairing: bool) -> None:
+    if reason := package_change(original.model, result.model, repairing=repairing):
+        raise InvalidPackage(
+            f"Ambiguous single-unit order: reordering {reason}. "
+            "List the files explicitly in the intended order."
+        )
 
 
 def _verify_design(
@@ -417,6 +427,7 @@ def _verify_design(
     if syntax_only:
         _verify_directives(original, result)
         return
+    _verify_packages(original, result, repairing=False)
     if (before.definitions, before.exports, before.loaded) != (
         after.definitions,
         after.exports,

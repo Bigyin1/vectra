@@ -10,6 +10,7 @@ import pytest
 from tests.rtl_corpus.projects import resolve
 from vectra._internal.rtl.single_unit import reduction
 from vectra._internal.rtl.single_unit.compiler import compile_sources
+from vectra._internal.rtl.single_unit.snapshot import package_change
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, _OmittedFileset
@@ -323,3 +324,30 @@ def test_narrow_single_unit_preserves_intentional_missing_modules(tmp_path: Path
         narrow_single_unit(sources)
     assert "unknown module 'intentional'" not in str(error.value)
     assert "unknown module 'fixed'" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    ("declaration", "initial", "changed"),
+    [
+        ("parameter int WIDTH = `ARG;", "0", "1"),
+        ("localparam int WIDTH = `ARG;", "8", "16"),
+        ("parameter type WIDTH = `ARG;", "byte", "int"),
+    ],
+)
+def test_package_snapshot_checks_known_values_even_when_repairing(
+    tmp_path: Path, declaration: str, initial: str, changed: str
+) -> None:
+    package = _write(tmp_path, "words.sv", f"package words; {declaration} endpackage")
+    top = _write(tmp_path, "top.sv", "module top; endmodule")
+    sources = SourceList(
+        (package, top), "synth", tops=("top",), defines=(f"ARG={initial}",), single_unit=True
+    )
+    _, original = compile_sources(sources)
+    _, unchanged = compile_sources(sources)
+    _, modified = compile_sources(replace(sources, defines=(f"ARG={changed}",)))
+    assert package_change(original, unchanged) is None
+    for repairing in (False, True):
+        assert (
+            package_change(original, modified, repairing=repairing)
+            == "changed the value or type of words::WIDTH"
+        )
