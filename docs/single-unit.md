@@ -28,6 +28,18 @@ Set `single_unit: false` to pass the expanded list through unchanged.
 Changing the ordering strategy requires an explicit configuration change.
 A failed full ordering never silently switches to package sorting.
 
+Two options control `ordering: full`. Both default to `true`.
+
+- `discover_headers` allows Vectra to infer include directories and promote
+  needed headers where the File Set leaves header search open. Set it to
+  `false` to use only declared inputs and include paths. Headers already
+  selected by a glob still participate in textual inclusion checks.
+- `respect_explicit_order` preserves the relative order of literal paths.
+  Set it to `false` to let Vectra reorder them when dependencies require it.
+  Explicitly listed headers stay standalone. Component boundaries,
+  directive barriers and ambiguity checks still apply. Re-enable this
+  option to resolve an ambiguity by listing paths in the intended order.
+
 If no top is selected, Slang infers compilation roots. Vectra leaves
 `SourceList.tops` empty and skips narrowing so a library keeps all its
 modules. A component with only defines or library search paths can
@@ -146,7 +158,10 @@ vectra: order_single_unit finished in 16.8 ms
 - **narrow_single_unit** shows library lookup, removal candidates and the
   outcome of recompiling the reduced list. A warning explains any fallback.
 
-The input preview prints define names and limits long lists to 12 examples.
+The input preview prints define names and defaults to 12 examples.
+Use `diagnostics.max_items` to change this limit. Enable
+[resolution reports](cli.md#resolution-reports) to compare full input and
+output lists without expanding the debug log.
 For a report, include the command, the Vectra revision, and the failing run
 from `RTL resolution` through the final diagnostic. Preserve the PySlang build,
 relative file order and line numbers. Review paths, context values, Conan
@@ -328,10 +343,13 @@ Only buffers from the current attempt count toward its include and design
 checks. With `vlibs`, each attempt runs the full driver so library lookup
 can follow the new order. A subsequent call reads the files again.
 
-Vectra runs one initial PySlang compilation and at most four retries per
-ordering request. Adding standalone headers, checking textual includes and
-reordering files share this limit. Debug logging shows each retry and its
-purpose. If another attempt is needed, the error identifies that operation
+Vectra runs one initial PySlang compilation and allows up to
+`single_unit.max_retries` additional ordering attempts (default 4).
+A limit of 0 accepts an already ordered list and stops if a retry is
+needed. Adding standalone headers, checking textual includes and reordering
+files share this limit. Narrowing uses a separate verification pass.
+Debug logging shows each retry and its purpose. If another attempt is
+needed, the error identifies that operation
 and includes the last compiler errors. A repeated order or a cycle stops
 the search immediately. List the required headers and precedence-sensitive
 paths explicitly in `add` to resolve these cases.

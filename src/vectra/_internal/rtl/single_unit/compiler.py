@@ -7,9 +7,11 @@ from dataclasses import dataclass, replace
 from shlex import join
 from typing import TYPE_CHECKING
 
+from ....api.config import SingleUnitOptions
 from ....api.errors import InvalidPackage, SingleUnitCheckError
-from ...log_sections import section, source_location
+from ...log_sections import display_errors, section, source_location
 from ..manifest import resolve_file
+from ..run_report import decisions
 from ..syntax import buffer_text
 from . import debug
 from .macros import MacroLocation, scan_macros
@@ -117,6 +119,11 @@ def compilation_errors(
         omitted = _omitted_modules(driver, sources, missing - blackboxes)
         allowed = blackboxes | omitted.keys()
         errors = [item for item in errors if _unknown_module(item) not in allowed]
+        if report_omissions and (trace := decisions.get()):
+            trace.suppressed.update(dict.fromkeys(sorted(missing & blackboxes), "blackbox"))
+            trace.suppressed.update(
+                {name: f"{item.component}/{item.name}" for name, item in sorted(omitted.items())}
+            )
         if report_omissions and log.isEnabledFor(logging.DEBUG):
             debug.unknown_modules(missing, blackboxes, omitted, sources.target)
     if report_omissions:
@@ -312,9 +319,9 @@ class CompiledInputs:
 class OrderingTrials:
     """Share a retry limit and resolved input paths across one ordering run."""
 
-    limit = 4
-
-    def __init__(self) -> None:
+    def __init__(self, options: SingleUnitOptions | None = None) -> None:
+        self.options = options or SingleUnitOptions()
+        self.limit = self.options.max_retries
         self.count = 0
         self._paths: dict[Path, Path] = {}
 
@@ -360,8 +367,10 @@ class OrderingTrials:
                 f"initial compilation. Another trial is needed for {action}. "
                 "List the required headers and file order explicitly in sources.yaml."
             )
-            raise InvalidPackage("\n".join((message, *diagnostics)))
+            raise InvalidPackage(f"{message}\n{display_errors(diagnostics)}".rstrip())
         self.count += 1
+        if trace := decisions.get():
+            trace.retries.append(action)
         log.debug("Single-unit trial %d/%d: %s", self.count, self.limit, action)
         return self.compile(sources, previous)
 

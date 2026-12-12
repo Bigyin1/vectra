@@ -11,6 +11,7 @@ from .._internal.rtl.single_unit.reduction import (
     narrow_single_unit,
     validate_single_unit,
 )
+from .config import Ordering, SingleUnitOptions
 
 if TYPE_CHECKING:
     from .rtl import SourceList
@@ -31,13 +32,21 @@ def order_single_unit(
     With narrow=True, reuse the checked compilation to remove unused inputs.
     Raise InvalidPackage when a compilation or its order cannot be resolved.
     """
+    ordering = Ordering.PACKAGES if packages_only else Ordering.FULL
+    return _ordered_sources(sources, SingleUnitOptions(ordering=ordering, narrow=narrow))
+
+
+def _ordered_sources(sources: SourceList, options: SingleUnitOptions) -> SourceList:
     from .._internal.rtl.single_unit.order import order_inputs, sort_packages
+
+    packages_only = options.ordering is Ordering.PACKAGES
 
     if not sources.files and not sources.tops:
         return sources
     with operation("sort_packages" if packages_only else "order_single_unit", sources):
-        ordered, compiled = sort_packages(sources) if packages_only else order_inputs(sources)
-    if not narrow or not ordered.tops:
+        prepare = sort_packages if packages_only else order_inputs
+        ordered, compiled = prepare(sources, options)
+    if not options.narrow or not ordered.tops:
         return ordered
     with operation("narrow_single_unit", ordered):
         return narrow_checked(ordered, compiled.driver, compiled.model, compiled.buffers)

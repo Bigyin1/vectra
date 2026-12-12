@@ -70,6 +70,10 @@ def test_flow_can_use_the_public_logger(tmp_path: Path, level: str) -> None:
     ("contents", "message"),
     [
         ("single_unit: {ordering: fast}\n", "single_unit"),
+        ("single_unit: {max_retries: -1}\n", "max_retries"),
+        ("diagnostics: {max_errors: 0}\n", "max_errors"),
+        ("diagnostics: {max_items: false}\n", "max_items"),
+        ("reports: {unknown: true}\n", "unknown"),
         ("log_level: debug\nlog_level: status\n", "duplicate key"),
         ("missing_setting: true\n", "missing_setting"),
     ],

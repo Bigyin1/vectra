@@ -7,24 +7,80 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from ..api.config import DiagnosticsOptions
 
 _indent = ContextVar("vectra_debug_indent", default="")
-_file_links = ContextVar("vectra_file_links", default=False)
+_settings: ContextVar[DiagnosticsOptions | None] = ContextVar("diagnostics", default=None)
+_log_path: ContextVar[Path | None] = ContextVar("log_path", default=None)
 
 
 @contextmanager
-def file_links() -> Iterator[None]:
-    """Use editor links for the duration of a CLI invocation with a log file."""
-    token = _file_links.set(True)
+def diagnostic_settings(options: DiagnosticsOptions) -> Iterator[None]:
+    token = _settings.set(options)
     try:
         yield
     finally:
-        _file_links.reset(token)
+        _settings.reset(token)
+
+
+def item_limit() -> int:
+    options = _settings.get()
+    return options.max_items if options else 12
+
+
+def error_limit() -> int | None:
+    options = _settings.get()
+    return options.max_errors if options else None
+
+
+def display_errors(errors: tuple[str, ...]) -> str:
+    limit = error_limit()
+    if limit is not None and len(errors) > limit:
+        errors = (*errors[:limit], f"... (+{len(errors) - limit} more errors)")
+    return "\n".join(errors)
+
+
+class _LogFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        return cli_message(super().format(record))
+
+
+@contextmanager
+def log_to_file(path: Path, *, cli: bool = False) -> Iterator[None]:
+    """The CLI already mirrors stderr, so a nested API call needs no second sink."""
+    if _log_path.get() == path:
+        yield
+        return
+    token = _log_path.set(path)
+    try:
+        if cli:
+            yield
+        else:
+            logger = logging.getLogger("vectra")
+            handler = logging.FileHandler(
+                path.expanduser(), encoding="utf-8", errors="backslashreplace"
+            )
+            handler.setFormatter(_LogFormatter())
+            logger.addHandler(handler)
+            try:
+                yield
+            finally:
+                logger.removeHandler(handler)
+                handler.close()
+    finally:
+        _log_path.reset(token)
 
 
 def source_location(path: Path, line: int = 0, column: int = 0) -> str:
     """Format a known source location without guessing paths in third-party messages."""
-    if _file_links.get():
+    options = _settings.get()
+    links = options.file_links if options else None
+    if links is None:
+        links = _log_path.get() is not None
+    if links:
         uri = path.absolute().as_uri()
         if line:
             uri += f"#L{line}"

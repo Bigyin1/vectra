@@ -12,7 +12,8 @@ from time import perf_counter
 from typing import TYPE_CHECKING
 
 from ....api.errors import InvalidPackage
-from ...log_sections import section, source_location
+from ...log_sections import error_limit, item_limit, section, source_location
+from ..run_report import decisions
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Iterator
@@ -25,7 +26,6 @@ if TYPE_CHECKING:
     from .macros import MacroInventory
 
 log = logging.getLogger("vectra.api.single_unit")
-_LIMIT = 12
 
 
 def _display(item: object) -> str:
@@ -34,19 +34,19 @@ def _display(item: object) -> str:
 
 def preview(items: Collection[object]) -> str:
     """Keep long lists bounded without losing counts or reordering suggestions."""
-    examples = ", ".join(_display(item) for item in islice(items, _LIMIT))
-    if len(items) > _LIMIT:
-        examples += f", ... (+{len(items) - _LIMIT} more)"
+    examples = ", ".join(_display(item) for item in islice(items, item_limit()))
+    if len(items) > item_limit():
+        examples += f", ... (+{len(items) - item_limit()} more)"
     return f"{len(items)} [{examples}]"
 
 
 def listing(title: str, items: Collection[object]) -> None:
     """Give each file or ordering constraint its own line in a foldable group."""
     with section(log, "%s: %d", title, len(items)):
-        for item in islice(items, _LIMIT):
+        for item in islice(items, item_limit()):
             log.debug("%s", _display(item))
-        if len(items) > _LIMIT:
-            log.debug("... (+%d more)", len(items) - _LIMIT)
+        if len(items) > item_limit():
+            log.debug("... (+%d more)", len(items) - item_limit())
 
 
 @contextmanager
@@ -108,7 +108,7 @@ def diagnostics(driver: Driver, errors: list[Diagnostic]) -> None:
     """Summarize intermediate errors without dumping the HDL text for each attempt."""
     manager = driver.sourceManager
     with section(log, "PySlang errors before omission filtering: %d", len(errors)):
-        for error in errors[:_LIMIT]:
+        for error in errors[: error_limit() or item_limit()]:
             where = "<no location>"
             if error.location and manager.getLineNumber(error.location):
                 loc = manager.getFileLoc(error.location)
@@ -140,7 +140,7 @@ def includes(compiled: CompiledInputs) -> None:
     with section(
         log, "Include events: entered=%d skipped=%d", active, len(compiled.includes) - active
     ):
-        for buffer, entered in islice(compiled.includes.items(), _LIMIT):
+        for buffer, entered in islice(compiled.includes.items(), item_limit()):
             parent = manager.getFileLoc(manager.getIncludedFrom(buffer))
             log.debug(
                 "%s %s %s",
@@ -155,9 +155,10 @@ def constraints(
     files: tuple[Path, ...],
     edges: Iterable[tuple[Path, Path, str]],
 ) -> None:
-    if not log.isEnabledFor(logging.DEBUG):
+    trace = decisions.get()
+    if trace is None and not log.isEnabledFor(logging.DEBUG):
         return
-    if inventory is not None:
+    if inventory is not None and log.isEnabledFor(logging.DEBUG):
         log.debug(
             "Macro analysis: read names=%d written names=%d shared=%d barriers=%s effects=%d",
             len(inventory.reads),
@@ -172,6 +173,10 @@ def constraints(
     for first, second, reason in edges:
         total += 1
         if positions[first] > positions[second]:
+            if trace is not None:
+                trace.constraints.append(
+                    {"before": str(first), "after": str(second), "reason": reason}
+                )
             unsatisfied.append(f"#{positions[first]} before #{positions[second]}: {reason}")
     listing(f"Violated order constraints out of {total}", unsatisfied)
 

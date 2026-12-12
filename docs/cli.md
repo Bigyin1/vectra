@@ -58,11 +58,11 @@ by four spaces per level. Use indentation-based folding to collapse a component,
 File Set, compiler attempt, or list of paths. Final errors and operation
 summaries stay at the outer level.
 
-With `--log-file`, Vectra formats RTL source locations in both the log and
+By default, when logging to a file, Vectra formats RTL source locations in the log and
 stderr as local file links. In VS Code, Cmd+click on macOS or Ctrl+click on
 Linux and Windows opens `file:///work/rtl/top.sv#L12,7` at line 12, column 7.
-Open the log where the same absolute paths are accessible. Without
-`--log-file`, the terminal keeps the usual `path:line:column` format.
+Open the log where the same absolute paths are accessible. With no log file,
+the terminal keeps the usual `path:line:column` format.
 YAML output and native tool diagnostics retain their original format.
 Set `CONAN_LOG_LEVEL=warning` to reduce Conan progress output.
 
@@ -73,18 +73,45 @@ and follow the [single-unit debugging guide](single-unit.md#debug-a-run).
 
 The stub RTL CLI reads `.vectra.yaml` in the invocation directory when
 present. Select a different file with `--config PATH` before the subcommand.
-An explicit `--log-level` overrides the file.
+Explicit `--log-level` and `--log-file` options take precedence regardless
+of argument order. Relative paths start at the working directory.
+
+This example turns on detailed logs and reports for a full ordering run.
 
 ```yaml
 log_level: debug
+log_file: vectra.log
+diagnostics:
+  max_items: 50
+  max_errors: 100
+  file_links: true
 single_unit:
-  ordering: packages
-  narrow: false
+  ordering: full
+  narrow: true
+  max_retries: 4
+  discover_headers: true
+  respect_explicit_order: true
+reports:
+  directory: .vectra/reports
+  compile_inputs: true
+  dependency_tree: true
+  single_unit: true
 ```
 
-The stub RTL CLI applies these settings to `compile-inputs`, `lint`,
-`simulate` and source resolution during RTL publication. The example uses
-the defaults for source preparation.
+The same configuration works with any flow that passes `vectra_config(ctx)`
+to the RTL API. The flow chooses its command names, target and build context,
+including the EDA vendor. The CLI mirrors stderr to `log_file`. When using
+the Python API directly, the file receives Vectra log records during RTL
+resolution. Both append to the file. The parent directory must exist.
+
+`diagnostics.max_items` limits debug previews to 12 items by default.
+`max_errors` limits the number of PySlang errors displayed per attempt and
+in the final exception message. By default intermediate previews use
+`max_items` and the final error list is unlimited. Both limits must be
+positive integers. The API retains all `SingleUnitCheckError.diagnostics`.
+Set `file_links` to `true` or `false` to override automatic link formatting.
+
+The default ordering is `packages` with `narrow: false`.
 
 | `single_unit.ordering` | Preparation before the PySlang check |
 |---|---|
@@ -99,6 +126,29 @@ modules. Set `single_unit: false` to skip ordering, validation and narrowing.
 The stub CLI stops on check failures. A Python flow can
 [inspect diagnostics and forward a prepared list](single-unit.md#handle-a-failed-check)
 to its tool. An ambiguous order or a cycle always stops preparation.
+
+### Resolution reports
+
+All three reports are opt-in. The RTL API writes the selected files after
+resolving inputs, using the existing Conan graph and PySlang results.
+
+| Switch under `reports` | File | Contents |
+|---|---|---|
+| `compile_inputs` | `compile-inputs.yaml` | Prepared tool inputs in the same format as `compile-inputs`. |
+| `dependency_tree` | `dependency-tree.yaml` | Root reference, package options and direct dependencies. Shared nodes appear once. |
+| `single_unit` | `single-unit.yaml` | Status, ordering options, input and output order, constraints, retries, header changes, removed files and libraries, suppressed modules, diagnostics and preparation time. |
+
+Vectra creates `reports.directory` (default `.vectra/reports`) on demand.
+Each call replaces the selected reports. A single call resolving multiple
+testbenches writes one set per `tb-<top>` subdirectory. Choose separate
+directories for concurrent runs.
+
+A failed compilation preserves the prepared list for inspection. When
+ordering itself fails, `compile-inputs.yaml` instead contains a failed
+status and diagnostics. Failures before input resolution completes, such
+as a missing Conan dependency, leave previous reports untouched. Check
+the log for those failures. Reports may contain absolute paths, defines
+and source excerpts. Review them before sharing.
 
 ## Recipe commands
 

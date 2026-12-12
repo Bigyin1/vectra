@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from ....api.errors import InvalidPackage
 from ...log_sections import section
+from ..run_report import decisions
 from ..syntax import buffer_text
 from . import debug
 from .compiler import (
@@ -66,8 +69,17 @@ def _checked_compilation(sources: SourceList) -> tuple[Driver, Compilation]:
     return driver, compilation
 
 
+# The explicit CLI check also inspects unused inputs in this same compilation.
+check_report: ContextVar[Callable[[SourceList], None] | None] = ContextVar(
+    "check_report", default=None
+)
+
+
 def check_single_unit(sources: SourceList) -> None:
-    """Fail on compilation errors without inspecting removal candidates."""
+    """Use a detailed check when requested, otherwise skip removal analysis."""
+    if report := check_report.get():
+        report(sources)
+        return
     if not sources.files and not sources.tops:
         return
     with debug.operation("check_single_unit", sources):
@@ -104,6 +116,8 @@ def narrow_checked(
     ):
         reason = _check_reduction(driver, compilation, reduced, unused, buffers=buffers)
     if reason:
+        if trace := decisions.get():
+            trace.reduction_fallback = reason
         log.warning(
             "Kept the original single-unit source list because the trial %s "
             "(source files=%d, Verilog libraries=%d)",

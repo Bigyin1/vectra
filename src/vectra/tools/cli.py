@@ -11,11 +11,19 @@ from typing import Annotated, TextIO, cast
 import typer
 from rich.console import Console
 
-from .._internal.log_sections import cli_message, file_links, source_location
+from .._internal.log_sections import cli_message, diagnostic_settings, log_to_file, source_location
 from .._internal.rtl.report import source_list_yaml
+from .._internal.rtl.single_unit.reduction import check_report
 from ..api.catalog import Catalog
-from ..api.config import CONFIG_FILENAME, LogLevel, Ordering, VectraConfig, _verbosity
-from ..api.errors import CatalogError, InvalidPackage
+from ..api.config import (
+    CONFIG_FILENAME,
+    LogLevel,
+    Ordering,
+    SingleUnitOptions,
+    VectraConfig,
+    _verbosity,
+)
+from ..api.errors import CatalogError, InvalidPackage, SingleUnitCheckError
 from ..api.recipes import RtlRecipe
 from ..api.records import Ref
 from ..api.rtl import BuildContext, SourceList, source_list
@@ -25,6 +33,7 @@ from ._completion import RtlTarget, RtlTop, _empty_build_context, rtl_top_argume
 from ._tree import dependency_tree
 
 _CONFIG_KEY = "vectra.config"
+_LOG_FILE_KEY = "vectra.cli_log_file"
 _LOG_LEVEL_KEY = "vectra.cli_log_level"
 _DEFAULT_CONFIG = VectraConfig()
 
@@ -81,6 +90,9 @@ def _load_vectra_config(ctx: typer.Context, path: Path | None) -> Path | None:
         config = VectraConfig.load(selected)
     except InvalidPackage as error:
         raise typer.BadParameter(str(error), param_hint="--config") from error
+    if _LOG_FILE_KEY not in ctx.meta and config.log_file is not None:
+        _set_log_file(ctx, config.log_file)
+    ctx.with_resource(diagnostic_settings(config.diagnostics))
     ctx.meta[_CONFIG_KEY] = config
     if _LOG_LEVEL_KEY not in ctx.meta:
         ctx.with_resource(_vectra_log_level(config.log_level or LogLevel.WARNING))
@@ -101,8 +113,12 @@ ConfigOption = Annotated[
 def vectra_config(ctx: typer.Context) -> VectraConfig:
     """Get the flow's configuration, including its explicit log level."""
     config = cast(VectraConfig, ctx.meta.get(_CONFIG_KEY, _DEFAULT_CONFIG))
-    override = ctx.meta.get(_LOG_LEVEL_KEY)
-    return config if override is None else config.model_copy(update={"log_level": override})
+    return config.model_copy(
+        update={
+            "log_level": ctx.meta.get(_LOG_LEVEL_KEY, config.log_level),
+            "log_file": ctx.meta.get(_LOG_FILE_KEY, config.log_file),
+        }
+    )
 
 
 class _DiagnosticLog:
@@ -132,7 +148,8 @@ def _set_log_file(ctx: typer.Context, path: Path | None) -> Path | None:
         )
     except (OSError, RuntimeError) as error:
         raise typer.BadParameter(str(error), param_hint="--log-file") from error
-    ctx.with_resource(file_links())
+    ctx.meta[_LOG_FILE_KEY] = path
+    ctx.with_resource(log_to_file(path, cli=True))
     ctx.with_resource(redirect_stderr(cast(TextIO, _DiagnosticLog(sys.stderr, log))))
     return path
 
@@ -143,6 +160,7 @@ LogFileOption = Annotated[
         "--log-file",
         dir_okay=False,
         callback=_set_log_file,
+        is_eager=True,  # Select the override before opening any configured file.
         help="Append diagnostics from stderr to this file.",
     ),
 ]
@@ -276,22 +294,27 @@ def add_compile_inputs_command(
             if not isinstance(recipe, RtlRecipe):
                 raise InvalidPackage(f"{path} must inherit from RtlRecipe")
             config = vectra_config(ctx)
-            # The explicit report already checks the same unmodified inputs.
             unit = config.single_unit
+            if check_single_unit and not unit:
+                unit = SingleUnitOptions(ordering=Ordering.NONE)
+                config = config.model_copy(update={"single_unit": unit})
             manual_check = (
                 check_single_unit and unit and unit.ordering is Ordering.NONE and not unit.narrow
             )
-            resolved = source_list(
-                catalog,
-                recipe,
-                top,
-                target=target,
-                context=context_factory(ctx),
-                exclude_macros=exclude_macros,
-                single_unit=check_single_unit,
-                config=None if manual_check else config,
-            )
-            if check_single_unit:
+            token = check_report.set(_report_single_unit if manual_check else None)
+            try:
+                resolved = source_list(
+                    catalog,
+                    recipe,
+                    top,
+                    target=target,
+                    context=context_factory(ctx),
+                    exclude_macros=exclude_macros,
+                    config=config,
+                )
+            finally:
+                check_report.reset(token)
+            if check_single_unit and not manual_check:
                 _report_single_unit(resolved)
             report = source_list_yaml(resolved)
             if output is None:
@@ -303,8 +326,7 @@ def add_compile_inputs_command(
 def _report_single_unit(sources: SourceList) -> None:
     report = validate_single_unit(sources)
     if report.diagnostics:
-        diagnostics = "\n".join(report.diagnostics)
-        raise InvalidPackage(f"Single-unit compilation failed\n{diagnostics}")
+        raise SingleUnitCheckError(sources, report.diagnostics)
     typer.echo("Single-unit compilation passed", err=True)
     for path in report.unused_files:
         typer.echo(f"Unused source: {source_location(path)}", err=True)

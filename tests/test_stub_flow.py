@@ -1318,7 +1318,13 @@ def test_explicit_report_in_check_mode_compiles_once(
     recipe = materialize("scoped-port", project)
     locked_recipe(Catalog(home), recipe)
     monkeypatch.chdir(project)
-    write_files(project, {".vectra.yaml": "log_level: debug\nsingle_unit: {ordering: none}\n"})
+    write_files(
+        project,
+        {
+            ".vectra.yaml": "log_level: debug\nsingle_unit: {ordering: none}\n"
+            "reports: {compile_inputs: true, single_unit: true}\n"
+        },
+    )
     args = ["--conan-home", str(home), "compile-inputs", "-t", "explicit", "--check-single-unit"]
 
     result = CliRunner().invoke(stub_clis["rtl"], args)
@@ -1328,6 +1334,9 @@ def test_explicit_report_in_check_mode_compiles_once(
     assert "Library lookup:" in result.stderr
     assert result.stderr.count("Running PySlang") == 1
     assert yaml.safe_load(result.stdout)["single_unit"]
+    directory = project / ".vectra/reports"
+    assert (directory / "compile-inputs.yaml").read_text() == result.stdout
+    assert yaml.safe_load((directory / "single-unit.yaml").read_text())["status"] == "passed"
 
 
 def test_foldable_debug_log_preserves_failure_and_resets_indentation(

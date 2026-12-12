@@ -17,9 +17,10 @@ from .records import ComponentKind, Record, Ref
 _DEFAULT_CONTEXT = BuildContext()
 
 if TYPE_CHECKING:
+    from .._internal.dependency_graph import Graph
     from .._internal.rtl.manifest import HeaderSearch
     from .catalog import Catalog
-    from .config import VectraConfig
+    from .config import SingleUnitOptions, VectraConfig
     from .recipes import PackageRecipe, RtlRecipe
 
 
@@ -172,7 +173,7 @@ class RtlPackage:
                 exclude_macros=exclude_macros,
                 single_unit=enabled,
             )
-            return _prepare_sources(sources, settings)
+            return _prepare_sources(sources, settings, graph)
 
     def physical_dependencies(
         self,
@@ -238,7 +239,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
             recipe=recipe,
             single_unit=enabled,
         )
-        return _prepare_sources(sources, settings)
+        return _prepare_sources(sources, settings, graph)
 
 
 def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
@@ -263,15 +264,19 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
     if target is None:
         raise InvalidPackage("Testbench target cannot be None. Omit target to use 'sim'.")
     with _source_options(config, single_unit) as (enabled, settings):
+        graph = project._resolve(catalog)
         benches = resolve_testbenches(
-            project._resolve(catalog),
+            graph,
             project,
             module,
             context,
             target=target,
             single_unit=enabled,
         )
-        return {name: _prepare_sources(sources, settings) for name, sources in benches.items()}
+        return {
+            name: _prepare_sources(sources, settings, graph, name if len(benches) > 1 else None)
+            for name, sources in benches.items()
+        }
 
 
 @contextmanager
@@ -298,19 +303,32 @@ def _source_options(
         yield enabled, config
 
 
-def _prepare_sources(sources: SourceList, config: VectraConfig | None) -> SourceList:
-    if not config or not config.single_unit:
+def _prepare_sources(
+    sources: SourceList, config: VectraConfig | None, graph: Graph, bench: str | None = None
+) -> SourceList:
+    if config is None:
+        return sources
+    reports = config.reports
+    if not (reports.compile_inputs or reports.dependency_tree or reports.single_unit):
+        return _apply_options(sources, config.single_unit)
+
+    from .._internal.rtl.run_report import report_run
+
+    with report_run(config, graph, sources, bench) as run:
+        run.output = _apply_options(sources, config.single_unit)
+        return run.output
+
+
+def _apply_options(sources: SourceList, options: SingleUnitOptions | bool) -> SourceList:
+    if isinstance(options, bool):
         return sources
 
     from .._internal.rtl.single_unit.reduction import check_single_unit
     from .config import Ordering
-    from .single_unit import narrow_single_unit, order_single_unit
+    from .single_unit import _ordered_sources, narrow_single_unit
 
-    options = config.single_unit
     if options.ordering is not Ordering.NONE:
-        return order_single_unit(
-            sources, packages_only=options.ordering is Ordering.PACKAGES, narrow=options.narrow
-        )
+        return _ordered_sources(sources, options)
     if options.narrow:
         return narrow_single_unit(sources)
     check_single_unit(sources)

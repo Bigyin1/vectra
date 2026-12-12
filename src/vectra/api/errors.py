@@ -28,9 +28,11 @@ class SingleUnitCheckError(InvalidPackage):
     """Slang rejected a prepared list that a flow can still pass to another tool."""
 
     def __init__(self, sources: SourceList, diagnostics: tuple[str, ...]) -> None:
+        from .._internal.log_sections import display_errors
+
         self.sources = sources
         self.diagnostics = diagnostics
-        super().__init__("\n".join(("Single-unit compilation failed", *diagnostics)))
+        super().__init__(f"Single-unit compilation failed\n{display_errors(diagnostics)}")
 
 
 __all__ = ["CatalogError", "Conflict", "InvalidPackage", "NotFound", "SingleUnitCheckError"]

@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
     from pyslang import Diagnostic
 
+    from ....api.config import SingleUnitOptions
     from ....api.rtl import SourceList
     from .compiler import CompiledInputs
     from .macros import MacroInventory
@@ -43,9 +44,11 @@ _MacroKey = tuple[str, "Path", "Path"]
 _MacroInteraction = tuple[str, MacroLocation, MacroLocation]
 
 
-def sort_packages(sources: SourceList) -> tuple[SourceList, CompiledInputs]:
+def sort_packages(
+    sources: SourceList, options: SingleUnitOptions
+) -> tuple[SourceList, CompiledInputs]:
     """Use only active package edges and check the final single unit."""
-    trials = OrderingTrials()
+    trials = OrderingTrials(options)
     original = trials.compile(sources)
     ordered = package_order(sources, original)
     if ordered == sources.files:
@@ -230,10 +233,12 @@ def _prepare_header_order(
     sources: SourceList,
     trials: OrderingTrials,
 ) -> tuple[SourceList, CompiledInputs, MacroInventory]:
-    sources, candidates = discover_headers(sources)
+    sources, candidates = (
+        discover_headers(sources) if trials.options.discover_headers else (sources, {})
+    )
     # Only an earlier glob overlapping a literal sequence normally requires
     # a raw directive scan before the first compilation.
-    if _needs_literal_order(sources):
+    if trials.options.respect_explicit_order and _needs_literal_order(sources):
         inventory = scan_macros(sources)
         literals = {path for block in sources._order for path in block.explicit}
         authored = FileOrder(sources, inventory.barriers - literals).files_in_order()
@@ -253,9 +258,11 @@ def _prepare_header_order(
         inventory = original.macros(sources)
 
 
-def order_inputs(sources: SourceList) -> tuple[SourceList, CompiledInputs]:
+def order_inputs(
+    sources: SourceList, options: SingleUnitOptions
+) -> tuple[SourceList, CompiledInputs]:
     """Resolve and verify a single-unit order without searching permutations."""
-    trials = OrderingTrials()
+    trials = OrderingTrials(options)
     with section(debug.log, "Resolve header roles"):
         sources, original, inventory = _prepare_header_order(sources, trials)
         selected, compiled = resolve_header_roles(sources, original, trials)
@@ -322,7 +329,13 @@ def _repair_inputs(
     while True:
         repairs.update(_macro_repairs(compiled, inventory))
         ordered, ambiguous = _order_trial(
-            current, compiled, inventory, interactions, repairs=repairs
+            FileOrder(
+                current, inventory.barriers, respect_literals=trials.options.respect_explicit_order
+            ),
+            compiled,
+            inventory,
+            interactions,
+            repairs=repairs,
         )
         if ordered == current.files:
             _report_ambiguity(ambiguous)
@@ -339,14 +352,13 @@ def _repair_inputs(
 
 
 def _order_trial(
-    sources: SourceList,
+    ordering: FileOrder,
     compiled: CompiledInputs,
     inventory: MacroInventory,
     interactions: list[_MacroInteraction],
     *,
     repairs: dict[_MacroKey, Constraint],
 ) -> tuple[tuple[Path, ...], list[_MacroInteraction]]:
-    ordering = FileOrder(sources, inventory.barriers)
     references = UnitReferences(compiled)
     imports = (
         Constraint(before, after, f"{name} before use")
@@ -368,9 +380,9 @@ def _order_trial(
             references.note_limit(after, f"a forward reference to {name}")
         else:
             ordering.add(Constraint(before, after, f"$unit declaration {name} before use"))
-    debug.constraints(inventory, sources.files, ordering.graph.edges(data="reason"))
+    debug.constraints(inventory, ordering.files, ordering.graph.edges(data="reason"))
     ordered = ordering.files_in_order()
-    debug.changes(sources.files, ordered)
-    if ordered == sources.files:
+    debug.changes(ordering.files, ordered)
+    if ordered == ordering.files:
         references.warn_if_incomplete()
     return ordered, ambiguous
