@@ -1789,7 +1789,11 @@ source = { editable = "." }
 dependencies = [
     { name = "conan" },
     { name = "frozendict" },
+    { name = "networkx", version = "3.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
+    { name = "networkx", version = "3.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "pydantic" },
+    { name = "pyslang" },
     { name = "pyyaml" },
     { name = "typing-extensions" },
 ]
@@ -1798,12 +1802,6 @@ dependencies = [
 cli = [
     { name = "rich" },
     { name = "typer" },
-]
-slang = [
-    { name = "networkx", version = "3.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
-    { name = "networkx", version = "3.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "pyslang" },
 ]
 testing = [
     { name = "conan-server" },
@@ -1815,10 +1813,6 @@ dev = [
     { name = "dulwich" },
     { name = "jinja2" },
     { name = "mypy" },
-    { name = "networkx", version = "3.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
-    { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
-    { name = "networkx", version = "3.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "pyslang" },
     { name = "pytest" },
     { name = "pytest-benchmark" },
     { name = "pytest-cov" },
@@ -1831,15 +1825,15 @@ requires-dist = [
     { name = "conan", specifier = ">=2.35,<2.36" },
     { name = "conan-server", marker = "extra == 'testing'", specifier = ">=2.35,<2.36" },
     { name = "frozendict", specifier = ">=2.4.7,<3" },
-    { name = "networkx", marker = "extra == 'slang'", specifier = ">=3.4.2,<4" },
+    { name = "networkx", specifier = ">=3.4.2,<4" },
     { name = "pydantic", specifier = ">=2.14,<3" },
-    { name = "pyslang", marker = "extra == 'slang'", directory = "../slang" },
+    { name = "pyslang", directory = "../slang" },
     { name = "pyyaml", specifier = ">=6,<7" },
     { name = "rich", marker = "extra == 'cli'", specifier = ">=13.8,<16" },
     { name = "typer", marker = "extra == 'cli'", specifier = ">=0.24,<1" },
     { name = "typing-extensions", specifier = ">=4.12,<5" },
 ]
-provides-extras = ["cli", "slang", "testing"]
+provides-extras = ["cli", "testing"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1847,8 +1841,6 @@ dev = [
     { name = "dulwich", specifier = ">=1.2.18,<2" },
     { name = "jinja2", specifier = ">=3.1,<4" },
     { name = "mypy", specifier = ">=1.18" },
-    { name = "networkx", specifier = ">=3.4.2,<4" },
-    { name = "pyslang", directory = "../slang" },
     { name = "pytest", specifier = ">=8.4" },
     { name = "pytest-benchmark", specifier = ">=5.3,<6" },
     { name = "pytest-cov", specifier = ">=6" },

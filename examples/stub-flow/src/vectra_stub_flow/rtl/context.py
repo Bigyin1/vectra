@@ -68,7 +68,7 @@ class RtlContext:
         elif kind is ComponentKind.SOFT_IP and recipe.track_sources:
             target = RtlTarget.DEFAULT
         if target is not None:
-            source_list(self._catalog, recipe, target=target, context=self._build_context)
+            self.sources(target=target)
         external = (
             recipe.external_names if isinstance(recipe, PhysicalComponentRecipe) else frozenset()
         )

@@ -44,7 +44,7 @@ def _design_units_from_header_search(sources: SourceList) -> Iterator[str]:
 
 def _design_units(sources: SourceList) -> Iterator[str]:
     requested = tuple(top.removeprefix("\\") for top in sources.tops)
-    pending = deque((*sources.files, *_library_files(sources.vlibs, requested)))
+    pending = deque((*sources.files, *library_files(sources.vlibs, requested)))
     seen: set[Path] = set()
     while pending:
         path = pending.popleft().resolve()
@@ -96,7 +96,7 @@ def _include_files(directories: tuple[Path, ...], includes: list[str]) -> Iterat
                 break
 
 
-def _library_files(libraries: tuple[Path, ...], requested: tuple[str, ...]) -> Iterator[Path]:
+def library_files(libraries: tuple[Path, ...], requested: tuple[str, ...]) -> Iterator[Path]:
     basenames = (name for name in requested if Path(name).name == name)
     filenames = [f"{name}{suffix}" for name in basenames for suffix in (".sv", ".v")]
     for library in libraries:

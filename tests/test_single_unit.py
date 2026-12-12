@@ -167,7 +167,7 @@ def test_single_unit_explains_binding_import_error(
 ) -> None:
     top = _write(tmp_path, "top.sv", "module top; endmodule")
     monkeypatch.setitem(modules, "pyslang.driver", None)
-    with pytest.raises(InvalidPackage, match=r"pip install.*vectra\[slang\].*import failed"):
+    with pytest.raises(InvalidPackage, match=r"requires PySlang.*import failed"):
         validate_single_unit(SourceList((top,), "default", tops=("top",)))
 
 

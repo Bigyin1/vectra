@@ -9,10 +9,16 @@ from typing import TYPE_CHECKING
 
 import networkx as nx  # type: ignore[import-untyped]
 
-from ....api.errors import InvalidPackage
+from ....api.errors import InvalidPackage, SingleUnitCheckError
 from ...log_sections import section, source_location
 from . import debug
-from .compiler import OrderingTrials, compilation_errors, raw_errors, syntax_members
+from .compiler import (
+    OrderingTrials,
+    check_compilation,
+    compilation_errors,
+    raw_errors,
+    syntax_members,
+)
 from .headers import (
     active_includes,
     discover_headers,
@@ -259,30 +265,38 @@ def _package_order(sources: SourceList, compiled: CompiledInputs) -> tuple[Path,
     blocks = tuple(
         replace(block, explicit=(), dependency=False) for block in source_blocks(sources)
     )
-    inventory = compiled.macros(sources)
-    writes = {write.location.owner for group in inventory.writes.values() for write in group}
-    inventory = replace(inventory, barriers=inventory.barriers | writes)
-    ordering = _Ordering(replace(sources, _order=blocks), inventory.barriers)
+    ordering = _Ordering(replace(sources, _order=blocks), frozenset())
     for edge in edges:
         ordering.add(edge)
-    debug.constraints(inventory, sources.files, ordering.graph.edges(data="reason"))
+    debug.constraints(None, sources.files, ordering.graph.edges(data="reason"))
     return ordering.files_in_order()
 
 
 def sort_packages(sources: SourceList) -> SourceList:
     """Use only active package edges and check the final single unit."""
-    trials = OrderingTrials()
+    if not sources.files and not sources.vlibs:
+        if sources.tops:
+            raise InvalidPackage(
+                f"No RTL inputs for target {sources.target!r}. Check its File Sets in sources.yaml."
+            )
+        return sources
+    trials = OrderingTrials(infer_tops=True)
     original = trials.compile(sources)
     ordered = _package_order(sources, original)
     if ordered == sources.files:
-        _check_result(original, original, sources, ())
+        check_compilation(original.driver, original.model, sources)
         return sources
 
     debug.changes(sources.files, ordered)
     result = with_order(sources, ordered)
-    errors = compilation_errors(original.driver, original.model, sources, report_omissions=False)
+    baseline = compilation_errors(original.driver, original.model, sources, report_omissions=False)
     final = trials.retry(result, original, "sorting SystemVerilog packages")
-    _check_result(original, final, result, errors)
+    # Force elaboration before comparing instance counts. Even a failed
+    # compilation can reveal a preprocessor branch changed by the move.
+    errors = compilation_errors(final.driver, final.model, result)
+    _verify_design(original, final, syntax_only=bool(baseline or errors))
+    if errors:
+        raise SingleUnitCheckError(result, errors)
     return result
 
 
@@ -381,7 +395,9 @@ def _syntax_by_file(snapshot: SingleUnitSnapshot) -> dict[Path, list[bytes]]:
     return syntax
 
 
-def _verify_design(original: CompiledInputs, result: CompiledInputs) -> None:
+def _verify_design(
+    original: CompiledInputs, result: CompiledInputs, *, syntax_only: bool = False
+) -> None:
     debug.log.debug("Checking reordered design against the original compilation")
     before = capture_single_unit(original.driver, original.model, buffers=original.buffers)
     after = capture_single_unit(result.driver, result.model, buffers=result.buffers)
@@ -398,6 +414,8 @@ def _verify_design(original: CompiledInputs, result: CompiledInputs) -> None:
             f"The inferred single-unit order changes active syntax in {paths}. "
             "Set the order explicitly."
         )
+    if syntax_only:
+        return
     if (before.definitions, before.exports, before.loaded) != (
         after.definitions,
         after.exports,
@@ -466,6 +484,7 @@ def order_inputs(sources: SourceList) -> SourceList:
         )
     if removed:
         _verify_header_roles(sources, original, final, removed)
+    check_compilation(final.driver, final.model, result)
     debug.log.debug(
         "Order accepted: retries=%d/%d files=%d textual headers removed=%d",
         trials.count,
@@ -511,7 +530,8 @@ def _repair_inputs(
         )
         if ordered == current.files:
             _report_ambiguity(ambiguous)
-            _check_result(original, compiled, current, baseline_errors)
+            if original is not compiled and not baseline_errors:
+                _verify_design(original, compiled)
             return current, compiled
         if ordered in tried:
             raise InvalidPackage(
@@ -561,19 +581,3 @@ def _order_trial(
     if ordered == sources.files:
         references.warn_if_incomplete()
     return ordered, ambiguous
-
-
-def _check_result(
-    original: CompiledInputs,
-    compiled: CompiledInputs,
-    sources: SourceList,
-    baseline_errors: tuple[str, ...],
-) -> None:
-    errors = compilation_errors(compiled.driver, compiled.model, sources)
-    if errors:
-        diagnostics = "\n".join(errors)
-        raise InvalidPackage(
-            f"Single-unit ordering could not resolve compilation errors\n{diagnostics}"
-        )
-    if original is not compiled and not baseline_errors:
-        _verify_design(original, compiled)

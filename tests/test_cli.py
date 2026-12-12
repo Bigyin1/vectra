@@ -192,9 +192,9 @@ filesets:
 targets:
   custom: {filesets: [suites]}
 """,
-            "tb_behavioral.sv": "",
-            "tb_default.sv": "",
-            "tb_gate.sv": "",
+            "tb_behavioral.sv": "module tb_behavioral; endmodule\n",
+            "tb_default.sv": "module tb_default; endmodule\n",
+            "tb_gate.sv": "module tb_gate; endmodule\n",
         },
     )
     locked_recipe(catalog, recipe)

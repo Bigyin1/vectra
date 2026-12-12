@@ -48,8 +48,8 @@ class SourceList:
     """HDL paths and compiler options prepared for an EDA tool.
 
     ``files`` lists each dependency's sources before its consumers' sources.
-    Within each component, package files are sorted by their dependencies
-    within the positions reserved by their declarations in the source list.
+    By default PySlang checks the single unit and Vectra moves package files
+    ahead of their active users within each component.
     ``incdirs`` contains the declared include search path. The tool elaborates
     the requested ``tops``.
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
@@ -162,7 +162,7 @@ class RtlPackage:
         from .._internal.dependency_graph import Graph
         from .._internal.rtl.inputs import resolve_sources
 
-        with _source_options(config, single_unit) as resolved_single_unit:
+        with _source_options(config, single_unit) as (enabled, settings):
             graph = Graph(catalog, self.ref, lockfile=lockfile)
             sources = resolve_sources(
                 graph,
@@ -170,9 +170,9 @@ class RtlPackage:
                 target,
                 context,
                 exclude_macros=exclude_macros,
-                single_unit=resolved_single_unit,
+                single_unit=enabled,
             )
-            return _prepare_sources(sources, config)
+            return _prepare_sources(sources, settings)
 
     def physical_dependencies(
         self,
@@ -219,13 +219,14 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     With ``exclude_macros``, macro branches contribute their exact references.
     Shared inputs reachable along another branch still contribute files.
     Published hard macros and compiled memories retain their fixed logical top.
-    Set ``single_unit`` to keep each component's declared file order.
+    By default, sort active package dependencies and check the single unit.
+    Set ``single_unit=True`` without ``config`` for the raw single-unit inputs.
     Pass ``config`` to apply the flow's logging and experimental RTL options.
     """
     from .._internal.dependency_graph import Graph
     from .._internal.rtl.inputs import resolve_sources
 
-    with _source_options(config, single_unit) as resolved_single_unit:
+    with _source_options(config, single_unit) as (enabled, settings):
         recipe = None if isinstance(project, Ref) else project
         graph = Graph(catalog, project) if isinstance(project, Ref) else project._resolve(catalog)
         sources = resolve_sources(
@@ -235,9 +236,9 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
             context,
             exclude_macros=exclude_macros,
             recipe=recipe,
-            single_unit=resolved_single_unit,
+            single_unit=enabled,
         )
-        return _prepare_sources(sources, config)
+        return _prepare_sources(sources, settings)
 
 
 def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
@@ -261,20 +262,27 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
 
     if target is None:
         raise InvalidPackage("Testbench target cannot be None. Omit target to use 'sim'.")
-    with _source_options(config, single_unit) as resolved_single_unit:
+    with _source_options(config, single_unit) as (enabled, settings):
         benches = resolve_testbenches(
             project._resolve(catalog),
             project,
             module,
             context,
             target=target,
-            single_unit=resolved_single_unit,
+            single_unit=enabled,
         )
-        return {name: _prepare_sources(sources, config) for name, sources in benches.items()}
+        return {name: _prepare_sources(sources, settings) for name, sources in benches.items()}
 
 
 @contextmanager
-def _source_options(config: VectraConfig | None, single_unit: bool) -> Iterator[bool]:
+def _source_options(
+    config: VectraConfig | None, single_unit: bool
+) -> Iterator[tuple[bool, VectraConfig | None]]:
+    # Manual single-unit callers prepare the resolved inputs themselves.
+    if config is None and not single_unit:
+        from .config import VectraConfig
+
+        config = VectraConfig()
     with config._logging() if config is not None else nullcontext():
         enabled = single_unit or (config is not None and config.uses_single_unit)
         log = logging.getLogger(__name__)
@@ -285,13 +293,26 @@ def _source_options(config: VectraConfig | None, single_unit: bool) -> Iterator[
                 enabled,
                 config.experimental.single_unit.value if config is not None else "off",
             )
-        yield enabled
+        yield enabled, config
 
 
 def _prepare_sources(sources: SourceList, config: VectraConfig | None) -> SourceList:
     if config is None or not config.uses_single_unit:
         return sources
 
+    from .config import CheckErrorPolicy
+    from .errors import SingleUnitCheckError
+
+    try:
+        return _run_single_unit(sources, config)
+    except SingleUnitCheckError as error:
+        if config.experimental.on_check_error is CheckErrorPolicy.ERROR:
+            raise
+        logging.getLogger(__name__).warning("%s\nContinuing with the prepared source list.", error)
+        return error.sources
+
+
+def _run_single_unit(sources: SourceList, config: VectraConfig) -> SourceList:
     from .._internal.rtl.single_unit.reduction import check_single_unit
     from .config import SingleUnitMode
     from .single_unit import narrow_single_unit, order_single_unit

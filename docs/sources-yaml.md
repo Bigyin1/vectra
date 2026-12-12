@@ -201,14 +201,13 @@ returns one entry per local bench top.
 
 ## Compilation order and tops
 
-Dependency inputs precede their consumers. By default, within each component
-Vectra sorts files that declare SystemVerilog packages by their direct package references.
-It uses the original package positions and moves a package earlier when an
-earlier input references it. References in every conditional preprocessor
-branch contribute to the ordering, regardless of the active defines. A cycle
-across those references is reported as an error. Other inputs keep their
-relative order. Set the order in `add` for dependencies introduced through
-textual includes.
+Dependency inputs precede their consumers. The default
+[`sort_packages` mode](single-unit.md#sort-packages-only) uses PySlang to
+identify package imports and qualified names under the selected defines
+and includes. Within each component, Vectra moves package files before
+their users and preserves the relative order of other files. References
+in inactive branches add no ordering constraints. Slang checks the result
+even if all packages were already in order.
 
 A literal header path or a matching glob in `add` contributes a
 compilation input. In the experimental single-unit `order` mode, Vectra
@@ -216,9 +215,8 @@ can discover headers under directory entries such as `add: [rtl]`, select
 a standalone header for a missing package or macro, and remove redundant
 standalone occurrences of globbed headers. List a header by its literal path
 to require standalone compilation.
-List macro headers before the inputs that use them. If a package reorder
-would move a file across an explicitly listed header with a macro definition
-or undefinition, Vectra keeps the declared order and reports a warning.
+List macro headers before their users. If a package move changes active
+syntax, Vectra stops and asks for an explicit order.
 
 ```yaml
 filesets:
@@ -229,9 +227,8 @@ targets:
   default: {filesets: [rtl]}
 ```
 
-For a single unit, `check` and `narrow` use the expanded `add` order.
-[`sort_packages`](single-unit.md#sort-packages-only) uses the package
-dependencies active under the selected defines and keeps all inputs.
+The `off`, `check` and `narrow` modes use the expanded `add` order.
+Only `off` skips the Slang check.
 
 In single-unit `order` mode, a glob with one match still leaves that file
 free to move. Use a single-character set to match one exact filename.

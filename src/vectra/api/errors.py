@@ -1,5 +1,12 @@
 """Catalog failures with distinct absence, conflict and invalid-package cases."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .rtl import SourceList
+
 
 class CatalogError(Exception):
     """A catalog operation failed; the message and cause describe the failure."""
@@ -17,4 +24,13 @@ class InvalidPackage(CatalogError):
     """A package description, stored recipe or dependency graph is invalid."""
 
 
-__all__ = ["CatalogError", "Conflict", "InvalidPackage", "NotFound"]
+class SingleUnitCheckError(InvalidPackage):
+    """Slang rejected a prepared list that a flow can still pass to another tool."""
+
+    def __init__(self, sources: SourceList, diagnostics: tuple[str, ...]) -> None:
+        self.sources = sources
+        self.diagnostics = diagnostics
+        super().__init__("\n".join(("Single-unit compilation failed", *diagnostics)))
+
+
+__all__ = ["CatalogError", "Conflict", "InvalidPackage", "NotFound", "SingleUnitCheckError"]

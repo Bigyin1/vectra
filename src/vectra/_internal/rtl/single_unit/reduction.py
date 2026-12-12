@@ -8,8 +8,15 @@ from typing import TYPE_CHECKING
 
 from ....api.errors import InvalidPackage
 from ...log_sections import section
+from ..syntax import buffer_text
 from . import debug
-from .compiler import compilation_errors, compile_sources, raw_errors, syntax_members
+from .compiler import (
+    check_compilation,
+    compilation_errors,
+    compile_sources,
+    raw_errors,
+    syntax_members,
+)
 from .snapshot import capture_single_unit
 
 if TYPE_CHECKING:
@@ -51,9 +58,7 @@ def validate_single_unit(sources: SourceList) -> SingleUnitReport:
 
 def _checked_compilation(sources: SourceList) -> tuple[Driver, Compilation]:
     driver, compilation = compile_sources(sources)
-    if errors := compilation_errors(driver, compilation, sources):
-        diagnostics = "\n".join(errors)
-        raise InvalidPackage(f"Single-unit compilation failed\n{diagnostics}")
+    check_compilation(driver, compilation, sources)
     return driver, compilation
 
 
@@ -169,7 +174,7 @@ def _loaded_files(manager: SourceManager) -> tuple[set[Path], set[Path]]:
         if kind != BufferKind.IncludeFile:
             paths.add(path)
         # Directives (including macros) and includes may be used outside the file's modules.
-        if kind == BufferKind.IncludeFile or "`" in manager.getSourceText(buffer):
+        if kind == BufferKind.IncludeFile or "`" in buffer_text(manager, buffer):
             keep.add(path)
     return paths, keep
 

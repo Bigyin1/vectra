@@ -82,8 +82,8 @@ def _load_vectra_config(ctx: typer.Context, path: Path | None) -> Path | None:
     except InvalidPackage as error:
         raise typer.BadParameter(str(error), param_hint="--config") from error
     ctx.meta[_CONFIG_KEY] = config
-    if config.log_level is not None and _LOG_LEVEL_KEY not in ctx.meta:
-        ctx.with_resource(_vectra_log_level(config.log_level))
+    if _LOG_LEVEL_KEY not in ctx.meta:
+        ctx.with_resource(_vectra_log_level(config.log_level or LogLevel.WARNING))
     return path
 
 
@@ -277,8 +277,9 @@ def add_compile_inputs_command(
                 raise InvalidPackage(f"{path} must inherit from RtlRecipe")
             config = vectra_config(ctx)
             # The explicit report already checks the same unmodified inputs.
-            if check_single_unit and config.experimental.single_unit is SingleUnitMode.CHECK:
-                config = VectraConfig(log_level=config.log_level)
+            manual_check = (
+                check_single_unit and config.experimental.single_unit is SingleUnitMode.CHECK
+            )
             resolved = source_list(
                 catalog,
                 recipe,
@@ -287,7 +288,7 @@ def add_compile_inputs_command(
                 context=context_factory(ctx),
                 exclude_macros=exclude_macros,
                 single_unit=check_single_unit,
-                config=config,
+                config=None if manual_check else config,
             )
             if check_single_unit:
                 _report_single_unit(resolved)

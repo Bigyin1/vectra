@@ -7,9 +7,11 @@ from dataclasses import dataclass, replace
 from shlex import join
 from typing import TYPE_CHECKING
 
-from ....api.errors import InvalidPackage
+from ....api.errors import InvalidPackage, SingleUnitCheckError
 from ...log_sections import section, source_location
 from ..manifest import resolve_file
+from ..syntax import buffer_text
+from ..tops import library_files
 from . import debug
 from .macros import MacroLocation, scan_macros
 
@@ -34,8 +36,9 @@ def compile_sources(
     *,
     resolved_files: tuple[Path, ...] | None = None,
     includes: dict[BufferID, bool] | None = None,
+    infer_tops: bool = False,
 ) -> tuple[Driver, Compilation]:
-    if not sources.tops:
+    if not sources.tops and not infer_tops:
         raise InvalidPackage(
             "Single-unit validation requires at least one top. Select a top first."
         )
@@ -60,7 +63,7 @@ def _parse_sources(arguments: list[str], includes: dict[BufferID, bool] | None) 
         from pyslang.driver import CommandLineOptions, Driver
     except ImportError as error:
         raise InvalidPackage(
-            "Single-unit validation requires PySlang. Install with pip install 'vectra[slang]'. "
+            "Single-unit validation requires PySlang. Check your Vectra installation. "
             f"PySlang import failed: {error}"
         ) from error
 
@@ -93,10 +96,21 @@ def _arguments(sources: SourceList, resolved_files: tuple[Path, ...]) -> list[st
         arguments.extend(("-D", define))
     for directory in sources.incdirs:
         arguments.extend(("-I", str(directory.resolve())))
-    for library in sources.vlibs:
-        arguments.extend(("-y" if library.is_dir() else "-v", _driver_path(library.resolve())))
+    arguments.extend(_library_arguments(sources))
     arguments.extend(_driver_path(path) for path in resolved_files)
     return arguments
+
+
+def _library_arguments(sources: SourceList) -> Iterator[str]:
+    for library in sources.vlibs:
+        yield "-y" if library.is_dir() else "-v"
+        yield _driver_path(library.resolve())
+    # Slang does not search -y directories for a command-line top.
+    directories = tuple(path for path in sources.vlibs if path.is_dir())
+    for file in library_files(directories, sources.tops):
+        if file not in sources.vlibs and file not in sources.files:
+            yield "-v"
+            yield _driver_path(file.resolve())
 
 
 def _driver_path(path: Path) -> str:
@@ -122,6 +136,11 @@ def compilation_errors(
     if report_omissions:
         log.debug("Single-unit errors after omission filtering: %d", len(errors))
     return _format_errors(driver, errors)
+
+
+def check_compilation(driver: Driver, compilation: Compilation, sources: SourceList) -> None:
+    if errors := compilation_errors(driver, compilation, sources):
+        raise SingleUnitCheckError(sources, errors)
 
 
 def _error_diagnostics(compilation: Compilation) -> list[Diagnostic]:
@@ -253,7 +272,7 @@ class CompiledInputs:
         manager = self.driver.sourceManager
         for buffer in self.buffers:
             if manager.getBufferKind(buffer) == BufferKind.DesignFile:
-                yield buffer, manager.getSourceText(buffer)
+                yield buffer, buffer_text(manager, buffer)
 
     def macros(self, sources: SourceList) -> MacroInventory:
         """Only reopen inputs that could contain directives or macro expansions."""
@@ -293,7 +312,8 @@ class OrderingTrials:
 
     limit = 4
 
-    def __init__(self) -> None:
+    def __init__(self, *, infer_tops: bool = False) -> None:
+        self.infer_tops = infer_tops
         self.count = 0
         self._paths: dict[Path, Path] = {}
 
@@ -320,7 +340,9 @@ class OrderingTrials:
                 compiled = _reparse(previous, files, owners)
             else:
                 includes: dict[BufferID, bool] = {}
-                driver, model = compile_sources(sources, resolved_files=files, includes=includes)
+                driver, model = compile_sources(
+                    sources, resolved_files=files, includes=includes, infer_tops=self.infer_tops
+                )
                 compiled = CompiledInputs(
                     driver, model, owners, driver.sourceManager.getAllBuffers(), includes
                 )

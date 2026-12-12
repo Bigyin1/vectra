@@ -1125,6 +1125,7 @@ def test_rtl_simulation_accepts_an_explicit_top_without_target_tops(
         "util": {
             "tops": ["util"],
             "sources": ["util.sv"],
+            "single_unit": True,
             "defines": [],
             "incdirs": [],
             "vlibs": [],
@@ -1150,10 +1151,10 @@ filesets:
           default: {add: [generic.sv]}
           cadence: {add: [cadence.sv]}
 targets:
-  default: {filesets: [models], tops: [design]}
+  default: {filesets: [models], tops: [core_design]}
 """,
-            "generic.sv": "module design; endmodule\n",
-            "cadence.sv": "module design; endmodule\n",
+            "generic.sv": "module core_design; endmodule\n",
+            "cadence.sv": "module core_design; endmodule\n",
         },
     )
     locked_recipe(Catalog(home), recipe)
@@ -1281,6 +1282,29 @@ def test_check_stops_before_tool_output_on_invalid_order(
     assert not result.stdout
     assert "Single-unit compilation failed" in result.stderr
     assert "a_top.sv" in result.stderr and "SIZE" in result.stderr
+
+
+def test_rtl_flow_can_continue_after_check_with_the_sorted_files(
+    stub_clis: dict[str, Typer], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = configured_home(tmp_path / "conan")
+    project = tmp_path / "project"
+    recipe = materialize("unit-import", project)
+    locked_recipe(Catalog(home), recipe)
+    monkeypatch.chdir(project)
+    write_files(project, {".vectra.yaml": "experimental: {on_check_error: warn}\n"})
+    args = ["--conan-home", str(home), "lint", "-t", "called"]
+
+    result = CliRunner().invoke(stub_clis["rtl"], args)
+
+    assert result.exit_code == 0, (result.stderr, result.exception)
+    assert "a_top.sv" in result.stderr and "SIZE" in result.stderr
+    assert json.loads(result.stdout)["sources"] == [
+        "a_top.sv",
+        "z_pkg.sv",
+        "wildcard.sv",
+        "c_child.sv",
+    ]
 
 
 def test_explicit_report_in_check_mode_compiles_once(
@@ -1435,6 +1459,7 @@ targets:
         "context": {},
         "tops": ["tb"],
         "defines": ["BASE", "SIM"],
+        "single_unit": True,
         "incdirs": [str(project / "rtl/prelude"), str(project / "rtl/include")],
         "vlibs": [str(project / "library")],
         "files": [

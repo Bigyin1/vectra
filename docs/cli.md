@@ -78,21 +78,27 @@ An explicit `--log-level` overrides the file.
 ```yaml
 log_level: debug
 experimental:
-  single_unit: order
+  single_unit: sort_packages
+  on_check_error: error
 ```
 
 | Mode | Effect |
 |---|---|
-| `off` | Use ordinary RTL source resolution. This is the default. |
+| `off` | Preserve the expanded list without sorting or compiling it. |
 | `check` | Compile the declared single unit with PySlang before the tool runs. Keep all inputs in order. |
-| `sort_packages` | Move package providers before their active users within each component, then check the list. Keep all inputs. |
+| `sort_packages` (default) | Move package providers before their active users within each component, then check the list. Keep all inputs. |
 | `narrow` | Validate the existing single-unit order and conservatively remove unused inputs. |
 | `order` | Resolve single-unit file order and header roles, then apply the same conservative narrowing. |
 
-The active modes require `vectra[slang]` and a selected top. The stub RTL
-CLI applies them to `compile-inputs`, `lint`, and `simulate`. See
-[Single-unit RTL validation and narrowing](single-unit.md) for ordering
-and removal rules.
+The stub RTL CLI applies the selected mode to `compile-inputs`, `lint`,
+`simulate`, and source resolution during RTL publication. In `sort_packages`,
+Slang can select roots when the target has no tops. Other checking modes
+require a selected top.
+
+Set `experimental.on_check_error` to `warn` to log compiler diagnostics and
+continue with the prepared list. The default `error` stops the command.
+[Failures to establish an order](single-unit.md#handle-a-failed-check)
+always stop the command.
 
 ## Recipe commands
 
@@ -126,7 +132,9 @@ vectra-stub-rtl --eda-vendor cadence compile-inputs -t verif -o inputs.yml
 ### Check a single compilation unit
 
 Pass `--check-single-unit` to validate the resolved list with PySlang and
-report potentially unused files and libraries. For validation alone, set
+report potentially unused files and libraries. This explicit check exits
+with status 1 on compiler errors even when the flow uses
+`on_check_error: warn`. For validation alone, set
 `experimental.single_unit` to `check` in `.vectra.yaml`.
 See [Single-unit RTL validation and narrowing](single-unit.md#validate-a-list)
 for the command example, intentional exclusions, and diagnostics.

@@ -30,6 +30,7 @@ pytestmark = pytest.mark.rtl_corpus
 _FIXTURES = Path(__file__).parent
 _COMMON_CELLS = Ref("pulp.common-cells/1.38.0")
 _AXI = Ref("pulp.axi/0.39.8")
+_WARN = VectraConfig.model_validate({"experimental": {"on_check_error": "warn"}})
 _CVA6_DEPENDENCIES = {
     "common_cells": (),
     "axi": ("common_cells",),
@@ -118,7 +119,8 @@ def test_pulp_axi_rtl_corpus(
     recipe = locked_recipe(reader, path)
     assert isinstance(recipe, RtlRecipe)
 
-    design = source_list(reader, recipe, target="synth")
+    # Without the bench, implicit AXI roots lack their concrete parameter types.
+    design = source_list(reader, recipe, target="synth", config=_WARN)
     files = tuple(file.name for file in design.files)
     assert len(files) == 139
     assert files.index("cf_math_pkg.sv") < files.index("fifo_v3.sv") < files.index("axi_pkg.sv")
@@ -227,8 +229,11 @@ def _publish_benchmark_dependencies(
         recipe = write_rtl_recipe(
             directory, Ref(_benchmark_ref(project, name)), f"    requires_packages = {requires!r}\n"
         )
+        filesets = {"rtl": inputs.fileset(directory)}
+        if name == "cva6":
+            filesets["tracing"] = {"add": ["common/local/util/instr_tracer.sv"]}
         manifest = {
-            "filesets": {"rtl": inputs.fileset(directory)},
+            "filesets": filesets,
             "targets": {"default": {"filesets": ["rtl"]}},
         }
         (directory / "sources.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
@@ -247,8 +252,11 @@ def _write_benchmark_manifest(
     if move_last is not None:
         fileset["add"].remove(move_last)
         fileset["add"].append(move_last)
+    filesets = {"rtl": fileset}
+    if top == "cva6":
+        filesets["tracing"] = {"add": ["main/common/local/util/instr_tracer.sv"]}
     manifest = {
-        "filesets": {"rtl": fileset},
+        "filesets": filesets,
         "targets": {"synth": {"filesets": ["rtl"], "tops": [top], "defines": list(inputs.defines)}},
     }
     (project / "sources.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
@@ -318,12 +326,20 @@ def _prepare_cheshire(
 
 @pytest.mark.conan_remote
 def test_cheshire_rtl_corpus(
-    rtl_corpus: Path, verilator: str, conan_server: LocalServer, tmp_path: Path
+    rtl_corpus: Path,
+    verilator: str,
+    conan_server: LocalServer,
+    tmp_path: Path,
+    *,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     reader, recipe = _prepare_cheshire(rtl_corpus, conan_server, tmp_path)
     assert len(recipe._resolve(reader).records) == 24
 
-    inputs = source_list(reader, recipe, target="synth")
+    # Slang rejects a forward reference in dmi_jtag. The target tool accepts it.
+    inputs = source_list(reader, recipe, target="synth", config=_WARN)
+    assert "dtmcs_q" in caplog.text
+    assert "unknown module 'instr_tracer'" not in caplog.text
     files = tuple(path.name for path in inputs.files)
     assert len(files) == 434
     assert files.count("cf_math_pkg.sv") == files.count("axi_pkg.sv") == 1

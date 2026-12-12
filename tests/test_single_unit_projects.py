@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from tests.rtl_corpus.projects import resolve
-from vectra.api.errors import InvalidPackage
+from vectra.api.errors import InvalidPackage, SingleUnitCheckError
 from vectra.api.rtl import SourceOrderBlock
 from vectra.api.single_unit import narrow_single_unit, order_single_unit, validate_single_unit
 
@@ -176,12 +176,13 @@ def test_package_sort_does_not_repair_a_missing_macro(tmp_path: Path) -> None:
         order_single_unit(inputs, packages_only=True)
 
 
-def test_package_sort_rejects_crossing_a_macro_definition(tmp_path: Path) -> None:
+def test_check_error_carries_the_sorted_list_without_repairing_macros(tmp_path: Path) -> None:
     inputs = resolve(tmp_path, "unit-import", "called")
-    with pytest.raises(InvalidPackage, match="compiler directive") as error:
+    top, imports, child, package = inputs.files
+    with pytest.raises(SingleUnitCheckError, match="SIZE") as error:
         order_single_unit(inputs, packages_only=True)
-    assert "c_child.sv" in str(error.value)
-    assert "data_pkg" in str(error.value)
+    assert error.value.sources.files == (top, package, imports, child)
+    assert "SIZE" in error.value.diagnostics[0]
 
 
 def test_package_sort_respects_component_boundaries(tmp_path: Path) -> None:

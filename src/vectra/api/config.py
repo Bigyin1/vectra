@@ -45,12 +45,20 @@ class SingleUnitMode(str, Enum):
     ORDER = "order"
 
 
+class CheckErrorPolicy(str, Enum):
+    """How the flow handles diagnostics on a prepared single unit."""
+
+    ERROR = "error"
+    WARN = "warn"
+
+
 class ExperimentalOptions(BaseModel):
-    """Opt-in features for one Vectra invocation."""
+    """Source preparation settings for one Vectra invocation."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    single_unit: SingleUnitMode = SingleUnitMode.OFF
+    single_unit: SingleUnitMode = SingleUnitMode.SORT_PACKAGES
+    on_check_error: CheckErrorPolicy = CheckErrorPolicy.ERROR
 
     @field_validator("single_unit", mode="before")
     @classmethod

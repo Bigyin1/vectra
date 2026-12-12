@@ -12,7 +12,7 @@ from ....api.errors import InvalidPackage
 from ....api.rtl import SourceOrderBlock
 from ...log_sections import source_location
 from ..manifest import HEADER_SUFFIXES
-from ..package_order import order_sources, scan_source
+from ..syntax import package_names
 from .debug import listing, log, preview
 from .macros import scan_macros
 
@@ -187,8 +187,7 @@ def _required_package_headers(candidates: tuple[Path, ...], packages: set[str]) 
         return set()
     providers: dict[str, list[Path]] = defaultdict(list)
     for path in candidates:
-        declarations, _, _ = scan_source(path)
-        for package in packages.intersection(declarations):
+        for package in packages.intersection(package_names(path)):
             providers[package].append(path)
 
     required = set()
@@ -250,7 +249,7 @@ def promote_headers(
         for index, block in enumerate(source_blocks(sources))
     )
     files = tuple(path for block in blocks for path in block.files)
-    _, packages = order_sources(tuple(sorted(required)), preserve_order=True)
+    packages = tuple(path for path in required if package_names(path))
     return with_order(
         replace(sources, _order=blocks, package_files=(*sources.package_files, *packages)), files
     )

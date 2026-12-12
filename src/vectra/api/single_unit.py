@@ -34,7 +34,7 @@ def order_single_unit(sources: SourceList, *, packages_only: bool = False) -> So
         if error.name != "networkx":
             raise
         raise InvalidPackage(
-            "Single-unit ordering requires NetworkX. Install with pip install 'vectra[slang]'."
+            "Single-unit ordering requires NetworkX. Check your Vectra installation."
         ) from error
 
     if packages_only:

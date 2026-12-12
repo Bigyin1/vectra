@@ -151,18 +151,21 @@ def includes(compiled: CompiledInputs) -> None:
 
 
 def constraints(
-    inventory: MacroInventory, files: tuple[Path, ...], edges: Iterable[tuple[Path, Path, str]]
+    inventory: MacroInventory | None,
+    files: tuple[Path, ...],
+    edges: Iterable[tuple[Path, Path, str]],
 ) -> None:
     if not log.isEnabledFor(logging.DEBUG):
         return
-    log.debug(
-        "Macro analysis: read names=%d written names=%d shared=%d barriers=%s dynamic effects=%d",
-        len(inventory.reads),
-        len(inventory.writes),
-        len(inventory.shared_defines),
-        preview(sorted(inventory.barriers)),
-        len(inventory.unknown_effects),
-    )
+    if inventory is not None:
+        log.debug(
+            "Macro analysis: read names=%d written names=%d shared=%d barriers=%s effects=%d",
+            len(inventory.reads),
+            len(inventory.writes),
+            len(inventory.shared_defines),
+            preview(sorted(inventory.barriers)),
+            len(inventory.unknown_effects),
+        )
     positions = {path: i for i, path in enumerate(files, 1)}
     unsatisfied = []
     total = 0

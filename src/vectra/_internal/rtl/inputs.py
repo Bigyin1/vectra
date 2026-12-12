@@ -31,7 +31,7 @@ from .manifest import (
     unselected_inputs,
 )
 from .metadata import has_rtl_inputs, is_rtl_model_package, read_rtl_metadata
-from .package_order import order_sources
+from .syntax import package_names
 from .tops import discover_testbench_tops, validate_tops
 
 if TYPE_CHECKING:
@@ -424,7 +424,6 @@ class _SourceSelection:
         paths = SourcePaths(self.root, self._source_variables())
         inputs = self._inputs(paths, ref, options, context, single_unit=single_unit)
         files = tuple(dict.fromkeys(file for item in inputs.values() for file in item.files))
-        files, package_files = order_sources(files, preserve_order=single_unit)
         order: tuple[SourceOrderBlock, ...] = ()
         if single_unit:
             explicit = tuple(
@@ -438,7 +437,7 @@ class _SourceSelection:
             files=files,
             target=self.configuration.name,
             context=context,
-            package_files=package_files,
+            package_files=tuple(path for path in files if package_names(path)),
             incdirs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.incdirs)),
             defines=tuple(self.configuration.definition.defines),
             tops=self._tops(inputs),

@@ -5,26 +5,29 @@ build configuration.
 
 ## Configure an RTL flow
 
-Choose one mode in [`.vectra.yaml`](cli.md#vectra-configuration). To check
-the hand-ordered input list before launching a tool, use this setting.
+The CLI and Python source-list API default to package sorting and a strict
+compilation check. These [`.vectra.yaml`](cli.md#vectra-configuration)
+settings are optional.
 
 ```yaml
 experimental:
-  single_unit: check
+  single_unit: sort_packages
+  on_check_error: error
 ```
 
 | Mode | Order | Check with PySlang | Remove unused inputs |
 |---|---|---|---|
-| `off` (default) | Ordinary [package sorting](sources-yaml.md#compilation-order-and-tops) | No | No |
+| `sort_packages` (default) | Active package dependencies only | Yes | No |
+| `off` | Declared order | No | No |
 | `check` | Declared order | Yes | No |
-| `sort_packages` | Active package dependencies only | Yes | No |
 | `narrow` | Declared order | Yes | Yes |
 | `order` | Full ordering and header resolution | Yes | Yes |
 
-All active modes require a top. A compilation error stops source resolution
-before the tool runs, subject to the [intentional omissions](#intentional-omissions)
-rules. `check` compiles once per resolved list and skips unused-input analysis.
-For simulation, each selected testbench top gets its own check.
+For a soft IP without declared tops, `sort_packages` lets Slang determine the
+roots and leaves `SourceList.tops` empty. This also supports package-only
+lists. Empty targets with no tops or HDL inputs can supply defines alone.
+Other checking modes require a top. Each selected simulation bench gets its
+own check. `check` compiles once and skips unused-input analysis.
 
 From Python, pass the loaded configuration to `source_list`,
 `RtlPackage.sources`, or `testbench_sources`.
@@ -45,12 +48,12 @@ Use `sort_packages` when the only missing ordering information is which
 SystemVerilog packages must precede their users. PySlang sees active imports
 and qualified names such as `types_pkg::word_t` after preprocessing with
 the selected defines and includes. A reference in an inactive branch adds
-no constraint. The ordinary sorter in `off` considers both branches.
+no constraint.
 
 Vectra can move a package file even when listed literally in `add`. It sorts
 inside each component, including dependencies, and preserves the relative
 order of other files. A required move across a component boundary or a
-macro definition that affects compiler state fails with a diagnostic.
+change in active syntax after the move fails with a diagnostic.
 Declare standalone headers and include paths in `sources.yaml`. This mode
 leaves macro order, header roles and Verilog libraries alone.
 
@@ -58,6 +61,50 @@ If the initial order already satisfies all package references, Vectra reuses
 that compilation for validation. A changed order gets one verification pass.
 Use `order_single_unit(inputs, packages_only=True)` for the same operation
 on an existing single-unit list.
+
+### Handle a failed check
+
+By default, compiler errors stop source resolution after Vectra accounts
+for [intentional omissions](#intentional-omissions). For example, a model
+from an unselected File Set can be absent, while an explicit `exclude` of
+a required model still produces a diagnostic.
+
+If a target tool accepts a construct that Slang rejects, use this policy
+in `.vectra.yaml`.
+
+```yaml
+experimental:
+  on_check_error: warn
+```
+
+Vectra still runs the check. It logs the remaining diagnostics and returns
+the prepared list, keeping any completed ordering. A failed check skips
+narrowing. The target tool can then decide whether to accept the design.
+The policy only covers compiler diagnostics on a prepared list. Missing
+inputs, a failed Slang setup, a package cycle or an ambiguous order still
+stop the flow.
+
+A Python flow can decide for each failure using the default strict policy.
+The exception carries the prepared list and individual diagnostic messages.
+
+```python
+from vectra.api.errors import SingleUnitCheckError
+from vectra.api.rtl import source_list
+
+try:
+    inputs = source_list(catalog, recipe, target="synth")
+except SingleUnitCheckError as error:
+    if not tool_accepts(error.diagnostics):
+        raise
+    inputs = error.sources
+
+run_tool(inputs)
+```
+
+Here `tool_accepts` and `run_tool` belong to the flow. A flow that always
+continues on check errors can instead pass
+`VectraConfig.model_validate({"experimental": {"on_check_error": "warn"}})`
+as `config`.
 
 ## Debug a run
 
@@ -118,14 +165,14 @@ their own logging handlers. The CLI supplies the indentation.
 
 In this checkout, follow the [local PySlang setup](development.md#local-checks).
 When installing Vectra with pip on Python 3.10, install the fork's wheel
-alongside `vectra[slang]` for the Python API or `vectra[cli,slang]` for the CLI.
-Resolve the list with `single_unit=True` through `source_list`,
+alongside `vectra` for the Python API or `vectra[cli]` for the CLI.
+For manual processing, pass `single_unit=True` without `config` to `source_list`,
 `RtlPackage.sources`, or `testbench_sources`. This preserves the expanded File
 Set order within each component and places dependency components before their
 consumers. Order macro and header inputs before their users in
 [`sources.yaml`](sources-yaml.md#compilation-order-and-tops).
 
-Supply at least one top and at least one HDL source or library. PySlang receives
+For manual validation, supply a top and an HDL source or library. PySlang receives
 the selected tops, defines, include directories, and Verilog libraries. It
 opens an individual library file with `-v` and searches a library directory
 with `-y`. Vectra expands manifest globs during resolution. Resolved source
@@ -149,8 +196,8 @@ installation or missing tops, raises `InvalidPackage`.
 
 Vectra treats PySlang's `DuplicateDefinition` warning as an error. Two
 active declarations of the same module or package fail validation even if
-the top uses neither. The diagnostic identifies both locations. Ordering
-and narrowing reject these conflicts. Inactive preprocessor branches and
+the top uses neither. The diagnostic identifies both locations. The default
+strict policy rejects these conflicts. Inactive preprocessor branches and
 matching filenames alone do not trigger this check.
 
 From the CLI, pass `--check-single-unit` and supply a top on the command line
@@ -163,7 +210,8 @@ vectra-stub-rtl compile-inputs soc -t synth --check-single-unit -o inputs.yml
 On success, the command writes the checked list as YAML and reports unused
 candidates on stderr. In `check` mode the flag requests this extra report
 in the same compilation. On failure it reports the error on stderr and exits
-with status 1. Use the Python API below to obtain a reduced list.
+with status 1, even with `on_check_error: warn`. Omit the flag to use the
+flow's error policy. Use the Python API below to obtain a reduced list.
 
 ### Intentional omissions
 

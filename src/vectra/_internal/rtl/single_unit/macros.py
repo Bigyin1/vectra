@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from ....api.errors import InvalidPackage
 from ...log_sections import source_location
+from ..syntax import buffer_text
 
 if TYPE_CHECKING:
     from pyslang import SourceLocation, SourceManager
@@ -291,7 +292,7 @@ class _DirectiveIndex:
                 buffer = self.manager.readSource(str(path))
             except OSError as error:
                 raise InvalidPackage(f"Cannot read single-unit source {path}: {error}") from error
-            if "`" not in self.manager.getSourceText(buffer.id):
+            if "`" not in buffer_text(self.manager, buffer.id):
                 data = _FileDirectives((), None)
                 self.files[path] = data
                 return data
