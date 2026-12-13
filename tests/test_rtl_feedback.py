@@ -1,5 +1,6 @@
 """CLI feedback under partial failures, retries and repeated diagnostics."""
 
+import base64
 from pathlib import Path
 
 import pytest
@@ -284,3 +285,35 @@ def test_encrypted_fileset_visible_in_tool_inputs_and_check_report(tmp_path: Pat
         == inputs["encrypted_files"]
         == [str(tmp_path / "project/cells.v")]
     )
+
+
+@pytest.mark.parametrize("command", ["compile-inputs", "check-single-unit"])
+def test_base64_library_reports_one_limit_without_printing_data(
+    tmp_path: Path, command: str
+) -> None:
+    encoded = base64.encodebytes(bytes(range(256)) * 32).decode("ascii")
+    write_files(tmp_path / "project", {"vendor.v": encoded})
+    result = _invoke(
+        tmp_path,
+        "module top; vendor u(); endmodule\n",
+        filesets={"rtl": {"add": ["top.sv"], "vlibs": ["vendor.v"]}},
+        command=command,
+        settings="narrow: true\nlog_level: debug\n",
+    )
+    assert result.exit_code == int(command == "check-single-unit"), result.stderr
+    assert "vendor.v" in result.stderr
+    assert result.stderr.count("Possible encrypted model") == 1
+    assert "Base64" in result.stderr and "encrypted: true" in result.stderr
+    text = (tmp_path / "reports/single-unit.yaml").read_text()
+    assert encoded[:48] not in result.stderr + text
+    report = yaml.safe_load(text)
+    assert report["unused_analysis"]["reason"] == "parse_error_limit"
+    assert report["narrowing"]["status"] == "skipped"
+    (issue,) = report["order_errors"]
+    assert issue["code"] == "ParseErrorLimit"
+    assert issue["file"].endswith("vendor.v")
+    assert issue["component"] == "demo.feedback/1.0"
+    assert issue["occurrences"] == report["rollup"]["errors"] >= 50
+    assert "encrypted: true" in issue["hint"]
+    inputs = yaml.safe_load((tmp_path / "reports/compile-inputs.yaml").read_text())
+    assert inputs["vlibs"] == [str(tmp_path / "project/vendor.v")]

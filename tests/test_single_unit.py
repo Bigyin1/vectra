@@ -1,5 +1,6 @@
 """PySlang checks the final source list without changing its order."""
 
+import base64
 from dataclasses import replace
 from pathlib import Path
 from sys import modules
@@ -799,3 +800,60 @@ def test_repair_keeps_checking_other_parameters_in_the_same_declaration(tmp_path
         package_change(original, changed, repairing=True)
         == "changed the value or type of words::KEEP"
     )
+
+
+def test_parse_limit_counts_each_file_separately(tmp_path: Path) -> None:
+    top = _write(tmp_path, "top.sv", "module top; endmodule")
+    first = _write(tmp_path, "one.sv", "wire first = ;\n" * 30)
+    second = _write(tmp_path, "two.sv", "wire second = ;\n" * 30)
+    sources = SourceList((top, first, second), "sim", tops=("top",))
+    report = validate_single_unit(sources)
+    assert len(report.diagnostics) >= 60
+    assert report.unused_skipped_reason == "compilation_errors"
+    assert "ParseErrorLimit" not in {i.code for i in report.issues}
+
+
+def test_parse_limit_identifies_included_file_and_preserves_inputs(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    top = _write(tmp_path, "top.sv", '`include "bad.svh"\nmodule top; endmodule')
+    header = _write(tmp_path, "bad.svh", "wire x = ;\n" * 60)
+    sources = SourceList((top,), "sim", incdirs=(tmp_path,), tops=("top",))
+    report = validate_single_unit(sources)
+    (issue,) = report.issues
+    assert issue.code == "ParseErrorLimit"
+    assert issue.file == str(header)
+    assert issue.hint and "encrypted" not in issue.hint
+    assert narrow_single_unit(sources) == sources
+    assert "bad.svh" in caplog.text
+    assert "Keeping original inputs" in caplog.text
+
+
+@pytest.mark.parametrize("library", [False, True])
+def test_base64_stops_before_elaboration(tmp_path: Path, *, library: bool) -> None:
+    from pyslang.driver import Driver
+
+    top = _write(tmp_path, "top.sv", "module top; vendor u(); endmodule")
+    encoded = base64.encodebytes(bytes(range(256)) * 32).decode("ascii")
+    model = _write(tmp_path, "cells/vendor.v", encoded)
+    sources = SourceList(
+        (top,) if library else (top, model),
+        "sim",
+        tops=("top",),
+        vlibs=(model.parent,) if library else (),
+    )
+    with patch.object(Driver, "createCompilation", side_effect=AssertionError):
+        report = validate_single_unit(sources)
+        assert sort_packages(sources, narrow=True) == sources
+    (issue,) = report.issues
+    assert issue.file == str(model)
+    assert issue.hint and "Base64" in issue.hint
+    assert report.unused_skipped_reason == "parse_error_limit"
+
+
+def test_many_unknown_modules_do_not_trigger_parse_limit(tmp_path: Path) -> None:
+    instances = "\n".join(f"missing u{i}();" for i in range(60))
+    top = _write(tmp_path, "top.sv", f"module top;\n{instances}\nendmodule")
+    report = validate_single_unit(SourceList((top,), "sim", tops=("top",)))
+    assert report.unused_skipped_reason == "compilation_errors"
+    assert {issue.code for issue in report.issues} == {"UnknownModule"}

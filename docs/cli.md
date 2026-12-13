@@ -224,6 +224,10 @@ inspection.
   known. Headers belong to the component compiling the including input.
   `local` denotes the root, `inherited` a dependency, and `unknown` an
   unattributed issue. Unavailable fields are null.
+- If one file reaches the [parse error limit](single-unit.md#validate-a-list),
+  `unused_analysis.reason` is `parse_error_limit`. Each affected file has one
+  summary with its first location. The optional `occurrences` field counts
+  errors represented by that entry and contributes to the rollup.
 - Package move warnings are recorded even with quiet logging. Design warnings
   show up to `diagnostics.max_items` examples and a `design_warnings_omitted`
   count. Debug mode writes all design warnings to YAML.

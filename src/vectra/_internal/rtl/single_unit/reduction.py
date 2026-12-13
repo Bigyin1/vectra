@@ -28,6 +28,7 @@ from .compiler import (
 )
 from .diagnostics import Group, Rollup, RtlDiagnostic
 from .packages import forward_references
+from .parse_limit import ParseErrorLimit
 from .snapshot import capture_single_unit, package_change
 
 if TYPE_CHECKING:
@@ -95,7 +96,10 @@ def validate_single_unit(sources: SourceList) -> SingleUnitReport:
     with debug.operation("validate_single_unit", sources):
         require_top(sources)
         has_inputs(sources)
-        compiled = compile_sources(sources)
+        try:
+            compiled = compile_sources(sources)
+        except ParseErrorLimit as error:
+            return _parse_failure(error)
         early = tuple(forward_references(compiled))
         _require_tops(sources, compiled, early, strict=True)
         return _validate(sources, compiled, early)
@@ -111,8 +115,25 @@ def narrow_single_unit(sources: SourceList) -> SourceList:
     if not has_inputs(sources):
         return sources
     with debug.operation("narrow_single_unit", sources):
-        compiled = compile_sources(sources)
+        try:
+            compiled = compile_sources(sources)
+        except ParseErrorLimit as error:
+            return keep_unchecked_inputs(sources, error)
         return _narrow_checked(sources, compiled)
+
+
+def _parse_failure(error: ParseErrorLimit) -> SingleUnitReport:
+    return SingleUnitReport(issues=error.issues, unused_skipped_reason="parse_error_limit")
+
+
+def keep_unchecked_inputs(sources: SourceList, error: ParseErrorLimit) -> SourceList:
+    """The check fails. A tool run keeps its original inputs with a warning."""
+    deliver_report(sources, _parse_failure(error))
+    log.warning(
+        "Keeping original inputs without package sorting, top validation or narrowing.\n%s",
+        error,
+    )
+    return sources
 
 
 def _parse_report(

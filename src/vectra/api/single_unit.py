@@ -9,11 +9,13 @@ from .._internal.rtl.run_report import timed
 from .._internal.rtl.single_unit.compiler import compile_sources, has_inputs, require_top
 from .._internal.rtl.single_unit.debug import operation
 from .._internal.rtl.single_unit.diagnostics import RtlDiagnostic
+from .._internal.rtl.single_unit.parse_limit import ParseErrorLimit
 from .._internal.rtl.single_unit.reduction import (
     SingleUnitReport,
     check_report,
     deliver_report,
     finish_check,
+    keep_unchecked_inputs,
     narrow_single_unit,
     validate_single_unit,
 )
@@ -50,6 +52,15 @@ def _sortable_groups(sources: SourceList) -> dict[Path, int]:
 
 def _prepare_inputs(
     sources: SourceList, *, ordering: Ordering, narrow: bool, check_selection: bool = True
+) -> SourceList:
+    try:
+        return _prepare(sources, ordering=ordering, narrow=narrow, check_selection=check_selection)
+    except ParseErrorLimit as error:
+        return keep_unchecked_inputs(sources, error)
+
+
+def _prepare(
+    sources: SourceList, *, ordering: Ordering, narrow: bool, check_selection: bool
 ) -> SourceList:
     if check_report.get():
         require_top(sources)

@@ -15,6 +15,7 @@ from ...log_sections import item_limit, section, source_location
 from ..run_report import decisions
 from . import debug
 from .diagnostics import Ownership, compiler_issue
+from .parse_limit import check_parse_limit
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
@@ -512,6 +513,7 @@ def compile_sources(sources: SourceList, previous: CompiledInputs | None = None)
             files = _resolve_files(sources._analysis_files)
             owners = dict(zip(files, sources._analysis_files, strict=True))
             driver = _parse_sources(_arguments(sources, files))
+            check_parse_limit(driver.syntaxTrees, driver.sourceManager, sources)
             compiled = CompiledInputs(
                 driver,
                 driver.createCompilation(),
@@ -552,6 +554,7 @@ def _reparse(previous: CompiledInputs, sources: SourceList) -> CompiledInputs:
     inputs = _cached_buffers(previous, sources._analysis_files)
     options = driver.createOptionBag()
     tree = SyntaxTree.fromBuffers(inputs, manager, options)
+    check_parse_limit((tree,), manager, sources)
     model = Compilation(options)
     model.addSyntaxTree(tree)
     buffers = manager.getAllBuffers()[start:]

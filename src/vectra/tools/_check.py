@@ -18,7 +18,9 @@ if TYPE_CHECKING:
 def _groups(issues: list[RtlDiagnostic]) -> list[list[RtlDiagnostic]]:
     groups: dict[tuple[str, str, str, str], list[RtlDiagnostic]] = defaultdict(list)
     for item in issues:
-        key = (item.origin, item.component or "unattributed", item.code, item.message)
+        # A parse limit already summarizes a single file. Keep its location visible.
+        cause = item.rendered if item.occurrences > 1 else item.message
+        key = (item.origin, item.component or "unattributed", item.code, cause)
         groups[key].append(item)
     return list(groups.values())
 
@@ -62,7 +64,9 @@ def _details(report: SingleUnitReport, *, verbose: bool) -> None:
             typer.echo(f"  ... (+{omitted} more {items[0].severity} {noun})", err=True)
 
 
-def _repeated_errors(rollup: Rollup) -> None:
+def _repeated_errors(rollup: Rollup, report: SingleUnitReport) -> None:
+    if report.unused_skipped_reason == "parse_error_limit":
+        return
     repeated = [
         (code, message, count)
         for (severity, code, message), count in rollup.causes.most_common()
@@ -90,7 +94,7 @@ def _summary(report: SingleUnitReport) -> None:
             )
         if len(rows) > item_limit():
             typer.echo(f"    ... (+{len(rows) - item_limit()} more components)", err=True)
-    _repeated_errors(rollup)
+    _repeated_errors(rollup, report)
     if report.unused_skipped_reason:
         typer.echo(
             f"  Unused analysis skipped ({report.unused_skipped_reason.replace('_', ' ')})",

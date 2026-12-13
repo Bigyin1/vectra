@@ -34,6 +34,7 @@ class RtlDiagnostic:
     origin: Origin = "unknown"
     hint: str | None = None
     rendered: str = field(default="", repr=False)
+    occurrences: int = 1
 
     @property
     def severity(self) -> str:
@@ -50,6 +51,8 @@ class RtlDiagnostic:
             "component": self.component,
             "origin": self.origin,
         }
+        if self.occurrences > 1:
+            data["occurrences"] = self.occurrences
         if self.hint:
             data["hint"] = self.hint
         return data
@@ -111,9 +114,9 @@ class Counts:
 
     def add(self, issue: RtlDiagnostic) -> None:
         if issue.severity == "error":
-            self.errors += 1
+            self.errors += issue.occurrences
         else:
-            self.warnings += 1
+            self.warnings += issue.occurrences
 
     def record(self) -> dict[str, int]:
         return {"errors": self.errors, "warnings": self.warnings}
@@ -133,7 +136,7 @@ class Rollup:
             self.components.setdefault((issue.component, issue.origin), Counts()).add(issue)
             # Width and type warnings often differ only in operands. Summarize them by code.
             message = "" if issue.group == "design_warnings" else issue.message
-            self.causes[issue.severity, issue.code, message] += 1
+            self.causes[issue.severity, issue.code, message] += issue.occurrences
 
     def record(self) -> dict[str, object]:
         return {
