@@ -111,7 +111,7 @@ def _arguments(sources: SourceList, resolved_files: tuple[Path, ...]) -> list[st
         arguments.extend(("--top", top))
     for define in sources.defines:
         arguments.extend(("-D", define))
-    for library in sources.vlibs:
+    for library in sources._analysis_vlibs:
         arguments.extend(("-y" if library.is_dir() else "-v", _driver_path(library.resolve())))
     arguments.extend(_driver_path(path) for path in resolved_files)
     return arguments
@@ -489,13 +489,13 @@ def has_inputs(sources: SourceList) -> bool:
 def compile_sources(sources: SourceList, previous: CompiledInputs | None = None) -> CompiledInputs:
     """Compile a list or recheck the same inputs after a package move."""
     # fromBuffers merges its inputs. Let the driver keep separate units and resolve vlibs.
-    reuse = previous is not None and sources.single_unit and not sources.vlibs
+    reuse = previous is not None and sources.single_unit and not sources._analysis_vlibs
     with section(
         log,
         "Compile inputs: files=%d reuse buffers=%s vlibs=%d",
         len(sources.files),
         reuse,
-        len(sources.vlibs),
+        len(sources._analysis_vlibs),
     ):
         if reuse and previous is not None:
             compiled = _reparse(previous, sources)

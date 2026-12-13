@@ -115,6 +115,36 @@ from matching cases. To exclude specific library files, list files or a glob
 such as `vendor/*.v`. When a directory is passed as one entry, the EDA tool
 searches that entire directory.
 
+### Encrypted library models
+
+Mark a file or directory as `tool_only` when only the EDA tool can read it.
+
+```yaml
+filesets:
+  cells:
+    vlibs:
+      - vendor/open.v
+      - tool_only: vendor/secure.v
+        modules: [secure_cell]
+      - tool_only: vendor/encrypted_models
+targets:
+  default: {filesets: [cells]}
+```
+
+The flow still receives every path in `SourceList.vlibs` in the original order
+(`-v` for files and `-y` for directories). PySlang skips the marked entries.
+Keep them out of `add`, other library searches and textual includes. Vectra
+does not scan library contents to detect encryption.
+
+Optional `modules` lists the exact module names supplied by a marked entry.
+The check tolerates missing definitions for these names only. It cannot
+check their ports or parameters. If a glob is partially excluded, list its
+files separately before assigning module names.
+
+[Narrowing](single-unit.md#narrow-a-list) assumes that hidden references
+stay within the component that owns the library. Disable narrowing if a
+protected model can reference another component.
+
 ## Conan options and build context
 
 A configurable CPU can declare an option on its Conan recipe.

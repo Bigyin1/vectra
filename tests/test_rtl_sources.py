@@ -377,6 +377,75 @@ def test_sorting_in_a_workspace_keeps_each_dependency_together(
     )
 
 
+def test_tool_only_libraries_protect_only_the_owning_component(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    tech = tmp_path / "tech"
+    root = tmp_path / "project"
+    write_rtl_recipe(tech, Ref("ip.tech/1.0"))
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires_packages = ("ip.tech/1.0",)\n')
+    write_files(
+        tech,
+        {
+            "sources.yaml": """\
+filesets:
+  cells:
+    add: [helper.sv]
+    incdirs: [explicit]
+    vlibs: [open.v]
+    select:
+      - context: eda_vendor
+        cases:
+          cadence:
+            vlibs:
+              - {tool_only: secure.v, modules: [secure]}
+              - helpers
+              - {tool_only: encrypted, modules: [memory]}
+              - {tool_only: excluded.v, modules: [excluded]}
+            exclude: [excluded.v]
+targets: {default: {filesets: [cells]}}
+""",
+            "helper.sv": "module helper; endmodule\n",
+            "explicit/params.vh": "",
+            "discovered/defs.svh": "",
+            "open.v": "module open_cell; endmodule\n",
+            "helpers/extra.v": "module extra; endmodule\n",
+            "secure.v": "module secure; int x = ; endmodule\n",
+            "encrypted/memory.v": "module memory; int y = ; endmodule\n",
+            "excluded.v": "",
+        },
+    )
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets: {rtl: {add: ['*.sv'], vlibs: [unused.v]}}
+targets: {default: {filesets: [rtl], tops: [top]}}
+""",
+            "top.sv": "module top; secure a(); memory b(); endmodule\n",
+            "unused.sv": "module unused; endmodule\n",
+            "unused.v": "module unused_cell; endmodule\n",
+            "unused/defs.svh": "",
+        },
+    )
+    workspace.add(tech)
+    monkeypatch.chdir(workspace.path.parent)
+    inputs = rtl.source_list(
+        catalog,
+        locked_recipe(catalog, path),
+        context=rtl.BuildContext(eda_vendor="cadence"),
+        config=VectraConfig.model_validate({"narrow": True, "auto_incdirs": True}),
+    )
+    assert inputs.files == (tech / "helper.sv", root / "top.sv")
+    assert inputs.vlibs == tuple(tech / p for p in ("open.v", "secure.v", "helpers", "encrypted"))
+    assert inputs.tool_only_vlibs == (tech / "secure.v", tech / "encrypted")
+    assert inputs.incdirs == (tech / "explicit", tech / "discovered")
+    assert inputs.blackboxes == ("secure", "memory")
+    assert not validate_single_unit(inputs).diagnostics
+
+
 def test_undeclared_filesets_do_not_search_project_directories(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
@@ -1241,6 +1310,28 @@ targets:
 
     assert generic.vlibs == (root / "vendor/search", root / "vendor/common.v")
     assert cadence.vlibs == (root / "vendor/search", root / "vendor/cadence/cell.v")
+
+
+def test_partial_tool_only_glob_cannot_hide_missing_modules(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets:
+  rtl:
+    vlibs: [{tool_only: '*.v', modules: [a, b]}]
+    exclude: [b.v]
+targets: {default: {filesets: [rtl]}}
+""",
+            "a.v": "",
+            "b.v": "",
+        },
+    )
+    with pytest.raises(InvalidPackage, match="Partial exclusion"):
+        rtl.source_list(catalog, locked_recipe(catalog, path))
 
 
 def test_sources_schema_matches_manifest() -> None:

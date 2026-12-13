@@ -246,3 +246,20 @@ def test_conan_url_redaction_in_console_and_log(tmp_path: Path, level: str) -> N
     assert "Failed https://***@example.test/conan" in result.stderr
     assert "example-secret" not in result.stderr
     assert log.read_text() == result.stderr
+
+
+def test_tool_only_library_visible_in_tool_inputs_and_check_report(tmp_path: Path) -> None:
+    write_files(tmp_path / "project", {"cells.v": "module bad; int a = ; endmodule\n"})
+    result = _invoke(
+        tmp_path,
+        "module top; vendor_cell m(); endmodule\n",
+        fileset="add: [top.sv], vlibs: [{tool_only: cells.v, modules: [vendor_cell]}]",
+        settings="log_level: status\n",
+    )
+    assert result.exit_code == 0, result.stderr
+    assert "tool-only libraries skipped by PySlang: 1" in result.stderr
+    report = yaml.safe_load((tmp_path / "reports/single-unit.yaml").read_text())
+    inputs = yaml.safe_load((tmp_path / "reports/compile-inputs.yaml").read_text())
+    assert report["suppressed_modules"] == {"vendor_cell": "blackbox"}
+    assert report["tool_only_vlibs"] == inputs["tool_only_vlibs"] == inputs["vlibs"]
+    assert inputs["vlibs"] == [str(tmp_path / "project/cells.v")]

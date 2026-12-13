@@ -94,8 +94,15 @@
         },
         "vlibs": {
           "items": {
-            "minLength": 1,
-            "type": "string"
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/ToolLibrary"
+              }
+            ]
           },
           "title": "Vlibs",
           "type": "array"
@@ -142,8 +149,15 @@
         },
         "vlibs": {
           "items": {
-            "minLength": 1,
-            "type": "string"
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "$ref": "#/$defs/ToolLibrary"
+              }
+            ]
           },
           "title": "Vlibs",
           "type": "array"
@@ -228,6 +242,30 @@
         }
       },
       "title": "Target",
+      "type": "object"
+    },
+    "ToolLibrary": {
+      "additionalProperties": false,
+      "description": "Pass a library file or directory to the EDA tool without parsing it in PySlang.",
+      "properties": {
+        "tool_only": {
+          "minLength": 1,
+          "title": "Tool Only",
+          "type": "string"
+        },
+        "modules": {
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Modules",
+          "type": "array"
+        }
+      },
+      "required": [
+        "tool_only"
+      ],
+      "title": "ToolLibrary",
       "type": "object"
     }
   },

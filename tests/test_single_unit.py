@@ -34,6 +34,41 @@ def _write(root: Path, name: str, text: str) -> Path:
     return path
 
 
+def test_tool_only_libraries_skip_both_driver_flags_and_keep_unknown_errors(tmp_path: Path) -> None:
+    top = _write(tmp_path, "top.sv", "module top; secret a(); hidden b(); typo c(); endmodule")
+    package = _write(tmp_path, "pkg.sv", "package pkg; endpackage")
+    model = _write(tmp_path, "secret.v", "module secret; int a = ; endmodule")
+    directory = _write(tmp_path, "models/hidden.v", "module hidden; int a = ; endmodule").parent
+    libraries = (model, directory)
+    sources = SourceList(
+        (top, package),
+        "sim",
+        tops=("top",),
+        vlibs=libraries,
+        tool_only_vlibs=libraries,
+        blackboxes=("secret", "hidden"),
+    )
+    ordered = sort_packages(sources, narrow=True)
+    assert ordered.files == (package, top)
+    assert ordered.vlibs == libraries
+    assert compile_sources(ordered).missing == {"secret", "hidden", "typo"}
+    errors = validate_single_unit(ordered).diagnostics
+    assert len(errors) == 1 and "typo" in errors[0]
+    complete = replace(ordered, blackboxes=(*ordered.blackboxes, "typo"))
+    assert validate_single_unit(complete).unused_skipped_reason == "tool_only_vlibs"
+    assert narrow_single_unit(complete) == complete
+
+
+def test_tool_only_model_cannot_also_be_an_ordinary_input(tmp_path: Path) -> None:
+    model = _write(tmp_path, "vendor/model.v", "")
+    with pytest.raises(InvalidPackage, match="missing from vlibs"):
+        SourceList((), "sim", tool_only_vlibs=(model,))
+    with pytest.raises(InvalidPackage, match="also selected by add"):
+        SourceList((model,), "sim", vlibs=(model,), tool_only_vlibs=(model,))
+    with pytest.raises(InvalidPackage, match="visible via library directory"):
+        SourceList((), "sim", vlibs=(model, model.parent), tool_only_vlibs=(model,))
+
+
 def test_default_timescale_preserves_explicit_scales_and_errors(tmp_path: Path) -> None:
     pkg = _write(tmp_path, "types.sv", "package types; endpackage")
     top = _write(tmp_path, "top.sv", "`timescale 10ns/1ns\nmodule top; endmodule")

@@ -509,8 +509,11 @@ def _unused_incdirs(compiled: CompiledInputs) -> tuple[Path, ...]:
     roots = omitted.roots.copy()
     for tree in compiled.model.getSyntaxTrees():
         roots.update(include_roots(tree, compiled.driver.sourceManager, omitted.search_path))
+    protected = compiled.sources._protected_inputs.intersection(omitted.directories)
+    roots.update(protected)
     if trace := decisions.get():
         trace.record_incdirs(omitted.directories, roots, omitted.roots)
+        trace.incdir_usage.update(dict.fromkeys(map(str, protected), "tool_only_component"))
     if None in roots:
         log.debug("Keeping all include directories because a header origin is uncertain")
         return ()
@@ -520,7 +523,12 @@ def _unused_incdirs(compiled: CompiledInputs) -> tuple[Path, ...]:
 def _unused_inputs(
     sources: SourceList, compiled: CompiledInputs
 ) -> tuple[SingleUnitReport, set[Path]]:
+    protected = sources._protected_inputs
+    if sources.tool_only_vlibs and not protected:
+        # A standalone SourceList has no component boundaries.
+        return SingleUnitReport(unused_skipped_reason="tool_only_vlibs"), set()
     loaded, candidates = _unused_paths(compiled)
+    candidates.difference_update(protected)
     files = {path: path.resolve() for path in sources.files}
     libraries = {path: path.resolve() for path in sources.vlibs}
     # Slang may label a file found via -y as a design input. Only paths that
@@ -537,8 +545,11 @@ def _unused_inputs(
         unused_vlibs=tuple(
             path
             for path, resolved in libraries.items()
-            if resolved in candidates
-            or (known_dirs and resolved.is_dir() and resolved not in used_dirs)
+            if path not in protected
+            and (
+                resolved in candidates
+                or (known_dirs and resolved.is_dir() and resolved not in used_dirs)
+            )
         ),
     )
     if log.isEnabledFor(logging.DEBUG):

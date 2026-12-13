@@ -71,6 +71,9 @@ class SourceList:
     The tool elaborates the requested ``tops``.
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
     ``vlibs`` lists library files and directories for module lookup in tool order.
+    ``tool_only_vlibs`` is the subset reserved for the EDA tool. Hidden dependencies
+    prevent narrowing within the owning component. Use ``blackboxes`` to declare
+    the module names that the EDA tool will supply.
     Single-unit resolution records explicit exclusions in ``excluded_files``,
     unselected File Sets, and known black boxes for validation.
     """
@@ -86,15 +89,41 @@ class SourceList:
     vlibs: tuple[Path, ...] = ()
     excluded_files: tuple[Path, ...] = ()
     blackboxes: tuple[str, ...] = ()
+    tool_only_vlibs: tuple[Path, ...] = field(default=(), kw_only=True)
     single_unit: bool = field(default=True, kw_only=True)
     tool_cwd: Path | None = field(default_factory=Path.cwd, kw_only=True)
     timescale: str | None = field(default=DEFAULT_TIMESCALE, kw_only=True)
+    _protected_inputs: frozenset[Path] = field(default_factory=frozenset, repr=False, kw_only=True)
     _library_owners: tuple[tuple[Path, Ref], ...] = field(default=(), repr=False, compare=False)
     _bench_tops: tuple[str, ...] = field(default=(), repr=False, compare=False, kw_only=True)
     _top_scopes: tuple[_TopScope, ...] = field(default=(), repr=False, compare=False)
     _order_warnings: tuple[RtlDiagnostic, ...] = field(default=(), repr=False, compare=False)
     _order: tuple[SourceOrderBlock, ...] = field(default=(), repr=False, compare=False)
     _omitted_filesets: tuple[_OmittedFileset, ...] = field(default=(), repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if not self.tool_only_vlibs:
+            return
+        hidden = set(self.tool_only_vlibs)
+        visible = set(self.vlibs) - hidden
+        if extra := hidden.difference(self.vlibs):
+            raise InvalidPackage(f"Tool-only path is missing from vlibs: {min(extra)}")
+        conflicts = (p for p in self.files if p in hidden or p.parent in hidden)
+        if conflict := next(conflicts, None):
+            raise InvalidPackage(f"Tool-only library also selected by add: {conflict}")
+        for path in hidden:
+            if path.parent in visible and path.is_file():
+                raise InvalidPackage(
+                    f"Tool-only file {path} is visible via library directory {path.parent}. "
+                    "Mark the directory tool_only or list its other files individually."
+                )
+
+    @property
+    def _analysis_vlibs(self) -> tuple[Path, ...]:
+        if not self.tool_only_vlibs:
+            return self.vlibs
+        hidden = set(self.tool_only_vlibs)
+        return tuple(path for path in self.vlibs if path not in hidden)
 
     @property
     def _has_selected_tops(self) -> bool:

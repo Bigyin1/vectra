@@ -90,6 +90,8 @@ def _inputs(sources: SourceList) -> None:
         listing("Files", sources.files, line=1)
         listing("Include directories", sources.incdirs)
         listing("Verilog libraries", sources.vlibs)
+        if sources.tool_only_vlibs:
+            listing("Tool-only Verilog libraries", sources.tool_only_vlibs)
         listing("Explicit exclusions", sources.excluded_files)
         listing(
             "Omitted File Sets",
