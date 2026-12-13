@@ -16,14 +16,15 @@ from . import debug
 from .compiler import (
     compilation_errors,
     compile_sources,
+    error_change,
     error_files,
     has_inputs,
     include_roots,
     module_definitions,
-    raw_errors,
     require_top,
     syntax_members,
 )
+from .diagnostics import Group, Rollup, RtlDiagnostic
 from .packages import forward_references
 from .snapshot import capture_single_unit, package_change
 
@@ -46,13 +47,35 @@ log = logging.getLogger("vectra.api.single_unit")
 class SingleUnitReport:
     """Diagnostics shared by the Python API, CLI and YAML, plus unused input candidates."""
 
-    order_errors: tuple[str, ...] = ()
-    design_errors: tuple[str, ...] = ()
-    order_warnings: tuple[str, ...] = ()
-    design_warnings: tuple[str, ...] = ()
+    issues: tuple[RtlDiagnostic, ...] = ()
     unused_files: tuple[Path, ...] = ()
     unused_vlibs: tuple[Path, ...] = ()
     unused_incdirs: tuple[Path, ...] = ()
+    unused_skipped_reason: str | None = None
+
+    @property
+    def rollup(self) -> dict[str, object]:
+        """Aggregate the complete set of diagnostics independently of console limits."""
+        return Rollup(self.issues).record()
+
+    def _render(self, group: Group) -> tuple[str, ...]:
+        return tuple(i.rendered or i.message for i in self.issues if i.group == group)
+
+    @property
+    def order_errors(self) -> tuple[str, ...]:
+        return self._render("order_errors")
+
+    @property
+    def order_warnings(self) -> tuple[str, ...]:
+        return self._render("order_warnings")
+
+    @property
+    def design_errors(self) -> tuple[str, ...]:
+        return self._render("design_errors")
+
+    @property
+    def design_warnings(self) -> tuple[str, ...]:
+        return self._render("design_warnings")
 
     @property
     def diagnostics(self) -> tuple[str, ...]:
@@ -91,20 +114,21 @@ def narrow_single_unit(sources: SourceList) -> SourceList:
 
 
 def _parse_report(
-    sources: SourceList, compiled: CompiledInputs, early: tuple[str, ...]
+    sources: SourceList, compiled: CompiledInputs, early: tuple[RtlDiagnostic, ...]
 ) -> SingleUnitReport:
     from .check import parse_messages
 
-    errors, warnings = parse_messages(compiled)
+    messages = tuple(parse_messages(compiled))
     if trace := decisions.get():
         trace.includes = list(debug.include_events(compiled))
     return SingleUnitReport(
-        order_errors=early + errors, order_warnings=sources._order_warnings + warnings
+        issues=early + sources._order_warnings + messages,
+        unused_skipped_reason="invalid_top" if sources.tops else "no_top",
     )
 
 
 def _require_tops(
-    sources: SourceList, compiled: CompiledInputs, early: tuple[str, ...], *, strict: bool
+    sources: SourceList, compiled: CompiledInputs, early: tuple[RtlDiagnostic, ...], *, strict: bool
 ) -> None:
     from .check import top_errors
 
@@ -118,39 +142,23 @@ def _require_tops(
 
 
 def _validate(
-    sources: SourceList, compiled: CompiledInputs, early: tuple[str, ...]
+    sources: SourceList, compiled: CompiledInputs, early: tuple[RtlDiagnostic, ...]
 ) -> SingleUnitReport:
     from .check import check_messages
 
     if not sources.tops:
         return _parse_report(sources, compiled, early)
-    inputs, design, input_warnings, design_warnings = check_messages(compiled)
+    issues = early + sources._order_warnings + tuple(check_messages(compiled))
     if trace := decisions.get():
         trace.includes = list(debug.include_events(compiled))
-    errors = early + inputs
-    summary = SingleUnitReport() if errors or design else _unused_report(sources, compiled)
-    return replace(
-        summary,
-        order_errors=errors,
-        design_errors=design,
-        order_warnings=sources._order_warnings + input_warnings,
-        design_warnings=design_warnings,
-    )
+    if any(issue.severity == "error" for issue in issues):
+        return SingleUnitReport(issues=issues, unused_skipped_reason="compilation_errors")
+    return replace(_unused_inputs(sources, compiled)[0], issues=issues)
 
 
-def _log_order(
-    original: CompiledInputs,
-    compiled: CompiledInputs,
-    moves: tuple[str, ...],
-    early: tuple[str, ...],
-) -> None:
-    from .check import new_macro_warnings
-
-    if check_report.get() or not log.isEnabledFor(logging.WARNING):
-        return
-    macros = () if original is compiled else tuple(new_macro_warnings(original, compiled))
-    if warnings := moves + macros + early:
-        log.warning("File order warning: %s", "\n".join(warnings))
+def _log_order(warnings: tuple[RtlDiagnostic, ...]) -> None:
+    if warnings and not check_report.get() and log.isEnabledFor(logging.WARNING):
+        log.warning("File order warning: %s", "\n".join(i.rendered or i.message for i in warnings))
 
 
 def _diagnose(
@@ -169,7 +177,7 @@ def _diagnose(
         moves = tuple(sorting_warnings(original, compiled, early))
         if moves:
             sources = replace(sources, _order_warnings=moves)
-        _log_order(original, compiled, moves, early)
+        _log_order(moves + early)
     if check_selection:
         _require_tops(sources, compiled, early, strict=check is not None)
     if check or decisions.get():
@@ -211,12 +219,6 @@ def finish_check(
     return sources
 
 
-def _unused_report(sources: SourceList, compiled: CompiledInputs) -> SingleUnitReport:
-    if not sources.tops:
-        return SingleUnitReport()
-    return _unused_inputs(sources, compiled)[0]
-
-
 def _has_elaborated_tops(compiled: CompiledInputs) -> bool:
     if not compiled.sources.tops:
         return False
@@ -230,6 +232,7 @@ def _narrow_checked(sources: SourceList, compiled: CompiledInputs) -> SourceList
     if not _has_elaborated_tops(compiled):
         return sources
     report, unused = _unused_inputs(sources, compiled)
+    _record_candidates(report)
     if not (report.unused_files or report.unused_vlibs or report.unused_incdirs):
         return sources
     reduced, reason = _try_reduction(sources, compiled, report, unused)
@@ -259,6 +262,13 @@ def _narrow_checked(sources: SourceList, compiled: CompiledInputs) -> SourceList
         len(report.unused_incdirs),
     )
     return reduced
+
+
+def _record_candidates(candidates: SingleUnitReport) -> None:
+    # Non-strict runs can still narrow with existing errors. Report what actually ran.
+    trace = decisions.get()
+    if trace and trace.report and trace.report.unused_skipped_reason:
+        trace.report = replace(candidates, issues=trace.report.issues)
 
 
 def _try_reduction(
@@ -327,8 +337,8 @@ def _check_reduction(
             trial = compile_sources(reduced)
     except InvalidPackage as error:
         return f"prevented recompilation: {error}"
-    if raw_errors(trial) != raw_errors(original):
-        return "changed PySlang errors"
+    if change := error_change(original, trial):
+        return change
     if reason := package_change(original.model, trial.model):
         return reason
     return _input_change(capture_single_unit(original), capture_single_unit(trial), unused)

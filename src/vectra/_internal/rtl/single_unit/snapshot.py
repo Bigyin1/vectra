@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from ...log_sections import source_location
 from .compiler import module_definitions, syntax_members, user_packages
+from .diagnostics import RtlDiagnostic
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -204,23 +205,41 @@ def _same_syntax(before: list[SyntaxNode], after: list[SyntaxNode]) -> bool:
     )
 
 
-def order_warnings(original: CompiledInputs, result: CompiledInputs) -> Iterator[str]:
+def order_warnings(original: CompiledInputs, result: CompiledInputs) -> Iterator[RtlDiagnostic]:
     """Describe observed side effects without changing the package order."""
     before, after = original.model, result.model
     before.getAllDiagnostics()
     after.getAllDiagnostics()
     repairing = before.hasIssuedErrors or after.hasIssuedErrors
     for reason in _package_changes(before, after, repairing=repairing):
-        yield f"Moving packages {reason}."
+        yield RtlDiagnostic("order_warnings", "PackageChange", f"Moving packages {reason}.")
 
     old = _syntax_by_file(before)
     new = _syntax_by_file(after)
     for path in sorted(old.keys() | new.keys()):
         if not _same_syntax(old.get(path, []), new.get(path, [])):
-            yield f"Moving packages changes active syntax in {source_location(path)}."
+            component, origin = result.ownership.lookup(result.owners.get(path, path))
+            yield RtlDiagnostic(
+                "order_warnings",
+                "ActiveSyntaxChanged",
+                "Moving packages changes active syntax",
+                file=str(path),
+                component=component,
+                origin=origin,
+                rendered=f"Moving packages changes active syntax in {source_location(path)}.",
+            )
 
     settings = directive_states(before)
     for key, state in directive_states(after).items():
         if key in settings and settings[key] != state:
             name, path = key
-            yield f"Compiler settings changed for {name} in {source_location(path)}."
+            component, origin = result.ownership.lookup(result.owners.get(path, path))
+            yield RtlDiagnostic(
+                "order_warnings",
+                "CompilerSettingsChanged",
+                f"Compiler settings changed for {name}",
+                file=str(path),
+                component=component,
+                origin=origin,
+                rendered=f"Compiler settings changed for {name} in {source_location(path)}.",
+            )

@@ -18,6 +18,7 @@ _DEFAULT_CONTEXT = BuildContext()
 
 if TYPE_CHECKING:
     from .._internal.dependency_graph import Graph
+    from .._internal.rtl.single_unit.diagnostics import RtlDiagnostic
     from .catalog import Catalog
     from .config import VectraConfig
     from .recipes import PackageRecipe, RtlRecipe
@@ -86,8 +87,9 @@ class SourceList:
     single_unit: bool = field(default=True, kw_only=True)
     tool_cwd: Path | None = field(default_factory=Path.cwd, kw_only=True)
     timescale: str | None = field(default=DEFAULT_TIMESCALE, kw_only=True)
+    _library_owners: tuple[tuple[Path, Ref], ...] = field(default=(), repr=False, compare=False)
     _top_scopes: tuple[_TopScope, ...] = field(default=(), repr=False, compare=False)
-    _order_warnings: tuple[str, ...] = field(default=(), repr=False, compare=False)
+    _order_warnings: tuple[RtlDiagnostic, ...] = field(default=(), repr=False, compare=False)
     _order: tuple[SourceOrderBlock, ...] = field(default=(), repr=False, compare=False)
     _omitted_filesets: tuple[_OmittedFileset, ...] = field(default=(), repr=False, compare=False)
 

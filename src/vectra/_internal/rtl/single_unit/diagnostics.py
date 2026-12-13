@@ -1,0 +1,150 @@
+"""Structured diagnostics shared by the RTL API, YAML reports and CLI."""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+    from pathlib import Path
+
+    from pyslang import Diagnostic
+
+    from ....api.rtl import SourceList
+    from .compiler import CompiledInputs
+
+
+Group = Literal["order_errors", "design_errors", "order_warnings", "design_warnings"]
+Origin = Literal["local", "inherited", "unknown"]
+
+
+@dataclass(frozen=True)
+class RtlDiagnostic:
+    """One finding. The rendered excerpt is reserved for human-readable output."""
+
+    group: Group
+    code: str
+    message: str
+    file: str | None = None
+    line: int | None = None
+    column: int | None = None
+    component: str | None = None
+    origin: Origin = "unknown"
+    hint: str | None = None
+    rendered: str = field(default="", repr=False)
+
+    @property
+    def severity(self) -> str:
+        return "error" if self.group.endswith("errors") else "warning"
+
+    def record(self) -> dict[str, object]:
+        """Serialize without snippets, ANSI formatting or terminal links."""
+        data: dict[str, object] = {
+            "code": self.code,
+            "message": self.message,
+            "file": self.file,
+            "line": self.line,
+            "column": self.column,
+            "component": self.component,
+            "origin": self.origin,
+        }
+        if self.hint:
+            data["hint"] = self.hint
+        return data
+
+
+class Ownership:
+    """Index the component that supplied each compilation input."""
+
+    def __init__(self, sources: SourceList) -> None:
+        self.root = next(
+            (scope.component for scope in sources._top_scopes if scope.tops is None), None
+        )
+        self.files = {path: block.component for block in sources._order for path in block.files}
+        self.libraries = {path.resolve(): ref for path, ref in sources._library_owners}
+
+    def lookup(self, path: Path) -> tuple[str | None, Origin]:
+        ref = self.files.get(path) or self.libraries.get(path) or self.libraries.get(path.parent)
+        if ref is None:
+            return None, "local" if self.root is None else "unknown"
+        return str(ref), "local" if ref == self.root else "inherited"
+
+
+def compiler_issue(
+    compiled: CompiledInputs,
+    item: Diagnostic,
+    group: Group,
+    *,
+    rendered: str = "",
+    hint: str | None = None,
+) -> RtlDiagnostic:
+    """Read PySlang metadata directly, attributing headers to their primary input."""
+    code = str(item.code).removeprefix("DiagCode(").removesuffix(")")
+    message = compiled.driver.diagEngine.formatMessage(item)
+    manager = compiled.driver.sourceManager
+    if not item.location or not manager.getLineNumber(item.location):
+        return RtlDiagnostic(group, code, message, rendered=rendered, hint=hint)
+    loc = manager.getFileLoc(item.location)
+    path = manager.getFullPath(loc.buffer)
+    owner = compiled.location(item.location)
+    component, origin = compiled.ownership.lookup(owner.owner if owner else path)
+    return RtlDiagnostic(
+        group,
+        code,
+        message,
+        str(path),
+        manager.getLineNumber(loc),
+        manager.getColumnNumber(loc),
+        component,
+        origin,
+        hint,
+        rendered,
+    )
+
+
+@dataclass
+class Counts:
+    errors: int = 0
+    warnings: int = 0
+
+    def add(self, issue: RtlDiagnostic) -> None:
+        if issue.severity == "error":
+            self.errors += 1
+        else:
+            self.warnings += 1
+
+    def record(self) -> dict[str, int]:
+        return {"errors": self.errors, "warnings": self.warnings}
+
+
+class Rollup:
+    """Count all occurrences before any display limits are applied."""
+
+    def __init__(self, issues: Iterable[RtlDiagnostic]) -> None:
+        self.total = Counts()
+        self.origins = {name: Counts() for name in ("local", "inherited", "unknown")}
+        self.components: dict[tuple[str | None, Origin], Counts] = {}
+        self.causes: Counter[tuple[str, str, str]] = Counter()
+        for issue in issues:
+            self.total.add(issue)
+            self.origins[issue.origin].add(issue)
+            self.components.setdefault((issue.component, issue.origin), Counts()).add(issue)
+            # Width and type warnings often differ only in operands. Summarize them by code.
+            message = "" if issue.group == "design_warnings" else issue.message
+            self.causes[issue.severity, issue.code, message] += 1
+
+    def record(self) -> dict[str, object]:
+        return {
+            **self.total.record(),
+            "by_origin": {key: counts.record() for key, counts in self.origins.items()},
+            "by_component": [
+                {"component": ref, "origin": origin, **counts.record()}
+                for (ref, origin), counts in self.components.items()
+            ],
+            "by_cause": [
+                {"severity": severity, "code": code, "message": message or None, "count": count}
+                for (severity, code, message), count in self.causes.most_common()
+            ],
+        }

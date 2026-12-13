@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -10,9 +11,10 @@ from shlex import join
 from typing import TYPE_CHECKING
 
 from ....api.errors import InvalidPackage
-from ...log_sections import section, source_location
+from ...log_sections import item_limit, section, source_location
 from ..run_report import decisions
 from . import debug
+from .diagnostics import Ownership, compiler_issue
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
@@ -28,8 +30,35 @@ if TYPE_CHECKING:
 log = logging.getLogger("vectra.api.single_unit")
 
 
-def raw_errors(compiled: CompiledInputs) -> tuple[str, ...]:
-    return tuple(sorted(format_diagnostics(compiled.driver, _error_diagnostics(compiled.model))))
+def _error_records(
+    compiled: CompiledInputs,
+) -> tuple[Counter[str], dict[str, Diagnostic]]:
+    pairs = format_diagnostics(compiled.driver, _error_diagnostics(compiled.model))
+    return Counter(text for _, text in pairs), {text: item for item, text in pairs}
+
+
+def _difference(
+    compiled: CompiledInputs, items: dict[str, Diagnostic], counts: Counter[str]
+) -> dict[str, object]:
+    records = []
+    for text, count in counts.most_common(item_limit()):
+        item = compiler_issue(compiled, items[text], "design_errors")
+        records.append({"count": count, **item.record()})
+    return {"total": counts.total(), "examples": records}
+
+
+def error_change(original: CompiledInputs, trial: CompiledInputs) -> str | None:
+    """Compare unfiltered messages with multiplicity. Bound only the diagnostic preview."""
+    before, old = _error_records(original)
+    after, new = _error_records(trial)
+    if before == after:
+        return None
+    added = _difference(trial, new, after - before)
+    removed = _difference(original, old, before - after)
+    if trace := decisions.get():
+        trace.error_diffs.append({"added": added, "removed": removed})
+    log.debug("Narrowing changed PySlang errors: added=%s removed=%s", added, removed)
+    return f"changed PySlang errors (+{added['total']}, -{removed['total']})"
 
 
 def _parse_sources(arguments: list[str]) -> Driver:
@@ -150,11 +179,11 @@ def error_files(model: Compilation) -> set[Path]:
 
 def format_diagnostics(
     driver: Driver, errors: list[Diagnostic], *, hints: dict[SourceLocation, str] | None = None
-) -> tuple[str, ...]:
+) -> list[tuple[Diagnostic, str]]:
     from pyslang import DiagnosticEngine, DiagnosticSeverity, Diags, TextDiagnosticClient
 
     if not errors:
-        return ()
+        return []
     engine = DiagnosticEngine(driver.sourceManager)
     engine.setErrorLimit(0)
     engine.setSeverity(Diags.DuplicateDefinition, DiagnosticSeverity.Error)
@@ -166,9 +195,9 @@ def format_diagnostics(
         if message := client.getString().rstrip():
             if hints and item.location in hints:
                 message += "\n" + hints[item.location]
-            messages.append(message)
+            messages.append((item, message))
         client.clear()
-    return tuple(messages)
+    return messages
 
 
 def _unknown_module(item: Diagnostic) -> str | None:
@@ -367,6 +396,10 @@ class CompiledInputs:
     owners: dict[Path, Path]
     buffers: list[BufferID]
     sources: SourceList
+
+    @cached_property
+    def ownership(self) -> Ownership:
+        return Ownership(self.sources)
 
     def top_declarations(self, requested: set[str]) -> dict[str, set[Path]]:
         """Index active module and program names by the input that introduced them."""

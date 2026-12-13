@@ -198,7 +198,9 @@ def test_limits_only_shorten_displayed_errors(tmp_path: Path) -> None:
     assert "(+1 more errors)" in result.stderr
     unit = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
     assert unit["status"] == "failed"
-    assert len(unit["diagnostics"]) == 2
+    assert len(unit["order_errors"]) == unit["rollup"]["errors"] == 2
+    assert unit["unused_analysis"] == {"status": "skipped", "reason": "compilation_errors"}
+    assert "unused_files" not in unit
     assert (
         unit["output_files"]
         == yaml.safe_load((tmp_path / "compile-inputs.yaml").read_text())["files"]
@@ -210,7 +212,7 @@ def test_limits_only_shorten_displayed_errors(tmp_path: Path) -> None:
     source_list(catalog, recipe, config=VectraConfig.load(config))
     prepared = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
     assert prepared["status"] == "prepared"
-    assert prepared["diagnostics"] == unit["diagnostics"]
+    assert prepared["order_errors"] == unit["order_errors"]
     # A manually ordered library without tops needs no PySlang validation.
     (path.parent / "sources.yaml").write_text(
         "filesets: {rtl: {add: [.]}}\ntargets: {default: {filesets: [rtl]}}\n"
@@ -227,7 +229,8 @@ def test_limits_only_shorten_displayed_errors(tmp_path: Path) -> None:
     )
     unit = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
     assert unit["status"] == "prepared"
-    assert unit["diagnostics"] == []
+    assert unit["rollup"]["errors"] == 0
+    assert unit["unused_analysis"] == {"status": "skipped", "reason": "no_top"}
     assert unit["timings_ms"] == {}
     assert unit["package_detection"] == "literal"
     assert unit["package_moves"] == []
@@ -497,7 +500,7 @@ def test_report_replaces_previous_success_on_input_errors(tmp_path: Path) -> Non
     assert "Moving packages changes active syntax" in result.stderr
     unit = yaml.safe_load(report.read_text())
     assert unit["status"] == "failed" and unit["order_warnings"]
-    assert "No RTL declarations" in unit["order_errors"][0]
+    assert "No RTL declarations" in unit["order_errors"][0]["message"]
     (root / "pp.sv").write_text('`include "missing.svh"\n')
     result = CliRunner().invoke(app, args)
     assert result.exit_code == 1
@@ -507,7 +510,12 @@ def test_report_replaces_previous_success_on_input_errors(tmp_path: Path) -> Non
     assert CliRunner().invoke(app, args).exit_code == 1
     for name in ("single-unit", "compile-inputs"):
         failed = yaml.safe_load((tmp_path / f"{name}.yaml").read_text())
-        assert failed["status"] == "failed" and "pp.sv" in failed["diagnostics"][0]
+        assert failed["status"] == "failed"
+        if name == "single-unit":
+            assert "pp.sv" in failed["order_errors"][0]["message"]
+            assert failed["rollup"]["errors"] == 1
+        else:
+            assert "pp.sv" in failed["diagnostics"][0]
 
 
 def test_compilation_mode_survives_package_moves_and_narrowing(tmp_path: Path) -> None:
@@ -542,4 +550,106 @@ def test_compilation_mode_survives_package_moves_and_narrowing(tmp_path: Path) -
     assert yaml.safe_load((tmp_path / "compile-inputs.yaml").read_text())["single_unit"] is False
     report = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
     assert report["options"] == {"ordering": "packages", "narrow": True, "single_unit": False}
-    assert not report["diagnostics"]
+    assert report["rollup"]["errors"] == 0
+    assert report["unused_analysis"]["status"] == "completed"
+
+
+def test_reduction_error_diff_has_bounded_examples(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    path = write_rtl_recipe(tmp_path / "project", Ref("demo.diff/1.0"))
+    write_files(
+        path.parent,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
+            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
+            "top.sv": "module top; endmodule\n",
+            "broken.sv": "module unused; int a = ; int b = ; endmodule\n",
+        },
+    )
+    config = VectraConfig.model_validate(
+        {
+            "narrow": True,
+            "reports": {"single_unit": True, "directory": tmp_path},
+            "diagnostics": {"max_items": 1},
+        }
+    )
+    inputs = source_list(catalog, locked_recipe(catalog, path), config=config)
+    assert len(inputs.files) == 2
+    report = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
+    assert "changed PySlang errors" in report["reduction_fallback"]
+    (diff,) = report["reduction_error_diffs"]
+    assert diff["added"] == {"total": 0, "examples": []}
+    assert diff["removed"]["total"] == 2
+    (example,) = diff["removed"]["examples"]
+    assert example["file"] == str(path.parent / "broken.sv")
+    assert example["code"] == "ExpectedExpression"
+    assert example["component"] == "demo.diff/1.0"
+
+
+def test_report_keeps_move_warning_even_when_console_is_quiet(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    path = write_rtl_recipe(tmp_path / "project", Ref("demo.moved/1.0"))
+    write_files(
+        path.parent,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
+            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
+            "define.sv": "`define WIDTH 4\n",
+            "words.sv": "package words; typedef logic [`WIDTH:0] word_t; endpackage\n",
+            "top.sv": "module top; endmodule\n",
+        },
+    )
+    config = VectraConfig.model_validate(
+        {
+            "log_level": "quiet",
+            "reports": {"single_unit": True, "directory": tmp_path},
+        }
+    )
+    source_list(catalog, locked_recipe(catalog, path), config=config)
+    report = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
+    issue = next(e for e in report["order_warnings"] if e["code"] == "MacroBecameUndefined")
+    assert issue["file"] == str(path.parent / "words.sv")
+    assert issue["component"] == "demo.moved/1.0"
+    assert "WIDTH" in issue["message"] and "defined later" in issue["hint"]
+
+
+def test_design_warning_display_is_bounded_but_totals_are_complete(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    path = write_rtl_recipe(tmp_path / "project", Ref("demo.widths/1.0"))
+    write_files(
+        path.parent,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
+            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
+            "top.sv": "module top; logic [3:0] a,b; logic [7:0] c;"
+            " assign a=c; assign b=c; endmodule\n",
+        },
+    )
+    locked_recipe(catalog, path)
+    app = typer.Typer()
+
+    @app.callback()
+    def configure(settings: ConfigOption = None) -> None:
+        pass
+
+    add_check_single_unit_command(app, catalog_factory=lambda _: catalog)
+    cfg = tmp_path / "vectra.yaml"
+    args = ["--config", str(cfg), "check-single-unit", "--recipe", str(path)]
+    config = (
+        f"reports: {{single_unit: true, directory: {tmp_path}}}\ndiagnostics: {{max_items: 1}}\n"
+    )
+    cfg.write_text(config)
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0 and "truncates" not in result.stderr
+    assert "Summary  errors=0  warnings=2" in result.stderr
+    unit = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
+    assert unit["rollup"]["warnings"] == 2
+    assert unit["design_warnings_omitted"] == len(unit["design_warnings"]) == 1
+    assert unit["unused_analysis"]["status"] == "completed" and not unit["unused_files"]
+    cfg.write_text(config + "log_level: debug\n")
+    debug = CliRunner().invoke(app, args)
+    assert debug.exit_code == 0 and "truncates" in debug.stderr
+    full = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
+    assert full["rollup"] == unit["rollup"]
+    assert full["design_warnings_omitted"] == 0
+    assert len(full["design_warnings"]) == 2

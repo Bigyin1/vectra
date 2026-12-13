@@ -84,7 +84,7 @@ summaries stay at the outer level.
 
 During source generation, [package order warnings](single-unit.md#sort-packages-only)
 go to stderr at `warning` (default), `status` and `debug`. Use `quiet` to
-suppress them. Run `check-single-unit` for full diagnostics.
+suppress them. Run `check-single-unit` for grouped diagnostics.
 
 By default, when logging to a file, Vectra formats RTL source locations in the log and
 stderr as local file links. In VS Code, Cmd+click on macOS or Ctrl+click on
@@ -185,9 +185,30 @@ directories for concurrent runs.
 Source generation records `prepared` in `single-unit.yaml`, even when
 PySlang produced no diagnostics. Only a successful `check-single-unit`
 records `passed`. A failed check records `failed` and preserves the list for
-inspection. The report separates `order_errors`, `design_errors`,
-`order_warnings` and `design_warnings`. It lists unused candidates in
-`unused_files`, `unused_vlibs` and `unused_incdirs` when available.
+inspection.
+
+- `rollup` counts all errors and warnings by origin, component and cause before
+  display limits. A cause groups matching severity, code and message across
+  locations. Design warnings group by code alone. This is a frequency summary,
+  so one underlying problem can still contribute multiple diagnostics.
+- Read `order_errors`, `design_errors`, `order_warnings` and `design_warnings`
+  as lists of records. These replace the old flat `diagnostics` list in
+  `single-unit.yaml`. Each record has `code`, `message`, `file`, `line`, `column`,
+  `component`, `origin` and an optional `hint`. Locations are one-based when
+  known. Headers belong to the component compiling the including input.
+  `local` denotes the root, `inherited` a dependency, and `unknown` an
+  unattributed issue. Unavailable fields are null.
+- Package move warnings are recorded even with quiet logging. Design warnings
+  show up to `diagnostics.max_items` examples and a `design_warnings_omitted`
+  count. Debug mode writes all design warnings to YAML.
+- `unused_analysis.status` is `completed` or `skipped`. A skipped analysis
+  records a reason and omits the candidate lists. A completed analysis
+  reports `unused_files`, `unused_vlibs` and `unused_incdirs`, possibly empty.
+- `reduction_error_diffs` lists trials that changed raw PySlang errors, even
+  if a subsequent trial succeeded. Each entry has `added` and `removed` totals
+  with up to `diagnostics.max_items` examples per side. `reduction_fallback`
+  explains a final rollback.
+
 `removed_files`, `removed_vlibs` and `removed_incdirs` show what narrowing
 actually removed.
 
@@ -218,8 +239,7 @@ Use these fields to investigate a run.
 If preparation fails before a list is available, `compile-inputs.yaml`
 contains a failed status and diagnostics. A recipe, graph or manifest
 resolution failure replaces the enabled reports in the report directory
-with the same failure summary. Reports may contain absolute paths, defines
-and source excerpts. Review them before sharing.
+with a failure summary. Reports may contain absolute paths and defines. Review them before sharing.
 
 ## Recipe commands
 
@@ -283,7 +303,11 @@ Unused candidates go to stdout on success. Diagnostics go to stderr in separate 
   and keeps the sorted list.
 - **Design** covers issues such as assignment width and type mismatches.
 
-Warnings alone return status 0. Errors in either group return status 1.
+The check groups details by component and cause, shows one example per group
+and ends stderr with counts by origin and component plus repeated errors.
+Design warnings appear as a count by default. Select `--log-level debug`
+before the command to see details. Console warning previews respect
+`diagnostics.max_items`. Warnings alone return status 0. Errors return status 1.
 `validate_single_unit(inputs)` and the CLI both check package declaration order
 and group diagnostics by category. Register `add_check_single_unit_command` in
 any Typer flow. See [validation rules](single-unit.md#validate-a-list) for

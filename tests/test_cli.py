@@ -301,7 +301,7 @@ targets:
     library = invoke("compile-inputs")
     assert library.exit_code == 0
     assert yaml.safe_load(library.stdout)["tops"] == []
-    assert yaml.safe_load((tmp_path / "single-unit.yaml").read_text())["diagnostics"] == []
+    assert yaml.safe_load((tmp_path / "single-unit.yaml").read_text())["rollup"]["errors"] == 0
     no_top = invoke("check-single-unit")
     assert no_top.exit_code == 1
     assert "requires a top" in no_top.stderr and "sources.yaml" in no_top.stderr
@@ -744,7 +744,7 @@ def test_check_groups_late_import_and_design_diagnostics(tmp_path: Path) -> None
         ["defs.sv"],
     )
     assert result.exit_code == 1, (result.output, result.exception)
-    assert "Design warnings" in result.stderr and "truncates" in result.stderr
+    assert "Design warnings" in result.stderr and "truncates" not in result.stderr
     order, design = result.stderr.split("Design errors")
     assert "File order and input errors" in order and "before its declaration" in order
     assert "undeclared identifier 'not_declared'" in design
@@ -768,7 +768,7 @@ def test_check_warns_about_move_and_width_without_failing(tmp_path: Path) -> Non
     assert "File order and input warnings" in order
     assert "changed compiler settings for package words" in order
     assert "timescale from 1ps / 1ps to 1ns / 1ps" in order
-    assert "truncates" in design
+    assert "truncates" not in design and "debug" in design
 
 
 def test_check_explains_same_input_and_included_declarations(tmp_path: Path) -> None:

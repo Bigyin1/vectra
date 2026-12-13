@@ -12,8 +12,10 @@ from urllib.parse import quote
 
 import yaml  # type: ignore[import-untyped]
 
+from ...api.config import LogLevel
 from ...api.errors import SingleUnitCheckError
 from .report import source_list_yaml
+from .single_unit.diagnostics import RtlDiagnostic
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -35,6 +37,7 @@ class Decisions:
     incdir_usage: dict[str, str] = field(default_factory=dict)
     suppressed: dict[str, str] = field(default_factory=dict)
     reduction_fallback: str | None = None
+    error_diffs: list[dict[str, object]] = field(default_factory=list)
 
     def record_incdirs(
         self, directories: dict[Path, Path], roots: set[Path | None], omitted: set[Path | None]
@@ -141,7 +144,6 @@ class _Run:
     elapsed_ms: float = 0.0
 
     def summary(self, trace: Decisions) -> dict[str, object]:
-        report = trace.report
         data: dict[str, object] = {
             "elapsed_ms": self.elapsed_ms,
             "timings_ms": {name: round(ms, 3) for name, ms in trace.timings.items()},
@@ -155,16 +157,9 @@ class _Run:
             "includes": trace.includes,
             "incdir_usage": trace.incdir_usage
             or dict.fromkeys(map(str, self.inputs.incdirs), "not_analyzed"),
-            "order_errors": list(report.order_errors) if report else [],
-            "design_errors": list(report.design_errors) if report else [],
-            "order_warnings": list(report.order_warnings) if report else [],
-            "design_warnings": list(report.design_warnings) if report else [],
             "suppressed_modules": trace.suppressed,
-            "diagnostics": list(self.errors or (report.diagnostics if report else ())),
+            "reduction_error_diffs": trace.error_diffs,
             "reduction_fallback": trace.reduction_fallback,
-            "unused_files": list(map(str, report.unused_files)) if report else [],
-            "unused_vlibs": list(map(str, report.unused_vlibs)) if report else [],
-            "unused_incdirs": list(map(str, report.unused_incdirs)) if report else [],
         }
         if self.output is not None:
             data.update(
@@ -177,6 +172,39 @@ class _Run:
                 removed_incdirs=_difference(self.inputs.incdirs, self.output.incdirs),
             )
         return data
+
+
+def _diagnostic_fields(
+    report: SingleUnitReport | None,
+    errors: tuple[str, ...] = (),
+    *,
+    warning_limit: int | None = None,
+) -> dict[str, object]:
+    from .single_unit.reduction import SingleUnitReport
+
+    if report is None or (errors and not report.diagnostics):
+        report = SingleUnitReport(
+            issues=tuple(RtlDiagnostic("order_errors", "InputError", msg) for msg in errors),
+            unused_skipped_reason="input_error" if errors else "no_top",
+        )
+    reason = report.unused_skipped_reason
+    result: dict[str, object] = {
+        "rollup": report.rollup,
+        "unused_analysis": {"status": "skipped" if reason else "completed", "reason": reason},
+    }
+    for group in ("order_errors", "design_errors", "order_warnings"):
+        result[group] = [i.record() for i in report.issues if i.group == group]
+    warnings = [i for i in report.issues if i.group == "design_warnings"]
+    shown = warnings[:warning_limit]
+    result["design_warnings"] = [i.record() for i in shown]
+    result["design_warnings_omitted"] = len(warnings) - len(shown)
+    if not reason:
+        result.update(
+            unused_files=list(map(str, report.unused_files)),
+            unused_vlibs=list(map(str, report.unused_vlibs)),
+            unused_incdirs=list(map(str, report.unused_incdirs)),
+        )
+    return result
 
 
 @contextmanager
@@ -194,7 +222,12 @@ def report_resolution_errors(config: VectraConfig) -> Iterator[None]:
         ):
             if enabled:
                 directory.mkdir(parents=True, exist_ok=True)
-                _dump(directory / filename, {"status": "failed", "diagnostics": [str(error)]})
+                details = (
+                    _diagnostic_fields(None, (str(error),))
+                    if filename == "single-unit.yaml"
+                    else {"diagnostics": [str(error)]}
+                )
+                _dump(directory / filename, {"status": "failed", **details})
         raise
 
 
@@ -221,6 +254,13 @@ def report_run(
                 directory / "single-unit.yaml",
                 {
                     "status": "failed" if run.errors else status,
+                    **_diagnostic_fields(
+                        trace.report,
+                        run.errors,
+                        warning_limit=None
+                        if config.log_level == LogLevel.DEBUG
+                        else config.diagnostics.max_items,
+                    ),
                     "target": inputs.target,
                     "tops": list(inputs.tops),
                     "auto_incdirs": config.auto_incdirs,

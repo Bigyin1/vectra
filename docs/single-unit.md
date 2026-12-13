@@ -105,10 +105,13 @@ groups file-order and input problems separately from design diagnostics.
 
 In Python, `report = validate_single_unit(inputs)` checks the supplied order.
 Missing or invalid roots raise `InvalidPackage` before design diagnostics.
-Inspect `report.order_errors`, `report.design_errors`, `report.order_warnings`
-and `report.design_warnings`. `report.diagnostics` combines both error groups.
-`report.unused_files`, `report.unused_vlibs` and `report.unused_incdirs` list
-candidates for the selected tops.
+Use `report.issues` for typed diagnostics and `report.rollup` for counts.
+For example, `issue.code`, `issue.component` and `issue.origin` are available
+without parsing compiler output. The four error and warning properties still
+return rendered text. `report.diagnostics` combines both error groups.
+Check `report.unused_skipped_reason` before using `report.unused_files`,
+`report.unused_vlibs` and `report.unused_incdirs`. See the
+[report fields](cli.md#resolution-reports) for the corresponding YAML.
 
 A missing module is allowed if it is a known black box or belongs to an
 unselected File Set. Explicitly excluding a required module with `exclude`

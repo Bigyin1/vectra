@@ -230,6 +230,9 @@ def _merge_sources(
         excluded_files=tuple(excluded),
         _omitted_filesets=tuple(item for block in blocks for item in block._omitted_filesets),
         _order=_merge_source_order(blocks),
+        _library_owners=tuple(
+            (path, ref) for ref, block in resolved.items() for path in block.vlibs
+        ),
         _top_scopes=tuple(
             _TopScope(ref, block.target, block.files, None if ref == root else block.tops)
             for ref, block in resolved.items()

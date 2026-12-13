@@ -11,7 +11,7 @@ from typing import Annotated, TextIO, cast
 import typer
 from rich.console import Console
 
-from .._internal.log_sections import cli_message, diagnostic_settings, log_to_file, source_location
+from .._internal.log_sections import cli_message, diagnostic_settings, log_to_file
 from .._internal.rtl.report import source_list_yaml
 from .._internal.rtl.run_report import report_resolution_errors
 from .._internal.rtl.single_unit.reduction import check_report
@@ -26,8 +26,9 @@ from ..api.errors import CatalogError, InvalidPackage
 from ..api.recipes import RtlRecipe
 from ..api.records import Ref
 from ..api.rtl import BuildContext, source_list
-from ..api.single_unit import SingleUnitReport
+from ..api.single_unit import RtlDiagnostic, SingleUnitReport
 from ..api.workspace import Workspace
+from ._check import show_check
 from ._completion import (
     RtlTarget,
     RtlTop,
@@ -365,44 +366,43 @@ def add_check_single_unit_command(
         exclude_macros: _ExcludeMacros = False,
     ) -> None:
         """Check file order and design diagnostics in the configured mode before narrowing."""
-        with _command_errors():
-            config = vectra_config(ctx)
+        config = vectra_config(ctx)
+        with _check_output(config):
             with report_resolution_errors(config):
                 catalog = catalog_factory(ctx)
                 recipe = _rtl_recipe(catalog, path)
                 context = context_factory(ctx)
-            token = check_report.set(partial(_report_single_unit, single_unit=config.single_unit))
-            try:
-                source_list(
-                    catalog,
-                    recipe,
-                    top,
-                    target=target,
-                    context=context,
-                    exclude_macros=exclude_macros,
-                    config=config,
+            source_list(
+                catalog,
+                recipe,
+                top,
+                target=target,
+                context=context,
+                exclude_macros=exclude_macros,
+                config=config,
+            )
+
+
+@contextmanager
+def _check_output(config: VectraConfig) -> Iterator[None]:
+    reports: list[SingleUnitReport] = []
+    token = check_report.set(reports.append)
+    try:
+        yield
+    except (CatalogError, OSError, ValueError, TypeError) as error:
+        if not reports or not reports[-1].diagnostics:
+            reports.append(
+                SingleUnitReport(
+                    issues=(RtlDiagnostic("order_errors", "InputError", str(error)),),
+                    unused_skipped_reason="input_error",
                 )
-            finally:
-                check_report.reset(token)
-
-
-def _report_single_unit(report: SingleUnitReport, *, single_unit: bool) -> None:
-    for label, warnings in (
-        ("File order and input warnings", report.order_warnings),
-        ("Design warnings", report.design_warnings),
-    ):
-        if warnings:
-            typer.echo("\n".join((label, *warnings)), err=True)
+            )
+    finally:
+        check_report.reset(token)
+    report = reports[-1]
+    show_check(report, single_unit=config.single_unit, verbose=config.log_level == LogLevel.DEBUG)
     if report.diagnostics:
-        return
-    typer.echo("Single-unit compilation passed" if single_unit else "Multi-unit compilation passed")
-    for label, paths in (
-        ("source", report.unused_files),
-        ("Verilog library", report.unused_vlibs),
-        ("include directory", report.unused_incdirs),
-    ):
-        for path in paths:
-            typer.echo(f"Unused {label}: {source_location(path)}")
+        raise typer.Exit(1)
 
 
 def add_tree_command(
