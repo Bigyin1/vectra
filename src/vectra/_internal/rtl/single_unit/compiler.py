@@ -56,7 +56,9 @@ def error_change(original: CompiledInputs, trial: CompiledInputs) -> str | None:
     added = _difference(trial, new, after - before)
     removed = _difference(original, old, before - after)
     if trace := decisions.get():
-        trace.error_diffs.append({"added": added, "removed": removed})
+        trace.error_diffs.append(
+            {"attempt": len(trace.attempts) + 1, "added": added, "removed": removed}
+        )
     log.debug("Narrowing changed PySlang errors: added=%s removed=%s", added, removed)
     return f"changed PySlang errors (+{added['total']}, -{removed['total']})"
 

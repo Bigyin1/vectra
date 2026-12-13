@@ -9,6 +9,7 @@ from typer.testing import CliRunner
 
 from tests.fixture_git import git_repository, git_upstream, write_files
 from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
+from tests.operation_trace import trace_operations
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
 from vectra.api.errors import InvalidPackage
@@ -326,3 +327,29 @@ def test_workspace_dependencies_use_their_own_testbench_patterns(
     (library / "lib_bench.sv").write_text("module renamed; endmodule\n")
     with pytest.raises(InvalidPackage, match=r"No RTL declarations for 'lib_bench'.*ip\.library"):
         source_list(catalog, recipe, target="sim")
+
+
+def test_progress_does_not_resolve_workspace_twice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = _workspace(tmp_path, monkeypatch)
+    write_files(
+        tmp_path / "library", {"sources.yaml": _FILES, "leaf.sv": _LEAF, "width.sv": _WIDTHS}
+    )
+    path = write_rtl_recipe(tmp_path / "root", Ref("ip.top/1.0"), _LIB)
+    write_files(path.parent, {"sources.yaml": _FILES, "top.sv": _TOP})
+    locked_recipe(catalog, path)
+    cfg = tmp_path / "vectra.yaml"
+    args = ["--config", str(cfg), "compile-inputs", "top", "--recipe", str(path)]
+    app = _cli(catalog)
+    outputs = set()
+    for level in ("warning", "status", "debug"):
+        cfg.write_text(f"log_level: {level}\nnarrow: true\n")
+        with trace_operations() as trace:
+            result = CliRunner().invoke(app, args, env={"CONAN_LOG_LEVEL": "quiet"})
+        assert result.exit_code == 0, result.stderr
+        assert [command[:2] for command in trace.commands] == [("graph", "info")]
+        assert trace.recipe_reads == 1
+        assert ("workspace=1, packaged=0" in result.stderr) is (level != "warning")
+        outputs.add(result.stdout)
+    assert len(outputs) == 1

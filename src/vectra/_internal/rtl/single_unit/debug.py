@@ -167,15 +167,16 @@ def package_moves(before: tuple[Path, ...], ordered: SourceList) -> None:
     if trace is not None:
         trace.packages_before = len(ordered.package_files)
     logging_moves = log.isEnabledFor(logging.DEBUG)
-    if (trace is None and not logging_moves) or before == ordered.files:
+    if trace is None and not log.isEnabledFor(logging.INFO):
         return
-    moves = list(_moves(before, ordered))
+    moves = [] if before == ordered.files else list(_moves(before, ordered))
+    log.info("Package files=%d, moved=%d", len(ordered.package_files), len(moves))
     if trace is not None:
         trace.package_moves = [
             {"file": str(path), "from": old, "to": new, "reason": reason}
             for path, old, new, reason in moves
         ]
-    if logging_moves:
+    if logging_moves and moves:
         listing(
             "Package moves",
             [

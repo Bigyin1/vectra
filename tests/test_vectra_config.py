@@ -130,6 +130,7 @@ targets:
         assert datetime.fromisoformat(snapshot["started_at"]).tzinfo == timezone.utc
     assert tree["packages"][tree["root"]]["options"] == {"tracks": "7"}
     assert unit["status"] == "prepared"
+    assert unit["narrowing"]["status"] == "accepted"
     assert unit["timescale"] == inputs["timescale"] == sources.timescale == "10ns/1ps"
     assert unit["output_files"] == inputs["files"] == list(map(str, sources.files))
     assert "constraints" not in unit
@@ -201,7 +202,7 @@ def test_limits_only_shorten_displayed_errors(tmp_path: Path) -> None:
         app, ["--config", str(config), "check-single-unit", "--recipe", str(path)]
     )
     assert result.exit_code == 1
-    assert "(+1 more errors)" in result.stderr
+    assert "(+1 more error group)" in result.stderr
     unit = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
     assert unit["status"] == "failed"
     assert len(unit["order_errors"]) == unit["rollup"]["errors"] == 2
@@ -239,6 +240,7 @@ def test_limits_only_shorten_displayed_errors(tmp_path: Path) -> None:
     assert unit["rollup"]["errors"] == 0
     assert unit["unused_analysis"] == {"status": "skipped", "reason": "no_top"}
     assert unit["timings_ms"] == {}
+    assert unit["narrowing"] == {"status": "skipped", "attempts": []}
     assert unit["package_detection"] == "literal"
     assert unit["package_moves"] == []
 
@@ -594,6 +596,8 @@ def test_reduction_error_diff_has_bounded_examples(tmp_path: Path) -> None:
     inputs = source_list(catalog, locked_recipe(catalog, path), config=config)
     assert len(inputs.files) == 2
     report = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
+    assert report["narrowing"]["status"] == "rolled_back"
+    assert report["narrowing"]["attempts"][0]["reason"] == report["reduction_fallback"]
     assert "changed PySlang errors" in report["reduction_fallback"]
     (diff,) = report["reduction_error_diffs"]
     assert diff["added"] == {"total": 0, "examples": []}

@@ -6,6 +6,7 @@ import logging
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from time import perf_counter
 from typing import TYPE_CHECKING
 
 from ....api.errors import InvalidPackage, SingleUnitCheckError
@@ -215,7 +216,17 @@ def finish_check(
         sources = _diagnose(sources, compiled, original, check_selection=check_selection)
     if narrow and not check_report.get():
         with timed("narrowing"), debug.operation("narrow_single_unit", sources):
-            return _narrow_checked(sources, compiled)
+            result = _narrow_checked(sources, compiled)
+        log.info(
+            "Narrowing result: files=%d -> %d, incdirs=%d -> %d, vlibs=%d -> %d",
+            len(sources.files),
+            len(result.files),
+            len(sources.incdirs),
+            len(result.incdirs),
+            len(sources.vlibs),
+            len(result.vlibs),
+        )
+        return result
     return sources
 
 
@@ -237,7 +248,7 @@ def _narrow_checked(sources: SourceList, compiled: CompiledInputs) -> SourceList
         return sources
     reduced, reason = _try_reduction(sources, compiled, report, unused)
     if reason and (retry := _retry_candidates(compiled, report)):
-        log.debug("First reduction %s. Retrying with independent source files only.", reason)
+        log.info("First reduction %s. Retrying with independent source files only.", reason)
         report = retry
         reduced, reason = _try_reduction(
             sources, compiled, report, {path.resolve() for path in report.unused_files}
@@ -274,6 +285,7 @@ def _record_candidates(candidates: SingleUnitReport) -> None:
 def _try_reduction(
     sources: SourceList, compiled: CompiledInputs, report: SingleUnitReport, unused: set[Path]
 ) -> tuple[SourceList, str | None]:
+    start = perf_counter()
     reduced = _without_unused(sources, report)
     with section(
         log,
@@ -282,7 +294,20 @@ def _try_reduction(
         len(reduced.vlibs),
         len(reduced.incdirs),
     ):
-        return reduced, _check_reduction(compiled, reduced, unused)
+        reason = _check_reduction(compiled, reduced, unused)
+    if trace := decisions.get():
+        trace.attempts.append(
+            {
+                "mode": "independent_files" if trace.attempts else "full",
+                "accepted": reason is None,
+                "reason": reason,
+                "elapsed_ms": round((perf_counter() - start) * 1000, 3),
+                "candidate_files": len(report.unused_files),
+                "candidate_vlibs": len(report.unused_vlibs),
+                "candidate_incdirs": len(report.unused_incdirs),
+            }
+        )
+    return reduced, reason
 
 
 def _retry_candidates(

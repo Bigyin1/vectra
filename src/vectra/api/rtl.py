@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
+from time import perf_counter
 from typing import TYPE_CHECKING
 
 from ._rtl_configuration import DEFAULT_TIMESCALE, BuildContext, RtlTarget
@@ -89,6 +90,7 @@ class SourceList:
     tool_cwd: Path | None = field(default_factory=Path.cwd, kw_only=True)
     timescale: str | None = field(default=DEFAULT_TIMESCALE, kw_only=True)
     _library_owners: tuple[tuple[Path, Ref], ...] = field(default=(), repr=False, compare=False)
+    _bench_tops: tuple[str, ...] = field(default=(), repr=False, compare=False, kw_only=True)
     _top_scopes: tuple[_TopScope, ...] = field(default=(), repr=False, compare=False)
     _order_warnings: tuple[RtlDiagnostic, ...] = field(default=(), repr=False, compare=False)
     _order: tuple[SourceOrderBlock, ...] = field(default=(), repr=False, compare=False)
@@ -308,16 +310,35 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
         if not settings.narrow and batch is None:
             common = _prepare_sources(inputs, settings, graph, batch)
             return {name: replace(common, tops=(name,)) for name in inputs.tops}
-        return {
-            name: _prepare_sources(
-                replace(inputs, tops=(name,)),
+        return _prepare_benches(inputs, settings, graph, batch)
+
+
+def _prepare_benches(
+    inputs: SourceList, settings: VectraConfig, graph: Graph, batch: ReportBatch | None
+) -> dict[str, SourceList]:
+    from .._internal.rtl.run_report import mark_skipped
+
+    benches = {}
+    try:
+        for index, name in enumerate(inputs.tops, 1):
+            if len(inputs.tops) > 1:
+                logging.getLogger(__name__).info(
+                    "Preparing testbench %d/%d: %s", index, len(inputs.tops), name
+                )
+            prepared = _prepare_sources(
+                replace(inputs, tops=(name,), _bench_tops=inputs.tops),
                 settings,
                 graph,
                 batch,
                 bench=name if len(inputs.tops) > 1 else None,
             )
-            for name in inputs.tops
-        }
+            benches[name] = replace(prepared, _bench_tops=())
+    except Exception:
+        if batch:
+            failed, *remaining = inputs.tops[len(benches) :]
+            mark_skipped(batch, settings.reports, tuple(remaining), failed)
+        raise
+    return benches
 
 
 @contextmanager
@@ -338,7 +359,13 @@ def _source_options(config: VectraConfig | None) -> Iterator[VectraConfig]:
                 settings.auto_incdirs,
                 settings.timescale,
             )
-        yield settings
+        start = perf_counter()
+        try:
+            yield settings
+        except Exception:
+            log.info("RTL resolution stopped after %.1f ms", (perf_counter() - start) * 1000)
+            raise
+        log.info("RTL inputs prepared in %.1f ms", (perf_counter() - start) * 1000)
 
 
 def _prepare_sources(

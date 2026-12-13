@@ -15,19 +15,25 @@ if TYPE_CHECKING:
     from ..api.single_unit import RtlDiagnostic, SingleUnitReport
 
 
-def _group(issues: list[RtlDiagnostic], *, verbose: bool) -> None:
+def _groups(issues: list[RtlDiagnostic]) -> list[list[RtlDiagnostic]]:
     groups: dict[tuple[str, str, str, str], list[RtlDiagnostic]] = defaultdict(list)
     for item in issues:
         key = (item.origin, item.component or "unattributed", item.code, item.message)
         groups[key].append(item)
+    return list(groups.values())
+
+
+def _show_groups(groups: list[list[RtlDiagnostic]], *, verbose: bool) -> None:
     previous = None
-    for (origin, component, code, _), items in sorted(groups.items()):
+    for items in sorted(groups, key=lambda group: (group[0].origin, group[0].component or "")):
+        first = items[0]
+        origin, component = first.origin, first.component or "unattributed"
         if previous != (origin, component):
             typer.echo(f"  {component} ({origin})", err=True)
             previous = (origin, component)
         count = f" x {len(items)}" if len(items) > 1 else ""
-        typer.echo(f"    {code}{count}", err=True)
-        for item in items if verbose else items[:1]:
+        typer.echo(f"    {first.code}{count}", err=True)
+        for item in items[: item_limit()] if verbose else items[:1]:
             typer.echo(indent(item.rendered or item.message, "      "), err=True)
 
 
@@ -44,14 +50,16 @@ def _details(report: SingleUnitReport, *, verbose: bool) -> None:
             typer.echo(f"{title} ({len(items)}). Use debug logging for details.", err=True)
             continue
         limit = errors if group.endswith("errors") else item_limit()
-        shown = items[:limit]
-        if shown:
+        groups = _groups(items)
+        shown = groups[:limit]
+        if groups:
             typer.echo(title, err=True)
-            _group(shown, verbose=verbose)
+            _show_groups(shown, verbose=verbose)
         if errors is not None and group.endswith("errors"):
             errors -= len(shown)
-        if len(items) > len(shown):
-            typer.echo(f"... (+{len(items) - len(shown)} more {items[0].severity}s)", err=True)
+        if omitted := len(groups) - len(shown):
+            noun = "group" if omitted == 1 else "groups"
+            typer.echo(f"  ... (+{omitted} more {items[0].severity} {noun})", err=True)
 
 
 def _repeated_errors(rollup: Rollup) -> None:

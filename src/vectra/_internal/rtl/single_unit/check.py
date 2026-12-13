@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
     from pyslang import Diagnostic, SourceLocation
 
+    from ....api.rtl import _TopScope
     from .compiler import CompiledInputs, InputLocation
 
 
@@ -174,6 +175,24 @@ def _owns_declaration(local: set[Path], owners: set[Path] | None) -> bool:
     return any(path.resolve() in resolved for path in local)
 
 
+def _missing_tops(
+    compiled: CompiledInputs, scope: _TopScope, active: dict[str, set[Path]]
+) -> list[str]:
+    sources = compiled.sources
+    names = sources.tops if scope.tops is None else scope.tops
+    local = set(scope.files)
+    missing = [repr(name) for name in names if not _owns_declaration(local, active.get(name))]
+    if not missing or scope.tops is not None or len(sources._bench_tops) <= 1:
+        return missing
+    # Reuse the current syntax trees to diagnose all missing benches without elaborating them.
+    declared = compiled.top_declarations(set(sources._bench_tops))
+    return [
+        repr(name)
+        for name in sources._bench_tops
+        if not _owns_declaration(local, declared.get(name))
+    ]
+
+
 def top_errors(compiled: CompiledInputs, *, strict: bool) -> tuple[RtlDiagnostic, ...]:
     """Check active local declarations. Only explicit checks require elaborated roots."""
     from ....api.rtl import _TopScope
@@ -186,10 +205,7 @@ def top_errors(compiled: CompiledInputs, *, strict: bool) -> tuple[RtlDiagnostic
     active = compiled.top_declarations(requested) if requested else {}
     errors = []
     for scope in scopes:
-        names = sources.tops if scope.tops is None else scope.tops
-        local = set(scope.files)
-        missing = [repr(name) for name in names if not _owns_declaration(local, active.get(name))]
-        if missing:
+        if missing := _missing_tops(compiled, scope, active):
             owner = f" of {scope.component}" if scope.component else ""
             errors.append(
                 RtlDiagnostic(

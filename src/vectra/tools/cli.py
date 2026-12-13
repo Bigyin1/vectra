@@ -13,7 +13,7 @@ from rich.console import Console
 
 from .._internal.log_sections import cli_message, diagnostic_settings, log_to_file
 from .._internal.rtl.report import source_list_yaml
-from .._internal.rtl.run_report import report_resolution_errors
+from .._internal.rtl.run_report import ReportWriteError, report_resolution_errors
 from .._internal.rtl.single_unit.reduction import check_report
 from ..api.catalog import Catalog
 from ..api.config import (
@@ -197,6 +197,9 @@ _CompileInputsOutput = Annotated[
 def _command_errors() -> Iterator[None]:
     try:
         yield
+    except ReportWriteError as error:
+        # The writer has already logged each failed destination.
+        raise typer.Exit(1) from error
     except (CatalogError, OSError, ValueError, TypeError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(1) from error
@@ -389,6 +392,15 @@ def _check_output(config: VectraConfig) -> Iterator[None]:
     token = check_report.set(reports.append)
     try:
         yield
+    except ReportWriteError as error:
+        # The writer already logged each path and cause. Keep the actual check result.
+        if reports:
+            show_check(
+                reports[-1],
+                single_unit=config.single_unit,
+                verbose=config.log_level == LogLevel.DEBUG,
+            )
+        raise typer.Exit(1) from error
     except (CatalogError, OSError, ValueError, TypeError) as error:
         if not reports or not reports[-1].diagnostics:
             reports.append(

@@ -16,14 +16,14 @@ from uuid import uuid4
 import yaml  # type: ignore[import-untyped]
 
 from ...api.config import LogLevel
-from ...api.errors import SingleUnitCheckError
+from ...api.errors import CatalogError, SingleUnitCheckError
 from .report import source_list_yaml
 from .single_unit.diagnostics import RtlDiagnostic
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from ...api.config import VectraConfig
+    from ...api.config import ReportOptions, VectraConfig
     from ...api.rtl import SourceList
     from ..dependency_graph import Graph
     from .single_unit.reduction import SingleUnitReport
@@ -40,7 +40,16 @@ class Decisions:
     incdir_usage: dict[str, str] = field(default_factory=dict)
     suppressed: dict[str, str] = field(default_factory=dict)
     reduction_fallback: str | None = None
+    attempts: list[dict[str, object]] = field(default_factory=list)
     error_diffs: list[dict[str, object]] = field(default_factory=list)
+
+    def narrowing(self) -> dict[str, object]:
+        status = "skipped"
+        if self.attempts:
+            status = "accepted" if self.attempts[-1]["accepted"] else "rolled_back"
+        elif "narrowing" in self.timings and self.report and not self.report.unused_skipped_reason:
+            status = "unchanged"
+        return {"status": status, "attempts": self.attempts}
 
     def record_incdirs(
         self, directories: dict[Path, Path], roots: set[Path | None], omitted: set[Path | None]
@@ -64,21 +73,40 @@ class Decisions:
             self.incdir_usage[str(path)] = reason
 
 
+log = logging.getLogger(__name__)
 decisions: ContextVar[Decisions | None] = ContextVar("rtl_decisions", default=None)
+
+
+_PHASES = {
+    "initial_compile": "Parsing RTL with PySlang",
+    "package_order": "Ordering packages",
+    "recompile": "Recompiling reordered inputs",
+    "diagnostics": "Analyzing RTL inputs",
+    "narrowing": "Narrowing RTL inputs",
+}
 
 
 @contextmanager
 def timed(phase: str) -> Iterator[None]:
-    """Accumulate elapsed time for phases that actually ran, including failed attempts."""
+    """Record phase times without enabling extra compiler analysis for logging."""
     trace = decisions.get()
-    if trace is None:
+    label = _PHASES.get(phase) if log.isEnabledFor(logging.INFO) else None
+    if trace is None and not label:
         yield
         return
+    if label:
+        log.info("%s...", label)
     start = perf_counter()
+    outcome = "stopped"
     try:
         yield
+        outcome = "completed"
     finally:
-        trace.timings[phase] = trace.timings.get(phase, 0.0) + (perf_counter() - start) * 1000
+        elapsed = (perf_counter() - start) * 1000
+        if trace is not None:
+            trace.timings[phase] = trace.timings.get(phase, 0.0) + elapsed
+        if label:
+            log.info("%s %s in %.1f ms", label, outcome, elapsed)
 
 
 def _source_groups(inputs: SourceList) -> list[dict[str, object]]:
@@ -133,14 +161,29 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
 
 
-@dataclass(frozen=True)
+class ReportWriteError(CatalogError):
+    """RTL preparation succeeded but a requested report could not be saved."""
+
+
+@dataclass
 class ReportBatch:
     """Identify snapshots from the same resolution, including all testbenches."""
 
     run_id: str = field(default_factory=lambda: uuid4().hex)
     started_at: str = field(default_factory=_utc_now)
+    failures: list[str] = field(default_factory=list)
 
     def write(self, path: Path, data: dict[str, object] | SourceList) -> None:
+        # Keep collecting diagnostics and sibling reports even if one destination fails.
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self._write(path, data)
+        except (OSError, yaml.YAMLError, UnicodeError) as error:
+            message = f"Cannot write RTL report {path} (run_id={self.run_id}): {error}"
+            self.failures.append(message)
+            log.error(message)
+
+    def _write(self, path: Path, data: dict[str, object] | SourceList) -> None:
         start = perf_counter()
         header: dict[str, object] = {
             "run_id": self.run_id,
@@ -155,7 +198,7 @@ class ReportBatch:
         with path.open("w", encoding="utf-8") as stream:
             yaml.safe_dump(header, stream, sort_keys=False, allow_unicode=True)
             stream.write(inputs)
-        logging.getLogger(__name__).info(
+        log.info(
             "Wrote RTL report %s (run_id=%s, %.1f ms)",
             path,
             self.run_id,
@@ -190,6 +233,7 @@ class _Run:
             "incdir_usage": trace.incdir_usage
             or dict.fromkeys(map(str, self.inputs.incdirs), "not_analyzed"),
             "suppressed_modules": trace.suppressed,
+            "narrowing": trace.narrowing(),
             "reduction_error_diffs": trace.error_diffs,
             "reduction_fallback": trace.reduction_fallback,
         }
@@ -250,21 +294,45 @@ def report_resolution_errors(config: VectraConfig) -> Iterator[ReportBatch | Non
     try:
         yield batch
     except Exception as error:
-        directory = reports.directory.expanduser()
-        for enabled, filename in (
-            (reports.single_unit, "single-unit.yaml"),
-            (reports.compile_inputs, "compile-inputs.yaml"),
-            (reports.dependency_tree, "dependency-tree.yaml"),
-        ):
-            if enabled:
-                directory.mkdir(parents=True, exist_ok=True)
-                details = (
-                    _diagnostic_fields(None, (str(error),))
-                    if filename == "single-unit.yaml"
-                    else {"diagnostics": [str(error)]}
-                )
-                batch.write(directory / filename, {"status": "failed", **details})
+        for filename in _filenames(reports):
+            details = (
+                _diagnostic_fields(None, (str(error),))
+                if filename == "single-unit.yaml"
+                else {"diagnostics": [str(error)]}
+            )
+            batch.write(reports.directory.expanduser() / filename, {"status": "failed", **details})
         raise
+
+
+def _filenames(reports: ReportOptions) -> Iterator[str]:
+    if reports.single_unit:
+        yield "single-unit.yaml"
+    if reports.compile_inputs:
+        yield "compile-inputs.yaml"
+    if reports.dependency_tree:
+        yield "dependency-tree.yaml"
+
+
+def _directory(reports: ReportOptions, bench: str | None) -> Path:
+    directory = reports.directory.expanduser()
+    if bench is not None:
+        directory /= "tb-" + quote(bench, safe="")
+    return directory
+
+
+def mark_skipped(
+    batch: ReportBatch, reports: ReportOptions, remaining: tuple[str, ...], failed: str
+) -> None:
+    """Replace results from older runs for benches omitted after a failure."""
+    for name in remaining:
+        marker: dict[str, object] = {
+            "status": "skipped",
+            "tops": [name],
+            "reason": "previous_failure",
+            "failed_top": failed,
+        }
+        for filename in _filenames(reports):
+            batch.write(_directory(reports, name) / filename, marker)
 
 
 @contextmanager
@@ -272,10 +340,7 @@ def report_run(
     config: VectraConfig, graph: Graph, inputs: SourceList, batch: ReportBatch, *, bench: str | None
 ) -> Iterator[_Run]:
     reports = config.reports
-    directory = reports.directory.expanduser()
-    if bench is not None:
-        directory /= "tb-" + quote(bench, safe="")
-    directory.mkdir(parents=True, exist_ok=True)
+    directory = _directory(reports, bench)
     if reports.dependency_tree:
         batch.write(directory / "dependency-tree.yaml", _tree(graph))
     run = _Run(inputs)
@@ -314,6 +379,9 @@ def report_run(
                 batch.write(path, {"status": "failed", "diagnostics": list(run.errors)})
             else:
                 batch.write(path, run.output)
+    # Only raise an I/O failure when there is no primary exception to preserve.
+    if batch.failures:
+        raise ReportWriteError("\n".join(batch.failures))
 
 
 @contextmanager

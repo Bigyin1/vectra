@@ -1,0 +1,201 @@
+"""CLI feedback under partial failures, retries and repeated diagnostics."""
+
+from pathlib import Path
+
+import pytest
+import typer
+import yaml  # type: ignore[import-untyped]
+from conan.api.output import ConanOutput  # type: ignore[import-untyped]
+from typer.testing import CliRunner, Result
+
+from tests.fixture_git import write_files
+from tests.helpers import locked_recipe, write_rtl_recipe
+from vectra._internal.client.output import conan_output
+from vectra.api.catalog import Catalog
+from vectra.api.config import VectraConfig
+from vectra.api.errors import InvalidPackage
+from vectra.api.recipes import RtlRecipe
+from vectra.api.records import Ref
+from vectra.api.rtl import testbench_sources as benches
+from vectra.testing.configuration import configured_home
+from vectra.tools.cli import (
+    ConfigOption,
+    LogFileOption,
+    LogLevelOption,
+    add_check_single_unit_command,
+    add_compile_inputs_command,
+)
+
+
+def _invoke(
+    root: Path, rtl: str, *, command: str = "check-single-unit", settings: str = "", add: str = "."
+) -> Result:
+    catalog = Catalog(configured_home(root / "conan"))
+    recipe = write_rtl_recipe(root / "project", Ref("demo.feedback/1.0"))
+    write_files(
+        recipe.parent,
+        {
+            "sources.yaml": f"filesets: {{rtl: {{add: [{add}]}}}}\n"
+            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
+            "top.sv": rtl,
+        },
+    )
+    locked_recipe(catalog, recipe)
+    cfg = root / "vectra.yaml"
+    cfg.write_text(
+        f"reports: {{single_unit: true, compile_inputs: true, directory: {root}/reports}}\n"
+        + settings
+    )
+    app = typer.Typer()
+
+    @app.callback()
+    def configure(config: ConfigOption = None) -> None:
+        pass
+
+    add_check_single_unit_command(app, catalog_factory=lambda _: catalog)
+    add_compile_inputs_command(app, catalog_factory=lambda _: catalog)
+    return CliRunner().invoke(app, ["--config", str(cfg), command, "--recipe", str(recipe)])
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_unwritable_report_preserves_the_check_result(tmp_path: Path, *, valid: bool) -> None:
+    reports = tmp_path / "reports"
+    (reports / "single-unit.yaml").mkdir(parents=True)
+    rtl = "module top; endmodule\n" if valid else "module top; missing u(); endmodule\n"
+    result = _invoke(tmp_path, rtl, settings="log_level: quiet\n")
+    assert result.exit_code == 1
+    assert "Cannot write RTL report" in result.stderr and "single-unit.yaml" in result.stderr
+    assert ("compilation failed" in result.stderr) is not valid
+    assert ("UnknownModule" in result.stderr) is not valid
+    assert ("compilation passed" in result.stdout) is valid
+    assert (reports / "compile-inputs.yaml").is_file()
+
+
+def test_compile_inputs_reports_a_failed_write_once(tmp_path: Path) -> None:
+    (tmp_path / "reports/compile-inputs.yaml").mkdir(parents=True)
+    result = _invoke(tmp_path, "module top; endmodule\n", command="compile-inputs")
+    assert result.exit_code == 1
+    assert result.stderr.count("Cannot write RTL report") == 1
+    assert "compilation failed" not in result.stderr
+    assert (
+        yaml.safe_load((tmp_path / "reports/single-unit.yaml").read_text())["status"] == "prepared"
+    )
+
+
+def test_unwritable_directory_preserves_resolution_error(tmp_path: Path) -> None:
+    (tmp_path / "reports").write_text("blocked")
+    result = _invoke(tmp_path, "module top; endmodule\n", add="missing.sv")
+    assert "Missing source path" in result.stderr and "missing.sv" in result.stderr
+    assert result.exit_code == 1
+    assert "Cannot write RTL report" in result.stderr
+
+
+def test_error_limit_counts_distinct_causes(tmp_path: Path) -> None:
+    result = _invoke(
+        tmp_path,
+        "module top; missing a(); missing b(); missing c(); missing d(); int x=bad; endmodule\n",
+        settings="diagnostics: {max_errors: 2}\n",
+    )
+    assert result.exit_code == 1
+    assert "UnknownModule x 4" in result.stderr
+    assert "UndeclaredIdentifier" in result.stderr
+    assert "Summary  errors=5" in result.stderr
+    assert "more error group" not in result.stderr
+
+
+def test_status_describes_retry_and_final_tool_inputs(tmp_path: Path) -> None:
+    write_files(
+        tmp_path / "project",
+        {
+            "broken.sv": "module broken; int a = ; endmodule\n",
+            "spare.sv": "module spare; endmodule\n",
+        },
+    )
+    result = _invoke(
+        tmp_path,
+        "module top; endmodule\n",
+        command="compile-inputs",
+        settings="log_level: status\nnarrow: true\n",
+    )
+    assert result.exit_code == 0, result.stderr
+    assert len(yaml.safe_load(result.stdout)["files"]) == 2
+    assert "workspace=0, packaged=0" in result.stderr
+    assert "Ordering packages" in result.stderr
+    assert "Retrying with independent" in result.stderr
+    assert "files=3 -> 2, incdirs=0 -> 0, vlibs=0 -> 0" in result.stderr
+    assert "RTL inputs prepared in" in result.stderr
+    unit = yaml.safe_load((tmp_path / "reports/single-unit.yaml").read_text())
+    assert unit["narrowing"]["status"] == "accepted"
+    first, second = unit["narrowing"]["attempts"]
+    assert first["mode"] == "full" and first["candidate_files"] == 2
+    assert not first["accepted"] and "changed PySlang errors" in first["reason"]
+    assert unit["reduction_error_diffs"][0]["attempt"] == 1
+    assert second["mode"] == "independent_files" and second["accepted"]
+    assert second["elapsed_ms"] >= 0 and second["candidate_files"] == 1
+    assert unit["reduction_fallback"] is None
+
+
+def test_remaining_bench_reports_replace_previous_success(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "home"))
+    root = tmp_path / "ip"
+    path = write_rtl_recipe(root, Ref("demo.benches/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
+            "targets: {sim: {filesets: [rtl], tops: [first, second, third]}}\n",
+            "first.sv": "module first; endmodule\n",
+            "rest.sv": "module second; endmodule\nmodule third; endmodule\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    assert isinstance(recipe, RtlRecipe)
+    config = VectraConfig.model_validate(
+        {
+            "reports": {
+                "directory": tmp_path,
+                "single_unit": True,
+                "compile_inputs": True,
+                "dependency_tree": True,
+            }
+        }
+    )
+    assert len(benches(catalog, recipe, config=config)) == 3
+    (root / "rest.sv").unlink()
+    with pytest.raises(InvalidPackage, match="'second', 'third'") as original:
+        benches(catalog, recipe)
+    with pytest.raises(InvalidPackage) as reported:
+        benches(catalog, recipe, config=config)
+    assert str(original.value) == str(reported.value)
+    first, second, third = (
+        yaml.safe_load((tmp_path / f"tb-{name}/single-unit.yaml").read_text())
+        for name in ("first", "second", "third")
+    )
+    assert first["status"] == "prepared" and second["status"] == "failed"
+    assert first["run_id"] == second["run_id"] == third["run_id"]
+    assert third["status"] == "skipped" and third["failed_top"] == "second"
+    for filename in ("compile-inputs.yaml", "dependency-tree.yaml"):
+        skipped = yaml.safe_load((tmp_path / "tb-third" / filename).read_text())
+        assert skipped["status"] == "skipped" and skipped["run_id"] == first["run_id"]
+
+
+@pytest.mark.parametrize("level", ["quiet", "warning", "status", "debug"])
+def test_conan_url_redaction_in_console_and_log(tmp_path: Path, level: str) -> None:
+    app = typer.Typer()
+
+    @app.callback()
+    def configure(log: LogFileOption = None, verbosity: LogLevelOption = None) -> None:
+        pass
+
+    @app.command()
+    def probe() -> None:
+        with conan_output():
+            ConanOutput().warning("Warning https://user:example-secret@example.test/conan")
+            ConanOutput().error("Failed https://user:example-secret@example.test/conan")
+
+    log = tmp_path / "vectra.log"
+    result = CliRunner().invoke(app, ["--log-level", level, "--log-file", str(log), "probe"])
+    assert result.exit_code == 0
+    assert "Failed https://***@example.test/conan" in result.stderr
+    assert "example-secret" not in result.stderr
+    assert log.read_text() == result.stderr
