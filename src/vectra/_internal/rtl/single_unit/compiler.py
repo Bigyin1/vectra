@@ -163,27 +163,47 @@ class _OmittedInputs:
         return set(self.directories.values())
 
 
+def _include_root(manager: SourceManager, buffer: BufferID, name: Path) -> Path | None:
+    path: Path = manager.getFullPath(buffer)
+    # Symlinks and parent traversals can hide the actual lookup directory.
+    size = len(name.parts)
+    return path.parents[size - 1] if path.parts[-size:] == name.parts else None
+
+
 def include_roots(
     tree: SyntaxTree, manager: SourceManager, known: set[Path]
 ) -> Iterator[Path | None]:
     """Recover search roots from expanded include names, including nested headers."""
+    lookups: set[Path] = set()
     for include in tree.getIncludeDirectives():
         name = Path(include.path)
-        if name.is_absolute() or not include.buffer.id:
+        if name.is_absolute():
             continue
-        path = manager.getFullPath(include.buffer.id)
-        # Symlinks and parent traversals can hide the actual lookup directory.
-        size = len(name.parts)
-        if path.parts[-size:] != name.parts:
-            yield None
+        buffer = include.buffer.id
+        if not buffer:
+            # A guard may skip the header body after a successful lookup.
+            lookups.add(name)
             continue
-        root = path.parents[size - 1]
-        if root in known:
-            yield root
+        root = _include_root(manager, buffer, name)
+        origin = manager.getFileLoc(manager.getIncludedFrom(buffer))
+        if root == manager.getFullPath(origin.buffer).parent:
+            # Other tools may search only the declared paths, even for local headers.
+            lookups.add(name)
         else:
-            origin = manager.getFileLoc(manager.getIncludedFrom(include.buffer.id))
-            if root != manager.getFullPath(origin.buffer).parent:
-                yield None
+            yield root if root in known else None
+
+    if lookups:
+        yield from _matching_directories(known, lookups)
+
+
+def _matching_directories(directories: set[Path], names: set[Path]) -> Iterator[Path | None]:
+    try:
+        for directory in directories:
+            if any((directory / name).is_file() for name in names):
+                yield directory
+    except OSError as error:
+        log.debug("Include lookup failed: %s", error)
+        yield None
 
 
 def _omitted_inputs(driver: Driver, sources: SourceList, missing: set[str]) -> _OmittedInputs:

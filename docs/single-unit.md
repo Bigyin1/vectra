@@ -58,6 +58,8 @@ still causes an error.
 Set `single_unit: {narrow: true}` at the root to try removing unused
 module files, `vlibs` and `incdirs` for the selected tops. Vectra tracks active
 includes, including nested headers and headers used by libraries or omission
-checks. Retained directories keep their search order. A header listed in
+checks. If Slang finds a header beside its source or skips a repeated include
+under a guard, Vectra keeps every declared directory that provides the same
+relative path. Retained directories keep their search order. A header listed in
 `add` remains a compilation input even if its directory leaves `incdirs`.
 Vectra keeps the full list if a trial compilation changes the design or errors.

@@ -101,16 +101,47 @@ def test_narrow_keeps_uncertain_include_paths(tmp_path: Path, filename: str) -> 
 
 
 def test_local_and_absolute_headers_do_not_need_unrelated_incdirs(tmp_path: Path) -> None:
-    _write(tmp_path, "src/shared.svh", "`define LOCAL")
+    _write(tmp_path, "src/local.svh", "`define LOCAL")
     absolute = _write(tmp_path, "other/shared.svh", "`define ABSOLUTE")
     top = _write(
         tmp_path,
         "src/top.sv",
-        f'`include "shared.svh"\n`include "{absolute}"\nmodule top; endmodule',
+        f'`include "local.svh"\n`include "{absolute}"\nmodule top; endmodule',
     )
     sources = SourceList((top,), "sim", tops=("top",), incdirs=(absolute.parent,))
     assert validate_single_unit(sources) == SingleUnitReport(unused_incdirs=sources.incdirs)
     assert narrow_single_unit(sources) == replace(sources, incdirs=())
+
+
+@pytest.mark.parametrize("local_on_path", [False, True])
+def test_local_header_preserves_matching_tool_search_paths(
+    tmp_path: Path, *, local_on_path: bool
+) -> None:
+    top = _write(tmp_path, "src/top.sv", '`include "sub/width.svh"\nmodule top; endmodule')
+    _write(tmp_path, "src/sub/width.svh", "`define WIDTH 4")
+    _write(tmp_path, "inc/sub/width.svh", "`define WIDTH 8")
+    spare = _write(tmp_path, "spare/width.svh", "`define WIDTH 16").parent
+    keep = (tmp_path / "inc", top.parent) if local_on_path else (tmp_path / "inc",)
+    sources = SourceList((top,), "sim", tops=("top",), incdirs=(spare, *keep))
+
+    assert validate_single_unit(sources) == SingleUnitReport(unused_incdirs=(spare,))
+    assert narrow_single_unit(sources) == replace(sources, incdirs=keep)
+
+
+def test_include_guard_with_two_spellings_keeps_both_search_roots(tmp_path: Path) -> None:
+    top = _write(
+        tmp_path, "top.sv", '`include "sub/defs.svh"\n`include "defs.svh"\nmodule top; endmodule'
+    )
+    _write(tmp_path, "inc/sub/defs.svh", "`ifndef DEFS\n`define DEFS\n`endif")
+    unused = _write(tmp_path, "unused.sv", "module unused; endmodule")
+    spare = _write(tmp_path, "spare/other.svh", "`define EXTRA").parent
+    keep = (tmp_path / "inc", tmp_path / "inc/sub")
+    sources = SourceList((top, unused), "sim", tops=("top",), incdirs=(*keep, spare))
+
+    assert validate_single_unit(sources) == SingleUnitReport(
+        unused_files=(unused,), unused_incdirs=(spare,)
+    )
+    assert narrow_single_unit(sources) == replace(sources, files=(top,), incdirs=keep)
 
 
 def test_single_unit_reports_macro_used_before_definition(tmp_path: Path) -> None:
