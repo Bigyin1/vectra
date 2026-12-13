@@ -16,8 +16,10 @@ from . import debug
 from .compiler import (
     compilation_errors,
     compile_sources,
+    error_files,
     has_inputs,
     include_roots,
+    module_definitions,
     raw_errors,
     require_top,
     syntax_members,
@@ -30,7 +32,7 @@ if TYPE_CHECKING:
 
     from pyslang import BufferID, SourceManager
     from pyslang.ast import Compilation
-    from pyslang.syntax import BindDirectiveSyntax
+    from pyslang.syntax import BindDirectiveSyntax, ExternModuleDeclSyntax, SyntaxNode
 
     from ....api.rtl import SourceList
     from .compiler import CompiledInputs
@@ -215,27 +217,28 @@ def _unused_report(sources: SourceList, compiled: CompiledInputs) -> SingleUnitR
     return _unused_inputs(sources, compiled)[0]
 
 
-def _narrow_checked(sources: SourceList, compiled: CompiledInputs) -> SourceList:
-    if not sources.tops:
-        return sources
+def _has_elaborated_tops(compiled: CompiledInputs) -> bool:
+    if not compiled.sources.tops:
+        return False
     # Standalone narrowing may reach here before any diagnostic request.
-    # Instance counts are only meaningful after elaborating all selected roots.
     compiled.model.getAllDiagnostics()
     roots = compiled.model.getRoot().topInstances
-    if not set(sources.tops).issubset(instance.name for instance in roots):
+    return set(compiled.sources.tops).issubset(instance.name for instance in roots)
+
+
+def _narrow_checked(sources: SourceList, compiled: CompiledInputs) -> SourceList:
+    if not _has_elaborated_tops(compiled):
         return sources
     report, unused = _unused_inputs(sources, compiled)
     if not (report.unused_files or report.unused_vlibs or report.unused_incdirs):
         return sources
-    reduced = _without_unused(sources, report)
-    with section(
-        log,
-        "Checking reduction: files=%d vlibs=%d incdirs=%d",
-        len(reduced.files),
-        len(reduced.vlibs),
-        len(reduced.incdirs),
-    ):
-        reason = _check_reduction(compiled, reduced, unused)
+    reduced, reason = _try_reduction(sources, compiled, report, unused)
+    if reason and (retry := _retry_candidates(compiled, report)):
+        log.debug("First reduction %s. Retrying with independent source files only.", reason)
+        report = retry
+        reduced, reason = _try_reduction(
+            sources, compiled, report, {path.resolve() for path in report.unused_files}
+        )
     if reason:
         if trace := decisions.get():
             trace.reduction_fallback = reason
@@ -256,6 +259,49 @@ def _narrow_checked(sources: SourceList, compiled: CompiledInputs) -> SourceList
         len(report.unused_incdirs),
     )
     return reduced
+
+
+def _try_reduction(
+    sources: SourceList, compiled: CompiledInputs, report: SingleUnitReport, unused: set[Path]
+) -> tuple[SourceList, str | None]:
+    reduced = _without_unused(sources, report)
+    with section(
+        log,
+        "Checking reduction: files=%d vlibs=%d incdirs=%d",
+        len(reduced.files),
+        len(reduced.vlibs),
+        len(reduced.incdirs),
+    ):
+        return reduced, _check_reduction(compiled, reduced, unused)
+
+
+def _retry_candidates(
+    compiled: CompiledInputs, report: SingleUnitReport
+) -> SingleUnitReport | None:
+    """Try only independent source files, preserving libraries and existing errors."""
+    from pyslang.syntax import SyntaxKind
+
+    if not report.unused_files:
+        return None
+    manager = compiled.driver.sourceManager
+    keep = error_files(compiled.model)
+
+    # References can trigger -y lookup even inside an uninstantiated module.
+    def keep_consumer(node: SyntaxNode) -> None:
+        keep.add(manager.getFullPath(node.sourceRange.start.buffer))
+
+    if any(path.is_dir() for path in compiled.sources.vlibs):
+        references = {
+            SyntaxKind.HierarchyInstantiation: keep_consumer,
+            SyntaxKind.PackageImportItem: keep_consumer,
+            SyntaxKind.ScopedName: keep_consumer,
+            SyntaxKind.VirtualInterfaceType: keep_consumer,
+        }
+        for tree in compiled.model.getSyntaxTrees():
+            tree.root.visit(lookup_table=references)
+    files = tuple(path for path in report.unused_files if path.resolve() not in keep)
+    retry = SingleUnitReport(unused_files=files)
+    return retry if files and retry != report else None
 
 
 def _without_unused(sources: SourceList, report: SingleUnitReport) -> SourceList:
@@ -339,27 +385,34 @@ def _loaded_files(manager: SourceManager, buffers: list[BufferID]) -> tuple[set[
 
 
 def _referenced_modules(compilation: Compilation) -> set[Path]:
-    """A bind needs both declarations even if its target has no elaborated instances."""
+    """Bind directives and extern prototypes can require uninstantiated definitions."""
     from pyslang.syntax import HierarchyInstantiationSyntax, IdentifierNameSyntax, SyntaxKind
 
     manager = compilation.sourceManager
     keep: set[Path] = set()
-    bound: set[str] = set()
+    required: set[str] = set()
 
-    def record(node: BindDirectiveSyntax) -> None:
+    def record_bind(node: BindDirectiveSyntax) -> None:
         keep.add(manager.getFullPath(node.sourceRange.start.buffer))
         # Hierarchical targets are instance paths, not definition names.
         if isinstance(node.target, IdentifierNameSyntax):
-            bound.add(node.target.identifier.valueText)
+            required.add(node.target.identifier.valueText)
         if isinstance(node.instantiation, HierarchyInstantiationSyntax):
-            bound.add(node.instantiation.type.valueText)
+            required.add(node.instantiation.type.valueText)
 
+    def record_extern(node: ExternModuleDeclSyntax) -> None:
+        required.add(node.header.name.valueText)
+
+    references = {
+        SyntaxKind.BindDirective: record_bind,
+        SyntaxKind.ExternModuleDecl: record_extern,
+    }
     for tree in compilation.getSyntaxTrees():
-        tree.root.visit(lookup_table={SyntaxKind.BindDirective: record})
+        tree.root.visit(lookup_table=references)
     keep.update(
         manager.getFullPath(definition.location.buffer)
-        for definition in compilation.getDefinitions()
-        if definition.instanceCount > 0 or definition.name in bound
+        for definition in module_definitions(compilation)
+        if definition.instanceCount > 0 or definition.name in required
     )
     return keep
 

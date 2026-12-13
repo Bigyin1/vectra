@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
     from pyslang import Bag, BufferID, Diagnostic, SourceBuffer, SourceLocation, SourceManager
-    from pyslang.ast import Compilation, PackageSymbol
+    from pyslang.ast import Compilation, DefinitionSymbol, PackageSymbol
     from pyslang.driver import Driver
     from pyslang.syntax import SyntaxNode, SyntaxTree
 
@@ -129,6 +129,23 @@ def _error_diagnostics(compilation: Compilation) -> list[Diagnostic]:
         for item in compilation.getAllDiagnostics()
         if item.isError() or item.code == Diags.DuplicateDefinition
     ]
+
+
+def error_files(model: Compilation) -> set[Path]:
+    """Protect inputs that explain existing errors, including both sides of duplicates."""
+    from pyslang import Diags
+
+    manager = model.sourceManager
+    errors = _error_diagnostics(model)
+    paths = {manager.getFullPath(item.location.buffer) for item in errors if item.location}
+    duplicates = {str(item.args[0]) for item in errors if item.code == Diags.DuplicateDefinition}
+    if duplicates:
+        paths.update(
+            manager.getFullPath(symbol.location.buffer)
+            for symbol in model.getDefinitions()
+            if symbol.name in duplicates
+        )
+    return paths
 
 
 def format_diagnostics(
@@ -275,6 +292,15 @@ def _declared_modules(
                 and node.kind == SyntaxKind.ModuleDeclaration
             ):
                 yield node.header.name.valueText
+
+
+def module_definitions(model: Compilation) -> Iterator[DefinitionSymbol]:
+    """Slang also returns UDPs, which have no instance count or module settings."""
+    from pyslang.ast import DefinitionSymbol
+
+    for symbol in model.getDefinitions():
+        if isinstance(symbol, DefinitionSymbol):
+            yield symbol
 
 
 def user_packages(model: Compilation) -> dict[str, PackageSymbol]:

@@ -14,7 +14,12 @@ from vectra._internal.rtl.single_unit.snapshot import package_change
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, _OmittedFileset
-from vectra.api.single_unit import SingleUnitReport, narrow_single_unit, validate_single_unit
+from vectra.api.single_unit import (
+    SingleUnitReport,
+    narrow_single_unit,
+    sort_packages,
+    validate_single_unit,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -416,6 +421,110 @@ def test_narrow_single_unit_batches_unused_technology_and_standard_cells(tmp_pat
 
     assert [path.stem for path in result.files] == ["cells_7", "stdlib_13", "top"]
     assert compile_calls.call_count == 2
+
+
+@pytest.mark.parametrize("library", [False, True])
+def test_narrow_preserves_user_defined_primitives(tmp_path: Path, *, library: bool) -> None:
+    primitive = _write(
+        tmp_path,
+        "inv.v",
+        "primitive inv (y, a); output y; input a; table 0 : 1; 1 : 0; endtable endprimitive",
+    )
+    top = _write(tmp_path, "top.sv", "module top; wire x,y; inv u(x,y); endmodule")
+    package = _write(tmp_path, "types.sv", "package types; endpackage")
+    spare = _write(tmp_path, "spare.sv", "module spare; endmodule")
+    files = (top, package) if library else (top, primitive, package)
+    sources = SourceList(
+        (*files, spare), "sim", tops=("top",), vlibs=(tmp_path,) if library else ()
+    )
+
+    assert validate_single_unit(sources) == SingleUnitReport(unused_files=(spare,))
+    assert narrow_single_unit(sources) == replace(sources, files=files)
+    ordered = sort_packages(sources, narrow=True)
+    assert ordered.files == (package, *files[:-1])
+    assert not validate_single_unit(ordered).diagnostics
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "`timescale 1ns/1ps\nmodule hidden; endmodule",
+        '`include "defs.svh"\nmodule hidden; endmodule',
+        "package shared; endpackage module hidden; endmodule",
+    ],
+)
+def test_narrow_removes_unrelated_cells_when_a_wrapper_loads_a_library(
+    tmp_path: Path, model: str
+) -> None:
+    library = _write(tmp_path, "cells/hidden.v", model).parent
+    inc = _write(tmp_path, "include/defs.svh", "`define WIDTH 4").parent
+    wrapper = _write(tmp_path, "wrapper.sv", "module wrapper; hidden i(); endmodule")
+    top = _write(tmp_path, "top.sv", "module top; endmodule")
+    spare = _write(tmp_path, "spare.sv", "module spare; endmodule")
+    inputs = SourceList(
+        (wrapper, top, spare), "sim", tops=("top",), vlibs=(library,), incdirs=(inc,)
+    )
+    assert not validate_single_unit(inputs).diagnostics
+    with patch.object(reduction, "compile_sources", wraps=compile_sources) as compile_calls:
+        result = narrow_single_unit(inputs)
+    assert result.files == (wrapper, top)
+    assert result.vlibs == (library,)
+    assert not validate_single_unit(result).diagnostics
+    assert compile_calls.call_count == 3
+
+
+@pytest.mark.parametrize("duplicate", [True, False])
+def test_narrow_preserves_errors_while_removing_unrelated_cells(
+    tmp_path: Path, *, duplicate: bool
+) -> None:
+    top = _write(tmp_path, "top.sv", "module top; endmodule")
+    another = _write(tmp_path, "other.sv", "module other; endmodule")
+    text = "module other; endmodule" if duplicate else "module broken; int n = ; endmodule"
+    broken = _write(tmp_path, "broken.sv", text)
+    spare = _write(tmp_path, "spare.sv", "module spare; endmodule")
+    inputs = SourceList((top, another, broken, spare), "sim", tops=("top",))
+    errors = validate_single_unit(inputs).diagnostics
+    assert errors
+    narrowed = narrow_single_unit(inputs)
+    assert narrowed.files == ((top, another, broken) if duplicate else (top, broken))
+    assert validate_single_unit(narrowed).diagnostics == errors
+
+
+@pytest.mark.parametrize(
+    ("declaration", "reference"),
+    [
+        ("package types; endpackage", "import types::*;"),
+        ("package types; typedef logic word_t; endpackage", "types::word_t data;"),
+        ("interface types; endinterface", "virtual types bus;"),
+    ],
+)
+def test_narrow_preserves_types_loaded_through_library_search(
+    tmp_path: Path, declaration: str, reference: str
+) -> None:
+    library = _write(tmp_path, "lib/types.sv", declaration)
+    consumer = _write(tmp_path, "user.sv", f"module consumer; {reference} endmodule")
+    top = _write(tmp_path, "top.sv", "module top; endmodule")
+    spare = _write(tmp_path, "spare.sv", "module spare; endmodule")
+    sources = SourceList((consumer, top, spare), "sim", tops=("top",), vlibs=(library.parent,))
+
+    assert not validate_single_unit(sources).diagnostics
+    assert narrow_single_unit(sources) == replace(sources, files=(consumer, top))
+
+
+@pytest.mark.parametrize("mismatch", [True, False])
+def test_narrow_keeps_extern_module_implementation(tmp_path: Path, *, mismatch: bool) -> None:
+    prototype = _write(tmp_path, "prototype.sv", "extern module device(input a);")
+    ports = "input b" if mismatch else ".*"
+    device = _write(tmp_path, "rtl.sv", f"module device({ports}); endmodule")
+    top = _write(tmp_path, "top.sv", "module top; endmodule")
+    spare = _write(tmp_path, "spare.sv", "module spare; endmodule")
+    sources = SourceList((prototype, device, top, spare), "sim", tops=("top",))
+
+    errors = validate_single_unit(sources).diagnostics
+    assert bool(errors) == mismatch
+    result = narrow_single_unit(sources)
+    assert result.files == (prototype, device, top)
+    assert validate_single_unit(result).diagnostics == errors
 
 
 def test_narrow_single_unit_reports_uncertain_library_removal(

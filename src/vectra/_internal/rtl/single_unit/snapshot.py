@@ -8,7 +8,7 @@ from hashlib import sha256
 from typing import TYPE_CHECKING
 
 from ...log_sections import source_location
-from .compiler import syntax_members, user_packages
+from .compiler import module_definitions, syntax_members, user_packages
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -76,7 +76,7 @@ def directive_states(
             definition.name,
             _location(compilation.sourceManager, definition.location)[0],
         ): _directive_state(definition)
-        for definition in compilation.getDefinitions()
+        for definition in module_definitions(compilation)
     }
 
 
@@ -147,7 +147,7 @@ def _live_definitions(compilation: Compilation) -> tuple[_Definition, ...]:
                 definition.instanceCount,
                 *_directive_state(definition),
             )
-            for definition in compilation.getDefinitions()
+            for definition in module_definitions(compilation)
             if definition.instanceCount
         )
     )

@@ -120,10 +120,17 @@ Set `narrow: true` at the root to try removing unused
 module files, `vlibs` and `incdirs` for the selected tops. Vectra keeps the
 files containing a preprocessed `bind` directive, its target definition and
 the bound module or checker, even when the target has no instances.
+It also preserves implementations declared by `extern module` and files
+containing user-defined primitives.
 
 Vectra tracks active includes, including nested headers and headers used by
 libraries or omission checks. For implicit local lookups or includes skipped under a guard,
 Vectra keeps all matching directories. Retained directories keep their
 search order. A header listed in
 `add` remains a compilation input even if its directory leaves `incdirs`.
-Vectra keeps the full list if a trial compilation changes the design or errors.
+Vectra checks the reduced list against the original design and errors. If the
+trial fails, Vectra can try once more with all library and include paths restored.
+This pass keeps files associated with existing errors. With library search
+directories (`-y`), it also keeps files that may trigger library lookup through
+instantiations, imports, scoped names or virtual interfaces. If neither trial passes, Vectra
+returns the original list.
