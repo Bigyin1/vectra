@@ -446,6 +446,76 @@ targets: {default: {filesets: [rtl], tops: [top]}}
     assert not validate_single_unit(inputs).diagnostics
 
 
+def test_narrowing_never_loads_tool_only_models_without_module_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyslang.driver import Driver
+
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    tech = tmp_path / "tech"
+    root = tmp_path / "project"
+    write_rtl_recipe(tech, Ref("ip.tech/1.0"))
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires_packages = ("ip.tech/1.0",)\n')
+    write_files(
+        tech,
+        {
+            "sources.yaml": """\
+filesets:
+  rtl:
+    vlibs: [{tool_only: secure.v, modules: []}, {tool_only: encrypted}]
+  models: {add: [encrypted]}
+targets: {default: {filesets: [rtl]}}
+""",
+            "secure.v": "module secure; endmodule\n",
+            "encrypted/memory.v": "module memory; endmodule\n",
+            "encrypted/defs.svh": "",
+        },
+    )
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets: {rtl: {add: ['*.sv']}}
+targets: {default: {filesets: [rtl], tops: [top]}}
+""",
+            "types.sv": "package types; endpackage\n",
+            "top.sv": '`include "defs.svh"\nmodule top; secure a(); memory b(); endmodule\n',
+            "unused.sv": "module unused; endmodule\n",
+            "public/defs.svh": "",
+        },
+    )
+    workspace.add(tech)
+    monkeypatch.chdir(workspace.path.parent)
+    recipe = locked_recipe(catalog, path)
+    protected = (tech / "secure.v", tech / "encrypted/memory.v", tech / "encrypted/defs.svh")
+    drivers: list[Driver] = []
+
+    def track_driver() -> Driver:
+        driver = Driver()
+        drivers.append(driver)
+        return driver
+
+    with (
+        patch("pyslang.driver.Driver", track_driver),
+        patch.object(Path, "open", autospec=True, side_effect=Path.open) as opened,
+    ):
+        inputs = rtl.source_list(
+            catalog, recipe, config=VectraConfig(narrow=True, auto_incdirs=True)
+        )
+        report = validate_single_unit(inputs)
+    assert inputs.files == (root / "types.sv", root / "top.sv")
+    assert inputs.vlibs == inputs.tool_only_vlibs == (tech / "secure.v", tech / "encrypted")
+    assert inputs.blackboxes == ()
+    assert inputs.incdirs == (tech / "encrypted", root / "public")
+    assert [issue.code for issue in report.issues] == ["UnknownModule", "UnknownModule"]
+    assert not any(call.args[0] in protected for call in opened.call_args_list)
+    assert drivers
+    for driver in drivers:
+        assert driver.sourceManager.isCached(str(root / "public/defs.svh"))
+        assert not any(driver.sourceManager.isCached(str(path)) for path in protected)
+
+
 def test_undeclared_filesets_do_not_search_project_directories(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"

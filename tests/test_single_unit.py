@@ -59,6 +59,32 @@ def test_tool_only_libraries_skip_both_driver_flags_and_keep_unknown_errors(tmp_
     assert narrow_single_unit(complete) == complete
 
 
+def test_tool_only_tree_is_skipped_during_library_and_omission_lookups(tmp_path: Path) -> None:
+    from pyslang.syntax import SyntaxTree
+
+    top = _write(tmp_path, "top.sv", "module top; secret a(); hidden b(); omitted c(); endmodule")
+    library = tmp_path / "encrypted"
+    model = _write(library, "bundle/secret.v", "module secret; endmodule")
+    cell = _write(library, "cells/hidden.v", "module hidden; endmodule")
+    excluded = _write(library, "excluded.v", "module omitted; endmodule")
+    ordinary = _write(tmp_path, "other.v", "module omitted; endmodule")
+    sources = SourceList(
+        (top,),
+        "sim",
+        tops=("top",),
+        vlibs=(library, model, cell.parent),
+        tool_only_vlibs=(library,),
+        excluded_files=(excluded,),
+        _omitted_filesets=(_OmittedFileset(Ref("ip.top/1.0"), "models", (ordinary, model, cell)),),
+    )
+    with patch.object(SyntaxTree, "fromFile", wraps=SyntaxTree.fromFile) as reader:
+        result = validate_single_unit(sources)
+    assert [call.args[0] for call in reader.call_args_list] == [str(ordinary)]
+    assert [item.code for item in result.issues] == ["UnknownModule", "UnknownModule"]
+    with pytest.raises(InvalidPackage, match="also selected by add"):
+        replace(sources, files=(top, model))
+
+
 def test_tool_only_model_cannot_also_be_an_ordinary_input(tmp_path: Path) -> None:
     model = _write(tmp_path, "vendor/model.v", "")
     with pytest.raises(InvalidPackage, match="missing from vlibs"):

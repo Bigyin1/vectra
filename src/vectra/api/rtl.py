@@ -7,6 +7,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
+from functools import cached_property
 from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING
@@ -108,7 +109,7 @@ class SourceList:
         visible = set(self.vlibs) - hidden
         if extra := hidden.difference(self.vlibs):
             raise InvalidPackage(f"Tool-only path is missing from vlibs: {min(extra)}")
-        conflicts = (p for p in self.files if p in hidden or p.parent in hidden)
+        conflicts = filter(self._is_tool_only, self.files)
         if conflict := next(conflicts, None):
             raise InvalidPackage(f"Tool-only library also selected by add: {conflict}")
         for path in hidden:
@@ -118,12 +119,30 @@ class SourceList:
                     "Mark the directory tool_only or list its other files individually."
                 )
 
-    @property
+    @cached_property
+    def _tool_only_roots(self) -> frozenset[tuple[str, ...]]:
+        return frozenset(path.absolute().parts for path in self.tool_only_vlibs)
+
+    def _is_tool_only(self, path: Path) -> bool:
+        """Check resolved input paths without opening or walking a vendor library."""
+        if not self.tool_only_vlibs:
+            return False
+        # Compare whole path components without allocating a Path for each ancestor.
+        parts = path.absolute().parts
+        roots = self._tool_only_roots
+        return any(parts[:size] in roots for size in range(len(parts), 0, -1))
+
+    @cached_property
     def _analysis_vlibs(self) -> tuple[Path, ...]:
         if not self.tool_only_vlibs:
             return self.vlibs
-        hidden = set(self.tool_only_vlibs)
-        return tuple(path for path in self.vlibs if path not in hidden)
+        return tuple(path for path in self.vlibs if not self._is_tool_only(path))
+
+    @cached_property
+    def _analysis_incdirs(self) -> tuple[Path, ...]:
+        if not self.tool_only_vlibs:
+            return self.incdirs
+        return tuple(path for path in self.incdirs if not self._is_tool_only(path))
 
     @property
     def _has_selected_tops(self) -> bool:

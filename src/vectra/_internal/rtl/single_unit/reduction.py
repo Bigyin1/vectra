@@ -381,7 +381,7 @@ def _retry_candidates(
     def keep_consumer(node: SyntaxNode) -> None:
         keep.add(manager.getFullPath(node.sourceRange.start.buffer))
 
-    if any(path.is_dir() for path in compiled.sources.vlibs):
+    if any(path.is_dir() for path in compiled.sources._analysis_vlibs):
         references = {
             SyntaxKind.HierarchyInstantiation: keep_consumer,
             SyntaxKind.PackageImportItem: keep_consumer,
@@ -509,7 +509,7 @@ def _unused_incdirs(compiled: CompiledInputs) -> tuple[Path, ...]:
     roots = omitted.roots.copy()
     for tree in compiled.model.getSyntaxTrees():
         roots.update(include_roots(tree, compiled.driver.sourceManager, omitted.search_path))
-    protected = compiled.sources._protected_inputs.intersection(omitted.directories)
+    protected = compiled.sources._protected_inputs.intersection(compiled.sources.incdirs)
     roots.update(protected)
     if trace := decisions.get():
         trace.record_incdirs(omitted.directories, roots, omitted.roots)
@@ -530,7 +530,7 @@ def _unused_inputs(
     loaded, candidates = _unused_paths(compiled)
     candidates.difference_update(protected)
     files = {path: path.resolve() for path in sources.files}
-    libraries = {path: path.resolve() for path in sources.vlibs}
+    libraries = {path: path.resolve() for path in sources._analysis_vlibs}
     # Slang may label a file found via -y as a design input. Only paths that
     # were not passed directly (as sources or -v) prove a search directory was used.
     searched = loaded - candidates - set(files.values()) - set(libraries.values())

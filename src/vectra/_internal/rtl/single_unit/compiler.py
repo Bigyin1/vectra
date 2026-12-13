@@ -120,7 +120,7 @@ def _arguments(sources: SourceList, resolved_files: tuple[Path, ...]) -> list[st
 def _include_arguments(sources: SourceList) -> Iterator[str]:
     if sources.tool_cwd is not None:
         yield from ("--disable-local-includes", "-I", str(sources.tool_cwd))
-    for directory in sources.incdirs:
+    for directory in sources._analysis_incdirs:
         yield from ("-I", str(directory.resolve()))
 
 
@@ -282,7 +282,9 @@ def _matching_directories(directories: set[Path], names: set[Path]) -> Iterator[
 
 
 def _omitted_inputs(driver: Driver, sources: SourceList, missing: set[str]) -> _OmittedInputs:
-    result = _OmittedInputs({path: path.resolve() for path in sources.incdirs}, sources.tool_cwd)
+    result = _OmittedInputs(
+        {path: path.resolve() for path in sources._analysis_incdirs}, sources.tool_cwd
+    )
     if not missing or not sources._omitted_filesets:
         return result
 
@@ -293,7 +295,11 @@ def _omitted_inputs(driver: Driver, sources: SourceList, missing: set[str]) -> _
     omitted = result.modules
     for fileset in sources._omitted_filesets:
         pending = set(fileset.files) - seen
-        candidates = (path for path in sorted(pending) if path.parent not in libraries)
+        candidates = (
+            path
+            for path in sorted(pending)
+            if path.parent not in libraries and not sources._is_tool_only(path)
+        )
         names = _declared_modules(candidates, manager, options, result)
         for name in sorted(missing.intersection(names)):
             omitted.setdefault(name, fileset)
@@ -301,9 +307,10 @@ def _omitted_inputs(driver: Driver, sources: SourceList, missing: set[str]) -> _
 
     # An explicitly excluded definition stays an error even if an unselected
     # File Set supplies a separate definition of the same module.
-    excluded = sources.excluded_files if omitted else ()
-    for name in _declared_modules(excluded, manager, options, result):
-        omitted.pop(name, None)
+    if omitted:
+        excluded = (p for p in sources.excluded_files if not sources._is_tool_only(p))
+        for name in _declared_modules(excluded, manager, options, result):
+            omitted.pop(name, None)
     return result
 
 

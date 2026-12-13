@@ -132,9 +132,14 @@ targets:
 ```
 
 The flow still receives every path in `SourceList.vlibs` in the original order
-(`-v` for files and `-y` for directories). PySlang skips the marked entries.
-Keep them out of `add`, other library searches and textual includes. Vectra
-does not scan library contents to detect encryption.
+(`-v` for files and `-y` for directories). Marked entries stay in the list
+during narrowing, even with `modules: []` or no `modules` field.
+
+Vectra checks paths without reading model contents. It skips marked paths
+and their descendants when building PySlang library and include search
+paths and inspecting omitted or excluded files. Keep these models out of
+`add` and Verilog `` `include `` directives. An explicit include through
+an absolute path or a parent directory can still reach a model directly.
 
 Optional `modules` lists the exact module names supplied by a marked entry.
 The check tolerates missing definitions for these names only. It cannot
