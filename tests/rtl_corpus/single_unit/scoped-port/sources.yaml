@@ -6,7 +6,7 @@ filesets:
   other: {add: [rtl/types_pkg.sv, ports/other.sv, ports/bare.sv]}
   bare: {add: [rtl/types_pkg.sv, ports/bare.sv]}
   inactive: {add: [ports/inactive.sv, rtl/types_pkg.sv]}
-  included: {add: ["**/*.sv"], exclude: [rtl/top.sv, ports]}
+  included: {add: ["**/*.sv"], exclude: [rtl/top.sv, ports], incdirs: [include]}
 targets:
   synth: {filesets: [rtl], tops: [top]}
   explicit: {filesets: [hand_ordered], tops: [top]}

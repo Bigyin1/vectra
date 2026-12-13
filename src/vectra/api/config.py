@@ -9,10 +9,11 @@ from enum import Enum
 from pathlib import Path
 
 import yaml  # type: ignore[import-untyped]
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, DirectoryPath, Field, field_validator
 from typing_extensions import Self
 
 from .._internal.yaml import UniqueKeyLoader
+from ._rtl_configuration import DEFAULT_TIMESCALE
 from ._rtl_configuration import Ordering as Ordering
 from .errors import InvalidPackage
 
@@ -56,14 +57,10 @@ class ReportOptions(BaseModel):
     dependency_tree: bool = False
     single_unit: bool = False
 
-
-class SingleUnitOptions(BaseModel):
-    """Sort packages and optionally narrow inputs for selected tops."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    ordering: Ordering = Ordering.PACKAGES
-    narrow: bool = False
+    @property
+    def enabled(self) -> bool:
+        """Whether to capture any reports for this invocation."""
+        return self.single_unit or self.compile_inputs or self.dependency_tree
 
 
 class VectraConfig(BaseModel):
@@ -71,11 +68,27 @@ class VectraConfig(BaseModel):
 
     model_config = ConfigDict(extra="allow", frozen=True)
 
+    auto_incdirs: bool = False
+    tool_cwd: DirectoryPath | None = Path(".")
+    timescale: str | None = DEFAULT_TIMESCALE
     log_level: LogLevel | None = None
     log_file: Path | None = None
     diagnostics: DiagnosticsOptions = Field(default_factory=DiagnosticsOptions)
     reports: ReportOptions = Field(default_factory=ReportOptions)
-    single_unit: SingleUnitOptions = Field(default_factory=SingleUnitOptions)
+    single_unit: bool = Field(default=True, strict=True)
+    ordering: Ordering = Ordering.PACKAGES
+    narrow: bool = Field(default=False, strict=True)
+
+    @field_validator("timescale")
+    @classmethod
+    def _validate_timescale(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        from pyslang import TimeScale
+
+        if TimeScale.fromString(value) is None:
+            raise ValueError("Expected a valid time unit and precision such as 1ns/1ps, or null")
+        return value
 
     @classmethod
     def load(cls, path: Path) -> Self:

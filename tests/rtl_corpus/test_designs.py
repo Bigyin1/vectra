@@ -18,6 +18,7 @@ from tests.fixture_git import git_repository, git_upstream
 from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
+from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, source_list
@@ -120,7 +121,8 @@ def test_pulp_axi_rtl_corpus(
 
     # Without the bench, implicit AXI roots lack their concrete parameter types.
     design = source_list(reader, recipe, target="synth")
-    assert validate_single_unit(design).diagnostics
+    with pytest.raises(InvalidPackage, match="requires a top"):
+        validate_single_unit(design)
     files = tuple(file.name for file in design.files)
     assert len(files) == 139
     assert files.index("cf_math_pkg.sv") < files.index("fifo_v3.sv") < files.index("axi_pkg.sv")
@@ -152,12 +154,13 @@ def test_veer_eh1_single_unit_rtl_corpus(rtl_corpus: Path, verilator: str, tmp_p
     spare.write_text("module spare_model; endmodule\n", encoding="utf-8")
     manifest = {
         "filesets": {
+            "prelude": {"add": ["config/common_defines.vh"]},
             "rtl": {
-                "add": ["config/common_defines.vh", *filesets["rtl"]["files"], *bench, spare.name],
+                "add": [*filesets["rtl"]["files"], *bench, spare.name],
                 "incdirs": ["config", "design/include", "design/lib", "testbench"],
-            }
+            },
         },
-        "targets": {"sim": {"filesets": ["rtl"], "tops": ["tb_top"]}},
+        "targets": {"sim": {"filesets": ["prelude", "rtl"], "tops": ["tb_top"]}},
     }
     (project / "sources.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
     catalog = Catalog(configured_home(tmp_path / "conan"))
@@ -167,8 +170,8 @@ def test_veer_eh1_single_unit_rtl_corpus(rtl_corpus: Path, verilator: str, tmp_p
     assert inputs.files[0] == config / "common_defines.vh"
     assert project / "design/include/veer_types.sv" in inputs.package_files
     for settings in (
-        VectraConfig.model_validate({"single_unit": {"ordering": "none"}}),
-        VectraConfig.model_validate({"single_unit": {"ordering": "packages"}}),
+        VectraConfig.model_validate({"ordering": "none"}),
+        VectraConfig.model_validate({"ordering": "packages"}),
     ):
         assert source_list(catalog, recipe, target="sim", config=settings) == inputs
 
@@ -344,7 +347,9 @@ def test_cheshire_rtl_corpus(
     assert files.count("cf_math_pkg.sv") == files.count("axi_pkg.sv") == 1
     assert sum((path / "axi_stream/typedef.svh").is_file() for path in inputs.incdirs) == 1
     assert files.index("cf_math_pkg.sv") < files.index("axi_pkg.sv") < files.index("idma_pkg.sv")
+    # The synthesis wrapper also declares pulp_benchmark_cheshire_pkg.
+    assert inputs.files[files.index("cheshire_synth.sv")] in inputs.package_files
     assert (
-        files.index("cva6.sv") < files.index("cheshire_soc.sv") < files.index("cheshire_synth.sv")
+        files.index("cva6.sv") < files.index("cheshire_synth.sv") < files.index("cheshire_soc.sv")
     )
     _elaborate(verilator, inputs, recipe.lockfile.parent)

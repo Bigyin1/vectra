@@ -5,12 +5,12 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ._rtl_configuration import BuildContext, RtlTarget
+from ._rtl_configuration import DEFAULT_TIMESCALE, BuildContext, RtlTarget
 from .errors import InvalidPackage
 from .records import ComponentKind, Record, Ref
 
@@ -25,13 +25,13 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class SourceOrderBlock:
-    """Files in their original order and the manifest entry that selected them."""
+    """One selected File Set with its inputs in original expansion order."""
 
     files: tuple[Path, ...]
     component: Ref | None = None
     target: str = ""
     fileset: str = ""
-    add: str = ""
+    add: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -44,14 +44,28 @@ class _OmittedFileset:
 
 
 @dataclass(frozen=True)
+class _TopScope:
+    """Inputs owned by one component before shared files are deduplicated."""
+
+    component: Ref | None
+    target: str
+    files: tuple[Path, ...]
+    # The root uses the current selection, which can change for each testbench.
+    tops: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True)
 class SourceList:
     """HDL paths and compiler options prepared for an EDA tool.
 
     ``files`` lists each dependency's sources before its consumers' sources.
-    By default Vectra puts active package files first within each glob or
-    directory and orders them by their package dependencies.
-    ``incdirs`` contains the declared include search path. The tool elaborates
-    the requested ``tops``.
+    By default Vectra puts active package files first within each File Set
+    and orders them by their package dependencies.
+    ``incdirs`` contains declared paths followed by optional discovered paths.
+    ``tool_cwd`` is searched before ``incdirs``. Set it to ``None`` for local lookup.
+    ``timescale`` supplies PySlang's default for elements without a time scale.
+    ``single_unit`` selects one shared compilation unit or one per input file.
+    The tool elaborates the requested ``tops``.
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
     ``vlibs`` lists library files and directories for module lookup in tool order.
     Single-unit resolution records explicit exclusions in ``excluded_files``,
@@ -69,10 +83,17 @@ class SourceList:
     vlibs: tuple[Path, ...] = ()
     excluded_files: tuple[Path, ...] = ()
     blackboxes: tuple[str, ...] = ()
-    single_unit: bool = field(default=True, init=False)
+    single_unit: bool = field(default=True, kw_only=True)
+    tool_cwd: Path | None = field(default_factory=Path.cwd, kw_only=True)
+    timescale: str | None = field(default=DEFAULT_TIMESCALE, kw_only=True)
+    _top_scopes: tuple[_TopScope, ...] = field(default=(), repr=False, compare=False)
     _order_warnings: tuple[str, ...] = field(default=(), repr=False, compare=False)
     _order: tuple[SourceOrderBlock, ...] = field(default=(), repr=False, compare=False)
     _omitted_filesets: tuple[_OmittedFileset, ...] = field(default=(), repr=False, compare=False)
+
+    @property
+    def _has_selected_tops(self) -> bool:
+        return bool(self.tops or any(scope.tops for scope in self._top_scopes))
 
 
 @dataclass(frozen=True)
@@ -161,16 +182,19 @@ class RtlPackage:
         """Resolve this release's source list, optionally using the consumer's lockfile."""
         from .._internal.dependency_graph import Graph
         from .._internal.rtl.inputs import resolve_sources
+        from .._internal.rtl.run_report import report_resolution_errors
 
         with _source_options(config) as settings:
-            graph = Graph(catalog, self.ref, lockfile=lockfile)
-            sources = resolve_sources(
-                graph,
-                module,
-                target,
-                context,
-                exclude_macros=exclude_macros,
-            )
+            with report_resolution_errors(settings):
+                graph = Graph(catalog, self.ref, lockfile=lockfile)
+                sources = resolve_sources(
+                    graph,
+                    module,
+                    target,
+                    context,
+                    exclude_macros=exclude_macros,
+                    config=settings,
+                )
             return _prepare_sources(sources, settings, graph)
 
     def physical_dependencies(
@@ -217,24 +241,29 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     With ``exclude_macros``, macro branches contribute their exact references.
     Shared inputs reachable along another branch still contribute files.
     Published hard macros and compiled memories retain their fixed logical top.
-    By default, sort packages within each add entry. Use validate_single_unit for diagnostics.
-    Set ``single_unit.ordering`` to ``none`` in the root config to keep the declared order.
+    By default, sort packages within each File Set. Use validate_single_unit for diagnostics.
+    Set ``ordering`` to ``none`` in the root config to keep the declared order.
     Pass ``config`` to apply the flow's logging and RTL options.
     """
     from .._internal.dependency_graph import Graph
     from .._internal.rtl.inputs import resolve_sources
+    from .._internal.rtl.run_report import report_resolution_errors
 
     with _source_options(config) as settings:
-        recipe = None if isinstance(project, Ref) else project
-        graph = Graph(catalog, project) if isinstance(project, Ref) else project._resolve(catalog)
-        sources = resolve_sources(
-            graph,
-            top,
-            target,
-            context,
-            exclude_macros=exclude_macros,
-            recipe=recipe,
-        )
+        with report_resolution_errors(settings):
+            recipe = None if isinstance(project, Ref) else project
+            graph = (
+                Graph(catalog, project) if isinstance(project, Ref) else project._resolve(catalog)
+            )
+            sources = resolve_sources(
+                graph,
+                top,
+                target,
+                context,
+                exclude_macros=exclude_macros,
+                config=settings,
+                recipe=recipe,
+            )
         return _prepare_sources(sources, settings, graph)
 
 
@@ -253,22 +282,37 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
     conventionally named local testbench files if the list is omitted. An explicit
     ``None`` target raises ``InvalidPackage``. Use the same root config as for ``source_list``.
     """
-    from .._internal.rtl.inputs import resolve_testbenches
+    from .._internal.rtl.inputs import resolve_sources
+    from .._internal.rtl.run_report import report_resolution_errors
 
-    if target is None:
-        raise InvalidPackage("Testbench target cannot be None. Omit target to use 'sim'.")
     with _source_options(config) as settings:
-        graph = project._resolve(catalog)
-        benches = resolve_testbenches(
-            graph,
-            project,
-            module,
-            context,
-            target=target,
-        )
+        with report_resolution_errors(settings):
+            if target is None:
+                raise InvalidPackage("Testbench target cannot be None. Omit target to use 'sim'.")
+            graph = project._resolve(catalog)
+            inputs = resolve_sources(
+                graph,
+                module,
+                target,
+                context,
+                recipe=project,
+                exclude_macros=False,
+                config=settings,
+            )
+            if not inputs.tops:
+                raise InvalidPackage(f"Select a testbench top for {graph.root_ref}")
+        # Only narrowing and per-bench reports need an individual preparation.
+        if not settings.narrow and not settings.reports.enabled:
+            common = _prepare_sources(inputs, settings, graph)
+            return {name: replace(common, tops=(name,)) for name in inputs.tops}
         return {
-            name: _prepare_sources(sources, settings, graph, name if len(benches) > 1 else None)
-            for name, sources in benches.items()
+            name: _prepare_sources(
+                replace(inputs, tops=(name,)),
+                settings,
+                graph,
+                name if len(inputs.tops) > 1 else None,
+            )
+            for name in inputs.tops
         }
 
 
@@ -281,10 +325,14 @@ def _source_options(config: VectraConfig | None) -> Iterator[VectraConfig]:
         log = logging.getLogger(__name__)
         if log.isEnabledFor(logging.DEBUG):
             log.debug(
-                "RTL resolution: %s ordering=%s narrow=%s",
+                "RTL resolution: %s single_unit=%s ordering=%s narrow=%s "
+                "auto_incdirs=%s timescale=%s",
                 datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
-                settings.single_unit.ordering.value,
-                settings.single_unit.narrow,
+                settings.single_unit,
+                settings.ordering.value,
+                settings.narrow,
+                settings.auto_incdirs,
+                settings.timescale,
             )
         yield settings
 
@@ -292,16 +340,15 @@ def _source_options(config: VectraConfig | None) -> Iterator[VectraConfig]:
 def _prepare_sources(
     sources: SourceList, config: VectraConfig, graph: Graph, bench: str | None = None
 ) -> SourceList:
-    from .single_unit import _prepare_single_unit
+    from .single_unit import _prepare_inputs
 
-    reports = config.reports
-    if not (reports.compile_inputs or reports.dependency_tree or reports.single_unit):
-        return _prepare_single_unit(sources, config.single_unit)
+    if not config.reports.enabled:
+        return _prepare_inputs(sources, ordering=config.ordering, narrow=config.narrow)
 
     from .._internal.rtl.run_report import report_run
 
     with report_run(config, graph, sources, bench) as run:
-        run.output = _prepare_single_unit(sources, config.single_unit)
+        run.output = _prepare_inputs(sources, ordering=config.ordering, narrow=config.narrow)
         return run.output
 
 

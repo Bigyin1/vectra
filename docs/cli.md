@@ -107,7 +107,7 @@ of argument order. Relative paths start at the working directory.
 Commit `vectra.yaml` alongside `conanfile.py` to share the project's defaults.
 `--config` selects the root configuration for this run. Its
 [ordering policy](single-unit.md#sort-packages-only) applies to every dependency.
-Each component still declares its own `add` groups in `sources.yaml`.
+Each component declares its own File Sets in `sources.yaml`.
 
 This example turns on detailed logs and reports for package sorting and narrowing.
 
@@ -118,9 +118,12 @@ diagnostics:
   max_items: 50
   max_errors: 100
   file_links: true
-single_unit:
-  ordering: packages
-  narrow: true
+auto_incdirs: true
+tool_cwd: .
+timescale: 1ns/1ps
+single_unit: true
+ordering: packages
+narrow: true
 reports:
   directory: .vectra/reports
   compile_inputs: true
@@ -144,7 +147,7 @@ my_flow:
 
 Read these fields through `config.model_extra` after `VectraConfig.load(path)`
 or `vectra_config(ctx)`. The flow validates its own settings. Vectra still
-rejects unknown fields inside `diagnostics`, `single_unit` and `reports`.
+rejects unknown fields inside `diagnostics` and `reports`.
 A misspelled top-level key is treated as a flow setting.
 
 `diagnostics.max_items` limits debug previews to 12 items by default.
@@ -154,8 +157,11 @@ in the final exception message. By default intermediate previews use
 positive integers. The API retains the full `validate_single_unit` report.
 Set `file_links` to `true` or `false` to override automatic link formatting.
 
-See [single-unit rules](single-unit.md) for package ordering, validation
-and optional narrowing.
+The top-level [`timescale`](single-unit.md#time-scale) sets PySlang's fallback
+for elements without a time scale. Use `null` to disable the fallback.
+See [include search](single-unit.md#include-search) for `auto_incdirs` and
+`tool_cwd`, and [RTL compilation modes](single-unit.md) for `single_unit`,
+`ordering` and `narrow`.
 
 ### Resolution reports
 
@@ -166,7 +172,10 @@ resolving inputs, using the existing Conan graph and PySlang results.
 |---|---|---|
 | `compile_inputs` | `compile-inputs.yaml` | Prepared tool inputs in the same format as `compile-inputs`. |
 | `dependency_tree` | `dependency-tree.yaml` | Root reference, package options and direct dependencies. Shared nodes appear once. |
-| `single_unit` | `single-unit.yaml` | File groups, package moves, header lookups, diagnostics, narrowing statistics and timings. |
+| `single_unit` | `single-unit.yaml` | File Sets, package moves, header lookups, diagnostics, narrowing statistics and timings. |
+
+`reports.single_unit` controls the diagnostic report in either compilation mode.
+The report records `single_unit`, `ordering` and `narrow` under `options`.
 
 Vectra creates `reports.directory` (default `.vectra/reports`) on demand.
 Each call replaces the selected reports. A single call resolving multiple
@@ -184,13 +193,16 @@ actually removed.
 
 Use these fields to investigate a run.
 
-- `source_groups` lists the component, selected target, File Set, original
-  `add` entry and input files for each nonempty group. The first matching
-  entry owns the file. Group boundaries stay fixed.
+- `source_groups` has one entry per File Set that contributes compilation
+  inputs. It records the component, target, File Set name, the complete
+  `add` list including selected cases, and the files before sorting. The
+  first matching File Set owns each file.
 - `package_moves` shows actual package file moves. Positions `from` and `to`
-  start at 1 in the whole compilation unit, before narrowing. A change of rank
+  start at 1 in the full source list, before narrowing. A change of rank
   among packages indicates dependency ordering. Other moves put packages
   ahead of ordinary files.
+- `timescale` shows the PySlang fallback used for this run.
+- `tool_cwd` and `auto_incdirs` record the working directory and discovery setting.
 - `includes` traces each directive in the prepared order, including nested
   includes. Check the source line, expanded name, status (`loaded`, `skipped`
   or `missing`) and resolved path. `incdir_usage` distinguishes direct lookups,
@@ -203,10 +215,10 @@ Use these fields to investigate a run.
   and `narrowing` includes `trial_compile`. Use `elapsed_ms` for total preparation
   time, excluding Conan resolution and report writing.
 
-When ordering itself fails, `compile-inputs.yaml` instead contains a failed
-status and diagnostics. Failures before input resolution completes, such
-as a missing Conan dependency, leave previous reports untouched. Check
-the log for those failures. Reports may contain absolute paths, defines
+If preparation fails before a list is available, `compile-inputs.yaml`
+contains a failed status and diagnostics. A recipe, graph or manifest
+resolution failure replaces the enabled reports in the report directory
+with the same failure summary. Reports may contain absolute paths, defines
 and source excerpts. Review them before sharing.
 
 ## Recipe commands
@@ -227,9 +239,22 @@ example `demo.cells/1.0 [tracks=9]`. It reads recipe metadata without
 downloading package binaries or checking out Git sources.
 
 `compile-inputs` and `check-single-unit` use the `default` target unless you pass `-t`. Supply a
-top as the positional `TOP` argument or use the selected target's tops.
-The `compile-inputs` report includes the context, tops, defines, include directories,
-Verilog libraries, and files in compilation order. The stub RTL app supplies
+top as the positional `TOP` argument to override the selected target's tops.
+Both commands check that each selected top is active in the root component
+after preprocessing and package ordering. This also applies to manual order.
+An invalid selection shows preprocessing failures and ordering warnings
+before stopping. Use `testbench_patterns` in `sources.yaml` to customize
+[testbench discovery](sources-yaml.md) and shell completion.
+
+`compile-inputs` can list a library with no tops. `check-single-unit` requires
+at least one top from the command line, the target's `tops` or testbench
+discovery. This prevents PySlang from treating every uninstantiated wrapper
+as a root and checking it with default parameters.
+
+The `compile-inputs` report includes the compilation mode, context, tops,
+defines, time scale, include directories, Verilog libraries and files in compilation order.
+`tool_cwd` is the absolute directory searched before `incdirs`, or `null`
+for local include lookup. Keep this setting when reusing a narrowed list. The stub RTL app supplies
 `eda_vendor` through its `--eda-vendor` group option. See [RTL source lists](sources-yaml.md)
 for target and File Set syntax.
 
@@ -239,20 +264,21 @@ vectra-stub-rtl tree --recipe ./conanfile.py
 vectra-stub-rtl --eda-vendor cadence compile-inputs -t verif -o inputs.yml
 ```
 
-### Check a single compilation unit
+### Check RTL inputs
 
 ```sh
 vectra-stub-rtl check-single-unit soc --recipe conanfile.py -t synth
 ```
 
-The command checks the resolved list before narrowing and prints unused
-candidates to stdout on success. Diagnostics go to stderr in separate groups.
+The command checks the resolved list before narrowing. It uses one shared
+compilation unit by default and a separate unit per file with `single_unit: false`.
+Unused candidates go to stdout on success. Diagnostics go to stderr in separate groups.
 
 - **File order and inputs** covers late package declarations, missing inputs
   and preprocessor issues. For an unknown macro, the check points to its
   first later active definition in the same compilation unit. If a header
   defines it, the hint identifies the file that includes the header. Check
-  the suggested `add` order and `incdirs`.
+  the suggested File Set order and `incdirs`.
   If a move changes effective settings such as `timescale`, the command warns
   and keeps the sorted list.
 - **Design** covers issues such as assignment width and type mismatches.

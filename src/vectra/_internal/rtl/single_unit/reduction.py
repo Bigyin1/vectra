@@ -1,4 +1,4 @@
-"""Validate a single-unit list and conservatively remove unused inputs."""
+"""Validate an RTL source list and conservatively remove unused inputs."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from ....api.errors import InvalidPackage, SingleUnitCheckError
-from ...log_sections import section
+from ...log_sections import display_errors, section
 from ..run_report import decisions, timed
 from ..syntax import buffer_text
 from . import debug
@@ -19,6 +19,7 @@ from .compiler import (
     has_inputs,
     include_roots,
     raw_errors,
+    require_top,
     syntax_members,
 )
 from .packages import forward_references
@@ -57,16 +58,19 @@ class SingleUnitReport:
 
 
 def validate_single_unit(sources: SourceList) -> SingleUnitReport:
-    """Compile the supplied files in source-list order and report unused candidates.
+    """Compile in the supplied order and compilation mode and report unused candidates.
 
+    Require explicit roots to avoid elaborating library wrappers with default parameters.
     Filter unknown-module diagnostics for known black boxes and modules in
     unselected File Sets. Explicit exclusions may still cause compilation errors.
     """
     with debug.operation("validate_single_unit", sources):
-        if not has_inputs(sources):
-            return SingleUnitReport()
+        require_top(sources)
+        has_inputs(sources)
         compiled = compile_sources(sources)
-        return _validate(sources, compiled, tuple(forward_references(compiled)))
+        early = tuple(forward_references(compiled))
+        _require_tops(sources, compiled, early, strict=True)
+        return _validate(sources, compiled, early)
 
 
 check_report: ContextVar[Callable[[SingleUnitReport], None] | None] = ContextVar(
@@ -83,11 +87,40 @@ def narrow_single_unit(sources: SourceList) -> SourceList:
         return _narrow_checked(sources, compiled)
 
 
+def _parse_report(
+    sources: SourceList, compiled: CompiledInputs, early: tuple[str, ...]
+) -> SingleUnitReport:
+    from .check import parse_messages
+
+    errors, warnings = parse_messages(compiled)
+    if trace := decisions.get():
+        trace.includes = list(debug.include_events(compiled))
+    return SingleUnitReport(
+        order_errors=early + errors, order_warnings=sources._order_warnings + warnings
+    )
+
+
+def _require_tops(
+    sources: SourceList, compiled: CompiledInputs, early: tuple[str, ...], *, strict: bool
+) -> None:
+    from .check import top_errors
+
+    if errors := top_errors(compiled, strict=strict):
+        report = _parse_report(sources, compiled, early + errors)
+        if trace := decisions.get():
+            trace.report = report
+        if check := check_report.get():
+            check(report)
+        raise InvalidPackage(display_errors((), report.order_errors))
+
+
 def _validate(
     sources: SourceList, compiled: CompiledInputs, early: tuple[str, ...]
 ) -> SingleUnitReport:
     from .check import check_messages
 
+    if not sources.tops:
+        return _parse_report(sources, compiled, early)
     inputs, design, input_warnings, design_warnings = check_messages(compiled)
     if trace := decisions.get():
         trace.includes = list(debug.include_events(compiled))
@@ -110,24 +143,32 @@ def _log_order(
 ) -> None:
     from .check import new_macro_warnings
 
+    if check_report.get() or not log.isEnabledFor(logging.WARNING):
+        return
     macros = () if original is compiled else tuple(new_macro_warnings(original, compiled))
     if warnings := moves + macros + early:
         log.warning("File order warning: %s", "\n".join(warnings))
 
 
 def _diagnose(
-    sources: SourceList, compiled: CompiledInputs, original: CompiledInputs | None
+    sources: SourceList,
+    compiled: CompiledInputs,
+    original: CompiledInputs | None,
+    *,
+    check_selection: bool,
 ) -> SourceList:
     from .check import sorting_warnings
 
     check = check_report.get()
-    early = tuple(forward_references(compiled))
+    need_order = original is not None or check is not None or decisions.get() is not None
+    early = tuple(forward_references(compiled)) if need_order else ()
     if original is not None:
         moves = tuple(sorting_warnings(original, compiled, early))
         if moves:
             sources = replace(sources, _order_warnings=moves)
-        if not check and log.isEnabledFor(logging.WARNING):
-            _log_order(original, compiled, moves, early)
+        _log_order(original, compiled, moves, early)
+    if check_selection:
+        _require_tops(sources, compiled, early, strict=check is not None)
     if check or decisions.get():
         deliver_report(sources, _validate(sources, compiled, early))
     elif log.isEnabledFor(logging.DEBUG):
@@ -149,19 +190,18 @@ def deliver_report(sources: SourceList, result: SingleUnitReport) -> None:
 
 
 def finish_check(
-    sources: SourceList, compiled: CompiledInputs, original: CompiledInputs | None, *, narrow: bool
+    sources: SourceList,
+    compiled: CompiledInputs,
+    original: CompiledInputs | None,
+    *,
+    narrow: bool,
+    check_selection: bool,
 ) -> SourceList:
     """Check the final order on demand. Ordinary tool runs only warn about moves."""
     if log.isEnabledFor(logging.DEBUG):
         debug.listing("Active package files", sources.package_files)
-    if (
-        check_report.get()
-        or decisions.get()
-        or original is not None
-        or log.isEnabledFor(logging.DEBUG)
-    ):
-        with timed("diagnostics"):
-            sources = _diagnose(sources, compiled, original)
+    with timed("diagnostics"):
+        sources = _diagnose(sources, compiled, original, check_selection=check_selection)
     if narrow and not check_report.get():
         with timed("narrowing"), debug.operation("narrow_single_unit", sources):
             return _narrow_checked(sources, compiled)
@@ -199,8 +239,9 @@ def _narrow_checked(sources: SourceList, compiled: CompiledInputs) -> SourceList
         if trace := decisions.get():
             trace.reduction_fallback = reason
         log.warning(
-            "Kept the original single-unit source list because the trial %s "
+            "Kept the original %s source list because the trial %s "
             "(source files=%d, Verilog libraries=%d, include directories=%d)",
+            "single-unit" if sources.single_unit else "multi-unit",
             reason,
             len(report.unused_files),
             len(report.unused_vlibs),
@@ -223,6 +264,8 @@ def _without_unused(sources: SourceList, report: SingleUnitReport) -> SourceList
     return replace(
         sources,
         files=tuple(path for path in sources.files if path not in unused_files),
+        # Narrowing may discard entire dependencies after their tops have been checked.
+        _top_scopes=tuple(scope for scope in sources._top_scopes if scope.tops is None),
         package_files=tuple(path for path in sources.package_files if path not in unused_files),
         vlibs=tuple(path for path in sources.vlibs if path not in unused_vlibs),
         incdirs=tuple(path for path in sources.incdirs if path not in unused_incdirs),

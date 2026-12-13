@@ -38,9 +38,8 @@ class SingleUnitCheckError(InvalidPackage):
 
         self.sources = sources
         self.diagnostics = order_errors + diagnostics
-        super().__init__(
-            f"Single-unit compilation failed\n{display_errors(diagnostics, order_errors)}"
-        )
+        mode = "Single-unit" if sources.single_unit else "Multi-unit"
+        super().__init__(f"{mode} compilation failed\n{display_errors(diagnostics, order_errors)}")
 
 
 __all__ = ["CatalogError", "Conflict", "InvalidPackage", "NotFound", "SingleUnitCheckError"]

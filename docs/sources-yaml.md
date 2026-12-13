@@ -34,13 +34,26 @@ Vectra uses the component's complete `default` definition. If there is no
 `default` definition either, the component contributes no local inputs
 from the manifest. An unknown custom target is an error.
 
-When the selected target omits `tops`, Vectra uses the stems of selected
-HDL files matching `tb_*`, `*_tb`, or `tb` in File Sets with top discovery.
-The `testbench` File Set enables discovery by default. Other File Sets can
-enable it with `discover_tops: true`. Matching is case-insensitive, and each
-inferred top preserves the stem's original spelling. List tops explicitly
-when the names differ from the filenames. Use `tops: []` to disable discovery
-and supply a top when running a bench.
+When the target omits `tops`, Vectra discovers testbenches in the `testbench`
+File Set and other File Sets with `discover_tops: true`. By default, it
+matches `tb`, `tb_*` and `*_tb` against the filename without its directory or
+extension. Matching ignores case and preserves the spelling of the top.
+
+Each component sets its own `testbench_patterns` at the top level of
+`sources.yaml`. The list replaces the defaults for that component only.
+This example finds `Bus_Test.sv` and `check01.v` in `tb/`.
+
+```yaml
+testbench_patterns: ["*_test", "check??"]
+filesets:
+  testbench: {add: [tb]}
+targets:
+  sim: {filesets: [testbench]}
+```
+
+An empty pattern list disables discovery for this component. Explicit
+`tops` take priority, including `tops: []` to disable it for one target.
+Use explicit tops when module names differ from filenames.
 
 ## Dependency targets
 
@@ -89,9 +102,14 @@ during the scan. Use `add` globs that match an input path. An unmatched
 Absolute paths, including shared storage, and
 `${NAME}` substitutions are supported. Substitutions can come
 from the process environment or the recipe's `source_variables_hook`.
-Declare include directories in `incdirs` on the selected File Sets or
-their matching cases. A File Set with no declaration contributes an empty
-include path. Use `vlibs` for tool-side Verilog library lookup.
+Declare `incdirs` on selected File Sets or their matching cases. By default
+these are the only include directories Vectra passes to the tool. To also
+search the whole tree of each selected RTL package, enable
+[`auto_incdirs`](single-unit.md#include-search) in `vectra.yaml`.
+For an include such as `"bus/defs.svh"`, declare the parent of `bus` in
+`incdirs` if it contains no headers of its own.
+
+Use `vlibs` for tool-side Verilog library lookup.
 `exclude` also filters the paths contributed by `vlibs`, including entries
 from matching cases. To exclude specific library files, list files or a glob
 such as `vendor/*.v`. When a directory is passed as one entry, the EDA tool
@@ -200,34 +218,42 @@ returns one entry per local bench top.
 
 ## Compilation order and tops
 
-Dependency inputs precede their consumers. Within a component, list files
-in compilation order. Put macro definitions and shared declarations first,
-then use a glob for the remaining files. Each path appears once at its first
-match. Distinct paths can share a filename.
+Dependency inputs precede their consumers. Each target lists its File Sets in
+compilation order. Use separate File Sets to enforce an ordering boundary.
 
 ```yaml
 filesets:
+  prelude: {add: [defines.svh]}
   rtl:
-    add: [defines.svh, "packages/*.sv", aliases.svh, rtl]
+    add: [aliases.svh, rtl, "packages/*.sv"]
     incdirs: [include]
 targets:
-  default: {filesets: [rtl]}
+  default: {filesets: [prelude, rtl]}
 ```
 
-Here `defines.svh` and `aliases.svh` compile as standalone inputs. Headers
-under `include` are available for textual inclusion. To compile a header
-that declares a package, add its path or a matching glob to `add`.
+Here `defines.svh` compiles first. Vectra then [sorts all package files](single-unit.md#sort-packages-only)
+in `rtl` together, including packages from both the directory and the glob.
+They compile before `aliases.svh` and the remaining RTL sources. To compile
+a package in a header, add the header or a matching glob to `add`. Headers
+under `include` are available for textual inclusion.
 
-Each `add` entry defines a separate group, including entries contributed
-by a selected case. Vectra puts [package files first](single-unit.md#sort-packages-only)
-within `packages/*.sv` and again within `rtl`, even if no module imports them.
-Both headers keep their declared positions. The root project sets the same
+By default, each File Set contributes one sortable group. This includes
+explicit paths and additions from matching `select` cases. Other files retain
+their relative order. Each path appears once in the first File Set that
+selects it. Distinct paths can share a filename. The root project sets the
 ordering policy for all dependencies.
 
 Declare design tops in `targets.<mode>.tops`. A hard macro or compiled memory
 publishes one logical design top across the resolved `synth`, `fpga`, and
 `verif` settings. Local simulation tops can be different. Libraries can omit
-tops. Vectra validates declared tops against the selected local inputs.
+tops. A positional top replaces the target's suggestions for that run.
+Vectra checks active module and program declarations after preprocessing
+and package ordering, including with `ordering: none`. Each selected top
+must belong to the component that selected it. An included or macro-generated
+declaration counts toward the input that introduced it. Source generation
+allows the tool to supply required parameters. The separate
+[validation step](single-unit.md#validate-a-list) needs parameter defaults.
+
 Use `vlibs` for instance lookup. To use a library model as a top, list
 the file explicitly in `add` and select the name in `tops`. Vectra never
 searches `vlibs` to locate a top.

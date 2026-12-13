@@ -70,15 +70,15 @@ def test_flow_can_use_the_public_logger(tmp_path: Path, level: str) -> None:
 @pytest.mark.parametrize(
     ("contents", "message"),
     [
-        ("single_unit: false\n", "single_unit"),
-        ("single_unit: {ordering: full}\n", "ordering"),
-        ("single_unit: {max_retries: -1}\n", "max_retries"),
+        ("single_unit: {ordering: packages}\n", "single_unit"),
+        ("ordering: full\n", "ordering"),
+        ("narrow: maybe\n", "narrow"),
         ("diagnostics: {max_errors: 0}\n", "max_errors"),
         ("diagnostics: {max_items: false}\n", "max_items"),
         ("reports: {unknown: true}\n", "unknown"),
         ("log_level: debug\nlog_level: status\n", "duplicate key"),
         ("diagnostics: {unknown: true}\n", "unknown"),
-        ("single_unit: {unknown: true}\n", "unknown"),
+        ("single_unit: 1\n", "single_unit"),
         ("my_flow: {}\nmy_flow: {}\n", "duplicate key"),
     ],
 )
@@ -251,6 +251,83 @@ targets:
     inputs = yaml.safe_load(report.stdout)
     assert inputs["tops"] == ["tb_gate"]
     assert inputs["context"] == {"simulation_model": "gate"}
+
+
+@pytest.mark.parametrize("ordering", ["packages", "none"])
+def test_rtl_commands_agree_on_top_selection(tmp_path: Path, ordering: str) -> None:
+    project = tmp_path / "project"
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    recipe = write_rtl_recipe(project, Ref("ip.top/1.0"))
+    write_files(
+        project,
+        {
+            "sources.yaml": """\
+filesets:
+  rtl: {add: [wrapper.sv, top.sv], vlibs: [library]}
+  testbench: {add: [tb_wrong.sv]}
+targets:
+  default: {filesets: [rtl]}
+  sim: {filesets: [testbench]}
+  broken: {filesets: [rtl], tops: [top, typo]}
+  enabled: {filesets: [rtl], defines: [FEATURE], tops: [gated]}
+""",
+            "wrapper.sv": "module wrapper #(parameter int W = 0);\n"
+            '  if (W == 0) begin : guard $error("bad default width"); end\nendmodule\n',
+            "top.sv": "module top; wrapper #(.W(8)) child(); endmodule\n"
+            "`ifdef FEATURE\nmodule gated; endmodule\n`endif\n",
+            "library/model.v": "module model; endmodule\n",
+            "tb_wrong.sv": "module actual_tb; endmodule\n",
+        },
+    )
+    locked_recipe(catalog, recipe)
+    config = project / "vectra.yaml"
+    config.write_text(
+        f"ordering: {ordering}\nreports: {{directory: {tmp_path}, single_unit: true}}\n"
+    )
+    app = typer.Typer()
+
+    @app.callback()
+    def configure(settings: ConfigOption = None) -> None:
+        pass
+
+    add_compile_inputs_command(app, catalog_factory=lambda _: catalog)
+    add_check_single_unit_command(app, catalog_factory=lambda _: catalog)
+
+    def invoke(command: str, *args: str) -> Result:
+        return runner.invoke(
+            app, ["--config", str(config), command, "--recipe", str(recipe), *args]
+        )
+
+    library = invoke("compile-inputs")
+    assert library.exit_code == 0
+    assert yaml.safe_load(library.stdout)["tops"] == []
+    assert yaml.safe_load((tmp_path / "single-unit.yaml").read_text())["diagnostics"] == []
+    no_top = invoke("check-single-unit")
+    assert no_top.exit_code == 1
+    assert "requires a top" in no_top.stderr and "sources.yaml" in no_top.stderr
+    assert "bad default width" not in no_top.stderr
+
+    for command in ("compile-inputs", "check-single-unit"):
+        for args, name in [
+            (["typo"], "typo"),
+            (["gated"], "gated"),
+            (["model"], "model"),
+            (["-t", "broken"], "typo"),
+            (["-t", "sim"], "tb_wrong"),
+        ]:
+            result = invoke(command, *args)
+            assert result.exit_code == 1 and not result.stdout
+            assert f"No RTL declarations for '{name}'" in result.stderr
+            assert "bad default width" not in result.stderr
+            assert "Design errors" not in result.stderr
+        for args in (
+            ["top"],
+            ["-t", "enabled"],
+            ["-t", "broken", "top"],
+            ["-t", "sim", "actual_tb"],
+        ):
+            result = invoke(command, *args)
+            assert result.exit_code == 0, (result.output, result.exception)
 
 
 @pytest.mark.parametrize(
@@ -618,13 +695,16 @@ def test_cli_rejects_a_package_without_a_recipe(
     assert not (package / "conanfile.py").exists()
 
 
-def _unit_check(tmp_path: Path, inputs: dict[str, str], add: str) -> Result:
+def _unit_check(tmp_path: Path, inputs: dict[str, str], *groups: list[str]) -> Result:
     root = tmp_path / "project"
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = write_rtl_recipe(root, Ref("ip.top/1.0"))
-    manifest = (
-        f"filesets: {{rtl: {{add: [{add}]}}}}\n"
-        "targets: {default: {filesets: [rtl], tops: [top]}}\n"
+    filesets = {f"group{i}": {"add": entries, "incdirs": ["."]} for i, entries in enumerate(groups)}
+    manifest = yaml.safe_dump(
+        {
+            "filesets": filesets,
+            "targets": {"default": {"filesets": list(filesets), "tops": ["top"]}},
+        }
     )
     write_files(root, {"sources.yaml": manifest, **inputs})
     locked_recipe(catalog, recipe)
@@ -634,14 +714,15 @@ def _unit_check(tmp_path: Path, inputs: dict[str, str], add: str) -> Result:
 
 
 @pytest.mark.parametrize("use", ["import words::*;", "words::word_t f;"])
-def test_check_rejects_late_package_across_manual_entries(tmp_path: Path, use: str) -> None:
+def test_check_rejects_late_package_across_filesets(tmp_path: Path, use: str) -> None:
     result = _unit_check(
         tmp_path,
         {
             "top.sv": f"module top; {use} endmodule\n",
             "defs.svh": "package words; typedef int word_t; endpackage\n",
         },
-        "top.sv, defs.svh",
+        ["top.sv"],
+        ["defs.svh"],
     )
     assert result.exit_code == 1, (result.output, result.exception)
     assert "File order and input errors" in result.stderr
@@ -659,7 +740,8 @@ def test_check_groups_late_import_and_design_diagnostics(tmp_path: Path) -> None
             "int x = not_declared; endmodule\n",
             "defs.sv": "package words; endpackage\n",
         },
-        "top.sv, defs.sv",
+        ["top.sv"],
+        ["defs.sv"],
     )
     assert result.exit_code == 1, (result.output, result.exception)
     assert "Design warnings" in result.stderr and "truncates" in result.stderr
@@ -677,7 +759,8 @@ def test_check_warns_about_move_and_width_without_failing(tmp_path: Path) -> Non
             "logic [3:0] a; logic [7:0] b; assign a=b; endmodule\n",
             "z_words.sv": "package words; localparam time DELAY = 1ns; endpackage\n",
         },
-        "pre.svh, '*.sv'",
+        ["pre.svh"],
+        ["*.sv"],
     )
     assert result.exit_code == 0, (result.output, result.exception)
     assert "Single-unit compilation passed" in result.stdout
@@ -695,7 +778,7 @@ def test_check_explains_same_input_and_included_declarations(tmp_path: Path) -> 
             "top.sv": 'module top; import words::*; endmodule\n`include "defs.svh"\n',
             "defs.svh": "package words; endpackage\n",
         },
-        "top.sv",
+        ["top.sv"],
     )
     assert result.exit_code == 1, (result.output, result.exception)
     assert "Move the declaration or its include" in result.stderr
@@ -712,7 +795,8 @@ def test_check_lists_each_late_package_and_ignores_disabled_imports(tmp_path: Pa
             "second.sv": "package second; endpackage\n",
             "spare.sv": "package spare; endpackage\n",
         },
-        "top.sv, '*.sv'",
+        ["top.sv"],
+        ["*.sv"],
     )
     assert result.exit_code == 1, (result.output, result.exception)
     assert result.stderr.count("before its declaration") == 2
@@ -728,7 +812,7 @@ def test_check_suggests_moving_the_input_that_includes_a_late_macro(tmp_path: Pa
             "wrapper.sv": '`include "defs.svh"\n',
             "defs.svh": "// sizes\n`define WIDTH 4\n",
         },
-        "top.sv, wrapper.sv",
+        ["top.sv", "wrapper.sv"],
     )
     assert result.exit_code == 1
     assert "`WIDTH is defined later at" in result.stderr
@@ -743,7 +827,7 @@ def test_check_suggests_a_local_edit_for_a_late_function_macro(tmp_path: Path) -
         {
             "top.sv": "module top; int x = `INC(4); endmodule\n`define INC(n) ((n) + 1)\n",
         },
-        "top.sv",
+        ["top.sv"],
     )
     assert result.exit_code == 1
     assert "`INC is defined later at" in result.stderr and "top.sv:2" in result.stderr
@@ -759,7 +843,7 @@ def test_check_ignores_inactive_unselected_and_undefined_macros(tmp_path: Path) 
             "off.sv": "// `define WIDTH 9\n`ifdef OFF\n`define WIDTH 5\n`endif\n",
             "unselected.svh": "`define WIDTH 4\n",
         },
-        "top.sv, off.sv",
+        ["top.sv", "off.sv"],
     )
     assert result.exit_code == 1
     assert "unknown macro" in result.stderr
@@ -774,9 +858,49 @@ def test_check_reports_first_late_definition_after_package_sort(tmp_path: Path) 
             "top.sv": "module top; import words::*; endmodule\n",
             "words.sv": "package words; typedef logic [`WIDTH-1:0] word_t; endpackage\n",
         },
-        "'*.sv'",
+        ["*.sv"],
     )
     assert result.exit_code == 1
     assert "`WIDTH is defined later at" in result.stderr
+    assert "earlier File Set" in result.stderr
     assert "a_macro.sv:1" in result.stderr and "a_macro.sv:3" not in result.stderr
     assert "words.sv" in result.stderr
+
+
+def test_custom_bench_patterns_match_cli_and_completion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    recipe = write_rtl_recipe(tmp_path, Ref("ip.top/1.0"))
+    write_files(
+        tmp_path,
+        {
+            "sources.yaml": "testbench_patterns: ['*_test', 'CHECK??']\n"
+            "filesets: {testbench: {add: [tb]}}\n"
+            "targets: {sim: {filesets: [testbench]}, "
+            "fixed: {filesets: [testbench], tops: [tb_a]}}\n",
+            "tb/tb_a.sv": "module tb_a; endmodule\n",
+            "tb/Bus_Test.sv": "module Bus_Test; endmodule\n",
+            "tb/check01.v": "module check01; endmodule\n",
+            "custom.yaml": "ordering: none\n",
+        },
+    )
+    locked_recipe(catalog, recipe)
+    app = typer.Typer()
+
+    @app.callback()
+    def configure(settings: ConfigOption = None) -> None:
+        pass
+
+    add_compile_inputs_command(app, catalog_factory=lambda _: catalog)
+    command = ("compile-inputs", "-t", "sim")
+    for args, expected in (
+        (command, ["Bus_Test", "check01"]),
+        (("--config", "custom.yaml", *command), ["Bus_Test", "check01"]),
+        (("compile-inputs", "-t", "fixed"), ["tb_a"]),
+    ):
+        result = runner.invoke(app, args)
+        assert result.exit_code == 0, result.output
+        assert sorted(yaml.safe_load(result.stdout)["tops"]) == expected
+        assert _complete(app, (*args, "")) == expected

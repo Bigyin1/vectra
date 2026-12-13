@@ -38,7 +38,7 @@ def _parse_sources(arguments: list[str]) -> Driver:
         from pyslang.driver import CommandLineOptions, Driver
     except ImportError as error:
         raise InvalidPackage(
-            "Single-unit validation requires PySlang. Check your Vectra installation. "
+            "RTL validation requires PySlang. Check your Vectra installation. "
             f"PySlang import failed: {error}"
         ) from error
 
@@ -49,7 +49,7 @@ def _parse_sources(arguments: list[str]) -> Driver:
     driver = Driver()
     driver.addStandardArgs()
     if not driver.parseCommandLine(join(arguments), options) or not driver.processOptions():
-        raise InvalidPackage("PySlang could not configure single-unit compilation")
+        raise InvalidPackage("PySlang could not configure RTL compilation")
 
     _load_inputs(driver)
     return driver
@@ -66,23 +66,31 @@ def _load_inputs(driver: Driver) -> None:
 
     if not driver.parseAllSources(entered if trace else None):
         details = "\n".join(driver.sourceLoader.errors)
-        raise InvalidPackage(f"PySlang could not load single-unit sources:\n{details}")
+        raise InvalidPackage(f"PySlang could not load RTL sources:\n{details}")
     if trace:
         debug.includes(manager, includes)
 
 
 def _arguments(sources: SourceList, resolved_files: tuple[Path, ...]) -> list[str]:
-    arguments = ["--single-unit"]
+    arguments = ["--single-unit"] if sources.single_unit else []
+    if sources.timescale is not None:
+        arguments.extend(("--timescale", sources.timescale))
+    arguments.extend(_include_arguments(sources))
     for top in sources.tops:
         arguments.extend(("--top", top))
     for define in sources.defines:
         arguments.extend(("-D", define))
-    for directory in sources.incdirs:
-        arguments.extend(("-I", str(directory.resolve())))
     for library in sources.vlibs:
         arguments.extend(("-y" if library.is_dir() else "-v", _driver_path(library.resolve())))
     arguments.extend(_driver_path(path) for path in resolved_files)
     return arguments
+
+
+def _include_arguments(sources: SourceList) -> Iterator[str]:
+    if sources.tool_cwd is not None:
+        yield from ("--disable-local-includes", "-I", str(sources.tool_cwd))
+    for directory in sources.incdirs:
+        yield from ("-I", str(directory.resolve()))
 
 
 def _driver_path(path: Path) -> str:
@@ -155,12 +163,28 @@ def _unknown_module(item: Diagnostic) -> str | None:
 @dataclass
 class _OmittedInputs:
     directories: dict[Path, Path]
+    cwd: Path | None
     modules: dict[str, _OmittedFileset] = field(default_factory=dict)
     roots: set[Path | None] = field(default_factory=set)
 
+    def source_manager(self) -> SourceManager:
+        """Use the same header lookup order when parsing omitted models."""
+        from pyslang import SourceManager
+
+        manager = SourceManager()
+        if self.cwd is not None:
+            manager.setDisableLocalIncludes(True)
+            manager.addUserDirectories(str(self.cwd))
+        for directory in self.directories.values():
+            manager.addUserDirectories(str(directory))
+        return manager
+
     @cached_property
     def search_path(self) -> set[Path]:
-        return set(self.directories.values())
+        roots = set(self.directories.values())
+        if self.cwd is not None:
+            roots.add(self.cwd)
+        return roots
 
 
 def include_root(manager: SourceManager, buffer: BufferID, name: Path) -> Path | None:
@@ -186,7 +210,10 @@ def include_roots(
             continue
         root = include_root(manager, buffer, name)
         origin = manager.getFileLoc(manager.getIncludedFrom(buffer))
-        if root == manager.getFullPath(origin.buffer).parent:
+        if (
+            not manager.getDisableLocalIncludes()
+            and root == manager.getFullPath(origin.buffer).parent
+        ):
             # Other tools may search only the declared paths, even for local headers.
             lookups.add(name)
         else:
@@ -207,15 +234,11 @@ def _matching_directories(directories: set[Path], names: set[Path]) -> Iterator[
 
 
 def _omitted_inputs(driver: Driver, sources: SourceList, missing: set[str]) -> _OmittedInputs:
-    from pyslang import SourceManager
-
-    result = _OmittedInputs({path: path.resolve() for path in sources.incdirs})
+    result = _OmittedInputs({path: path.resolve() for path in sources.incdirs}, sources.tool_cwd)
     if not missing or not sources._omitted_filesets:
         return result
 
-    manager = SourceManager()
-    for directory in result.directories.values():
-        manager.addUserDirectories(str(directory))
+    manager = result.source_manager()
     options = driver.createOptionBag()
     libraries = set(sources.vlibs)
     seen = {*sources.files, *libraries, *sources.excluded_files}
@@ -307,7 +330,7 @@ class InputLocation:
             )
         return (
             f"In sources.yaml, place {source_location(self.owner)} "
-            f"before {source_location(used.owner)} in add, or reorder their groups."
+            f"before {source_location(used.owner)} using an earlier File Set."
         )
 
 
@@ -318,6 +341,25 @@ class CompiledInputs:
     owners: dict[Path, Path]
     buffers: list[BufferID]
     sources: SourceList
+
+    def top_declarations(self, requested: set[str]) -> dict[str, set[Path]]:
+        """Index active module and program names by the input that introduced them."""
+        from pyslang.syntax import ModuleDeclarationSyntax, SyntaxKind
+
+        result: dict[str, set[Path]] = {}
+        for tree in self.model.getSyntaxTrees():
+            if tree.isLibraryUnit:
+                continue
+            for node in syntax_members(tree):
+                if not isinstance(node, ModuleDeclarationSyntax) or node.kind not in (
+                    SyntaxKind.ModuleDeclaration,
+                    SyntaxKind.ProgramDeclaration,
+                ):
+                    continue
+                token = node.header.name
+                if token.valueText in requested and (location := self.location(token.location)):
+                    result.setdefault(token.valueText, set()).add(location.owner)
+        return result
 
     @cached_property
     def missing(self) -> set[str]:
@@ -364,9 +406,18 @@ def _resolve_files(files: tuple[Path, ...]) -> tuple[Path, ...]:
     )
 
 
+def require_top(sources: SourceList) -> None:
+    """Prevent Slang from selecting all uninstantiated modules as implicit roots."""
+    if not sources.tops:
+        raise InvalidPackage(
+            f"RTL validation requires a top for target {sources.target!r}. "
+            "Pass TOP to check-single-unit or set tops for this target in sources.yaml."
+        )
+
+
 def has_inputs(sources: SourceList) -> bool:
     """Allow empty library components, but require a design file for a selected top."""
-    if sources.tops and not sources.files:
+    if sources._has_selected_tops and not sources.files:
         raise InvalidPackage(
             f"No RTL inputs for target {sources.target!r}. A top requires HDL sources in add. "
             "Use vlibs only for instance lookup."
@@ -376,8 +427,8 @@ def has_inputs(sources: SourceList) -> bool:
 
 def compile_sources(sources: SourceList, previous: CompiledInputs | None = None) -> CompiledInputs:
     """Compile a list or recheck the same inputs after a package move."""
-    # Library resolution depends on the new parse, so leave it to the driver.
-    reuse = previous is not None and not sources.vlibs
+    # fromBuffers merges its inputs. Let the driver keep separate units and resolve vlibs.
+    reuse = previous is not None and sources.single_unit and not sources.vlibs
     with section(
         log,
         "Compile inputs: files=%d reuse buffers=%s vlibs=%d",

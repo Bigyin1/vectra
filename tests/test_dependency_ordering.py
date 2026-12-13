@@ -11,6 +11,7 @@ from tests.fixture_git import git_repository, git_upstream, write_files
 from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
+from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
 from vectra.api.rtl import source_list
 from vectra.api.single_unit import sort_packages, validate_single_unit
@@ -45,7 +46,7 @@ def test_root_controls_package_order_for_all_components(
         library,
         {
             "sources.yaml": _FILES,
-            "vectra.yaml": "single_unit: {ordering: packages}\n",
+            "vectra.yaml": "ordering: packages\n",
             "leaf.sv": _LEAF,
             "width.sv": _WIDTHS,
         },
@@ -55,7 +56,7 @@ def test_root_controls_package_order_for_all_components(
     path = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
     recipe = locked_recipe(catalog, path)
-    config = VectraConfig.model_validate({"single_unit": {"ordering": root_mode}})
+    config = VectraConfig.model_validate({"ordering": root_mode})
     sorted_files = (library / "width.sv", library / "leaf.sv", root / "top.sv")
     expected = (
         sorted_files
@@ -72,7 +73,7 @@ def test_root_controls_package_order_for_all_components(
     assert any("ROOT_WIDTH" in msg for msg in validate_single_unit(resolved).diagnostics)
 
 
-@pytest.mark.parametrize("local_mode", ["{ordering: none}", "not-a-valid-config"])
+@pytest.mark.parametrize("local_mode", ["none", "not-a-valid-config"])
 def test_root_packages_ignores_dependency_configuration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, local_mode: str
 ) -> None:
@@ -81,7 +82,7 @@ def test_root_packages_ignores_dependency_configuration(
         library,
         {
             "sources.yaml": _FILES,
-            "vectra.yaml": f"single_unit: {local_mode}\n",
+            "vectra.yaml": f"ordering: {local_mode}\n",
             "leaf.sv": "module leaf; import words::*; word_t value; endmodule\n",
             "words.sv": "package words; typedef logic word_t; endpackage\n",
         },
@@ -118,7 +119,7 @@ def test_manual_root_preserves_every_transitive_group(
         middle,
         {
             "sources.yaml": _FILES,
-            "vectra.yaml": "single_unit: {ordering: packages}\n",
+            "vectra.yaml": "ordering: packages\n",
             "middle.sv": "module middle; import words::*; leaf dut();\n"
             "`ifdef FEATURE\nlogic flag;\n`endif\nendmodule\n",
             "option.sv": "`define FEATURE\n",
@@ -132,7 +133,7 @@ def test_manual_root_preserves_every_transitive_group(
     root = tmp_path / "root"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires_packages = ("ip.middle/1.0",)\n')
     write_files(root, {"sources.yaml": _FILES, "top.sv": "module top; middle u(); endmodule\n"})
-    config = VectraConfig.model_validate({"single_unit": {"ordering": "none"}})
+    config = VectraConfig.model_validate({"ordering": "none"})
     result = source_list(catalog, locked_recipe(catalog, path), "top", config=config)
     assert result.files == (
         library / "leaf.sv",
@@ -162,7 +163,7 @@ def test_root_controls_published_dependency_ordering(
         )
     )
     path = write_rtl_recipe(library, Ref("ip.library/1.0"), fields)
-    write_files(library, {"vectra.yaml": "single_unit: {ordering: packages}\n"})
+    write_files(library, {"vectra.yaml": "ordering: packages\n"})
     write_files(
         library if checkout else library / "rtl",
         {"sources.yaml": _FILES, "leaf.sv": _LEAF, "width.sv": _WIDTHS},
@@ -175,7 +176,7 @@ def test_root_controls_published_dependency_ordering(
     root = tmp_path / "root"
     consumer = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
-    config = VectraConfig.model_validate({"single_unit": {"ordering": "none"}})
+    config = VectraConfig.model_validate({"ordering": "none"})
     result = source_list(reader, locked_recipe(reader, consumer), "top", config=config)
     assert [item.name for item in result.files] == ["leaf.sv", "width.sv", "top.sv"]
     assert [item.name for item in sort_packages(result).files] == ["width.sv", "leaf.sv", "top.sv"]
@@ -201,7 +202,7 @@ def test_check_uses_the_generated_dependency_order(
         tmp_path / "library",
         {
             "sources.yaml": _FILES,
-            "vectra.yaml": "single_unit: {ordering: packages}\n",
+            "vectra.yaml": "ordering: packages\n",
             "leaf.sv": _LEAF,
             "width.sv": _WIDTHS,
         },
@@ -211,10 +212,7 @@ def test_check_uses_the_generated_dependency_order(
     path = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
     cfg = tmp_path / "vectra.yaml"
-    cfg.write_text(
-        f"single_unit: {{ordering: {mode}}}\n"
-        f"reports: {{single_unit: true, directory: {tmp_path}}}\n"
-    )
+    cfg.write_text(f"ordering: {mode}\nreports: {{single_unit: true, directory: {tmp_path}}}\n")
     inputs = source_list(
         catalog, locked_recipe(catalog, path), "top", config=VectraConfig.load(cfg)
     )
@@ -238,3 +236,36 @@ def test_check_uses_the_generated_dependency_order(
     assert checked["order_errors"] == list(report.order_errors)
     assert bool(report.order_errors) is (mode == "none")
     assert not report.design_errors
+
+
+def test_workspace_dependencies_use_their_own_testbench_patterns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = _workspace(tmp_path, monkeypatch)
+    library = tmp_path / "library"
+    root = tmp_path / "root"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
+    write_files(
+        root,
+        {
+            "sources.yaml": "testbench_patterns: ['*_test']\n"
+            "filesets: {testbench: {add: [.]}}\ntargets: {sim: {filesets: [testbench]}}\n",
+            "app_test.sv": "module app_test; lib_bench inst(); endmodule\n",
+        },
+    )
+    write_files(
+        library,
+        {
+            "sources.yaml": "testbench_patterns: ['*_bench']\n"
+            "filesets: {testbench: {add: [.]}}\ntargets: {verif: {filesets: [testbench]}}\n",
+            "lib_bench.sv": "module lib_bench; endmodule\n",
+            "helper_test.sv": "module helper; endmodule\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    inputs = source_list(catalog, recipe, target="sim")
+    assert inputs.tops == ("app_test",)
+    assert library / "lib_bench.sv" in inputs.files
+    (library / "lib_bench.sv").write_text("module renamed; endmodule\n")
+    with pytest.raises(InvalidPackage, match=r"No RTL declarations for 'lib_bench'.*ip\.library"):
+        source_list(catalog, recipe, target="sim")

@@ -14,10 +14,12 @@ from tests.operation_trace import trace_operations
 from tests.rtl_corpus.projects import materialize
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
+from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
 from vectra.api.rtl import BuildContext, source_list
 from vectra.api.rtl import testbench_sources as resolve_benches
+from vectra.api.single_unit import validate_single_unit
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import (
@@ -26,6 +28,44 @@ from vectra.tools.cli import (
     add_check_single_unit_command,
     vectra_config,
 )
+
+
+@pytest.mark.parametrize("scale", ["1ps/1ns", "2ns/1ps", "bogus"])
+def test_invalid_timescale_names_the_config_setting(tmp_path: Path, scale: str) -> None:
+    path = tmp_path / "vectra.yaml"
+    path.write_text(f"timescale: {scale}\n")
+    with pytest.raises(InvalidPackage, match="timescale"):
+        VectraConfig.load(path)
+
+
+def test_check_single_unit_can_require_explicit_timescales(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.times/1.0"))
+    write_files(
+        recipe.parent,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
+            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
+            "a.sv": "module leaf; endmodule\n",
+            "top.sv": "`timescale 10ns/1ns\nmodule top; leaf child(); endmodule\n",
+        },
+    )
+    locked_recipe(catalog, recipe)
+    app = typer.Typer()
+
+    @app.callback()
+    def configure(settings: ConfigOption = None) -> None:
+        pass
+
+    add_check_single_unit_command(app, catalog_factory=lambda _: catalog)
+    config = tmp_path / "vectra.yaml"
+    args = ["--config", str(config), "check-single-unit", "--recipe", str(recipe)]
+    config.write_text("{}\n")
+    assert CliRunner().invoke(app, args).exit_code == 0
+    config.write_text("timescale: null\n")
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 1
+    assert "does not have a time scale defined" in result.stderr
 
 
 def test_reports_follow_the_actual_compilation(tmp_path: Path) -> None:
@@ -58,7 +98,8 @@ targets:
     output = tmp_path / "reports"
     config = VectraConfig.model_validate(
         {
-            "single_unit": {"narrow": True},
+            "timescale": "10ns/1ps",
+            "narrow": True,
             "reports": {
                 "directory": output,
                 "compile_inputs": True,
@@ -83,6 +124,7 @@ targets:
     unit = yaml.safe_load((output / "single-unit.yaml").read_text())
     assert tree["packages"][tree["root"]]["options"] == {"tracks": "7"}
     assert unit["status"] == "prepared"
+    assert unit["timescale"] == inputs["timescale"] == sources.timescale == "10ns/1ps"
     assert unit["output_files"] == inputs["files"] == list(map(str, sources.files))
     assert "constraints" not in unit
     assert unit["package_moves"] == [
@@ -169,12 +211,16 @@ def test_limits_only_shorten_displayed_errors(tmp_path: Path) -> None:
     prepared = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
     assert prepared["status"] == "prepared"
     assert prepared["diagnostics"] == unit["diagnostics"]
+    # A manually ordered library without tops needs no PySlang validation.
+    (path.parent / "sources.yaml").write_text(
+        "filesets: {rtl: {add: [.]}}\ntargets: {default: {filesets: [rtl]}}\n"
+    )
     source_list(
         catalog,
         recipe,
         config=VectraConfig.model_validate(
             {
-                "single_unit": {"ordering": "none"},
+                "ordering": "none",
                 "reports": {"directory": tmp_path, "single_unit": True},
             }
         ),
@@ -204,7 +250,7 @@ def test_multiple_benches_have_separate_reports(tmp_path: Path) -> None:
     assert isinstance(recipe, RtlRecipe)
     config = VectraConfig.model_validate(
         {
-            "single_unit": {"ordering": "none"},
+            "ordering": "none",
             "reports": {"directory": tmp_path, "single_unit": True},
         }
     )
@@ -311,7 +357,7 @@ def test_dependency_report_uses_workspace_options(
             "component": ref,
             "target": "default",
             "fileset": "rtl",
-            "add": ".",
+            "add": ["."],
             "files": [str(folder / "unit.sv")],
         }
         for ref, folder in (("demo.lib/1.0", dependency), ("demo.root/1.0", root))
@@ -352,9 +398,10 @@ def test_single_unit_reports_group_boundaries_and_pre_narrowing_positions(tmp_pa
         {
             "sources.yaml": """\
 filesets:
-  rtl: {add: [spare.sv, "rtl/*.sv*", rtl, top.sv], incdirs: [inc, inc/sub, shadow]}
+  spares: {add: [spare.sv]}
+  rtl: {add: [rtl/a_words.svh, "rtl/*.sv*", rtl, top.sv], incdirs: [inc, inc/sub, shadow]}
 targets:
-  synth: {filesets: [rtl], tops: [top]}
+  synth: {filesets: [spares, rtl], tops: [top]}
 """,
             "spare.sv": "module spare; endmodule\n",
             "rtl/a_words.svh": "package words; typedef base::word_t t; endpackage\n",
@@ -369,13 +416,17 @@ targets:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     config = VectraConfig.model_validate(
         {
-            "single_unit": {"narrow": True},
+            "tool_cwd": None,
+            "narrow": True,
             "reports": {"single_unit": True, "directory": tmp_path},
         }
     )
     source_list(catalog, locked_recipe(catalog, path), target="synth", config=config)
     unit = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
-    assert [item["add"] for item in unit["source_groups"]] == ["spare.sv", "rtl/*.sv*", "top.sv"]
+    assert [(item["fileset"], item["add"]) for item in unit["source_groups"]] == [
+        ("spares", ["spare.sv"]),
+        ("rtl", ["rtl/a_words.svh", "rtl/*.sv*", "rtl", "top.sv"]),
+    ]
     assert unit["timings_ms"]["dependency_graph"] <= unit["timings_ms"]["package_order"]
     assert unit["package_moves"] == [
         {
@@ -409,3 +460,86 @@ targets:
     }
     assert unit["includes"][2]["resolved"] == str(root / "inc/sub/defs.svh")
     assert unit["includes"][2]["directory"] == str(root / "inc/sub")
+
+
+def test_report_replaces_previous_success_on_input_errors(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "ip"
+    recipe = write_rtl_recipe(root, Ref("ip.design/1.0"))
+    config = tmp_path / "vectra.yaml"
+    config.write_text(
+        f"reports: {{directory: {tmp_path}, single_unit: true, compile_inputs: true}}\n"
+    )
+    write_files(
+        root,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [defs.svh, pp.sv]}}\n"
+            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
+            "defs.svh": "`define ENABLE\n",
+            "pp.sv": "`ifdef ENABLE\nmodule top; endmodule\n`endif\n",
+        },
+    )
+    locked_recipe(catalog, recipe)
+    app = typer.Typer()
+
+    @app.callback()
+    def configure(settings: ConfigOption = None) -> None:
+        pass
+
+    add_check_single_unit_command(app, catalog_factory=lambda _: catalog)
+    args = ["--config", str(config), "check-single-unit", "--recipe", str(recipe)]
+    report = tmp_path / "single-unit.yaml"
+    assert CliRunner().invoke(app, args).exit_code == 0
+    assert yaml.safe_load(report.read_text())["status"] == "passed"
+    (root / "pp.sv").write_text("package p; endpackage\n" + (root / "pp.sv").read_text())
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 1
+    assert "Moving packages changes active syntax" in result.stderr
+    unit = yaml.safe_load(report.read_text())
+    assert unit["status"] == "failed" and unit["order_warnings"]
+    assert "No RTL declarations" in unit["order_errors"][0]
+    (root / "pp.sv").write_text('`include "missing.svh"\n')
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 1
+    assert "missing.svh" in result.stderr and "No RTL declarations" in result.stderr
+    assert "missing.svh" in report.read_text()
+    (root / "pp.sv").unlink()
+    assert CliRunner().invoke(app, args).exit_code == 1
+    for name in ("single-unit", "compile-inputs"):
+        failed = yaml.safe_load((tmp_path / f"{name}.yaml").read_text())
+        assert failed["status"] == "failed" and "pp.sv" in failed["diagnostics"][0]
+
+
+def test_compilation_mode_survives_package_moves_and_narrowing(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "ip"
+    path = write_rtl_recipe(root, Ref("ip.units/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
+            "targets: {default: {filesets: [rtl], tops: [top], defines: [BUILD]}}\n",
+            "defs.sv": "`define LOCAL_ONLY\n",
+            "top.sv": "`ifdef BUILD\nmodule top; import words::*; word_t word;\n"
+            "`ifdef LOCAL_ONLY\nmissing_cell leaked();\n`endif\nendmodule\n`endif\n",
+            "unused.sv": "module unused; endmodule\n",
+            "words.sv": "`ifdef BUILD\npackage words; typedef logic word_t; endpackage\n`endif\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    shared = source_list(catalog, recipe)
+    assert shared.single_unit
+    assert "missing_cell" in str(validate_single_unit(shared).diagnostics)
+    settings = tmp_path / "vectra.yaml"
+    settings.write_text(
+        "single_unit: false\nordering: packages\nnarrow: true\n"
+        f"reports: {{directory: {tmp_path}, compile_inputs: true, single_unit: true}}\n"
+    )
+    separate = source_list(catalog, recipe, config=VectraConfig.load(settings))
+    assert not separate.single_unit
+    assert [file.name for file in separate.files] == ["words.sv", "defs.sv", "top.sv"]
+    assert not validate_single_unit(separate).diagnostics
+    assert yaml.safe_load((tmp_path / "compile-inputs.yaml").read_text())["single_unit"] is False
+    report = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
+    assert report["options"] == {"ordering": "packages", "narrow": True, "single_unit": False}
+    assert not report["diagnostics"]

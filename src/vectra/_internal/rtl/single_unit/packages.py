@@ -1,4 +1,4 @@
-"""Put active SystemVerilog packages first within each add entry."""
+"""Put active SystemVerilog packages first within each File Set."""
 
 from __future__ import annotations
 
@@ -231,7 +231,7 @@ def _group_order(
         except nx.NetworkXUnfeasible as error:
             cycle = "\n".join(graph.edges[a, b]["reason"] for a, b in nx.find_cycle(graph))
             raise InvalidPackage(
-                f"Cycle in single-unit order\n{cycle}\n"
+                f"Cycle in package order\n{cycle}\n"
                 "Break the package dependency cycle or split files containing multiple packages."
             ) from error
     else:

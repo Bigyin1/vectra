@@ -16,7 +16,6 @@ from .._internal.rtl.manifest import (
     SourcesManifest,
     resolve_fileset,
 )
-from .._internal.rtl.tops import discover_testbench_tops
 from ..api.errors import InvalidPackage
 from ..api.rtl import BuildContext
 from ..api.rtl import RtlTarget as TargetName
@@ -53,7 +52,10 @@ def _complete_target(ctx: typer.Context, incomplete: str) -> list[str]:
 
 
 def _manifest_tops(
-    root: Path, manifest: SourcesManifest, target: str | None, context: BuildContext
+    root: Path,
+    manifest: SourcesManifest,
+    target: str | None,
+    context: BuildContext,
 ) -> list[str]:
     selection = manifest.select(target)
     tops = selection.definition.tops
@@ -66,7 +68,7 @@ def _manifest_tops(
             definition = manifest.filesets[name]
             cases = definition.selected({}, context, f"{root}, File Set {name!r}")
             files.extend(resolve_fileset(paths, definition, cases, name=name).files)
-    return list(discover_testbench_tops(tuple(files)))
+    return list(manifest.discover_testbench_tops(files))
 
 
 def _empty_build_context(_ctx: typer.Context) -> BuildContext:

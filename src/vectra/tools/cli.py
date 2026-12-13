@@ -13,6 +13,7 @@ from rich.console import Console
 
 from .._internal.log_sections import cli_message, diagnostic_settings, log_to_file, source_location
 from .._internal.rtl.report import source_list_yaml
+from .._internal.rtl.run_report import report_resolution_errors
 from .._internal.rtl.single_unit.reduction import check_report
 from ..api.catalog import Catalog
 from ..api.config import (
@@ -27,7 +28,12 @@ from ..api.records import Ref
 from ..api.rtl import BuildContext, source_list
 from ..api.single_unit import SingleUnitReport
 from ..api.workspace import Workspace
-from ._completion import RtlTarget, RtlTop, _empty_build_context, rtl_top_argument
+from ._completion import (
+    RtlTarget,
+    RtlTop,
+    _empty_build_context,
+    rtl_top_argument,
+)
 from ._tree import dependency_tree
 
 _CONFIG_KEY = "vectra.config"
@@ -320,15 +326,19 @@ def add_compile_inputs_command(
     ) -> None:
         """Show the resolved RTL compilation inputs as YAML."""
         with _command_errors():
-            catalog = catalog_factory(ctx)
+            config = vectra_config(ctx)
+            with report_resolution_errors(config):
+                catalog = catalog_factory(ctx)
+                recipe = _rtl_recipe(catalog, path)
+                context = context_factory(ctx)
             resolved = source_list(
                 catalog,
-                _rtl_recipe(catalog, path),
+                recipe,
                 top,
                 target=target,
-                context=context_factory(ctx),
+                context=context,
                 exclude_macros=exclude_macros,
-                config=vectra_config(ctx),
+                config=config,
             )
             report = source_list_yaml(resolved)
             if output is None:
@@ -354,19 +364,21 @@ def add_check_single_unit_command(
         target: RtlTarget = None,
         exclude_macros: _ExcludeMacros = False,
     ) -> None:
-        """Check file order and design diagnostics separately before narrowing."""
+        """Check file order and design diagnostics in the configured mode before narrowing."""
         with _command_errors():
-            catalog = catalog_factory(ctx)
-            recipe = _rtl_recipe(catalog, path)
             config = vectra_config(ctx)
-            token = check_report.set(_report_single_unit)
+            with report_resolution_errors(config):
+                catalog = catalog_factory(ctx)
+                recipe = _rtl_recipe(catalog, path)
+                context = context_factory(ctx)
+            token = check_report.set(partial(_report_single_unit, single_unit=config.single_unit))
             try:
                 source_list(
                     catalog,
                     recipe,
                     top,
                     target=target,
-                    context=context_factory(ctx),
+                    context=context,
                     exclude_macros=exclude_macros,
                     config=config,
                 )
@@ -374,7 +386,7 @@ def add_check_single_unit_command(
                 check_report.reset(token)
 
 
-def _report_single_unit(report: SingleUnitReport) -> None:
+def _report_single_unit(report: SingleUnitReport, *, single_unit: bool) -> None:
     for label, warnings in (
         ("File order and input warnings", report.order_warnings),
         ("Design warnings", report.design_warnings),
@@ -383,7 +395,7 @@ def _report_single_unit(report: SingleUnitReport) -> None:
             typer.echo("\n".join((label, *warnings)), err=True)
     if report.diagnostics:
         return
-    typer.echo("Single-unit compilation passed")
+    typer.echo("Single-unit compilation passed" if single_unit else "Multi-unit compilation passed")
     for label, paths in (
         ("source", report.unused_files),
         ("Verilog library", report.unused_vlibs),

@@ -1,11 +1,11 @@
 filesets:
+  prelude:
+    add: [rtl/config/*.svh, rtl/unit_constants.sv]
   listed:
-    add: [rtl/config/*.svh, rtl/unit_constants.sv, rtl/design/*.sv, rtl/stages, rtl/channels]
+    add: [rtl/design/*.sv, rtl/stages, rtl/channels]
     incdirs: [rtl/include]
   headers:
     add:
-      - rtl/config/*.svh
-      - rtl/unit_constants.sv
       - rtl/include/*_pkg.svh
       - rtl/design/acquisition*.sv
       - rtl/stages
@@ -17,18 +17,18 @@ filesets:
     add: [rtl/calibration.sv]
 targets:
   capture:
-    filesets: [listed, models]
+    filesets: [prelude, listed, models]
     tops: [acquisition_top]
     defines: [BUILD_SAMPLE_BITS=12, BUILD_NOISE_FLOOR=5]
   calibrated:
-    filesets: [listed, calibration, models]
+    filesets: [prelude, listed, calibration, models]
     tops: [acquisition_top]
     defines: [BUILD_SAMPLE_BITS=16, BUILD_NOISE_FLOOR=11, ACQ_CALIBRATED]
   capture_headers:
-    filesets: [headers, models]
+    filesets: [prelude, headers, models]
     tops: [acquisition_top]
     defines: [BUILD_SAMPLE_BITS=12, BUILD_NOISE_FLOOR=5]
   calibrated_headers:
-    filesets: [headers, calibration, models]
+    filesets: [prelude, headers, calibration, models]
     tops: [acquisition_top]
     defines: [BUILD_SAMPLE_BITS=16, BUILD_NOISE_FLOOR=11, ACQ_CALIBRATED]

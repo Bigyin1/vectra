@@ -60,8 +60,8 @@ The dedicated `rtl-corpus` CI job runs tests marked `rtl_corpus` with Verilator.
   cache. It verifies that shared packages such as AXI and common_cells
   contribute their files once and elaborates the SoC with 434 RTL inputs.
 - The VeeR EH1 test generates the upstream AHB-Lite configuration with Perl
-  and compiles the core and its testbench with Verilator. Its source list puts
-  `common_defines.vh` first so its macros are visible in later files, as in
+  and compiles the core and its testbench with Verilator. Its first File Set contains only
+  `common_defines.vh` so its macros are visible to the packages and modules, as in
   the upstream ModelSim single-unit configuration.
   [Upstream VeeR EH1 configuration](https://github.com/chipsalliance/Cores-VeeR-EH1/blob/d04b1c7ae675a63dc4307cacfd10547ec937b928/veer.core)
 

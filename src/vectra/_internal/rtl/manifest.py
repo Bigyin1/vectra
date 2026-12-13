@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Set
 from contextlib import suppress
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from functools import cached_property
 from glob import escape
 from itertools import chain
@@ -34,6 +35,7 @@ PACKAGED_SOURCES_MANIFEST = f"rtl/{SOURCES_MANIFEST}"
 
 HDL_SUFFIXES = {".sv", ".v"}
 HEADER_SUFFIXES = {".svh", ".vh"}
+INCLUDE_SUFFIXES = (*HEADER_SUFFIXES, ".h")
 _ENVIRONMENT_NAME = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _DEPENDENCY_MODES = {
     **{target.value: target.value for target in RtlTarget},
@@ -169,6 +171,10 @@ class SourcesManifest(BaseModel):
         json_schema_extra={"$schema": "https://json-schema.org/draft/2020-12/schema"},
     )
 
+    testbench_patterns: list[TopName] = Field(
+        default=["tb", "tb_*", "*_tb"],
+        description="Case-insensitive globs for testbench filenames without extensions.",
+    )
     filesets: dict[Name, FileSet] = Field(default_factory=dict)
     targets: dict[TargetName, Target] = Field(default_factory=dict)
 
@@ -206,6 +212,18 @@ class SourcesManifest(BaseModel):
             return definition.discover_tops
         return name == "testbench"
 
+    def discover_testbench_tops(self, files: Iterable[Path]) -> tuple[str, ...]:
+        """Match stems in input order and preserve the original spelling."""
+        globs = tuple(pattern.casefold() for pattern in self.testbench_patterns)
+        tops = []
+        for path in files:
+            if path.suffix.lower() not in HDL_SUFFIXES:
+                continue
+            stem = path.stem.casefold()
+            if any(fnmatchcase(stem, pattern) for pattern in globs):
+                tops.append(path.stem)
+        return tuple(dict.fromkeys(tops))
+
     def select(self, target: str | None = None) -> SelectedTarget:
         """Use a whole target definition and keep the requested dependency mode."""
         name = RtlTarget.DEFAULT.value if target is None else str(target)
@@ -223,14 +241,11 @@ class SourcesManifest(BaseModel):
 class FileInputs:
     """Expanded paths contributed by one File Set."""
 
-    groups: tuple[tuple[str, tuple[Path, ...]], ...]
+    files: tuple[Path, ...]
     incdirs: tuple[Path, ...]
     vlibs: tuple[Path, ...]
+    add: tuple[str, ...]
     excluded_files: tuple[Path, ...] = ()
-
-    @cached_property
-    def files(self) -> tuple[Path, ...]:
-        return tuple(path for _, files in self.groups for path in files)
 
 
 def resolve_fileset(
@@ -242,27 +257,23 @@ def resolve_fileset(
 ) -> FileInputs:
     """Expand declared additions and apply exclusions in declaration order."""
     selected = (definition, *cases)
-    additions = [
-        (entry, tuple(paths.matches((entry,), name=name)))
-        for item in selected
-        for entry in item.add
-    ]
+    add = tuple(entry for item in selected for entry in item.add)
+    additions = tuple(paths.matches(add, name=name))
     excluded = frozenset(
         Path(abspath(match.path))
         for match in paths.matches(
             (entry for item in selected for entry in item.exclude), optional=True
         )
     )
-    groups = _source_groups(paths, additions, excluded)
+    files = tuple(dict.fromkeys(_source_files(paths, additions, excluded)))
     include_lists = [item.incdirs for item in selected if item.incdirs is not None]
     incdirs = _include_dirs(paths, (path for group in include_lists for path in group))
     library_entries = tuple(paths.matches(entry for item in selected for entry in item.vlibs))
     libraries = tuple(dict.fromkeys(_library_paths(paths, library_entries, excluded)))
     omitted: tuple[Path, ...] = ()
     if excluded:
-        entries = tuple(path for _, matches in additions for path in matches)
-        omitted = tuple(dict.fromkeys(_excluded_files(paths, entries, library_entries, excluded)))
-    return FileInputs(groups, incdirs, libraries, omitted)
+        omitted = tuple(dict.fromkeys(_excluded_files(paths, additions, library_entries, excluded)))
+    return FileInputs(files, incdirs, libraries, add, omitted)
 
 
 def unselected_inputs(
@@ -316,22 +327,13 @@ def _library_paths(
         yield path
 
 
-def _source_groups(
-    paths: SourcePaths, additions: Iterable[tuple[str, tuple[_PathMatch, ...]]], excluded: Set[Path]
-) -> tuple[tuple[str, tuple[Path, ...]], ...]:
-    """Keep the first occurrence of each file in its original add entry."""
-    seen: set[Path] = set()
-    groups = []
-    for pattern, entry in additions:
-        group = []
-        for match in _source_candidates(paths, entry, excluded):
-            path = _resolve(match.path, paths.root if match.relative else None)
-            if path not in seen and _kept(path, excluded):
-                group.append(path)
-                seen.add(path)
-        if group:
-            groups.append((pattern, tuple(group)))
-    return tuple(groups)
+def _source_files(
+    paths: SourcePaths, additions: tuple[_PathMatch, ...], excluded: Set[Path]
+) -> Iterable[Path]:
+    for match in _source_candidates(paths, additions, excluded):
+        path = _resolve(match.path, paths.root if match.relative else None)
+        if _kept(path, excluded):
+            yield path
 
 
 def _excluded_files(
@@ -378,13 +380,20 @@ def _hdl_file(path: Path, *, include_headers: bool) -> bool:
     )
 
 
-def _walk_files(directory: Path, excluded: Set[Path]) -> Iterable[Path]:
+def _walk_files(
+    directory: Path, excluded: Set[Path], *, suffixes: tuple[str, ...] = ()
+) -> Iterable[Path]:
     if not _kept(directory, excluded):
         return
     for name, directories, files in walk(directory):
         parent = Path(name)
         directories[:] = [child for child in directories if _kept(parent / child, excluded)]
-        yield from (parent / child for child in files if _kept(parent / child, excluded))
+        for child in files:
+            if suffixes and not child.endswith(suffixes):
+                continue
+            path = parent / child
+            if _kept(path, excluded):
+                yield path
 
 
 def _kept(path: Path, excluded: Set[Path]) -> bool:
@@ -411,6 +420,11 @@ class SourcePaths:
     @cached_property
     def ignored(self) -> frozenset[Path]:
         return ignored_paths(self.root)
+
+    def header_directories(self) -> tuple[Path, ...]:
+        """Collect search paths across the checkout without compiling extra files."""
+        headers = _walk_files(self.root, self.ignored, suffixes=INCLUDE_SUFFIXES)
+        return tuple(sorted({path.parent for path in headers if path.is_file()}))
 
     def resolve(
         self,

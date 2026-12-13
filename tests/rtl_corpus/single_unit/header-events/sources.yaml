@@ -1,5 +1,5 @@
 filesets:
-  rtl: {add: ["*.sv*"]}
+  rtl: {add: ["*.sv*"], incdirs: [.]}
 targets:
   synth: {filesets: [rtl], tops: [top]}
   extra: {filesets: [rtl], tops: [top], defines: [EXTRA]}

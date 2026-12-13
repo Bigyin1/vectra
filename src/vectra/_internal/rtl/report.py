@@ -28,6 +28,8 @@ def source_list_yaml(sources: SourceList) -> str:
         "incdirs": [str(path) for path in sources.incdirs],
         "vlibs": [str(path) for path in sources.vlibs],
         "single_unit": sources.single_unit,
+        "timescale": sources.timescale,
+        "tool_cwd": str(sources.tool_cwd) if sources.tool_cwd else None,
     }
     options: str = yaml.safe_dump(config, sort_keys=False, allow_unicode=True)
     if not sources.files:

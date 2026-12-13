@@ -1,4 +1,4 @@
-"""Debug-only observations of the single-unit compiler and its ordering decisions."""
+"""Debug-only observations of the RTL compiler and its ordering decisions."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def preview(items: Collection[object]) -> str:
 
 
 def listing(title: str, items: Collection[object], *, line: int = 0) -> None:
-    """Give each file or ordering constraint its own line in a foldable group."""
+    """Give each item its own line in a foldable group."""
     with section(log, "%s: %d", title, len(items)):
         for item in islice(items, item_limit()):
             log.debug("%s", _display(item, line))
@@ -84,7 +84,9 @@ def operation(name: str, sources: SourceList) -> Iterator[None]:
 
 
 def _inputs(sources: SourceList) -> None:
-    with section(log, "Single-unit inputs"):
+    with section(
+        log, "Single-unit inputs" if sources.single_unit else "Separate compilation units"
+    ):
         listing("Files", sources.files, line=1)
         listing("Include directories", sources.incdirs)
         listing("Verilog libraries", sources.vlibs)
@@ -219,5 +221,5 @@ def _include_event(
         event["resolved"] = str(manager.getFullPath(buffer))
         if not name.is_absolute() and (root := include_root(manager, buffer, name)):
             event["directory"] = str(root)
-            event["local"] = root == source.parent
+            event["local"] = not manager.getDisableLocalIncludes() and root == source.parent
     return event
