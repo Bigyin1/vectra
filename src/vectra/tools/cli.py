@@ -29,7 +29,6 @@ from ..api.rtl import BuildContext, source_list
 from ..api.single_unit import SingleUnitReport
 from ..api.workspace import Workspace
 from ._completion import (
-    _COMPLETION_CONFIG,
     RtlTarget,
     RtlTop,
     _empty_build_context,
@@ -90,12 +89,11 @@ LogLevelOption = Annotated[
 
 
 def _load_vectra_config(ctx: typer.Context, path: Path | None) -> Path | None:
+    if ctx.resilient_parsing:
+        return path
     selected = Path(CONFIG_FILENAME) if path is None else path
     if path is None and not selected.exists():
         return None
-    if ctx.resilient_parsing:
-        ctx.meta[_COMPLETION_CONFIG] = selected
-        return path
     try:
         config = VectraConfig.load(selected)
     except InvalidPackage as error:

@@ -31,7 +31,6 @@ from .manifest import (
     unselected_inputs,
 )
 from .metadata import has_rtl_inputs, is_rtl_model_package, read_rtl_metadata
-from .tops import discover_testbench_tops
 
 if TYPE_CHECKING:
     from ...api.config import VectraConfig
@@ -58,7 +57,7 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
         include_cwd = config.tool_cwd.resolve() if config.tool_cwd is not None else None
         if include_cwd is not None:
             log.debug("Header lookup starts at %s, then searches incdirs", include_cwd)
-        blocks = _resolve_components(graph, selections, context, config.testbench_patterns)
+        blocks = _resolve_components(graph, selections, context)
         incdirs = _include_directories(
             blocks.values(), selections.values() if config.auto_incdirs else ()
         )
@@ -174,7 +173,6 @@ def _resolve_components(
     graph: Graph,
     selections: Mapping[Ref, _SourceSelection],
     context: BuildContext,
-    testbench_patterns: tuple[str, ...],
 ) -> dict[Ref, SourceList]:
     resolved = {}
     for ref, selection in selections.items():
@@ -185,7 +183,7 @@ def _resolve_components(
             selection.configuration.name,
             ", ".join(selection.configuration.filesets),
         ):
-            resolved[ref] = selection.resolve(ref, graph.options(ref), context, testbench_patterns)
+            resolved[ref] = selection.resolve(ref, graph.options(ref), context)
 
     return resolved
 
@@ -377,19 +375,19 @@ class _SourceSelection:
                 f"{source_location(self.root / SOURCES_MANIFEST)}: {error}"
             ) from error
 
-    def _tops(self, inputs: Mapping[str, FileInputs], patterns: tuple[str, ...]) -> tuple[str, ...]:
+    def _tops(self, inputs: Mapping[str, FileInputs]) -> tuple[str, ...]:
         if self.fixed_top is not None:
             return (self.fixed_top,)
         declared = self.configuration.definition.tops
         if declared is not None:
             return tuple(dict.fromkeys(declared))
-        files = tuple(
+        files = (
             path
             for name, item in inputs.items()
             if self.manifest.discovers_tops(name)
             for path in item.files
         )
-        return discover_testbench_tops(files, patterns)
+        return self.manifest.discover_testbench_tops(files)
 
     def _source_variables(self) -> Mapping[str, str]:
         if self.recipe is None:
@@ -415,7 +413,6 @@ class _SourceSelection:
         ref: Ref,
         options: Mapping[str, str],
         context: BuildContext,
-        testbench_patterns: tuple[str, ...],
     ) -> SourceList:
         if log.isEnabledFor(logging.DEBUG) and self.manifest.filesets:
             log.debug("Source manifest: %s", source_location(self.root / SOURCES_MANIFEST))
@@ -429,7 +426,7 @@ class _SourceSelection:
             context=context,
             incdirs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.incdirs)),
             defines=tuple(self.configuration.definition.defines),
-            tops=self._tops(inputs, testbench_patterns),
+            tops=self._tops(inputs),
             vlibs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.vlibs)),
             excluded_files=tuple(path for item in inputs.values() for path in item.excluded_files),
             _order=tuple(

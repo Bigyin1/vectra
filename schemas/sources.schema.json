@@ -235,6 +235,20 @@
   "additionalProperties": false,
   "description": "Common compile inputs and the targets available in a repository.",
   "properties": {
+    "testbench_patterns": {
+      "default": [
+        "tb",
+        "tb_*",
+        "*_tb"
+      ],
+      "description": "Case-insensitive globs for testbench filenames without extensions.",
+      "items": {
+        "minLength": 1,
+        "type": "string"
+      },
+      "title": "Testbench Patterns",
+      "type": "array"
+    },
     "filesets": {
       "additionalProperties": {
         "$ref": "#/$defs/FileSet"

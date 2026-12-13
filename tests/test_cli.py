@@ -876,14 +876,14 @@ def test_custom_bench_patterns_match_cli_and_completion(
     write_files(
         tmp_path,
         {
-            "sources.yaml": "filesets: {testbench: {add: [tb]}}\n"
+            "sources.yaml": "testbench_patterns: ['*_test', 'CHECK??']\n"
+            "filesets: {testbench: {add: [tb]}}\n"
             "targets: {sim: {filesets: [testbench]}, "
             "fixed: {filesets: [testbench], tops: [tb_a]}}\n",
             "tb/tb_a.sv": "module tb_a; endmodule\n",
             "tb/Bus_Test.sv": "module Bus_Test; endmodule\n",
             "tb/check01.v": "module check01; endmodule\n",
-            "vectra.yaml": "testbench_patterns: ['*_test', 'CHECK??']\n",
-            "custom.yaml": "testbench_patterns: ['check*']\n",
+            "custom.yaml": "ordering: none\n",
         },
     )
     locked_recipe(catalog, recipe)
@@ -897,7 +897,7 @@ def test_custom_bench_patterns_match_cli_and_completion(
     command = ("compile-inputs", "-t", "sim")
     for args, expected in (
         (command, ["Bus_Test", "check01"]),
-        (("--config", "custom.yaml", *command), ["check01"]),
+        (("--config", "custom.yaml", *command), ["Bus_Test", "check01"]),
         (("compile-inputs", "-t", "fixed"), ["tb_a"]),
     ):
         result = runner.invoke(app, args)

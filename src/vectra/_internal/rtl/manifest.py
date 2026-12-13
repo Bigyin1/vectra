@@ -7,6 +7,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Set
 from contextlib import suppress
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from functools import cached_property
 from glob import escape
 from itertools import chain
@@ -170,6 +171,10 @@ class SourcesManifest(BaseModel):
         json_schema_extra={"$schema": "https://json-schema.org/draft/2020-12/schema"},
     )
 
+    testbench_patterns: list[TopName] = Field(
+        default=["tb", "tb_*", "*_tb"],
+        description="Case-insensitive globs for testbench filenames without extensions.",
+    )
     filesets: dict[Name, FileSet] = Field(default_factory=dict)
     targets: dict[TargetName, Target] = Field(default_factory=dict)
 
@@ -206,6 +211,18 @@ class SourcesManifest(BaseModel):
         if definition is not None and definition.discover_tops is not None:
             return definition.discover_tops
         return name == "testbench"
+
+    def discover_testbench_tops(self, files: Iterable[Path]) -> tuple[str, ...]:
+        """Match stems in input order and preserve the original spelling."""
+        globs = tuple(pattern.casefold() for pattern in self.testbench_patterns)
+        tops = []
+        for path in files:
+            if path.suffix.lower() not in HDL_SUFFIXES:
+                continue
+            stem = path.stem.casefold()
+            if any(fnmatchcase(stem, pattern) for pattern in globs):
+                tops.append(path.stem)
+        return tuple(dict.fromkeys(tops))
 
     def select(self, target: str | None = None) -> SelectedTarget:
         """Use a whole target definition and keep the requested dependency mode."""

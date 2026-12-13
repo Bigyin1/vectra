@@ -11,6 +11,7 @@ from tests.fixture_git import git_repository, git_upstream, write_files
 from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
+from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
 from vectra.api.rtl import source_list
 from vectra.api.single_unit import sort_packages, validate_single_unit
@@ -235,3 +236,36 @@ def test_check_uses_the_generated_dependency_order(
     assert checked["order_errors"] == list(report.order_errors)
     assert bool(report.order_errors) is (mode == "none")
     assert not report.design_errors
+
+
+def test_workspace_dependencies_use_their_own_testbench_patterns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = _workspace(tmp_path, monkeypatch)
+    library = tmp_path / "library"
+    root = tmp_path / "root"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
+    write_files(
+        root,
+        {
+            "sources.yaml": "testbench_patterns: ['*_test']\n"
+            "filesets: {testbench: {add: [.]}}\ntargets: {sim: {filesets: [testbench]}}\n",
+            "app_test.sv": "module app_test; lib_bench inst(); endmodule\n",
+        },
+    )
+    write_files(
+        library,
+        {
+            "sources.yaml": "testbench_patterns: ['*_bench']\n"
+            "filesets: {testbench: {add: [.]}}\ntargets: {verif: {filesets: [testbench]}}\n",
+            "lib_bench.sv": "module lib_bench; endmodule\n",
+            "helper_test.sv": "module helper; endmodule\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    inputs = source_list(catalog, recipe, target="sim")
+    assert inputs.tops == ("app_test",)
+    assert library / "lib_bench.sv" in inputs.files
+    (library / "lib_bench.sv").write_text("module renamed; endmodule\n")
+    with pytest.raises(InvalidPackage, match=r"No RTL declarations for 'lib_bench'.*ip\.library"):
+        source_list(catalog, recipe, target="sim")

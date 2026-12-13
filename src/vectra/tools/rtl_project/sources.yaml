@@ -1,3 +1,6 @@
+# Match testbench filename stems in File Sets with top discovery.
+# testbench_patterns: ["tb", "tb_*", "*_tb"]
+
 # Paths are relative to this file. Start with all RTL in the repository.
 filesets:
   rtl:
@@ -25,7 +28,7 @@ targets:
   #     demo.stdlib: default
 
   # Enable the testbench File Set above before using sim.
-  # Omit tops to discover tb_* and *_tb files in the testbench File Set.
+  # Omit tops to discover names using testbench_patterns.
   # sim:
   #   filesets: [rtl, testbench]
   #   defines: [SIMULATION]

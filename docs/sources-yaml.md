@@ -39,15 +39,19 @@ File Set and other File Sets with `discover_tops: true`. By default, it
 matches `tb`, `tb_*` and `*_tb` against the filename without its directory or
 extension. Matching ignores case and preserves the spelling of the top.
 
-To replace the defaults, set `testbench_patterns` in the root `vectra.yaml`.
-This example finds `Bus_Test.sv` and `check01.v`. To keep the default
-patterns as well, include them in the list.
+Each component sets its own `testbench_patterns` at the top level of
+`sources.yaml`. The list replaces the defaults for that component only.
+This example finds `Bus_Test.sv` and `check01.v` in `tb/`.
 
 ```yaml
 testbench_patterns: ["*_test", "check??"]
+filesets:
+  testbench: {add: [tb]}
+targets:
+  sim: {filesets: [testbench]}
 ```
 
-An empty pattern list disables discovery for the whole run. Explicit
+An empty pattern list disables discovery for this component. Explicit
 `tops` take priority, including `tops: []` to disable it for one target.
 Use explicit tops when module names differ from filenames.
 

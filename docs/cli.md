@@ -119,7 +119,6 @@ diagnostics:
   max_errors: 100
   file_links: true
 auto_incdirs: true
-testbench_patterns: ["tb", "tb_*", "*_tb"]
 tool_cwd: .
 timescale: 1ns/1ps
 single_unit: true
@@ -244,7 +243,7 @@ top as the positional `TOP` argument to override the selected target's tops.
 Both commands check that each selected top is active in the root component
 after preprocessing and package ordering. This also applies to manual order.
 An invalid selection shows preprocessing failures and ordering warnings
-before stopping. Use `testbench_patterns` in `vectra.yaml` to customize
+before stopping. Use `testbench_patterns` in `sources.yaml` to customize
 [testbench discovery](sources-yaml.md) and shell completion.
 
 `compile-inputs` can list a library with no tops. `check-single-unit` requires

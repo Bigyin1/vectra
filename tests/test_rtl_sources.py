@@ -716,13 +716,12 @@ targets:
     ]
     benches = rtl.testbench_sources(catalog, recipe)
     assert tuple(benches) == ("tb_empty", "tb_smoke", "clock_TB")
-    patterns = VectraConfig(testbench_patterns=("clock_*", "*_smoke", "design"))
-    assert tuple(rtl.testbench_sources(catalog, recipe, config=patterns)) == (
-        "tb_smoke",
-        "clock_TB",
-    )
-    disabled = VectraConfig(testbench_patterns=())
-    assert not rtl.source_list(catalog, recipe, target="sim", config=disabled).tops
+    manifest = root / "sources.yaml"
+    original = manifest.read_text()
+    manifest.write_text("testbench_patterns: ['clock_*', '*_smoke', 'design']\n" + original)
+    assert tuple(rtl.testbench_sources(catalog, recipe)) == ("tb_smoke", "clock_TB")
+    manifest.write_text("testbench_patterns: []\n" + original)
+    assert not rtl.source_list(catalog, recipe, target="sim").tops
     assert [path.name for path in benches["clock_TB"].files] == [
         "design.sv",
         "behavior.sv",
@@ -732,9 +731,8 @@ targets:
         "clock_TB.v",
     ]
 
-    manifest = root / "sources.yaml"
     manifest.write_text(
-        manifest.read_text().replace(
+        original.replace(
             "sim: {filesets: [rtl, models, testbench]}",
             "sim: {filesets: [rtl, models, testbench], tops: []}",
         )
@@ -1749,3 +1747,10 @@ def test_active_tops_belong_to_their_own_workspace_components(
     (root / "sources.yaml").write_text(manifest.replace("ENABLE", "OFFLINE"))
     with pytest.raises(InvalidPackage, match=r"No RTL declarations for 'helper'.*ip\.lib"):
         rtl.source_list(catalog, recipe)
+
+
+@pytest.mark.parametrize("invalid", ["tb_*", "[' ']", "[42]"])
+def test_invalid_testbench_patterns_in_sources_manifest(tmp_path: Path, invalid: str) -> None:
+    (tmp_path / "sources.yaml").write_text(f"testbench_patterns: {invalid}\n")
+    with pytest.raises(InvalidPackage, match="testbench_patterns"):
+        SourcesManifest.load(tmp_path)
