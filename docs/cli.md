@@ -90,8 +90,8 @@ the terminal keeps the usual `path:line:column` format.
 YAML output and native tool diagnostics retain their original format.
 Set `CONAN_LOG_LEVEL=warning` to reduce Conan progress output.
 
-The log accumulates runs. Look for the latest `RTL resolution` timestamp
-and follow the [single-unit debugging guide](single-unit.md#debug-a-run).
+The log accumulates runs. Find the latest `RTL resolution` timestamp and
+look under `sort_packages` for the reason behind each move.
 
 ## Vectra configuration
 
@@ -102,7 +102,7 @@ of argument order. Relative paths start at the working directory.
 
 Commit `vectra.yaml` alongside `conanfile.py` to share the project's defaults.
 `--config` selects the root configuration for this run. Dependencies can
-[override ordering for their own files](single-unit.md#ordering-across-components).
+[override ordering for their own files](single-unit.md#sort-packages-only).
 
 This example turns on detailed logs and reports for package sorting and narrowing.
 
@@ -149,12 +149,8 @@ in the final exception message. By default intermediate previews use
 positive integers. The API retains the full `validate_single_unit` report.
 Set `file_links` to `true` or `false` to override automatic link formatting.
 
-By default Vectra uses PySlang to sort packages within each `add` entry.
-Ordinary flow commands leave compiler diagnostics to the target tool.
-Unsafe moves and cycles within a group still stop preparation. Use `ordering: none` to preserve the
-declared order, `narrow: true` to try removing unused inputs, or
-`single_unit: false` to disable both operations.
-See [single-unit settings](single-unit.md#configure-an-rtl-flow).
+See [single-unit rules](single-unit.md) for package ordering, validation
+and optional narrowing.
 
 ### Resolution reports
 
