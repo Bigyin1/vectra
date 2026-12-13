@@ -1,14 +1,18 @@
-"""Find active SystemVerilog package references and order their providers."""
+"""Put active SystemVerilog packages first within each add entry."""
 
 from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import replace
+from itertools import groupby
 from typing import TYPE_CHECKING
 
+import networkx as nx  # type: ignore[import-untyped]
+
+from ....api.errors import InvalidPackage
+from ...log_sections import source_location
 from . import debug
-from .compiler import compilation_errors, compile_sources, user_packages
-from .graph import Constraint, package_order
+from .compiler import compilation_errors, compile_sources, syntax_members
 from .snapshot import verify_package_order
 
 if TYPE_CHECKING:
@@ -18,13 +22,14 @@ if TYPE_CHECKING:
     from pyslang.parsing import Token
     from pyslang.syntax import (
         ClassDeclarationSyntax,
+        ModuleDeclarationSyntax,
         PackageImportItemSyntax,
         ScopedNameSyntax,
         SyntaxNode,
     )
 
     from ....api.rtl import SourceList
-    from .compiler import CompiledInputs, InputLocation
+    from .compiler import CompiledInputs
 
 
 class _PackageUses:
@@ -62,42 +67,94 @@ class _PackageUses:
         self.uses.append((token, "qualified use"))
 
 
-def _possible_package_uses(compilation: CompiledInputs) -> Iterator[SyntaxNode]:
-    """Skip self-contained members with no package or preprocessor syntax."""
-    plain = {
-        buffer
-        for buffer, text in compilation.design_buffers()
-        if not any(marker in text for marker in ("::", "import", "class", "`"))
-    }
-    return compilation.design_members(skip=plain)
-
-
-def package_edges(compilation: CompiledInputs) -> list[Constraint]:
-    """Collect provider-before-user constraints."""
+def _declarations(compiled: CompiledInputs) -> dict[Path, list[ModuleDeclarationSyntax]]:
+    """Index active package declarations by their primary input, including textual includes."""
     from pyslang.syntax import SyntaxKind
 
-    providers = user_packages(compilation.model)
-    if not providers:
-        return []
-    active = _PackageUses()
-    visitors = {
-        SyntaxKind.PackageImportItem: active.add_import,
-        SyntaxKind.ScopedName: active.add_scope,
-        SyntaxKind.ClassDeclaration: active.add_class,
+    declarations: dict[Path, list[ModuleDeclarationSyntax]] = defaultdict(list)
+    for tree in compiled.model.getSyntaxTrees():
+        if tree.isLibraryUnit:
+            continue
+        for member in syntax_members(tree):
+            if member.kind != SyntaxKind.PackageDeclaration:
+                continue
+            if location := compiled.location(member.header.name.location):
+                declarations[location.owner].append(member)
+    return declarations
+
+
+def _dependencies(
+    compiled: CompiledInputs, packages: dict[Path, list[ModuleDeclarationSyntax]]
+) -> nx.DiGraph:
+    from pyslang.syntax import SyntaxKind
+
+    graph = nx.DiGraph()
+    graph.add_nodes_from(packages)
+    providers = {
+        node.header.name.valueText: path for path, nodes in packages.items() for node in nodes
     }
-    for member in _possible_package_uses(compilation):
-        member.visit(lookup_table=visitors)
-    edges: list[Constraint] = []
-    packages: dict[str, InputLocation | None] = {}
-    for token, use in active.uses:
-        name = token.valueText
-        if name not in packages:
-            package = providers.get(name)
-            packages[name] = compilation.location(package.location) if package is not None else None
-        before = packages[name]
-        if before is not None and (after := compilation.location(token.location)) is not None:
-            edges.append(Constraint(before, after, f"package {name} must precede its {use}"))
-    return edges
+    for path, nodes in packages.items():
+        active = _PackageUses()
+        for node in nodes:
+            node.visit(
+                lookup_table={
+                    SyntaxKind.PackageImportItem: active.add_import,
+                    SyntaxKind.ScopedName: active.add_scope,
+                    SyntaxKind.ClassDeclaration: active.add_class,
+                }
+            )
+        for token, use in active.uses:
+            provider = providers.get(token.valueText)
+            if provider is None or provider == path or graph.has_edge(provider, path):
+                continue
+            location = compiled.location(token.location)
+            where = location.describe() if location else source_location(path)
+            graph.add_edge(
+                provider,
+                path,
+                reason=f"package {token.valueText} must precede its {use} at {where}",
+            )
+    return graph
+
+
+def _group_order(
+    files: tuple[Path, ...],
+    declarations: dict[Path, list[ModuleDeclarationSyntax]],
+    compiled: CompiledInputs,
+) -> Iterator[Path]:
+    packages = {path: declarations[path] for path in files if path in declarations}
+    ordinary = [path for path in files if path not in packages]
+    if packages and ordinary:
+        debug.constraints(files, ((path, ordinary[0], "package files first") for path in packages))
+    if len(packages) > 1:
+        graph = _dependencies(compiled, packages)
+        debug.constraints(files, graph.edges(data="reason"))
+        positions = {path: i for i, path in enumerate(packages)}
+        try:
+            yield from nx.lexicographical_topological_sort(graph, key=positions.__getitem__)
+        except nx.NetworkXUnfeasible as error:
+            cycle = "\n".join(graph.edges[a, b]["reason"] for a, b in nx.find_cycle(graph))
+            raise InvalidPackage(
+                f"Cycle in single-unit order\n{cycle}\nCheck the package dependencies."
+            ) from error
+    else:
+        yield from packages
+    yield from ordinary
+
+
+def _ordered_sources(
+    sources: SourceList, compiled: CompiledInputs, groups: dict[Path, int]
+) -> SourceList:
+    declarations = _declarations(compiled)
+    ordered: list[Path] = []
+    for group, paths in groupby(sources.files, key=groups.get):
+        if group is None:
+            ordered.extend(paths)
+        else:
+            ordered.extend(_group_order(tuple(paths), declarations, compiled))
+    return replace(
+        sources, files=tuple(ordered), package_files=tuple(p for p in ordered if p in declarations)
+    )
 
 
 def prepare_packages(
@@ -105,20 +162,11 @@ def prepare_packages(
 ) -> tuple[SourceList, CompiledInputs, tuple[str, ...] | None]:
     """Enforce safe package moves independently of compiler diagnostics."""
     original = compile_sources(sources)
-    edges = [
-        edge
-        for edge in package_edges(original)
-        if edge.before.owner in groups and groups[edge.before.owner] == groups.get(edge.after.owner)
-    ]
-    ordered = package_order(sources.files, edges, original)
-    if ordered == sources.files:
-        return sources, original, None
+    result = _ordered_sources(sources, original, groups)
+    if result.files == sources.files:
+        return result, original, None
 
-    debug.changes(sources.files, ordered)
-    packages = frozenset(sources.package_files)
-    result = replace(
-        sources, files=ordered, package_files=tuple(path for path in ordered if path in packages)
-    )
+    debug.changes(sources.files, result.files)
     baseline = compilation_errors(original, sources, report_omissions=False)
     final = compile_sources(result, original)
     # Force elaboration before comparing instance counts. Even a failed

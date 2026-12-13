@@ -1243,7 +1243,7 @@ targets:
     [
         (("off", False), ["spare.sv", "top.sv"]),
         (("none", False), ["types.svh", "spare.sv", "top.sv"]),
-        (("packages", False), ["spare.sv", "types.svh", "top.sv"]),
+        (("packages", False), ["types.svh", "spare.sv", "top.sv"]),
         (("none", True), ["types.svh", "top.sv"]),
         (("packages", True), ["types.svh", "top.sv"]),
     ],

@@ -616,8 +616,8 @@ targets: {synth: {filesets: [rtl]}}
         "helper.sv",
         "base.sv",
         "consumer.sv",
-        "aliases.svh",
         "independent.sv",
+        "aliases.svh",
         "top.sv",
     )
     assert tuple(path.name for path in sources.package_files) == (

@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING
 from ....api.errors import InvalidPackage
 from ...log_sections import section, source_location
 from ..run_report import decisions
-from ..syntax import buffer_text
 from . import debug
 
 if TYPE_CHECKING:
@@ -246,25 +245,6 @@ class CompiledInputs:
     model: Compilation
     owners: dict[Path, Path]
     buffers: list[BufferID]
-
-    def design_buffers(self) -> Iterator[tuple[BufferID, str]]:
-        """Yield the original primary file texts already loaded by Slang."""
-        from pyslang import BufferKind
-
-        manager = self.driver.sourceManager
-        for buffer in self.buffers:
-            if manager.getBufferKind(buffer) == BufferKind.DesignFile:
-                yield buffer, buffer_text(manager, buffer)
-
-    def design_members(self, *, skip: set[BufferID]) -> Iterator[SyntaxNode]:
-        """Skip only complete declarations in known plain files, never mixed spans."""
-        for tree in self.model.getSyntaxTrees():
-            if tree.isLibraryUnit:
-                continue
-            for member in syntax_members(tree):
-                span = member.sourceRange
-                if span.start.buffer != span.end.buffer or span.start.buffer not in skip:
-                    yield member
 
     def location(self, location: SourceLocation) -> InputLocation | None:
         if not location:

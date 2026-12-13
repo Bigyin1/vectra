@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 
 
 def sort_packages(sources: SourceList, *, narrow: bool = False) -> SourceList:
-    """Move active SV packages before their users within each add entry.
+    """Put active SV packages first in each add entry, in dependency order.
 
     A directly constructed SourceList without groups is one sortable group.
     Unrelated compiler errors do not block sorting. Narrowing preserves diagnostics.

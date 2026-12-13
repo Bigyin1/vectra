@@ -219,9 +219,9 @@ under `include` are available for textual inclusion. To compile a header
 that declares a package, add its path or a matching glob to `add`.
 
 Each `add` entry defines a separate group, including entries contributed
-by a selected case. [Package sorting](single-unit.md#sort-packages-only)
-runs independently inside `packages/*.sv` and `rtl`. Both headers keep
-their declared positions.
+by a selected case. Vectra puts [package files first](single-unit.md#sort-packages-only)
+within `packages/*.sv` and again within `rtl`, even if no module imports them.
+Both headers keep their declared positions.
 
 Declare design tops in `targets.<mode>.tops`. A hard macro or compiled memory
 publishes one logical design top across the resolved `synth`, `fpga`, and

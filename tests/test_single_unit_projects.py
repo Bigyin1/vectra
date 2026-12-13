@@ -192,7 +192,7 @@ def test_sparse_pipeline_keeps_symlink_paths_and_macro_precedence(tmp_path: Path
         inputs,
         files=links,
         package_files=(alias / "word_pkg.sv",),
-        _order=(SourceOrderBlock(links),),
+        _order=(SourceOrderBlock(links[:1]), SourceOrderBlock(links[1:])),
     )
     ordered = sort_packages(linked)
     assert ordered.files[0] == alias / "reset.svh"

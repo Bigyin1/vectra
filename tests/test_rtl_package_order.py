@@ -207,11 +207,11 @@ def test_sorting_cannot_change_directives_even_if_the_baseline_fails(
         {
             "pre.sv": before + "\n",
             "top.sv": f"module top; import words::*; {body} endmodule\n",
-            "words.sv": after + "\npackage words; typedef int word_t; endpackage\n",
+            "words.sv": "package words; typedef int word_t; endpackage\n" + after + "\n",
         },
     )
     inputs = SourceList(tuple(files.values()), "synth", tops=("top",), single_unit=True)
-    with pytest.raises(InvalidPackage, match=r"compiler directive in .*words\.sv"):
+    with pytest.raises(InvalidPackage, match="changed compiler settings for package words"):
         sort_packages(inputs)
 
 
@@ -260,22 +260,24 @@ def test_moving_a_time_literal_across_timescales_requires_manual_order(tmp_path:
     )
     files = tuple(paths.values())
     inputs = SourceList(
-        files, "synth", tops=("top",), single_unit=True, _order=(SourceOrderBlock(files),)
+        files,
+        "synth",
+        tops=("top",),
+        single_unit=True,
+        _order=(SourceOrderBlock(files[:1]), SourceOrderBlock(files[1:])),
     )
     # Both orders compile, but DELAY would silently change from 1000 to 1.
-    with pytest.raises(InvalidPackage, match=r"compiler directive in .*top\.sv") as caught:
+    with pytest.raises(
+        InvalidPackage, match="changed compiler settings for package words"
+    ) as caught:
         sort_packages(inputs)
     assert not isinstance(caught.value, SingleUnitCheckError)
-    assert "words.sv" in str(caught.value)
-    manual = replace(inputs, files=(files[0], files[2], files[1]), _order=())
+    manual = replace(inputs, files=(files[0], files[2], files[1]))
     assert sort_packages(manual).files == manual.files
 
 
-@pytest.mark.parametrize("directive", ["`default_nettype none", "`celldefine", "`resetall"])
-def test_directive_in_a_textual_include_pins_the_file_loading_it(
-    tmp_path: Path, directive: str
-) -> None:
-    write_files(tmp_path, {"state.svh": directive + "\n"})
+def test_included_directive_changes_package_settings(tmp_path: Path) -> None:
+    write_files(tmp_path, {"state.svh": "`default_nettype none\n"})
     paths = write_files(
         tmp_path,
         {
@@ -293,7 +295,7 @@ def test_directive_in_a_textual_include_pins_the_file_loading_it(
         incdirs=(tmp_path,),
         _order=(SourceOrderBlock(files),),
     )
-    with pytest.raises(InvalidPackage, match=r"compiler directive in .*config\.sv"):
+    with pytest.raises(InvalidPackage, match="changed compiler settings for package words"):
         sort_packages(inputs)
 
 
@@ -309,7 +311,11 @@ def test_directive_before_the_region_does_not_prevent_local_sorting(tmp_path: Pa
     )
     files = tuple(paths.values())
     inputs = SourceList(
-        files, "synth", tops=("top",), single_unit=True, _order=(SourceOrderBlock(files),)
+        files,
+        "synth",
+        tops=("top",),
+        single_unit=True,
+        _order=(SourceOrderBlock(files[:1]), SourceOrderBlock(files[1:])),
     )
     result = sort_packages(inputs)
     assert result.files == (files[0], files[2], files[1])
@@ -340,7 +346,7 @@ def test_sort_keeps_late_macros_in_place(tmp_path: Path, declaration: str) -> No
     assert validate_single_unit(ordered).diagnostics
 
 
-def test_package_sort_respects_directives_inside_a_module(tmp_path: Path) -> None:
+def test_unrelated_pragma_does_not_block_package_sorting(tmp_path: Path) -> None:
     paths = write_files(
         tmp_path,
         {
@@ -349,5 +355,41 @@ def test_package_sort_respects_directives_inside_a_module(tmp_path: Path) -> Non
         },
     )
     inputs = SourceList(tuple(paths.values()), "synth", tops=("top",), single_unit=True)
-    with pytest.raises(InvalidPackage, match=r"compiler directive in .*top\.sv"):
-        sort_packages(inputs)
+    assert sort_packages(inputs).files == inputs.files[::-1]
+
+
+def test_package_dependencies_ignore_modules_in_the_same_file(tmp_path: Path) -> None:
+    paths = write_files(
+        tmp_path,
+        {
+            "top.sv": "module top; endmodule\n",
+            "first.sv": "package first; endpackage\nmodule helper; import second::*; endmodule\n",
+            "second.sv": "package second; import first::*; endpackage\n",
+            "unused.sv": "package unused; endpackage\n",
+        },
+    )
+    inputs = SourceList(tuple(paths.values()), "synth", tops=("top",))
+    ordered = sort_packages(inputs)
+    assert [path.name for path in ordered.files] == ["first.sv", "second.sv", "unused.sv", "top.sv"]
+    assert sort_packages(ordered) == ordered
+
+
+def test_order_uses_active_declarations_and_their_include_owners(tmp_path: Path) -> None:
+    write_files(tmp_path, {"types.svh": "package types; typedef int t; endpackage\n"})
+    paths = write_files(
+        tmp_path,
+        {
+            "top.sv": "module top; endmodule\n",
+            "optional.sv": "`ifdef EXTRA\npackage extra; endpackage\n`endif\n",
+            "consumer.sv": "package consumer; typedef types::t value_t; endpackage\n",
+            "provider.sv": '`include "types.svh"\n',
+        },
+    )
+    top, optional, consumer, provider = paths.values()
+    inputs = SourceList(tuple(paths.values()), "synth", incdirs=(tmp_path,), tops=("top",))
+    ordered = sort_packages(inputs)
+    assert ordered.files == (provider, consumer, top, optional)
+    assert ordered.package_files == (provider, consumer)
+    enabled = sort_packages(replace(inputs, defines=("EXTRA",)))
+    assert enabled.files == (optional, provider, consumer, top)
+    assert enabled.package_files == (optional, provider, consumer)

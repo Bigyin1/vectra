@@ -45,8 +45,8 @@ class SourceList:
     """HDL paths and compiler options prepared for an EDA tool.
 
     ``files`` lists each dependency's sources before its consumers' sources.
-    By default Vectra uses PySlang to move package files
-    ahead of their active users within each individual glob or directory.
+    By default Vectra puts active package files first within each glob or
+    directory and orders them by their package dependencies.
     ``incdirs`` contains the declared include search path. The tool elaborates
     the requested ``tops``.
     ``package_files`` identifies the inputs that declare SystemVerilog packages.

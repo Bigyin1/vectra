@@ -162,7 +162,10 @@ def constraints(
                 trace.constraints.append(
                     {"before": str(first), "after": str(second), "reason": reason}
                 )
-            unsatisfied.append(f"#{positions[first]} before #{positions[second]}: {reason}")
+            unsatisfied.append(
+                f"#{positions[first]} before #{positions[second]}: {reason} "
+                f"({source_location(first, 1)} before {source_location(second, 1)})"
+            )
     listing(f"Violated order constraints out of {total}", unsatisfied)
 
 
