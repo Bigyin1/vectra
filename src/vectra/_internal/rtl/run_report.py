@@ -146,6 +146,7 @@ class _Run:
             "elapsed_ms": self.elapsed_ms,
             "timings_ms": {name: round(ms, 3) for name, ms in trace.timings.items()},
             "context": dict(self.inputs.context),
+            "timescale": self.inputs.timescale,
             "tool_cwd": str(self.inputs.tool_cwd) if self.inputs.tool_cwd else None,
             "defines": list(self.inputs.defines),
             "input_files": list(map(str, self.inputs.files)),

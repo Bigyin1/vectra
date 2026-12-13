@@ -60,6 +60,17 @@ Vectra records the resolved directory in the source list and leaves the
 process working directory unchanged. Set `tool_cwd: null` to search beside
 the including file first instead.
 
+## Time scale
+
+The top-level `timescale` in `vectra.yaml` defaults to `1ns/1ps`. Vectra
+passes it to PySlang during package sorting, validation and narrowing.
+Explicit RTL time scales take precedence. Invalid directives still produce
+diagnostics. Use `timescale: null` to restore PySlang's strict check for
+mixed designs where only some elements have a time scale.
+
+A flow can read `SourceList.timescale` to match its simulator settings.
+Vectra leaves external simulator arguments to the flow.
+
 ## Validate a list
 
 Run [`check-single-unit`](cli.md#check-a-single-compilation-unit) for a strict

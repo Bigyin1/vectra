@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ._rtl_configuration import BuildContext, RtlTarget
+from ._rtl_configuration import DEFAULT_TIMESCALE, BuildContext, RtlTarget
 from .errors import InvalidPackage
 from .records import ComponentKind, Record, Ref
 
@@ -52,6 +52,7 @@ class SourceList:
     and orders them by their package dependencies.
     ``incdirs`` contains declared paths followed by optional discovered paths.
     ``tool_cwd`` is searched before ``incdirs``. Set it to ``None`` for local lookup.
+    ``timescale`` supplies PySlang's default for elements without a time scale.
     The tool elaborates the requested ``tops``.
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
     ``vlibs`` lists library files and directories for module lookup in tool order.
@@ -72,6 +73,7 @@ class SourceList:
     blackboxes: tuple[str, ...] = ()
     single_unit: bool = field(default=True, init=False)
     tool_cwd: Path | None = field(default_factory=Path.cwd, kw_only=True)
+    timescale: str | None = field(default=DEFAULT_TIMESCALE, kw_only=True)
     _order_warnings: tuple[str, ...] = field(default=(), repr=False, compare=False)
     _order: tuple[SourceOrderBlock, ...] = field(default=(), repr=False, compare=False)
     _omitted_filesets: tuple[_OmittedFileset, ...] = field(default=(), repr=False, compare=False)
@@ -288,11 +290,12 @@ def _source_options(config: VectraConfig | None) -> Iterator[VectraConfig]:
         log = logging.getLogger(__name__)
         if log.isEnabledFor(logging.DEBUG):
             log.debug(
-                "RTL resolution: %s ordering=%s narrow=%s auto_incdirs=%s",
+                "RTL resolution: %s ordering=%s narrow=%s auto_incdirs=%s timescale=%s",
                 datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
                 settings.single_unit.ordering.value,
                 settings.single_unit.narrow,
                 settings.auto_incdirs,
+                settings.timescale,
             )
         yield settings
 

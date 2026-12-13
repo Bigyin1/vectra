@@ -29,6 +29,20 @@ def _write(root: Path, name: str, text: str) -> Path:
     return path
 
 
+def test_default_timescale_preserves_explicit_scales_and_errors(tmp_path: Path) -> None:
+    pkg = _write(tmp_path, "types.sv", "package types; endpackage")
+    top = _write(tmp_path, "top.sv", "`timescale 10ns/1ns\nmodule top; endmodule")
+    sources = SourceList((pkg, top), "sim", tops=("top",))
+    assert not validate_single_unit(sources).diagnostics
+    model = compile_sources(sources).model
+    assert str(model.getPackage("types").timeScale) == "1ns / 1ps"
+    assert str(model.getDefinitions()[0].timeScale) == "10ns / 1ns"
+
+    invalid = _write(tmp_path, "invalid.sv", "`timescale 1ps/1ns\nmodule top; endmodule")
+    report = validate_single_unit(replace(sources, files=(invalid,)))
+    assert any("time precision" in error for error in report.diagnostics)
+
+
 def test_single_unit_uses_cross_file_macros_packages_and_includes(tmp_path: Path) -> None:
     _write(tmp_path, "include width/params.svh", "`define EXTRA 2")
     macro = _write(tmp_path, "macros.sv", "`define WIDTH (`BUILD_WIDTH + `EXTRA)")

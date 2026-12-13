@@ -73,18 +73,24 @@ def _load_inputs(driver: Driver) -> None:
 
 def _arguments(sources: SourceList, resolved_files: tuple[Path, ...]) -> list[str]:
     arguments = ["--single-unit"]
-    if sources.tool_cwd is not None:
-        arguments.extend(("--disable-local-includes", "-I", str(sources.tool_cwd)))
+    if sources.timescale is not None:
+        arguments.extend(("--timescale", sources.timescale))
+    arguments.extend(_include_arguments(sources))
     for top in sources.tops:
         arguments.extend(("--top", top))
     for define in sources.defines:
         arguments.extend(("-D", define))
-    for directory in sources.incdirs:
-        arguments.extend(("-I", str(directory.resolve())))
     for library in sources.vlibs:
         arguments.extend(("-y" if library.is_dir() else "-v", _driver_path(library.resolve())))
     arguments.extend(_driver_path(path) for path in resolved_files)
     return arguments
+
+
+def _include_arguments(sources: SourceList) -> Iterator[str]:
+    if sources.tool_cwd is not None:
+        yield from ("--disable-local-includes", "-I", str(sources.tool_cwd))
+    for directory in sources.incdirs:
+        yield from ("-I", str(directory.resolve()))
 
 
 def _driver_path(path: Path) -> str:

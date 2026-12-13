@@ -212,7 +212,7 @@ endmodule
     ("before", "after", "body"),
     [
         ("`default_nettype none", "`default_nettype wire", "assign implicit_net = 1'b0;"),
-        ("`timescale 1ns/1ps", "`timescale 1ps/1ps", "missing_cell u();"),
+        ("`timescale 10ns/1ps", "`timescale 1ps/1ps", "missing_cell u();"),
     ],
 )
 def test_sorting_warns_on_setting_changes_even_if_the_baseline_fails(

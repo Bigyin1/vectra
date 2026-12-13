@@ -6,6 +6,8 @@ log_level: warning
 auto_incdirs: false
 # Search the tool working directory before incdirs. Use null for local lookup.
 tool_cwd: .
+# PySlang fallback for elements without a time scale. Use null for strict checks.
+timescale: 1ns/1ps
 
 # Use none to preserve the declared order or packages to sort SV packages.
 # Enable narrow to prune unused inputs for the selected tops after checking.

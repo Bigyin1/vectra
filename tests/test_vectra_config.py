@@ -14,6 +14,7 @@ from tests.operation_trace import trace_operations
 from tests.rtl_corpus.projects import materialize
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
+from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
 from vectra.api.rtl import BuildContext, source_list
@@ -26,6 +27,44 @@ from vectra.tools.cli import (
     add_check_single_unit_command,
     vectra_config,
 )
+
+
+@pytest.mark.parametrize("scale", ["1ps/1ns", "2ns/1ps", "bogus"])
+def test_invalid_timescale_names_the_config_setting(tmp_path: Path, scale: str) -> None:
+    path = tmp_path / "vectra.yaml"
+    path.write_text(f"timescale: {scale}\n")
+    with pytest.raises(InvalidPackage, match="timescale"):
+        VectraConfig.load(path)
+
+
+def test_check_single_unit_can_require_explicit_timescales(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.times/1.0"))
+    write_files(
+        recipe.parent,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
+            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
+            "a.sv": "module leaf; endmodule\n",
+            "top.sv": "`timescale 10ns/1ns\nmodule top; leaf child(); endmodule\n",
+        },
+    )
+    locked_recipe(catalog, recipe)
+    app = typer.Typer()
+
+    @app.callback()
+    def configure(settings: ConfigOption = None) -> None:
+        pass
+
+    add_check_single_unit_command(app, catalog_factory=lambda _: catalog)
+    config = tmp_path / "vectra.yaml"
+    args = ["--config", str(config), "check-single-unit", "--recipe", str(recipe)]
+    config.write_text("{}\n")
+    assert CliRunner().invoke(app, args).exit_code == 0
+    config.write_text("timescale: null\n")
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 1
+    assert "does not have a time scale defined" in result.stderr
 
 
 def test_reports_follow_the_actual_compilation(tmp_path: Path) -> None:
@@ -58,6 +97,7 @@ targets:
     output = tmp_path / "reports"
     config = VectraConfig.model_validate(
         {
+            "timescale": "10ns/1ps",
             "single_unit": {"narrow": True},
             "reports": {
                 "directory": output,
@@ -83,6 +123,7 @@ targets:
     unit = yaml.safe_load((output / "single-unit.yaml").read_text())
     assert tree["packages"][tree["root"]]["options"] == {"tracks": "7"}
     assert unit["status"] == "prepared"
+    assert unit["timescale"] == inputs["timescale"] == sources.timescale == "10ns/1ps"
     assert unit["output_files"] == inputs["files"] == list(map(str, sources.files))
     assert "constraints" not in unit
     assert unit["package_moves"] == [

@@ -81,7 +81,7 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
         sources = replace(sources, tops=(top,))
     if sources.tops:
         log.info("Selected RTL tops: %s", ", ".join(sources.tops))
-    return sources
+    return replace(sources, timescale=config.timescale)
 
 
 def select_testbenches(

@@ -1528,6 +1528,7 @@ targets:
         "tops": ["tb"],
         "defines": ["BASE", "SIM"],
         "single_unit": True,
+        "timescale": "1ns/1ps",
         "incdirs": [str(project / "rtl/prelude"), str(project / "rtl/include")],
         "vlibs": [str(project / "library")],
         "files": [
