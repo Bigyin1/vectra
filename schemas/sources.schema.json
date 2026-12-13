@@ -148,6 +148,21 @@
           "title": "Vlibs",
           "type": "array"
         },
+        "encrypted": {
+          "default": false,
+          "description": "Pass these sources and Verilog libraries only to the EDA tool.",
+          "title": "Encrypted",
+          "type": "boolean"
+        },
+        "modules": {
+          "description": "Additional module names provided by encrypted models.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Modules",
+          "type": "array"
+        },
         "select": {
           "items": {
             "anyOf": [
@@ -181,7 +196,7 @@
     },
     "Target": {
       "additionalProperties": false,
-      "description": "File Sets, tool arguments, and target requests for direct RTL dependencies.",
+      "description": "File Sets, tool arguments, and RTL dependency target requests.",
       "properties": {
         "filesets": {
           "items": {

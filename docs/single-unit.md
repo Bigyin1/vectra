@@ -98,6 +98,17 @@ selected roots with parameter defaults. If a tool must supply a parameter
 value, use `compile-inputs` and pass the value to that tool. Narrowing
 keeps the original inputs when PySlang cannot elaborate a selected root.
 
+If PySlang finds 50 or more syntax errors in one file, Vectra stops before
+elaboration and reports the first location and error count for each affected
+file. This limit applies after parsing. Preprocessor and design diagnostics
+do not count toward it. The check fails. Ordinary tool runs warn and keep
+the original list without sorting, top validation or narrowing.
+
+Base64-like text near the first error suggests an encrypted model. Verify the
+file format and move encrypted inputs to a [separate File Set](sources-yaml.md#encrypted-models)
+with `encrypted: true`. Remove any direct Verilog includes of those files.
+Vectra never excludes a file based on this heuristic.
+
 The check also covers manual order. For example, `defs.sv`
 must precede a file that imports `defs::*` or uses `defs::word_t`, even when
 PySlang accepts the reverse order. The command shows both locations and
@@ -125,6 +136,12 @@ files containing a preprocessed `bind` directive, its target definition and
 the bound module or checker, even when the target has no instances.
 It also preserves implementations declared by `extern module` and files
 containing user-defined primitives.
+
+If a selected component has [encrypted models](sources-yaml.md#encrypted-models),
+Vectra retains all its selected files, library paths and include directories,
+including discovered ones. Other components remain eligible for narrowing.
+A manually constructed `SourceList` with encrypted inputs lacks component
+boundaries, so Vectra skips unused-input analysis and narrowing for that list.
 
 Vectra tracks active includes, including nested headers and headers used by
 libraries or omission checks. For implicit local lookups or includes skipped under a guard,

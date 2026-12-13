@@ -16,7 +16,7 @@ from ...api._rtl_configuration import BuildContext, RtlTarget
 from ...api.errors import InvalidPackage
 from ...api.recipes import RtlRecipe
 from ...api.records import Record, Ref
-from ...api.rtl import SourceList, SourceOrderBlock, _OmittedFileset, _TopScope
+from ...api.rtl import SourceList, SourceOrderBlock, _OmittedFileset, _TargetOverride, _TopScope
 from ..dependency_graph import Graph
 from ..log_sections import section, source_location
 from .manifest import (
@@ -60,14 +60,13 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
         if include_cwd is not None:
             log.debug("Header lookup starts at %s, then searches incdirs", include_cwd)
         blocks = _resolve_components(graph, selections, context)
-        incdirs = _include_directories(
-            blocks.values(), selections.values() if config.auto_incdirs else ()
-        )
+        discovered = _discover_incdirs(selections) if config.auto_incdirs else {}
         sources = _merge_sources(
-            graph.root_ref, blocks, macros, incdirs=incdirs, include_cwd=include_cwd
+            graph.root_ref, blocks, macros, discovered=discovered, include_cwd=include_cwd
         )
     if exclude_macros:
-        sources = replace(sources, blackboxes=_macro_blackboxes(graph, macros))
+        names = (*sources.blackboxes, *_macro_blackboxes(graph, macros))
+        sources = replace(sources, blackboxes=tuple(dict.fromkeys(names)))
     log.info(
         "Collected RTL inputs (files=%d, include directories=%d, Verilog libraries=%d) in %.1f ms",
         len(sources.files),
@@ -77,7 +76,15 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     )
     if sources.tops:
         log.info("Selected RTL tops: %s", ", ".join(sources.tops))
-    return replace(sources, timescale=config.timescale, single_unit=config.single_unit)
+    return replace(
+        sources,
+        _encrypted_omission_roots=_encrypted_omission_roots(sources, selections),
+        timescale=config.timescale,
+        single_unit=config.single_unit,
+        _target_overrides=tuple(
+            item for selection in selections.values() for item in selection.overrides
+        ),
+    )
 
 
 def _select_components(
@@ -109,21 +116,44 @@ def _select_components(
                 f"Hard macro or compiled memory {graph.root_ref} fixes RTL top {root.fixed_top!r}"
             )
         root = replace(root, fixed_top=top)
+    root_targets = root.configuration.definition.dependency_targets
+    if root_targets:
+        _validate_root_targets(graph, root_targets, dependencies, exclude_macros=exclude_macros)
     return _select_sources(graph, materialized, root), macros
+
+
+def _validate_root_targets(
+    graph: Graph,
+    root_targets: Mapping[str, str],
+    dependencies: tuple[Record, ...],
+    *,
+    exclude_macros: bool,
+) -> None:
+    unknown = root_targets.keys() - {record.ref.package_name for record in dependencies}
+    if unknown and exclude_macros:
+        # A physical run may omit whole macro subtrees from the same manifest.
+        all_rtl, _ = _rtl_dependencies(graph, exclude_macros=False)
+        unknown.difference_update(record.ref.package_name for record in all_rtl)
+    if unknown:
+        names = ", ".join(sorted(unknown))
+        raise InvalidPackage(f"Unknown RTL dependencies of {graph.root_ref}: {names}")
 
 
 def _select_sources(
     graph: Graph, materialized: Mapping[Ref, Record], root: _SourceSelection
 ) -> dict[Ref, _SourceSelection]:
-    requests = {graph.root_ref: (root.configuration.name, graph.root_ref)}
+    root_targets = root.configuration.definition.dependency_targets
+    requests: defaultdict[Ref, dict[Ref, str]] = defaultdict(dict)
     selections = {}
     for ref in graph.consumers_first:
-        if ref not in requests:
+        if ref == graph.root_ref:
+            selected = root
+        elif ref in requests:
+            selected = _requested_sources(
+                graph, materialized[ref], requests[ref], root_targets.get(ref.package_name)
+            )
+        else:
             continue
-        target, _ = requests[ref]
-        selected = (
-            root if ref == graph.root_ref else _declared_sources(graph, materialized[ref], target)
-        )
         with section(
             log,
             "RTL component %s: root=%s requested=%s selected=%s dependency default=%s",
@@ -140,36 +170,62 @@ def _select_sources(
     return dict(reversed(selections.items()))
 
 
+def _requested_sources(
+    graph: Graph, record: Record, requests: Mapping[Ref, str], root_target: str | None
+) -> _SourceSelection:
+    """All consumers have submitted their requests before this component is visited."""
+    target = root_target or next(iter(requests.values()))
+    conflicts = [(ref, value) for ref, value in requests.items() if value != target]
+    if conflicts and root_target is None:
+        details = ", ".join(f"{ref} requests {value!r}" for ref, value in requests.items())
+        raise InvalidPackage(f"Conflicting RTL targets for {record.ref}: {details}")
+
+    selected = _declared_sources(graph, record, target)
+    if not conflicts:
+        return selected
+    local_target = selected.configuration.name
+    overrides = tuple(
+        _TargetOverride(str(record.ref), str(ref), value, target, local_target)
+        for ref, value in conflicts
+    )
+    for item in overrides:
+        log.warning(
+            "Root %s selects RTL target %r for %s (selected %r). %s requested %r.",
+            graph.root_ref,
+            target,
+            record.ref,
+            local_target,
+            item.requested_by,
+            item.requested,
+        )
+    return replace(selected, overrides=overrides)
+
+
 def _request_dependency_targets(
     graph: Graph,
     parent: Ref,
     selection: SelectedTarget,
-    requests: dict[Ref, tuple[str, Ref]],
+    requests: defaultdict[Ref, dict[Ref, str]],
     *,
     materialized: Mapping[Ref, Record],
 ) -> None:
     children = {record.ref.package_name: record.ref for record in _rtl_children(graph, parent)}
-    overrides = selection.definition.dependency_targets
-    if unknown := overrides.keys() - children.keys():
+    targets = selection.definition.dependency_targets
+    if parent != graph.root_ref and (unknown := targets.keys() - children.keys()):
         names = ", ".join(sorted(unknown))
         raise InvalidPackage(f"Unknown direct RTL dependencies of {parent}: {names}")
     for name, child in children.items():
         if child not in materialized:
             continue
-        requested = overrides.get(name, selection.dependency_default)
+        requested = targets.get(name, selection.dependency_default)
         log.debug(
             "RTL dependency %s -> %s: target=%s override=%s",
             parent,
             child,
             requested,
-            name in overrides,
+            name in targets,
         )
-        previous, requester = requests.setdefault(child, (requested, parent))
-        if previous != requested:
-            raise InvalidPackage(
-                f"Conflicting RTL targets for {child}: "
-                f"{requester} requests {previous!r}, {parent} requests {requested!r}"
-            )
+        requests[child][parent] = requested
 
 
 def _resolve_components(
@@ -191,16 +247,42 @@ def _resolve_components(
     return resolved
 
 
-def _include_directories(
-    blocks: Iterable[SourceList], discover: Iterable[_SourceSelection]
-) -> tuple[Path, ...]:
-    """Give every explicit include path priority over the discovered paths."""
-    directories = dict.fromkeys(path for block in blocks for path in block.incdirs)
-    for selection in discover:
+def _discover_incdirs(selections: Mapping[Ref, _SourceSelection]) -> dict[Ref, tuple[Path, ...]]:
+    directories = {}
+    for ref, selection in selections.items():
         local = selection.paths.header_directories()
         log.debug("Discovered %d header directories under %s", len(local), selection.root)
-        directories.update(dict.fromkeys(local))
-    return tuple(directories)
+        directories[ref] = local
+    return directories
+
+
+def _encrypted_omission_roots(
+    sources: SourceList, selections: Mapping[Ref, _SourceSelection]
+) -> frozenset[Path]:
+    if not sources._omitted_filesets:
+        return frozenset()
+    roots: set[Path] = set()
+    for selection in selections.values():
+        selected = selection.configuration.filesets
+        roots.update(selection.manifest.encrypted_omission_roots(selection.paths, selected))
+    return frozenset(roots)
+
+
+def _protected_inputs(
+    resolved: Mapping[Ref, SourceList], discovered: Mapping[Ref, tuple[Path, ...]]
+) -> frozenset[Path]:
+    """Encrypted models may depend on any input of their own component."""
+    protected: set[Path] = set()
+    for ref, block in resolved.items():
+        if block._has_encrypted_inputs:
+            log.info(
+                "Keeping all inputs of %s (skipped by PySlang: encrypted files=%d, libraries=%d)",
+                ref,
+                len(block.encrypted_files),
+                len(block.encrypted_vlibs),
+            )
+            protected.update(block.files, block.vlibs, block.incdirs, discovered.get(ref, ()))
+    return frozenset(protected)
 
 
 def _merge_sources(
@@ -208,10 +290,13 @@ def _merge_sources(
     resolved: Mapping[Ref, SourceList],
     macros: tuple[Ref, ...],
     *,
-    incdirs: tuple[Path, ...],
+    discovered: Mapping[Ref, tuple[Path, ...]],
     include_cwd: Path | None,
 ) -> SourceList:
     blocks = resolved.values()
+    # Every explicit search path takes priority over discovered directories.
+    incdirs = dict.fromkeys(path for block in blocks for path in block.incdirs)
+    incdirs.update(dict.fromkeys(path for paths in discovered.values() for path in paths))
     files = dict.fromkeys(path for block in blocks for path in block.files)
     libraries = dict.fromkeys(path for block in blocks for path in block.vlibs)
     excluded = dict.fromkeys(
@@ -224,12 +309,16 @@ def _merge_sources(
         files=tuple(files),
         target=resolved[root].target,
         context=resolved[root].context,
-        incdirs=incdirs,
+        incdirs=tuple(incdirs),
+        _protected_inputs=_protected_inputs(resolved, discovered),
         tool_cwd=include_cwd,
         defines=_merge_defines({ref: block.defines for ref, block in resolved.items()}),
         macros=macros,
         tops=resolved[root].tops,
         vlibs=tuple(libraries),
+        encrypted_files=tuple(dict.fromkeys(p for block in blocks for p in block.encrypted_files)),
+        encrypted_vlibs=tuple(dict.fromkeys(p for block in blocks for p in block.encrypted_vlibs)),
+        blackboxes=tuple(dict.fromkeys(name for block in blocks for name in block.blackboxes)),
         excluded_files=tuple(excluded),
         _omitted_filesets=tuple(item for block in blocks for item in block._omitted_filesets),
         _order=_merge_source_order(blocks),
@@ -371,6 +460,7 @@ class _SourceSelection:
     models: tuple[Path, ...]
     recipe: RtlRecipe | None
     fixed_top: str | None = None
+    overrides: tuple[_TargetOverride, ...] = ()
 
     @cached_property
     def configuration(self) -> SelectedTarget:
@@ -425,6 +515,7 @@ class _SourceSelection:
         log.debug("Preparing source variables for %s", ref)
         paths = self.paths
         inputs = self._inputs(paths, ref, options, context)
+        encrypted = [item for item in inputs.values() if item.encrypted]
         files = tuple(dict.fromkeys(file for item in inputs.values() for file in item.files))
         return SourceList(
             files=files,
@@ -434,6 +525,9 @@ class _SourceSelection:
             defines=tuple(self.configuration.definition.defines),
             tops=self._tops(inputs),
             vlibs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.vlibs)),
+            encrypted_files=tuple(dict.fromkeys(p for item in encrypted for p in item.files)),
+            encrypted_vlibs=tuple(dict.fromkeys(p for item in encrypted for p in item.vlibs)),
+            blackboxes=tuple(dict.fromkeys(n for item in encrypted for n in item.modules)),
             excluded_files=tuple(path for item in inputs.values() for path in item.excluded_files),
             _order=tuple(
                 SourceOrderBlock(item.files, ref, self.configuration.name, name, item.add)

@@ -292,6 +292,35 @@ def test_source_list_cuts_macro_branches_and_keeps_shared_modules(
 
 
 @pytest.mark.conan_remote
+def test_root_target_does_not_restore_an_excluded_macro(
+    macro_project: tuple[Sandbox, PackageRecipe, Ref], caplog: pytest.LogCaptureFixture
+) -> None:
+    env, project, macro = macro_project
+    manifest = Path(project.recipe_folder) / "sources.yaml"
+    manifest.write_text(
+        "filesets: {rtl: {add: [.]}}\n"
+        "targets:\n"
+        "  default:\n"
+        "    filesets: [rtl]\n"
+        "    dependency_targets:\n"
+        f"      {macro.package_name}: synth\n"
+    )
+    reader = env.new_catalog()
+    physical = source_list(reader, project, "soc", exclude_macros=True)
+    assert physical.blackboxes == ("macro",)
+    assert "macro.sv" not in {file.name for file in physical.files}
+    assert not physical.defines
+    with pytest.raises(InvalidPackage, match=r"Conflicting RTL targets for ip\.shared"):
+        source_list(reader, project, "soc")
+
+    manifest.write_text(manifest.read_text() + "      ip.shared: default\n")
+    full = source_list(reader, project, "soc")
+    assert full.defines == ("MACRO_DETAIL",)
+    assert "selects RTL target 'default' for ip.shared" in caplog.text
+    assert "requested 'synth'" in caplog.text
+
+
+@pytest.mark.conan_remote
 def test_single_unit_only_tracks_excluded_macro_top(
     macro_project: tuple[Sandbox, PackageRecipe, Ref],
 ) -> None:

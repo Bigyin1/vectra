@@ -184,6 +184,12 @@ resolving inputs, using the existing Conan graph and PySlang results.
 | `dependency_tree` | `dependency-tree.yaml` | Root reference, package options and direct dependencies. Shared nodes appear once. |
 | `single_unit` | `single-unit.yaml` | File Sets, package moves, header lookups, diagnostics, narrowing statistics and timings. |
 
+When [an explicit root target](sources-yaml.md#root-overrides)
+replaces a request, `compile-inputs` and all three reports include
+`target_overrides`. Each entry identifies the `component`, the consumer
+(`requested_by`), its `requested` target, the `root_target` and the
+locally `selected` target after fallback.
+
 `reports.single_unit` controls the diagnostic report in either compilation mode.
 The report records `single_unit`, `ordering` and `narrow` under `options`.
 
@@ -224,9 +230,16 @@ inspection.
   known. Headers belong to the component compiling the including input.
   `local` denotes the root, `inherited` a dependency, and `unknown` an
   unattributed issue. Unavailable fields are null.
+- If one file reaches the [parse error limit](single-unit.md#validate-a-list),
+  `unused_analysis.reason` is `parse_error_limit`. Each affected file has one
+  summary with its first location. The optional `occurrences` field counts
+  errors represented by that entry and contributes to the rollup.
 - Package move warnings are recorded even with quiet logging. Design warnings
   show up to `diagnostics.max_items` examples and a `design_warnings_omitted`
   count. Debug mode writes all design warnings to YAML.
+- `encrypted_files` and `encrypted_vlibs` identify [encrypted models](sources-yaml.md#encrypted-models)
+  omitted from PySlang and retained in the tool inputs. The check lists
+  explicitly allowed missing module names under `suppressed_modules`.
 - `unused_analysis.status` is `completed` or `skipped`. A skipped analysis
   records a reason and omits the candidate lists. A completed analysis
   reports `unused_files`, `unused_vlibs` and `unused_incdirs`, possibly empty.

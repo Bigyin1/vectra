@@ -66,14 +66,42 @@ Use explicit tops when module names differ from filenames.
 A component that falls back to `default` keeps forwarding the original
 mode from the table. For example, a dependency without `verif` uses its
 local `default` settings while still requesting `verif` from its dependencies.
-A selected target's `dependency_targets` overrides the table by direct
-dependency's Conan package name. In the example, `sim-trace` requests
+Use `dependency_targets` to override the table by Conan package name.
+In the example, `sim-trace` requests
 `trace-model` from `demo.irq-router` and `default` from other dependencies.
-Two different requests for the same dependency in one graph are an error.
-Conan resolves the package graph and options independently.
-
 Run `simulate -t sim-trace` to select this configuration. The short flag
 `-t` is an alias for `--target`.
+
+### Root overrides
+
+An explicit entry in the root's selected `dependency_targets` takes priority
+on every path to that package. The root can name direct or transitive RTL
+dependencies. Other components request targets for their direct dependencies.
+Without an explicit root entry, conflicting requests still fail. For example,
+writing `demo.stdlib: default` explicitly selects `default` for all consumers.
+Omitting the entry leaves the usual conflict check in place.
+
+```yaml
+targets:
+  synth:
+    filesets: [rtl]
+    dependency_targets:
+      demo.cpu: synth
+      demo.stdlib: fpga
+```
+
+Here Vectra selects `fpga` for `demo.stdlib` even if `demo.cpu` requests
+`synth`. If `demo.stdlib` lacks `fpga`, it uses its local `default` and
+still requests `fpga` downstream. The usual direct overrides apply there.
+
+Vectra warns about differing requests and records them in the
+[resolution reports](cli.md#resolution-reports), even when both names would
+resolve to the same local `default`. This difference alone does not establish
+a design incompatibility. Unknown packages and unknown selected custom targets
+still fail. An override cannot restore excluded macros or change Conan options
+or versions.
+
+## Source paths
 
 Sources and search paths can be overridden independently of the layout.
 
@@ -114,6 +142,42 @@ Use `vlibs` for tool-side Verilog library lookup.
 from matching cases. To exclude specific library files, list files or a glob
 such as `vendor/*.v`. When a directory is passed as one entry, the EDA tool
 searches that entire directory.
+
+### Encrypted models
+
+Put encrypted sources and libraries in their own File Set. The flag applies
+to all selected `add` and `vlibs` paths, including those from `select` cases.
+
+```yaml
+filesets:
+  rtl:
+    add: [top.sv]
+  cells:
+    encrypted: true
+    add: [vendor/secure.sv]
+    vlibs: [vendor/bundle.v, vendor/models]
+    modules: [secure_cell]  # optional
+targets:
+  default: {filesets: [rtl, cells], tops: [top]}
+```
+
+The tool receives the original sources, library files (`-v`) and library
+directories (`-y`). Vectra expands paths without parsing encrypted models
+and omits them from PySlang. When looking up missing modules, Vectra also
+skips encrypted paths removed by `exclude` or declared in unselected File Sets.
+
+Keep the top in readable RTL. Avoid textually
+including encrypted files from readable code, since an explicit
+`` `include `` can bypass input filtering.
+
+Use `modules` only for names the selected models actually provide. PySlang
+checks skip missing definitions for those names but cannot check their ports
+or parameters. Leaving the list empty keeps unknown-module errors visible.
+Vectra never guesses module names from filenames.
+
+[Narrowing](single-unit.md#narrow-a-list) retains all inputs of the component
+that supplies encrypted models. Disable narrowing if those models reference
+other components whose inputs might otherwise be removed.
 
 ## Conan options and build context
 
@@ -254,6 +318,6 @@ declaration counts toward the input that introduced it. Source generation
 allows the tool to supply required parameters. The separate
 [validation step](single-unit.md#validate-a-list) needs parameter defaults.
 
-Use `vlibs` for instance lookup. To use a library model as a top, list
+Use `vlibs` for instance lookup. To use a readable library model as a top, list
 the file explicitly in `add` and select the name in `tops`. Vectra never
 searches `vlibs` to locate a top.

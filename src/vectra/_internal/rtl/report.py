@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from itertools import groupby
 from pathlib import Path
 from textwrap import indent
@@ -18,10 +19,18 @@ _FILE_SECTIONS = {
 }
 
 
+def target_overrides(sources: SourceList) -> dict[str, object]:
+    """Record only requests overridden by an explicit root target."""
+    if not sources._target_overrides:
+        return {}
+    return {"target_overrides": [asdict(item) for item in sources._target_overrides]}
+
+
 def source_list_yaml(sources: SourceList) -> str:
     """Show file types in comments and keep the original compiler order."""
     config: dict[str, object] = {
         "target": sources.target,
+        **target_overrides(sources),
         "context": dict(sources.context),
         "tops": list(sources.tops),
         "defines": list(sources.defines),
@@ -31,6 +40,9 @@ def source_list_yaml(sources: SourceList) -> str:
         "timescale": sources.timescale,
         "tool_cwd": str(sources.tool_cwd) if sources.tool_cwd else None,
     }
+    if sources._has_encrypted_inputs:
+        config["encrypted_files"] = list(map(str, sources.encrypted_files))
+        config["encrypted_vlibs"] = list(map(str, sources.encrypted_vlibs))
     options: str = yaml.safe_dump(config, sort_keys=False, allow_unicode=True)
     if not sources.files:
         return options + "files: []\n"

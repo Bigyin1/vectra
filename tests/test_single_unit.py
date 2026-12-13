@@ -1,5 +1,6 @@
 """PySlang checks the final source list without changing its order."""
 
+import base64
 from dataclasses import replace
 from pathlib import Path
 from sys import modules
@@ -32,6 +33,73 @@ def _write(root: Path, name: str, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text + "\n", encoding="utf-8")
     return path
+
+
+def test_encrypted_libraries_skip_both_driver_flags_and_keep_unknown_errors(tmp_path: Path) -> None:
+    top = _write(tmp_path, "top.sv", "module top; secret a(); hidden b(); typo c(); endmodule")
+    package = _write(tmp_path, "pkg.sv", "package pkg; endpackage")
+    model = _write(tmp_path, "secret.v", "module secret; int a = ; endmodule")
+    directory = _write(tmp_path, "models/hidden.v", "module hidden; int a = ; endmodule").parent
+    libraries = (model, directory)
+    sources = SourceList(
+        (top, package),
+        "sim",
+        tops=("top",),
+        vlibs=libraries,
+        encrypted_vlibs=libraries,
+        blackboxes=("secret", "hidden"),
+    )
+    ordered = sort_packages(sources, narrow=True)
+    assert ordered.files == (package, top)
+    assert ordered.vlibs == libraries
+    assert compile_sources(ordered).missing == {"secret", "hidden", "typo"}
+    errors = validate_single_unit(ordered).diagnostics
+    assert len(errors) == 1 and "typo" in errors[0]
+    complete = replace(ordered, blackboxes=(*ordered.blackboxes, "typo"))
+    assert validate_single_unit(complete).unused_skipped_reason == "encrypted_inputs"
+    assert narrow_single_unit(complete) == complete
+
+
+def test_encrypted_tree_is_skipped_during_library_and_omission_lookups(tmp_path: Path) -> None:
+    from pyslang.syntax import SyntaxTree
+
+    top = _write(tmp_path, "top.sv", "module top; secret a(); hidden b(); omitted c(); endmodule")
+    library = tmp_path / "encrypted"
+    model = _write(library, "bundle/secret.v", "module secret; endmodule")
+    cell = _write(library, "cells/hidden.v", "module hidden; endmodule")
+    excluded = _write(library, "excluded.v", "module omitted; endmodule")
+    ordinary = _write(tmp_path, "other.v", "module omitted; endmodule")
+    sources = SourceList(
+        (top,),
+        "sim",
+        tops=("top",),
+        vlibs=(library, model, cell.parent),
+        encrypted_vlibs=(library,),
+        excluded_files=(excluded,),
+        _omitted_filesets=(_OmittedFileset(Ref("ip.top/1.0"), "models", (ordinary, model, cell)),),
+    )
+    with patch.object(SyntaxTree, "fromFile", wraps=SyntaxTree.fromFile) as reader:
+        result = validate_single_unit(sources)
+    assert [call.args[0] for call in reader.call_args_list] == [str(ordinary)]
+    assert [item.code for item in result.issues] == ["UnknownModule", "UnknownModule"]
+    with pytest.raises(InvalidPackage, match="also selected by ordinary add"):
+        replace(sources, files=(top, model))
+
+
+def test_encrypted_model_cannot_also_be_an_ordinary_input(tmp_path: Path) -> None:
+    model = _write(tmp_path, "vendor/model.v", "")
+    with pytest.raises(InvalidPackage, match="missing from files"):
+        SourceList((), "sim", encrypted_files=(model,))
+    with pytest.raises(InvalidPackage, match="missing from vlibs"):
+        SourceList((), "sim", encrypted_vlibs=(model,))
+    with pytest.raises(InvalidPackage, match="also selected by ordinary add"):
+        SourceList((model,), "sim", vlibs=(model,), encrypted_vlibs=(model,))
+    with pytest.raises(InvalidPackage, match="visible via library directory"):
+        SourceList((), "sim", vlibs=(model, model.parent), encrypted_vlibs=(model,))
+    with pytest.raises(InvalidPackage, match="visible via library directory"):
+        SourceList((model,), "sim", vlibs=(model.parent,), encrypted_files=(model,))
+    with pytest.raises(InvalidPackage, match="unencrypted RTL source"):
+        validate_single_unit(SourceList((model,), "sim", tops=("model",), encrypted_files=(model,)))
 
 
 def test_default_timescale_preserves_explicit_scales_and_errors(tmp_path: Path) -> None:
@@ -732,3 +800,60 @@ def test_repair_keeps_checking_other_parameters_in_the_same_declaration(tmp_path
         package_change(original, changed, repairing=True)
         == "changed the value or type of words::KEEP"
     )
+
+
+def test_parse_limit_counts_each_file_separately(tmp_path: Path) -> None:
+    top = _write(tmp_path, "top.sv", "module top; endmodule")
+    first = _write(tmp_path, "one.sv", "wire first = ;\n" * 30)
+    second = _write(tmp_path, "two.sv", "wire second = ;\n" * 30)
+    sources = SourceList((top, first, second), "sim", tops=("top",))
+    report = validate_single_unit(sources)
+    assert len(report.diagnostics) >= 60
+    assert report.unused_skipped_reason == "compilation_errors"
+    assert "ParseErrorLimit" not in {i.code for i in report.issues}
+
+
+def test_parse_limit_identifies_included_file_and_preserves_inputs(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    top = _write(tmp_path, "top.sv", '`include "bad.svh"\nmodule top; endmodule')
+    header = _write(tmp_path, "bad.svh", "wire x = ;\n" * 60)
+    sources = SourceList((top,), "sim", incdirs=(tmp_path,), tops=("top",))
+    report = validate_single_unit(sources)
+    (issue,) = report.issues
+    assert issue.code == "ParseErrorLimit"
+    assert issue.file == str(header)
+    assert issue.hint and "encrypted" not in issue.hint
+    assert narrow_single_unit(sources) == sources
+    assert "bad.svh" in caplog.text
+    assert "Keeping original inputs" in caplog.text
+
+
+@pytest.mark.parametrize("library", [False, True])
+def test_base64_stops_before_elaboration(tmp_path: Path, *, library: bool) -> None:
+    from pyslang.driver import Driver
+
+    top = _write(tmp_path, "top.sv", "module top; vendor u(); endmodule")
+    encoded = base64.encodebytes(bytes(range(256)) * 32).decode("ascii")
+    model = _write(tmp_path, "cells/vendor.v", encoded)
+    sources = SourceList(
+        (top,) if library else (top, model),
+        "sim",
+        tops=("top",),
+        vlibs=(model.parent,) if library else (),
+    )
+    with patch.object(Driver, "createCompilation", side_effect=AssertionError):
+        report = validate_single_unit(sources)
+        assert sort_packages(sources, narrow=True) == sources
+    (issue,) = report.issues
+    assert issue.file == str(model)
+    assert issue.hint and "Base64" in issue.hint
+    assert report.unused_skipped_reason == "parse_error_limit"
+
+
+def test_many_unknown_modules_do_not_trigger_parse_limit(tmp_path: Path) -> None:
+    instances = "\n".join(f"missing u{i}();" for i in range(60))
+    top = _write(tmp_path, "top.sv", f"module top;\n{instances}\nendmodule")
+    report = validate_single_unit(SourceList((top,), "sim", tops=("top",)))
+    assert report.unused_skipped_reason == "compilation_errors"
+    assert {issue.code for issue in report.issues} == {"UnknownModule"}
