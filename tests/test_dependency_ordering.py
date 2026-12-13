@@ -9,6 +9,7 @@ from typer.testing import CliRunner
 
 from tests.fixture_git import git_repository, git_upstream, write_files
 from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
+from tests.operation_trace import trace_operations
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
 from vectra.api.errors import InvalidPackage
@@ -233,9 +234,66 @@ def test_check_uses_the_generated_dependency_order(
     assert generated["status"] == "prepared"
     assert checked["status"] == ("passed" if mode == "packages" else "failed")
     assert generated["output_files"] == checked["output_files"] == list(map(str, inputs.files))
-    assert checked["order_errors"] == list(report.order_errors)
+    assert checked["order_errors"] == [
+        item.record() for item in report.issues if item.group == "order_errors"
+    ]
+    assert checked["rollup"] == report.rollup
     assert bool(report.order_errors) is (mode == "none")
     assert not report.design_errors
+
+
+def test_check_rolls_up_local_and_inherited_causes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = tmp_path / "library"
+    write_files(
+        library,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [leaf.sv], incdirs: [.]}}\n"
+            "targets: {default: {filesets: [rtl]}}\n",
+            "leaf.sv": 'module leaf;\n`include "parts.svh"\nendmodule\n',
+            "parts.svh": "absent a();\nabsent b();\n",
+        },
+    )
+    catalog = _workspace(tmp_path, monkeypatch)
+    path = write_rtl_recipe(tmp_path / "root", Ref("ip.top/1.0"), _LIB)
+    write_files(
+        path.parent,
+        {
+            "sources.yaml": _FILES,
+            "top.sv": "module top; leaf i(); absent c(); int q = oops; endmodule\n",
+        },
+    )
+    locked_recipe(catalog, path)
+    cfg = tmp_path / "vectra.yaml"
+    cfg.write_text(f"reports: {{single_unit: true, directory: {tmp_path}}}\n")
+    result = CliRunner().invoke(
+        _cli(catalog), ["--config", str(cfg), "check-single-unit", "top", "--recipe", str(path)]
+    )
+    assert result.exit_code == 1 and not result.stdout
+    report = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
+    summary = report["rollup"]
+    assert summary["errors"] == 4, result.stderr
+    assert summary["by_origin"]["local"]["errors"] == 2
+    assert summary["by_origin"]["inherited"]["errors"] == 2
+    assert {row["component"]: row["errors"] for row in summary["by_component"]} == {
+        "ip.library/1.0": 2,
+        "ip.top/1.0": 2,
+    }
+    assert summary["by_cause"][0]["count"] == 3
+    assert summary["by_cause"][0]["code"] == "UnknownModule"
+    inherited = [e for e in report["order_errors"] if e["origin"] == "inherited"]
+    assert {e["line"] for e in inherited} == {1, 2}
+    assert all(e["file"] == str(library / "parts.svh") and e["column"] == 1 for e in inherited)
+    assert report["design_errors"][0]["component"] == "ip.top/1.0"
+    assert "module top;" not in report["design_errors"][0]["message"]
+    assert "UnknownModule x 2" in result.stderr
+    assert "3 x UnknownModule" in result.stderr
+    assert "Summary  errors=4" in result.stderr
+    assert "ip.library/1.0 (inherited)" in result.stderr
+    assert "ip.top/1.0 (local)" in result.stderr
+    assert result.stderr.rindex("Summary") > result.stderr.index("Design errors")
+    assert "Unused analysis skipped" in result.stderr
 
 
 def test_workspace_dependencies_use_their_own_testbench_patterns(
@@ -269,3 +327,29 @@ def test_workspace_dependencies_use_their_own_testbench_patterns(
     (library / "lib_bench.sv").write_text("module renamed; endmodule\n")
     with pytest.raises(InvalidPackage, match=r"No RTL declarations for 'lib_bench'.*ip\.library"):
         source_list(catalog, recipe, target="sim")
+
+
+def test_progress_does_not_resolve_workspace_twice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = _workspace(tmp_path, monkeypatch)
+    write_files(
+        tmp_path / "library", {"sources.yaml": _FILES, "leaf.sv": _LEAF, "width.sv": _WIDTHS}
+    )
+    path = write_rtl_recipe(tmp_path / "root", Ref("ip.top/1.0"), _LIB)
+    write_files(path.parent, {"sources.yaml": _FILES, "top.sv": _TOP})
+    locked_recipe(catalog, path)
+    cfg = tmp_path / "vectra.yaml"
+    args = ["--config", str(cfg), "compile-inputs", "top", "--recipe", str(path)]
+    app = _cli(catalog)
+    outputs = set()
+    for level in ("warning", "status", "debug"):
+        cfg.write_text(f"log_level: {level}\nnarrow: true\n")
+        with trace_operations() as trace:
+            result = CliRunner().invoke(app, args, env={"CONAN_LOG_LEVEL": "quiet"})
+        assert result.exit_code == 0, result.stderr
+        assert [command[:2] for command in trace.commands] == [("graph", "info")]
+        assert trace.recipe_reads == 1
+        assert ("workspace=1, packaged=0" in result.stderr) is (level != "warning")
+        outputs.add(result.stdout)
+    assert len(outputs) == 1

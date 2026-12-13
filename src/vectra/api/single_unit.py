@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from .._internal.rtl.run_report import timed
 from .._internal.rtl.single_unit.compiler import compile_sources, has_inputs, require_top
 from .._internal.rtl.single_unit.debug import operation
+from .._internal.rtl.single_unit.diagnostics import RtlDiagnostic
 from .._internal.rtl.single_unit.reduction import (
     SingleUnitReport,
     check_report,
@@ -72,4 +73,10 @@ def _prepare_inputs(
     return finish_check(sources, compiled, original, narrow=narrow, check_selection=check_selection)
 
 
-__all__ = ["SingleUnitReport", "narrow_single_unit", "sort_packages", "validate_single_unit"]
+__all__ = [
+    "RtlDiagnostic",
+    "SingleUnitReport",
+    "narrow_single_unit",
+    "sort_packages",
+    "validate_single_unit",
+]

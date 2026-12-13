@@ -358,6 +358,8 @@ def test_rtl_lock_and_lint_use_the_configured_profiles(
     host = profiles / ("host" if separate_profiles else "default")
     build = profiles / ("build" if separate_profiles else "default")
     assert f"vectra: Conan profiles for lock: host={host}, build={build}" in lock.stderr
+    assert "vectra: Running RTL lint..." in lint.stderr
+    assert "vectra: Running RTL lint completed in " in lint.stderr
     assert "Profile host:" in lint.stderr
     assert (
         f"build_type={'Debug' if separate_profiles else 'Release'}"

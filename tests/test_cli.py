@@ -1,6 +1,8 @@
 """Embeddable CLI commands use the SDK and native Conan registration."""
 
 import json
+import logging
+import re
 from enum import Enum
 from pathlib import Path
 from shlex import join
@@ -17,7 +19,7 @@ from tests.fixture_git import git_commit, write_files
 from tests.fixture_publication import export_recipe, publish
 from tests.helpers import local_record, locked_recipe, release, rtl_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
-from vectra import get_logger
+from vectra import get_logger, timed
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.records import Record, Ref
@@ -42,7 +44,7 @@ from vectra.tools.cli import (
 runner = CliRunner()
 
 
-@pytest.mark.parametrize("level", ["quiet", "status", "debug"])
+@pytest.mark.parametrize("level", ["quiet", "warning", "status", "debug"])
 def test_flow_can_use_the_public_logger(tmp_path: Path, level: str) -> None:
     app = typer.Typer()
     flow_logger = get_logger("sample_flow")
@@ -55,16 +57,38 @@ def test_flow_can_use_the_public_logger(tmp_path: Path, level: str) -> None:
 
     @app.command()
     def synth() -> None:
-        flow_logger.info("Running synthesis")
-        flow_logger.debug("Selected synthesis inputs")
-        typer.echo("netlist.v")
+        with timed("Running synthesis"):
+            flow_logger.debug("Selected synthesis inputs")
+            typer.echo("netlist.v")
 
     result = runner.invoke(app, ["--log-file", str(log), "--log-level", level, "synth"])
     assert result.exit_code == 0, (result.output, result.exception)
     assert result.stdout == "netlist.v\n"
-    assert ("vectra: Running synthesis" in result.stderr) is (level != "quiet")
+    if level in {"status", "debug"}:
+        assert result.stderr.startswith("vectra: Running synthesis...\n")
+        assert re.search(r"vectra: Running synthesis completed in \d+\.\d ms\n$", result.stderr)
+    else:
+        assert result.stderr == ""
     assert ("vectra: Selected synthesis inputs" in result.stderr) is (level == "debug")
     assert log.read_text(encoding="utf-8") == result.stderr
+
+
+def test_flow_timer_reports_stopped_stage_and_preserves_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    logger = get_logger("simulator")
+    error = RuntimeError("simulator failed")
+    with (
+        caplog.at_level(logging.INFO, logger=logger.name),
+        pytest.raises(RuntimeError) as raised,
+        timed("Running Xcelium", logger=logger),
+    ):
+        raise error
+
+    assert raised.value is error
+    assert [record.name for record in caplog.records] == [logger.name, logger.name]
+    assert caplog.messages[0] == "Running Xcelium..."
+    assert re.fullmatch(r"Running Xcelium stopped in \d+\.\d ms", caplog.messages[1])
 
 
 @pytest.mark.parametrize(
@@ -301,7 +325,7 @@ targets:
     library = invoke("compile-inputs")
     assert library.exit_code == 0
     assert yaml.safe_load(library.stdout)["tops"] == []
-    assert yaml.safe_load((tmp_path / "single-unit.yaml").read_text())["diagnostics"] == []
+    assert yaml.safe_load((tmp_path / "single-unit.yaml").read_text())["rollup"]["errors"] == 0
     no_top = invoke("check-single-unit")
     assert no_top.exit_code == 1
     assert "requires a top" in no_top.stderr and "sources.yaml" in no_top.stderr
@@ -744,7 +768,7 @@ def test_check_groups_late_import_and_design_diagnostics(tmp_path: Path) -> None
         ["defs.sv"],
     )
     assert result.exit_code == 1, (result.output, result.exception)
-    assert "Design warnings" in result.stderr and "truncates" in result.stderr
+    assert "Design warnings" in result.stderr and "truncates" not in result.stderr
     order, design = result.stderr.split("Design errors")
     assert "File order and input errors" in order and "before its declaration" in order
     assert "undeclared identifier 'not_declared'" in design
@@ -768,7 +792,7 @@ def test_check_warns_about_move_and_width_without_failing(tmp_path: Path) -> Non
     assert "File order and input warnings" in order
     assert "changed compiler settings for package words" in order
     assert "timescale from 1ps / 1ps to 1ns / 1ps" in order
-    assert "truncates" in design
+    assert "truncates" not in design and "debug" in design
 
 
 def test_check_explains_same_input_and_included_declarations(tmp_path: Path) -> None:

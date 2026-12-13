@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 from functools import cached_property
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter
 from typing import TYPE_CHECKING
 
 from ..api.errors import Conflict, InvalidPackage
@@ -48,6 +50,9 @@ class Graph:
     ) -> None:
         lockfile = lockfile.expanduser().absolute() if lockfile is not None else None
         client = catalog._client
+        log = logging.getLogger(__name__)
+        started = perf_counter()
+        log.info("Resolving Conan dependencies for %s", ref)
         if recipe_file is None:
             update = ref.revision is None and lockfile is None and client.remote is not None
             native = ResolvedConanGraph(
@@ -57,6 +62,17 @@ class Graph:
         else:
             native = ResolvedConanGraph(client.graph(recipe_file, lockfile=lockfile))
         self._initialize(catalog, ref, native, lockfile=lockfile, working=recipe_file is not None)
+
+        if log.isEnabledFor(logging.INFO):
+            dependencies = [recipe for key, recipe in self._recipes.items() if key != ref]
+            workspace = sum(recipe.is_editable for recipe in dependencies)
+            log.info(
+                "Conan graph resolved in %.1f ms (dependencies=%d, workspace=%d, packaged=%d)",
+                (perf_counter() - started) * 1000,
+                len(dependencies),
+                workspace,
+                len(dependencies) - workspace,
+            )
 
     def _initialize(
         self,

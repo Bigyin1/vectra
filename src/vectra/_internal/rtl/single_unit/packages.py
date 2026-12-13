@@ -15,6 +15,7 @@ from ...log_sections import source_location
 from ..run_report import timed
 from . import debug
 from .compiler import compile_sources, syntax_members
+from .diagnostics import RtlDiagnostic
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Iterator
@@ -173,7 +174,7 @@ def _early_uses(compiled: CompiledInputs) -> Iterator[tuple[Token, str, SourceLo
                 yield token, use, declaration
 
 
-def forward_references(compiled: CompiledInputs) -> Iterator[str]:
+def forward_references(compiled: CompiledInputs) -> Iterator[RtlDiagnostic]:
     """Report the first premature use of each package per input."""
     reported: set[tuple[Path, str]] = set()
     for token, use, declaration in _early_uses(compiled):
@@ -181,7 +182,18 @@ def forward_references(compiled: CompiledInputs) -> Iterator[str]:
         declared = compiled.location(declaration)
         if used and declared and (used.owner, token.valueText) not in reported:
             reported.add((used.owner, token.valueText))
-            yield _order_hint(token.valueText, use, used, declared)
+            component, origin = compiled.ownership.lookup(used.owner)
+            yield RtlDiagnostic(
+                "order_errors",
+                "EarlyPackageUse",
+                f"{use} of package '{token.valueText}' before its declaration",
+                file=str(used.path),
+                line=used.line,
+                component=component,
+                origin=origin,
+                hint=declared.move_before(used, "declaration"),
+                rendered=_order_hint(token.valueText, use, used, declared),
+            )
 
 
 def _order_hint(name: str, use: str, used: InputLocation, declared: InputLocation) -> str:

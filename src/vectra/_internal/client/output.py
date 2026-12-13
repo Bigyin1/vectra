@@ -39,11 +39,12 @@ def conan_output() -> Iterator[str]:
         owner = get_ident()
 
         def error(output: ConanOutput, msg: str, error_type: str | None = None) -> ConanOutput:
+            msg = _URL_USERINFO.sub("***@", str(msg))
             if output._conan_output_level > LEVEL_ERROR:
                 # Conan also uses quiet to suppress subprocess output. Override only this message.
                 report = copy(output)
                 report._conan_output_level = LEVEL_ERROR
-                original_error(report, _URL_USERINFO.sub("***@", str(msg)), error_type)
+                original_error(report, msg, error_type)
                 return output
             return cast(ConanOutput, original_error(output, msg, error_type))
 
@@ -57,7 +58,10 @@ def conan_output() -> Iterator[str]:
                 and _DOTTED_NAME_WARNING.fullmatch(msg)
             ):
                 return output
-            return cast("ConanOutput | None", original_warning(output, msg, warn_tag))
+            return cast(
+                "ConanOutput | None",
+                original_warning(output, _URL_USERINFO.sub("***@", str(msg)), warn_tag),
+            )
 
         try:
             level = _LEVEL.get()

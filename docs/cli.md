@@ -68,10 +68,17 @@ available when invoking `conan` directly. For a fresh Conan home, use
 
 `CONAN_LOG_LEVEL` can override Conan's verbosity independently of Vectra.
 
-`quiet` keeps errors visible. `status` adds progress such as the profiles
-used, the selected RTL target, and source counts. `debug` also shows the
-effective target and File Sets for each resolved RTL component. Diagnostics
-go to stderr, so stdout can be piped or redirected.
+`quiet` keeps errors visible. `status` shows the selected profiles, target,
+tops and progress through the RTL flow. It times Conan graph resolution,
+source collection, PySlang phases and the complete RTL preparation. The graph
+counts workspace and packaged dependencies, excluding the root. Package
+ordering shows how many package files moved. Narrowing compares the original
+and final counts of files, include directories and Verilog libraries.
+`debug` adds each component's effective target and File Sets. Progress and
+diagnostics go to stderr, so stdout can be piped or redirected.
+
+Vectra masks URL user information in Conan errors and warnings at every level.
+Review other output, including tool commands, before sharing a log.
 
 ```sh
 vectra-stub-rtl --log-level debug --log-file vectra.log compile-inputs -t synth
@@ -84,7 +91,7 @@ summaries stay at the outer level.
 
 During source generation, [package order warnings](single-unit.md#sort-packages-only)
 go to stderr at `warning` (default), `status` and `debug`. Use `quiet` to
-suppress them. Run `check-single-unit` for full diagnostics.
+suppress them. Run `check-single-unit` for grouped diagnostics.
 
 By default, when logging to a file, Vectra formats RTL source locations in the log and
 stderr as local file links. In VS Code, Cmd+click on macOS or Ctrl+click on
@@ -151,10 +158,13 @@ rejects unknown fields inside `diagnostics` and `reports`.
 A misspelled top-level key is treated as a flow setting.
 
 `diagnostics.max_items` limits debug previews to 12 items by default.
-`max_errors` limits the number of PySlang errors displayed per compilation and
-in the final exception message. By default intermediate previews use
-`max_items` and the final error list is unlimited. Both limits must be
-positive integers. The API retains the full `validate_single_unit` report.
+For `check-single-unit`, `max_errors` limits distinct error groups across
+components and causes, starting with input and ordering errors. Repeated
+occurrences count once toward this limit. Group counts and the summary
+cover all occurrences. Debug mode shows up to `max_items` examples per group.
+Raw compiler previews and API exception messages count individual errors.
+By default intermediate previews use `max_items` and the final error list
+is unlimited. Both limits must be positive integers. The API retains the full `validate_single_unit` report.
 Set `file_links` to `true` or `false` to override automatic link formatting.
 
 The top-level [`timescale`](single-unit.md#time-scale) sets PySlang's fallback
@@ -170,7 +180,7 @@ resolving inputs, using the existing Conan graph and PySlang results.
 
 | Switch under `reports` | File | Contents |
 |---|---|---|
-| `compile_inputs` | `compile-inputs.yaml` | Prepared tool inputs in the same format as `compile-inputs`. |
+| `compile_inputs` | `compile-inputs.yaml` | Prepared tool inputs with the same fields as `compile-inputs`, plus report metadata. |
 | `dependency_tree` | `dependency-tree.yaml` | Root reference, package options and direct dependencies. Shared nodes appear once. |
 | `single_unit` | `single-unit.yaml` | File Sets, package moves, header lookups, diagnostics, narrowing statistics and timings. |
 
@@ -182,12 +192,57 @@ Each call replaces the selected reports. A single call resolving multiple
 testbenches writes one set per `tb-<top>` subdirectory. Choose separate
 directories for concurrent runs.
 
+Each saved YAML report includes a `run_id` and two ISO 8601 timestamps in UTC.
+All reports from one RTL resolution share the same `run_id` and `started_at`,
+including reports for different testbenches. Each file has its own `generated_at`
+recorded just before writing. Compare IDs before combining results.
+
+If a testbench fails during preparation, each remaining selected testbench
+receives a `skipped` report with `reason: previous_failure` and `failed_top`.
+A failure before testbench selection can only update root reports.
+If a report cannot be written, Vectra logs the destination and cause, tries
+the other requested reports and preserves the original RTL diagnostics.
+A successful compilation with a failed write still exits with code 1.
+
+At `status` or `debug`, the log records the path, run ID and time spent
+serializing and writing each report. The regular `compile-inputs` output
+(stdout or `--output`) stays independent of the run.
+
 Source generation records `prepared` in `single-unit.yaml`, even when
 PySlang produced no diagnostics. Only a successful `check-single-unit`
 records `passed`. A failed check records `failed` and preserves the list for
-inspection. The report separates `order_errors`, `design_errors`,
-`order_warnings` and `design_warnings`. It lists unused candidates in
-`unused_files`, `unused_vlibs` and `unused_incdirs` when available.
+inspection.
+
+- `rollup` counts all errors and warnings by origin, component and cause before
+  display limits. A cause groups matching severity, code and message across
+  locations. Design warnings group by code alone. This is a frequency summary,
+  so one underlying problem can still contribute multiple diagnostics.
+- Read `order_errors`, `design_errors`, `order_warnings` and `design_warnings`
+  as lists of records. These replace the old flat `diagnostics` list in
+  `single-unit.yaml`. Each record has `code`, `message`, `file`, `line`, `column`,
+  `component`, `origin` and an optional `hint`. Locations are one-based when
+  known. Headers belong to the component compiling the including input.
+  `local` denotes the root, `inherited` a dependency, and `unknown` an
+  unattributed issue. Unavailable fields are null.
+- Package move warnings are recorded even with quiet logging. Design warnings
+  show up to `diagnostics.max_items` examples and a `design_warnings_omitted`
+  count. Debug mode writes all design warnings to YAML.
+- `unused_analysis.status` is `completed` or `skipped`. A skipped analysis
+  records a reason and omits the candidate lists. A completed analysis
+  reports `unused_files`, `unused_vlibs` and `unused_incdirs`, possibly empty.
+- `narrowing.status` is `skipped` when narrowing did not run, `unchanged`
+  when no candidates were found, `accepted` if any reduction succeeded, or
+  `rolled_back` if every trial failed. For an accepted result, `partial: true`
+  means some candidates were retained, even if the last trial failed.
+- `narrowing.attempts` records each actual trial in order. Modes are `full`,
+  `files`, `independent_files`, `vlibs` and `incdirs`. Candidate counts include
+  earlier accepted removals. Each entry gives the elapsed time, acceptance
+  and any rejection reason. `check-single-unit` always skips narrowing.
+- `reduction_error_diffs` lists trials that changed raw PySlang errors, even
+  if a subsequent trial succeeded. Each entry has a one-based `attempt`
+  number and `added` and `removed` totals with up to `diagnostics.max_items`
+  examples per side. `reduction_fallback` explains a final rollback.
+
 `removed_files`, `removed_vlibs` and `removed_incdirs` show what narrowing
 actually removed.
 
@@ -218,8 +273,7 @@ Use these fields to investigate a run.
 If preparation fails before a list is available, `compile-inputs.yaml`
 contains a failed status and diagnostics. A recipe, graph or manifest
 resolution failure replaces the enabled reports in the report directory
-with the same failure summary. Reports may contain absolute paths, defines
-and source excerpts. Review them before sharing.
+with a failure summary. Reports may contain absolute paths and defines. Review them before sharing.
 
 ## Recipe commands
 
@@ -283,7 +337,11 @@ Unused candidates go to stdout on success. Diagnostics go to stderr in separate 
   and keeps the sorted list.
 - **Design** covers issues such as assignment width and type mismatches.
 
-Warnings alone return status 0. Errors in either group return status 1.
+The check groups details by component and cause, shows one example per group
+and ends stderr with counts by origin and component plus repeated errors.
+Design warnings appear as a count by default. Select `--log-level debug`
+before the command to see details. Console warning previews respect
+`diagnostics.max_items`. Warnings alone return status 0. Errors return status 1.
 `validate_single_unit(inputs)` and the CLI both check package declaration order
 and group diagnostics by category. Register `add_check_single_unit_command` in
 any Typer flow. See [validation rules](single-unit.md#validate-a-list) for
@@ -386,3 +444,19 @@ completion, or use `RtlTop` for the empty context.
 Use `RecipeOption` and `RtlTarget` from `vectra.tools.cli` to share these
 options in your commands. Create flow loggers with `vectra.get_logger(__name__)`
 to use the same CLI log level. The flow defines tool calls such as `lint` and `simulate`.
+
+### Time a flow stage
+
+Wrap the tool call in `vectra.timed` to use the same progress messages as Vectra.
+
+```python
+from vectra import timed
+
+with timed("Running Xcelium"):
+    run_xcelium()
+```
+
+At `status` and `debug` the CLI logs the start and elapsed time to stderr and
+the optional `--log-file`. If the block raises, the timer logs `stopped` and
+propagates the original exception. Pass `logger=get_logger(__name__)` to use a
+named flow logger. Flow timers leave the RTL report's `timings_ms` unchanged.

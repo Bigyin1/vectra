@@ -9,6 +9,7 @@ from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
 from subprocess import SubprocessError
+from time import perf_counter
 from typing import TYPE_CHECKING
 
 from ...api._rtl_configuration import BuildContext, RtlTarget
@@ -49,6 +50,7 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     config: VectraConfig,
     recipe: PackageRecipe | None = None,
 ) -> SourceList:
+    started = perf_counter()
     log.debug("RTL build context for %s: %s", graph.root_ref, dict(context))
     with section(log, "Resolve RTL components for %s", graph.root_ref):
         selections, macros = _select_components(
@@ -67,10 +69,11 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     if exclude_macros:
         sources = replace(sources, blackboxes=_macro_blackboxes(graph, macros))
     log.info(
-        "Collected RTL inputs (files=%d, include directories=%d, Verilog libraries=%d)",
+        "Collected RTL inputs (files=%d, include directories=%d, Verilog libraries=%d) in %.1f ms",
         len(sources.files),
         len(sources.incdirs),
         len(sources.vlibs),
+        (perf_counter() - started) * 1000,
     )
     if sources.tops:
         log.info("Selected RTL tops: %s", ", ".join(sources.tops))
@@ -230,6 +233,9 @@ def _merge_sources(
         excluded_files=tuple(excluded),
         _omitted_filesets=tuple(item for block in blocks for item in block._omitted_filesets),
         _order=_merge_source_order(blocks),
+        _library_owners=tuple(
+            (path, ref) for ref, block in resolved.items() for path in block.vlibs
+        ),
         _top_scopes=tuple(
             _TopScope(ref, block.target, block.files, None if ref == root else block.tops)
             for ref, block in resolved.items()

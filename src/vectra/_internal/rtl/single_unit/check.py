@@ -11,6 +11,7 @@ from pyslang.parsing import Token, TriviaKind
 from pyslang.syntax import SyntaxKind
 
 from .compiler import compilation_errors, format_diagnostics
+from .diagnostics import Group, RtlDiagnostic, compiler_issue
 from .snapshot import order_warnings
 
 if TYPE_CHECKING:
@@ -19,6 +20,7 @@ if TYPE_CHECKING:
 
     from pyslang import Diagnostic, SourceLocation
 
+    from ....api.rtl import _TopScope
     from .compiler import CompiledInputs, InputLocation
 
 
@@ -99,7 +101,7 @@ def _unknown_macros(compiled: CompiledInputs) -> dict[tuple[str, InputLocation],
     }
 
 
-def new_macro_warnings(before: CompiledInputs, after: CompiledInputs) -> Iterator[str]:
+def new_macro_warnings(before: CompiledInputs, after: CompiledInputs) -> Iterator[RtlDiagnostic]:
     missing = _unknown_macros(after)
     if not missing:
         return
@@ -107,54 +109,60 @@ def new_macro_warnings(before: CompiledInputs, after: CompiledInputs) -> Iterato
     new = {key: item for key, item in missing.items() if key not in previous}
     hints = _macro_hints(after, list(new.values()))
     for (name, location), item in new.items():
-        message = f"{location.describe()}: {name} became undefined after package sorting."
-        if hint := hints.get(item.location):
-            message += f"\n{hint}"
-        yield message
+        message = f"{name} became undefined after package sorting."
+        hint = hints.get(item.location)
+        component, origin = after.ownership.lookup(location.owner)
+        yield RtlDiagnostic(
+            "order_warnings",
+            "MacroBecameUndefined",
+            message,
+            file=str(location.path),
+            line=location.line,
+            component=component,
+            origin=origin,
+            hint=hint,
+            rendered=f"{location.describe()}: {message}" + (f"\n{hint}" if hint else ""),
+        )
 
 
 def sorting_warnings(
-    before: CompiledInputs, after: CompiledInputs, early: tuple[str, ...]
-) -> Iterator[str]:
-    """Explain moves. A strict check reports unresolved macros as input errors."""
+    before: CompiledInputs, after: CompiledInputs, early: tuple[RtlDiagnostic, ...]
+) -> Iterator[RtlDiagnostic]:
+    """Collect all package move warnings for both the console and the report."""
     if before is after:
         return
     changes = tuple(order_warnings(before, after))
     if changes:
         yield from changes
-        if early:
-            yield (
-                "The final order still has early package uses. Check conditional imports "
-                "and place shared macro definitions in an earlier File Set in sources.yaml."
-            )
-        else:
-            yield "Use separate File Sets in sources.yaml to order these inputs explicitly."
+        advice = (
+            "The final order still has early package uses. Check conditional imports "
+            "and place shared macro definitions in an earlier File Set in sources.yaml."
+            if early
+            else "Use separate File Sets in sources.yaml to order these inputs explicitly."
+        )
+        yield RtlDiagnostic("order_warnings", "PackageOrderAdvice", advice)
+    yield from new_macro_warnings(before, after)
 
 
-def _split_messages(
-    compiled: CompiledInputs, items: list[Diagnostic]
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    inputs: list[Diagnostic] = []
-    design: list[Diagnostic] = []
-    for item in items:
-        if _input_issue(item):
-            inputs.append(item)
-        else:
-            design.append(item)
-    messages = format_diagnostics(compiled.driver, inputs, hints=_macro_hints(compiled, inputs))
-    return messages, format_diagnostics(compiled.driver, design)
+def _issues(
+    compiled: CompiledInputs, items: list[Diagnostic], group: Group
+) -> Iterator[RtlDiagnostic]:
+    hints = _macro_hints(compiled, items) if group == "order_errors" else {}
+    for item, text in format_diagnostics(compiled.driver, items, hints=hints):
+        yield compiler_issue(compiled, item, group, rendered=text, hint=hints.get(item.location))
 
 
-def check_messages(
-    compiled: CompiledInputs,
-) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+def check_messages(compiled: CompiledInputs) -> Iterator[RtlDiagnostic]:
     errors = compilation_errors(compiled)
     warnings = [
         item
         for item in compiled.model.getAllDiagnostics()
         if not item.isError() and item.code != Diags.DuplicateDefinition
     ]
-    return (*_split_messages(compiled, errors), *_split_messages(compiled, warnings))
+    yield from _issues(compiled, [e for e in errors if _input_issue(e)], "order_errors")
+    yield from _issues(compiled, [e for e in errors if not _input_issue(e)], "design_errors")
+    yield from _issues(compiled, [w for w in warnings if _input_issue(w)], "order_warnings")
+    yield from _issues(compiled, [w for w in warnings if not _input_issue(w)], "design_warnings")
 
 
 def _owns_declaration(local: set[Path], owners: set[Path] | None) -> bool:
@@ -167,7 +175,25 @@ def _owns_declaration(local: set[Path], owners: set[Path] | None) -> bool:
     return any(path.resolve() in resolved for path in local)
 
 
-def top_errors(compiled: CompiledInputs, *, strict: bool) -> tuple[str, ...]:
+def _missing_tops(
+    compiled: CompiledInputs, scope: _TopScope, active: dict[str, set[Path]]
+) -> list[str]:
+    sources = compiled.sources
+    names = sources.tops if scope.tops is None else scope.tops
+    local = set(scope.files)
+    missing = [repr(name) for name in names if not _owns_declaration(local, active.get(name))]
+    if not missing or scope.tops is not None or len(sources._bench_tops) <= 1:
+        return missing
+    # Reuse the current syntax trees to diagnose all missing benches without elaborating them.
+    declared = compiled.top_declarations(set(sources._bench_tops))
+    return [
+        repr(name)
+        for name in sources._bench_tops
+        if not _owns_declaration(local, declared.get(name))
+    ]
+
+
+def top_errors(compiled: CompiledInputs, *, strict: bool) -> tuple[RtlDiagnostic, ...]:
     """Check active local declarations. Only explicit checks require elaborated roots."""
     from ....api.rtl import _TopScope
 
@@ -179,32 +205,38 @@ def top_errors(compiled: CompiledInputs, *, strict: bool) -> tuple[str, ...]:
     active = compiled.top_declarations(requested) if requested else {}
     errors = []
     for scope in scopes:
-        names = sources.tops if scope.tops is None else scope.tops
-        local = set(scope.files)
-        missing = [repr(name) for name in names if not _owns_declaration(local, active.get(name))]
-        if missing:
+        if missing := _missing_tops(compiled, scope, active):
             owner = f" of {scope.component}" if scope.component else ""
             errors.append(
-                f"No RTL declarations for {', '.join(missing)} in target {scope.target!r}{owner}. "
-                "Check the selected files, includes and defines in sources.yaml. "
-                "Tops must come from local inputs, outside vlibs."
+                RtlDiagnostic(
+                    "order_errors",
+                    "MissingTop",
+                    f"No RTL declarations for {', '.join(missing)} "
+                    f"in target {scope.target!r}{owner}. "
+                    "Check the selected files, includes and defines in sources.yaml. "
+                    "Tops must come from local inputs, outside vlibs.",
+                    component=str(scope.component) if scope.component else None,
+                    origin="local" if scope.tops is None else "inherited",
+                )
             )
     if strict and not errors:
         roots = {instance.name for instance in compiled.model.getRoot().topInstances}
         if invalid := [repr(name) for name in sources.tops if name not in roots]:
             errors.append(
-                f"Cannot elaborate RTL top {', '.join(invalid)}. "
-                "Check for required parameters without defaults."
+                RtlDiagnostic(
+                    "order_errors",
+                    "TopElaboration",
+                    f"Cannot elaborate RTL top {', '.join(invalid)}. "
+                    "Check for required parameters without defaults.",
+                    component=str(compiled.ownership.root) if compiled.ownership.root else None,
+                    origin="local",
+                )
             )
     return tuple(errors)
 
 
-def parse_messages(compiled: CompiledInputs) -> tuple[tuple[str, ...], tuple[str, ...]]:
+def parse_messages(compiled: CompiledInputs) -> Iterator[RtlDiagnostic]:
     """Preserve preprocessing and syntax failures without elaborating implicit roots."""
     items = compiled.model.getParseDiagnostics()
-    errors = [item for item in items if item.isError()]
-    warnings = [item for item in items if not item.isError()]
-    return (
-        format_diagnostics(compiled.driver, errors, hints=_macro_hints(compiled, errors)),
-        format_diagnostics(compiled.driver, warnings),
-    )
+    yield from _issues(compiled, [item for item in items if item.isError()], "order_errors")
+    yield from _issues(compiled, [item for item in items if not item.isError()], "order_warnings")

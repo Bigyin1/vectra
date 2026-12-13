@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
+from time import perf_counter
 from typing import TYPE_CHECKING
 
 from ._rtl_configuration import DEFAULT_TIMESCALE, BuildContext, RtlTarget
@@ -18,6 +19,8 @@ _DEFAULT_CONTEXT = BuildContext()
 
 if TYPE_CHECKING:
     from .._internal.dependency_graph import Graph
+    from .._internal.rtl.run_report import ReportBatch
+    from .._internal.rtl.single_unit.diagnostics import RtlDiagnostic
     from .catalog import Catalog
     from .config import VectraConfig
     from .recipes import PackageRecipe, RtlRecipe
@@ -86,8 +89,10 @@ class SourceList:
     single_unit: bool = field(default=True, kw_only=True)
     tool_cwd: Path | None = field(default_factory=Path.cwd, kw_only=True)
     timescale: str | None = field(default=DEFAULT_TIMESCALE, kw_only=True)
+    _library_owners: tuple[tuple[Path, Ref], ...] = field(default=(), repr=False, compare=False)
+    _bench_tops: tuple[str, ...] = field(default=(), repr=False, compare=False, kw_only=True)
     _top_scopes: tuple[_TopScope, ...] = field(default=(), repr=False, compare=False)
-    _order_warnings: tuple[str, ...] = field(default=(), repr=False, compare=False)
+    _order_warnings: tuple[RtlDiagnostic, ...] = field(default=(), repr=False, compare=False)
     _order: tuple[SourceOrderBlock, ...] = field(default=(), repr=False, compare=False)
     _omitted_filesets: tuple[_OmittedFileset, ...] = field(default=(), repr=False, compare=False)
 
@@ -185,7 +190,7 @@ class RtlPackage:
         from .._internal.rtl.run_report import report_resolution_errors
 
         with _source_options(config) as settings:
-            with report_resolution_errors(settings):
+            with report_resolution_errors(settings) as batch:
                 graph = Graph(catalog, self.ref, lockfile=lockfile)
                 sources = resolve_sources(
                     graph,
@@ -195,7 +200,7 @@ class RtlPackage:
                     exclude_macros=exclude_macros,
                     config=settings,
                 )
-            return _prepare_sources(sources, settings, graph)
+            return _prepare_sources(sources, settings, graph, batch)
 
     def physical_dependencies(
         self,
@@ -250,7 +255,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     from .._internal.rtl.run_report import report_resolution_errors
 
     with _source_options(config) as settings:
-        with report_resolution_errors(settings):
+        with report_resolution_errors(settings) as batch:
             recipe = None if isinstance(project, Ref) else project
             graph = (
                 Graph(catalog, project) if isinstance(project, Ref) else project._resolve(catalog)
@@ -264,7 +269,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
                 config=settings,
                 recipe=recipe,
             )
-        return _prepare_sources(sources, settings, graph)
+        return _prepare_sources(sources, settings, graph, batch)
 
 
 def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
@@ -286,7 +291,7 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
     from .._internal.rtl.run_report import report_resolution_errors
 
     with _source_options(config) as settings:
-        with report_resolution_errors(settings):
+        with report_resolution_errors(settings) as batch:
             if target is None:
                 raise InvalidPackage("Testbench target cannot be None. Omit target to use 'sim'.")
             graph = project._resolve(catalog)
@@ -302,18 +307,38 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
             if not inputs.tops:
                 raise InvalidPackage(f"Select a testbench top for {graph.root_ref}")
         # Only narrowing and per-bench reports need an individual preparation.
-        if not settings.narrow and not settings.reports.enabled:
-            common = _prepare_sources(inputs, settings, graph)
+        if not settings.narrow and batch is None:
+            common = _prepare_sources(inputs, settings, graph, batch)
             return {name: replace(common, tops=(name,)) for name in inputs.tops}
-        return {
-            name: _prepare_sources(
-                replace(inputs, tops=(name,)),
+        return _prepare_benches(inputs, settings, graph, batch)
+
+
+def _prepare_benches(
+    inputs: SourceList, settings: VectraConfig, graph: Graph, batch: ReportBatch | None
+) -> dict[str, SourceList]:
+    from .._internal.rtl.run_report import mark_skipped
+
+    benches = {}
+    try:
+        for index, name in enumerate(inputs.tops, 1):
+            if len(inputs.tops) > 1:
+                logging.getLogger(__name__).info(
+                    "Preparing testbench %d/%d: %s", index, len(inputs.tops), name
+                )
+            prepared = _prepare_sources(
+                replace(inputs, tops=(name,), _bench_tops=inputs.tops),
                 settings,
                 graph,
-                name if len(inputs.tops) > 1 else None,
+                batch,
+                bench=name if len(inputs.tops) > 1 else None,
             )
-            for name in inputs.tops
-        }
+            benches[name] = replace(prepared, _bench_tops=())
+    except Exception:
+        if batch:
+            failed, *remaining = inputs.tops[len(benches) :]
+            mark_skipped(batch, settings.reports, tuple(remaining), failed)
+        raise
+    return benches
 
 
 @contextmanager
@@ -334,20 +359,31 @@ def _source_options(config: VectraConfig | None) -> Iterator[VectraConfig]:
                 settings.auto_incdirs,
                 settings.timescale,
             )
-        yield settings
+        start = perf_counter()
+        try:
+            yield settings
+        except Exception:
+            log.info("RTL resolution stopped after %.1f ms", (perf_counter() - start) * 1000)
+            raise
+        log.info("RTL inputs prepared in %.1f ms", (perf_counter() - start) * 1000)
 
 
 def _prepare_sources(
-    sources: SourceList, config: VectraConfig, graph: Graph, bench: str | None = None
+    sources: SourceList,
+    config: VectraConfig,
+    graph: Graph,
+    batch: ReportBatch | None,
+    *,
+    bench: str | None = None,
 ) -> SourceList:
     from .single_unit import _prepare_inputs
 
-    if not config.reports.enabled:
+    if batch is None:
         return _prepare_inputs(sources, ordering=config.ordering, narrow=config.narrow)
 
     from .._internal.rtl.run_report import report_run
 
-    with report_run(config, graph, sources, bench) as run:
+    with report_run(config, graph, sources, batch, bench=bench) as run:
         run.output = _prepare_inputs(sources, ordering=config.ordering, narrow=config.narrow)
         return run.output
 

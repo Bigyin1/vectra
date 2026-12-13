@@ -105,10 +105,13 @@ groups file-order and input problems separately from design diagnostics.
 
 In Python, `report = validate_single_unit(inputs)` checks the supplied order.
 Missing or invalid roots raise `InvalidPackage` before design diagnostics.
-Inspect `report.order_errors`, `report.design_errors`, `report.order_warnings`
-and `report.design_warnings`. `report.diagnostics` combines both error groups.
-`report.unused_files`, `report.unused_vlibs` and `report.unused_incdirs` list
-candidates for the selected tops.
+Use `report.issues` for typed diagnostics and `report.rollup` for counts.
+For example, `issue.code`, `issue.component` and `issue.origin` are available
+without parsing compiler output. The four error and warning properties still
+return rendered text. `report.diagnostics` combines both error groups.
+Check `report.unused_skipped_reason` before using `report.unused_files`,
+`report.unused_vlibs` and `report.unused_incdirs`. See the
+[report fields](cli.md#resolution-reports) for the corresponding YAML.
 
 A missing module is allowed if it is a known black box or belongs to an
 unselected File Set. Explicitly excluding a required module with `exclude`
@@ -117,10 +120,28 @@ still causes an error.
 ## Narrow a list
 
 Set `narrow: true` at the root to try removing unused
-module files, `vlibs` and `incdirs` for the selected tops. Vectra tracks active
-includes, including nested headers and headers used by libraries or omission
-checks. For implicit local lookups or includes skipped under a guard,
+module files, `vlibs` and `incdirs` for the selected tops. Vectra keeps the
+files containing a preprocessed `bind` directive, its target definition and
+the bound module or checker, even when the target has no instances.
+It also preserves implementations declared by `extern module` and files
+containing user-defined primitives.
+
+Vectra tracks active includes, including nested headers and headers used by
+libraries or omission checks. For implicit local lookups or includes skipped under a guard,
 Vectra keeps all matching directories. Retained directories keep their
 search order. A header listed in
 `add` remains a compilation input even if its directory leaves `incdirs`.
-Vectra keeps the full list if a trial compilation changes the design or errors.
+
+Vectra first tries removing all candidates together. If that fails, it
+tries the following groups in order.
+
+1. Unused source files. If rejected, try a smaller independent subset
+   that preserves files tied to errors and potential `-y` library lookups.
+2. Unused Verilog libraries.
+3. Unused include directories.
+
+Each trial keeps earlier accepted removals and compares the result with
+the original design and raw diagnostics. For example, a rejected library
+removal still allows unused sources and include directories to be dropped.
+Vectra skips empty groups and duplicate combinations, so there are at most
+five trial compilations. See [attempt history](cli.md#resolution-reports).
