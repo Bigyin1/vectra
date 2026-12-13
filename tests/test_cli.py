@@ -31,6 +31,7 @@ from vectra.tools.cli import (
     RecipeOption,
     RtlTarget,
     RtlTop,
+    add_check_single_unit_command,
     add_compile_inputs_command,
     add_lock_command,
     add_tree_command,
@@ -231,7 +232,13 @@ targets:
     add_compile_inputs_command(
         app, catalog_factory=lambda _: catalog, context_factory=build_context
     )
+    add_check_single_unit_command(
+        app, catalog_factory=lambda _: catalog, context_factory=build_context
+    )
     args = ("--recipe", str(recipe), "--target", "custom")
+    check = ("--model", "gate", "check-single-unit", *args)
+    assert _complete(app, (*check, "tb_")) == ["tb_gate"]
+    assert runner.invoke(app, (*check, "tb_gate")).exit_code == 0
     assert _complete(app, ("--model", "")) == ["behavioral", "gate"]
     assert _complete(app, ("run", *args, "tb_")) == [default_top]
     assert _complete(app, ("--model", "gate", "run", *args, "tb_")) == ["tb_gate"]
@@ -250,7 +257,7 @@ targets:
     [(True, False), (False, False), (True, True)],
     ids=("declared-order", "macro-after-use", "explicit-exclude"),
 )
-def test_compile_inputs_checks_single_unit_with_pyslang(
+def test_flow_can_register_a_standalone_single_unit_check(
     tmp_path: Path, *, valid: bool, excluded: bool
 ) -> None:
     project = tmp_path / "project"
@@ -281,14 +288,15 @@ def test_compile_inputs_checks_single_unit_with_pyslang(
     )
     locked_recipe(catalog, recipe)
     app = typer.Typer(callback=lambda: None)
-    add_compile_inputs_command(app, catalog_factory=lambda _: catalog)
-    result = runner.invoke(app, ["compile-inputs", "--recipe", str(recipe), "--check-single-unit"])
+    add_check_single_unit_command(app, catalog_factory=lambda _: catalog)
+    result = runner.invoke(
+        app, ["check-single-unit", "top", "--recipe", str(recipe), "-t", "default"]
+    )
     if valid and not excluded:
         assert result.exit_code == 0, (result.stderr, result.exception)
-        assert "Single-unit compilation passed" in result.stderr
-        assert f"Unused source: {project / 'unused.sv'}" in result.stderr
+        assert "Single-unit compilation passed" in result.stdout
+        assert f"Unused source: {project / 'unused.sv'}" in result.stdout
         assert "omitted.sv" not in result.stdout
-        assert result.stdout.index("macros.sv") < result.stdout.index("top.sv")
     else:
         assert result.exit_code == 1, (result.stderr, result.exception)
         diagnostic = "unknown module 'intentionally_omitted'" if excluded else "WIDTH"
@@ -301,6 +309,7 @@ def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> N
     app = typer.Typer()
     app.add_typer(create_workspace_app(catalog_factory=unavailable_catalog), name="workspace")
     add_compile_inputs_command(app, catalog_factory=lambda _: unavailable_catalog())
+    add_check_single_unit_command(app, catalog_factory=lambda _: unavailable_catalog())
     add_lock_command(app, catalog_factory=lambda _: unavailable_catalog())
     add_tree_command(app, catalog_factory=lambda _: unavailable_catalog())
 
@@ -320,6 +329,8 @@ def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> N
     assert "Traceback" not in result.output
 
     assert runner.invoke(app, ["compile-inputs", "--help"]).exit_code == 0
+    assert runner.invoke(app, ["check-single-unit", "--help"]).exit_code == 0
+    assert runner.invoke(app, ["compile-inputs", "--check-single-unit"]).exit_code == 2
     assert runner.invoke(app, ["lock", "--help"]).exit_code == 0
     assert runner.invoke(app, ["tree", "--help"]).exit_code == 0
     assert runner.invoke(app, ["lock", str(tmp_path / "missing.py")]).exit_code == 2

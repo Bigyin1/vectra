@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 
 @dataclass
 class Decisions:
+    diagnostics: tuple[str, ...] | None = None
     constraints: list[dict[str, str]] = field(default_factory=list)
     suppressed: dict[str, str] = field(default_factory=dict)
     reduction_fallback: str | None = None
@@ -72,7 +73,7 @@ class _Run:
             "input_files": list(map(str, self.inputs.files)),
             "constraints": trace.constraints,
             "suppressed_modules": trace.suppressed,
-            "diagnostics": list(self.errors),
+            "diagnostics": list(self.errors or trace.diagnostics or ()),
             "reduction_fallback": trace.reduction_fallback,
         }
         if self.output is not None:
@@ -103,10 +104,11 @@ def report_run(
     finally:
         if trace is not None:
             options = config.single_unit
+            status = "passed" if trace.diagnostics == () else "prepared"
             _dump(
                 directory / "single-unit.yaml",
                 {
-                    "status": "failed" if run.errors else ("passed" if options else "skipped"),
+                    "status": "failed" if run.errors else (status if options else "skipped"),
                     "target": inputs.target,
                     "tops": list(inputs.tops),
                     "options": options.model_dump(mode="json") if options else False,

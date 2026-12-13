@@ -18,11 +18,10 @@ from tests.fixture_git import git_repository, git_upstream
 from tests.helpers import locked_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
-from vectra.api.errors import SingleUnitCheckError
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, source_list
-from vectra.api.single_unit import narrow_single_unit, sort_packages
+from vectra.api.single_unit import narrow_single_unit, sort_packages, validate_single_unit
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
@@ -120,9 +119,8 @@ def test_pulp_axi_rtl_corpus(
     assert isinstance(recipe, RtlRecipe)
 
     # Without the bench, implicit AXI roots lack their concrete parameter types.
-    with pytest.raises(SingleUnitCheckError) as incomplete:
-        source_list(reader, recipe, target="synth")
-    design = incomplete.value.sources
+    design = source_list(reader, recipe, target="synth")
+    assert validate_single_unit(design).diagnostics
     files = tuple(file.name for file in design.files)
     assert len(files) == 139
     assert files.index("cf_math_pkg.sv") < files.index("fifo_v3.sv") < files.index("axi_pkg.sv")
@@ -337,10 +335,10 @@ def test_cheshire_rtl_corpus(
     assert len(recipe._resolve(reader).records) == 24
 
     # Slang rejects a forward reference in dmi_jtag. The target tool accepts it.
-    with pytest.raises(SingleUnitCheckError, match="dtmcs_q") as rejected:
-        source_list(reader, recipe, target="synth")
-    assert "unknown module 'instr_tracer'" not in str(rejected.value)
-    inputs = rejected.value.sources
+    inputs = source_list(reader, recipe, target="synth")
+    diagnostics = "\n".join(validate_single_unit(inputs).diagnostics)
+    assert "dtmcs_q" in diagnostics
+    assert "unknown module 'instr_tracer'" not in diagnostics
     files = tuple(path.name for path in inputs.files)
     assert len(files) == 434
     assert files.count("cf_math_pkg.sv") == files.count("axi_pkg.sv") == 1

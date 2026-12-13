@@ -6,10 +6,8 @@ from collections import defaultdict
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from ....api.errors import SingleUnitCheckError
 from . import debug
-from .compiler import check_compilation, compilation_errors, compile_sources, user_packages
-from .directives import active_barriers, check_directive_order
+from .compiler import compilation_errors, compile_sources, user_packages
 from .graph import Constraint, package_order
 from .snapshot import verify_package_order
 
@@ -102,17 +100,14 @@ def package_edges(compilation: CompiledInputs) -> list[Constraint]:
     return edges
 
 
-def sort_and_check(
+def prepare_packages(
     sources: SourceList, options: SingleUnitOptions
-) -> tuple[SourceList, CompiledInputs]:
-    """Use only active package edges and check the final single unit."""
+) -> tuple[SourceList, CompiledInputs, tuple[str, ...] | None]:
+    """Enforce safe package moves independently of compiler diagnostics."""
     original = compile_sources(sources)
-    barriers = active_barriers(original)
-    ordered = package_order(sources, package_edges(original), barriers, options)
-    check_directive_order(sources, barriers, options)
+    ordered = package_order(sources, package_edges(original), original, options)
     if ordered == sources.files:
-        check_compilation(original, sources)
-        return sources, original
+        return sources, original, None
 
     debug.changes(sources.files, ordered)
     packages = frozenset(sources.package_files)
@@ -125,6 +120,4 @@ def sort_and_check(
     # compilation can reveal a preprocessor branch changed by the move.
     errors = compilation_errors(final, result)
     verify_package_order(original, final, repairing=bool(baseline or errors))
-    if errors:
-        raise SingleUnitCheckError(result, errors)
-    return result, final
+    return result, final, errors

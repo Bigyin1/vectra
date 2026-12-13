@@ -227,7 +227,6 @@ class FileInputs:
     incdirs: tuple[Path, ...]
     vlibs: tuple[Path, ...]
     excluded_files: tuple[Path, ...] = ()
-    explicit_files: tuple[Path, ...] = ()
 
 
 def resolve_fileset(
@@ -247,7 +246,7 @@ def resolve_fileset(
             (entry for item in selected for entry in item.exclude), optional=True
         )
     )
-    files, explicit = _source_files(paths, additions, excluded, collect_explicit=single_unit)
+    files = _source_files(paths, additions, excluded)
     include_lists = [item.incdirs for item in selected if item.incdirs is not None]
     incdirs = _include_dirs(paths, (path for group in include_lists for path in group))
     library_entries = tuple(paths.matches(entry for item in selected for entry in item.vlibs))
@@ -255,7 +254,7 @@ def resolve_fileset(
     omitted: tuple[Path, ...] = ()
     if single_unit and excluded:
         omitted = tuple(dict.fromkeys(_excluded_files(paths, additions, library_entries, excluded)))
-    return FileInputs(files, incdirs, libraries, omitted, explicit)
+    return FileInputs(files, incdirs, libraries, omitted)
 
 
 def unselected_inputs(
@@ -313,19 +312,13 @@ def _source_files(
     paths: SourcePaths,
     additions: tuple[_PathMatch, ...],
     excluded: Set[Path],
-    *,
-    collect_explicit: bool,
-) -> tuple[tuple[Path, ...], tuple[Path, ...]]:
+) -> tuple[Path, ...]:
     files: dict[Path, None] = {}
-    explicit: dict[Path, None] = {}
     for match in _source_candidates(paths, additions, excluded):
         resolved = _resolve(match.path, paths.root if match.relative else None)
-        if not _kept(resolved, excluded):
-            continue
-        files[resolved] = None
-        if collect_explicit and match.explicit:
-            explicit[resolved] = None
-    return tuple(files), tuple(explicit)
+        if _kept(resolved, excluded):
+            files[resolved] = None
+    return tuple(files)
 
 
 def _excluded_files(

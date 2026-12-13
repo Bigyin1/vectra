@@ -220,7 +220,7 @@ that declares a package, add its path or a matching glob to `add`.
 
 By default, [package sorting](single-unit.md#sort-packages-only) can move a
 package provider before its users. Other files retain their relative order.
-See [manual ordering](single-unit.md#when-to-set-the-order-manually) for
+See [manual package ordering](single-unit.md#when-to-set-package-order-manually) for
 shared compiler directives and how to keep a hand-ordered list.
 
 Declare design tops in `targets.<mode>.tops`. A hard macro or compiled memory

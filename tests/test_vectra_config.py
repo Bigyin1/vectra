@@ -13,14 +13,18 @@ from tests.operation_trace import trace_operations
 from tests.rtl_corpus.projects import materialize
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
-from vectra.api.errors import SingleUnitCheckError
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
 from vectra.api.rtl import BuildContext, source_list
 from vectra.api.rtl import testbench_sources as resolve_benches
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
-from vectra.tools.cli import ConfigOption, LogFileOption, vectra_config
+from vectra.tools.cli import (
+    ConfigOption,
+    LogFileOption,
+    add_check_single_unit_command,
+    vectra_config,
+)
 
 
 def test_reports_follow_the_actual_compilation(tmp_path: Path) -> None:
@@ -86,10 +90,9 @@ targets:
 
 def test_limits_only_shorten_displayed_errors(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    root = tmp_path / "project"
-    path = write_rtl_recipe(root, Ref("demo.errors/1.0"))
+    path = write_rtl_recipe(tmp_path / "project", Ref("demo.errors/1.0"))
     write_files(
-        root,
+        path.parent,
         {
             "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
             "targets: {default: {filesets: [rtl], tops: [top]}}\n",
@@ -99,30 +102,61 @@ def test_limits_only_shorten_displayed_errors(tmp_path: Path) -> None:
     )
     recipe = locked_recipe(catalog, path)
     log = tmp_path / "vectra.log"
-    settings = VectraConfig.model_validate(
-        {
-            "log_file": log,
-            "log_level": "debug",
-            "diagnostics": {"max_items": 1, "max_errors": 1},
-            "reports": {"directory": tmp_path, "single_unit": True, "compile_inputs": True},
-        }
+    config = tmp_path / "vectra.yaml"
+    config.write_text(
+        yaml.safe_dump(
+            {
+                "log_file": str(log),
+                "log_level": "debug",
+                "diagnostics": {"max_items": 1, "max_errors": 1},
+                "reports": {
+                    "directory": str(tmp_path),
+                    "single_unit": True,
+                    "compile_inputs": True,
+                },
+            }
+        )
     )
-    with pytest.raises(SingleUnitCheckError) as caught:
-        source_list(catalog, recipe, config=settings)
-    assert "(+1 more errors)" in str(caught.value)
-    assert len(caught.value.diagnostics) == 2
+    app = typer.Typer()
+
+    @app.callback()
+    def configure(settings: ConfigOption = None) -> None:
+        pass
+
+    add_check_single_unit_command(app, catalog_factory=lambda _: catalog)
+    result = CliRunner().invoke(
+        app, ["--config", str(config), "check-single-unit", "--recipe", str(path)]
+    )
+    assert result.exit_code == 1
+    assert "(+1 more errors)" in result.stderr
     unit = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
     assert unit["status"] == "failed"
-    assert unit["diagnostics"] == list(caught.value.diagnostics)
+    assert len(unit["diagnostics"]) == 2
     assert (
         unit["output_files"]
         == yaml.safe_load((tmp_path / "compile-inputs.yaml").read_text())["files"]
     )
     text = log.read_text()
     assert "(+1 more)" in text and "file://" in text
-    with pytest.raises(SingleUnitCheckError, match="missing_two"):
-        source_list(catalog, recipe)
+    assert source_list(catalog, recipe).files
     assert log.read_text() == text
+    source_list(catalog, recipe, config=VectraConfig.load(config))
+    prepared = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
+    assert prepared["status"] == "prepared"
+    assert prepared["diagnostics"] == unit["diagnostics"]
+    source_list(
+        catalog,
+        recipe,
+        config=VectraConfig.model_validate(
+            {
+                "single_unit": {"ordering": "none"},
+                "reports": {"directory": tmp_path, "single_unit": True},
+            }
+        ),
+    )
+    unit = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
+    assert unit["status"] == "prepared"
+    assert unit["diagnostics"] == []
 
 
 def test_multiple_benches_have_separate_reports(tmp_path: Path) -> None:

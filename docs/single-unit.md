@@ -1,9 +1,12 @@
-# Single-unit RTL validation and narrowing
+# Single-unit RTL preparation and validation
 
-Vectra uses PySlang to check the selected RTL as one compilation unit.
-By default it moves SystemVerilog packages before their users. You control
-the order of other inputs in [`sources.yaml`](sources-yaml.md#compilation-order-and-tops).
-The flow chooses the compilation mode of the downstream tool.
+Vectra uses PySlang to put SystemVerilog packages before their users.
+The downstream EDA tool decides whether it accepts the RTL. For example,
+PySlang reports a forward reference in the Cheshire design that Verilator
+accepts. Vectra can still prepare the list and pass it to Verilator.
+
+Run [`check-single-unit`](#validate-a-list) separately when you want PySlang
+errors to fail a local check or CI job.
 
 ## Configure an RTL flow
 
@@ -17,12 +20,11 @@ single_unit:
 
 | `ordering` | `narrow: false` | `narrow: true` |
 |---|---|---|
-| `none` | Check the supplied order | Check, then narrow |
-| `packages` | Sort packages and check | Sort packages, check, then narrow |
+| `none` | Keep the declared order | Try narrowing in the declared order |
+| `packages` | Sort packages | Sort packages, then try narrowing |
 
-Set `single_unit: false` at the root to skip all three steps. With no
-selected top, Slang can infer roots for validation, but Vectra leaves
-`tops` empty and keeps all inputs. A component with only defines or
+Set `single_unit: false` at the root to skip both operations. With no
+selected top, Vectra keeps all inputs. A component with only defines or
 library paths can contribute them without a standalone compilation.
 
 ### Ordering across components
@@ -35,8 +37,7 @@ order while the root sorts its packages. The reverse works too.
 Commit the file next to the component's `conanfile.py`. Vectra reads the
 workspace checkout, pinned revision or published package for components
 with `track_sources = False`. In a dependency, `single_unit: false` keeps
-that component's order. The root controls the shared check, narrowing,
-logs and reports.
+that component's order. The root controls narrowing, logs and reports.
 
 ### Sort packages only
 
@@ -51,53 +52,65 @@ For example, if `top.sv` imports `words`, the list
 relative order. If a textual include declares the package, its includer
 moves as a whole. `vlibs` stay in search order.
 
-An already ordered list needs one compilation. After a move, Vectra
-checks the new order once and rejects changes to active syntax or
-comparable compiler settings and package values. With `vlibs` it repeats
-library lookup. A cycle or a required move across components stops sorting.
+If the list is already ordered, Vectra does not recompile it. After a
+move, Vectra checks once for changes to active syntax, compiler settings
+and package values. With `vlibs` it repeats library lookup. Setup errors
+and unsafe moves still stop preparation.
 
-## When to set the order manually
+## When to set package order manually
 
-- List macro providers, compilation-unit imports and shared declarations
-  before their users. Two different macro orders can both compile while
-  selecting different branches.
-- Declare include directories in `incdirs`. To compile a `.svh` or `.vh`
-  directly, list the file or a matching glob in `add`. A directory entry
-  selects only `.sv` and `.v` files.
-- An active state directive such as `timescale` or `default_nettype` pins
-  the input containing or including it. A package cannot move past it.
-  List files with competing directives explicitly in the intended order.
-- Use `ordering: none` to check a hand-ordered component. A dependency
-  cycle between files may require splitting them.
+- If a package needs a macro, list its provider before the package and
+  the first consumer. Moving the package ahead of the macro could silently
+  select a different `ifdef` branch.
+- An active directive such as `timescale` or `default_nettype` can affect
+  later files. Vectra refuses to move a package across a file that sets
+  such a directive, including through a textual include. This also applies
+  if the package file itself sets the directive. If the package order is
+  already correct, Vectra skips the directive scan.
+- Packages can come from dependencies. Vectra cannot pull a package from
+  a later component into an earlier one. Fix the dependency direction or
+  split declarations that form a cycle.
+
+For example, moving a package with `localparam time DELAY = 1ns` from
+a `1ps` time unit to a `1ns` time unit changes the stored integer from
+1000 to 1. Both orders can compile without errors.
+
+Listing `[settings.svh, words.sv, top.sv]` puts the settings in effect
+before `words.sv` and its consumer. Set `ordering: none` for that component
+to preserve this exact order. Declare standalone headers in `add` and
+textual include paths in `incdirs` as described in
+[`sources.yaml`](sources-yaml.md#compilation-order-and-tops).
 
 ## Validate a list
 
-To inspect the inputs and unused candidates for a top, run
-
 ```sh
-vectra-stub-rtl compile-inputs soc -t synth --check-single-unit -o inputs.yml
+vectra-stub-rtl check-single-unit soc -t synth
 ```
 
-The CLI writes the resolved list as YAML and reports candidates on stderr.
-It exits with status 1 on compilation errors. Active duplicate module or
-package declarations fail validation even if unused. Matching filenames
-alone do not cause an error.
+The command uses the selected target, tops, defines, include directories
+and libraries. It applies the configured package order and checks the
+list **before narrowing**. Even with `single_unit: false` it runs an
+explicit check, using `none` as the root ordering policy.
 
-A flow can pass its loaded configuration to
-`source_list`, `RtlPackage.sources` or `testbench_sources`. For manual
-inspection, use `single_unit=True` without `config` to obtain the expanded
-inputs before processing.
+On success the command reports unused candidates for the selected tops.
+On compiler errors it writes diagnostics to stderr and exits with status 1.
+Active duplicate module or package declarations fail this check, even
+when unused. Matching filenames alone do not trigger it.
+
+Python flows can check exactly the list they intend to pass to their tool.
 
 ```python
 from vectra.api.rtl import source_list
 from vectra.api.single_unit import validate_single_unit
 
-inputs = source_list(catalog, recipe, target="synth", single_unit=True)
+inputs = source_list(catalog, recipe, target="synth")
 report = validate_single_unit(inputs)
 ```
 
-The report contains `diagnostics`, `unused_files` and `unused_vlibs`.
-Candidate analysis requires a successful check and a selected top.
+`validate_single_unit` preserves the supplied order and returns `diagnostics`,
+`unused_files` and `unused_vlibs`. A failed check returns diagnostics only.
+For the expanded order before package sorting, pass `single_unit=True`
+without `config` to `source_list`.
 
 ### Intentional omissions
 
@@ -110,35 +123,17 @@ An explicit `exclude` of a required module still produces an error even
 if an unselected File Set contains the same module. Missing packages,
 includes and macros also remain errors.
 
-### Handle a failed check
-
-The CLI stops on failure. A Python flow can inspect the diagnostics and
-decide whether to pass the prepared, unpruned list to its tool.
-
-```python
-from pathlib import Path
-
-from vectra.api.config import VectraConfig
-from vectra.api.errors import SingleUnitCheckError
-from vectra.api.rtl import source_list
-
-config = VectraConfig.load(Path("vectra.yaml"))
-try:
-    inputs = source_list(catalog, recipe, target="synth", config=config)
-except SingleUnitCheckError as error:
-    if not tool_accepts(error.diagnostics):
-        raise
-    inputs = error.sources
-```
-
-The flow supplies `tool_accepts`. Setup failures, missing files, cycles
-and unsafe moves raise `InvalidPackage` without a verified list to forward.
-
 ## Narrow a list for an EDA tool
 
-Use `narrow: true` or call `sort_packages(inputs, narrow=True)` to reuse
-the checked compilation. `narrow_single_unit(inputs)` checks and narrows
-the supplied order. Both functions are in `vectra.api.single_unit`.
+Enable `narrow: true` or use `sort_packages(inputs, narrow=True)` to reuse
+the package sort's compilation. `narrow_single_unit(inputs)` narrows the
+supplied order. Both functions are in `vectra.api.single_unit`.
+
+**An existing PySlang error does not disqualify a reduction.** If the
+selected tops elaborate, Vectra can still identify unused modules. For
+example, a missing cell in `top.sv` can remain unresolved while Vectra
+removes `spare.sv`. If removing `spare.sv` also removes an error, the
+diagnostics differ and Vectra keeps the whole list.
 
 - A source or individual library file qualifies only if it declares
   modules exclusively and none has an elaborated instance. Vectra keeps
@@ -147,7 +142,8 @@ the supplied order. Both functions are in `vectra.api.single_unit`.
   obscures where a cell came from, Vectra keeps the search directories.
 - Vectra removes candidates in one batch and compiles once more. It
   compares active syntax, loaded files, used definitions and instance
-  counts, package settings and values, DPI exports and raw diagnostics.
+  counts, package settings and values, DPI exports and raw error messages
+  including their locations and any intentionally suppressed errors.
   If verification fails, it keeps the entire checked list and logs why.
 
 Resolve again when tops, defines or library paths change. PySlang checks

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from tests.rtl_corpus.projects import resolve
-from vectra.api.errors import InvalidPackage, SingleUnitCheckError
+from vectra.api.errors import InvalidPackage
 from vectra.api.rtl import SourceOrderBlock
 from vectra.api.single_unit import narrow_single_unit, sort_packages, validate_single_unit
 
@@ -52,8 +52,8 @@ def test_order_and_narrow_fabric(tmp_path: Path, target: str, selected: str) -> 
 def test_order_preserves_library_priority_and_model_selection(tmp_path: Path, target: str) -> None:
     inputs = resolve(tmp_path, "library", target)
     if target == "filtered":
-        with pytest.raises(InvalidPackage, match="unknown module 'delay_model'"):
-            sort_packages(inputs)
+        ordered = sort_packages(inputs)
+        assert "unknown module 'delay_model'" in validate_single_unit(ordered).diagnostics[0]
         return
 
     ordered = sort_packages(inputs)
@@ -100,32 +100,31 @@ def test_package_sort_preserves_libraries_and_omissions(tmp_path: Path) -> None:
     manual = inputs
     assert len(manual.vlibs) == 2
     assert sort_packages(manual) == manual
-    with pytest.raises(InvalidPackage, match="delay_model"):
-        sort_packages(replace(manual, _omitted_filesets=()))
+    selected = sort_packages(replace(manual, _omitted_filesets=()))
+    assert "delay_model" in validate_single_unit(selected).diagnostics[0]
 
 
 def test_package_sort_does_not_repair_a_missing_macro(tmp_path: Path) -> None:
     inputs = resolve(tmp_path, "library")
     inputs = replace(inputs, files=tuple(reversed(inputs.files)))
-    with pytest.raises(InvalidPackage, match="WIDTH"):
-        sort_packages(inputs)
+    ordered = sort_packages(inputs)
+    assert any("WIDTH" in item for item in validate_single_unit(ordered).diagnostics)
 
 
-def test_check_error_carries_the_sorted_list_without_repairing_macros(tmp_path: Path) -> None:
+def test_sort_returns_the_package_order_despite_a_missing_macro(tmp_path: Path) -> None:
     inputs = resolve(tmp_path, "unit-import", "called")
     top, imports, child, package = inputs.files
-    with pytest.raises(SingleUnitCheckError, match="SIZE") as error:
-        sort_packages(inputs)
-    assert error.value.sources.files == (top, package, imports, child)
-    assert "SIZE" in error.value.diagnostics[0]
+    ordered = sort_packages(inputs)
+    assert ordered.files == (top, package, imports, child)
+    assert "SIZE" in validate_single_unit(ordered).diagnostics[0]
 
 
 def test_package_sort_respects_component_boundaries(tmp_path: Path) -> None:
     inputs = resolve(tmp_path, "package-chain", size=3)
     top, p0, p1, p2 = inputs.files
     blocks = (
-        SourceOrderBlock((p1, p2), ()),
-        SourceOrderBlock((top, p0), ()),
+        SourceOrderBlock((p1, p2)),
+        SourceOrderBlock((top, p0)),
     )
     mixed = replace(inputs, files=(p1, p2, top, p0), _order=blocks)
     assert sort_packages(mixed).files == (p2, p1, p0, top)
@@ -133,8 +132,8 @@ def test_package_sort_respects_component_boundaries(tmp_path: Path) -> None:
     invalid = replace(
         inputs,
         _order=(
-            SourceOrderBlock((top, p0), ()),
-            SourceOrderBlock((p1, p2), ()),
+            SourceOrderBlock((top, p0)),
+            SourceOrderBlock((p1, p2)),
         ),
     )
     with pytest.raises(InvalidPackage, match="component boundary"):
@@ -149,8 +148,8 @@ def test_selected_testbench_header_supplies_macro(tmp_path: Path) -> None:
 @pytest.mark.parametrize("target", ["restricted", "synth"])
 def test_unavailable_testbench_header_cannot_supply_macro(tmp_path: Path, target: str) -> None:
     inputs = resolve(tmp_path, "selection", target)
-    with pytest.raises(InvalidPackage, match="BUS_WIDTH"):
-        sort_packages(inputs)
+    ordered = sort_packages(inputs)
+    assert any("BUS_WIDTH" in item for item in validate_single_unit(ordered).diagnostics)
 
 
 @pytest.mark.parametrize("target", ["local", "unit"])
@@ -165,8 +164,11 @@ def test_single_unit_does_not_import_package_members_implicitly(
     tmp_path: Path, target: str
 ) -> None:
     inputs = resolve(tmp_path, "scoped-port", target)
-    with pytest.raises(InvalidPackage, match="undeclared identifier 'word_t'"):
-        sort_packages(inputs)
+    ordered = sort_packages(inputs)
+    assert any(
+        "undeclared identifier 'word_t'" in item
+        for item in validate_single_unit(ordered).diagnostics
+    )
 
 
 def test_inactive_package_name_and_class_scope_do_not_constrain_order(tmp_path: Path) -> None:
@@ -191,7 +193,7 @@ def test_sparse_pipeline_keeps_symlink_paths_and_macro_precedence(tmp_path: Path
         inputs,
         files=links,
         package_files=(alias / "word_pkg.sv",),
-        _order=(SourceOrderBlock(links, ()),),
+        _order=(SourceOrderBlock(links),),
     )
     ordered = sort_packages(linked)
     assert ordered.files[0] == alias / "reset.svh"
@@ -201,7 +203,9 @@ def test_sparse_pipeline_keeps_symlink_paths_and_macro_precedence(tmp_path: Path
 
 
 @pytest.mark.parametrize("target", ["conflict", "unused"])
-def test_active_duplicate_definitions_fail_before_narrowing(tmp_path: Path, target: str) -> None:
+def test_validation_reports_active_duplicate_definitions_after_narrowing(
+    tmp_path: Path, target: str
+) -> None:
     inputs = resolve(tmp_path, "duplicate-definitions", target)
     report = validate_single_unit(inputs)
     assert report.unused_files == report.unused_vlibs == ()
@@ -214,9 +218,7 @@ def test_active_duplicate_definitions_fail_before_narrowing(tmp_path: Path, targ
         assert "first.sv:" in diagnostic
         assert "second.sv:" in diagnostic
     for operation in (sort_packages, narrow_single_unit):
-        with pytest.raises(InvalidPackage, match="duplicate definition") as error:
-            operation(inputs)
-        assert all(item in str(error.value) for item in report.diagnostics)
+        assert validate_single_unit(operation(inputs)).diagnostics == report.diagnostics
 
 
 def test_inactive_duplicate_definitions_are_ignored(tmp_path: Path) -> None:

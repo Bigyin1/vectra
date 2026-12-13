@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from shlex import join
 from typing import TYPE_CHECKING
 
-from ....api.errors import InvalidPackage, SingleUnitCheckError
+from ....api.errors import InvalidPackage
 from ...log_sections import section, source_location
 from ..run_report import decisions
 from ..syntax import buffer_text
@@ -113,11 +113,6 @@ def compilation_errors(
     if report_omissions:
         log.debug("Single-unit errors after omission filtering: %d", len(errors))
     return _format_errors(compiled.driver, errors)
-
-
-def check_compilation(compiled: CompiledInputs, sources: SourceList) -> None:
-    if errors := compilation_errors(compiled, sources):
-        raise SingleUnitCheckError(sources, errors)
 
 
 def _error_diagnostics(compilation: Compilation) -> list[Diagnostic]:

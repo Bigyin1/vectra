@@ -320,10 +320,29 @@ def test_narrow_single_unit_preserves_intentional_missing_modules(tmp_path: Path
     assert narrow_single_unit(sources) == replace(sources, files=(top,))
 
     top.write_text("module top; intentional a(); fixed b(); typo c(); endmodule\n")
-    with pytest.raises(InvalidPackage, match="unknown module 'typo'") as error:
-        narrow_single_unit(sources)
-    assert "unknown module 'intentional'" not in str(error.value)
-    assert "unknown module 'fixed'" not in str(error.value)
+    result = narrow_single_unit(sources)
+    assert result.files == (top,)
+    (error,) = validate_single_unit(result).diagnostics
+    assert "unknown module 'typo'" in error
+    assert "intentional" not in error.splitlines()[0]
+
+
+def test_narrow_rejects_removing_an_existing_error(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    top = _write(tmp_path, "top.sv", "module top; missing u(); endmodule")
+    spare = _write(tmp_path, "spare.sv", "module spare; int invalid = ; endmodule")
+    sources = SourceList((top, spare), "synth", tops=("top",))
+    assert len(validate_single_unit(sources).diagnostics) == 2
+    assert narrow_single_unit(sources) == sources
+    assert "changed PySlang errors" in caplog.text
+
+
+def test_narrow_keeps_inputs_if_a_requested_top_is_missing(tmp_path: Path) -> None:
+    top = _write(tmp_path, "top.sv", "module top; endmodule")
+    spare = _write(tmp_path, "spare.sv", "module spare; endmodule")
+    sources = SourceList((top, spare), "synth", tops=("top", "unresolved"))
+    assert narrow_single_unit(sources) == sources
 
 
 @pytest.mark.parametrize(

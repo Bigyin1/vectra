@@ -8,7 +8,7 @@ import pytest
 from tests.fixture_git import write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage, SingleUnitCheckError
+from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, source_list
 from vectra.api.single_unit import narrow_single_unit, sort_packages, validate_single_unit
@@ -124,9 +124,9 @@ def test_headers_require_explicit_inputs(tmp_path: Path, add: tuple[str, ...]) -
         },
     )
     assert not inputs.incdirs
-    with pytest.raises(SingleUnitCheckError, match="WIDTH") as error:
-        sort_packages(inputs)
-    assert error.value.sources.files == inputs.files
+    ordered = sort_packages(inputs)
+    assert ordered.files == inputs.files
+    assert "WIDTH" in validate_single_unit(ordered).diagnostics[0]
     assert [path.name for path in inputs.files] == ["top.sv"]
 
 
@@ -154,7 +154,7 @@ def test_sort_and_narrow_preserve_non_package_order(tmp_path: Path) -> None:
     assert narrow_single_unit(ordered).files == ordered.files[:-1]
 
 
-def test_competing_timescales_require_explicit_order(tmp_path: Path) -> None:
+def test_timescales_do_not_block_an_unchanged_glob(tmp_path: Path) -> None:
     files = {
         "a.svh": "`timescale 1ns/1ps\n`define WIDTH 3\n",
         "b.svh": "`timescale 1ps/1ps\n`define DEPTH 12\n",
@@ -162,8 +162,6 @@ def test_competing_timescales_require_explicit_order(tmp_path: Path) -> None:
         "localparam time DELAY = 1ns; endmodule\n",
     }
     inputs = _project_sources(tmp_path / "auto", ("*.sv*",), files)
-    with pytest.raises(InvalidPackage, match="compiler directive") as caught:
-        sort_packages(inputs)
-    assert all(term in str(caught.value) for term in ("a.svh", "b.svh", "explicitly"))
+    assert sort_packages(inputs).files == inputs.files
     manual = _project_sources(tmp_path / "manual", ("b.svh", "a.svh", "*.sv"), files)
     assert sort_packages(manual).files == manual.files

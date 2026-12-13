@@ -25,10 +25,9 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class SourceOrderBlock:
-    """Files, explicitly listed paths and package ordering policy for one component."""
+    """Files and package ordering policy for one component."""
 
     files: tuple[Path, ...]
-    explicit: tuple[Path, ...]
     ordering: Ordering | None = None
 
 
@@ -46,7 +45,7 @@ class SourceList:
     """HDL paths and compiler options prepared for an EDA tool.
 
     ``files`` lists each dependency's sources before its consumers' sources.
-    By default PySlang checks the single unit and Vectra moves package files
+    By default Vectra uses PySlang to move package files
     ahead of their active users within each component.
     ``incdirs`` contains the declared include search path. The tool elaborates
     the requested ``tops``.
@@ -217,7 +216,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     With ``exclude_macros``, macro branches contribute their exact references.
     Shared inputs reachable along another branch still contribute files.
     Published hard macros and compiled memories retain their fixed logical top.
-    By default, sort active package dependencies and check the single unit.
+    By default, sort active package dependencies. Use validate_single_unit for diagnostics.
     Set ``single_unit=True`` without ``config`` for the raw single-unit inputs.
     Pass ``config`` to apply the flow's logging and RTL options.
     """

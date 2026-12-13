@@ -174,11 +174,13 @@ def test_narrow_reuses_the_sorted_compilation(tmp_path: Path) -> None:
         assert not validate_single_unit(ordered).diagnostics
 
 
-def test_order_checks_omitted_models_once_for_a_ready_list(tmp_path: Path) -> None:
+def test_only_validation_opens_omitted_models_for_a_ready_list(tmp_path: Path) -> None:
     from pyslang.syntax import SyntaxTree
 
     ready = sort_packages(resolve(tmp_path, "library"))
     with patch.object(SyntaxTree, "fromFile", wraps=SyntaxTree.fromFile) as parse:
         assert sort_packages(ready) == ready
+        parse.assert_not_called()
+        assert not validate_single_unit(ready).diagnostics
     models = [Path(call.args[0]).name for call in parse.call_args_list]
     assert models.count("delay_model.sv") == 1

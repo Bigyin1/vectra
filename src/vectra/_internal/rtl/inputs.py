@@ -269,8 +269,7 @@ def _merge_source_order(blocks: Iterable[SourceOrderBlock]) -> tuple[SourceOrder
     for block in blocks:
         files = tuple(path for path in block.files if path not in seen)
         if files:
-            explicit = tuple(path for path in block.explicit if path not in seen)
-            order.append(replace(block, files=files, explicit=explicit))
+            order.append(replace(block, files=files))
             seen.update(files)
     return tuple(order)
 
@@ -440,12 +439,6 @@ class _SourceSelection:
         paths = SourcePaths(self.root, self._source_variables())
         inputs = self._inputs(paths, ref, options, context, single_unit=single_unit)
         files = tuple(dict.fromkeys(file for item in inputs.values() for file in item.files))
-        order: tuple[SourceOrderBlock, ...] = ()
-        if single_unit:
-            explicit = tuple(
-                dict.fromkeys(path for item in inputs.values() for path in item.explicit_files)
-            )
-            order = (SourceOrderBlock(files, explicit),)
         return SourceList(
             files=files,
             target=self.configuration.name,
@@ -456,7 +449,7 @@ class _SourceSelection:
             tops=self._tops(inputs),
             vlibs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.vlibs)),
             excluded_files=tuple(path for item in inputs.values() for path in item.excluded_files),
-            _order=order,
+            _order=(SourceOrderBlock(files),) if single_unit else (),
             _omitted_filesets=(
                 tuple(self._unselected_filesets(paths, ref, options, context))
                 if single_unit
@@ -486,9 +479,8 @@ class _SourceSelection:
                 )
                 result[name] = item
                 log.debug(
-                    "Files=%d literal=%d exclusions=%d incdirs=%d vlibs=%d",
+                    "Files=%d exclusions=%d incdirs=%d vlibs=%d",
                     len(item.files),
-                    len(item.explicit_files),
                     len(item.excluded_files),
                     len(item.incdirs),
                     len(item.vlibs),

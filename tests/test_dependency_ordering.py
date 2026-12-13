@@ -8,10 +8,9 @@ from tests.fixture_git import git_repository, git_upstream, write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
-from vectra.api.errors import SingleUnitCheckError
 from vectra.api.records import Ref
 from vectra.api.rtl import source_list
-from vectra.api.single_unit import sort_packages
+from vectra.api.single_unit import sort_packages, validate_single_unit
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -59,9 +58,9 @@ def test_dependency_sorts_only_its_own_packages(
     assert sort_packages(raw).files == expected
     (root / "top.sv").write_text("module top; leaf dut(); logic [`ROOT_WIDTH:0] a; endmodule\n")
     (root / "width.sv").write_text("`define ROOT_WIDTH 3\n")
-    with pytest.raises(SingleUnitCheckError, match="ROOT_WIDTH") as caught:
-        source_list(catalog, recipe, "top", config=config)
-    assert caught.value.sources.files == (*expected, root / "width.sv")
+    resolved = source_list(catalog, recipe, "top", config=config)
+    assert resolved.files == (*expected, root / "width.sv")
+    assert "ROOT_WIDTH" in validate_single_unit(resolved).diagnostics[0]
 
 
 @pytest.mark.parametrize("local_mode", ["{ordering: none}", "false"])

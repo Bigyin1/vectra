@@ -52,8 +52,8 @@ Run `uv run --frozen pytest tests/test_single_unit_projects.py`.
   nested guards, duplicate includes and an inactive include. Debug logs
   distinguish entered headers from skipped ones.
 - [duplicate-definitions](duplicate-definitions) declares a module and a
-  package twice under `SECOND`. Both conflicts must fail before narrowing,
-  even when the selected top uses neither definition.
+  package twice under `SECOND`. Explicit validation reports both conflicts
+  before and after narrowing, even if neither definition is used.
 - [selection](selection) keeps testbench headers out of synthesis. The
   `sim` and `restricted` targets exercise selection and exclusion.
 - [shared-header](shared-header) includes the same guarded macro from two

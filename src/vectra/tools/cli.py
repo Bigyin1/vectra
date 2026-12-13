@@ -175,6 +175,9 @@ _RecipePath = Annotated[Path, typer.Argument(exists=True, dir_okay=False, readab
 RecipeOption = Annotated[
     Path, typer.Option("--recipe", exists=True, dir_okay=False, readable=True, help="Recipe file.")
 ]
+_ExcludeMacros = Annotated[
+    bool, typer.Option("--exclude-macros", help="Leave out hard macro RTL models.")
+]
 _CompileInputsOutput = Annotated[
     Path | None,
     typer.Option("--output", "-o", dir_okay=False, writable=True, help="Write YAML to this file."),
@@ -283,6 +286,13 @@ def add_lock_command(
             typer.echo(catalog._client.create_lockfile(path.resolve(), update=update))
 
 
+def _rtl_recipe(catalog: Catalog, path: Path) -> RtlRecipe:
+    recipe = catalog.read_recipe(path)
+    if not isinstance(recipe, RtlRecipe):
+        raise InvalidPackage(f"{path} must inherit from RtlRecipe")
+    return recipe
+
+
 def add_compile_inputs_command(
     app: typer.Typer,
     *,
@@ -304,40 +314,20 @@ def add_compile_inputs_command(
         path: RecipeOption = Path("conanfile.py"),
         target: RtlTarget = None,
         output: _CompileInputsOutput = None,
-        check_single_unit: Annotated[
-            bool,
-            typer.Option(
-                "--check-single-unit", help="Check the resolved list and report unused inputs."
-            ),
-        ] = False,
-        exclude_macros: Annotated[
-            bool, typer.Option("--exclude-macros", help="Leave out hard macro RTL models.")
-        ] = False,
+        exclude_macros: _ExcludeMacros = False,
     ) -> None:
         """Show the resolved RTL compilation inputs as YAML."""
         with _command_errors():
             catalog = catalog_factory(ctx)
-            recipe = catalog.read_recipe(path)
-            if not isinstance(recipe, RtlRecipe):
-                raise InvalidPackage(f"{path} must inherit from RtlRecipe")
-            config = vectra_config(ctx)
-            unit = config.single_unit
-            if check_single_unit and not unit:
-                unit = SingleUnitOptions(ordering=Ordering.NONE)
-                config = config.model_copy(update={"single_unit": unit})
-            token = check_report.set(_report_single_unit if check_single_unit else None)
-            try:
-                resolved = source_list(
-                    catalog,
-                    recipe,
-                    top,
-                    target=target,
-                    context=context_factory(ctx),
-                    exclude_macros=exclude_macros,
-                    config=config,
-                )
-            finally:
-                check_report.reset(token)
+            resolved = source_list(
+                catalog,
+                _rtl_recipe(catalog, path),
+                top,
+                target=target,
+                context=context_factory(ctx),
+                exclude_macros=exclude_macros,
+                config=vectra_config(ctx),
+            )
             report = source_list_yaml(resolved)
             if output is None:
                 typer.echo(report, nl=False)
@@ -345,12 +335,51 @@ def add_compile_inputs_command(
                 output.write_text(report, encoding="utf-8")
 
 
+def add_check_single_unit_command(
+    app: typer.Typer,
+    *,
+    catalog_factory: Callable[[typer.Context], Catalog] = _catalog,
+    context_factory: Callable[[typer.Context], BuildContext] = _empty_build_context,
+) -> None:
+    """Register a strict PySlang check independently of compile-inputs."""
+
+    @app.command()
+    def check_single_unit(
+        ctx: typer.Context,
+        top: Annotated[str | None, rtl_top_argument(context_factory)] = None,
+        *,
+        path: RecipeOption = Path("conanfile.py"),
+        target: RtlTarget = None,
+        exclude_macros: _ExcludeMacros = False,
+    ) -> None:
+        """Check the selected RTL with PySlang and report unused inputs before narrowing."""
+        with _command_errors():
+            catalog = catalog_factory(ctx)
+            recipe = _rtl_recipe(catalog, path)
+            config = vectra_config(ctx)
+            ordering = config.single_unit.ordering if config.single_unit else Ordering.NONE
+            unit = SingleUnitOptions(ordering=ordering)
+            token = check_report.set(_report_single_unit)
+            try:
+                source_list(
+                    catalog,
+                    recipe,
+                    top,
+                    target=target,
+                    context=context_factory(ctx),
+                    exclude_macros=exclude_macros,
+                    config=config.model_copy(update={"single_unit": unit}),
+                )
+            finally:
+                check_report.reset(token)
+
+
 def _report_single_unit(report: SingleUnitReport) -> None:
-    typer.echo("Single-unit compilation passed", err=True)
+    typer.echo("Single-unit compilation passed")
     for path in report.unused_files:
-        typer.echo(f"Unused source: {source_location(path)}", err=True)
+        typer.echo(f"Unused source: {source_location(path)}")
     for path in report.unused_vlibs:
-        typer.echo(f"Unused Verilog library: {source_location(path)}", err=True)
+        typer.echo(f"Unused Verilog library: {source_location(path)}")
 
 
 def add_tree_command(
@@ -407,6 +436,7 @@ __all__ = [
     "RecipeOption",
     "RtlTarget",
     "RtlTop",
+    "add_check_single_unit_command",
     "add_compile_inputs_command",
     "add_init_rtl_project_command",
     "add_lock_command",

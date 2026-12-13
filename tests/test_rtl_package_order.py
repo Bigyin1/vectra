@@ -12,7 +12,7 @@ from vectra.api.config import Ordering, SingleUnitOptions, VectraConfig
 from vectra.api.errors import InvalidPackage, SingleUnitCheckError
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, SourceOrderBlock, source_list
-from vectra.api.single_unit import sort_packages
+from vectra.api.single_unit import sort_packages, validate_single_unit
 from vectra.testing.configuration import configured_home
 
 
@@ -43,7 +43,7 @@ def test_single_unit_package_sort_follows_only_the_active_branch(tmp_path: Path)
         sort_packages(enabled)
 
 
-def test_default_checks_sorted_list_and_distinguishes_omissions(
+def test_explicit_validation_of_sorted_list_distinguishes_omissions(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     root = tmp_path / "project"
@@ -73,15 +73,15 @@ targets:
     assert source_list(catalog, recipe, target="sim").files == (*expected, root / "models/gate.sv")
     assert not caplog.messages
 
-    with pytest.raises(SingleUnitCheckError, match="unknown module 'cell_model'") as error:
-        source_list(catalog, recipe, target="filtered")
-    assert error.value.sources.files == expected
-    assert "unknown module 'cell_model'" in error.value.diagnostics[0]
+    filtered = source_list(catalog, recipe, target="filtered")
+    assert filtered.files == expected
+    assert "unknown module 'cell_model'" in validate_single_unit(filtered).diagnostics[0]
+    assert not validate_single_unit(source_list(catalog, recipe, target="synth")).diagnostics
 
 
 @pytest.mark.parametrize("ordering", list(Ordering))
 @pytest.mark.parametrize("narrow", [False, True])
-def test_check_error_carries_unpruned_inputs(
+def test_narrow_accepts_identical_errors_after_sorting(
     tmp_path: Path, ordering: Ordering, *, narrow: bool
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
@@ -94,15 +94,18 @@ def test_check_error_carries_unpruned_inputs(
 filesets: {rtl: {add: [.]}}
 targets: {default: {filesets: [rtl], tops: [top]}}
 """,
-            "top.sv": "module top; missing_cell inst(); endmodule\n",
+            "top.sv": "module top; import words::*; missing_cell inst(); endmodule\n",
             "unused.sv": "module unused; endmodule\n",
+            "words.sv": "package words; endpackage\n",
         },
     )
     config = VectraConfig(single_unit=SingleUnitOptions(ordering=ordering, narrow=narrow))
-    with pytest.raises(SingleUnitCheckError) as error:
-        source_list(catalog, locked_recipe(catalog, path), config=config)
-    assert error.value.sources.files == (root / "top.sv", root / "unused.sv")
-    assert "missing_cell" in error.value.diagnostics[0]
+    inputs = source_list(catalog, locked_recipe(catalog, path), config=config)
+    expected = ["top.sv", "words.sv"] if narrow else ["top.sv", "unused.sv", "words.sv"]
+    if ordering is Ordering.PACKAGES:
+        expected.insert(0, expected.pop())
+    assert [path.name for path in inputs.files] == expected
+    assert "missing_cell" in validate_single_unit(inputs).diagnostics[0]
 
 
 def test_package_cycles_provide_no_recoverable_list(tmp_path: Path) -> None:
@@ -257,7 +260,7 @@ def test_moving_a_time_literal_across_timescales_requires_manual_order(tmp_path:
     )
     files = tuple(paths.values())
     inputs = SourceList(
-        files, "synth", tops=("top",), single_unit=True, _order=(SourceOrderBlock(files, ()),)
+        files, "synth", tops=("top",), single_unit=True, _order=(SourceOrderBlock(files),)
     )
     # Both orders compile, but DELAY would silently change from 1000 to 1.
     with pytest.raises(InvalidPackage, match=r"compiler directive in .*top\.sv") as caught:
@@ -288,7 +291,7 @@ def test_directive_in_a_textual_include_pins_the_file_loading_it(
         tops=("top",),
         single_unit=True,
         incdirs=(tmp_path,),
-        _order=(SourceOrderBlock(files, ()),),
+        _order=(SourceOrderBlock(files),),
     )
     with pytest.raises(InvalidPackage, match=r"compiler directive in .*config\.sv"):
         sort_packages(inputs)
@@ -306,7 +309,7 @@ def test_directive_before_the_region_does_not_prevent_local_sorting(tmp_path: Pa
     )
     files = tuple(paths.values())
     inputs = SourceList(
-        files, "synth", tops=("top",), single_unit=True, _order=(SourceOrderBlock(files, ()),)
+        files, "synth", tops=("top",), single_unit=True, _order=(SourceOrderBlock(files),)
     )
     result = sort_packages(inputs)
     assert result.files == (files[0], files[2], files[1])
@@ -330,11 +333,11 @@ def test_sort_keeps_late_macros_in_place(tmp_path: Path, declaration: str) -> No
     )
     files = tuple(paths.values())
     inputs = SourceList(
-        files, "synth", tops=("top",), single_unit=True, _order=(SourceOrderBlock(files, ()),)
+        files, "synth", tops=("top",), single_unit=True, _order=(SourceOrderBlock(files),)
     )
-    with pytest.raises(SingleUnitCheckError) as error:
-        sort_packages(inputs)
-    assert error.value.sources.files == inputs.files
+    ordered = sort_packages(inputs)
+    assert ordered.files == inputs.files
+    assert validate_single_unit(ordered).diagnostics
 
 
 def test_package_sort_respects_directives_inside_a_module(tmp_path: Path) -> None:

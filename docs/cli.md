@@ -146,18 +146,15 @@ A misspelled top-level key is treated as a flow setting.
 `max_errors` limits the number of PySlang errors displayed per compilation and
 in the final exception message. By default intermediate previews use
 `max_items` and the final error list is unlimited. Both limits must be
-positive integers. The API retains all `SingleUnitCheckError.diagnostics`.
+positive integers. The API retains the full `validate_single_unit` report.
 Set `file_links` to `true` or `false` to override automatic link formatting.
 
-By default Vectra sorts packages and checks the result with PySlang.
-Use `ordering: none` to preserve the supplied order, `narrow: true` to
-remove verified unused inputs, or `single_unit: false` to disable processing.
-See [single-unit settings](single-unit.md#configure-an-rtl-flow) for combinations
-and dependency overrides.
-
-The stub CLI stops on check failures. A Python flow can
-[inspect diagnostics and forward a prepared list](single-unit.md#handle-a-failed-check)
-to its tool. An ambiguous order or a cycle always stops preparation.
+By default Vectra uses PySlang for package sorting. Ordinary flow commands
+leave unrelated compiler errors to the target tool. Unsafe package moves
+and cycles still stop preparation. Use `ordering: none` to preserve the
+declared order, `narrow: true` to try removing unused inputs, or
+`single_unit: false` to disable both operations.
+See [single-unit settings](single-unit.md#configure-an-rtl-flow).
 
 ### Resolution reports
 
@@ -175,8 +172,11 @@ Each call replaces the selected reports. A single call resolving multiple
 testbenches writes one set per `tb-<top>` subdirectory. Choose separate
 directories for concurrent runs.
 
-A failed compilation preserves the prepared list for inspection. When
-ordering itself fails, `compile-inputs.yaml` instead contains a failed
+The status in `single-unit.yaml` is `passed` after a clean check,
+`prepared` when the inputs are ready without a check or with nonblocking
+diagnostics, and `skipped` for `single_unit: false`. A failed explicit check
+records `failed` and preserves the prepared list for inspection.
+When ordering itself fails, `compile-inputs.yaml` instead contains a failed
 status and diagnostics. Failures before input resolution completes, such
 as a missing Conan dependency, leave previous reports untouched. Check
 the log for those failures. Reports may contain absolute paths, defines
@@ -188,19 +188,20 @@ and source excerpts. Review them before sharing.
 |---|---|---|
 | `lock [RECIPE]` | Optional positional recipe path. `--update` checks the remote for newer revisions. | Creates or refreshes `conan.lock` next to the recipe. Without `--update`, Conan uses locally cached revisions when available. |
 | `tree` | `--recipe FILE` | Shows the Conan dependencies resolved using the recipe's lockfile. `(*)` marks a subtree shown earlier. `(editable)` marks a workspace dependency. |
-| `compile-inputs [TOP]` | `--recipe FILE`, `--target NAME` / `-t NAME`, `--output FILE` / `-o FILE`, `--check-single-unit`, `--exclude-macros` | Writes the resolved RTL compilation inputs as YAML, to stdout by default. |
+| `compile-inputs [TOP]` | `--recipe FILE`, `--target NAME` / `-t NAME`, `--output FILE` / `-o FILE`, `--exclude-macros` | Writes the resolved RTL compilation inputs as YAML, to stdout by default. |
+| `check-single-unit [TOP]` | `--recipe FILE`, `--target NAME` / `-t NAME`, `--exclude-macros` | Checks RTL with PySlang and reports unused inputs. |
 
-All three commands use `./conanfile.py` when you omit the recipe path.
+All four commands use `./conanfile.py` when you omit the recipe path.
 `lock` requires a Conan profile and rejects active editables. Create and
-commit the lockfile before adding editable dependencies. `tree` and
-`compile-inputs` use the existing lockfile and respect active editables.
+commit the lockfile before adding editable dependencies. `tree`,
+`compile-inputs` and `check-single-unit` use the existing lockfile and respect active editables.
 `tree` lists each package's resolved Conan options next to its name, for
 example `demo.cells/1.0 [tracks=9]`. It reads recipe metadata without
 downloading package binaries or checking out Git sources.
 
-`compile-inputs` uses the `default` target unless you pass `-t`. Supply a
+`compile-inputs` and `check-single-unit` use the `default` target unless you pass `-t`. Supply a
 top as the positional `TOP` argument or use the selected target's tops.
-The report includes the flow's context, tops, defines, include directories,
+The `compile-inputs` report includes the context, tops, defines, include directories,
 Verilog libraries, and files in compilation order. The stub RTL app supplies
 `eda_vendor` through its `--eda-vendor` group option. See [RTL source lists](sources-yaml.md)
 for target and File Set syntax.
@@ -213,14 +214,15 @@ vectra-stub-rtl --eda-vendor cadence compile-inputs -t verif -o inputs.yml
 
 ### Check a single compilation unit
 
-Pass `--check-single-unit` to validate the resolved list with PySlang and
-report potentially unused files and libraries. The report reuses the
-checked compilation. Even with `single_unit: false`, the flag requests a
-check in the supplied order. Compiler errors produce exit status 1. For validation alone, set
-`single_unit.ordering` to `none` and leave `narrow` disabled in `vectra.yaml`.
-Dependencies with their own ordering mode still apply it.
-See [Single-unit RTL validation and narrowing](single-unit.md#validate-a-list)
-for the command example, intentional exclusions, and diagnostics.
+```sh
+vectra-stub-rtl check-single-unit soc --recipe conanfile.py -t synth
+```
+
+The command checks the resolved list before narrowing. A successful check
+prints unused candidates to stdout. Compiler errors go to stderr and produce
+exit status 1. Register `add_check_single_unit_command` independently in any
+Typer flow. See [validation rules](single-unit.md#validate-a-list) for
+intentional omissions and package ordering.
 
 Use `--help` on any command for its usage. The stub team CLIs expose Typer's
 `--install-completion` and `--show-completion` at the root. The RTL command
@@ -259,6 +261,7 @@ from vectra.tools.cli import (
     ConfigOption,
     LogFileOption,
     LogLevelOption,
+    add_check_single_unit_command,
     add_compile_inputs_command,
     add_init_rtl_project_command,
     add_lock_command,
@@ -297,6 +300,7 @@ add_init_rtl_project_command(app)  # Or pass name="init-rtl-project".
 add_lock_command(app)
 add_tree_command(app)
 add_compile_inputs_command(app, context_factory=build_context)
+add_check_single_unit_command(app, context_factory=build_context)
 app.add_typer(create_workspace_app(), name="workspace")
 ```
 
@@ -308,7 +312,7 @@ another workspace subcommand.
 
 The flow's Typer options define choices and defaults. Here Typer exposes
 `--simulation-mode rtl|gate` as a group option. The context factory supplies
-the same value to `compile-inputs` and to its top completion. In your own
+the same value to both RTL commands and their top completions. In your own
 commands, pass that context and `config=vectra_config(ctx)` to `source_list`.
 Both `ConfigOption` and `vectra_config` are available in `vectra.tools.cli`. Use
 `Annotated[str | None, rtl_top_argument(build_context)]` for context-aware

@@ -13,12 +13,13 @@ from ....api.config import Ordering, SingleUnitOptions
 from ....api.errors import InvalidPackage
 from ...log_sections import source_location
 from . import debug
+from .directives import active_barriers
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from ....api.rtl import SourceList
-    from .compiler import InputLocation
+    from .compiler import CompiledInputs, InputLocation
 
 
 @dataclass(frozen=True)
@@ -35,7 +36,7 @@ class Constraint:
 def package_order(
     sources: SourceList,
     edges: list[Constraint],
-    barriers: frozenset[Path],
+    compiled: CompiledInputs,
     options: SingleUnitOptions,
 ) -> tuple[Path, ...]:
     """Move only package providers, and only as far as their first consumer."""
@@ -45,7 +46,7 @@ def package_order(
         return files
 
     blocks = {path: block for block in sources._order for path in block.files}
-    pinned = sorted((positions[path], path) for path in barriers)
+    pinned = sorted((positions[path], path) for path in active_barriers(compiled))
     graph = nx.DiGraph()
     for edge in edges:
         first, second = edge.before.owner, edge.after.owner

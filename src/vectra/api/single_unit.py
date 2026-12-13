@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from .._internal.rtl.single_unit.compiler import compile_sources
 from .._internal.rtl.single_unit.debug import operation
 from .._internal.rtl.single_unit.reduction import (
     SingleUnitReport,
-    check_in_order,
     check_report,
     finish_check,
     narrow_single_unit,
@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 def sort_packages(sources: SourceList, *, narrow: bool = False) -> SourceList:
     """Move active SV packages before their users within each component.
 
-    Check the resulting compilation unit and optionally narrow it for the selected tops.
+    Unrelated compiler errors do not block sorting. Narrowing preserves diagnostics.
     Keep the relative order of non-package files and the declared include directories.
     """
     return _prepare_single_unit(sources, SingleUnitOptions(narrow=narrow))
@@ -36,13 +36,17 @@ def _prepare_single_unit(sources: SourceList, options: SingleUnitOptions) -> Sou
     if options.ordering is Ordering.PACKAGES or any(
         block.ordering is Ordering.PACKAGES for block in sources._order
     ):
-        from .._internal.rtl.single_unit.packages import sort_and_check
+        from .._internal.rtl.single_unit.packages import prepare_packages
 
         with operation("sort_packages", sources):
-            sources, compiled = sort_and_check(sources, options)
+            sources, compiled, errors = prepare_packages(sources, options)
+    elif options.narrow or check_report.get():
+        with operation("check_single_unit", sources):
+            compiled = compile_sources(sources)
+            errors = None
     else:
-        compiled = check_in_order(sources)
-    return finish_check(sources, compiled, narrow=options.narrow)
+        return sources
+    return finish_check(sources, compiled, errors, narrow=options.narrow)
 
 
 __all__ = ["SingleUnitReport", "narrow_single_unit", "sort_packages", "validate_single_unit"]

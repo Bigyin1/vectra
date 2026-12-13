@@ -8,13 +8,12 @@ from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from ....api.errors import InvalidPackage
+from ....api.errors import InvalidPackage, SingleUnitCheckError
 from ...log_sections import section
 from ..run_report import decisions
 from ..syntax import buffer_text
 from . import debug
 from .compiler import (
-    check_compilation,
     compilation_errors,
     compile_sources,
     raw_errors,
@@ -56,9 +55,9 @@ def validate_single_unit(sources: SourceList) -> SingleUnitReport:
             return SingleUnitReport()
         compiled = compile_sources(sources)
         errors = compilation_errors(compiled, sources)
-        if errors or not sources.tops:
+        if errors:
             return SingleUnitReport(diagnostics=errors)
-        return _unused_inputs(sources, *_unused_paths(compiled))
+        return _unused_report(sources, compiled)
 
 
 # A CLI can request an unused-input report from the same verified compilation.
@@ -67,44 +66,54 @@ check_report: ContextVar[Callable[[SingleUnitReport], None] | None] = ContextVar
 )
 
 
-def check_in_order(sources: SourceList) -> CompiledInputs:
-    with debug.operation("check_single_unit", sources):
-        compiled = compile_sources(sources)
-        check_compilation(compiled, sources)
-        return compiled
-
-
 def narrow_single_unit(sources: SourceList) -> SourceList:
-    """Check the supplied order and remove unused inputs in one verified batch."""
+    """Remove unused inputs only when the design and raw diagnostics stay the same."""
     if not sources.files and not sources.tops:
         return sources
-    return finish_check(sources, check_in_order(sources), narrow=True)
+    with debug.operation("narrow_single_unit", sources):
+        compiled = compile_sources(sources)
+        return _narrow_checked(sources, compiled)
 
 
-def finish_check(sources: SourceList, compiled: CompiledInputs, *, narrow: bool) -> SourceList:
-    """Share unused-input analysis between narrowing and the optional CLI report."""
+def finish_check(
+    sources: SourceList, compiled: CompiledInputs, errors: tuple[str, ...] | None, *, narrow: bool
+) -> SourceList:
+    """Collect diagnostics only for explicit checks, reports or a verified move."""
     report = check_report.get()
-    if not narrow and not report:
-        return sources
-    candidates = SingleUnitReport()
-    if sources.tops:
-        loaded, unused = _unused_paths(compiled)
-        candidates = _unused_inputs(sources, loaded, unused)
-        if narrow and (candidates.unused_files or candidates.unused_vlibs):
-            with debug.operation("narrow_single_unit", sources):
-                reduced = _narrow(sources, compiled, candidates, unused)
-            if reduced is not sources:
-                # The verified batch removed every candidate.
-                candidates = SingleUnitReport()
-                sources = reduced
+    trace = decisions.get()
+    if errors is None and (report or trace or log.isEnabledFor(logging.DEBUG)):
+        errors = compilation_errors(compiled, sources)
+    if trace:
+        trace.diagnostics = errors or ()
     if report:
-        report(candidates)
+        if errors:
+            raise SingleUnitCheckError(sources, errors)
+        report(_unused_report(sources, compiled))
+    elif narrow and sources.tops:
+        with debug.operation("narrow_single_unit", sources):
+            return _narrow_checked(sources, compiled)
     return sources
 
 
-def _narrow(
-    sources: SourceList, compiled: CompiledInputs, report: SingleUnitReport, unused: set[Path]
-) -> SourceList:
+def _unused_report(sources: SourceList, compiled: CompiledInputs) -> SingleUnitReport:
+    if not sources.tops:
+        return SingleUnitReport()
+    return _unused_inputs(sources, *_unused_paths(compiled))
+
+
+def _narrow_checked(sources: SourceList, compiled: CompiledInputs) -> SourceList:
+    if not sources.tops:
+        return sources
+    # Standalone narrowing may reach here before any diagnostic request.
+    # Instance counts are only meaningful after elaborating all selected roots.
+    compiled.model.getAllDiagnostics()
+    roots = compiled.model.getRoot().topInstances
+    if not set(sources.tops).issubset(instance.name for instance in roots):
+        return sources
+    loaded, unused = _unused_paths(compiled)
+    report = _unused_inputs(sources, loaded, unused)
+    if not report.unused_files and not report.unused_vlibs:
+        return sources
     reduced = _without_unused(sources, report)
     with section(
         log, "Checking reduction: files=%d vlibs=%d", len(reduced.files), len(reduced.vlibs)

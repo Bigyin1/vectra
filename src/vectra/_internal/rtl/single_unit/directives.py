@@ -4,9 +4,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from ....api.config import Ordering
-from ....api.errors import InvalidPackage
-from ...log_sections import source_location
 from ..syntax import buffer_text
 
 if TYPE_CHECKING:
@@ -17,12 +14,10 @@ if TYPE_CHECKING:
     from pyslang.parsing import Token
     from pyslang.syntax import SyntaxNode
 
-    from ....api.config import SingleUnitOptions
-    from ....api.rtl import SourceList
     from .compiler import CompiledInputs
 
 
-STATE_DIRECTIVES = {
+_STATE_DIRECTIVES = {
     "accelerate",
     "begin_keywords",
     "celldefine",
@@ -50,11 +45,12 @@ STATE_DIRECTIVES = {
     "suppress_faults",
     "timescale",
     "unconnected_drive",
+    "undefineall",
     "uselib",
 }
 
 
-_STATE_TOKENS = frozenset("`" + name for name in STATE_DIRECTIVES | {"undefineall"})
+_STATE_TOKENS = frozenset("`" + name for name in _STATE_DIRECTIVES)
 
 
 def _state_tokens(token: Token) -> Iterator[Token]:
@@ -136,21 +132,3 @@ def active_barriers(compiled: CompiledInputs) -> frozenset[Path]:
         for directive in _active_directives(compiled)
         if (location := compiled.location(directive.location))
     )
-
-
-def check_directive_order(
-    sources: SourceList, barriers: frozenset[Path], options: SingleUnitOptions
-) -> None:
-    """A glob's expansion order cannot establish precedence between state changes."""
-    if len(barriers) <= 1:
-        return
-    for block in sources._order:
-        if (block.ordering or options.ordering) is Ordering.NONE:
-            continue
-        affected = [path for path in block.files if path in barriers]
-        if len(affected) > 1 and not set(affected).issubset(block.explicit):
-            paths = ", ".join(map(source_location, affected))
-            raise InvalidPackage(
-                f"Ambiguous compiler directive order in {paths}. "
-                "List these files explicitly in sources.yaml in the intended order."
-            )

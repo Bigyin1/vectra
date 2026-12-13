@@ -2,7 +2,7 @@
 log_level: warning
 # log_file: vectra.log
 
-# Use none to check the declared order or packages to sort SV packages first.
+# Use none to preserve the declared order or packages to sort SV packages.
 # Enable narrow to prune unused inputs for the selected tops after checking.
 single_unit:
   ordering: packages

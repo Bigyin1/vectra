@@ -59,7 +59,7 @@ class ReportOptions(BaseModel):
 
 
 class SingleUnitOptions(BaseModel):
-    """Check the prepared list before optional narrowing for selected tops."""
+    """Sort packages and optionally narrow inputs for selected tops."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 

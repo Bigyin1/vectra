@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from tests.rtl_corpus.projects import resolve
-from vectra.api.errors import InvalidPackage
 from vectra.api.single_unit import narrow_single_unit, sort_packages, validate_single_unit
 
 
@@ -55,10 +54,9 @@ def test_include_events_explain_textual_headers(
 
 def test_debug_reports_missing_define(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     sources = resolve(tmp_path, "unit-import", "called")
-    with pytest.raises(InvalidPackage, match="SIZE"):
-        sort_packages(sources)
+    sort_packages(sources)
     assert "a_top.sv:2:19 DiagCode(UnknownDirective)" in caplog.text
-    assert "sort_packages stopped after" in caplog.text
+    assert "sort_packages finished in" in caplog.text
 
 
 def test_large_input_preview_omits_define_values(

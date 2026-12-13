@@ -14,7 +14,7 @@ from vectra._internal.rtl.manifest import SourcesManifest
 from vectra.api import rtl
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
-from vectra.api.errors import InvalidPackage, SingleUnitCheckError
+from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
 from vectra.api.single_unit import validate_single_unit
@@ -86,8 +86,8 @@ def test_common_sources_include_the_full_candidate_set(project: tuple[Catalog, R
     )
     assert common.defines == ("COMMON",)
     assert common.tops == ()
-    with pytest.raises(SingleUnitCheckError, match="any_top"):
-        rtl.source_list(catalog, recipe, "any_top", target="synth")
+    missing = rtl.source_list(catalog, recipe, "any_top", target="synth")
+    assert "any_top" in validate_single_unit(missing).diagnostics[0]
     overridden = rtl.source_list(catalog, recipe, "implementation", target="synth")
     assert overridden.tops == ("implementation",)
     assert overridden.files == common.files
@@ -250,7 +250,7 @@ targets:
         rtl.source_list(catalog, recipe, target="sim", single_unit=True)
 
 
-def test_single_unit_records_only_literal_files_from_selected_entries(tmp_path: Path) -> None:
+def test_single_unit_groups_selected_entries_in_source_order(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
@@ -285,7 +285,6 @@ targets:
     (block,) = inputs._order
     assert block.files == inputs.files
     assert tuple(path.name for path in block.files) == ("a.svh", "b.svh", "extra.sv", "top.sv")
-    assert tuple(path.name for path in block.explicit) == ("b.svh", "a.svh", "top.sv")
     assert rtl.source_list(catalog, recipe, context=context)._order == inputs._order
     disabled = VectraConfig(single_unit=False)
     assert rtl.source_list(catalog, recipe, context=context, config=disabled)._order == ()
@@ -329,8 +328,8 @@ def test_single_unit_keeps_first_component_ownership_after_deduplication(
     inputs = rtl.source_list(catalog, locked_recipe(catalog, path), single_unit=True)
     assert inputs.files == (shared, library / "library.sv", root / "top.sv")
     assert inputs._order == (
-        rtl.SourceOrderBlock((shared, library / "library.sv"), (library / "library.sv",)),
-        rtl.SourceOrderBlock((root / "top.sv",), (root / "top.sv",)),
+        rtl.SourceOrderBlock((shared, library / "library.sv")),
+        rtl.SourceOrderBlock((root / "top.sv",)),
     )
 
 
