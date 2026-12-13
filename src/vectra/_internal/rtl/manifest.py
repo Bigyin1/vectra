@@ -214,6 +214,21 @@ class SourcesManifest(BaseModel):
     def target_names(self) -> tuple[str, ...]:
         return tuple(dict.fromkeys((*map(str, RtlTarget), *self.targets)))
 
+    def encrypted_omission_roots(
+        self, paths: SourcePaths, selected: tuple[str, ...]
+    ) -> Iterable[Path]:
+        """Protect encrypted models during lookup, even outside the final tool inputs."""
+        for name, definition in self.filesets.items():
+            if not definition.encrypted:
+                continue
+            if name in selected and not definition.exclude and not definition.select:
+                # The selected inputs already protect these paths.
+                continue
+            cases = (case for selector in definition.select for case in selector.cases.values())
+            for item in chain((definition,), cases):
+                entries = chain(item.add, item.vlibs)
+                yield from (match.path.resolve() for match in _available_matches(paths, entries))
+
     def discovers_tops(self, name: str) -> bool:
         definition = self.filesets.get(name)
         if definition is not None and definition.encrypted:

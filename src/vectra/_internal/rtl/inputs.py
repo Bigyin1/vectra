@@ -78,6 +78,7 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
         log.info("Selected RTL tops: %s", ", ".join(sources.tops))
     return replace(
         sources,
+        _encrypted_omission_roots=_encrypted_omission_roots(sources, selections),
         timescale=config.timescale,
         single_unit=config.single_unit,
         _target_overrides=tuple(
@@ -253,6 +254,18 @@ def _discover_incdirs(selections: Mapping[Ref, _SourceSelection]) -> dict[Ref, t
         log.debug("Discovered %d header directories under %s", len(local), selection.root)
         directories[ref] = local
     return directories
+
+
+def _encrypted_omission_roots(
+    sources: SourceList, selections: Mapping[Ref, _SourceSelection]
+) -> frozenset[Path]:
+    if not sources._omitted_filesets:
+        return frozenset()
+    roots: set[Path] = set()
+    for selection in selections.values():
+        selected = selection.configuration.filesets
+        roots.update(selection.manifest.encrypted_omission_roots(selection.paths, selected))
+    return frozenset(roots)
 
 
 def _protected_inputs(

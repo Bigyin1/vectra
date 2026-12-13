@@ -107,6 +107,9 @@ class SourceList:
     _target_overrides: tuple[_TargetOverride, ...] = field(
         default=(), repr=False, compare=False, kw_only=True
     )
+    _encrypted_omission_roots: frozenset[Path] = field(
+        kw_only=True, default_factory=frozenset, repr=False
+    )
     _protected_inputs: frozenset[Path] = field(default_factory=frozenset, repr=False, kw_only=True)
     _library_owners: tuple[tuple[Path, Ref], ...] = field(default=(), repr=False, compare=False)
     _bench_tops: tuple[str, ...] = field(default=(), repr=False, compare=False, kw_only=True)
@@ -152,6 +155,12 @@ class SourceList:
         parts = path.absolute().parts
         roots = self._encrypted_roots
         return any(parts[:size] in roots for size in range(len(parts), 0, -1))
+
+    def _can_inspect_omission(self, path: Path) -> bool:
+        roots = self._encrypted_omission_roots
+        if roots and (path in roots or not roots.isdisjoint(path.parents)):
+            return False
+        return not self._is_encrypted(path)
 
     @cached_property
     def _analysis_files(self) -> tuple[Path, ...]:

@@ -378,6 +378,58 @@ def test_sorting_in_a_workspace_keeps_each_dependency_together(
     )
 
 
+@pytest.mark.parametrize(
+    ("selected", "encrypted"),
+    [
+        ("rtl, cells", "vlibs: [vendor/*.v], exclude: [vendor/secret.v]"),
+        ("rtl, cells", "add: [vendor], exclude: [vendor/secret.v]"),
+        ("rtl", "vlibs: [vendor]"),
+        ("rtl", "add: [vendor/*.v]"),
+        (
+            "rtl, cells",
+            "select: [{context: vendor, cases: {default: {vlibs: [vendor/*.v], "
+            "exclude: [vendor/secret.v]}, other: {add: ['${UNUSED_MODEL_ROOT}/other.v']}}}]",
+        ),
+    ],
+)
+def test_omission_lookup_never_reads_excluded_or_unselected_encrypted_models(
+    tmp_path: Path, selected: str, encrypted: str
+) -> None:
+    from pyslang.syntax import SyntaxTree
+
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": f"""\
+filesets:
+  rtl: {{add: [top.sv, vendor/secret.v, public.v], exclude: [vendor, public.v]}}
+  cells: {{encrypted: true, {encrypted}}}
+  models: {{add: [stub.sv, vendor/other.v]}}
+targets:
+  default: {{filesets: [{selected}], tops: [top]}}
+""",
+            "top.sv": "module top; omitted a(); excluded b(); endmodule\n",
+            "stub.sv": "module omitted; endmodule\nmodule excluded; endmodule\n",
+            "public.v": "module excluded; endmodule\n",
+            "vendor/secret.v": "module omitted; endmodule\n",
+            "vendor/other.v": "module hidden; endmodule\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    with patch.object(SyntaxTree, "fromFile", wraps=SyntaxTree.fromFile) as reader:
+        inputs = rtl.source_list(catalog, recipe, config=VectraConfig(narrow=True))
+        report = validate_single_unit(inputs)
+    assert {Path(call.args[0]) for call in reader.call_args_list} == {
+        root / "stub.sv",
+        root / "public.v",
+    }
+    assert len(report.diagnostics) == 1
+    assert "unknown module 'excluded'" in report.diagnostics[0]
+
+
 def test_encrypted_filesets_protect_only_the_owning_component(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

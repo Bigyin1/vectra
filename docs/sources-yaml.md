@@ -163,7 +163,10 @@ targets:
 
 The tool receives the original sources, library files (`-v`) and library
 directories (`-y`). Vectra expands paths without parsing encrypted models
-and omits them from PySlang. Keep the top in readable RTL. Avoid textually
+and omits them from PySlang. When looking up missing modules, Vectra also
+skips encrypted paths removed by `exclude` or declared in unselected File Sets.
+
+Keep the top in readable RTL. Avoid textually
 including encrypted files from readable code, since an explicit
 `` `include `` can bypass input filtering.
 

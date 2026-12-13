@@ -299,7 +299,7 @@ def _omitted_inputs(driver: Driver, sources: SourceList, missing: set[str]) -> _
         candidates = (
             path
             for path in sorted(pending)
-            if path.parent not in libraries and not sources._is_encrypted(path)
+            if path.parent not in libraries and sources._can_inspect_omission(path)
         )
         names = _declared_modules(candidates, manager, options, result)
         for name in sorted(missing.intersection(names)):
@@ -309,7 +309,7 @@ def _omitted_inputs(driver: Driver, sources: SourceList, missing: set[str]) -> _
     # An explicitly excluded definition stays an error even if an unselected
     # File Set supplies a separate definition of the same module.
     if omitted:
-        excluded = (p for p in sources.excluded_files if not sources._is_encrypted(p))
+        excluded = (p for p in sources.excluded_files if sources._can_inspect_omission(p))
         for name in _declared_modules(excluded, manager, options, result):
             omitted.pop(name, None)
     return result
