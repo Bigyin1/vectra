@@ -149,9 +149,9 @@ in the final exception message. By default intermediate previews use
 positive integers. The API retains the full `validate_single_unit` report.
 Set `file_links` to `true` or `false` to override automatic link formatting.
 
-By default Vectra uses PySlang for package sorting. Ordinary flow commands
-leave unrelated compiler errors to the target tool. Unsafe package moves
-and cycles still stop preparation. Use `ordering: none` to preserve the
+By default Vectra uses PySlang to sort packages within each `add` entry.
+Ordinary flow commands leave compiler diagnostics to the target tool.
+Unsafe moves and cycles within a group still stop preparation. Use `ordering: none` to preserve the
 declared order, `narrow: true` to try removing unused inputs, or
 `single_unit: false` to disable both operations.
 See [single-unit settings](single-unit.md#configure-an-rtl-flow).

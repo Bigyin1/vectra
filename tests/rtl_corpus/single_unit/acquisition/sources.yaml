@@ -6,11 +6,10 @@ filesets:
     add:
       - rtl/config/*.svh
       - rtl/unit_constants.sv
+      - rtl/include/*_pkg.svh
       - rtl/design/acquisition*.sv
       - rtl/stages
       - rtl/channels
-      - rtl/include/measurement_pkg.svh
-      - rtl/include/acquisition_scale_pkg.svh
     incdirs: [rtl/include]
   models:
     add: [models/technology, models/stdlib]

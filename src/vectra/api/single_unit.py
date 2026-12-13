@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from .._internal.rtl.single_unit.compiler import compile_sources
+from .._internal.rtl.single_unit.compiler import compile_sources, has_inputs
 from .._internal.rtl.single_unit.debug import operation
 from .._internal.rtl.single_unit.reduction import (
     SingleUnitReport,
@@ -14,32 +14,43 @@ from .._internal.rtl.single_unit.reduction import (
     validate_single_unit,
 )
 from .config import Ordering, SingleUnitOptions
+from .rtl import SourceList, SourceOrderBlock
 
 if TYPE_CHECKING:
-    from .rtl import SourceList
+    from pathlib import Path
 
 
 def sort_packages(sources: SourceList, *, narrow: bool = False) -> SourceList:
-    """Move active SV packages before their users within each component.
+    """Move active SV packages before their users within each add entry.
 
+    A directly constructed SourceList without groups is one sortable group.
     Unrelated compiler errors do not block sorting. Narrowing preserves diagnostics.
     Keep the relative order of non-package files and the declared include directories.
     """
     return _prepare_single_unit(sources, SingleUnitOptions(narrow=narrow))
 
 
+def _sortable_groups(sources: SourceList, options: SingleUnitOptions) -> dict[Path, int]:
+    """Map files to their add entry, skipping groups that cannot change."""
+    groups = sources._order or (SourceOrderBlock(sources.files),)
+    sortable = {}
+    for index, group in enumerate(groups):
+        mode = group.ordering or options.ordering
+        if mode is Ordering.PACKAGES and len(group.files) > 1:
+            sortable.update(dict.fromkeys(group.files, index))
+    return sortable
+
+
 def _prepare_single_unit(sources: SourceList, options: SingleUnitOptions) -> SourceList:
-    if not sources.files and not sources.tops:
+    if not has_inputs(sources):
         if report := check_report.get():
             report(SingleUnitReport())
         return sources
-    if options.ordering is Ordering.PACKAGES or any(
-        block.ordering is Ordering.PACKAGES for block in sources._order
-    ):
+    if groups := _sortable_groups(sources, options):
         from .._internal.rtl.single_unit.packages import prepare_packages
 
         with operation("sort_packages", sources):
-            sources, compiled, errors = prepare_packages(sources, options)
+            sources, compiled, errors = prepare_packages(sources, groups)
     elif options.narrow or check_report.get():
         with operation("check_single_unit", sources):
             compiled = compile_sources(sources)

@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 
 from tests.rtl_corpus.projects import resolve
-from vectra.api.errors import InvalidPackage
 from vectra.api.rtl import SourceOrderBlock
 from vectra.api.single_unit import narrow_single_unit, sort_packages, validate_single_unit
 
@@ -113,7 +112,7 @@ def test_package_sort_does_not_repair_a_missing_macro(tmp_path: Path) -> None:
 
 def test_sort_returns_the_package_order_despite_a_missing_macro(tmp_path: Path) -> None:
     inputs = resolve(tmp_path, "unit-import", "called")
-    top, imports, child, package = inputs.files
+    top, imports, package, child = inputs.files
     ordered = sort_packages(inputs)
     assert ordered.files == (top, package, imports, child)
     assert "SIZE" in validate_single_unit(ordered).diagnostics[0]
@@ -136,8 +135,8 @@ def test_package_sort_respects_component_boundaries(tmp_path: Path) -> None:
             SourceOrderBlock((p1, p2)),
         ),
     )
-    with pytest.raises(InvalidPackage, match="component boundary"):
-        sort_packages(invalid)
+    # Even an incorrect split must keep both groups in the declared order.
+    assert sort_packages(invalid).files == (p0, top, p2, p1)
 
 
 def test_selected_testbench_header_supplies_macro(tmp_path: Path) -> None:

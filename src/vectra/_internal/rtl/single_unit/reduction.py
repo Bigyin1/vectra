@@ -16,6 +16,7 @@ from . import debug
 from .compiler import (
     compilation_errors,
     compile_sources,
+    has_inputs,
     raw_errors,
     syntax_members,
 )
@@ -51,7 +52,7 @@ def validate_single_unit(sources: SourceList) -> SingleUnitReport:
     unselected File Sets. Explicit exclusions may still cause compilation errors.
     """
     with debug.operation("validate_single_unit", sources):
-        if not sources.files and not sources.tops:
+        if not has_inputs(sources):
             return SingleUnitReport()
         compiled = compile_sources(sources)
         errors = compilation_errors(compiled, sources)
@@ -68,7 +69,7 @@ check_report: ContextVar[Callable[[SingleUnitReport], None] | None] = ContextVar
 
 def narrow_single_unit(sources: SourceList) -> SourceList:
     """Remove unused inputs only when the design and raw diagnostics stay the same."""
-    if not sources.files and not sources.tops:
+    if not has_inputs(sources):
         return sources
     with debug.operation("narrow_single_unit", sources):
         compiled = compile_sources(sources)

@@ -23,7 +23,7 @@ def test_repair_explains_diagnostics_and_dependency_edges(
     ordered = sort_packages(sources)
     assert ordered.files != sources.files
     assert "package data_pkg must precede its import" in caplog.text
-    assert "z_pkg.sv #4 -> #1" in caplog.text
+    assert "z_pkg.sv #2 -> #1" in caplog.text
     assert "reuse buffers=True" in caplog.text
     assert "sort_packages finished in" in caplog.text
 
@@ -32,6 +32,7 @@ def test_debug_explains_library_and_model_decisions(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     ordered = sort_packages(resolve(tmp_path, "library"))
+    assert not validate_single_unit(ordered).diagnostics
     narrowed = narrow_single_unit(ordered)
     assert len(narrowed.vlibs) == 1
     assert "delay_model from fixture.library/1.0, File Set 'models' (target synth)" in caplog.text

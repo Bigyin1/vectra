@@ -1,7 +1,7 @@
 filesets:
   rtl: {add: [rtl/a*.sv]}
-  design: {add: [rtl/c_child.sv, rtl]}
-  wildcard: {add: [wildcard.sv]}
+  design: {add: [rtl/c_child.sv]}
+  wildcard: {add: ['*.sv']}
 targets:
   prepared: {filesets: [wildcard, design, rtl], tops: [top]}
   called: {filesets: [rtl, wildcard, design], tops: [top]}

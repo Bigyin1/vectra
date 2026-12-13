@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class SourceOrderBlock:
-    """Files and package ordering policy for one component."""
+    """Files selected by one add entry and their component ordering policy."""
 
     files: tuple[Path, ...]
     ordering: Ordering | None = None
@@ -46,7 +46,7 @@ class SourceList:
 
     ``files`` lists each dependency's sources before its consumers' sources.
     By default Vectra uses PySlang to move package files
-    ahead of their active users within each component.
+    ahead of their active users within each individual glob or directory.
     ``incdirs`` contains the declared include search path. The tool elaborates
     the requested ``tops``.
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
@@ -216,7 +216,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     With ``exclude_macros``, macro branches contribute their exact references.
     Shared inputs reachable along another branch still contribute files.
     Published hard macros and compiled memories retain their fixed logical top.
-    By default, sort active package dependencies. Use validate_single_unit for diagnostics.
+    By default, sort packages within each add entry. Use validate_single_unit for diagnostics.
     Set ``single_unit=True`` without ``config`` for the raw single-unit inputs.
     Pass ``config`` to apply the flow's logging and RTL options.
     """

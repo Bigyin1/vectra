@@ -52,8 +52,9 @@ The dedicated `rtl-corpus` CI job runs tests marked `rtl_corpus` with Verilator.
 - The CVA6 test uses the RV64 configuration in the PULP EDA Benchmarks 0.2.0
   RTL archive. It splits the release filelist into a CVA6 project and four
   Conan packages for AXI, common_cells, CVFPU and its divide/square-root unit.
-  Vectra resolves the shared dependencies once, moves a deliberately reordered
-  config package before its users, and supplies all 196 RTL inputs to Verilator.
+  One glob selects the active core packages with unused variants excluded.
+  Vectra moves `config_pkg.sv` before its users inside this group and supplies
+  all 196 RTL inputs to Verilator.
 - The Cheshire SoC test uses the same archive. It publishes the selected
   benchmark dependencies as 24 Conan packages and resolves them from a fresh
   cache. It verifies that shared packages such as AXI and common_cells

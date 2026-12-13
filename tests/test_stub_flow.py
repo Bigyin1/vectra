@@ -1265,11 +1265,11 @@ def test_rtl_flow_applies_vectra_configuration(
     rtl = {"add": ["rtl"]}
     if mode in {"none", "packages"}:
         rtl = {
-            "add": ["rtl/include/types.svh", "rtl"],
+            "add": ["rtl/types.svh", "rtl"],
             "incdirs": ["rtl/include"],
         }
         if mode == "packages":
-            rtl["add"].reverse()
+            rtl["add"] = ["rtl/*.sv*"]
     write_files(
         project,
         {
@@ -1289,7 +1289,7 @@ def test_rtl_flow_applies_vectra_configuration(
                 'module top;\nimport types_pkg::*;\n`include "body.svh"\nword_t value;\nendmodule\n'
             ),
             "rtl/spare.sv": "module spare; endmodule\n",
-            "rtl/include/types.svh": "package types_pkg; typedef logic word_t; endpackage\n",
+            "rtl/types.svh": "package types_pkg; typedef logic word_t; endpackage\n",
             "rtl/include/body.svh": "logic internal_signal;\n",
         },
     )
@@ -1480,7 +1480,7 @@ def test_log_file_links_escape_rtl_paths_and_stay_out_of_yaml(
     assert "file://" not in plain.stderr
     assert "wildcard.sv:1" in plain.stderr
     text = Path("vectra.log").read_text(encoding="utf-8")
-    assert f"{(recipe.parent / 'rtl/z_pkg.sv').as_uri()}#L1" in text
+    assert f"{(recipe.parent / 'z_pkg.sv').as_uri()}#L1" in text
     assert f"{recipe.with_name('wildcard.sv').as_uri()}#L1" in text
 
 

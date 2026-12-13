@@ -13,6 +13,7 @@ from .snapshot import verify_package_order
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
     from pyslang.parsing import Token
     from pyslang.syntax import (
@@ -22,7 +23,6 @@ if TYPE_CHECKING:
         SyntaxNode,
     )
 
-    from ....api.config import SingleUnitOptions
     from ....api.rtl import SourceList
     from .compiler import CompiledInputs, InputLocation
 
@@ -101,11 +101,16 @@ def package_edges(compilation: CompiledInputs) -> list[Constraint]:
 
 
 def prepare_packages(
-    sources: SourceList, options: SingleUnitOptions
+    sources: SourceList, groups: dict[Path, int]
 ) -> tuple[SourceList, CompiledInputs, tuple[str, ...] | None]:
     """Enforce safe package moves independently of compiler diagnostics."""
     original = compile_sources(sources)
-    ordered = package_order(sources, package_edges(original), original, options)
+    edges = [
+        edge
+        for edge in package_edges(original)
+        if edge.before.owner in groups and groups[edge.before.owner] == groups.get(edge.after.owner)
+    ]
+    ordered = package_order(sources.files, edges, original)
     if ordered == sources.files:
         return sources, original, None
 

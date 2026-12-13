@@ -238,39 +238,34 @@ def _merge_sources(
         excluded_files=tuple(excluded),
         single_unit=single_unit,
         _omitted_filesets=tuple(item for block in blocks for item in block._omitted_filesets),
-        _order=(
-            _merge_source_order(
-                _dependency_order(order, selections[ref].config_path)
-                if ref != graph.root_ref
-                else order
-                for ref, block in resolved.items()
-                for order in block._order
-            )
-            if single_unit
-            else ()
-        ),
+        _order=_merge_source_order(resolved, selections, graph.root_ref) if single_unit else (),
     )
 
 
-def _dependency_order(block: SourceOrderBlock, path: Path | None) -> SourceOrderBlock:
+def _dependency_order(path: Path | None) -> Ordering | None:
     if path is None or not path.is_file():
-        return block
+        return None
     options = VectraConfig.load(path).single_unit
     if options is False:
-        return replace(block, ordering=Ordering.NONE)
-    overrides = options.model_dump(include={"ordering"}, exclude_unset=True)
-    log.debug("Dependency ordering from %s: %s", source_location(path), overrides)
-    return replace(block, **overrides)
+        return Ordering.NONE
+    if "ordering" not in options.model_fields_set:
+        return None
+    log.debug("Dependency ordering from %s: %s", source_location(path), options.ordering)
+    return options.ordering
 
 
-def _merge_source_order(blocks: Iterable[SourceOrderBlock]) -> tuple[SourceOrderBlock, ...]:
+def _merge_source_order(
+    resolved: Mapping[Ref, SourceList], selections: Mapping[Ref, _SourceSelection], root: Ref
+) -> tuple[SourceOrderBlock, ...]:
     seen: set[Path] = set()
     order = []
-    for block in blocks:
-        files = tuple(path for path in block.files if path not in seen)
-        if files:
-            order.append(replace(block, files=files))
-            seen.update(files)
+    for ref, sources in resolved.items():
+        mode = None if ref == root else _dependency_order(selections[ref].config_path)
+        for block in sources._order:
+            files = tuple(path for path in block.files if path not in seen)
+            if files:
+                order.append(SourceOrderBlock(files, mode))
+                seen.update(files)
     return tuple(order)
 
 
@@ -449,7 +444,11 @@ class _SourceSelection:
             tops=self._tops(inputs),
             vlibs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.vlibs)),
             excluded_files=tuple(path for item in inputs.values() for path in item.excluded_files),
-            _order=(SourceOrderBlock(files),) if single_unit else (),
+            _order=(
+                tuple(SourceOrderBlock(group) for item in inputs.values() for group in item.groups)
+                if single_unit
+                else ()
+            ),
             _omitted_filesets=(
                 tuple(self._unselected_filesets(paths, ref, options, context))
                 if single_unit

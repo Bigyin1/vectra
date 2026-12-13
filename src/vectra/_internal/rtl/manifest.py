@@ -223,10 +223,14 @@ class SourcesManifest(BaseModel):
 class FileInputs:
     """Expanded paths contributed by one File Set."""
 
-    files: tuple[Path, ...]
+    groups: tuple[tuple[Path, ...], ...]
     incdirs: tuple[Path, ...]
     vlibs: tuple[Path, ...]
     excluded_files: tuple[Path, ...] = ()
+
+    @cached_property
+    def files(self) -> tuple[Path, ...]:
+        return tuple(chain.from_iterable(self.groups))
 
 
 def resolve_fileset(
@@ -239,22 +243,25 @@ def resolve_fileset(
 ) -> FileInputs:
     """Expand declared additions and apply exclusions in declaration order."""
     selected = (definition, *cases)
-    additions = tuple(paths.matches((entry for item in selected for entry in item.add), name=name))
+    additions = [
+        tuple(paths.matches((entry,), name=name)) for item in selected for entry in item.add
+    ]
     excluded = frozenset(
         Path(abspath(match.path))
         for match in paths.matches(
             (entry for item in selected for entry in item.exclude), optional=True
         )
     )
-    files = _source_files(paths, additions, excluded)
+    groups = _source_groups(paths, additions, excluded)
     include_lists = [item.incdirs for item in selected if item.incdirs is not None]
     incdirs = _include_dirs(paths, (path for group in include_lists for path in group))
     library_entries = tuple(paths.matches(entry for item in selected for entry in item.vlibs))
     libraries = tuple(dict.fromkeys(_library_paths(paths, library_entries, excluded)))
     omitted: tuple[Path, ...] = ()
     if single_unit and excluded:
-        omitted = tuple(dict.fromkeys(_excluded_files(paths, additions, library_entries, excluded)))
-    return FileInputs(files, incdirs, libraries, omitted)
+        entries = tuple(chain.from_iterable(additions))
+        omitted = tuple(dict.fromkeys(_excluded_files(paths, entries, library_entries, excluded)))
+    return FileInputs(groups, incdirs, libraries, omitted)
 
 
 def unselected_inputs(
@@ -308,17 +315,22 @@ def _library_paths(
         yield path
 
 
-def _source_files(
-    paths: SourcePaths,
-    additions: tuple[_PathMatch, ...],
-    excluded: Set[Path],
-) -> tuple[Path, ...]:
-    files: dict[Path, None] = {}
-    for match in _source_candidates(paths, additions, excluded):
-        resolved = _resolve(match.path, paths.root if match.relative else None)
-        if _kept(resolved, excluded):
-            files[resolved] = None
-    return tuple(files)
+def _source_groups(
+    paths: SourcePaths, additions: Iterable[tuple[_PathMatch, ...]], excluded: Set[Path]
+) -> tuple[tuple[Path, ...], ...]:
+    """Keep the first occurrence of each file in its original add entry."""
+    seen: set[Path] = set()
+    groups = []
+    for entry in additions:
+        group = []
+        for match in _source_candidates(paths, entry, excluded):
+            path = _resolve(match.path, paths.root if match.relative else None)
+            if path not in seen and _kept(path, excluded):
+                group.append(path)
+                seen.add(path)
+        if group:
+            groups.append(tuple(group))
+    return tuple(groups)
 
 
 def _excluded_files(

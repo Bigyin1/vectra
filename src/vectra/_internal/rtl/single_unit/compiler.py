@@ -297,13 +297,18 @@ def _resolve_files(files: tuple[Path, ...]) -> tuple[Path, ...]:
     )
 
 
-def compile_sources(sources: SourceList, previous: CompiledInputs | None = None) -> CompiledInputs:
-    """Compile a list or recheck the same inputs after a package move."""
-    if not sources.files:
+def has_inputs(sources: SourceList) -> bool:
+    """Allow empty library components, but require a design file for a selected top."""
+    if sources.tops and not sources.files:
         raise InvalidPackage(
             f"No RTL inputs for target {sources.target!r}. A top requires HDL sources in add. "
             "Use vlibs only for instance lookup."
         )
+    return bool(sources.files)
+
+
+def compile_sources(sources: SourceList, previous: CompiledInputs | None = None) -> CompiledInputs:
+    """Compile a list or recheck the same inputs after a package move."""
     # Library resolution depends on the new parse, so leave it to the driver.
     reuse = previous is not None and not sources.vlibs
     with section(

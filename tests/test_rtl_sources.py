@@ -282,9 +282,10 @@ targets:
     recipe = locked_recipe(catalog, path)
     context = rtl.BuildContext(model="gate")
     inputs = rtl.source_list(catalog, recipe, context=context, single_unit=True)
-    (block,) = inputs._order
-    assert block.files == inputs.files
-    assert tuple(path.name for path in block.files) == ("a.svh", "b.svh", "extra.sv", "top.sv")
+    assert [tuple(p.name for p in block.files) for block in inputs._order] == [
+        ("a.svh", "b.svh"),
+        ("extra.sv", "top.sv"),
+    ]
     assert rtl.source_list(catalog, recipe, context=context)._order == inputs._order
     disabled = VectraConfig(single_unit=False)
     assert rtl.source_list(catalog, recipe, context=context, config=disabled)._order == ()
@@ -327,10 +328,11 @@ def test_single_unit_keeps_first_component_ownership_after_deduplication(
     monkeypatch.chdir(workspace.path.parent)
     inputs = rtl.source_list(catalog, locked_recipe(catalog, path), single_unit=True)
     assert inputs.files == (shared, library / "library.sv", root / "top.sv")
-    assert inputs._order == (
-        rtl.SourceOrderBlock((shared, library / "library.sv")),
-        rtl.SourceOrderBlock((root / "top.sv",)),
-    )
+    assert [block.files for block in inputs._order] == [
+        (shared,),
+        (library / "library.sv",),
+        (root / "top.sv",),
+    ]
 
 
 def test_sorting_in_a_workspace_keeps_each_dependency_together(
@@ -554,7 +556,7 @@ def test_package_sorting_preserves_the_positions_of_explicit_headers(tmp_path: P
             "sources.yaml": """\
 filesets:
   rtl:
-    add: [config.vh, consumer.sv, base.sv, types.svh, defs.svh, independent.sv, top.sv, helper.sv]
+    add: [config.vh, base.sv, consumer.sv, types.svh, defs.svh, independent.sv, top.sv, helper.sv]
 targets: {synth: {filesets: [rtl]}}
 """,
             "config.vh": "`define WIDTH 4\n",
@@ -595,7 +597,7 @@ def test_packages_move_before_non_package_users(tmp_path: Path) -> None:
             "sources.yaml": """\
 filesets:
   rtl:
-    add: [config.svh, helper.sv, aliases.svh, top.sv, independent.sv, consumer.sv, base.sv]
+    add: [config.svh, helper.sv, '*.sv*', top.sv]
 targets: {synth: {filesets: [rtl]}}
 """,
             "config.svh": "`define WIDTH 4\n",
@@ -615,8 +617,8 @@ targets: {synth: {filesets: [rtl]}}
         "base.sv",
         "consumer.sv",
         "aliases.svh",
-        "top.sv",
         "independent.sv",
+        "top.sv",
     )
     assert tuple(path.name for path in sources.package_files) == (
         "base.sv",
@@ -880,7 +882,7 @@ def test_discovered_packages_are_sorted_by_their_systemverilog_references(tmp_pa
         root,
         {
             "sources.yaml": (
-                "filesets: {rtl: {add: [helper.sv, z.sv, a.sv, q.sv, b.sv, n.sv, top.sv]}}\n"
+                "filesets: {rtl: {add: [helper.sv, '*.sv']}}\n"
                 "targets: {default: {filesets: [rtl]}}\n"
             ),
             "z.sv": r"""
@@ -922,9 +924,9 @@ endmodule
     assert tuple(file.name for file in files) == (
         "helper.sv",
         "a.sv",
+        "b.sv",
         "q.sv",
         "z.sv",
-        "b.sv",
         "n.sv",
         "top.sv",
     )
@@ -938,8 +940,7 @@ def test_selected_svh_packages_follow_package_order(tmp_path: Path) -> None:
         root,
         {
             "sources.yaml": (
-                "filesets:\n  rtl:\n    add: [config.svh, packages/consumer.svh, "
-                "'packages/*_pkg.svh', mid.sv, top.sv, .]\n"
+                "filesets:\n  rtl:\n    add: [config.svh, 'packages/*.sv*', top.sv, .]\n"
                 "    incdirs: [include]\n"
                 "targets: {synth: {filesets: [rtl]}}\n"
             ),
@@ -954,7 +955,7 @@ endpackage
             "packages/base_pkg.svh": (
                 "`ifndef BASE_PKG_SVH\n`define BASE_PKG_SVH\npackage base; endpackage\n`endif\n"
             ),
-            "mid.sv": "package mid; import base::*; endpackage\n",
+            "packages/mid.sv": "package mid; import base::*; endpackage\n",
             "config.svh": "`define ENABLED 1\n",
             "include/other.svh": "package include_only; endpackage\n",
             "top.sv": "module top; import consumer::*; endmodule\n",
@@ -962,7 +963,11 @@ endpackage
     )
 
     sources = rtl.source_list(catalog, locked_recipe(catalog, path), target="synth")
-    packages = (root / "packages/base_pkg.svh", root / "mid.sv", root / "packages/consumer.svh")
+    packages = (
+        root / "packages/base_pkg.svh",
+        root / "packages/mid.sv",
+        root / "packages/consumer.svh",
+    )
     top, config = root / "top.sv", root / "config.svh"
     assert sources.files == (config, *packages, top)
     assert sources.package_files == packages
@@ -977,8 +982,7 @@ def test_package_order_cycle_identifies_the_files(tmp_path: Path) -> None:
         root,
         {
             "sources.yaml": (
-                "filesets: {rtl: {add: [first.sv, second.sv]}}\n"
-                "targets: {default: {filesets: [rtl]}}\n"
+                "filesets: {rtl: {add: ['*.sv']}}\ntargets: {default: {filesets: [rtl]}}\n"
             ),
             "first.sv": "package first; import second::*; endpackage\n",
             "second.sv": "package second; import first::*; endpackage\n",
@@ -1041,7 +1045,7 @@ def test_dependency_source_blocks_precede_the_consumer(
             sources={
                 "sources.yaml": (
                     "filesets:\n  rtl:\n"
-                    "    add: [library_config.vh, library_pkg.sv, library_types.sv, .]\n"
+                    "    add: [library_config.vh, 'library_*.sv', .]\n"
                     "    incdirs: [include]\n"
                     "targets: {default: {filesets: [rtl]}}\n"
                 ),

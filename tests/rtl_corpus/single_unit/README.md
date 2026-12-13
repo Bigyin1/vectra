@@ -20,7 +20,7 @@ The renderer leaves existing output directories untouched.
 | Design | What to exercise |
 | --- | --- |
 | [packet-router](packet-router) | Eight banks of 24 queues, two packages and one reset header. Only the reset macro requires shared preprocessor state. |
-| [acquisition](acquisition) | Twelve channels of eight stages, nested headers, aliases and 144 spare models. Compare `capture` and `calibrated` with their `_headers` counterparts, which list two package headers explicitly. |
+| [acquisition](acquisition) | Twelve channels of eight stages, nested headers, aliases and 144 spare models. Compare `capture` and `calibrated` with their `_headers` counterparts, which select two package headers with one glob. |
 | [fabric](fabric) | A 119-file datapath with `synth` and `fast` implementations. |
 | [library](library) | Preserve library lookup order, distinguish an omitted model from an explicit exclusion and narrow unused libraries. |
 | [cell-bank](cell-bank) | Retain two cells from two 32-cell libraries and remove the rest in one batch. |

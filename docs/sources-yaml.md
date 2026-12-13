@@ -67,7 +67,7 @@ Sources and search paths can be overridden independently of the layout.
 ```yaml
 filesets:
   rtl:
-    add: [rtl, config_pkg.sv]
+    add: [config_pkg.sv, rtl]
     exclude: [rtl/unused]
     incdirs: [include]
   fpga-io:
@@ -208,7 +208,7 @@ match. Distinct paths can share a filename.
 ```yaml
 filesets:
   rtl:
-    add: [defines.svh, types_pkg.sv, aliases.svh, "rtl/**/*.sv"]
+    add: [defines.svh, "packages/*.sv", aliases.svh, rtl]
     incdirs: [include]
 targets:
   default: {filesets: [rtl]}
@@ -218,10 +218,11 @@ Here `defines.svh` and `aliases.svh` compile as standalone inputs. Headers
 under `include` are available for textual inclusion. To compile a header
 that declares a package, add its path or a matching glob to `add`.
 
-By default, [package sorting](single-unit.md#sort-packages-only) can move a
-package provider before its users. It can cross a standalone header such
-as `aliases.svh` only if that header needs the package. A header declaring
-a package is itself sortable. Other files retain their relative order.
+Each `add` entry defines a separate group, including entries contributed
+by a selected case. [Package sorting](single-unit.md#sort-packages-only)
+runs independently inside `packages/*.sv` and `rtl`. Both headers keep
+their declared positions. If multiple entries match a file, the first
+match determines its group.
 See [manual package ordering](single-unit.md#when-to-set-package-order-manually)
 for macro definitions, shared compiler directives and hand-ordered lists.
 

@@ -55,7 +55,10 @@ def test_acquisition_pipeline_single_unit(
     assert inputs.incdirs == (root / "rtl/include",)
 
     ordered = sort_packages(inputs)
-    assert ordered.files != inputs.files
+    if header_packages:
+        assert ordered.files == inputs.files
+    else:
+        assert ordered.files != inputs.files
     narrowed = narrow_single_unit(ordered)
     names = tuple(path.name for path in narrowed.files)
     assert len(ordered.files) - len(narrowed.files) == 144

@@ -53,9 +53,9 @@ def test_explicit_validation_of_sorted_list_distinguishes_omissions(
         {
             "sources.yaml": """\
 filesets:
-  rtl: {add: [top.sv, words.svh]}
+  rtl: {add: ['*.sv*']}
   models: {add: [models]}
-  filtered: {add: [top.sv, words.svh, models], exclude: [models]}
+  filtered: {add: ['*.sv*', models], exclude: [models]}
 targets:
   synth: {filesets: [rtl], tops: [top]}
   sim: {filesets: [rtl, models], tops: [top]}

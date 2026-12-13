@@ -242,18 +242,18 @@ def _publish_benchmark_dependencies(
         locked_recipe(catalog, recipe, commit=True).publish(catalog)
 
 
-def _write_benchmark_manifest(
-    project: Path, inputs: BenchmarkInputs, top: str, *, move_last: str | None = None
-) -> None:
+def _write_benchmark_manifest(project: Path, inputs: BenchmarkInputs, top: str) -> None:
     fileset = {
         key: [path for path in paths if not path.startswith("dependencies/")]
         for key, paths in inputs.fileset(project).items()
     }
-    if move_last is not None:
-        fileset["add"].remove(move_last)
-        fileset["add"].append(move_last)
     filesets = {"rtl": fileset}
     if top == "cva6":
+        # Alphabetical expansion puts ariane and build_config before config.
+        pattern = "main/core/include/*_pkg.sv"
+        packages = {path.relative_to(project).as_posix() for path in project.glob(pattern)}
+        fileset["exclude"] = sorted(packages.difference(fileset["add"]))
+        fileset["add"] = [pattern, *(path for path in fileset["add"] if path not in packages)]
         filesets["tracing"] = {"add": ["main/common/local/util/instr_tracer.sv"]}
     manifest = {
         "filesets": filesets,
@@ -271,10 +271,7 @@ def test_cva6_rtl_corpus(
     benchmark = BenchmarkInputs.read(project / "variants/default/filelist.f")
     publisher = Catalog(conan_server.configure(tmp_path / "publisher"))
     _publish_benchmark_dependencies(publisher, project, benchmark, _CVA6_DEPENDENCIES)
-    # Put a package after its users so Verilator checks Vectra's ordering.
-    _write_benchmark_manifest(
-        project, benchmark, "cva6", move_last="main/core/include/config_pkg.sv"
-    )
+    _write_benchmark_manifest(project, benchmark, "cva6")
 
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     requires = tuple(_benchmark_ref(project, name) for name in ("axi", "common_cells", "fpnew"))
@@ -287,6 +284,9 @@ def test_cva6_rtl_corpus(
     inputs = source_list(reader, recipe, target="synth")
     files = tuple(path.name for path in inputs.files)
     assert len(files) == 196
+    assert {path for path in inputs.files if path.is_relative_to(project)} == {
+        path for path in benchmark.files if not path.is_relative_to(project / "dependencies")
+    }
     assert files.count("cf_math_pkg.sv") == 1
     assert files.index("cf_math_pkg.sv") < files.index("axi_pkg.sv") < files.index("cva6.sv")
     assert files.index("div_sqrt_top_mvp.sv") < files.index("fpnew_top.sv") < files.index("cva6.sv")
