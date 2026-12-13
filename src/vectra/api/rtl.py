@@ -25,9 +25,13 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class SourceOrderBlock:
-    """Files selected by one add entry, in their original order."""
+    """Files in their original order and the manifest entry that selected them."""
 
     files: tuple[Path, ...]
+    component: Ref | None = None
+    target: str = ""
+    fileset: str = ""
+    add: str = ""
 
 
 @dataclass(frozen=True)

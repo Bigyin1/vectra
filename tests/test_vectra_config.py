@@ -84,7 +84,28 @@ targets:
     assert tree["packages"][tree["root"]]["options"] == {"tracks": "7"}
     assert unit["status"] == "prepared"
     assert unit["output_files"] == inputs["files"] == list(map(str, sources.files))
-    assert unit["constraints"][0]["before"].endswith("words.sv")
+    assert "constraints" not in unit
+    assert unit["package_moves"] == [
+        {"file": str(root / "rtl/words.sv"), "from": 3, "to": 1, "reason": "package files first"}
+    ]
+    assert unit["statistics"] == {
+        "files": {"before": 3, "after": 2, "reduction_pct": 33.33},
+        "package_files": {"before": 1, "after": 1},
+        "incdirs": {"before": 1, "after": 0, "reduction_pct": 100.0},
+        "vlibs": {"before": 1, "after": 0, "reduction_pct": 100.0},
+    }
+    assert unit["package_files"] == [str(root / "rtl/words.sv")]
+    assert unit["package_detection"] == "pyslang"
+    assert unit["incdir_usage"] == {str(root / "extra"): "unused"}
+    assert set(unit["timings_ms"]) == {
+        "initial_compile",
+        "package_order",
+        "recompile",
+        "diagnostics",
+        "narrowing",
+        "trial_compile",
+    }
+    assert all(0 <= ms <= unit["elapsed_ms"] for ms in unit["timings_ms"].values())
     assert unit["suppressed_modules"]["cell_model"].endswith("/models")
     assert unit["removed_files"] == [str(root / "rtl/unused.sv")]
     assert unit["removed_vlibs"] == [str(root / "lib")]
@@ -161,6 +182,9 @@ def test_limits_only_shorten_displayed_errors(tmp_path: Path) -> None:
     unit = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
     assert unit["status"] == "prepared"
     assert unit["diagnostics"] == []
+    assert unit["timings_ms"] == {}
+    assert unit["package_detection"] == "literal"
+    assert unit["package_moves"] == []
 
 
 def test_multiple_benches_have_separate_reports(tmp_path: Path) -> None:
@@ -271,7 +295,9 @@ def test_dependency_report_uses_workspace_options(
     workspace.add(dependency)
     monkeypatch.chdir(workspace.path.parent)
     recipe = locked_recipe(catalog, path)
-    config = VectraConfig.model_validate({"reports": {"dependency_tree": True}})
+    config = VectraConfig.model_validate(
+        {"reports": {"dependency_tree": True, "single_unit": True}}
+    )
     with trace_operations() as trace:
         source_list(catalog, recipe, config=config)
     assert trace.installs == trace.package_downloads == 0
@@ -279,6 +305,17 @@ def test_dependency_report_uses_workspace_options(
     packages = tree["packages"]
     assert packages[tree["root"]]["dependencies"] == ["demo.lib/1.0"]
     assert packages["demo.lib/1.0"] == {"options": {"width": "16"}, "dependencies": []}
+    unit = yaml.safe_load(Path(".vectra/reports/single-unit.yaml").read_text())
+    assert unit["source_groups"] == [
+        {
+            "component": ref,
+            "target": "default",
+            "fileset": "rtl",
+            "add": ".",
+            "files": [str(folder / "unit.sv")],
+        }
+        for ref, folder in (("demo.lib/1.0", dependency), ("demo.root/1.0", root))
+    ]
 
 
 def test_flow_log_file_keeps_package_warnings_visible_without_handlers(
@@ -305,3 +342,70 @@ def test_flow_log_file_keeps_package_warnings_visible_without_handlers(
     assert "changes active syntax" in capsys.readouterr().err
     assert "changes active syntax" in log.read_text()
     assert not logger.handlers
+
+
+def test_single_unit_reports_group_boundaries_and_pre_narrowing_positions(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("demo.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets:
+  rtl: {add: [spare.sv, "rtl/*.sv*", rtl, top.sv], incdirs: [inc, inc/sub, shadow]}
+targets:
+  synth: {filesets: [rtl], tops: [top]}
+""",
+            "spare.sv": "module spare; endmodule\n",
+            "rtl/a_words.svh": "package words; typedef base::word_t t; endpackage\n",
+            "rtl/b_base.sv": '`include "sub/defs.svh"\n`include "defs.svh"\n'
+            "package base; typedef logic [`W-1:0] word_t; endpackage\n",
+            "inc/sub/defs.svh": '`ifndef DONE\n`define DONE\n`include "width.vh"\n`endif\n',
+            "inc/sub/width.vh": "`define W 4\n",
+            "shadow/width.vh": "`define W 8\n",
+            "top.sv": "module top; words::t a; endmodule\n",
+        },
+    )
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    config = VectraConfig.model_validate(
+        {
+            "single_unit": {"narrow": True},
+            "reports": {"single_unit": True, "directory": tmp_path},
+        }
+    )
+    source_list(catalog, locked_recipe(catalog, path), target="synth", config=config)
+    unit = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
+    assert [item["add"] for item in unit["source_groups"]] == ["spare.sv", "rtl/*.sv*", "top.sv"]
+    assert unit["timings_ms"]["dependency_graph"] <= unit["timings_ms"]["package_order"]
+    assert unit["package_moves"] == [
+        {
+            "file": str(root / "rtl/b_base.sv"),
+            "from": 3,
+            "to": 2,
+            "reason": "package dependency order",
+        },
+        {
+            "file": str(root / "rtl/a_words.svh"),
+            "from": 2,
+            "to": 3,
+            "reason": "package dependency order",
+        },
+    ]
+    assert unit["output_files"][0] == str(root / "rtl/b_base.sv")
+    assert unit["incdir_usage"] == {
+        str(root / "inc"): "include",
+        str(root / "inc/sub"): "local_or_skipped",
+        str(root / "shadow"): "local_or_skipped",
+    }
+    assert [event["status"] for event in unit["includes"]] == ["loaded", "loaded", "skipped"]
+    assert unit["includes"][1] == {
+        "source": str(root / "inc/sub/defs.svh"),
+        "line": 3,
+        "include": "width.vh",
+        "status": "loaded",
+        "resolved": str(root / "inc/sub/width.vh"),
+        "directory": str(root / "inc/sub"),
+        "local": True,
+    }
+    assert unit["includes"][2]["resolved"] == str(root / "inc/sub/defs.svh")
+    assert unit["includes"][2]["directory"] == str(root / "inc/sub")

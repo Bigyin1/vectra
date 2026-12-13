@@ -16,18 +16,20 @@ from ...log_sections import error_limit, item_limit, section, source_location
 from ..run_report import decisions
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterable, Iterator
+    from collections.abc import Collection, Iterator
 
-    from pyslang import BufferID, Diagnostic, SourceManager
+    from pyslang import BufferID, Diagnostic, SourceLocation, SourceManager
     from pyslang.driver import Driver
+    from pyslang.syntax import IncludeMetadata
 
     from ....api.rtl import SourceList, _OmittedFileset
+    from .compiler import CompiledInputs
 
 log = logging.getLogger("vectra.api.single_unit")
 
 
-def _display(item: object) -> str:
-    return source_location(item) if isinstance(item, Path) else str(item)
+def _display(item: object, line: int = 0) -> str:
+    return source_location(item, line) if isinstance(item, Path) else str(item)
 
 
 def preview(items: Collection[object]) -> str:
@@ -38,11 +40,11 @@ def preview(items: Collection[object]) -> str:
     return f"{len(items)} [{examples}]"
 
 
-def listing(title: str, items: Collection[object]) -> None:
+def listing(title: str, items: Collection[object], *, line: int = 0) -> None:
     """Give each file or ordering constraint its own line in a foldable group."""
     with section(log, "%s: %d", title, len(items)):
         for item in islice(items, item_limit()):
-            log.debug("%s", _display(item))
+            log.debug("%s", _display(item, line))
         if len(items) > item_limit():
             log.debug("... (+%d more)", len(items) - item_limit())
 
@@ -83,7 +85,7 @@ def operation(name: str, sources: SourceList) -> Iterator[None]:
 
 def _inputs(sources: SourceList) -> None:
     with section(log, "Single-unit inputs"):
-        listing("Files", sources.files)
+        listing("Files", sources.files, line=1)
         listing("Include directories", sources.incdirs)
         listing("Verilog libraries", sources.vlibs)
         listing("Explicit exclusions", sources.excluded_files)
@@ -144,37 +146,78 @@ def includes(manager: SourceManager, events: dict[BufferID, bool]) -> None:
             )
 
 
-def constraints(
-    files: tuple[Path, ...],
-    edges: Iterable[tuple[Path, Path, str]],
-) -> None:
-    trace = decisions.get()
-    if trace is None and not log.isEnabledFor(logging.DEBUG):
-        return
-    positions = {path: i for i, path in enumerate(files, 1)}
-    unsatisfied = []
-    total = 0
-    for first, second, reason in edges:
-        total += 1
-        if positions[first] > positions[second]:
-            if trace is not None:
-                trace.constraints.append(
-                    {"before": str(first), "after": str(second), "reason": reason}
-                )
-            unsatisfied.append(
-                f"#{positions[first]} before #{positions[second]}: {reason} "
-                f"({source_location(first, 1)} before {source_location(second, 1)})"
-            )
-    listing(f"Violated order constraints out of {total}", unsatisfied)
-
-
-def changes(before: tuple[Path, ...], after: tuple[Path, ...]) -> None:
-    if not log.isEnabledFor(logging.DEBUG) or before == after:
-        return
+def _moves(before: tuple[Path, ...], ordered: SourceList) -> Iterator[tuple[Path, int, int, str]]:
     positions = {path: i for i, path in enumerate(before, 1)}
-    moved = [
-        f"{source_location(path)} #{positions[path]} -> #{i}"
-        for i, path in enumerate(after, 1)
-        if path in positions and positions[path] > i
-    ]
-    listing("Moved earlier", moved)
+    packages = set(ordered.package_files)
+    previous = [path for path in before if path in packages]
+    rank = {path: i for i, path in enumerate(ordered.package_files)}
+    for index, path in enumerate(ordered.files, 1):
+        if path not in packages or positions[path] == index:
+            continue
+        moved = previous[rank[path]] != path
+        reason = "package dependency order" if moved else "package files first"
+        yield path, positions[path], index, reason
+
+
+def package_moves(before: tuple[Path, ...], ordered: SourceList) -> None:
+    """Compare global positions before narrowing removes any inputs."""
+    trace = decisions.get()
+    if trace is not None:
+        trace.packages_before = len(ordered.package_files)
+    logging_moves = log.isEnabledFor(logging.DEBUG)
+    if (trace is None and not logging_moves) or before == ordered.files:
+        return
+    moves = list(_moves(before, ordered))
+    if trace is not None:
+        trace.package_moves = [
+            {"file": str(path), "from": old, "to": new, "reason": reason}
+            for path, old, new, reason in moves
+        ]
+    if logging_moves:
+        listing(
+            "Package moves",
+            [
+                f"{source_location(path)} #{old} -> #{new} ({reason})"
+                for path, old, new, reason in moves
+            ],
+        )
+
+
+def include_events(compiled: CompiledInputs) -> Iterator[dict[str, object]]:
+    """Record the final preprocessor pass, including skipped and missing headers."""
+    manager = compiled.driver.sourceManager
+    # Guarded includes can have an empty metadata buffer but still have a lookup site.
+    buffers = {
+        site: buffer for buffer in compiled.buffers if (site := manager.getIncludedFrom(buffer))
+    }
+    for tree in compiled.model.getSyntaxTrees():
+        for include in tree.getIncludeDirectives():
+            site = include.syntax.sourceRange.start
+            origin = manager.getFileLoc(site)
+            buffer = include.buffer.id or buffers.get(site)
+            yield _include_event(manager, origin, include, buffer)
+
+
+def _include_event(
+    manager: SourceManager,
+    origin: SourceLocation,
+    include: IncludeMetadata,
+    buffer: BufferID | None,
+) -> dict[str, object]:
+    from .compiler import include_root
+
+    source = manager.getFullPath(origin.buffer)
+    name = Path(include.path)
+    event: dict[str, object] = {
+        "source": str(source),
+        "line": manager.getLineNumber(origin),
+        "include": include.path,
+        "status": "missing",
+    }
+    if buffer:
+        event["status"] = "loaded" if include.buffer.id else "skipped"
+        event["resolved"] = str(manager.getFullPath(buffer))
+        if not name.is_absolute() and (root := include_root(manager, buffer, name)):
+            event["directory"] = str(root)
+            event["local"] = root == source.parent
+    return event

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from ....api.errors import InvalidPackage, SingleUnitCheckError
 from ...log_sections import section
-from ..run_report import decisions
+from ..run_report import decisions, timed
 from ..syntax import buffer_text
 from . import debug
 from .compiler import (
@@ -89,6 +89,8 @@ def _validate(
     from .check import check_messages
 
     inputs, design, input_warnings, design_warnings = check_messages(compiled)
+    if trace := decisions.get():
+        trace.includes = list(debug.include_events(compiled))
     errors = early + inputs
     summary = SingleUnitReport() if errors or design else _unused_report(sources, compiled)
     return replace(
@@ -158,9 +160,10 @@ def finish_check(
         or original is not None
         or log.isEnabledFor(logging.DEBUG)
     ):
-        sources = _diagnose(sources, compiled, original)
+        with timed("diagnostics"):
+            sources = _diagnose(sources, compiled, original)
     if narrow and not check_report.get():
-        with debug.operation("narrow_single_unit", sources):
+        with timed("narrowing"), debug.operation("narrow_single_unit", sources):
             return _narrow_checked(sources, compiled)
     return sources
 
@@ -230,7 +233,8 @@ def _check_reduction(
     original: CompiledInputs, reduced: SourceList, unused: set[Path]
 ) -> str | None:
     try:
-        trial = compile_sources(reduced)
+        with timed("trial_compile"):
+            trial = compile_sources(reduced)
     except InvalidPackage as error:
         return f"prevented recompilation: {error}"
     if raw_errors(trial) != raw_errors(original):
@@ -309,6 +313,8 @@ def _unused_incdirs(compiled: CompiledInputs) -> tuple[Path, ...]:
     roots = omitted.roots.copy()
     for tree in compiled.model.getSyntaxTrees():
         roots.update(include_roots(tree, compiled.driver.sourceManager, omitted.search_path))
+    if trace := decisions.get():
+        trace.record_incdirs(omitted.directories, roots, omitted.roots)
     if None in roots:
         log.debug("Keeping all include directories because a header origin is uncertain")
         return ()

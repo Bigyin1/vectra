@@ -163,7 +163,7 @@ class _OmittedInputs:
         return set(self.directories.values())
 
 
-def _include_root(manager: SourceManager, buffer: BufferID, name: Path) -> Path | None:
+def include_root(manager: SourceManager, buffer: BufferID, name: Path) -> Path | None:
     path: Path = manager.getFullPath(buffer)
     # Symlinks and parent traversals can hide the actual lookup directory.
     size = len(name.parts)
@@ -184,7 +184,7 @@ def include_roots(
             # A guard may skip the header body after a successful lookup.
             lookups.add(name)
             continue
-        root = _include_root(manager, buffer, name)
+        root = include_root(manager, buffer, name)
         origin = manager.getFileLoc(manager.getIncludedFrom(buffer))
         if root == manager.getFullPath(origin.buffer).parent:
             # Other tools may search only the declared paths, even for local headers.

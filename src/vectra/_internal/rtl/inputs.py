@@ -235,7 +235,7 @@ def _merge_source_order(sources: Iterable[SourceList]) -> tuple[SourceOrderBlock
         for block in component._order:
             files = tuple(path for path in block.files if path not in seen)
             if files:
-                order.append(SourceOrderBlock(files))
+                order.append(block if files == block.files else replace(block, files=files))
                 seen.update(files)
     return tuple(order)
 
@@ -411,7 +411,9 @@ class _SourceSelection:
             vlibs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.vlibs)),
             excluded_files=tuple(path for item in inputs.values() for path in item.excluded_files),
             _order=tuple(
-                SourceOrderBlock(group) for item in inputs.values() for group in item.groups
+                SourceOrderBlock(group, ref, self.configuration.name, name, entry)
+                for name, item in inputs.items()
+                for entry, group in item.groups
             ),
             _omitted_filesets=tuple(self._unselected_filesets(paths, ref, options, context)),
         )

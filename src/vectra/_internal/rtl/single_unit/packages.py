@@ -12,6 +12,7 @@ import networkx as nx  # type: ignore[import-untyped]
 
 from ....api.errors import InvalidPackage
 from ...log_sections import source_location
+from ..run_report import timed
 from . import debug
 from .compiler import compile_sources, syntax_members
 
@@ -221,11 +222,9 @@ def _group_order(
 ) -> Iterator[Path]:
     packages = {path: declarations[path] for path in files if path in declarations}
     ordinary = [path for path in files if path not in packages]
-    if packages and ordinary:
-        debug.constraints(files, ((path, ordinary[0], "package files first") for path in packages))
     if len(packages) > 1:
-        graph = _dependencies(compiled, packages)
-        debug.constraints(files, graph.edges(data="reason"))
+        with timed("dependency_graph"):
+            graph = _dependencies(compiled, packages)
         positions = {path: i for i, path in enumerate(packages)}
         try:
             yield from nx.lexicographical_topological_sort(graph, key=positions.__getitem__)
@@ -265,11 +264,14 @@ def prepare_packages(
     sources: SourceList, groups: dict[Path, int]
 ) -> tuple[SourceList, CompiledInputs, CompiledInputs]:
     """Order by package edges alone. Return both parses for optional diagnostics."""
-    original = compile_sources(sources)
-    result = _ordered_sources(sources, original, groups)
+    with timed("initial_compile"):
+        original = compile_sources(sources)
+    with timed("package_order"):
+        result = _ordered_sources(sources, original, groups)
+    debug.package_moves(sources.files, result)
     if result.files == sources.files:
         return result, original, original
 
-    debug.changes(sources.files, result.files)
-    final = compile_sources(result, original)
-    return active_packages(result, final), original, final
+    with timed("recompile"):
+        final = compile_sources(result, original)
+        return active_packages(result, final), original, final

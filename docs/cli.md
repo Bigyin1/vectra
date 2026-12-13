@@ -166,7 +166,7 @@ resolving inputs, using the existing Conan graph and PySlang results.
 |---|---|---|
 | `compile_inputs` | `compile-inputs.yaml` | Prepared tool inputs in the same format as `compile-inputs`. |
 | `dependency_tree` | `dependency-tree.yaml` | Root reference, package options and direct dependencies. Shared nodes appear once. |
-| `single_unit` | `single-unit.yaml` | Status, ordering options, input and output order, package constraints, order warnings, removed files, libraries and include directories, suppressed modules, diagnostics and preparation time. |
+| `single_unit` | `single-unit.yaml` | File groups, package moves, header lookups, diagnostics, narrowing statistics and timings. |
 
 Vectra creates `reports.directory` (default `.vectra/reports`) on demand.
 Each call replaces the selected reports. A single call resolving multiple
@@ -181,6 +181,28 @@ inspection. The report separates `order_errors`, `design_errors`,
 `unused_files`, `unused_vlibs` and `unused_incdirs` when available.
 `removed_files`, `removed_vlibs` and `removed_incdirs` show what narrowing
 actually removed.
+
+Use these fields to investigate a run.
+
+- `source_groups` lists the component, selected target, File Set, original
+  `add` entry and input files for each nonempty group. The first matching
+  entry owns the file. Group boundaries stay fixed.
+- `package_moves` shows actual package file moves. Positions `from` and `to`
+  start at 1 in the whole compilation unit, before narrowing. A change of rank
+  among packages indicates dependency ordering. Other moves put packages
+  ahead of ordinary files.
+- `includes` traces each directive in the prepared order, including nested
+  includes. Check the source line, expanded name, status (`loaded`, `skipped`
+  or `missing`) and resolved path. `incdir_usage` distinguishes direct lookups,
+  local or guarded includes, omission checks, uncertain origins and unused
+  directories. `not_analyzed` means no assessment was made.
+- `statistics` compares input and output counts. `package_files` counts files
+  containing packages. `package_detection` identifies active PySlang declarations
+  or literal declarations when preparation skipped compilation.
+- `timings_ms` lists phases that ran. `package_order` includes `dependency_graph`
+  and `narrowing` includes `trial_compile`. Use `elapsed_ms` for total preparation
+  time, excluding Conan resolution and report writing.
+
 When ordering itself fails, `compile-inputs.yaml` instead contains a failed
 status and diagnostics. Failures before input resolution completes, such
 as a missing Conan dependency, leave previous reports untouched. Check

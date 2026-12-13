@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from .._internal.rtl.run_report import timed
 from .._internal.rtl.single_unit.compiler import compile_sources, has_inputs
 from .._internal.rtl.single_unit.debug import operation
 from .._internal.rtl.single_unit.reduction import (
@@ -54,7 +55,7 @@ def _prepare_single_unit(sources: SourceList, options: SingleUnitOptions) -> Sou
     elif options.narrow or check_report.get():
         from .._internal.rtl.single_unit.packages import active_packages
 
-        with operation("check_single_unit", sources):
+        with operation("check_single_unit", sources), timed("initial_compile"):
             compiled = compile_sources(sources)
             original = None
             sources = active_packages(sources, compiled)

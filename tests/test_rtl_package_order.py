@@ -4,6 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+import yaml  # type: ignore[import-untyped]
 
 from tests.fixture_git import write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
@@ -126,9 +127,17 @@ targets: {default: {filesets: [rtl], defines: [USE_SECOND], tops: [top]}}
 """
         },
     )
+    config = VectraConfig.model_validate({"reports": {"directory": tmp_path, "single_unit": True}})
     with pytest.raises(InvalidPackage, match="Cycle in single-unit order") as caught:
-        source_list(catalog, locked_recipe(catalog, path))
+        source_list(catalog, locked_recipe(catalog, path), config=config)
     assert not isinstance(caught.value, SingleUnitCheckError)
+    unit = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
+    assert unit["status"] == "failed"
+    assert unit["source_groups"][0]["files"] == unit["input_files"]
+    assert unit["defines"] == ["USE_SECOND"]
+    assert "package_order" in unit["timings_ms"]
+    assert unit["package_moves"] == []
+    assert "output_files" not in unit
 
 
 def test_package_sort_warns_on_a_changed_preprocessor_branch(

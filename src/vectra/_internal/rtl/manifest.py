@@ -223,14 +223,14 @@ class SourcesManifest(BaseModel):
 class FileInputs:
     """Expanded paths contributed by one File Set."""
 
-    groups: tuple[tuple[Path, ...], ...]
+    groups: tuple[tuple[str, tuple[Path, ...]], ...]
     incdirs: tuple[Path, ...]
     vlibs: tuple[Path, ...]
     excluded_files: tuple[Path, ...] = ()
 
     @cached_property
     def files(self) -> tuple[Path, ...]:
-        return tuple(chain.from_iterable(self.groups))
+        return tuple(path for _, files in self.groups for path in files)
 
 
 def resolve_fileset(
@@ -243,7 +243,9 @@ def resolve_fileset(
     """Expand declared additions and apply exclusions in declaration order."""
     selected = (definition, *cases)
     additions = [
-        tuple(paths.matches((entry,), name=name)) for item in selected for entry in item.add
+        (entry, tuple(paths.matches((entry,), name=name)))
+        for item in selected
+        for entry in item.add
     ]
     excluded = frozenset(
         Path(abspath(match.path))
@@ -258,7 +260,7 @@ def resolve_fileset(
     libraries = tuple(dict.fromkeys(_library_paths(paths, library_entries, excluded)))
     omitted: tuple[Path, ...] = ()
     if excluded:
-        entries = tuple(chain.from_iterable(additions))
+        entries = tuple(path for _, matches in additions for path in matches)
         omitted = tuple(dict.fromkeys(_excluded_files(paths, entries, library_entries, excluded)))
     return FileInputs(groups, incdirs, libraries, omitted)
 
@@ -315,12 +317,12 @@ def _library_paths(
 
 
 def _source_groups(
-    paths: SourcePaths, additions: Iterable[tuple[_PathMatch, ...]], excluded: Set[Path]
-) -> tuple[tuple[Path, ...], ...]:
+    paths: SourcePaths, additions: Iterable[tuple[str, tuple[_PathMatch, ...]]], excluded: Set[Path]
+) -> tuple[tuple[str, tuple[Path, ...]], ...]:
     """Keep the first occurrence of each file in its original add entry."""
     seen: set[Path] = set()
     groups = []
-    for entry in additions:
+    for pattern, entry in additions:
         group = []
         for match in _source_candidates(paths, entry, excluded):
             path = _resolve(match.path, paths.root if match.relative else None)
@@ -328,7 +330,7 @@ def _source_groups(
                 group.append(path)
                 seen.add(path)
         if group:
-            groups.append(tuple(group))
+            groups.append((pattern, tuple(group)))
     return tuple(groups)
 
 
