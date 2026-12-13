@@ -14,7 +14,10 @@ filesets:
   #   add: [tb]
 
 targets:
-  # Standard targets such as lint and synth fall back to default.
+  # By default, lint, synth, fpga and verif request the same target from dependencies.
+  # sim requests verif. Custom targets and default request default.
+  # A missing standard target falls back to default locally but still forwards the request.
+  # Use dependency_targets to override the request for a direct dependency.
   default:
     filesets: [rtl]
     # tops: [counter]
