@@ -118,6 +118,8 @@ diagnostics:
   max_items: 50
   max_errors: 100
   file_links: true
+auto_incdirs: true
+tool_cwd: .
 single_unit:
   ordering: packages
   narrow: true
@@ -154,8 +156,9 @@ in the final exception message. By default intermediate previews use
 positive integers. The API retains the full `validate_single_unit` report.
 Set `file_links` to `true` or `false` to override automatic link formatting.
 
-See [single-unit rules](single-unit.md) for package ordering, validation
-and optional narrowing.
+See [include search](single-unit.md#include-search) for `auto_incdirs` and
+`tool_cwd`, and [single-unit rules](single-unit.md) for package ordering,
+validation and optional narrowing.
 
 ### Resolution reports
 
@@ -192,6 +195,7 @@ Use these fields to investigate a run.
   start at 1 in the whole compilation unit, before narrowing. A change of rank
   among packages indicates dependency ordering. Other moves put packages
   ahead of ordinary files.
+- `tool_cwd` and `auto_incdirs` record the working directory and discovery setting.
 - `includes` traces each directive in the prepared order, including nested
   includes. Check the source line, expanded name, status (`loaded`, `skipped`
   or `missing`) and resolved path. `incdir_usage` distinguishes direct lookups,

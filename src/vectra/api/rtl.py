@@ -50,8 +50,9 @@ class SourceList:
     ``files`` lists each dependency's sources before its consumers' sources.
     By default Vectra puts active package files first within each File Set
     and orders them by their package dependencies.
-    ``incdirs`` contains the declared include search path. The tool elaborates
-    the requested ``tops``.
+    ``incdirs`` contains declared paths followed by optional discovered paths.
+    ``tool_cwd`` is searched before ``incdirs``. Set it to ``None`` for local lookup.
+    The tool elaborates the requested ``tops``.
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
     ``vlibs`` lists library files and directories for module lookup in tool order.
     Single-unit resolution records explicit exclusions in ``excluded_files``,
@@ -70,6 +71,7 @@ class SourceList:
     excluded_files: tuple[Path, ...] = ()
     blackboxes: tuple[str, ...] = ()
     single_unit: bool = field(default=True, init=False)
+    tool_cwd: Path | None = field(default_factory=Path.cwd, kw_only=True)
     _order_warnings: tuple[str, ...] = field(default=(), repr=False, compare=False)
     _order: tuple[SourceOrderBlock, ...] = field(default=(), repr=False, compare=False)
     _omitted_filesets: tuple[_OmittedFileset, ...] = field(default=(), repr=False, compare=False)
@@ -170,6 +172,7 @@ class RtlPackage:
                 target,
                 context,
                 exclude_macros=exclude_macros,
+                config=settings,
             )
             return _prepare_sources(sources, settings, graph)
 
@@ -233,6 +236,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
             target,
             context,
             exclude_macros=exclude_macros,
+            config=settings,
             recipe=recipe,
         )
         return _prepare_sources(sources, settings, graph)
@@ -253,19 +257,22 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
     conventionally named local testbench files if the list is omitted. An explicit
     ``None`` target raises ``InvalidPackage``. Use the same root config as for ``source_list``.
     """
-    from .._internal.rtl.inputs import resolve_testbenches
+    from .._internal.rtl.inputs import resolve_sources, select_testbenches
 
     if target is None:
         raise InvalidPackage("Testbench target cannot be None. Omit target to use 'sim'.")
     with _source_options(config) as settings:
         graph = project._resolve(catalog)
-        benches = resolve_testbenches(
+        inputs = resolve_sources(
             graph,
-            project,
-            module,
+            None,
+            target,
             context,
-            target=target,
+            recipe=project,
+            exclude_macros=False,
+            config=settings,
         )
+        benches = select_testbenches(inputs, graph.root_ref, module)
         return {
             name: _prepare_sources(sources, settings, graph, name if len(benches) > 1 else None)
             for name, sources in benches.items()
@@ -281,10 +288,11 @@ def _source_options(config: VectraConfig | None) -> Iterator[VectraConfig]:
         log = logging.getLogger(__name__)
         if log.isEnabledFor(logging.DEBUG):
             log.debug(
-                "RTL resolution: %s ordering=%s narrow=%s",
+                "RTL resolution: %s ordering=%s narrow=%s auto_incdirs=%s",
                 datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
                 settings.single_unit.ordering.value,
                 settings.single_unit.narrow,
+                settings.auto_incdirs,
             )
         yield settings
 

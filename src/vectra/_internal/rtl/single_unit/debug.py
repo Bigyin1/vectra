@@ -219,5 +219,5 @@ def _include_event(
         event["resolved"] = str(manager.getFullPath(buffer))
         if not name.is_absolute() and (root := include_root(manager, buffer, name)):
             event["directory"] = str(root)
-            event["local"] = root == source.parent
+            event["local"] = not manager.getDisableLocalIncludes() and root == source.parent
     return event

@@ -47,7 +47,9 @@ def _design_units(sources: SourceList) -> Iterator[str]:
             continue
         names, includes = _scan(text)
         yield from names
-        pending.extend(_include_files((path.parent, *sources.incdirs), includes))
+        pending.extend(
+            _include_files((sources.tool_cwd or path.parent, *sources.incdirs), includes)
+        )
 
 
 def _scan(text: str) -> tuple[list[str], list[str]]:

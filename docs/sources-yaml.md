@@ -89,9 +89,14 @@ during the scan. Use `add` globs that match an input path. An unmatched
 Absolute paths, including shared storage, and
 `${NAME}` substitutions are supported. Substitutions can come
 from the process environment or the recipe's `source_variables_hook`.
-Declare include directories in `incdirs` on the selected File Sets or
-their matching cases. A File Set with no declaration contributes an empty
-include path. Use `vlibs` for tool-side Verilog library lookup.
+Declare `incdirs` on selected File Sets or their matching cases. By default
+these are the only include directories Vectra passes to the tool. To also
+search the whole tree of each selected RTL package, enable
+[`auto_incdirs`](single-unit.md#include-search) in `vectra.yaml`.
+For an include such as `"bus/defs.svh"`, declare the parent of `bus` in
+`incdirs` if it contains no headers of its own.
+
+Use `vlibs` for tool-side Verilog library lookup.
 `exclude` also filters the paths contributed by `vlibs`, including entries
 from matching cases. To exclude specific library files, list files or a glob
 such as `vendor/*.v`. When a directory is passed as one entry, the EDA tool

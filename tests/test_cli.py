@@ -622,7 +622,7 @@ def _unit_check(tmp_path: Path, inputs: dict[str, str], *groups: list[str]) -> R
     root = tmp_path / "project"
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = write_rtl_recipe(root, Ref("ip.top/1.0"))
-    filesets = {f"group{i}": {"add": entries} for i, entries in enumerate(groups)}
+    filesets = {f"group{i}": {"add": entries, "incdirs": ["."]} for i, entries in enumerate(groups)}
     manifest = yaml.safe_dump(
         {
             "filesets": filesets,

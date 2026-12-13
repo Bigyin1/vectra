@@ -34,6 +34,7 @@ PACKAGED_SOURCES_MANIFEST = f"rtl/{SOURCES_MANIFEST}"
 
 HDL_SUFFIXES = {".sv", ".v"}
 HEADER_SUFFIXES = {".svh", ".vh"}
+INCLUDE_SUFFIXES = (*HEADER_SUFFIXES, ".h")
 _ENVIRONMENT_NAME = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _DEPENDENCY_MODES = {
     **{target.value: target.value for target in RtlTarget},
@@ -362,13 +363,20 @@ def _hdl_file(path: Path, *, include_headers: bool) -> bool:
     )
 
 
-def _walk_files(directory: Path, excluded: Set[Path]) -> Iterable[Path]:
+def _walk_files(
+    directory: Path, excluded: Set[Path], *, suffixes: tuple[str, ...] = ()
+) -> Iterable[Path]:
     if not _kept(directory, excluded):
         return
     for name, directories, files in walk(directory):
         parent = Path(name)
         directories[:] = [child for child in directories if _kept(parent / child, excluded)]
-        yield from (parent / child for child in files if _kept(parent / child, excluded))
+        for child in files:
+            if suffixes and not child.endswith(suffixes):
+                continue
+            path = parent / child
+            if _kept(path, excluded):
+                yield path
 
 
 def _kept(path: Path, excluded: Set[Path]) -> bool:
@@ -395,6 +403,11 @@ class SourcePaths:
     @cached_property
     def ignored(self) -> frozenset[Path]:
         return ignored_paths(self.root)
+
+    def header_directories(self) -> tuple[Path, ...]:
+        """Collect search paths across the checkout without compiling extra files."""
+        headers = _walk_files(self.root, self.ignored, suffixes=INCLUDE_SUFFIXES)
+        return tuple(sorted({path.parent for path in headers if path.is_file()}))
 
     def resolve(
         self,

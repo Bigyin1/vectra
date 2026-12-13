@@ -73,6 +73,8 @@ def _load_inputs(driver: Driver) -> None:
 
 def _arguments(sources: SourceList, resolved_files: tuple[Path, ...]) -> list[str]:
     arguments = ["--single-unit"]
+    if sources.tool_cwd is not None:
+        arguments.extend(("--disable-local-includes", "-I", str(sources.tool_cwd)))
     for top in sources.tops:
         arguments.extend(("--top", top))
     for define in sources.defines:
@@ -155,12 +157,28 @@ def _unknown_module(item: Diagnostic) -> str | None:
 @dataclass
 class _OmittedInputs:
     directories: dict[Path, Path]
+    cwd: Path | None
     modules: dict[str, _OmittedFileset] = field(default_factory=dict)
     roots: set[Path | None] = field(default_factory=set)
 
+    def source_manager(self) -> SourceManager:
+        """Use the same header lookup order when parsing omitted models."""
+        from pyslang import SourceManager
+
+        manager = SourceManager()
+        if self.cwd is not None:
+            manager.setDisableLocalIncludes(True)
+            manager.addUserDirectories(str(self.cwd))
+        for directory in self.directories.values():
+            manager.addUserDirectories(str(directory))
+        return manager
+
     @cached_property
     def search_path(self) -> set[Path]:
-        return set(self.directories.values())
+        roots = set(self.directories.values())
+        if self.cwd is not None:
+            roots.add(self.cwd)
+        return roots
 
 
 def include_root(manager: SourceManager, buffer: BufferID, name: Path) -> Path | None:
@@ -186,7 +204,10 @@ def include_roots(
             continue
         root = include_root(manager, buffer, name)
         origin = manager.getFileLoc(manager.getIncludedFrom(buffer))
-        if root == manager.getFullPath(origin.buffer).parent:
+        if (
+            not manager.getDisableLocalIncludes()
+            and root == manager.getFullPath(origin.buffer).parent
+        ):
             # Other tools may search only the declared paths, even for local headers.
             lookups.add(name)
         else:
@@ -207,15 +228,11 @@ def _matching_directories(directories: set[Path], names: set[Path]) -> Iterator[
 
 
 def _omitted_inputs(driver: Driver, sources: SourceList, missing: set[str]) -> _OmittedInputs:
-    from pyslang import SourceManager
-
-    result = _OmittedInputs({path: path.resolve() for path in sources.incdirs})
+    result = _OmittedInputs({path: path.resolve() for path in sources.incdirs}, sources.tool_cwd)
     if not missing or not sources._omitted_filesets:
         return result
 
-    manager = SourceManager()
-    for directory in result.directories.values():
-        manager.addUserDirectories(str(directory))
+    manager = result.source_manager()
     options = driver.createOptionBag()
     libraries = set(sources.vlibs)
     seen = {*sources.files, *libraries, *sources.excluded_files}

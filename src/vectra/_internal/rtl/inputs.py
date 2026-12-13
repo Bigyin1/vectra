@@ -34,6 +34,7 @@ from .metadata import has_rtl_inputs, is_rtl_model_package, read_rtl_metadata
 from .tops import discover_testbench_tops, validate_tops
 
 if TYPE_CHECKING:
+    from ...api.config import VectraConfig
     from ...api.recipes import PackageRecipe
 
 log = logging.getLogger(__name__)
@@ -46,14 +47,30 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     context: BuildContext,
     *,
     exclude_macros: bool,
+    config: VectraConfig,
     recipe: PackageRecipe | None = None,
 ) -> SourceList:
-    sources = _collect_sources(
-        graph,
-        target,
-        context,
-        exclude_macros=exclude_macros,
-        recipe=recipe,
+    log.debug("RTL build context for %s: %s", graph.root_ref, dict(context))
+    with section(log, "Resolve RTL components for %s", graph.root_ref):
+        selections, macros = _select_components(
+            graph, target, recipe=recipe, exclude_macros=exclude_macros
+        )
+        include_cwd = config.tool_cwd.resolve() if config.tool_cwd is not None else None
+        if include_cwd is not None:
+            log.debug("Header lookup starts at %s, then searches incdirs", include_cwd)
+        blocks, incdirs = _resolve_components(
+            graph, selections, context, include_cwd, auto_incdirs=config.auto_incdirs
+        )
+        sources = _merge_sources(
+            graph.root_ref, blocks, macros, incdirs=incdirs, include_cwd=include_cwd
+        )
+    if exclude_macros:
+        sources = replace(sources, blackboxes=_macro_blackboxes(graph, macros))
+    log.info(
+        "Collected RTL inputs (files=%d, include directories=%d, Verilog libraries=%d)",
+        len(sources.files),
+        len(sources.incdirs),
+        len(sources.vlibs),
     )
     if top is not None:
         if recipe is None and _is_macro_primary(graph.record) and sources.tops != (top,):
@@ -67,36 +84,31 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     return sources
 
 
-def resolve_testbenches(
-    graph: Graph,
-    recipe: PackageRecipe,
+def select_testbenches(
+    sources: SourceList,
+    ref: Ref,
     module: str | None,
-    context: BuildContext,
-    *,
-    target: str,
 ) -> dict[str, SourceList]:
-    sources = _collect_sources(graph, target, context, exclude_macros=False, recipe=recipe)
+    """Select one or all local testbench tops from a resolved source list."""
     names = (module,) if module is not None else sources.tops
     if not names:
-        raise InvalidPackage(f"Select a testbench top for {graph.root_ref}")
+        raise InvalidPackage(f"Select a testbench top for {ref}")
     log.info("Selected testbenches: %s", ", ".join(names))
     return {name: replace(sources, tops=(name,)) for name in names}
 
 
-def _collect_sources(
+def _select_components(
     graph: Graph,
     target: str | None,
-    context: BuildContext,
     *,
-    exclude_macros: bool,
     recipe: PackageRecipe | None,
-) -> SourceList:
+    exclude_macros: bool,
+) -> tuple[dict[Ref, _SourceSelection], tuple[Ref, ...]]:
     log.info(
         "Collecting RTL sources for %s (target %s)",
         graph.root_ref,
         target if target is not None else RtlTarget.DEFAULT,
     )
-    log.debug("RTL build context for %s: %s", graph.root_ref, dict(context))
     dependencies, macros = _rtl_dependencies(graph, exclude_macros=exclude_macros)
     log.debug(
         "Selected %d RTL dependencies (exclude macros: %s)", len(dependencies), exclude_macros
@@ -107,18 +119,7 @@ def _collect_sources(
         if recipe is None
         else _working_sources(recipe, target)
     )
-    with section(log, "Resolve RTL components for %s", graph.root_ref):
-        selections = _select_sources(graph, materialized, root)
-        sources = _merge_sources(graph, selections, macros, context)
-    if exclude_macros:
-        sources = replace(sources, blackboxes=_macro_blackboxes(graph, macros))
-    log.info(
-        "Collected RTL inputs (files=%d, include directories=%d, Verilog libraries=%d)",
-        len(sources.files),
-        len(sources.incdirs),
-        len(sources.vlibs),
-    )
-    return sources
+    return _select_sources(graph, materialized, root), macros
 
 
 def _select_sources(
@@ -181,13 +182,14 @@ def _request_dependency_targets(
             )
 
 
-def _merge_sources(
+def _resolve_components(
     graph: Graph,
     selections: Mapping[Ref, _SourceSelection],
-    macros: tuple[Ref, ...],
     context: BuildContext,
-) -> SourceList:
-    project = selections[graph.root_ref]
+    include_cwd: Path | None,
+    *,
+    auto_incdirs: bool,
+) -> tuple[dict[Ref, SourceList], tuple[Path, ...]]:
     resolved = {}
     for ref, selection in selections.items():
         with section(
@@ -197,13 +199,38 @@ def _merge_sources(
             selection.configuration.name,
             ", ".join(selection.configuration.filesets),
         ):
-            sources = selection.resolve(ref, graph.options(ref), context)
-            if (
-                selection.fixed_top is not None
-                or selection.configuration.definition.tops is not None
-            ):
-                validate_tops(sources, ref, selection.root / SOURCES_MANIFEST)
-            resolved[ref] = sources
+            resolved[ref] = selection.resolve(ref, graph.options(ref), context)
+
+    incdirs = _include_directories(resolved.values(), selections.values() if auto_incdirs else ())
+    for ref, selection in selections.items():
+        if selection.fixed_top is None and selection.configuration.definition.tops is None:
+            continue
+        sources = resolved[ref]
+        sources = replace(sources, incdirs=incdirs, tool_cwd=include_cwd)
+        validate_tops(sources, ref, selection.root / SOURCES_MANIFEST)
+    return resolved, incdirs
+
+
+def _include_directories(
+    blocks: Iterable[SourceList], discover: Iterable[_SourceSelection]
+) -> tuple[Path, ...]:
+    """Give every explicit include path priority over the discovered paths."""
+    directories = dict.fromkeys(path for block in blocks for path in block.incdirs)
+    for selection in discover:
+        local = selection.paths.header_directories()
+        log.debug("Discovered %d header directories under %s", len(local), selection.root)
+        directories.update(dict.fromkeys(local))
+    return tuple(directories)
+
+
+def _merge_sources(
+    root: Ref,
+    resolved: Mapping[Ref, SourceList],
+    macros: tuple[Ref, ...],
+    *,
+    incdirs: tuple[Path, ...],
+    include_cwd: Path | None,
+) -> SourceList:
     blocks = resolved.values()
     files = dict.fromkeys(path for block in blocks for path in block.files)
     libraries = dict.fromkeys(path for block in blocks for path in block.vlibs)
@@ -215,12 +242,13 @@ def _merge_sources(
     )
     return SourceList(
         files=tuple(files),
-        target=project.configuration.name,
-        context=context,
-        incdirs=tuple(dict.fromkeys(path for block in blocks for path in block.incdirs)),
+        target=resolved[root].target,
+        context=resolved[root].context,
+        incdirs=incdirs,
+        tool_cwd=include_cwd,
         defines=_merge_defines({ref: block.defines for ref, block in resolved.items()}),
         macros=macros,
-        tops=resolved[graph.root_ref].tops,
+        tops=resolved[root].tops,
         vlibs=tuple(libraries),
         excluded_files=tuple(excluded),
         _omitted_filesets=tuple(item for block in blocks for item in block._omitted_filesets),
@@ -394,11 +422,15 @@ class _SourceSelection:
             raise InvalidPackage(f"Source variables for {self.root} must be a mapping of strings")
         return values
 
+    @cached_property
+    def paths(self) -> SourcePaths:
+        return SourcePaths(self.root, self._source_variables())
+
     def resolve(self, ref: Ref, options: Mapping[str, str], context: BuildContext) -> SourceList:
         if log.isEnabledFor(logging.DEBUG) and self.manifest.filesets:
             log.debug("Source manifest: %s", source_location(self.root / SOURCES_MANIFEST))
         log.debug("Preparing source variables for %s", ref)
-        paths = SourcePaths(self.root, self._source_variables())
+        paths = self.paths
         inputs = self._inputs(paths, ref, options, context)
         files = tuple(dict.fromkeys(file for item in inputs.values() for file in item.files))
         return SourceList(

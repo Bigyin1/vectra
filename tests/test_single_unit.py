@@ -108,7 +108,7 @@ def test_local_and_absolute_headers_do_not_need_unrelated_incdirs(tmp_path: Path
         "src/top.sv",
         f'`include "local.svh"\n`include "{absolute}"\nmodule top; endmodule',
     )
-    sources = SourceList((top,), "sim", tops=("top",), incdirs=(absolute.parent,))
+    sources = SourceList((top,), "sim", tops=("top",), incdirs=(absolute.parent,), tool_cwd=None)
     assert validate_single_unit(sources) == SingleUnitReport(unused_incdirs=sources.incdirs)
     assert narrow_single_unit(sources) == replace(sources, incdirs=())
 
@@ -122,7 +122,7 @@ def test_local_header_preserves_matching_tool_search_paths(
     _write(tmp_path, "inc/sub/width.svh", "`define WIDTH 8")
     spare = _write(tmp_path, "spare/width.svh", "`define WIDTH 16").parent
     keep = (tmp_path / "inc", top.parent) if local_on_path else (tmp_path / "inc",)
-    sources = SourceList((top,), "sim", tops=("top",), incdirs=(spare, *keep))
+    sources = SourceList((top,), "sim", tops=("top",), incdirs=(spare, *keep), tool_cwd=None)
 
     assert validate_single_unit(sources) == SingleUnitReport(unused_incdirs=(spare,))
     assert narrow_single_unit(sources) == replace(sources, incdirs=keep)

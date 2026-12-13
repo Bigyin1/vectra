@@ -9,7 +9,7 @@ from enum import Enum
 from pathlib import Path
 
 import yaml  # type: ignore[import-untyped]
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, DirectoryPath, Field
 from typing_extensions import Self
 
 from .._internal.yaml import UniqueKeyLoader
@@ -71,6 +71,8 @@ class VectraConfig(BaseModel):
 
     model_config = ConfigDict(extra="allow", frozen=True)
 
+    auto_incdirs: bool = False
+    tool_cwd: DirectoryPath | None = Path(".")
     log_level: LogLevel | None = None
     log_file: Path | None = None
     diagnostics: DiagnosticsOptions = Field(default_factory=DiagnosticsOptions)

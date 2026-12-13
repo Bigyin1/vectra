@@ -34,6 +34,32 @@ ordered = sort_packages(inputs)
 report = validate_single_unit(ordered)
 ```
 
+## Include search
+
+To discover directories and then remove unused ones, set these options in
+the root `vectra.yaml`. Both `auto_incdirs` and `narrow` default to `false`.
+
+```yaml
+auto_incdirs: true
+tool_cwd: .
+single_unit:
+  narrow: true
+```
+
+Vectra scans each selected RTL package from its root, independently of
+File Sets, `add` and `exclude`. It skips `.git` and ignored untracked paths.
+Any directory containing a `.h`, `.vh` or `.svh` file qualifies. Discovery
+does not add compilation inputs. Explicit `incdirs` come first, followed by
+discovered directories in component order and lexical order within each
+component. Repeated paths keep their first position.
+
+By default PySlang searches `tool_cwd` first, then `incdirs`, even when
+discovery is off. Set `tool_cwd` to the existing directory where the flow
+launches the tool. Relative paths start at Vectra's working directory.
+Vectra records the resolved directory in the source list and leaves the
+process working directory unchanged. Set `tool_cwd: null` to search beside
+the including file first instead.
+
 ## Validate a list
 
 Run [`check-single-unit`](cli.md#check-a-single-compilation-unit) for a strict
@@ -57,8 +83,8 @@ still causes an error.
 Set `single_unit: {narrow: true}` at the root to try removing unused
 module files, `vlibs` and `incdirs` for the selected tops. Vectra tracks active
 includes, including nested headers and headers used by libraries or omission
-checks. If Slang finds a header beside its source or skips a repeated include
-under a guard, Vectra keeps every declared directory that provides the same
-relative path. Retained directories keep their search order. A header listed in
+checks. For implicit local lookups or includes skipped under a guard,
+Vectra keeps all matching directories. Retained directories keep their
+search order. A header listed in
 `add` remains a compilation input even if its directory leaves `incdirs`.
 Vectra keeps the full list if a trial compilation changes the design or errors.

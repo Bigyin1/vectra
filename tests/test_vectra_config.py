@@ -370,6 +370,7 @@ targets:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     config = VectraConfig.model_validate(
         {
+            "tool_cwd": None,
             "single_unit": {"narrow": True},
             "reports": {"single_unit": True, "directory": tmp_path},
         }
