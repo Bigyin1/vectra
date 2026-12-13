@@ -16,6 +16,7 @@ from . import debug
 from .compiler import (
     compilation_errors,
     compile_sources,
+    format_diagnostics,
     has_inputs,
     raw_errors,
     syntax_members,
@@ -55,14 +56,14 @@ def validate_single_unit(sources: SourceList) -> SingleUnitReport:
         if not has_inputs(sources):
             return SingleUnitReport()
         compiled = compile_sources(sources)
-        errors = compilation_errors(compiled, sources)
+        errors = format_diagnostics(compiled.driver, compilation_errors(compiled, sources))
         if errors:
             return SingleUnitReport(diagnostics=errors)
         return _unused_report(sources, compiled)
 
 
 # A CLI can request an unused-input report from the same verified compilation.
-check_report: ContextVar[Callable[[SingleUnitReport], None] | None] = ContextVar(
+check_report: ContextVar[Callable[[SingleUnitReport, tuple[str, ...]], None] | None] = ContextVar(
     "check_report", default=None
 )
 
@@ -76,21 +77,40 @@ def narrow_single_unit(sources: SourceList) -> SourceList:
         return _narrow_checked(sources, compiled)
 
 
+def _explicit_check(
+    sources: SourceList,
+    compiled: CompiledInputs,
+    moves: tuple[str, ...],
+    report: Callable[[SingleUnitReport, tuple[str, ...]], None],
+) -> None:
+    from .check import check_errors, check_warnings
+
+    order, design = check_errors(compiled, sources)
+    errors = order + design
+    if trace := decisions.get():
+        trace.diagnostics = errors
+    summary = SingleUnitReport(diagnostics=errors) if errors else _unused_report(sources, compiled)
+    report(summary, check_warnings(compiled, moves))
+    if errors:
+        raise SingleUnitCheckError(sources, design, order_errors=order)
+
+
 def finish_check(
-    sources: SourceList, compiled: CompiledInputs, errors: tuple[str, ...] | None, *, narrow: bool
+    sources: SourceList, compiled: CompiledInputs, warnings: tuple[str, ...], *, narrow: bool
 ) -> SourceList:
-    """Collect diagnostics only for explicit checks, reports or a verified move."""
-    report = check_report.get()
-    trace = decisions.get()
-    if errors is None and (report or trace or log.isEnabledFor(logging.DEBUG)):
-        errors = compilation_errors(compiled, sources)
-    if trace:
-        trace.diagnostics = errors or ()
-    if report:
-        if errors:
-            raise SingleUnitCheckError(sources, errors)
-        report(_unused_report(sources, compiled))
-    elif narrow and sources.tops:
+    """Check the final order on demand. Ordinary tool runs only warn about moves."""
+    if report := check_report.get():
+        _explicit_check(sources, compiled, warnings, report)
+        return sources
+    if warnings:
+        log.warning("File order warning: %s", "\n".join(warnings))
+    if trace := decisions.get():
+        trace.diagnostics = format_diagnostics(
+            compiled.driver, compilation_errors(compiled, sources)
+        )
+    elif log.isEnabledFor(logging.DEBUG):
+        compilation_errors(compiled, sources)
+    if narrow:
         with debug.operation("narrow_single_unit", sources):
             return _narrow_checked(sources, compiled)
     return sources

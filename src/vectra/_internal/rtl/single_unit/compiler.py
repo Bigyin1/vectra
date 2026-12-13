@@ -28,7 +28,7 @@ log = logging.getLogger("vectra.api.single_unit")
 
 
 def raw_errors(compiled: CompiledInputs) -> tuple[str, ...]:
-    return tuple(sorted(_format_errors(compiled.driver, _error_diagnostics(compiled.model))))
+    return tuple(sorted(format_diagnostics(compiled.driver, _error_diagnostics(compiled.model))))
 
 
 def _parse_sources(arguments: list[str]) -> Driver:
@@ -92,9 +92,7 @@ def _driver_path(path: Path) -> str:
     return absolute
 
 
-def compilation_errors(
-    compiled: CompiledInputs, sources: SourceList, *, report_omissions: bool = True
-) -> tuple[str, ...]:
+def compilation_errors(compiled: CompiledInputs, sources: SourceList) -> list[Diagnostic]:
     errors = _error_diagnostics(compiled.model)
     missing = {name for item in errors if (name := _unknown_module(item)) is not None}
     if missing:
@@ -102,16 +100,15 @@ def compilation_errors(
         omitted = _omitted_modules(compiled.driver, sources, missing - blackboxes)
         allowed = blackboxes | omitted.keys()
         errors = [item for item in errors if _unknown_module(item) not in allowed]
-        if report_omissions and (trace := decisions.get()):
+        if trace := decisions.get():
             trace.suppressed.update(dict.fromkeys(sorted(missing & blackboxes), "blackbox"))
             trace.suppressed.update(
                 {name: f"{item.component}/{item.name}" for name, item in sorted(omitted.items())}
             )
-        if report_omissions and log.isEnabledFor(logging.DEBUG):
+        if log.isEnabledFor(logging.DEBUG):
             debug.unknown_modules(missing, blackboxes, omitted, sources.target)
-    if report_omissions:
-        log.debug("Single-unit errors after omission filtering: %d", len(errors))
-    return _format_errors(compiled.driver, errors)
+    log.debug("Single-unit errors after omission filtering: %d", len(errors))
+    return errors
 
 
 def _error_diagnostics(compilation: Compilation) -> list[Diagnostic]:
@@ -124,19 +121,21 @@ def _error_diagnostics(compilation: Compilation) -> list[Diagnostic]:
     ]
 
 
-def _format_errors(driver: Driver, errors: list[Diagnostic]) -> tuple[str, ...]:
+def format_diagnostics(driver: Driver, errors: list[Diagnostic]) -> tuple[str, ...]:
     from pyslang import DiagnosticEngine, DiagnosticSeverity, Diags, TextDiagnosticClient
 
     if not errors:
         return ()
     engine = DiagnosticEngine(driver.sourceManager)
+    engine.setErrorLimit(0)
     engine.setSeverity(Diags.DuplicateDefinition, DiagnosticSeverity.Error)
     client = TextDiagnosticClient()
     engine.addClient(client)
     messages = []
     for item in errors:
         engine.issue(item)
-        messages.append(client.getString().rstrip())
+        if message := client.getString().rstrip():
+            messages.append(message)
         client.clear()
     return tuple(messages)
 

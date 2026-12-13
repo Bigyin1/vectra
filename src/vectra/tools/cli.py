@@ -352,7 +352,7 @@ def add_check_single_unit_command(
         target: RtlTarget = None,
         exclude_macros: _ExcludeMacros = False,
     ) -> None:
-        """Check the selected RTL with PySlang and report unused inputs before narrowing."""
+        """Check file order and design diagnostics separately before narrowing."""
         with _command_errors():
             catalog = catalog_factory(ctx)
             recipe = _rtl_recipe(catalog, path)
@@ -374,7 +374,11 @@ def add_check_single_unit_command(
                 check_report.reset(token)
 
 
-def _report_single_unit(report: SingleUnitReport) -> None:
+def _report_single_unit(report: SingleUnitReport, warnings: tuple[str, ...]) -> None:
+    if warnings:
+        typer.echo("\n".join(warnings), err=True)
+    if report.diagnostics:
+        return
     typer.echo("Single-unit compilation passed")
     for path in report.unused_files:
         typer.echo(f"Unused source: {source_location(path)}")

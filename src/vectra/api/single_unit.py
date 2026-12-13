@@ -44,20 +44,20 @@ def _sortable_groups(sources: SourceList, options: SingleUnitOptions) -> dict[Pa
 def _prepare_single_unit(sources: SourceList, options: SingleUnitOptions) -> SourceList:
     if not has_inputs(sources):
         if report := check_report.get():
-            report(SingleUnitReport())
+            report(SingleUnitReport(), ())
         return sources
     if groups := _sortable_groups(sources, options):
         from .._internal.rtl.single_unit.packages import prepare_packages
 
         with operation("sort_packages", sources):
-            sources, compiled, errors = prepare_packages(sources, groups)
+            sources, compiled, warnings = prepare_packages(sources, groups)
     elif options.narrow or check_report.get():
         with operation("check_single_unit", sources):
             compiled = compile_sources(sources)
-            errors = None
+            warnings = ()
     else:
         return sources
-    return finish_check(sources, compiled, errors, narrow=options.narrow)
+    return finish_check(sources, compiled, warnings, narrow=options.narrow)
 
 
 __all__ = ["SingleUnitReport", "narrow_single_unit", "sort_packages", "validate_single_unit"]

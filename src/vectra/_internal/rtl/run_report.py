@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 @dataclass
 class Decisions:
     diagnostics: tuple[str, ...] | None = None
+    order_warnings: tuple[str, ...] = ()
     constraints: list[dict[str, str]] = field(default_factory=list)
     suppressed: dict[str, str] = field(default_factory=dict)
     reduction_fallback: str | None = None
@@ -72,6 +73,7 @@ class _Run:
             "elapsed_ms": self.elapsed_ms,
             "input_files": list(map(str, self.inputs.files)),
             "constraints": trace.constraints,
+            "order_warnings": list(trace.order_warnings),
             "suppressed_modules": trace.suppressed,
             "diagnostics": list(self.errors or trace.diagnostics or ()),
             "reduction_fallback": trace.reduction_fallback,

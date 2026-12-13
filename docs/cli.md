@@ -161,7 +161,7 @@ resolving inputs, using the existing Conan graph and PySlang results.
 |---|---|---|
 | `compile_inputs` | `compile-inputs.yaml` | Prepared tool inputs in the same format as `compile-inputs`. |
 | `dependency_tree` | `dependency-tree.yaml` | Root reference, package options and direct dependencies. Shared nodes appear once. |
-| `single_unit` | `single-unit.yaml` | Status, ordering options, input and output order, package constraints, removed files and libraries, suppressed modules, diagnostics and preparation time. |
+| `single_unit` | `single-unit.yaml` | Status, ordering options, input and output order, package constraints, order warnings, removed files and libraries, suppressed modules, diagnostics and preparation time. |
 
 Vectra creates `reports.directory` (default `.vectra/reports`) on demand.
 Each call replaces the selected reports. A single call resolving multiple
@@ -214,9 +214,18 @@ vectra-stub-rtl --eda-vendor cadence compile-inputs -t verif -o inputs.yml
 vectra-stub-rtl check-single-unit soc --recipe conanfile.py -t synth
 ```
 
-The command checks the resolved list before narrowing. A successful check
-prints unused candidates to stdout. Compiler errors go to stderr and produce
-exit status 1. Register `add_check_single_unit_command` independently in any
+The command checks the resolved list before narrowing and prints unused
+candidates to stdout on success. Diagnostics go to stderr in separate groups.
+
+- **File order and inputs** covers late package declarations, missing inputs
+  and preprocessor issues. Check the suggested `add` order and `incdirs`.
+  If a move changes effective settings such as `timescale`, the command warns
+  and keeps the sorted list.
+- **Design** covers issues such as assignment width and type mismatches.
+
+Warnings alone return status 0. Errors in either group return status 1.
+The CLI checks package declaration order beyond the compiler diagnostics
+returned by `validate_single_unit`. Register `add_check_single_unit_command` in any
 Typer flow. See [validation rules](single-unit.md#validate-a-list) for
 intentional omissions and package ordering.
 

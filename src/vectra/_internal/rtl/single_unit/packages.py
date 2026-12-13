@@ -11,14 +11,16 @@ import networkx as nx  # type: ignore[import-untyped]
 
 from ....api.errors import InvalidPackage
 from ...log_sections import source_location
+from ..run_report import decisions
 from . import debug
-from .compiler import compilation_errors, compile_sources, syntax_members
-from .snapshot import verify_package_order
+from .compiler import compile_sources, syntax_members
+from .snapshot import order_warnings
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
     from pathlib import Path
 
+    from pyslang import SourceLocation
     from pyslang.parsing import Token
     from pyslang.syntax import (
         ClassDeclarationSyntax,
@@ -29,7 +31,7 @@ if TYPE_CHECKING:
     )
 
     from ....api.rtl import SourceList
-    from .compiler import CompiledInputs
+    from .compiler import CompiledInputs, InputLocation
 
 
 class _PackageUses:
@@ -38,6 +40,20 @@ class _PackageUses:
     def __init__(self) -> None:
         self.uses: list[tuple[Token, str]] = []
         self.classes: dict[str, set[SyntaxNode]] = defaultdict(set)
+
+    def collect(self, nodes: Iterable[SyntaxNode]) -> Iterator[tuple[Token, str]]:
+        from pyslang.syntax import SyntaxKind
+
+        for node in nodes:
+            node.visit(
+                lookup_table={
+                    SyntaxKind.PackageImportItem: self.add_import,
+                    SyntaxKind.ScopedName: self.add_scope,
+                    SyntaxKind.ClassDeclaration: self.add_class,
+                }
+            )
+            yield from self.uses
+            self.uses.clear()
 
     def add_class(self, node: ClassDeclarationSyntax) -> None:
         self.classes[node.name.valueText].add(node.parent)
@@ -67,43 +83,82 @@ class _PackageUses:
         self.uses.append((token, "qualified use"))
 
 
+def _design_members(compiled: CompiledInputs) -> Iterator[SyntaxNode]:
+    for tree in compiled.model.getSyntaxTrees():
+        if not tree.isLibraryUnit:
+            yield from syntax_members(tree)
+
+
 def _declarations(compiled: CompiledInputs) -> dict[Path, list[ModuleDeclarationSyntax]]:
     """Index active package declarations by their primary input, including textual includes."""
     from pyslang.syntax import SyntaxKind
 
     declarations: dict[Path, list[ModuleDeclarationSyntax]] = defaultdict(list)
-    for tree in compiled.model.getSyntaxTrees():
-        if tree.isLibraryUnit:
+    for member in _design_members(compiled):
+        if member.kind != SyntaxKind.PackageDeclaration:
             continue
-        for member in syntax_members(tree):
-            if member.kind != SyntaxKind.PackageDeclaration:
-                continue
-            if location := compiled.location(member.header.name.location):
-                declarations[location.owner].append(member)
+        if location := compiled.location(member.header.name.location):
+            declarations[location.owner].append(member)
     return declarations
+
+
+def _early_uses(compiled: CompiledInputs) -> Iterator[tuple[Token, str, SourceLocation]]:
+    """Check all consumers in compilation order, including manually placed headers."""
+    from pyslang.syntax import SyntaxKind
+
+    pending = {
+        node.header.name.valueText: node.header.name.location
+        for nodes in _declarations(compiled).values()
+        for node in nodes
+    }
+    active = _PackageUses()
+    for member in _design_members(compiled):
+        if member.kind == SyntaxKind.PackageDeclaration:
+            pending.pop(member.header.name.valueText, None)
+        if not pending:
+            break
+        for token, use in active.collect((member,)):
+            if declaration := pending.get(token.valueText):
+                yield token, use, declaration
+
+
+def forward_references(compiled: CompiledInputs) -> Iterator[str]:
+    """Report the first premature use of each package per input."""
+    reported: set[tuple[Path, str]] = set()
+    for token, use, declaration in _early_uses(compiled):
+        used = compiled.location(token.location)
+        declared = compiled.location(declaration)
+        if used and declared and (used.owner, token.valueText) not in reported:
+            reported.add((used.owner, token.valueText))
+            yield _order_hint(token.valueText, use, used, declared)
+
+
+def _order_hint(name: str, use: str, used: InputLocation, declared: InputLocation) -> str:
+    location = (
+        f"{used.describe()}: {use} of package '{name}' before its declaration "
+        f"at {declared.describe()}."
+    )
+    if used.owner == declared.owner:
+        return (
+            f"{location} Move the declaration or its include before the use "
+            f"in {source_location(used.owner)}."
+        )
+    return (
+        f"{location} In sources.yaml, place {source_location(declared.owner)} "
+        f"before {source_location(used.owner)} in add, or reorder their groups."
+    )
 
 
 def _dependencies(
     compiled: CompiledInputs, packages: dict[Path, list[ModuleDeclarationSyntax]]
 ) -> nx.DiGraph:
-    from pyslang.syntax import SyntaxKind
-
     graph = nx.DiGraph()
     graph.add_nodes_from(packages)
     providers = {
         node.header.name.valueText: path for path, nodes in packages.items() for node in nodes
     }
     for path, nodes in packages.items():
-        active = _PackageUses()
-        for node in nodes:
-            node.visit(
-                lookup_table={
-                    SyntaxKind.PackageImportItem: active.add_import,
-                    SyntaxKind.ScopedName: active.add_scope,
-                    SyntaxKind.ClassDeclaration: active.add_class,
-                }
-            )
-        for token, use in active.uses:
+        for token, use in _PackageUses().collect(nodes):
             provider = providers.get(token.valueText)
             if provider is None or provider == path or graph.has_edge(provider, path):
                 continue
@@ -135,7 +190,8 @@ def _group_order(
         except nx.NetworkXUnfeasible as error:
             cycle = "\n".join(graph.edges[a, b]["reason"] for a, b in nx.find_cycle(graph))
             raise InvalidPackage(
-                f"Cycle in single-unit order\n{cycle}\nCheck the package dependencies."
+                f"Cycle in single-unit order\n{cycle}\n"
+                "Break the package dependency cycle or split files containing multiple packages."
             ) from error
     else:
         yield from packages
@@ -159,18 +215,18 @@ def _ordered_sources(
 
 def prepare_packages(
     sources: SourceList, groups: dict[Path, int]
-) -> tuple[SourceList, CompiledInputs, tuple[str, ...] | None]:
-    """Enforce safe package moves independently of compiler diagnostics."""
+) -> tuple[SourceList, CompiledInputs, tuple[str, ...]]:
+    """Order by package edges alone. Report side effects after the move."""
     original = compile_sources(sources)
     result = _ordered_sources(sources, original, groups)
     if result.files == sources.files:
-        return result, original, None
+        return result, original, ()
 
     debug.changes(sources.files, result.files)
-    baseline = compilation_errors(original, sources, report_omissions=False)
     final = compile_sources(result, original)
-    # Force elaboration before comparing instance counts. Even a failed
-    # compilation can reveal a preprocessor branch changed by the move.
-    errors = compilation_errors(final, result)
-    verify_package_order(original, final, repairing=bool(baseline or errors))
-    return result, final, errors
+    warnings = tuple(order_warnings(original, final))
+    if warnings:
+        warnings += ("List order-sensitive files explicitly in sources.yaml before their users.",)
+    if trace := decisions.get():
+        trace.order_warnings = warnings
+    return result, final, warnings

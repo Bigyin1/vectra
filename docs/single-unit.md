@@ -10,16 +10,19 @@ at the root to skip both sorting and narrowing.
   package files by dependencies between packages. Other files keep their
   relative order. A file containing both a package and a module moves as a unit.
 - **Order groups and compiled headers in [`sources.yaml`](sources-yaml.md#compilation-order-and-tops).**
-  Place macros and shared directives before their users. Vectra stops on
-  package cycles or detected changes in meaning after a move.
+  A package dependency cycle stops sorting. If PySlang detects changed
+  settings, constants or active code after a move, Vectra warns and keeps
+  the new order. List shared directives explicitly before their users.
 - **Use `ordering: none` for manual order.** Dependencies inherit the root
   `single_unit.ordering` unless they override it in their own `vectra.yaml`.
 
 ## Validate a list
 
 Run [`check-single-unit`](cli.md#check-a-single-compilation-unit) for a strict
-PySlang check before narrowing. Ordinary flow commands leave compiler
-diagnostics to the EDA tool.
+check before narrowing. It also checks manual order. For example, `defs.sv`
+must precede a file that imports `defs::*` or uses `defs::word_t`, even when
+PySlang accepts the reverse order. The command shows both locations and
+groups file-order and input problems separately from design diagnostics.
 
 A missing module is allowed if it is a known black box or belongs to an
 unselected File Set. Explicitly excluding a required module with `exclude`

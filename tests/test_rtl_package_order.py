@@ -127,7 +127,9 @@ targets: {default: {filesets: [rtl], defines: [USE_SECOND], tops: [top]}}
     assert not isinstance(caught.value, SingleUnitCheckError)
 
 
-def test_package_sort_rejects_a_changed_preprocessor_branch(tmp_path: Path) -> None:
+def test_package_sort_warns_on_a_changed_preprocessor_branch(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     files = write_files(
         tmp_path,
         {
@@ -145,13 +147,13 @@ endpackage
         },
     )
     inputs = SourceList(tuple(files.values()), "synth", tops=("top",), single_unit=True)
-    with pytest.raises(InvalidPackage, match="changes active syntax"):
-        sort_packages(inputs)
+    assert sort_packages(inputs).files[0] == files["words.sv"]
+    assert "changes active syntax" in caplog.text
 
 
 @pytest.mark.parametrize("narrow", [False, True])
-def test_package_sort_cannot_hide_a_missing_module_behind_a_package_define(
-    tmp_path: Path, *, narrow: bool
+def test_package_sort_warns_if_a_define_hides_a_missing_module(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, *, narrow: bool
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
@@ -182,14 +184,15 @@ endmodule
     )
     recipe = locked_recipe(catalog, path)
     config = VectraConfig.model_validate({"single_unit": {"narrow": narrow}})
-    with pytest.raises(InvalidPackage, match="changes active syntax") as caught:
-        source_list(catalog, recipe, target="synth", config=config)
-    assert not isinstance(caught.value, SingleUnitCheckError)
-    assert all(term in str(caught.value) for term in ("top.sv", "explicitly"))
+    result = source_list(catalog, recipe, target="synth", config=config)
+    assert result.files == (root / "words.sv", root / "top.sv")
+    assert all(term in caplog.text for term in ("changes active syntax", "top.sv", "explicitly"))
+    caplog.clear()
     assert source_list(catalog, recipe, target="sim", config=config).files == (
         root / "words.sv",
         root / "top.sv",
     )
+    assert not caplog.messages
 
 
 @pytest.mark.parametrize(
@@ -199,8 +202,8 @@ endmodule
         ("`timescale 1ns/1ps", "`timescale 1ps/1ps", "missing_cell u();"),
     ],
 )
-def test_sorting_cannot_change_directives_even_if_the_baseline_fails(
-    tmp_path: Path, before: str, after: str, body: str
+def test_sorting_warns_on_setting_changes_even_if_the_baseline_fails(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, *, before: str, after: str, body: str
 ) -> None:
     files = write_files(
         tmp_path,
@@ -211,8 +214,8 @@ def test_sorting_cannot_change_directives_even_if_the_baseline_fails(
         },
     )
     inputs = SourceList(tuple(files.values()), "synth", tops=("top",), single_unit=True)
-    with pytest.raises(InvalidPackage, match="changed compiler settings for package words"):
-        sort_packages(inputs)
+    assert sort_packages(inputs).files[0].name == "words.sv"
+    assert "changed compiler settings for package words" in caplog.text
 
 
 @pytest.mark.parametrize("ordering", list(Ordering))
@@ -248,7 +251,9 @@ targets:
     assert selected.vlibs == (root / "library",)
 
 
-def test_moving_a_time_literal_across_timescales_requires_manual_order(tmp_path: Path) -> None:
+def test_moving_a_time_literal_across_timescales_warns(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     paths = write_files(
         tmp_path,
         {
@@ -266,17 +271,18 @@ def test_moving_a_time_literal_across_timescales_requires_manual_order(tmp_path:
         single_unit=True,
         _order=(SourceOrderBlock(files[:1]), SourceOrderBlock(files[1:])),
     )
-    # Both orders compile, but DELAY would silently change from 1000 to 1.
-    with pytest.raises(
-        InvalidPackage, match="changed compiler settings for package words"
-    ) as caught:
-        sort_packages(inputs)
-    assert not isinstance(caught.value, SingleUnitCheckError)
+    # Both orders compile, but the effective DELAY changes from 1000 to 1.
     manual = replace(inputs, files=(files[0], files[2], files[1]))
+    assert sort_packages(inputs).files == manual.files
+    assert "changed compiler settings for package words" in caplog.text
+    caplog.clear()
     assert sort_packages(manual).files == manual.files
+    assert not caplog.messages
 
 
-def test_included_directive_changes_package_settings(tmp_path: Path) -> None:
+def test_included_directive_changes_package_settings(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     write_files(tmp_path, {"state.svh": "`default_nettype none\n"})
     paths = write_files(
         tmp_path,
@@ -295,8 +301,8 @@ def test_included_directive_changes_package_settings(tmp_path: Path) -> None:
         incdirs=(tmp_path,),
         _order=(SourceOrderBlock(files),),
     )
-    with pytest.raises(InvalidPackage, match="changed compiler settings for package words"):
-        sort_packages(inputs)
+    assert sort_packages(inputs).files[0].name == "words.sv"
+    assert "changed compiler settings for package words" in caplog.text
 
 
 def test_directive_before_the_region_does_not_prevent_local_sorting(tmp_path: Path) -> None:

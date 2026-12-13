@@ -10,7 +10,7 @@ import pytest
 import typer
 import yaml  # type: ignore[import-untyped]
 from conan.api.output import LEVEL_WARNING, ConanOutput  # type: ignore[import-untyped]
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_git import git_commit, write_files
@@ -609,3 +609,105 @@ def test_cli_rejects_a_package_without_a_recipe(
     assert "Error:" in result.stderr and "Traceback" not in result.output
     assert not (project / "conanws.yml").exists()
     assert not (package / "conanfile.py").exists()
+
+
+def _unit_check(tmp_path: Path, inputs: dict[str, str], add: str) -> Result:
+    root = tmp_path / "project"
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    recipe = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    manifest = (
+        f"filesets: {{rtl: {{add: [{add}]}}}}\n"
+        "targets: {default: {filesets: [rtl], tops: [top]}}\n"
+    )
+    write_files(root, {"sources.yaml": manifest, **inputs})
+    locked_recipe(catalog, recipe)
+    app = typer.Typer(callback=lambda: None)
+    add_check_single_unit_command(app, catalog_factory=lambda _: catalog)
+    return runner.invoke(app, ["check-single-unit", "--recipe", str(recipe)])
+
+
+@pytest.mark.parametrize("use", ["import words::*;", "words::word_t f;"])
+def test_check_rejects_late_package_across_manual_entries(tmp_path: Path, use: str) -> None:
+    result = _unit_check(
+        tmp_path,
+        {
+            "top.sv": f"module top; {use} endmodule\n",
+            "defs.svh": "package words; typedef int word_t; endpackage\n",
+        },
+        "top.sv, defs.svh",
+    )
+    assert result.exit_code == 1, (result.output, result.exception)
+    assert "File order and input errors" in result.stderr
+    assert "package 'words' before its declaration" in result.stderr
+    assert "top.sv:1" in result.stderr and "defs.svh:1" in result.stderr
+    assert "sources.yaml" in result.stderr
+    assert "Design errors" not in result.stderr
+
+
+def test_check_groups_late_import_and_design_diagnostics(tmp_path: Path) -> None:
+    result = _unit_check(
+        tmp_path,
+        {
+            "top.sv": "module top; import words::*; logic [3:0] a; logic [7:0] b; assign a=b; "
+            "int x = not_declared; endmodule\n",
+            "defs.sv": "package words; endpackage\n",
+        },
+        "top.sv, defs.sv",
+    )
+    assert result.exit_code == 1, (result.output, result.exception)
+    assert "Design warnings" in result.stderr and "truncates" in result.stderr
+    order, design = result.stderr.split("Design errors")
+    assert "File order and input errors" in order and "before its declaration" in order
+    assert "undeclared identifier 'not_declared'" in design
+
+
+def test_check_warns_about_move_and_width_without_failing(tmp_path: Path) -> None:
+    result = _unit_check(
+        tmp_path,
+        {
+            "pre.svh": "`timescale 1ns/1ps\n",
+            "a_top.sv": "`timescale 1ps/1ps\nmodule top; import words::*; "
+            "logic [3:0] a; logic [7:0] b; assign a=b; endmodule\n",
+            "z_words.sv": "package words; localparam time DELAY = 1ns; endpackage\n",
+        },
+        "pre.svh, '*.sv'",
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert "Single-unit compilation passed" in result.stdout
+    order, design = result.stderr.split("Design warnings")
+    assert "File order and input warnings" in order
+    assert "changed compiler settings for package words" in order
+    assert "timescale from 1ps / 1ps to 1ns / 1ps" in order
+    assert "truncates" in design
+
+
+def test_check_explains_same_input_and_included_declarations(tmp_path: Path) -> None:
+    result = _unit_check(
+        tmp_path,
+        {
+            "top.sv": 'module top; import words::*; endmodule\n`include "defs.svh"\n',
+            "defs.svh": "package words; endpackage\n",
+        },
+        "top.sv",
+    )
+    assert result.exit_code == 1, (result.output, result.exception)
+    assert "Move the declaration or its include" in result.stderr
+    assert "defs.svh:1" in result.stderr and "top.sv:1" in result.stderr
+
+
+def test_check_lists_each_late_package_and_ignores_disabled_imports(tmp_path: Path) -> None:
+    result = _unit_check(
+        tmp_path,
+        {
+            "top.sv": "module top;\n`ifdef OFF\nimport spare::*;\n`endif\n"
+            "import first::*; import second::*; first::word_t x; endmodule\n",
+            "first.sv": "package first; typedef int word_t; endpackage\n",
+            "second.sv": "package second; endpackage\n",
+            "spare.sv": "package spare; endpackage\n",
+        },
+        "top.sv, '*.sv'",
+    )
+    assert result.exit_code == 1, (result.output, result.exception)
+    assert result.stderr.count("before its declaration") == 2
+    assert "first.sv" in result.stderr and "second.sv" in result.stderr
+    assert "spare.sv" not in result.stderr

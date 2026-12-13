@@ -9,7 +9,6 @@ import pytest
 from tests.fixture_git import write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, source_list
 from vectra.api.single_unit import narrow_single_unit, sort_packages, validate_single_unit
@@ -75,7 +74,9 @@ def test_order_ignores_package_import_in_inactive_branch(tmp_path: Path) -> None
     assert sort_packages(sources) == sources
 
 
-def test_order_reports_active_syntax_change_after_package_reorder(tmp_path: Path) -> None:
+def test_order_reports_active_syntax_change_after_package_reorder(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     sources = _project_sources(
         tmp_path,
         ("*.sv",),
@@ -89,8 +90,8 @@ def test_order_reports_active_syntax_change_after_package_reorder(tmp_path: Path
     )
     assert not validate_single_unit(sources).diagnostics
 
-    with pytest.raises(InvalidPackage, match=r"changes active syntax"):
-        sort_packages(sources)
+    assert sort_packages(sources).files == sources.files[::-1]
+    assert "changes active syntax" in caplog.text
 
 
 def test_order_keeps_independent_files_and_composes_with_narrowing(tmp_path: Path) -> None:
