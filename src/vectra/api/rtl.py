@@ -18,6 +18,7 @@ _DEFAULT_CONTEXT = BuildContext()
 
 if TYPE_CHECKING:
     from .._internal.dependency_graph import Graph
+    from .._internal.rtl.run_report import ReportBatch
     from .._internal.rtl.single_unit.diagnostics import RtlDiagnostic
     from .catalog import Catalog
     from .config import VectraConfig
@@ -187,7 +188,7 @@ class RtlPackage:
         from .._internal.rtl.run_report import report_resolution_errors
 
         with _source_options(config) as settings:
-            with report_resolution_errors(settings):
+            with report_resolution_errors(settings) as batch:
                 graph = Graph(catalog, self.ref, lockfile=lockfile)
                 sources = resolve_sources(
                     graph,
@@ -197,7 +198,7 @@ class RtlPackage:
                     exclude_macros=exclude_macros,
                     config=settings,
                 )
-            return _prepare_sources(sources, settings, graph)
+            return _prepare_sources(sources, settings, graph, batch)
 
     def physical_dependencies(
         self,
@@ -252,7 +253,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     from .._internal.rtl.run_report import report_resolution_errors
 
     with _source_options(config) as settings:
-        with report_resolution_errors(settings):
+        with report_resolution_errors(settings) as batch:
             recipe = None if isinstance(project, Ref) else project
             graph = (
                 Graph(catalog, project) if isinstance(project, Ref) else project._resolve(catalog)
@@ -266,7 +267,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
                 config=settings,
                 recipe=recipe,
             )
-        return _prepare_sources(sources, settings, graph)
+        return _prepare_sources(sources, settings, graph, batch)
 
 
 def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
@@ -288,7 +289,7 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
     from .._internal.rtl.run_report import report_resolution_errors
 
     with _source_options(config) as settings:
-        with report_resolution_errors(settings):
+        with report_resolution_errors(settings) as batch:
             if target is None:
                 raise InvalidPackage("Testbench target cannot be None. Omit target to use 'sim'.")
             graph = project._resolve(catalog)
@@ -304,15 +305,16 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
             if not inputs.tops:
                 raise InvalidPackage(f"Select a testbench top for {graph.root_ref}")
         # Only narrowing and per-bench reports need an individual preparation.
-        if not settings.narrow and not settings.reports.enabled:
-            common = _prepare_sources(inputs, settings, graph)
+        if not settings.narrow and batch is None:
+            common = _prepare_sources(inputs, settings, graph, batch)
             return {name: replace(common, tops=(name,)) for name in inputs.tops}
         return {
             name: _prepare_sources(
                 replace(inputs, tops=(name,)),
                 settings,
                 graph,
-                name if len(inputs.tops) > 1 else None,
+                batch,
+                bench=name if len(inputs.tops) > 1 else None,
             )
             for name in inputs.tops
         }
@@ -340,16 +342,21 @@ def _source_options(config: VectraConfig | None) -> Iterator[VectraConfig]:
 
 
 def _prepare_sources(
-    sources: SourceList, config: VectraConfig, graph: Graph, bench: str | None = None
+    sources: SourceList,
+    config: VectraConfig,
+    graph: Graph,
+    batch: ReportBatch | None,
+    *,
+    bench: str | None = None,
 ) -> SourceList:
     from .single_unit import _prepare_inputs
 
-    if not config.reports.enabled:
+    if batch is None:
         return _prepare_inputs(sources, ordering=config.ordering, narrow=config.narrow)
 
     from .._internal.rtl.run_report import report_run
 
-    with report_run(config, graph, sources, bench) as run:
+    with report_run(config, graph, sources, batch, bench=bench) as run:
         run.output = _prepare_inputs(sources, ordering=config.ordering, narrow=config.narrow)
         return run.output
 

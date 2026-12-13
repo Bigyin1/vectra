@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from time import perf_counter
 from typing import TYPE_CHECKING
 from urllib.parse import quote
+from uuid import uuid4
 
 import yaml  # type: ignore[import-untyped]
 
@@ -126,9 +129,38 @@ def _tree(graph: Graph) -> dict[str, object]:
     return {"root": str(graph.root_ref), "packages": packages}
 
 
-def _dump(path: Path, data: dict[str, object]) -> None:
-    with path.open("w", encoding="utf-8") as stream:
-        yaml.safe_dump(data, stream, sort_keys=False, allow_unicode=True)
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
+
+
+@dataclass(frozen=True)
+class ReportBatch:
+    """Identify snapshots from the same resolution, including all testbenches."""
+
+    run_id: str = field(default_factory=lambda: uuid4().hex)
+    started_at: str = field(default_factory=_utc_now)
+
+    def write(self, path: Path, data: dict[str, object] | SourceList) -> None:
+        start = perf_counter()
+        header: dict[str, object] = {
+            "run_id": self.run_id,
+            "started_at": self.started_at,
+            "generated_at": _utc_now(),
+        }
+        inputs = ""
+        if isinstance(data, dict):
+            header.update(data)
+        else:
+            inputs = source_list_yaml(data)
+        with path.open("w", encoding="utf-8") as stream:
+            yaml.safe_dump(header, stream, sort_keys=False, allow_unicode=True)
+            stream.write(inputs)
+        logging.getLogger(__name__).info(
+            "Wrote RTL report %s (run_id=%s, %.1f ms)",
+            path,
+            self.run_id,
+            (perf_counter() - start) * 1000,
+        )
 
 
 def _difference(paths: tuple[Path, ...], others: tuple[Path, ...]) -> list[str]:
@@ -208,12 +240,16 @@ def _diagnostic_fields(
 
 
 @contextmanager
-def report_resolution_errors(config: VectraConfig) -> Iterator[None]:
+def report_resolution_errors(config: VectraConfig) -> Iterator[ReportBatch | None]:
     """Replace stale reports if graph or manifest resolution fails before preparation."""
+    reports = config.reports
+    if not reports.enabled:
+        yield None
+        return
+    batch = ReportBatch()
     try:
-        yield
+        yield batch
     except Exception as error:
-        reports = config.reports
         directory = reports.directory.expanduser()
         for enabled, filename in (
             (reports.single_unit, "single-unit.yaml"),
@@ -227,13 +263,13 @@ def report_resolution_errors(config: VectraConfig) -> Iterator[None]:
                     if filename == "single-unit.yaml"
                     else {"diagnostics": [str(error)]}
                 )
-                _dump(directory / filename, {"status": "failed", **details})
+                batch.write(directory / filename, {"status": "failed", **details})
         raise
 
 
 @contextmanager
 def report_run(
-    config: VectraConfig, graph: Graph, inputs: SourceList, bench: str | None
+    config: VectraConfig, graph: Graph, inputs: SourceList, batch: ReportBatch, *, bench: str | None
 ) -> Iterator[_Run]:
     reports = config.reports
     directory = reports.directory.expanduser()
@@ -241,7 +277,7 @@ def report_run(
         directory /= "tb-" + quote(bench, safe="")
     directory.mkdir(parents=True, exist_ok=True)
     if reports.dependency_tree:
-        _dump(directory / "dependency-tree.yaml", _tree(graph))
+        batch.write(directory / "dependency-tree.yaml", _tree(graph))
     run = _Run(inputs)
     trace = Decisions() if reports.single_unit else None
     try:
@@ -250,7 +286,7 @@ def report_run(
     finally:
         if trace is not None:
             status = "passed" if trace.checked else "prepared"
-            _dump(
+            batch.write(
                 directory / "single-unit.yaml",
                 {
                     "status": "failed" if run.errors else status,
@@ -275,9 +311,9 @@ def report_run(
         if reports.compile_inputs:
             path = directory / "compile-inputs.yaml"
             if run.output is None:
-                _dump(path, {"status": "failed", "diagnostics": list(run.errors)})
+                batch.write(path, {"status": "failed", "diagnostics": list(run.errors)})
             else:
-                path.write_text(source_list_yaml(run.output), encoding="utf-8")
+                batch.write(path, run.output)
 
 
 @contextmanager

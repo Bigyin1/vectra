@@ -1,6 +1,7 @@
 """Flow-independent diagnostics and RTL reports through the public entry points."""
 
 import logging
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -122,6 +123,11 @@ targets:
     inputs = yaml.safe_load((output / "compile-inputs.yaml").read_text())
     tree = yaml.safe_load((output / "dependency-tree.yaml").read_text())
     unit = yaml.safe_load((output / "single-unit.yaml").read_text())
+    assert inputs["run_id"] == tree["run_id"] == unit["run_id"]
+    assert inputs["started_at"] == tree["started_at"] == unit["started_at"]
+    for snapshot in (inputs, tree, unit):
+        assert datetime.fromisoformat(snapshot["generated_at"]).tzinfo == timezone.utc
+        assert datetime.fromisoformat(snapshot["started_at"]).tzinfo == timezone.utc
     assert tree["packages"][tree["root"]]["options"] == {"tracks": "7"}
     assert unit["status"] == "prepared"
     assert unit["timescale"] == inputs["timescale"] == sources.timescale == "10ns/1ps"
@@ -207,6 +213,7 @@ def test_limits_only_shorten_displayed_errors(tmp_path: Path) -> None:
     )
     text = log.read_text()
     assert "(+1 more)" in text and "file://" in text
+    assert f"run_id={unit['run_id']}" in text and "single-unit.yaml" in text
     assert source_list(catalog, recipe).files
     assert log.read_text() == text
     source_list(catalog, recipe, config=VectraConfig.load(config))
@@ -259,12 +266,18 @@ def test_multiple_benches_have_separate_reports(tmp_path: Path) -> None:
     )
     result = resolve_benches(catalog, recipe, config=config)
     assert set(result) == {"first_tb", "second_tb"}
+    ids = set()
     for name in result:
         folder = tmp_path / f"tb-{name}"
         unit = yaml.safe_load((folder / "single-unit.yaml").read_text())
         assert unit["status"] == "prepared"
+        ids.add(unit["run_id"])
         assert unit["tops"] == [name]
         assert not (folder / "compile-inputs.yaml").exists()
+    assert len(ids) == 1
+    resolve_benches(catalog, recipe, config=config)
+    updated = yaml.safe_load((tmp_path / "tb-first_tb/single-unit.yaml").read_text())
+    assert updated["run_id"] not in ids
 
 
 @pytest.mark.parametrize("override", [True, False])
@@ -508,14 +521,19 @@ def test_report_replaces_previous_success_on_input_errors(tmp_path: Path) -> Non
     assert "missing.svh" in report.read_text()
     (root / "pp.sv").unlink()
     assert CliRunner().invoke(app, args).exit_code == 1
-    for name in ("single-unit", "compile-inputs"):
-        failed = yaml.safe_load((tmp_path / f"{name}.yaml").read_text())
-        assert failed["status"] == "failed"
-        if name == "single-unit":
-            assert "pp.sv" in failed["order_errors"][0]["message"]
-            assert failed["rollup"]["errors"] == 1
-        else:
-            assert "pp.sv" in failed["diagnostics"][0]
+    _check_failed_reports(tmp_path, unit["run_id"])
+
+
+def _check_failed_reports(directory: Path, previous_id: str) -> None:
+    unit = yaml.safe_load((directory / "single-unit.yaml").read_text())
+    inputs = yaml.safe_load((directory / "compile-inputs.yaml").read_text())
+    assert unit["run_id"] == inputs["run_id"] != previous_id
+    assert unit["started_at"] == inputs["started_at"]
+    assert unit["generated_at"] and inputs["generated_at"]
+    assert unit["status"] == inputs["status"] == "failed"
+    assert "pp.sv" in unit["order_errors"][0]["message"]
+    assert unit["rollup"]["errors"] == 1
+    assert "pp.sv" in inputs["diagnostics"][0]
 
 
 def test_compilation_mode_survives_package_moves_and_narrowing(tmp_path: Path) -> None:

@@ -170,7 +170,7 @@ resolving inputs, using the existing Conan graph and PySlang results.
 
 | Switch under `reports` | File | Contents |
 |---|---|---|
-| `compile_inputs` | `compile-inputs.yaml` | Prepared tool inputs in the same format as `compile-inputs`. |
+| `compile_inputs` | `compile-inputs.yaml` | Prepared tool inputs with the same fields as `compile-inputs`, plus report metadata. |
 | `dependency_tree` | `dependency-tree.yaml` | Root reference, package options and direct dependencies. Shared nodes appear once. |
 | `single_unit` | `single-unit.yaml` | File Sets, package moves, header lookups, diagnostics, narrowing statistics and timings. |
 
@@ -181,6 +181,16 @@ Vectra creates `reports.directory` (default `.vectra/reports`) on demand.
 Each call replaces the selected reports. A single call resolving multiple
 testbenches writes one set per `tb-<top>` subdirectory. Choose separate
 directories for concurrent runs.
+
+Each saved YAML report includes a `run_id` and two ISO 8601 timestamps in UTC.
+All reports from one RTL resolution share the same `run_id` and `started_at`,
+including reports for different testbenches. Each file has its own `generated_at`
+recorded just before writing. Compare IDs before combining results. A failed
+run can leave older files for testbenches it never reached.
+
+At `status` or `debug`, the log records the path, run ID and time spent
+serializing and writing each report. The regular `compile-inputs` output
+(stdout or `--output`) stays independent of the run.
 
 Source generation records `prepared` in `single-unit.yaml`, even when
 PySlang produced no diagnostics. Only a successful `check-single-unit`
