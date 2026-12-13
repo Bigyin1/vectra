@@ -13,6 +13,7 @@ from rich.console import Console
 
 from .._internal.log_sections import cli_message, diagnostic_settings, log_to_file, source_location
 from .._internal.rtl.report import source_list_yaml
+from .._internal.rtl.run_report import report_resolution_errors
 from .._internal.rtl.single_unit.reduction import check_report
 from ..api.catalog import Catalog
 from ..api.config import (
@@ -27,7 +28,13 @@ from ..api.records import Ref
 from ..api.rtl import BuildContext, source_list
 from ..api.single_unit import SingleUnitReport
 from ..api.workspace import Workspace
-from ._completion import RtlTarget, RtlTop, _empty_build_context, rtl_top_argument
+from ._completion import (
+    _COMPLETION_CONFIG,
+    RtlTarget,
+    RtlTop,
+    _empty_build_context,
+    rtl_top_argument,
+)
 from ._tree import dependency_tree
 
 _CONFIG_KEY = "vectra.config"
@@ -83,11 +90,12 @@ LogLevelOption = Annotated[
 
 
 def _load_vectra_config(ctx: typer.Context, path: Path | None) -> Path | None:
-    if ctx.resilient_parsing:
-        return path
     selected = Path(CONFIG_FILENAME) if path is None else path
     if path is None and not selected.exists():
         return None
+    if ctx.resilient_parsing:
+        ctx.meta[_COMPLETION_CONFIG] = selected
+        return path
     try:
         config = VectraConfig.load(selected)
     except InvalidPackage as error:
@@ -320,15 +328,19 @@ def add_compile_inputs_command(
     ) -> None:
         """Show the resolved RTL compilation inputs as YAML."""
         with _command_errors():
-            catalog = catalog_factory(ctx)
+            config = vectra_config(ctx)
+            with report_resolution_errors(config):
+                catalog = catalog_factory(ctx)
+                recipe = _rtl_recipe(catalog, path)
+                context = context_factory(ctx)
             resolved = source_list(
                 catalog,
-                _rtl_recipe(catalog, path),
+                recipe,
                 top,
                 target=target,
-                context=context_factory(ctx),
+                context=context,
                 exclude_macros=exclude_macros,
-                config=vectra_config(ctx),
+                config=config,
             )
             report = source_list_yaml(resolved)
             if output is None:
@@ -356,9 +368,11 @@ def add_check_single_unit_command(
     ) -> None:
         """Check file order and design diagnostics separately before narrowing."""
         with _command_errors():
-            catalog = catalog_factory(ctx)
-            recipe = _rtl_recipe(catalog, path)
             config = vectra_config(ctx)
+            with report_resolution_errors(config):
+                catalog = catalog_factory(ctx)
+                recipe = _rtl_recipe(catalog, path)
+                context = context_factory(ctx)
             token = check_report.set(_report_single_unit)
             try:
                 source_list(
@@ -366,7 +380,7 @@ def add_check_single_unit_command(
                     recipe,
                     top,
                     target=target,
-                    context=context_factory(ctx),
+                    context=context,
                     exclude_macros=exclude_macros,
                     config=config,
                 )

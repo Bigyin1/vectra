@@ -459,3 +459,51 @@ targets:
     }
     assert unit["includes"][2]["resolved"] == str(root / "inc/sub/defs.svh")
     assert unit["includes"][2]["directory"] == str(root / "inc/sub")
+
+
+def test_report_replaces_previous_success_on_input_errors(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "ip"
+    recipe = write_rtl_recipe(root, Ref("ip.design/1.0"))
+    config = tmp_path / "vectra.yaml"
+    config.write_text(
+        f"reports: {{directory: {tmp_path}, single_unit: true, compile_inputs: true}}\n"
+    )
+    write_files(
+        root,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [defs.svh, pp.sv]}}\n"
+            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
+            "defs.svh": "`define ENABLE\n",
+            "pp.sv": "`ifdef ENABLE\nmodule top; endmodule\n`endif\n",
+        },
+    )
+    locked_recipe(catalog, recipe)
+    app = typer.Typer()
+
+    @app.callback()
+    def configure(settings: ConfigOption = None) -> None:
+        pass
+
+    add_check_single_unit_command(app, catalog_factory=lambda _: catalog)
+    args = ["--config", str(config), "check-single-unit", "--recipe", str(recipe)]
+    report = tmp_path / "single-unit.yaml"
+    assert CliRunner().invoke(app, args).exit_code == 0
+    assert yaml.safe_load(report.read_text())["status"] == "passed"
+    (root / "pp.sv").write_text("package p; endpackage\n" + (root / "pp.sv").read_text())
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 1
+    assert "Moving packages changes active syntax" in result.stderr
+    unit = yaml.safe_load(report.read_text())
+    assert unit["status"] == "failed" and unit["order_warnings"]
+    assert "No RTL declarations" in unit["order_errors"][0]
+    (root / "pp.sv").write_text('`include "missing.svh"\n')
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 1
+    assert "missing.svh" in result.stderr and "No RTL declarations" in result.stderr
+    assert "missing.svh" in report.read_text()
+    (root / "pp.sv").unlink()
+    assert CliRunner().invoke(app, args).exit_code == 1
+    for name in ("single-unit", "compile-inputs"):
+        failed = yaml.safe_load((tmp_path / f"{name}.yaml").read_text())
+        assert failed["status"] == "failed" and "pp.sv" in failed["diagnostics"][0]

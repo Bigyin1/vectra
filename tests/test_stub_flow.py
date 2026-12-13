@@ -1530,6 +1530,7 @@ targets:
         "defines": ["BASE", "SIM"],
         "single_unit": True,
         "timescale": "1ns/1ps",
+        "tool_cwd": str(Path.cwd()),
         "incdirs": [str(project / "rtl/prelude"), str(project / "rtl/include")],
         "vlibs": [str(project / "library")],
         "files": [
@@ -1560,7 +1561,10 @@ targets:
     saved = runner.invoke(stub_clis["rtl"], [*command, "--target", "sim", "-o", str(output)])
     assert saved.exit_code == 0, (saved.output, saved.exception)
     assert saved.stdout == ""
-    assert output.read_text(encoding="utf-8") == result.stdout
+    assert yaml.safe_load(output.read_text(encoding="utf-8")) == {
+        **yaml.safe_load(result.stdout),
+        "tool_cwd": str(project),
+    }
 
     result = runner.invoke(stub_clis["rtl"], [*args, "sim", "first"])
     assert result.exit_code == 0, (result.output, result.exception)

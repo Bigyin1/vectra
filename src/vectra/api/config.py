@@ -7,6 +7,7 @@ from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from enum import Enum
 from pathlib import Path
+from typing import Annotated
 
 import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel, ConfigDict, DirectoryPath, Field, field_validator
@@ -57,6 +58,11 @@ class ReportOptions(BaseModel):
     dependency_tree: bool = False
     single_unit: bool = False
 
+    @property
+    def enabled(self) -> bool:
+        """Whether to capture any reports for this invocation."""
+        return self.single_unit or self.compile_inputs or self.dependency_tree
+
 
 class SingleUnitOptions(BaseModel):
     """Sort packages and optionally narrow inputs for selected tops."""
@@ -72,6 +78,7 @@ class VectraConfig(BaseModel):
 
     model_config = ConfigDict(extra="allow", frozen=True)
 
+    testbench_patterns: tuple[Annotated[str, Field(min_length=1)], ...] = ("tb", "tb_*", "*_tb")
     auto_incdirs: bool = False
     tool_cwd: DirectoryPath | None = Path(".")
     timescale: str | None = DEFAULT_TIMESCALE

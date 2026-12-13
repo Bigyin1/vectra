@@ -22,8 +22,6 @@ from .rtl import SourceList, SourceOrderBlock
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from .records import Ref
-
 
 def sort_packages(sources: SourceList, *, narrow: bool = False) -> SourceList:
     """Put active SV packages first in each File Set, in dependency order.
@@ -32,7 +30,7 @@ def sort_packages(sources: SourceList, *, narrow: bool = False) -> SourceList:
     Unrelated compiler errors do not block sorting. Narrowing preserves diagnostics.
     Keep the relative order of non-package files and retained include directories.
     """
-    return _prepare_single_unit(sources, SingleUnitOptions(narrow=narrow))
+    return _prepare_single_unit(sources, SingleUnitOptions(narrow=narrow), check_selection=False)
 
 
 def _sortable_groups(sources: SourceList) -> dict[Path, int]:
@@ -46,7 +44,7 @@ def _sortable_groups(sources: SourceList) -> dict[Path, int]:
 
 
 def _prepare_single_unit(
-    sources: SourceList, options: SingleUnitOptions, *, root: Ref | None = None
+    sources: SourceList, options: SingleUnitOptions, *, check_selection: bool = True
 ) -> SourceList:
     if check_report.get():
         require_top(sources)
@@ -58,7 +56,7 @@ def _prepare_single_unit(
 
         with operation("sort_packages", sources):
             sources, original, compiled = prepare_packages(sources, groups)
-    elif options.narrow or check_report.get() or (root is not None and sources.tops):
+    elif options.narrow or check_report.get() or (check_selection and sources._has_selected_tops):
         from .._internal.rtl.single_unit.packages import active_packages
 
         with operation("check_single_unit", sources), timed("initial_compile"):
@@ -69,9 +67,9 @@ def _prepare_single_unit(
         from .._internal.rtl.syntax import package_names
 
         return replace(sources, package_files=tuple(p for p in sources.files if package_names(p)))
-    if root is not None and sources.tops:
-        compiled.validate_tops(root)
-    return finish_check(sources, compiled, original, narrow=options.narrow)
+    return finish_check(
+        sources, compiled, original, narrow=options.narrow, check_selection=check_selection
+    )
 
 
 __all__ = ["SingleUnitReport", "narrow_single_unit", "sort_packages", "validate_single_unit"]

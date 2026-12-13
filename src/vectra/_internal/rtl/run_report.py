@@ -180,6 +180,25 @@ class _Run:
 
 
 @contextmanager
+def report_resolution_errors(config: VectraConfig) -> Iterator[None]:
+    """Replace stale reports if graph or manifest resolution fails before preparation."""
+    try:
+        yield
+    except Exception as error:
+        reports = config.reports
+        directory = reports.directory.expanduser()
+        for enabled, filename in (
+            (reports.single_unit, "single-unit.yaml"),
+            (reports.compile_inputs, "compile-inputs.yaml"),
+            (reports.dependency_tree, "dependency-tree.yaml"),
+        ):
+            if enabled:
+                directory.mkdir(parents=True, exist_ok=True)
+                _dump(directory / filename, {"status": "failed", "diagnostics": [str(error)]})
+        raise
+
+
+@contextmanager
 def report_run(
     config: VectraConfig, graph: Graph, inputs: SourceList, bench: str | None
 ) -> Iterator[_Run]:
@@ -229,7 +248,11 @@ def _capture(run: _Run, trace: Decisions | None) -> Iterator[None]:
         run.errors = error.diagnostics
         raise
     except Exception as error:
-        run.errors = (str(error),)
+        run.errors = (
+            trace.report.diagnostics
+            if trace and trace.report and trace.report.diagnostics
+            else (str(error),)
+        )
         raise
     finally:
         decisions.reset(token)

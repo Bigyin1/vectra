@@ -17,9 +17,12 @@ from .._internal.rtl.manifest import (
     resolve_fileset,
 )
 from .._internal.rtl.tops import discover_testbench_tops
+from ..api.config import VectraConfig
 from ..api.errors import InvalidPackage
 from ..api.rtl import BuildContext
 from ..api.rtl import RtlTarget as TargetName
+
+_COMPLETION_CONFIG = "vectra.completion_config"
 
 
 def _option_value(ctx: typer.Context, flag: str) -> object:
@@ -53,7 +56,12 @@ def _complete_target(ctx: typer.Context, incomplete: str) -> list[str]:
 
 
 def _manifest_tops(
-    root: Path, manifest: SourcesManifest, target: str | None, context: BuildContext
+    root: Path,
+    manifest: SourcesManifest,
+    target: str | None,
+    context: BuildContext,
+    *,
+    config_path: Path | None,
 ) -> list[str]:
     selection = manifest.select(target)
     tops = selection.definition.tops
@@ -66,7 +74,8 @@ def _manifest_tops(
             definition = manifest.filesets[name]
             cases = definition.selected({}, context, f"{root}, File Set {name!r}")
             files.extend(resolve_fileset(paths, definition, cases, name=name).files)
-    return list(discover_testbench_tops(tuple(files)))
+    config = VectraConfig.load(config_path) if config_path else VectraConfig()
+    return list(discover_testbench_tops(tuple(files), config.testbench_patterns))
 
 
 def _empty_build_context(_ctx: typer.Context) -> BuildContext:
@@ -87,7 +96,13 @@ def rtl_top_argument(context_factory: Callable[[typer.Context], BuildContext]) -
         root, manifest = loaded
         try:
             target = cast("str | None", _option_value(ctx, "--target"))
-            tops = _manifest_tops(root, manifest, target, context_factory(ctx))
+            tops = _manifest_tops(
+                root,
+                manifest,
+                target,
+                context_factory(ctx),
+                config_path=ctx.meta.get(_COMPLETION_CONFIG),
+            )
             return _matching_names(tops, incomplete)
         except (InvalidPackage, OSError, ValueError):
             return []

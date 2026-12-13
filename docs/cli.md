@@ -119,6 +119,7 @@ diagnostics:
   max_errors: 100
   file_links: true
 auto_incdirs: true
+testbench_patterns: ["tb", "tb_*", "*_tb"]
 tool_cwd: .
 timescale: 1ns/1ps
 single_unit:
@@ -212,10 +213,10 @@ Use these fields to investigate a run.
   and `narrowing` includes `trial_compile`. Use `elapsed_ms` for total preparation
   time, excluding Conan resolution and report writing.
 
-When ordering itself fails, `compile-inputs.yaml` instead contains a failed
-status and diagnostics. Failures before input resolution completes, such
-as a missing Conan dependency, leave previous reports untouched. Check
-the log for those failures. Reports may contain absolute paths, defines
+If preparation fails before a list is available, `compile-inputs.yaml`
+contains a failed status and diagnostics. A recipe, graph or manifest
+resolution failure replaces the enabled reports in the report directory
+with the same failure summary. Reports may contain absolute paths, defines
 and source excerpts. Review them before sharing.
 
 ## Recipe commands
@@ -239,15 +240,19 @@ downloading package binaries or checking out Git sources.
 top as the positional `TOP` argument to override the selected target's tops.
 Both commands check that each selected top is active in the root component
 after preprocessing and package ordering. This also applies to manual order.
-An invalid selection stops the command before design diagnostics.
+An invalid selection shows preprocessing failures and ordering warnings
+before stopping. Use `testbench_patterns` in `vectra.yaml` to customize
+[testbench discovery](sources-yaml.md) and shell completion.
 
 `compile-inputs` can list a library with no tops. `check-single-unit` requires
 at least one top from the command line, the target's `tops` or testbench
 discovery. This prevents PySlang from treating every uninstantiated wrapper
 as a root and checking it with default parameters.
 
-The `compile-inputs` report includes the context, tops, defines, include directories,
-Verilog libraries, and files in compilation order. The stub RTL app supplies
+The `compile-inputs` report includes the context, tops, defines, time scale,
+include directories, Verilog libraries and files in compilation order.
+`tool_cwd` is the absolute directory searched before `incdirs`, or `null`
+for local include lookup. Keep this setting when reusing a narrowed list. The stub RTL app supplies
 `eda_vendor` through its `--eda-vendor` group option. See [RTL source lists](sources-yaml.md)
 for target and File Set syntax.
 

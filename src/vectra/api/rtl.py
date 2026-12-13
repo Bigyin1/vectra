@@ -44,6 +44,17 @@ class _OmittedFileset:
 
 
 @dataclass(frozen=True)
+class _TopScope:
+    """Inputs owned by one component before shared files are deduplicated."""
+
+    component: Ref | None
+    target: str
+    files: tuple[Path, ...]
+    # The root uses the current selection, which can change for each testbench.
+    tops: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True)
 class SourceList:
     """HDL paths and compiler options prepared for an EDA tool.
 
@@ -74,9 +85,14 @@ class SourceList:
     single_unit: bool = field(default=True, init=False)
     tool_cwd: Path | None = field(default_factory=Path.cwd, kw_only=True)
     timescale: str | None = field(default=DEFAULT_TIMESCALE, kw_only=True)
+    _top_scopes: tuple[_TopScope, ...] = field(default=(), repr=False, compare=False)
     _order_warnings: tuple[str, ...] = field(default=(), repr=False, compare=False)
     _order: tuple[SourceOrderBlock, ...] = field(default=(), repr=False, compare=False)
     _omitted_filesets: tuple[_OmittedFileset, ...] = field(default=(), repr=False, compare=False)
+
+    @property
+    def _has_selected_tops(self) -> bool:
+        return bool(self.tops or any(scope.tops for scope in self._top_scopes))
 
 
 @dataclass(frozen=True)
@@ -165,17 +181,19 @@ class RtlPackage:
         """Resolve this release's source list, optionally using the consumer's lockfile."""
         from .._internal.dependency_graph import Graph
         from .._internal.rtl.inputs import resolve_sources
+        from .._internal.rtl.run_report import report_resolution_errors
 
         with _source_options(config) as settings:
-            graph = Graph(catalog, self.ref, lockfile=lockfile)
-            sources = resolve_sources(
-                graph,
-                module,
-                target,
-                context,
-                exclude_macros=exclude_macros,
-                config=settings,
-            )
+            with report_resolution_errors(settings):
+                graph = Graph(catalog, self.ref, lockfile=lockfile)
+                sources = resolve_sources(
+                    graph,
+                    module,
+                    target,
+                    context,
+                    exclude_macros=exclude_macros,
+                    config=settings,
+                )
             return _prepare_sources(sources, settings, graph)
 
     def physical_dependencies(
@@ -228,19 +246,23 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     """
     from .._internal.dependency_graph import Graph
     from .._internal.rtl.inputs import resolve_sources
+    from .._internal.rtl.run_report import report_resolution_errors
 
     with _source_options(config) as settings:
-        recipe = None if isinstance(project, Ref) else project
-        graph = Graph(catalog, project) if isinstance(project, Ref) else project._resolve(catalog)
-        sources = resolve_sources(
-            graph,
-            top,
-            target,
-            context,
-            exclude_macros=exclude_macros,
-            config=settings,
-            recipe=recipe,
-        )
+        with report_resolution_errors(settings):
+            recipe = None if isinstance(project, Ref) else project
+            graph = (
+                Graph(catalog, project) if isinstance(project, Ref) else project._resolve(catalog)
+            )
+            sources = resolve_sources(
+                graph,
+                top,
+                target,
+                context,
+                exclude_macros=exclude_macros,
+                config=settings,
+                recipe=recipe,
+            )
         return _prepare_sources(sources, settings, graph)
 
 
@@ -260,22 +282,28 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
     ``None`` target raises ``InvalidPackage``. Use the same root config as for ``source_list``.
     """
     from .._internal.rtl.inputs import resolve_sources
+    from .._internal.rtl.run_report import report_resolution_errors
 
-    if target is None:
-        raise InvalidPackage("Testbench target cannot be None. Omit target to use 'sim'.")
     with _source_options(config) as settings:
-        graph = project._resolve(catalog)
-        inputs = resolve_sources(
-            graph,
-            module,
-            target,
-            context,
-            recipe=project,
-            exclude_macros=False,
-            config=settings,
-        )
-        if not inputs.tops:
-            raise InvalidPackage(f"Select a testbench top for {graph.root_ref}")
+        with report_resolution_errors(settings):
+            if target is None:
+                raise InvalidPackage("Testbench target cannot be None. Omit target to use 'sim'.")
+            graph = project._resolve(catalog)
+            inputs = resolve_sources(
+                graph,
+                module,
+                target,
+                context,
+                recipe=project,
+                exclude_macros=False,
+                config=settings,
+            )
+            if not inputs.tops:
+                raise InvalidPackage(f"Select a testbench top for {graph.root_ref}")
+        # Only narrowing and per-bench reports need an individual preparation.
+        if not settings.single_unit.narrow and not settings.reports.enabled:
+            common = _prepare_sources(inputs, settings, graph)
+            return {name: replace(common, tops=(name,)) for name in inputs.tops}
         return {
             name: _prepare_sources(
                 replace(inputs, tops=(name,)),
@@ -311,14 +339,13 @@ def _prepare_sources(
 ) -> SourceList:
     from .single_unit import _prepare_single_unit
 
-    reports = config.reports
-    if not (reports.compile_inputs or reports.dependency_tree or reports.single_unit):
-        return _prepare_single_unit(sources, config.single_unit, root=graph.root_ref)
+    if not config.reports.enabled:
+        return _prepare_single_unit(sources, config.single_unit)
 
     from .._internal.rtl.run_report import report_run
 
     with report_run(config, graph, sources, bench) as run:
-        run.output = _prepare_single_unit(sources, config.single_unit, root=graph.root_ref)
+        run.output = _prepare_single_unit(sources, config.single_unit)
         return run.output
 
 

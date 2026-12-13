@@ -3,7 +3,9 @@
 import json
 import logging
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -714,6 +716,13 @@ targets:
     ]
     benches = rtl.testbench_sources(catalog, recipe)
     assert tuple(benches) == ("tb_empty", "tb_smoke", "clock_TB")
+    patterns = VectraConfig(testbench_patterns=("clock_*", "*_smoke", "design"))
+    assert tuple(rtl.testbench_sources(catalog, recipe, config=patterns)) == (
+        "tb_smoke",
+        "clock_TB",
+    )
+    disabled = VectraConfig(testbench_patterns=())
+    assert not rtl.source_list(catalog, recipe, target="sim", config=disabled).tops
     assert [path.name for path in benches["clock_TB"].files] == [
         "design.sv",
         "behavior.sv",
@@ -1648,3 +1657,95 @@ def test_rejects_conflicting_options_in_a_conan_diamond(
     recipe = locked_recipe(catalog, path)
     with pytest.raises(InvalidPackage, match=r"Incompatible Conan options for ip\.cells.*tracks"):
         rtl.source_list(catalog, recipe, target="synth")
+
+
+@pytest.mark.parametrize("narrow", [False, True])
+def test_generation_accepts_top_parameters_supplied_by_the_tool(
+    tmp_path: Path, *, narrow: bool
+) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "ip"
+    path = write_rtl_recipe(root, Ref("ip.fifo/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
+            "targets: {default: {filesets: [rtl], tops: [fifo]}}\n",
+            "fifo.sv": "module fifo #(parameter int WIDTH)(input [WIDTH-1:0] d); endmodule\n",
+            "unused.sv": "module unused; endmodule\n",
+        },
+    )
+    config = VectraConfig.model_validate({"single_unit": {"narrow": narrow}})
+    inputs = rtl.source_list(catalog, locked_recipe(catalog, path), config=config)
+    assert inputs.tops == ("fifo",)
+    assert len(inputs.files) == 2
+    with pytest.raises(InvalidPackage, match=r"Cannot elaborate RTL top 'fifo'.*parameters"):
+        validate_single_unit(inputs)
+
+
+def test_macro_benches_share_preprocessing_and_ordering(tmp_path: Path) -> None:
+    from pyslang.driver import Driver
+
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "ip"
+    path = write_rtl_recipe(root, Ref("ip.benches/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
+            "targets: {sim: {filesets: [rtl], tops: [one, two]}}\n",
+            "bench.sv": "`define TB(name) module name; endmodule\n`TB(one)\n`TB(two)\n",
+            "lib.sv": "package lib; endpackage\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    assert isinstance(recipe, RtlRecipe)
+    with patch("pyslang.driver.Driver", wraps=Driver) as driver:
+        benches = rtl.testbench_sources(catalog, recipe)
+    assert driver.call_count == 1
+    assert tuple(benches) == ("one", "two")
+    for top, inputs in benches.items():
+        assert inputs.tops == (top,)
+        assert inputs.files == (root / "lib.sv", root / "bench.sv")
+        assert not validate_single_unit(inputs).diagnostics
+
+
+def test_active_tops_belong_to_their_own_workspace_components(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    dependency = tmp_path / "dependency"
+    write_rtl_recipe(dependency, Ref("ip.lib/1.0"))
+    write_files(
+        dependency,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [lib.sv]}}\n"
+            "targets: {default: {filesets: [rtl], tops: [helper]}}\n",
+            "lib.sv": "`ifdef ENABLE\n"
+            "`define MAKE(name) module name; endmodule\n`MAKE(helper)\n`endif\n",
+        },
+    )
+    root = tmp_path / "ip"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires_packages = ("ip.lib/1.0",)\n')
+    manifest = (
+        "filesets: {rtl: {add: [top.sv]}}\n"
+        "targets: {default: {filesets: [rtl], defines: [ENABLE]}}\n"
+    )
+    write_files(
+        root, {"sources.yaml": manifest, "top.sv": "module main; helper inst(); endmodule\n"}
+    )
+    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace.add(dependency)
+    monkeypatch.chdir(workspace.path.parent)
+    recipe = locked_recipe(catalog, path)
+    inputs = rtl.source_list(catalog, recipe, "main")
+    assert not validate_single_unit(inputs).diagnostics
+    with pytest.raises(InvalidPackage, match=r"No RTL declarations for 'helper'.*ip\.top"):
+        validate_single_unit(replace(inputs, tops=("helper",)))
+    (root / "sources.yaml").write_text(
+        manifest.replace("top.sv", f"top.sv, {dependency / 'lib.sv'}")
+    )
+    assert rtl.source_list(catalog, recipe, "helper").tops == ("helper",)
+    (root / "sources.yaml").write_text(manifest.replace("ENABLE", "OFFLINE"))
+    with pytest.raises(InvalidPackage, match=r"No RTL declarations for 'helper'.*ip\.lib"):
+        rtl.source_list(catalog, recipe)

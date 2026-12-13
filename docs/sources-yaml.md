@@ -34,13 +34,22 @@ Vectra uses the component's complete `default` definition. If there is no
 `default` definition either, the component contributes no local inputs
 from the manifest. An unknown custom target is an error.
 
-When the selected target omits `tops`, Vectra uses the stems of selected
-HDL files matching `tb_*`, `*_tb`, or `tb` in File Sets with top discovery.
-The `testbench` File Set enables discovery by default. Other File Sets can
-enable it with `discover_tops: true`. Matching is case-insensitive, and each
-inferred top preserves the stem's original spelling. List tops explicitly
-when the names differ from the filenames. Use `tops: []` to disable discovery
-and supply a top when running a bench.
+When the target omits `tops`, Vectra discovers testbenches in the `testbench`
+File Set and other File Sets with `discover_tops: true`. By default, it
+matches `tb`, `tb_*` and `*_tb` against the filename without its directory or
+extension. Matching ignores case and preserves the spelling of the top.
+
+To replace the defaults, set `testbench_patterns` in the root `vectra.yaml`.
+This example finds `Bus_Test.sv` and `check01.v`. To keep the default
+patterns as well, include them in the list.
+
+```yaml
+testbench_patterns: ["*_test", "check??"]
+```
+
+An empty pattern list disables discovery for the whole run. Explicit
+`tops` take priority, including `tops: []` to disable it for one target.
+Use explicit tops when module names differ from filenames.
 
 ## Dependency targets
 
@@ -234,10 +243,12 @@ Declare design tops in `targets.<mode>.tops`. A hard macro or compiled memory
 publishes one logical design top across the resolved `synth`, `fpga`, and
 `verif` settings. Local simulation tops can be different. Libraries can omit
 tops. A positional top replaces the target's suggestions for that run.
-Vectra checks the selected roots with PySlang even when `ordering: none`.
-A top must be active under the selected defines, belong to the root component
-and be instantiable with default parameters. A declaration included by a
-local input counts as local.
+Vectra checks active module and program declarations after preprocessing
+and package ordering, including with `ordering: none`. Each selected top
+must belong to the component that selected it. An included or macro-generated
+declaration counts toward the input that introduced it. Source generation
+allows the tool to supply required parameters. The separate
+[validation step](single-unit.md#validate-a-list) needs parameter defaults.
 
 Use `vlibs` for instance lookup. To use a library model as a top, list
 the file explicitly in `add` and select the name in `tops`. Vectra never

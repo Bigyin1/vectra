@@ -22,7 +22,6 @@ if TYPE_CHECKING:
     from pyslang.driver import Driver
     from pyslang.syntax import SyntaxNode, SyntaxTree
 
-    from ....api.records import Ref
     from ....api.rtl import SourceList, _OmittedFileset
 
 
@@ -343,32 +342,24 @@ class CompiledInputs:
     buffers: list[BufferID]
     sources: SourceList
 
-    def validate_tops(self, root: Ref | None = None) -> None:
-        """Verify the active roots before collecting unrelated design diagnostics."""
-        local = (
-            set(self.sources.files)
-            if root is None
-            else {
-                path
-                for block in self.sources._order
-                if block.component == root
-                for path in block.files
-            }
-        )
-        active = set()
-        for instance in self.model.getRoot().topInstances:
-            location = self.location(instance.definition.location)
-            if location and location.owner in local:
-                active.add(instance.name)
-        missing = [name for name in self.sources.tops if name not in active]
-        if missing:
-            names = ", ".join(map(repr, missing))
-            component = f" of {root}" if root is not None else ""
-            raise InvalidPackage(
-                f"No RTL declarations for {names} usable as tops in target "
-                f"{self.sources.target!r}{component}. Check the selected files, defines and "
-                "parameter defaults. Tops must come from local inputs, outside vlibs."
-            )
+    def top_declarations(self, requested: set[str]) -> dict[str, set[Path]]:
+        """Index active module and program names by the input that introduced them."""
+        from pyslang.syntax import ModuleDeclarationSyntax, SyntaxKind
+
+        result: dict[str, set[Path]] = {}
+        for tree in self.model.getSyntaxTrees():
+            if tree.isLibraryUnit:
+                continue
+            for node in syntax_members(tree):
+                if not isinstance(node, ModuleDeclarationSyntax) or node.kind not in (
+                    SyntaxKind.ModuleDeclaration,
+                    SyntaxKind.ProgramDeclaration,
+                ):
+                    continue
+                token = node.header.name
+                if token.valueText in requested and (location := self.location(token.location)):
+                    result.setdefault(token.valueText, set()).add(location.owner)
+        return result
 
     @cached_property
     def missing(self) -> set[str]:
@@ -426,7 +417,7 @@ def require_top(sources: SourceList) -> None:
 
 def has_inputs(sources: SourceList) -> bool:
     """Allow empty library components, but require a design file for a selected top."""
-    if sources.tops and not sources.files:
+    if sources._has_selected_tops and not sources.files:
         raise InvalidPackage(
             f"No RTL inputs for target {sources.target!r}. A top requires HDL sources in add. "
             "Use vlibs only for instance lookup."

@@ -19,7 +19,9 @@ applies to the entire graph. Vectra ignores dependency `vectra.yaml` files.
 A package dependency cycle within a File Set stops sorting. Vectra makes
 one pass and warns if a move changes compiler settings, constants or active
 code, leaves an early package use or makes a macro undefined. The sorted
-list is still returned. Fully manual lists skip the sorter.
+list is still returned unless a selected top disappears. In that case,
+inspect the ordering warnings and any preprocessing errors. Fully manual
+lists skip the sorter.
 
 In Python, pass the root configuration explicitly when you need the original order.
 
@@ -77,7 +79,11 @@ Run [`check-single-unit`](cli.md#check-a-single-compilation-unit) for a strict
 check before narrowing. Both this command and `validate_single_unit(inputs)`
 require at least one selected top. Pass a name such as `check-single-unit soc`
 if the target provides none. Libraries without tops still support source
-generation and package sorting.
+generation and package sorting. Source generation only requires an active
+declaration for each requested top. Strict checks also elaborate the
+selected roots with parameter defaults. If a tool must supply a parameter
+value, use `compile-inputs` and pass the value to that tool. Narrowing
+keeps the original inputs when PySlang cannot elaborate a selected root.
 
 The check also covers manual order. For example, `defs.sv`
 must precede a file that imports `defs::*` or uses `defs::word_t`, even when

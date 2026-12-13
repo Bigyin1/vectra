@@ -15,6 +15,7 @@ from .snapshot import order_warnings
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
     from pyslang import Diagnostic, SourceLocation
 
@@ -154,3 +155,56 @@ def check_messages(
         if not item.isError() and item.code != Diags.DuplicateDefinition
     ]
     return (*_split_messages(compiled, errors), *_split_messages(compiled, warnings))
+
+
+def _owns_declaration(local: set[Path], owners: set[Path] | None) -> bool:
+    if not owners:
+        return False
+    if not owners.isdisjoint(local):
+        return True
+    # Flows may replace paths with symlinks before checking a prepared list.
+    resolved = {path.resolve() for path in owners}
+    return any(path.resolve() in resolved for path in local)
+
+
+def top_errors(compiled: CompiledInputs, *, strict: bool) -> tuple[str, ...]:
+    """Check active local declarations. Only explicit checks require elaborated roots."""
+    from ....api.rtl import _TopScope
+
+    sources = compiled.sources
+    scopes = sources._top_scopes or (_TopScope(None, sources.target, sources.files),)
+    requested = set(sources.tops)
+    for scope in scopes:
+        requested.update(scope.tops or ())
+    active = compiled.top_declarations(requested) if requested else {}
+    errors = []
+    for scope in scopes:
+        names = sources.tops if scope.tops is None else scope.tops
+        local = set(scope.files)
+        missing = [repr(name) for name in names if not _owns_declaration(local, active.get(name))]
+        if missing:
+            owner = f" of {scope.component}" if scope.component else ""
+            errors.append(
+                f"No RTL declarations for {', '.join(missing)} in target {scope.target!r}{owner}. "
+                "Check the selected files, includes and defines in sources.yaml. "
+                "Tops must come from local inputs, outside vlibs."
+            )
+    if strict and not errors:
+        roots = {instance.name for instance in compiled.model.getRoot().topInstances}
+        if invalid := [repr(name) for name in sources.tops if name not in roots]:
+            errors.append(
+                f"Cannot elaborate RTL top {', '.join(invalid)}. "
+                "Check for required parameters without defaults."
+            )
+    return tuple(errors)
+
+
+def parse_messages(compiled: CompiledInputs) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Preserve preprocessing and syntax failures without elaborating implicit roots."""
+    items = compiled.model.getParseDiagnostics()
+    errors = [item for item in items if item.isError()]
+    warnings = [item for item in items if not item.isError()]
+    return (
+        format_diagnostics(compiled.driver, errors, hints=_macro_hints(compiled, errors)),
+        format_diagnostics(compiled.driver, warnings),
+    )

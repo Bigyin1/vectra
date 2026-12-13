@@ -281,7 +281,10 @@ targets:
     )
     locked_recipe(catalog, recipe)
     config = project / "vectra.yaml"
-    config.write_text(f"single_unit: {{ordering: {ordering}}}\n")
+    config.write_text(
+        f"single_unit: {{ordering: {ordering}}}\n"
+        f"reports: {{directory: {tmp_path}, single_unit: true}}\n"
+    )
     app = typer.Typer()
 
     @app.callback()
@@ -299,6 +302,7 @@ targets:
     library = invoke("compile-inputs")
     assert library.exit_code == 0
     assert yaml.safe_load(library.stdout)["tops"] == []
+    assert yaml.safe_load((tmp_path / "single-unit.yaml").read_text())["diagnostics"] == []
     no_top = invoke("check-single-unit")
     assert no_top.exit_code == 1
     assert "requires a top" in no_top.stderr and "sources.yaml" in no_top.stderr
@@ -862,3 +866,42 @@ def test_check_reports_first_late_definition_after_package_sort(tmp_path: Path) 
     assert "earlier File Set" in result.stderr
     assert "a_macro.sv:1" in result.stderr and "a_macro.sv:3" not in result.stderr
     assert "words.sv" in result.stderr
+
+
+def test_custom_bench_patterns_match_cli_and_completion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    recipe = write_rtl_recipe(tmp_path, Ref("ip.top/1.0"))
+    write_files(
+        tmp_path,
+        {
+            "sources.yaml": "filesets: {testbench: {add: [tb]}}\n"
+            "targets: {sim: {filesets: [testbench]}, "
+            "fixed: {filesets: [testbench], tops: [tb_a]}}\n",
+            "tb/tb_a.sv": "module tb_a; endmodule\n",
+            "tb/Bus_Test.sv": "module Bus_Test; endmodule\n",
+            "tb/check01.v": "module check01; endmodule\n",
+            "vectra.yaml": "testbench_patterns: ['*_test', 'CHECK??']\n",
+            "custom.yaml": "testbench_patterns: ['check*']\n",
+        },
+    )
+    locked_recipe(catalog, recipe)
+    app = typer.Typer()
+
+    @app.callback()
+    def configure(settings: ConfigOption = None) -> None:
+        pass
+
+    add_compile_inputs_command(app, catalog_factory=lambda _: catalog)
+    command = ("compile-inputs", "-t", "sim")
+    for args, expected in (
+        (command, ["Bus_Test", "check01"]),
+        (("--config", "custom.yaml", *command), ["check01"]),
+        (("compile-inputs", "-t", "fixed"), ["tb_a"]),
+    ):
+        result = runner.invoke(app, args)
+        assert result.exit_code == 0, result.output
+        assert sorted(yaml.safe_load(result.stdout)["tops"]) == expected
+        assert _complete(app, (*args, "")) == expected
