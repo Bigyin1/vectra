@@ -66,14 +66,42 @@ Use explicit tops when module names differ from filenames.
 A component that falls back to `default` keeps forwarding the original
 mode from the table. For example, a dependency without `verif` uses its
 local `default` settings while still requesting `verif` from its dependencies.
-A selected target's `dependency_targets` overrides the table by direct
-dependency's Conan package name. In the example, `sim-trace` requests
+Use `dependency_targets` to override the table by Conan package name.
+In the example, `sim-trace` requests
 `trace-model` from `demo.irq-router` and `default` from other dependencies.
-Two different requests for the same dependency in one graph are an error.
-Conan resolves the package graph and options independently.
-
 Run `simulate -t sim-trace` to select this configuration. The short flag
 `-t` is an alias for `--target`.
+
+### Root overrides
+
+An explicit entry in the root's selected `dependency_targets` takes priority
+on every path to that package. The root can name direct or transitive RTL
+dependencies. Other components request targets for their direct dependencies.
+Without an explicit root entry, conflicting requests still fail. For example,
+writing `demo.stdlib: default` explicitly selects `default` for all consumers.
+Omitting the entry leaves the usual conflict check in place.
+
+```yaml
+targets:
+  synth:
+    filesets: [rtl]
+    dependency_targets:
+      demo.cpu: synth
+      demo.stdlib: fpga
+```
+
+Here Vectra selects `fpga` for `demo.stdlib` even if `demo.cpu` requests
+`synth`. If `demo.stdlib` lacks `fpga`, it uses its local `default` and
+still requests `fpga` downstream. The usual direct overrides apply there.
+
+Vectra warns about differing requests and records them in the
+[resolution reports](cli.md#resolution-reports), even when both names would
+resolve to the same local `default`. This difference alone does not establish
+a design incompatibility. Unknown packages and unknown selected custom targets
+still fail. An override cannot restore excluded macros or change Conan options
+or versions.
+
+## Source paths
 
 Sources and search paths can be overridden independently of the layout.
 

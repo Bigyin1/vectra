@@ -18,7 +18,7 @@ import yaml  # type: ignore[import-untyped]
 from ...api.config import LogLevel
 from ...api.errors import CatalogError, SingleUnitCheckError
 from ..timing import measure
-from .report import source_list_yaml
+from .report import source_list_yaml, target_overrides
 from .single_unit.diagnostics import RtlDiagnostic
 
 if TYPE_CHECKING:
@@ -338,7 +338,9 @@ def report_run(
     reports = config.reports
     directory = _directory(reports, bench)
     if reports.dependency_tree:
-        batch.write(directory / "dependency-tree.yaml", _tree(graph))
+        batch.write(
+            directory / "dependency-tree.yaml", {**_tree(graph), **target_overrides(inputs)}
+        )
     run = _Run(inputs)
     trace = Decisions() if reports.single_unit else None
     try:
@@ -359,6 +361,7 @@ def report_run(
                         else config.diagnostics.max_items,
                     ),
                     "target": inputs.target,
+                    **target_overrides(inputs),
                     "tops": list(inputs.tops),
                     "auto_incdirs": config.auto_incdirs,
                     "options": {

@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import yaml  # type: ignore[import-untyped]
 
 from tests.fixture_git import git_repository, git_upstream, write_files
 from tests.helpers import MANUAL_ORDER, locked_recipe, rtl_recipe, write_rtl_recipe
@@ -1721,6 +1722,119 @@ targets:
         assert sources.target == "default"
         assert sources.defines == ("TEST",)
         assert sources.tops == ("tb_top",)
+
+
+@pytest.fixture
+def shared_rtl(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Catalog, Path]:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    leaf = tmp_path / "leaf"
+    write_rtl_recipe(leaf, Ref("ip.leaf/1.0"))
+    write_files(
+        leaf,
+        {
+            "sources.yaml": """\
+filesets:
+  rtl: {add: [base.sv]}
+  board: {add: [board.sv]}
+targets:
+  default: {filesets: [rtl]}
+  fpga: {filesets: [board]}
+""",
+            "base.sv": "module leaf; endmodule\n",
+            "board.sv": "module leaf; endmodule\n",
+        },
+    )
+    workspace.add(leaf)
+    for name in ("left", "right"):
+        project = tmp_path / name
+        write_rtl_recipe(
+            project, Ref(f"ip.{name}/1.0"), '    requires_packages = ("ip.leaf/1.0",)\n'
+        )
+        workspace.add(project)
+    monkeypatch.chdir(workspace.path.parent)
+    return catalog, tmp_path / "root"
+
+
+@pytest.mark.parametrize("direct", [True, False])
+def test_explicit_root_target_overrides_shared_requests(
+    shared_rtl: tuple[Catalog, Path], caplog: pytest.LogCaptureFixture, *, direct: bool
+) -> None:
+    catalog, root = shared_rtl
+    deps: tuple[str, ...] = ("ip.left/1.0", "ip.right/1.0")
+    if direct:
+        deps += ("ip.leaf/1.0",)
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), f"    requires_packages = {deps!r}\n")
+    (root.parent / "left/sources.yaml").write_text(
+        "targets: {synth: {dependency_targets: {ip.leaf: custom}}}\n"
+    )
+    (root / "sources.yaml").write_text("targets: {synth: {dependency_targets: {ip.leaf: fpga}}}\n")
+    reports = root / "reports"
+    config = VectraConfig.model_validate(
+        {
+            "reports": {
+                "directory": reports,
+                "single_unit": True,
+                "compile_inputs": True,
+                "dependency_tree": True,
+            }
+        }
+    )
+    inputs = rtl.source_list(catalog, locked_recipe(catalog, path), target="synth", config=config)
+    assert inputs.files == (root.parent / "leaf/board.sv",)
+    assert "selects RTL target 'fpga' for ip.leaf/1.0" in caplog.text
+    for name in ("compile-inputs", "dependency-tree", "single-unit"):
+        data = yaml.safe_load((reports / f"{name}.yaml").read_text())
+        assert sorted(data["target_overrides"], key=lambda item: item["requested_by"]) == [
+            {
+                "component": "ip.leaf/1.0",
+                "requested_by": parent,
+                "requested": target,
+                "root_target": "fpga",
+                "selected": "fpga",
+            }
+            for parent, target in (("ip.left/1.0", "custom"), ("ip.right/1.0", "synth"))
+        ]
+
+
+def test_root_override_is_scoped_to_selected_target_and_preserves_fallback(
+    shared_rtl: tuple[Catalog, Path], caplog: pytest.LogCaptureFixture
+) -> None:
+    catalog, root = shared_rtl
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires_packages = ("ip.left/1.0",)\n')
+    (root / "sources.yaml").write_text("""\
+targets:
+  synth: {}
+  custom: {dependency_targets: {ip.left: synth, ip.leaf: verif}}
+  board: {dependency_targets: {ip.left: fpga}}
+""")
+    recipe = locked_recipe(catalog, path)
+    ordinary = rtl.source_list(catalog, recipe, target="synth")
+    assert ordinary.files == (root.parent / "leaf/base.sv",)
+    board = rtl.source_list(catalog, recipe, target="board")
+    assert board.files == (root.parent / "leaf/board.sv",)
+    assert "selects RTL target" not in caplog.text
+    fallback = rtl.source_list(catalog, recipe, target="custom")
+    assert fallback.files == ordinary.files
+    assert "selects RTL target 'verif' for ip.leaf/1.0 (selected 'default')" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("rule", "message"),
+    [
+        ("{ip.unknown: fpga}", "Unknown RTL dependencies"),
+        ("{ip.leaf: unknown}", "Unknown RTL target 'unknown'"),
+        ("true", "valid dictionary"),
+    ],
+)
+def test_invalid_root_dependency_target(
+    shared_rtl: tuple[Catalog, Path], rule: str, message: str
+) -> None:
+    catalog, root = shared_rtl
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires_packages = ("ip.left/1.0",)\n')
+    (root / "sources.yaml").write_text(f"targets:\n  synth:\n    dependency_targets: {rule}\n")
+    with pytest.raises(InvalidPackage, match=message):
+        rtl.source_list(catalog, locked_recipe(catalog, path), target="synth")
 
 
 def test_declared_targets_have_independent_settings() -> None:

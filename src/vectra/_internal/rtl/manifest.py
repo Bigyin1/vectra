@@ -146,7 +146,7 @@ class FileSet(FileSelection):
 
 
 class Target(BaseModel):
-    """File Sets, tool arguments, and target requests for direct RTL dependencies."""
+    """File Sets, tool arguments, and RTL dependency target requests."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
 

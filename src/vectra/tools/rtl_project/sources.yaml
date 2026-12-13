@@ -17,7 +17,8 @@ targets:
   # By default, lint, synth, fpga and verif request the same target from dependencies.
   # sim requests verif. Custom targets and default request default.
   # A missing standard target falls back to default locally but still forwards the request.
-  # Use dependency_targets to override the request for a direct dependency.
+  # An explicit dependency_targets entry in the root wins on every path to that
+  # package, including transitive dependencies. Reports list displaced requests.
   default:
     filesets: [rtl]
     # tops: [counter]
@@ -29,6 +30,7 @@ targets:
   #   defines: [SYNTHESIS]
   #   dependency_targets:
   #     demo.stdlib: default
+  #     demo.cells: fpga
 
   # Enable the testbench File Set above before using sim.
   # Omit tops to discover names using testbench_patterns.

@@ -16,7 +16,7 @@ from ...api._rtl_configuration import BuildContext, RtlTarget
 from ...api.errors import InvalidPackage
 from ...api.recipes import RtlRecipe
 from ...api.records import Record, Ref
-from ...api.rtl import SourceList, SourceOrderBlock, _OmittedFileset, _TopScope
+from ...api.rtl import SourceList, SourceOrderBlock, _OmittedFileset, _TargetOverride, _TopScope
 from ..dependency_graph import Graph
 from ..log_sections import section, source_location
 from .manifest import (
@@ -76,7 +76,14 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     )
     if sources.tops:
         log.info("Selected RTL tops: %s", ", ".join(sources.tops))
-    return replace(sources, timescale=config.timescale, single_unit=config.single_unit)
+    return replace(
+        sources,
+        timescale=config.timescale,
+        single_unit=config.single_unit,
+        _target_overrides=tuple(
+            item for selection in selections.values() for item in selection.overrides
+        ),
+    )
 
 
 def _select_components(
@@ -108,21 +115,44 @@ def _select_components(
                 f"Hard macro or compiled memory {graph.root_ref} fixes RTL top {root.fixed_top!r}"
             )
         root = replace(root, fixed_top=top)
+    root_targets = root.configuration.definition.dependency_targets
+    if root_targets:
+        _validate_root_targets(graph, root_targets, dependencies, exclude_macros=exclude_macros)
     return _select_sources(graph, materialized, root), macros
+
+
+def _validate_root_targets(
+    graph: Graph,
+    root_targets: Mapping[str, str],
+    dependencies: tuple[Record, ...],
+    *,
+    exclude_macros: bool,
+) -> None:
+    unknown = root_targets.keys() - {record.ref.package_name for record in dependencies}
+    if unknown and exclude_macros:
+        # A physical run may omit whole macro subtrees from the same manifest.
+        all_rtl, _ = _rtl_dependencies(graph, exclude_macros=False)
+        unknown.difference_update(record.ref.package_name for record in all_rtl)
+    if unknown:
+        names = ", ".join(sorted(unknown))
+        raise InvalidPackage(f"Unknown RTL dependencies of {graph.root_ref}: {names}")
 
 
 def _select_sources(
     graph: Graph, materialized: Mapping[Ref, Record], root: _SourceSelection
 ) -> dict[Ref, _SourceSelection]:
-    requests = {graph.root_ref: (root.configuration.name, graph.root_ref)}
+    root_targets = root.configuration.definition.dependency_targets
+    requests: defaultdict[Ref, dict[Ref, str]] = defaultdict(dict)
     selections = {}
     for ref in graph.consumers_first:
-        if ref not in requests:
+        if ref == graph.root_ref:
+            selected = root
+        elif ref in requests:
+            selected = _requested_sources(
+                graph, materialized[ref], requests[ref], root_targets.get(ref.package_name)
+            )
+        else:
             continue
-        target, _ = requests[ref]
-        selected = (
-            root if ref == graph.root_ref else _declared_sources(graph, materialized[ref], target)
-        )
         with section(
             log,
             "RTL component %s: root=%s requested=%s selected=%s dependency default=%s",
@@ -139,36 +169,62 @@ def _select_sources(
     return dict(reversed(selections.items()))
 
 
+def _requested_sources(
+    graph: Graph, record: Record, requests: Mapping[Ref, str], root_target: str | None
+) -> _SourceSelection:
+    """All consumers have submitted their requests before this component is visited."""
+    target = root_target or next(iter(requests.values()))
+    conflicts = [(ref, value) for ref, value in requests.items() if value != target]
+    if conflicts and root_target is None:
+        details = ", ".join(f"{ref} requests {value!r}" for ref, value in requests.items())
+        raise InvalidPackage(f"Conflicting RTL targets for {record.ref}: {details}")
+
+    selected = _declared_sources(graph, record, target)
+    if not conflicts:
+        return selected
+    local_target = selected.configuration.name
+    overrides = tuple(
+        _TargetOverride(str(record.ref), str(ref), value, target, local_target)
+        for ref, value in conflicts
+    )
+    for item in overrides:
+        log.warning(
+            "Root %s selects RTL target %r for %s (selected %r). %s requested %r.",
+            graph.root_ref,
+            target,
+            record.ref,
+            local_target,
+            item.requested_by,
+            item.requested,
+        )
+    return replace(selected, overrides=overrides)
+
+
 def _request_dependency_targets(
     graph: Graph,
     parent: Ref,
     selection: SelectedTarget,
-    requests: dict[Ref, tuple[str, Ref]],
+    requests: defaultdict[Ref, dict[Ref, str]],
     *,
     materialized: Mapping[Ref, Record],
 ) -> None:
     children = {record.ref.package_name: record.ref for record in _rtl_children(graph, parent)}
-    overrides = selection.definition.dependency_targets
-    if unknown := overrides.keys() - children.keys():
+    targets = selection.definition.dependency_targets
+    if parent != graph.root_ref and (unknown := targets.keys() - children.keys()):
         names = ", ".join(sorted(unknown))
         raise InvalidPackage(f"Unknown direct RTL dependencies of {parent}: {names}")
     for name, child in children.items():
         if child not in materialized:
             continue
-        requested = overrides.get(name, selection.dependency_default)
+        requested = targets.get(name, selection.dependency_default)
         log.debug(
             "RTL dependency %s -> %s: target=%s override=%s",
             parent,
             child,
             requested,
-            name in overrides,
+            name in targets,
         )
-        previous, requester = requests.setdefault(child, (requested, parent))
-        if previous != requested:
-            raise InvalidPackage(
-                f"Conflicting RTL targets for {child}: "
-                f"{requester} requests {previous!r}, {parent} requests {requested!r}"
-            )
+        requests[child][parent] = requested
 
 
 def _resolve_components(
@@ -391,6 +447,7 @@ class _SourceSelection:
     models: tuple[Path, ...]
     recipe: RtlRecipe | None
     fixed_top: str | None = None
+    overrides: tuple[_TargetOverride, ...] = ()
 
     @cached_property
     def configuration(self) -> SelectedTarget:

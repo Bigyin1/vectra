@@ -196,7 +196,7 @@
     },
     "Target": {
       "additionalProperties": false,
-      "description": "File Sets, tool arguments, and target requests for direct RTL dependencies.",
+      "description": "File Sets, tool arguments, and RTL dependency target requests.",
       "properties": {
         "filesets": {
           "items": {

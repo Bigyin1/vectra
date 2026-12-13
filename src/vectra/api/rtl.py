@@ -39,6 +39,15 @@ class SourceOrderBlock:
 
 
 @dataclass(frozen=True)
+class _TargetOverride:
+    component: str
+    requested_by: str
+    requested: str
+    root_target: str
+    selected: str
+
+
+@dataclass(frozen=True)
 class _OmittedFileset:
     """Available inputs of a File Set absent from the selected target."""
 
@@ -95,6 +104,9 @@ class SourceList:
     single_unit: bool = field(default=True, kw_only=True)
     tool_cwd: Path | None = field(default_factory=Path.cwd, kw_only=True)
     timescale: str | None = field(default=DEFAULT_TIMESCALE, kw_only=True)
+    _target_overrides: tuple[_TargetOverride, ...] = field(
+        default=(), repr=False, compare=False, kw_only=True
+    )
     _protected_inputs: frozenset[Path] = field(default_factory=frozenset, repr=False, kw_only=True)
     _library_owners: tuple[tuple[Path, Ref], ...] = field(default=(), repr=False, compare=False)
     _bench_tops: tuple[str, ...] = field(default=(), repr=False, compare=False, kw_only=True)

@@ -184,6 +184,12 @@ resolving inputs, using the existing Conan graph and PySlang results.
 | `dependency_tree` | `dependency-tree.yaml` | Root reference, package options and direct dependencies. Shared nodes appear once. |
 | `single_unit` | `single-unit.yaml` | File Sets, package moves, header lookups, diagnostics, narrowing statistics and timings. |
 
+When [an explicit root target](sources-yaml.md#root-overrides)
+replaces a request, `compile-inputs` and all three reports include
+`target_overrides`. Each entry identifies the `component`, the consumer
+(`requested_by`), its `requested` target, the `root_target` and the
+locally `selected` target after fallback.
+
 `reports.single_unit` controls the diagnostic report in either compilation mode.
 The report records `single_unit`, `ordering` and `narrow` under `options`.
 
