@@ -168,6 +168,56 @@ def test_single_unit_reports_macro_used_before_definition(tmp_path: Path) -> Non
     assert result.unused_files == result.unused_vlibs == ()
 
 
+@pytest.mark.parametrize("single_unit", [True, False])
+@pytest.mark.parametrize(
+    "monitor",
+    [
+        "checker monitor(input logic clk); assert property (@(posedge clk) 1); endchecker",
+        "module monitor(input logic clk); assert property (@(posedge clk) 1); endmodule",
+    ],
+)
+def test_narrow_preserves_bind_without_target_instances(
+    tmp_path: Path, monitor: str, *, single_unit: bool
+) -> None:
+    top = _write(tmp_path, "top.sv", "module top; endmodule")
+    dut = _write(tmp_path, "design.sv", "module dut; logic clk; endmodule")
+    checks = _write(tmp_path, "checks.sv", monitor)
+    binding = _write(tmp_path, "bind.sv", "bind dut monitor check_clk(.*);")
+    spare = _write(tmp_path, "spare.sv", "module spare; endmodule")
+    inputs = SourceList(
+        (top, dut, checks, binding, spare), "sim", tops=("top",), single_unit=single_unit
+    )
+
+    assert validate_single_unit(inputs) == SingleUnitReport(unused_files=(spare,))
+    assert narrow_single_unit(inputs).files == (top, dut, checks, binding)
+
+
+def test_narrow_keeps_nested_bind_and_ignores_instance_name_collisions(tmp_path: Path) -> None:
+    top = _write(tmp_path, "top.sv", "module top; dut u(); endmodule")
+    dut = _write(tmp_path, "dut.sv", "module dut; endmodule")
+    checks = _write(tmp_path, "checks.sv", "module monitor; endmodule")
+    binding = _write(tmp_path, "bind.sv", "module binder; bind top.u monitor m(); endmodule")
+    spare = _write(tmp_path, "spare.sv", "module u; endmodule")
+    inputs = SourceList((top, dut, checks, binding, spare), "sim", tops=("top",))
+
+    assert validate_single_unit(inputs) == SingleUnitReport(unused_files=(spare,))
+    assert narrow_single_unit(inputs).files == (top, dut, checks, binding)
+
+
+def test_narrow_uses_preprocessed_binds_and_keeps_target_library(tmp_path: Path) -> None:
+    top = _write(tmp_path, "top.sv", "module top; endmodule")
+    dut = _write(tmp_path, "lib.sv", "module dut; endmodule")
+    checks = _write(tmp_path, "checks.sv", "module monitor; endmodule")
+    binding = _write(tmp_path, "bind.sv", "`ifdef CHECKS\nbind `TARGET monitor m();\n`endif")
+    spare = _write(tmp_path, "spare.sv", "module spare; endmodule")
+    inputs = SourceList((top, checks, binding, spare), "sim", tops=("top",), vlibs=(dut,))
+
+    enabled = replace(inputs, defines=("CHECKS", "TARGET=dut"))
+    assert validate_single_unit(enabled) == SingleUnitReport(unused_files=(spare,))
+    assert narrow_single_unit(enabled) == replace(enabled, files=(top, checks, binding))
+    assert narrow_single_unit(inputs) == replace(inputs, files=(top, binding), vlibs=())
+
+
 def test_single_unit_reports_unused_modules_and_verilog_libraries(tmp_path: Path) -> None:
     top = _write(
         tmp_path,

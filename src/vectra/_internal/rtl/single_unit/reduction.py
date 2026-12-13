@@ -30,6 +30,7 @@ if TYPE_CHECKING:
 
     from pyslang import BufferID, SourceManager
     from pyslang.ast import Compilation
+    from pyslang.syntax import BindDirectiveSyntax
 
     from ....api.rtl import SourceList
     from .compiler import CompiledInputs
@@ -337,14 +338,36 @@ def _loaded_files(manager: SourceManager, buffers: list[BufferID]) -> tuple[set[
     return paths, keep
 
 
+def _referenced_modules(compilation: Compilation) -> set[Path]:
+    """A bind needs both declarations even if its target has no elaborated instances."""
+    from pyslang.syntax import HierarchyInstantiationSyntax, IdentifierNameSyntax, SyntaxKind
+
+    manager = compilation.sourceManager
+    keep: set[Path] = set()
+    bound: set[str] = set()
+
+    def record(node: BindDirectiveSyntax) -> None:
+        keep.add(manager.getFullPath(node.sourceRange.start.buffer))
+        # Hierarchical targets are instance paths, not definition names.
+        if isinstance(node.target, IdentifierNameSyntax):
+            bound.add(node.target.identifier.valueText)
+        if isinstance(node.instantiation, HierarchyInstantiationSyntax):
+            bound.add(node.instantiation.type.valueText)
+
+    for tree in compilation.getSyntaxTrees():
+        tree.root.visit(lookup_table={SyntaxKind.BindDirective: record})
+    keep.update(
+        manager.getFullPath(definition.location.buffer)
+        for definition in compilation.getDefinitions()
+        if definition.instanceCount > 0 or definition.name in bound
+    )
+    return keep
+
+
 def _unused_paths(compiled: CompiledInputs) -> tuple[set[Path], set[Path]]:
     manager: SourceManager = compiled.driver.sourceManager
     loaded, keep = _loaded_files(manager, compiled.buffers)
-    keep.update(
-        manager.getFullPath(definition.location.buffer)
-        for definition in compiled.model.getDefinitions()
-        if definition.instanceCount > 0
-    )
+    keep.update(_referenced_modules(compiled.model))
     return loaded, _module_only_files(compiled.model) - keep
 
 

@@ -117,9 +117,12 @@ still causes an error.
 ## Narrow a list
 
 Set `narrow: true` at the root to try removing unused
-module files, `vlibs` and `incdirs` for the selected tops. Vectra tracks active
-includes, including nested headers and headers used by libraries or omission
-checks. For implicit local lookups or includes skipped under a guard,
+module files, `vlibs` and `incdirs` for the selected tops. Vectra keeps the
+files containing a preprocessed `bind` directive, its target definition and
+the bound module or checker, even when the target has no instances.
+
+Vectra tracks active includes, including nested headers and headers used by
+libraries or omission checks. For implicit local lookups or includes skipped under a guard,
 Vectra keeps all matching directories. Retained directories keep their
 search order. A header listed in
 `add` remains a compilation input even if its directory leaves `incdirs`.
