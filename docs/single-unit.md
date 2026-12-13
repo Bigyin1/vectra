@@ -126,6 +126,12 @@ the bound module or checker, even when the target has no instances.
 It also preserves implementations declared by `extern module` and files
 containing user-defined primitives.
 
+If a selected component has [encrypted models](sources-yaml.md#encrypted-models),
+Vectra retains all its selected files, library paths and include directories,
+including discovered ones. Other components remain eligible for narrowing.
+A manually constructed `SourceList` with encrypted inputs lacks component
+boundaries, so Vectra skips unused-input analysis and narrowing for that list.
+
 Vectra tracks active includes, including nested headers and headers used by
 libraries or omission checks. For implicit local lookups or includes skipped under a guard,
 Vectra keeps all matching directories. Retained directories keep their

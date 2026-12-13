@@ -221,6 +221,8 @@ class _Run:
             "tool_cwd": str(self.inputs.tool_cwd) if self.inputs.tool_cwd else None,
             "defines": list(self.inputs.defines),
             "input_files": list(map(str, self.inputs.files)),
+            "encrypted_files": list(map(str, self.inputs.encrypted_files)),
+            "encrypted_vlibs": list(map(str, self.inputs.encrypted_vlibs)),
             "source_groups": _source_groups(self.inputs),
             "package_moves": trace.package_moves,
             "includes": trace.includes,

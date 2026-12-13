@@ -89,6 +89,12 @@ def _selector_key(selector: Selector) -> tuple[str, str]:
 class FileSet(FileSelection):
     """A named group of source files with optional configuration alternatives."""
 
+    encrypted: bool = Field(
+        default=False, description="Pass these sources and Verilog libraries only to the EDA tool."
+    )
+    modules: list[TopName] = Field(
+        default_factory=list, description="Additional module names provided by encrypted models."
+    )
     select: list[Selector] = Field(default_factory=list)
     discover_tops: bool | None = Field(
         default=None,
@@ -97,6 +103,8 @@ class FileSet(FileSelection):
 
     @model_validator(mode="after")
     def _check_select(self) -> Self:
+        if not self.encrypted and self.modules:
+            raise ValueError("modules requires encrypted: true")
         seen: set[tuple[str, str]] = set()
         for selector in self.select:
             kind, field = _selector_key(selector)
@@ -208,6 +216,8 @@ class SourcesManifest(BaseModel):
 
     def discovers_tops(self, name: str) -> bool:
         definition = self.filesets.get(name)
+        if definition is not None and definition.encrypted:
+            return False
         if definition is not None and definition.discover_tops is not None:
             return definition.discover_tops
         return name == "testbench"
@@ -246,6 +256,8 @@ class FileInputs:
     vlibs: tuple[Path, ...]
     add: tuple[str, ...]
     excluded_files: tuple[Path, ...] = ()
+    encrypted: bool = False
+    modules: tuple[str, ...] = ()
 
 
 def resolve_fileset(
@@ -268,18 +280,28 @@ def resolve_fileset(
     files = tuple(dict.fromkeys(_source_files(paths, additions, excluded)))
     include_lists = [item.incdirs for item in selected if item.incdirs is not None]
     incdirs = _include_dirs(paths, (path for group in include_lists for path in group))
-    library_entries = tuple(paths.matches(entry for item in selected for entry in item.vlibs))
-    libraries = tuple(dict.fromkeys(_library_paths(paths, library_entries, excluded)))
+    entries = tuple(paths.matches(entry for item in selected for entry in item.vlibs))
+    libraries = tuple(dict.fromkeys(_library_paths(paths, entries, excluded)))
     omitted: tuple[Path, ...] = ()
-    if excluded:
-        omitted = tuple(dict.fromkeys(_excluded_files(paths, additions, library_entries, excluded)))
-    return FileInputs(files, incdirs, libraries, add, omitted)
+    if excluded and not definition.encrypted:
+        omitted = tuple(dict.fromkeys(_excluded_files(paths, additions, entries, excluded)))
+    return FileInputs(
+        files,
+        incdirs,
+        libraries,
+        add,
+        omitted,
+        encrypted=definition.encrypted,
+        modules=tuple(definition.modules) if files or libraries else (),
+    )
 
 
 def unselected_inputs(
     paths: SourcePaths, definition: FileSet, cases: tuple[FileSelection, ...]
 ) -> tuple[Path, ...]:
     """Collect declarations that may explain intentionally missing modules."""
+    if definition.encrypted:
+        return ()
     selected = (definition, *cases)
     excluded = frozenset(
         Path(abspath(match.path))
@@ -339,7 +361,7 @@ def _source_files(
 def _excluded_files(
     paths: SourcePaths,
     additions: tuple[_PathMatch, ...],
-    libraries: tuple[_PathMatch, ...],
+    libraries: Iterable[_PathMatch],
     excluded: Set[Path],
 ) -> Iterable[Path]:
     library_files = (

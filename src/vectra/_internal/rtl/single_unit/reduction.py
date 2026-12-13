@@ -381,7 +381,7 @@ def _retry_candidates(
     def keep_consumer(node: SyntaxNode) -> None:
         keep.add(manager.getFullPath(node.sourceRange.start.buffer))
 
-    if any(path.is_dir() for path in compiled.sources.vlibs):
+    if any(path.is_dir() for path in compiled.sources._analysis_vlibs):
         references = {
             SyntaxKind.HierarchyInstantiation: keep_consumer,
             SyntaxKind.PackageImportItem: keep_consumer,
@@ -509,8 +509,11 @@ def _unused_incdirs(compiled: CompiledInputs) -> tuple[Path, ...]:
     roots = omitted.roots.copy()
     for tree in compiled.model.getSyntaxTrees():
         roots.update(include_roots(tree, compiled.driver.sourceManager, omitted.search_path))
+    protected = compiled.sources._protected_inputs.intersection(compiled.sources.incdirs)
+    roots.update(protected)
     if trace := decisions.get():
         trace.record_incdirs(omitted.directories, roots, omitted.roots)
+        trace.incdir_usage.update(dict.fromkeys(map(str, protected), "encrypted_component"))
     if None in roots:
         log.debug("Keeping all include directories because a header origin is uncertain")
         return ()
@@ -520,9 +523,14 @@ def _unused_incdirs(compiled: CompiledInputs) -> tuple[Path, ...]:
 def _unused_inputs(
     sources: SourceList, compiled: CompiledInputs
 ) -> tuple[SingleUnitReport, set[Path]]:
+    protected = sources._protected_inputs
+    if sources._has_encrypted_inputs and not protected:
+        # A standalone SourceList has no component boundaries.
+        return SingleUnitReport(unused_skipped_reason="encrypted_inputs"), set()
     loaded, candidates = _unused_paths(compiled)
-    files = {path: path.resolve() for path in sources.files}
-    libraries = {path: path.resolve() for path in sources.vlibs}
+    candidates.difference_update(protected)
+    files = {path: path.resolve() for path in sources._analysis_files}
+    libraries = {path: path.resolve() for path in sources._analysis_vlibs}
     # Slang may label a file found via -y as a design input. Only paths that
     # were not passed directly (as sources or -v) prove a search directory was used.
     searched = loaded - candidates - set(files.values()) - set(libraries.values())
@@ -537,8 +545,11 @@ def _unused_inputs(
         unused_vlibs=tuple(
             path
             for path, resolved in libraries.items()
-            if resolved in candidates
-            or (known_dirs and resolved.is_dir() and resolved not in used_dirs)
+            if path not in protected
+            and (
+                resolved in candidates
+                or (known_dirs and resolved.is_dir() and resolved not in used_dirs)
+            )
         ),
     )
     if log.isEnabledFor(logging.DEBUG):

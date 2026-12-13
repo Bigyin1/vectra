@@ -43,6 +43,8 @@ def _sortable_groups(sources: SourceList) -> dict[Path, int]:
     for index, group in enumerate(groups):
         if len(group.files) > 1:
             sortable.update(dict.fromkeys(group.files, index))
+    for path in sources.encrypted_files:
+        sortable.pop(path, None)
     return sortable
 
 
@@ -69,7 +71,9 @@ def _prepare_inputs(
     else:
         from .._internal.rtl.syntax import package_names
 
-        return replace(sources, package_files=tuple(p for p in sources.files if package_names(p)))
+        return replace(
+            sources, package_files=tuple(p for p in sources._analysis_files if package_names(p))
+        )
     return finish_check(sources, compiled, original, narrow=narrow, check_selection=check_selection)
 
 

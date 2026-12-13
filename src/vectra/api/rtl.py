@@ -7,6 +7,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
+from functools import cached_property
 from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING
@@ -71,6 +72,9 @@ class SourceList:
     The tool elaborates the requested ``tops``.
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
     ``vlibs`` lists library files and directories for module lookup in tool order.
+    ``encrypted_files`` and ``encrypted_vlibs`` stay in the tool inputs and skip analysis.
+    Hidden dependencies prevent narrowing in their component. Use ``blackboxes`` to declare
+    the module names that the EDA tool will supply.
     Single-unit resolution records explicit exclusions in ``excluded_files``,
     unselected File Sets, and known black boxes for validation.
     """
@@ -86,15 +90,75 @@ class SourceList:
     vlibs: tuple[Path, ...] = ()
     excluded_files: tuple[Path, ...] = ()
     blackboxes: tuple[str, ...] = ()
+    encrypted_files: tuple[Path, ...] = field(default=(), kw_only=True)
+    encrypted_vlibs: tuple[Path, ...] = field(default=(), kw_only=True)
     single_unit: bool = field(default=True, kw_only=True)
     tool_cwd: Path | None = field(default_factory=Path.cwd, kw_only=True)
     timescale: str | None = field(default=DEFAULT_TIMESCALE, kw_only=True)
+    _protected_inputs: frozenset[Path] = field(default_factory=frozenset, repr=False, kw_only=True)
     _library_owners: tuple[tuple[Path, Ref], ...] = field(default=(), repr=False, compare=False)
     _bench_tops: tuple[str, ...] = field(default=(), repr=False, compare=False, kw_only=True)
     _top_scopes: tuple[_TopScope, ...] = field(default=(), repr=False, compare=False)
     _order_warnings: tuple[RtlDiagnostic, ...] = field(default=(), repr=False, compare=False)
     _order: tuple[SourceOrderBlock, ...] = field(default=(), repr=False, compare=False)
     _omitted_filesets: tuple[_OmittedFileset, ...] = field(default=(), repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        if not self._has_encrypted_inputs:
+            return
+        if extra := set(self.encrypted_files).difference(self.files):
+            raise InvalidPackage(f"Encrypted file is missing from files: {min(extra)}")
+        if extra := set(self.encrypted_vlibs).difference(self.vlibs):
+            raise InvalidPackage(f"Encrypted library is missing from vlibs: {min(extra)}")
+        if conflict := next(filter(self._is_encrypted, self._analysis_files), None):
+            raise InvalidPackage(f"Encrypted library also selected by ordinary add: {conflict}")
+        self._check_library_overlap()
+
+    def _check_library_overlap(self) -> None:
+        visible = set(self._analysis_vlibs)
+        for path in (*self.encrypted_files, *self.encrypted_vlibs):
+            if path.parent in visible and path.is_file():
+                raise InvalidPackage(
+                    f"Encrypted file {path} is visible via library directory {path.parent}. "
+                    "Mark its File Set encrypted or list the other files individually."
+                )
+
+    @property
+    def _has_encrypted_inputs(self) -> bool:
+        return bool(self.encrypted_files or self.encrypted_vlibs)
+
+    @cached_property
+    def _encrypted_roots(self) -> frozenset[tuple[str, ...]]:
+        return frozenset(
+            path.absolute().parts for path in (*self.encrypted_files, *self.encrypted_vlibs)
+        )
+
+    def _is_encrypted(self, path: Path) -> bool:
+        """Check resolved input paths without opening or walking a vendor library."""
+        if not self._has_encrypted_inputs:
+            return False
+        parts = path.absolute().parts
+        roots = self._encrypted_roots
+        return any(parts[:size] in roots for size in range(len(parts), 0, -1))
+
+    @cached_property
+    def _analysis_files(self) -> tuple[Path, ...]:
+        if not self.encrypted_files:
+            return self.files
+        hidden = set(self.encrypted_files)
+        return tuple(path for path in self.files if path not in hidden)
+
+    @cached_property
+    def _analysis_vlibs(self) -> tuple[Path, ...]:
+        if not self._has_encrypted_inputs:
+            return self.vlibs
+        return tuple(path for path in self.vlibs if not self._is_encrypted(path))
+
+    @cached_property
+    def _analysis_incdirs(self) -> tuple[Path, ...]:
+        if not self._has_encrypted_inputs:
+            return self.incdirs
+        return tuple(path for path in self.incdirs if not self._is_encrypted(path))
 
     @property
     def _has_selected_tops(self) -> bool:

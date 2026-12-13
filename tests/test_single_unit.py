@@ -34,6 +34,73 @@ def _write(root: Path, name: str, text: str) -> Path:
     return path
 
 
+def test_encrypted_libraries_skip_both_driver_flags_and_keep_unknown_errors(tmp_path: Path) -> None:
+    top = _write(tmp_path, "top.sv", "module top; secret a(); hidden b(); typo c(); endmodule")
+    package = _write(tmp_path, "pkg.sv", "package pkg; endpackage")
+    model = _write(tmp_path, "secret.v", "module secret; int a = ; endmodule")
+    directory = _write(tmp_path, "models/hidden.v", "module hidden; int a = ; endmodule").parent
+    libraries = (model, directory)
+    sources = SourceList(
+        (top, package),
+        "sim",
+        tops=("top",),
+        vlibs=libraries,
+        encrypted_vlibs=libraries,
+        blackboxes=("secret", "hidden"),
+    )
+    ordered = sort_packages(sources, narrow=True)
+    assert ordered.files == (package, top)
+    assert ordered.vlibs == libraries
+    assert compile_sources(ordered).missing == {"secret", "hidden", "typo"}
+    errors = validate_single_unit(ordered).diagnostics
+    assert len(errors) == 1 and "typo" in errors[0]
+    complete = replace(ordered, blackboxes=(*ordered.blackboxes, "typo"))
+    assert validate_single_unit(complete).unused_skipped_reason == "encrypted_inputs"
+    assert narrow_single_unit(complete) == complete
+
+
+def test_encrypted_tree_is_skipped_during_library_and_omission_lookups(tmp_path: Path) -> None:
+    from pyslang.syntax import SyntaxTree
+
+    top = _write(tmp_path, "top.sv", "module top; secret a(); hidden b(); omitted c(); endmodule")
+    library = tmp_path / "encrypted"
+    model = _write(library, "bundle/secret.v", "module secret; endmodule")
+    cell = _write(library, "cells/hidden.v", "module hidden; endmodule")
+    excluded = _write(library, "excluded.v", "module omitted; endmodule")
+    ordinary = _write(tmp_path, "other.v", "module omitted; endmodule")
+    sources = SourceList(
+        (top,),
+        "sim",
+        tops=("top",),
+        vlibs=(library, model, cell.parent),
+        encrypted_vlibs=(library,),
+        excluded_files=(excluded,),
+        _omitted_filesets=(_OmittedFileset(Ref("ip.top/1.0"), "models", (ordinary, model, cell)),),
+    )
+    with patch.object(SyntaxTree, "fromFile", wraps=SyntaxTree.fromFile) as reader:
+        result = validate_single_unit(sources)
+    assert [call.args[0] for call in reader.call_args_list] == [str(ordinary)]
+    assert [item.code for item in result.issues] == ["UnknownModule", "UnknownModule"]
+    with pytest.raises(InvalidPackage, match="also selected by ordinary add"):
+        replace(sources, files=(top, model))
+
+
+def test_encrypted_model_cannot_also_be_an_ordinary_input(tmp_path: Path) -> None:
+    model = _write(tmp_path, "vendor/model.v", "")
+    with pytest.raises(InvalidPackage, match="missing from files"):
+        SourceList((), "sim", encrypted_files=(model,))
+    with pytest.raises(InvalidPackage, match="missing from vlibs"):
+        SourceList((), "sim", encrypted_vlibs=(model,))
+    with pytest.raises(InvalidPackage, match="also selected by ordinary add"):
+        SourceList((model,), "sim", vlibs=(model,), encrypted_vlibs=(model,))
+    with pytest.raises(InvalidPackage, match="visible via library directory"):
+        SourceList((), "sim", vlibs=(model, model.parent), encrypted_vlibs=(model,))
+    with pytest.raises(InvalidPackage, match="visible via library directory"):
+        SourceList((model,), "sim", vlibs=(model.parent,), encrypted_files=(model,))
+    with pytest.raises(InvalidPackage, match="unencrypted RTL source"):
+        validate_single_unit(SourceList((model,), "sim", tops=("model",), encrypted_files=(model,)))
+
+
 def test_default_timescale_preserves_explicit_scales_and_errors(tmp_path: Path) -> None:
     pkg = _write(tmp_path, "types.sv", "package types; endpackage")
     top = _write(tmp_path, "top.sv", "`timescale 10ns/1ns\nmodule top; endmodule")

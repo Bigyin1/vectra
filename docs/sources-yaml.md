@@ -115,6 +115,39 @@ from matching cases. To exclude specific library files, list files or a glob
 such as `vendor/*.v`. When a directory is passed as one entry, the EDA tool
 searches that entire directory.
 
+### Encrypted models
+
+Put encrypted sources and libraries in their own File Set. The flag applies
+to all selected `add` and `vlibs` paths, including those from `select` cases.
+
+```yaml
+filesets:
+  rtl:
+    add: [top.sv]
+  cells:
+    encrypted: true
+    add: [vendor/secure.sv]
+    vlibs: [vendor/bundle.v, vendor/models]
+    modules: [secure_cell]  # optional
+targets:
+  default: {filesets: [rtl, cells], tops: [top]}
+```
+
+The tool receives the original sources, library files (`-v`) and library
+directories (`-y`). Vectra expands paths without parsing encrypted models
+and omits them from PySlang. Keep the top in readable RTL. Avoid textually
+including encrypted files from readable code, since an explicit
+`` `include `` can bypass input filtering.
+
+Use `modules` only for names the selected models actually provide. PySlang
+checks skip missing definitions for those names but cannot check their ports
+or parameters. Leaving the list empty keeps unknown-module errors visible.
+Vectra never guesses module names from filenames.
+
+[Narrowing](single-unit.md#narrow-a-list) retains all inputs of the component
+that supplies encrypted models. Disable narrowing if those models reference
+other components whose inputs might otherwise be removed.
+
 ## Conan options and build context
 
 A configurable CPU can declare an option on its Conan recipe.
@@ -254,6 +287,6 @@ declaration counts toward the input that introduced it. Source generation
 allows the tool to supply required parameters. The separate
 [validation step](single-unit.md#validate-a-list) needs parameter defaults.
 
-Use `vlibs` for instance lookup. To use a library model as a top, list
+Use `vlibs` for instance lookup. To use a readable library model as a top, list
 the file explicitly in `add` and select the name in `tops`. Vectra never
 searches `vlibs` to locate a top.

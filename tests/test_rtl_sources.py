@@ -377,6 +377,156 @@ def test_sorting_in_a_workspace_keeps_each_dependency_together(
     )
 
 
+def test_encrypted_filesets_protect_only_the_owning_component(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    tech = tmp_path / "tech"
+    root = tmp_path / "project"
+    write_rtl_recipe(tech, Ref("ip.tech/1.0"))
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires_packages = ("ip.tech/1.0",)\n')
+    write_files(
+        tech,
+        {
+            "sources.yaml": """\
+filesets:
+  cells:
+    add: [helper.sv]
+    incdirs: [explicit]
+    vlibs: [open.v]
+  secure:
+    encrypted: true
+    modules: [secure, memory]
+    select:
+      - context: eda_vendor
+        cases:
+          cadence:
+            add: [secure.v, excluded.v]
+            vlibs: [encrypted]
+            exclude: [excluded.v]
+  helpers: {vlibs: [helpers]}
+targets: {default: {filesets: [cells, secure, helpers]}}
+""",
+            "helper.sv": "module helper; endmodule\n",
+            "explicit/params.vh": "",
+            "discovered/defs.svh": "",
+            "open.v": "module open_cell; endmodule\n",
+            "helpers/extra.v": "module extra; endmodule\n",
+            "secure.v": "module secure; int x = ; endmodule\n",
+            "encrypted/memory.v": "module memory; int y = ; endmodule\n",
+            "excluded.v": "",
+        },
+    )
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets: {rtl: {add: ['*.sv'], vlibs: [unused.v]}}
+targets: {default: {filesets: [rtl], tops: [top]}}
+""",
+            "top.sv": "module top; secure a(); memory b(); endmodule\n",
+            "unused.sv": "module unused; endmodule\n",
+            "unused.v": "module unused_cell; endmodule\n",
+            "unused/defs.svh": "",
+        },
+    )
+    workspace.add(tech)
+    monkeypatch.chdir(workspace.path.parent)
+    inputs = rtl.source_list(
+        catalog,
+        locked_recipe(catalog, path),
+        context=rtl.BuildContext(eda_vendor="cadence"),
+        config=VectraConfig.model_validate({"narrow": True, "auto_incdirs": True}),
+    )
+    assert inputs.files == (tech / "helper.sv", tech / "secure.v", root / "top.sv")
+    assert inputs.vlibs == tuple(tech / p for p in ("open.v", "encrypted", "helpers"))
+    assert inputs.encrypted_files == (tech / "secure.v",)
+    assert inputs.encrypted_vlibs == (tech / "encrypted",)
+    assert inputs.incdirs == (tech / "explicit", tech / "discovered")
+    assert inputs.blackboxes == ("secure", "memory")
+    assert not validate_single_unit(inputs).diagnostics
+
+
+def test_narrowing_never_loads_encrypted_models_without_module_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyslang.driver import Driver
+
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    tech = tmp_path / "tech"
+    root = tmp_path / "project"
+    write_rtl_recipe(tech, Ref("ip.tech/1.0"))
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires_packages = ("ip.tech/1.0",)\n')
+    write_files(
+        tech,
+        {
+            "sources.yaml": """\
+filesets:
+  rtl:
+    encrypted: true
+    add: [secure.v]
+    vlibs: [bundle.v, encrypted]
+  models: {add: [encrypted]}
+targets: {default: {filesets: [rtl]}}
+""",
+            "bundle.v": "module bundle; endmodule\n",
+            "secure.v": "module secure; endmodule\n",
+            "encrypted/memory.v": "module memory; endmodule\n",
+            "encrypted/defs.svh": "",
+        },
+    )
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets: {rtl: {add: ['*.sv']}}
+targets: {default: {filesets: [rtl], tops: [top]}}
+""",
+            "types.sv": "package types; endpackage\n",
+            "top.sv": '`include "defs.svh"\nmodule top; secure a(); memory b(); endmodule\n',
+            "unused.sv": "module unused; endmodule\n",
+            "public/defs.svh": "",
+        },
+    )
+    workspace.add(tech)
+    monkeypatch.chdir(workspace.path.parent)
+    recipe = locked_recipe(catalog, path)
+    protected = (
+        tech / "bundle.v",
+        tech / "secure.v",
+        tech / "encrypted/memory.v",
+        tech / "encrypted/defs.svh",
+    )
+    drivers: list[Driver] = []
+
+    def track_driver() -> Driver:
+        driver = Driver()
+        drivers.append(driver)
+        return driver
+
+    with (
+        patch("pyslang.driver.Driver", track_driver),
+        patch.object(Path, "open", autospec=True, side_effect=Path.open) as opened,
+    ):
+        inputs = rtl.source_list(
+            catalog, recipe, config=VectraConfig(narrow=True, auto_incdirs=True)
+        )
+        report = validate_single_unit(inputs)
+    assert inputs.files == (tech / "secure.v", root / "types.sv", root / "top.sv")
+    assert inputs.encrypted_files == (tech / "secure.v",)
+    assert inputs.vlibs == inputs.encrypted_vlibs == (tech / "bundle.v", tech / "encrypted")
+    assert inputs.blackboxes == ()
+    assert inputs.incdirs == (tech / "encrypted", root / "public")
+    assert [issue.code for issue in report.issues] == ["UnknownModule", "UnknownModule"]
+    assert not any(call.args[0] in protected for call in opened.call_args_list)
+    assert drivers
+    for driver in drivers:
+        assert driver.sourceManager.isCached(str(root / "public/defs.svh"))
+        assert not any(driver.sourceManager.isCached(str(path)) for path in protected)
+
+
 def test_undeclared_filesets_do_not_search_project_directories(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
@@ -1241,6 +1391,69 @@ targets:
 
     assert generic.vlibs == (root / "vendor/search", root / "vendor/common.v")
     assert cadence.vlibs == (root / "vendor/search", root / "vendor/cadence/cell.v")
+
+
+def test_encrypted_directory_and_glob_respect_exclusions_in_manual_order(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets:
+  closed:
+    encrypted: true
+    add: [vendor]
+    vlibs: ['libs/*.v']
+    exclude: [vendor/drop.v, libs/drop.v]
+  clear: {add: [public.sv]}
+targets:
+  default: {filesets: [closed, clear]}
+  synth: {filesets: [closed]}
+""",
+            "vendor/keep.v": "package hidden; endpackage",
+            "vendor/drop.v": "",
+            "libs/keep.v": "",
+            "libs/drop.v": "",
+            "public.sv": "package visible; endpackage",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    inputs = rtl.source_list(catalog, recipe, config=MANUAL_ORDER)
+    assert inputs.package_files == (root / "public.sv",)
+    closed = rtl.source_list(catalog, recipe, target="synth")
+    assert closed.files == inputs.encrypted_files == (root / "vendor/keep.v",)
+    assert closed.vlibs == inputs.encrypted_vlibs == (root / "libs/keep.v",)
+
+
+def test_unselected_encrypted_models_are_never_inspected(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets:
+  rtl: {add: [top.sv]}
+  vendor: {encrypted: true, add: [cell.v], modules: [vendor_cell]}
+targets: {default: {filesets: [rtl], tops: [top]}}
+""",
+            "cell.v": "module vendor_cell; endmodule",
+            "top.sv": "module top; vendor_cell a(); endmodule\n",
+        },
+    )
+    inputs = rtl.source_list(catalog, locked_recipe(catalog, path))
+    assert not inputs.encrypted_files
+    assert not inputs.blackboxes
+    assert [issue.code for issue in validate_single_unit(inputs).issues] == ["UnknownModule"]
+
+
+def test_modules_require_an_encrypted_fileset(tmp_path: Path) -> None:
+    (tmp_path / "sources.yaml").write_text("filesets: {rtl: {modules: [secret]}}")
+    with pytest.raises(InvalidPackage, match="modules requires encrypted: true"):
+        SourcesManifest.load(tmp_path)
 
 
 def test_sources_schema_matches_manifest() -> None:

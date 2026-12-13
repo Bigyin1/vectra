@@ -148,6 +148,21 @@
           "title": "Vlibs",
           "type": "array"
         },
+        "encrypted": {
+          "default": false,
+          "description": "Pass these sources and Verilog libraries only to the EDA tool.",
+          "title": "Encrypted",
+          "type": "boolean"
+        },
+        "modules": {
+          "description": "Additional module names provided by encrypted models.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Modules",
+          "type": "array"
+        },
         "select": {
           "items": {
             "anyOf": [
