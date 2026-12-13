@@ -265,7 +265,7 @@ def test_flow_can_register_a_standalone_single_unit_check(
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = write_rtl_recipe(project, Ref("ip.top/1.0"))
     inputs = ["macros.sv", "top.sv"] if valid else ["top.sv", "macros.sv"]
-    rtl = {"add": [*inputs, "unused.sv"]}
+    rtl = {"add": [*inputs, "unused.sv"], "incdirs": ["headers"]}
     if excluded:
         rtl["add"].append("omitted.sv")
         rtl["exclude"] = ["omitted.sv"]
@@ -285,6 +285,7 @@ def test_flow_can_register_a_standalone_single_unit_check(
             ),
             "unused.sv": "module unused; endmodule\n",
             "omitted.sv": "module intentionally_omitted; endmodule\n",
+            "headers/debug.vh": "`define DEBUG\n",
         },
     )
     locked_recipe(catalog, recipe)
@@ -297,6 +298,7 @@ def test_flow_can_register_a_standalone_single_unit_check(
         assert result.exit_code == 0, (result.stderr, result.exception)
         assert "Single-unit compilation passed" in result.stdout
         assert f"Unused source: {project / 'unused.sv'}" in result.stdout
+        assert f"Unused include directory: {project / 'headers'}" in result.stdout
         assert "omitted.sv" not in result.stdout
     else:
         assert result.exit_code == 1, (result.stderr, result.exception)

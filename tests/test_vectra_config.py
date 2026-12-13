@@ -40,7 +40,7 @@ def test_reports_follow_the_actual_compilation(tmp_path: Path) -> None:
         {
             "sources.yaml": """\
 filesets:
-  rtl: {add: [rtl], vlibs: [lib]}
+  rtl: {add: [rtl], vlibs: [lib], incdirs: [extra]}
   models: {add: [models]}
 targets:
   synth: {filesets: [rtl], tops: [top]}
@@ -50,6 +50,7 @@ targets:
             "rtl/words.sv": "package words; typedef int word_t; endpackage\n",
             "models/gate.sv": "module cell_model; endmodule\n",
             "lib/spare.sv": "module spare; endmodule\n",
+            "extra/unused.svh": "`define UNUSED\n",
         },
     )
     catalog = Catalog(configured_home(tmp_path / "conan"))
@@ -87,6 +88,8 @@ targets:
     assert unit["suppressed_modules"]["cell_model"].endswith("/models")
     assert unit["removed_files"] == [str(root / "rtl/unused.sv")]
     assert unit["removed_vlibs"] == [str(root / "lib")]
+    assert unit["unused_incdirs"] == unit["removed_incdirs"] == [str(root / "extra")]
+    assert inputs["incdirs"] == list(sources.incdirs) == []
 
 
 def test_limits_only_shorten_displayed_errors(tmp_path: Path) -> None:

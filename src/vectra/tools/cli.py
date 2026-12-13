@@ -384,10 +384,13 @@ def _report_single_unit(report: SingleUnitReport) -> None:
     if report.diagnostics:
         return
     typer.echo("Single-unit compilation passed")
-    for path in report.unused_files:
-        typer.echo(f"Unused source: {source_location(path)}")
-    for path in report.unused_vlibs:
-        typer.echo(f"Unused Verilog library: {source_location(path)}")
+    for label, paths in (
+        ("source", report.unused_files),
+        ("Verilog library", report.unused_vlibs),
+        ("include directory", report.unused_incdirs),
+    ):
+        for path in paths:
+            typer.echo(f"Unused {label}: {source_location(path)}")
 
 
 def add_tree_command(

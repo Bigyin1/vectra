@@ -84,12 +84,14 @@ class _Run:
             "reduction_fallback": trace.reduction_fallback,
             "unused_files": list(map(str, report.unused_files)) if report else [],
             "unused_vlibs": list(map(str, report.unused_vlibs)) if report else [],
+            "unused_incdirs": list(map(str, report.unused_incdirs)) if report else [],
         }
         if self.output is not None:
             data.update(
                 output_files=list(map(str, self.output.files)),
                 removed_files=_difference(self.inputs.files, self.output.files),
                 removed_vlibs=_difference(self.inputs.vlibs, self.output.vlibs),
+                removed_incdirs=_difference(self.inputs.incdirs, self.output.incdirs),
             )
         return data
 

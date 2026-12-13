@@ -166,7 +166,7 @@ resolving inputs, using the existing Conan graph and PySlang results.
 |---|---|---|
 | `compile_inputs` | `compile-inputs.yaml` | Prepared tool inputs in the same format as `compile-inputs`. |
 | `dependency_tree` | `dependency-tree.yaml` | Root reference, package options and direct dependencies. Shared nodes appear once. |
-| `single_unit` | `single-unit.yaml` | Status, ordering options, input and output order, package constraints, order warnings, removed files and libraries, suppressed modules, diagnostics and preparation time. |
+| `single_unit` | `single-unit.yaml` | Status, ordering options, input and output order, package constraints, order warnings, removed files, libraries and include directories, suppressed modules, diagnostics and preparation time. |
 
 Vectra creates `reports.directory` (default `.vectra/reports`) on demand.
 Each call replaces the selected reports. A single call resolving multiple
@@ -178,7 +178,9 @@ PySlang produced no diagnostics. Only a successful `check-single-unit`
 records `passed`. A failed check records `failed` and preserves the list for
 inspection. The report separates `order_errors`, `design_errors`,
 `order_warnings` and `design_warnings`. It lists unused candidates in
-`unused_files` and `unused_vlibs` when available.
+`unused_files`, `unused_vlibs` and `unused_incdirs` when available.
+`removed_files`, `removed_vlibs` and `removed_incdirs` show what narrowing
+actually removed.
 When ordering itself fails, `compile-inputs.yaml` instead contains a failed
 status and diagnostics. Failures before input resolution completes, such
 as a missing Conan dependency, leave previous reports untouched. Check

@@ -46,7 +46,8 @@ groups file-order and input problems separately from design diagnostics.
 In Python, `report = validate_single_unit(inputs)` checks the supplied order.
 Inspect `report.order_errors`, `report.design_errors`, `report.order_warnings`
 and `report.design_warnings`. `report.diagnostics` combines both error groups.
-`report.unused_files` and `report.unused_vlibs` list candidates for the selected tops.
+`report.unused_files`, `report.unused_vlibs` and `report.unused_incdirs` list
+candidates for the selected tops.
 
 A missing module is allowed if it is a known black box or belongs to an
 unselected File Set. Explicitly excluding a required module with `exclude`
@@ -55,5 +56,8 @@ still causes an error.
 ## Narrow a list
 
 Set `single_unit: {narrow: true}` at the root to try removing unused
-module files and `vlibs` for the selected tops. Vectra keeps the full list
-if it cannot verify that the design and compiler errors stay the same.
+module files, `vlibs` and `incdirs` for the selected tops. Vectra tracks active
+includes, including nested headers and headers used by libraries or omission
+checks. Retained directories keep their search order. A header listed in
+`add` remains a compilation input even if its directory leaves `incdirs`.
+Vectra keeps the full list if a trial compilation changes the design or errors.

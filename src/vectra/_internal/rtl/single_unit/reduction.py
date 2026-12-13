@@ -17,6 +17,7 @@ from .compiler import (
     compilation_errors,
     compile_sources,
     has_inputs,
+    include_roots,
     raw_errors,
     syntax_members,
 )
@@ -47,6 +48,7 @@ class SingleUnitReport:
     design_warnings: tuple[str, ...] = ()
     unused_files: tuple[Path, ...] = ()
     unused_vlibs: tuple[Path, ...] = ()
+    unused_incdirs: tuple[Path, ...] = ()
 
     @property
     def diagnostics(self) -> tuple[str, ...]:
@@ -86,7 +88,7 @@ def _validate(
 ) -> SingleUnitReport:
     from .check import check_messages
 
-    inputs, design, input_warnings, design_warnings = check_messages(compiled, sources)
+    inputs, design, input_warnings, design_warnings = check_messages(compiled)
     errors = early + inputs
     summary = SingleUnitReport() if errors or design else _unused_report(sources, compiled)
     return replace(
@@ -127,7 +129,7 @@ def _diagnose(
     if check or decisions.get():
         deliver_report(sources, _validate(sources, compiled, early))
     elif log.isEnabledFor(logging.DEBUG):
-        compilation_errors(compiled, sources)
+        compilation_errors(compiled)
     return sources
 
 
@@ -166,7 +168,7 @@ def finish_check(
 def _unused_report(sources: SourceList, compiled: CompiledInputs) -> SingleUnitReport:
     if not sources.tops:
         return SingleUnitReport()
-    return _unused_inputs(sources, *_unused_paths(compiled))
+    return _unused_inputs(sources, compiled)[0]
 
 
 def _narrow_checked(sources: SourceList, compiled: CompiledInputs) -> SourceList:
@@ -178,13 +180,16 @@ def _narrow_checked(sources: SourceList, compiled: CompiledInputs) -> SourceList
     roots = compiled.model.getRoot().topInstances
     if not set(sources.tops).issubset(instance.name for instance in roots):
         return sources
-    loaded, unused = _unused_paths(compiled)
-    report = _unused_inputs(sources, loaded, unused)
-    if not report.unused_files and not report.unused_vlibs:
+    report, unused = _unused_inputs(sources, compiled)
+    if not (report.unused_files or report.unused_vlibs or report.unused_incdirs):
         return sources
     reduced = _without_unused(sources, report)
     with section(
-        log, "Checking reduction: files=%d vlibs=%d", len(reduced.files), len(reduced.vlibs)
+        log,
+        "Checking reduction: files=%d vlibs=%d incdirs=%d",
+        len(reduced.files),
+        len(reduced.vlibs),
+        len(reduced.incdirs),
     ):
         reason = _check_reduction(compiled, reduced, unused)
     if reason:
@@ -192,16 +197,18 @@ def _narrow_checked(sources: SourceList, compiled: CompiledInputs) -> SourceList
             trace.reduction_fallback = reason
         log.warning(
             "Kept the original single-unit source list because the trial %s "
-            "(source files=%d, Verilog libraries=%d)",
+            "(source files=%d, Verilog libraries=%d, include directories=%d)",
             reason,
             len(report.unused_files),
             len(report.unused_vlibs),
+            len(report.unused_incdirs),
         )
         return sources
     log.debug(
-        "Reduction accepted: removed files=%d vlibs=%d",
+        "Reduction accepted: removed files=%d vlibs=%d incdirs=%d",
         len(report.unused_files),
         len(report.unused_vlibs),
+        len(report.unused_incdirs),
     )
     return reduced
 
@@ -209,11 +216,13 @@ def _narrow_checked(sources: SourceList, compiled: CompiledInputs) -> SourceList
 def _without_unused(sources: SourceList, report: SingleUnitReport) -> SourceList:
     unused_files = set(report.unused_files)
     unused_vlibs = set(report.unused_vlibs)
+    unused_incdirs = set(report.unused_incdirs)
     return replace(
         sources,
         files=tuple(path for path in sources.files if path not in unused_files),
         package_files=tuple(path for path in sources.package_files if path not in unused_files),
         vlibs=tuple(path for path in sources.vlibs if path not in unused_vlibs),
+        incdirs=tuple(path for path in sources.incdirs if path not in unused_incdirs),
     )
 
 
@@ -292,9 +301,24 @@ def _unused_paths(compiled: CompiledInputs) -> tuple[set[Path], set[Path]]:
     return loaded, _module_only_files(compiled.model) - keep
 
 
+def _unused_incdirs(compiled: CompiledInputs) -> tuple[Path, ...]:
+    if not compiled.sources.incdirs:
+        return ()
+    # Omission checks may need their own headers to identify a missing model.
+    omitted = compiled.omitted
+    roots = omitted.roots.copy()
+    for tree in compiled.model.getSyntaxTrees():
+        roots.update(include_roots(tree, compiled.driver.sourceManager, omitted.search_path))
+    if None in roots:
+        log.debug("Keeping all include directories because a header origin is uncertain")
+        return ()
+    return tuple(path for path, directory in omitted.directories.items() if directory not in roots)
+
+
 def _unused_inputs(
-    sources: SourceList, loaded: set[Path], candidates: set[Path]
-) -> SingleUnitReport:
+    sources: SourceList, compiled: CompiledInputs
+) -> tuple[SingleUnitReport, set[Path]]:
+    loaded, candidates = _unused_paths(compiled)
     files = {path: path.resolve() for path in sources.files}
     libraries = {path: path.resolve() for path in sources.vlibs}
     # Slang may label a file found via -y as a design input. Only paths that
@@ -306,6 +330,7 @@ def _unused_inputs(
     # that supplied a cell, so keep the search path intact in that case.
     known_dirs = used_dirs.issubset(libraries.values())
     report = SingleUnitReport(
+        unused_incdirs=_unused_incdirs(compiled),
         unused_files=tuple(path for path, resolved in files.items() if resolved in candidates),
         unused_vlibs=tuple(
             path
@@ -319,4 +344,5 @@ def _unused_inputs(
             debug.listing("Used directories", sorted(used_dirs))
             debug.listing("Unused file candidates", report.unused_files)
             debug.listing("Unused vlib candidates", report.unused_vlibs)
-    return report
+            debug.listing("Unused include directory candidates", report.unused_incdirs)
+    return report, candidates

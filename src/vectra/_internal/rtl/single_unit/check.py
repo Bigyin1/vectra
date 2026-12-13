@@ -18,7 +18,6 @@ if TYPE_CHECKING:
 
     from pyslang import Diagnostic, SourceLocation
 
-    from ....api.rtl import SourceList
     from .compiler import CompiledInputs, InputLocation
 
 
@@ -146,9 +145,9 @@ def _split_messages(
 
 
 def check_messages(
-    compiled: CompiledInputs, sources: SourceList
+    compiled: CompiledInputs,
 ) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
-    errors = compilation_errors(compiled, sources)
+    errors = compilation_errors(compiled)
     warnings = [
         item
         for item in compiled.model.getAllDiagnostics()

@@ -47,6 +47,72 @@ def test_single_unit_uses_cross_file_macros_packages_and_includes(tmp_path: Path
     assert validate_single_unit(sources) == SingleUnitReport()
 
 
+def test_narrow_only_incdirs_tracks_nested_includes_and_search_order(tmp_path: Path) -> None:
+    top = _write(
+        tmp_path,
+        "top.sv",
+        '`define HEADER "sub/defs.svh"\n`include `HEADER\n`include `HEADER\n'
+        '`ifdef EXTRA\n`include "optional.svh"\n`endif\n'
+        "module top; logic [`WIDTH-1:0] data; endmodule",
+    )
+    _write(tmp_path, "inc/sub/defs.svh", '`ifndef DONE\n`define DONE\n`include "width.vh"\n`endif')
+    width = _write(tmp_path, "first/width.vh", "`define WIDTH 4").parent
+    shadow = _write(tmp_path, "second/width.vh", "`define WIDTH 8").parent
+    extra = _write(tmp_path, "extra/optional.svh", "`define FEATURE").parent
+    inc = tmp_path / "inc"
+    sources = SourceList(
+        (top,), "sim", tops=("top",), incdirs=(width, extra, inc, shadow, inc / "sub")
+    )
+
+    assert validate_single_unit(sources) == SingleUnitReport(
+        unused_incdirs=(extra, shadow, inc / "sub")
+    )
+    assert narrow_single_unit(sources) == replace(sources, incdirs=(width, inc))
+    enabled = replace(sources, defines=("EXTRA",))
+    assert narrow_single_unit(enabled).incdirs == (width, extra, inc)
+
+
+def test_incdirs_for_library_and_explicit_headers(tmp_path: Path) -> None:
+    top = _write(tmp_path, "top.sv", "module top; child u(); endmodule")
+    lib = _write(tmp_path, "lib/child.sv", '`include "model.svh"\nmodule child; endmodule')
+    model = _write(tmp_path, "include/model.svh", "`define MODEL")
+    header = _write(tmp_path, "shared/globals.svh", "`define GLOBAL")
+    sources = SourceList(
+        (header, top),
+        "sim",
+        tops=("top",),
+        vlibs=(lib.parent,),
+        incdirs=(header.parent, model.parent),
+    )
+    assert validate_single_unit(sources) == SingleUnitReport(unused_incdirs=(header.parent,))
+    assert narrow_single_unit(sources) == replace(sources, incdirs=(model.parent,))
+
+
+@pytest.mark.parametrize("filename", ["original.svh", "alias.svh"])
+def test_narrow_keeps_uncertain_include_paths(tmp_path: Path, filename: str) -> None:
+    top = _write(tmp_path, "top.sv", '`include "alias.svh"\nmodule top; endmodule')
+    original = _write(tmp_path, f"external/{filename}", "`define GLOBAL")
+    inc = tmp_path / "include"
+    inc.mkdir()
+    (inc / "alias.svh").symlink_to(original)
+    sources = SourceList((top,), "sim", tops=("top",), incdirs=(inc,))
+    assert validate_single_unit(sources) == SingleUnitReport()
+    assert narrow_single_unit(sources) == sources
+
+
+def test_local_and_absolute_headers_do_not_need_unrelated_incdirs(tmp_path: Path) -> None:
+    _write(tmp_path, "src/shared.svh", "`define LOCAL")
+    absolute = _write(tmp_path, "other/shared.svh", "`define ABSOLUTE")
+    top = _write(
+        tmp_path,
+        "src/top.sv",
+        f'`include "shared.svh"\n`include "{absolute}"\nmodule top; endmodule',
+    )
+    sources = SourceList((top,), "sim", tops=("top",), incdirs=(absolute.parent,))
+    assert validate_single_unit(sources) == SingleUnitReport(unused_incdirs=sources.incdirs)
+    assert narrow_single_unit(sources) == replace(sources, incdirs=())
+
+
 def test_single_unit_reports_macro_used_before_definition(tmp_path: Path) -> None:
     macro = _write(tmp_path, "macros.svh", "`define WIDTH 4")
     top = _write(tmp_path, "top.sv", "module top; logic [`WIDTH-1:0] value; endmodule")

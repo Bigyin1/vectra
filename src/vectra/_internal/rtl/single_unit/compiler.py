@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from functools import cached_property
+from pathlib import Path
 from shlex import join
 from typing import TYPE_CHECKING
 
@@ -14,7 +16,6 @@ from . import debug
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
-    from pathlib import Path
 
     from pyslang import Bag, BufferID, Diagnostic, SourceBuffer, SourceLocation, SourceManager
     from pyslang.ast import Compilation, PackageSymbol
@@ -92,12 +93,13 @@ def _driver_path(path: Path) -> str:
     return absolute
 
 
-def compilation_errors(compiled: CompiledInputs, sources: SourceList) -> list[Diagnostic]:
+def compilation_errors(compiled: CompiledInputs) -> list[Diagnostic]:
+    sources = compiled.sources
     errors = _error_diagnostics(compiled.model)
-    missing = {name for item in errors if (name := _unknown_module(item)) is not None}
+    missing = compiled.missing
     if missing:
         blackboxes = set(sources.blackboxes)
-        omitted = _omitted_modules(compiled.driver, sources, missing - blackboxes)
+        omitted = compiled.omitted.modules
         allowed = blackboxes | omitted.keys()
         errors = [item for item in errors if _unknown_module(item) not in allowed]
         if trace := decisions.get():
@@ -150,25 +152,58 @@ def _unknown_module(item: Diagnostic) -> str | None:
     return str(item.args[0]) if item.code == Diags.UnknownModule and item.args else None
 
 
-def _omitted_modules(
-    driver: Driver, sources: SourceList, missing: set[str]
-) -> dict[str, _OmittedFileset]:
+@dataclass
+class _OmittedInputs:
+    directories: dict[Path, Path]
+    modules: dict[str, _OmittedFileset] = field(default_factory=dict)
+    roots: set[Path | None] = field(default_factory=set)
+
+    @cached_property
+    def search_path(self) -> set[Path]:
+        return set(self.directories.values())
+
+
+def include_roots(
+    tree: SyntaxTree, manager: SourceManager, known: set[Path]
+) -> Iterator[Path | None]:
+    """Recover search roots from expanded include names, including nested headers."""
+    for include in tree.getIncludeDirectives():
+        name = Path(include.path)
+        if name.is_absolute() or not include.buffer.id:
+            continue
+        path = manager.getFullPath(include.buffer.id)
+        # Symlinks and parent traversals can hide the actual lookup directory.
+        size = len(name.parts)
+        if path.parts[-size:] != name.parts:
+            yield None
+            continue
+        root = path.parents[size - 1]
+        if root in known:
+            yield root
+        else:
+            origin = manager.getFileLoc(manager.getIncludedFrom(include.buffer.id))
+            if root != manager.getFullPath(origin.buffer).parent:
+                yield None
+
+
+def _omitted_inputs(driver: Driver, sources: SourceList, missing: set[str]) -> _OmittedInputs:
     from pyslang import SourceManager
 
+    result = _OmittedInputs({path: path.resolve() for path in sources.incdirs})
     if not missing or not sources._omitted_filesets:
-        return {}
+        return result
 
     manager = SourceManager()
-    for directory in sources.incdirs:
-        manager.addUserDirectories(str(directory.resolve()))
+    for directory in result.directories.values():
+        manager.addUserDirectories(str(directory))
     options = driver.createOptionBag()
     libraries = set(sources.vlibs)
     seen = {*sources.files, *libraries, *sources.excluded_files}
-    omitted: dict[str, _OmittedFileset] = {}
+    omitted = result.modules
     for fileset in sources._omitted_filesets:
         pending = set(fileset.files) - seen
         candidates = (path for path in sorted(pending) if path.parent not in libraries)
-        names = _declared_modules(candidates, manager, options)
+        names = _declared_modules(candidates, manager, options, result)
         for name in sorted(missing.intersection(names)):
             omitted.setdefault(name, fileset)
         seen.update(pending)
@@ -176,18 +211,21 @@ def _omitted_modules(
     # An explicitly excluded definition stays an error even if an unselected
     # File Set supplies a separate definition of the same module.
     excluded = sources.excluded_files if omitted else ()
-    for name in _declared_modules(excluded, manager, options):
+    for name in _declared_modules(excluded, manager, options, result):
         omitted.pop(name, None)
-    return omitted
+    return result
 
 
-def _declared_modules(paths: Iterable[Path], manager: SourceManager, options: Bag) -> Iterator[str]:
+def _declared_modules(
+    paths: Iterable[Path], manager: SourceManager, options: Bag, result: _OmittedInputs
+) -> Iterator[str]:
     from pyslang.syntax import ModuleDeclarationSyntax, SyntaxKind, SyntaxTree
 
     for path in paths:
         if path.suffix.casefold() not in {".v", ".sv", ".vh", ".svh"} or not path.is_file():
             continue
         tree = SyntaxTree.fromFile(str(path), manager, options)
+        result.roots.update(include_roots(tree, manager, result.search_path))
         for node in syntax_members(tree):
             if (
                 isinstance(node, ModuleDeclarationSyntax)
@@ -259,6 +297,21 @@ class CompiledInputs:
     model: Compilation
     owners: dict[Path, Path]
     buffers: list[BufferID]
+    sources: SourceList
+
+    @cached_property
+    def missing(self) -> set[str]:
+        return {
+            name
+            for item in self.model.getAllDiagnostics()
+            if (name := _unknown_module(item)) is not None
+        }
+
+    @cached_property
+    def omitted(self) -> _OmittedInputs:
+        return _omitted_inputs(
+            self.driver, self.sources, self.missing.difference(self.sources.blackboxes)
+        )
 
     def location(self, location: SourceLocation) -> InputLocation | None:
         if not location:
@@ -313,13 +366,17 @@ def compile_sources(sources: SourceList, previous: CompiledInputs | None = None)
         len(sources.vlibs),
     ):
         if reuse and previous is not None:
-            compiled = _reparse(previous, sources.files)
+            compiled = _reparse(previous, sources)
         else:
             files = _resolve_files(sources.files)
             owners = dict(zip(files, sources.files, strict=True))
             driver = _parse_sources(_arguments(sources, files))
             compiled = CompiledInputs(
-                driver, driver.createCompilation(), owners, driver.sourceManager.getAllBuffers()
+                driver,
+                driver.createCompilation(),
+                owners,
+                driver.sourceManager.getAllBuffers(),
+                sources,
             )
         if log.isEnabledFor(logging.DEBUG):
             debug.diagnostics(compiled.driver, _error_diagnostics(compiled.model))
@@ -343,7 +400,7 @@ def _cached_buffers(previous: CompiledInputs, files: tuple[Path, ...]) -> list[S
         manager.setDisableProximatePaths(False)
 
 
-def _reparse(previous: CompiledInputs, files: tuple[Path, ...]) -> CompiledInputs:
+def _reparse(previous: CompiledInputs, sources: SourceList) -> CompiledInputs:
     """Reuse Slang's file contents but give the new order fresh locations and macro state."""
     from pyslang.ast import Compilation
     from pyslang.syntax import SyntaxTree
@@ -351,10 +408,10 @@ def _reparse(previous: CompiledInputs, files: tuple[Path, ...]) -> CompiledInput
     driver = previous.driver
     manager = driver.sourceManager
     start = len(manager.getAllBuffers())
-    inputs = _cached_buffers(previous, files)
+    inputs = _cached_buffers(previous, sources.files)
     options = driver.createOptionBag()
     tree = SyntaxTree.fromBuffers(inputs, manager, options)
     model = Compilation(options)
     model.addSyntaxTree(tree)
     buffers = manager.getAllBuffers()[start:]
-    return CompiledInputs(driver, model, previous.owners, buffers)
+    return CompiledInputs(driver, model, previous.owners, buffers, sources)

@@ -61,6 +61,21 @@ def test_order_puts_package_before_active_import(tmp_path: Path) -> None:
     assert not validate_single_unit(ordered).diagnostics
 
 
+def test_glob_cannot_reorder_a_package_already_listed_explicitly(tmp_path: Path) -> None:
+    sources = _project_sources(
+        tmp_path,
+        ("words.sv", "*.sv"),
+        {
+            "words.sv": "package words; import base::*; typedef data_t word_t; endpackage\n",
+            "a_top.sv": "module top; words::word_t value; endmodule\n",
+            "z_base.sv": "package base; typedef logic data_t; endpackage\n",
+        },
+    )
+    ordered = sort_packages(sources)
+    assert tuple(path.name for path in ordered.files) == ("words.sv", "z_base.sv", "a_top.sv")
+    assert any("base" in msg for msg in validate_single_unit(ordered).order_errors)
+
+
 def test_order_ignores_package_import_in_inactive_branch(tmp_path: Path) -> None:
     sources = _project_sources(
         tmp_path,

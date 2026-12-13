@@ -27,7 +27,7 @@ def sort_packages(sources: SourceList, *, narrow: bool = False) -> SourceList:
 
     A directly constructed SourceList without groups is one sortable group.
     Unrelated compiler errors do not block sorting. Narrowing preserves diagnostics.
-    Keep the relative order of non-package files and the declared include directories.
+    Keep the relative order of non-package files and retained include directories.
     """
     return _prepare_single_unit(sources, SingleUnitOptions(narrow=narrow))
 
