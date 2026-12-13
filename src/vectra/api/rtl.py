@@ -7,6 +7,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
+from fnmatch import fnmatchcase
 from functools import cached_property
 from pathlib import Path
 from time import perf_counter
@@ -82,8 +83,9 @@ class SourceList:
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
     ``vlibs`` lists library files and directories for module lookup in tool order.
     ``encrypted_files`` and ``encrypted_vlibs`` stay in the tool inputs and skip analysis.
-    Hidden dependencies prevent narrowing in their component. Use ``blackboxes`` to declare
-    the module names that the EDA tool will supply.
+    ``blackbox_files`` and ``blackbox_vlibs`` skip analysis for leaf models while permitting
+    narrowing of ordinary RTL in the same component. Use ``blackboxes`` for module names
+    and case-sensitive glob patterns supplied by the EDA tool.
     Single-unit resolution records explicit exclusions in ``excluded_files``,
     unselected File Sets, and known black boxes for validation.
     """
@@ -101,13 +103,15 @@ class SourceList:
     blackboxes: tuple[str, ...] = ()
     encrypted_files: tuple[Path, ...] = field(default=(), kw_only=True)
     encrypted_vlibs: tuple[Path, ...] = field(default=(), kw_only=True)
+    blackbox_files: tuple[Path, ...] = field(default=(), kw_only=True)
+    blackbox_vlibs: tuple[Path, ...] = field(default=(), kw_only=True)
     single_unit: bool = field(default=True, kw_only=True)
     tool_cwd: Path | None = field(default_factory=Path.cwd, kw_only=True)
     timescale: str | None = field(default=DEFAULT_TIMESCALE, kw_only=True)
     _target_overrides: tuple[_TargetOverride, ...] = field(
         default=(), repr=False, compare=False, kw_only=True
     )
-    _encrypted_omission_roots: frozenset[Path] = field(
+    _skipped_omission_roots: frozenset[Path] = field(
         kw_only=True, default_factory=frozenset, repr=False
     )
     _protected_inputs: frozenset[Path] = field(default_factory=frozenset, repr=False, kw_only=True)
@@ -119,67 +123,93 @@ class SourceList:
     _omitted_filesets: tuple[_OmittedFileset, ...] = field(default=(), repr=False, compare=False)
 
     def __post_init__(self) -> None:
-        if not self._has_encrypted_inputs:
+        if not self._has_skipped_inputs:
             return
-        if extra := set(self.encrypted_files).difference(self.files):
-            raise InvalidPackage(f"Encrypted file is missing from files: {min(extra)}")
-        if extra := set(self.encrypted_vlibs).difference(self.vlibs):
-            raise InvalidPackage(f"Encrypted library is missing from vlibs: {min(extra)}")
-        if conflict := next(filter(self._is_encrypted, self._analysis_files), None):
-            raise InvalidPackage(f"Encrypted library also selected by ordinary add: {conflict}")
+        if extra := set(self._skipped_files).difference(self.files):
+            raise InvalidPackage(f"Skipped file is missing from files: {min(extra)}")
+        if extra := set(self._skipped_vlibs).difference(self.vlibs):
+            raise InvalidPackage(f"Skipped library is missing from vlibs: {min(extra)}")
+        if conflict := next(filter(self._skipped_by_pyslang, self._analysis_files), None):
+            raise InvalidPackage(f"Skipped library also selected by ordinary add: {conflict}")
         self._check_library_overlap()
 
     def _check_library_overlap(self) -> None:
         visible = set(self._analysis_vlibs)
-        for path in (*self.encrypted_files, *self.encrypted_vlibs):
+        for path in (*self._skipped_files, *self._skipped_vlibs):
             if path.parent in visible and path.is_file():
                 raise InvalidPackage(
-                    f"Encrypted file {path} is visible via library directory {path.parent}. "
-                    "Mark its File Set encrypted or list the other files individually."
+                    f"Skipped file {path} is visible via library directory {path.parent}. "
+                    "Separate the library directories or list the other files individually."
                 )
 
     @property
     def _has_encrypted_inputs(self) -> bool:
         return bool(self.encrypted_files or self.encrypted_vlibs)
 
+    @property
+    def _has_blackbox_inputs(self) -> bool:
+        return bool(self.blackbox_files or self.blackbox_vlibs)
+
+    @property
+    def _has_skipped_inputs(self) -> bool:
+        return self._has_encrypted_inputs or self._has_blackbox_inputs
+
     @cached_property
-    def _encrypted_roots(self) -> frozenset[tuple[str, ...]]:
+    def _skipped_files(self) -> tuple[Path, ...]:
+        return self.encrypted_files + self.blackbox_files
+
+    @cached_property
+    def _skipped_vlibs(self) -> tuple[Path, ...]:
+        return self.encrypted_vlibs + self.blackbox_vlibs
+
+    @cached_property
+    def _skipped_roots(self) -> frozenset[tuple[str, ...]]:
         return frozenset(
-            path.absolute().parts for path in (*self.encrypted_files, *self.encrypted_vlibs)
+            path.absolute().parts for path in (*self._skipped_files, *self._skipped_vlibs)
         )
 
-    def _is_encrypted(self, path: Path) -> bool:
+    def _skipped_by_pyslang(self, path: Path) -> bool:
         """Check resolved input paths without opening or walking a vendor library."""
-        if not self._has_encrypted_inputs:
+        if not self._has_skipped_inputs:
             return False
         parts = path.absolute().parts
-        roots = self._encrypted_roots
+        roots = self._skipped_roots
         return any(parts[:size] in roots for size in range(len(parts), 0, -1))
 
     def _can_inspect_omission(self, path: Path) -> bool:
-        roots = self._encrypted_omission_roots
+        roots = self._skipped_omission_roots
         if roots and (path in roots or not roots.isdisjoint(path.parents)):
             return False
-        return not self._is_encrypted(path)
+        return not self._skipped_by_pyslang(path)
 
     @cached_property
     def _analysis_files(self) -> tuple[Path, ...]:
-        if not self.encrypted_files:
+        if not self._skipped_files:
             return self.files
-        hidden = set(self.encrypted_files)
+        hidden = set(self._skipped_files)
         return tuple(path for path in self.files if path not in hidden)
 
     @cached_property
     def _analysis_vlibs(self) -> tuple[Path, ...]:
-        if not self._has_encrypted_inputs:
+        if not self._has_skipped_inputs:
             return self.vlibs
-        return tuple(path for path in self.vlibs if not self._is_encrypted(path))
+        return tuple(path for path in self.vlibs if not self._skipped_by_pyslang(path))
 
     @cached_property
     def _analysis_incdirs(self) -> tuple[Path, ...]:
-        if not self._has_encrypted_inputs:
+        if not self._has_skipped_inputs:
             return self.incdirs
-        return tuple(path for path in self.incdirs if not self._is_encrypted(path))
+        return tuple(path for path in self.incdirs if not self._skipped_by_pyslang(path))
+
+    def _matched_blackboxes(self, names: set[str]) -> set[str]:
+        """Match explicit names in bulk before checking the remaining names against globs."""
+        allowed = names.intersection(self.blackboxes)
+        patterns = [p for p in self.blackboxes if any(c in p for c in "*?[")]
+        if patterns:
+            for name in names - allowed:
+                if any(fnmatchcase(name, pattern) for pattern in patterns):
+                    allowed.add(name)
+        return allowed
 
     @property
     def _has_selected_tops(self) -> bool:

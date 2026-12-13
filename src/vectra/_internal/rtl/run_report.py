@@ -223,6 +223,8 @@ class _Run:
             "input_files": list(map(str, self.inputs.files)),
             "encrypted_files": list(map(str, self.inputs.encrypted_files)),
             "encrypted_vlibs": list(map(str, self.inputs.encrypted_vlibs)),
+            "blackbox_files": list(map(str, self.inputs.blackbox_files)),
+            "blackbox_vlibs": list(map(str, self.inputs.blackbox_vlibs)),
             "source_groups": _source_groups(self.inputs),
             "package_moves": trace.package_moves,
             "includes": trace.includes,

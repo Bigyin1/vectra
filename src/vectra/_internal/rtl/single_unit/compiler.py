@@ -138,12 +138,12 @@ def compilation_errors(compiled: CompiledInputs) -> list[Diagnostic]:
     errors = _error_diagnostics(compiled.model)
     missing = compiled.missing
     if missing:
-        blackboxes = set(sources.blackboxes)
+        blackboxes = compiled.blackboxed
         omitted = compiled.omitted.modules
         allowed = blackboxes | omitted.keys()
         errors = [item for item in errors if _unknown_module(item) not in allowed]
         if trace := decisions.get():
-            trace.suppressed.update(dict.fromkeys(sorted(missing & blackboxes), "blackbox"))
+            trace.suppressed.update(dict.fromkeys(sorted(blackboxes), "blackbox"))
             trace.suppressed.update(
                 {name: f"{item.component}/{item.name}" for name, item in sorted(omitted.items())}
             )
@@ -439,10 +439,12 @@ class CompiledInputs:
         }
 
     @cached_property
+    def blackboxed(self) -> set[str]:
+        return self.sources._matched_blackboxes(self.missing)
+
+    @cached_property
     def omitted(self) -> _OmittedInputs:
-        return _omitted_inputs(
-            self.driver, self.sources, self.missing.difference(self.sources.blackboxes)
-        )
+        return _omitted_inputs(self.driver, self.sources, self.missing - self.blackboxed)
 
     def location(self, location: SourceLocation) -> InputLocation | None:
         if not location:
@@ -487,6 +489,8 @@ def require_top(sources: SourceList) -> None:
 def has_inputs(sources: SourceList) -> bool:
     """Allow empty library components, but require a design file for a selected top."""
     if sources._has_selected_tops and not sources._analysis_files:
+        if sources.blackbox_files:
+            raise InvalidPackage("PySlang requires a top outside blackbox File Sets")
         if sources.encrypted_files:
             raise InvalidPackage("PySlang requires an unencrypted RTL source for the selected top")
         raise InvalidPackage(

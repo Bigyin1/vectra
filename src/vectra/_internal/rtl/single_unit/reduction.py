@@ -531,10 +531,16 @@ def _unused_incdirs(compiled: CompiledInputs) -> tuple[Path, ...]:
     for tree in compiled.model.getSyntaxTrees():
         roots.update(include_roots(tree, compiled.driver.sourceManager, omitted.search_path))
     protected = compiled.sources._protected_inputs.intersection(compiled.sources.incdirs)
+    if compiled.sources._has_blackbox_inputs and not compiled.sources._top_scopes:
+        # A standalone list has no component boundaries for hidden include lookups.
+        protected = frozenset(compiled.sources.incdirs)
     roots.update(protected)
     if trace := decisions.get():
         trace.record_incdirs(omitted.directories, roots, omitted.roots)
-        trace.incdir_usage.update(dict.fromkeys(map(str, protected), "encrypted_component"))
+        reason = (
+            "model_component" if compiled.sources._has_blackbox_inputs else "encrypted_component"
+        )
+        trace.incdir_usage.update(dict.fromkeys(map(str, protected), reason))
     if None in roots:
         log.debug("Keeping all include directories because a header origin is uncertain")
         return ()

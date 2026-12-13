@@ -93,6 +93,9 @@ def _inputs(sources: SourceList) -> None:
         if sources._has_encrypted_inputs:
             listing("Encrypted sources", sources.encrypted_files)
             listing("Encrypted Verilog libraries", sources.encrypted_vlibs)
+        if sources._has_blackbox_inputs:
+            listing("Blackbox sources", sources.blackbox_files)
+            listing("Blackbox Verilog libraries", sources.blackbox_vlibs)
         listing("Explicit exclusions", sources.excluded_files)
         listing(
             "Omitted File Sets",

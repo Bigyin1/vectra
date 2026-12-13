@@ -378,8 +378,9 @@ def test_sorting_in_a_workspace_keeps_each_dependency_together(
     )
 
 
+@pytest.mark.parametrize("kind", ["blackbox", "encrypted"])
 @pytest.mark.parametrize(
-    ("selected", "encrypted"),
+    ("selected", "model_inputs"),
     [
         ("rtl, cells", "vlibs: [vendor/*.v], exclude: [vendor/secret.v]"),
         ("rtl, cells", "add: [vendor], exclude: [vendor/secret.v]"),
@@ -392,8 +393,8 @@ def test_sorting_in_a_workspace_keeps_each_dependency_together(
         ),
     ],
 )
-def test_omission_lookup_never_reads_excluded_or_unselected_encrypted_models(
-    tmp_path: Path, selected: str, encrypted: str
+def test_omission_lookup_never_reads_excluded_or_unselected_skipped_models(
+    tmp_path: Path, selected: str, model_inputs: str, kind: str
 ) -> None:
     from pyslang.syntax import SyntaxTree
 
@@ -406,7 +407,7 @@ def test_omission_lookup_never_reads_excluded_or_unselected_encrypted_models(
             "sources.yaml": f"""\
 filesets:
   rtl: {{add: [top.sv, vendor/secret.v, public.v], exclude: [vendor, public.v]}}
-  cells: {{encrypted: true, {encrypted}}}
+  cells: {{{kind}: true, {model_inputs}}}
   models: {{add: [stub.sv, vendor/other.v]}}
 targets:
   default: {{filesets: [{selected}], tops: [top]}}
@@ -1503,7 +1504,109 @@ targets: {default: {filesets: [rtl], tops: [top]}}
     assert [issue.code for issue in validate_single_unit(inputs).issues] == ["UnknownModule"]
 
 
-def test_modules_require_an_encrypted_fileset(tmp_path: Path) -> None:
+def test_leaf_models_skip_compilation_and_keep_ordinary_rtl_eligible_for_narrowing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyslang.driver import Driver
+
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    memory = tmp_path / "memory"
+    write_rtl_recipe(memory, Ref("ip.mem/1.0"))
+    write_files(
+        memory,
+        {
+            "sources.yaml": """\
+filesets:
+  rtl: {add: [unused.sv]}
+  ram:
+    blackbox: true
+    modules: ["ram_*"]
+    incdirs: [include]
+    select:
+      - context: vendor
+        cases:
+          default:
+            add: ["models/*.sv"]
+            exclude: [models/drop.sv]
+            vlibs: [lib.v, cells]
+targets: {default: {filesets: [rtl, ram], tops: [ram_1]}}
+""",
+            "models/one.sv": "module ram_1; int x = ; endmodule\n",
+            "models/drop.sv": "",
+            "lib.v": "module ram_2; int x = ; endmodule\n",
+            "cells/ram_3.v": "module ram_3; int x = ; endmodule\n",
+            "include/model.svh": "",
+            "unused.sv": "module unused; endmodule\n",
+        },
+    )
+    root = tmp_path / "ip"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires_packages = ("ip.mem/1.0",)\n')
+    write_files(
+        root,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [top.sv, pkg.sv]}}\n"
+            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
+            "pkg.sv": "package pkg; typedef logic word_t; endpackage\n",
+            "top.sv": "module top; pkg::word_t v; ram_1 a(); ram_2 b(); ram_3 c(); endmodule\n",
+        },
+    )
+    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    workspace.add(memory)
+    monkeypatch.chdir(workspace.path.parent)
+    recipe = locked_recipe(catalog, path)
+    drivers: list[Driver] = []
+
+    def track_driver() -> Driver:
+        driver = Driver()
+        drivers.append(driver)
+        return driver
+
+    with patch("pyslang.driver.Driver", track_driver):
+        inputs = rtl.source_list(catalog, recipe, config=VectraConfig(narrow=True))
+        assert not validate_single_unit(inputs).diagnostics
+    assert inputs.files == (memory / "models/one.sv", root / "pkg.sv", root / "top.sv")
+    assert inputs.blackbox_files == (memory / "models/one.sv",)
+    assert inputs.blackbox_vlibs == inputs.vlibs == (memory / "lib.v", memory / "cells")
+    assert inputs.incdirs == (memory / "include",)
+    assert not inputs.encrypted_vlibs and not inputs.encrypted_files
+    assert drivers
+    for driver in drivers:
+        for name in ("models/one.sv", "lib.v", "cells/ram_3.v"):
+            assert not driver.sourceManager.isCached(str(memory / name))
+    with pytest.raises(InvalidPackage, match="No RTL declarations for 'ram_1'"):
+        rtl.source_list(catalog, recipe, "ram_1")
+
+
+def test_blackbox_with_no_names_keeps_unknown_module_errors(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "ip"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets:
+  rtl: {add: [top.sv]}
+  cells: {blackbox: true, add: [ram.sv]}
+  dropped: {blackbox: true, modules: ['ram*'], add: [ram.sv], exclude: [ram.sv]}
+targets: {default: {filesets: [rtl, cells, dropped], tops: [top]}}
+""",
+            "top.sv": "module top; ram r(); endmodule\n",
+            "ram.sv": "module ram; endmodule\n",
+        },
+    )
+    inputs = rtl.source_list(catalog, locked_recipe(catalog, path))
+    assert not inputs.blackboxes
+    assert [issue.code for issue in validate_single_unit(inputs).issues] == ["UnknownModule"]
+
+
+def test_cannot_mark_one_fileset_both_encrypted_and_blackbox(tmp_path: Path) -> None:
+    (tmp_path / "sources.yaml").write_text("filesets: {ram: {blackbox: true, encrypted: true}}")
+    with pytest.raises(InvalidPackage, match="either encrypted: true or blackbox: true"):
+        SourcesManifest.load(tmp_path)
+
+
+def test_modules_require_a_skipped_fileset(tmp_path: Path) -> None:
     (tmp_path / "sources.yaml").write_text("filesets: {rtl: {modules: [secret]}}")
     with pytest.raises(InvalidPackage, match="modules requires encrypted: true"):
         SourcesManifest.load(tmp_path)

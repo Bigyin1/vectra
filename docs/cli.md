@@ -238,8 +238,10 @@ inspection.
   show up to `diagnostics.max_items` examples and a `design_warnings_omitted`
   count. Debug mode writes all design warnings to YAML.
 - `encrypted_files` and `encrypted_vlibs` identify [encrypted models](sources-yaml.md#encrypted-models)
-  omitted from PySlang and retained in the tool inputs. The check lists
-  explicitly allowed missing module names under `suppressed_modules`.
+  omitted from PySlang and retained in the tool inputs. `blackbox_files` and
+  `blackbox_vlibs` identify [leaf models](sources-yaml.md#leaf-models).
+  `suppressed_modules` lists the actual missing names that matched a
+  `modules` entry, including matches from glob patterns.
 - `unused_analysis.status` is `completed` or `skipped`. A skipped analysis
   records a reason and omits the candidate lists. A completed analysis
   reports `unused_files`, `unused_vlibs` and `unused_incdirs`, possibly empty.

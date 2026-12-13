@@ -60,6 +60,29 @@ def test_encrypted_libraries_skip_both_driver_flags_and_keep_unknown_errors(tmp_
     assert narrow_single_unit(complete) == complete
 
 
+def test_blackbox_glob_avoids_omission_scan_and_preserves_headers(tmp_path: Path) -> None:
+    from pyslang.syntax import SyntaxTree
+
+    top = _write(tmp_path, "top.sv", "module top; ram_A a(); endmodule")
+    ram = _write(tmp_path, "ram.v", "invalid model body")
+    spare = _write(tmp_path, "spare.v", "module spare; endmodule")
+    header = _write(tmp_path, "inc/params.vh", "")
+    sources = SourceList(
+        (top, ram),
+        "default",
+        tops=("top",),
+        blackbox_files=(ram,),
+        blackboxes=("ram_*",),
+        incdirs=(header.parent,),
+        _omitted_filesets=(_OmittedFileset(Ref("ip.top/1.0"), "models", (spare,)),),
+    )
+    with patch.object(SyntaxTree, "fromFile", wraps=SyntaxTree.fromFile) as reader:
+        assert validate_single_unit(sources) == SingleUnitReport()
+        reader.assert_not_called()
+    with pytest.raises(InvalidPackage, match="top outside blackbox"):
+        validate_single_unit(replace(sources, files=(ram,), tops=("ram_A",)))
+
+
 def test_encrypted_tree_is_skipped_during_library_and_omission_lookups(tmp_path: Path) -> None:
     from pyslang.syntax import SyntaxTree
 

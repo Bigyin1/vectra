@@ -45,7 +45,7 @@ def _sortable_groups(sources: SourceList) -> dict[Path, int]:
     for index, group in enumerate(groups):
         if len(group.files) > 1:
             sortable.update(dict.fromkeys(group.files, index))
-    for path in sources.encrypted_files:
+    for path in sources._skipped_files:
         sortable.pop(path, None)
     return sortable
 

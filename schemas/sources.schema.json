@@ -154,8 +154,14 @@
           "title": "Encrypted",
           "type": "boolean"
         },
+        "blackbox": {
+          "default": false,
+          "description": "Skip leaf models in PySlang and keep them for the EDA tool.",
+          "title": "Blackbox",
+          "type": "boolean"
+        },
         "modules": {
-          "description": "Additional module names provided by encrypted models.",
+          "description": "Case-sensitive module names or globs for encrypted or blackbox models.",
           "items": {
             "minLength": 1,
             "type": "string"

@@ -92,8 +92,12 @@ class FileSet(FileSelection):
     encrypted: bool = Field(
         default=False, description="Pass these sources and Verilog libraries only to the EDA tool."
     )
+    blackbox: bool = Field(
+        default=False, description="Skip leaf models in PySlang and keep them for the EDA tool."
+    )
     modules: list[TopName] = Field(
-        default_factory=list, description="Additional module names provided by encrypted models."
+        default_factory=list,
+        description="Case-sensitive module names or globs for encrypted or blackbox models.",
     )
     select: list[Selector] = Field(default_factory=list)
     discover_tops: bool | None = Field(
@@ -101,10 +105,16 @@ class FileSet(FileSelection):
         description="Discover testbench tops by filename. Enabled by default for testbench.",
     )
 
+    @property
+    def skip_pyslang(self) -> bool:
+        return self.encrypted or self.blackbox
+
     @model_validator(mode="after")
     def _check_select(self) -> Self:
-        if not self.encrypted and self.modules:
-            raise ValueError("modules requires encrypted: true")
+        if self.encrypted and self.blackbox:
+            raise ValueError("Choose either encrypted: true or blackbox: true for a File Set")
+        if self.modules and not self.skip_pyslang:
+            raise ValueError("modules requires encrypted: true or blackbox: true")
         seen: set[tuple[str, str]] = set()
         for selector in self.select:
             kind, field = _selector_key(selector)
@@ -214,12 +224,12 @@ class SourcesManifest(BaseModel):
     def target_names(self) -> tuple[str, ...]:
         return tuple(dict.fromkeys((*map(str, RtlTarget), *self.targets)))
 
-    def encrypted_omission_roots(
+    def skipped_omission_roots(
         self, paths: SourcePaths, selected: tuple[str, ...]
     ) -> Iterable[Path]:
-        """Protect encrypted models during lookup, even outside the final tool inputs."""
+        """Protect skipped models during lookup, even outside the final tool inputs."""
         for name, definition in self.filesets.items():
-            if not definition.encrypted:
+            if not definition.skip_pyslang:
                 continue
             if name in selected and not definition.exclude and not definition.select:
                 # The selected inputs already protect these paths.
@@ -231,7 +241,7 @@ class SourcesManifest(BaseModel):
 
     def discovers_tops(self, name: str) -> bool:
         definition = self.filesets.get(name)
-        if definition is not None and definition.encrypted:
+        if definition is not None and definition.skip_pyslang:
             return False
         if definition is not None and definition.discover_tops is not None:
             return definition.discover_tops
@@ -272,6 +282,7 @@ class FileInputs:
     add: tuple[str, ...]
     excluded_files: tuple[Path, ...] = ()
     encrypted: bool = False
+    blackbox: bool = False
     modules: tuple[str, ...] = ()
 
 
@@ -298,7 +309,7 @@ def resolve_fileset(
     entries = tuple(paths.matches(entry for item in selected for entry in item.vlibs))
     libraries = tuple(dict.fromkeys(_library_paths(paths, entries, excluded)))
     omitted: tuple[Path, ...] = ()
-    if excluded and not definition.encrypted:
+    if excluded and not definition.skip_pyslang:
         omitted = tuple(dict.fromkeys(_excluded_files(paths, additions, entries, excluded)))
     return FileInputs(
         files,
@@ -307,6 +318,7 @@ def resolve_fileset(
         add,
         omitted,
         encrypted=definition.encrypted,
+        blackbox=definition.blackbox,
         modules=tuple(definition.modules) if files or libraries else (),
     )
 
@@ -315,7 +327,7 @@ def unselected_inputs(
     paths: SourcePaths, definition: FileSet, cases: tuple[FileSelection, ...]
 ) -> tuple[Path, ...]:
     """Collect declarations that may explain intentionally missing modules."""
-    if definition.encrypted:
+    if definition.skip_pyslang:
         return ()
     selected = (definition, *cases)
     excluded = frozenset(

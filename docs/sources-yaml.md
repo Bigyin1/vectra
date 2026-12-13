@@ -143,6 +143,40 @@ from matching cases. To exclude specific library files, list files or a glob
 such as `vendor/*.v`. When a directory is passed as one entry, the EDA tool
 searches that entire directory.
 
+### Leaf models
+
+Use `blackbox: true` for self-contained models such as a large collection of
+SRAMs. The EDA tool still gets every selected file and library. PySlang skips
+the model bodies during ordering, checking and narrowing.
+
+```yaml
+filesets:
+  rtl: {add: [rtl]}
+  memories:
+    blackbox: true
+    add: ["mem/*.sv"]
+    vlibs: [rom.v, banks]
+    modules: ["SRAM_*", "ROM_?", "BANK_[0-3]", fixed_ram]
+targets:
+  sim: {filesets: [rtl, memories], tops: [soc]}
+```
+
+For both `blackbox` and `encrypted`, `modules` accepts exact names and
+case-sensitive shell globs. Vectra matches full module names reported missing
+by PySlang. It never infers names from paths. Use narrow patterns, since
+a broad pattern can hide typos anywhere in the design. Leaving `modules`
+empty keeps unknown-module errors visible. A File Set contributes its names
+only if at least one source or library remains after selection and exclusions.
+
+A dependency may supply its own declared top through a matching `modules`
+entry. The root top still needs readable RTL. PySlang cannot check ports,
+parameters or internals of skipped modules. Keep their files out of textual
+includes and ordinary library search paths.
+
+Narrowing retains the leaf models and their component's include directories.
+Ordinary RTL in the same component can still be removed. Use this flag only
+for models that do not depend on other RTL. Choose one flag per File Set.
+
 ### Encrypted models
 
 Put encrypted sources and libraries in their own File Set. The flag applies
@@ -170,10 +204,7 @@ Keep the top in readable RTL. Avoid textually
 including encrypted files from readable code, since an explicit
 `` `include `` can bypass input filtering.
 
-Use `modules` only for names the selected models actually provide. PySlang
-checks skip missing definitions for those names but cannot check their ports
-or parameters. Leaving the list empty keeps unknown-module errors visible.
-Vectra never guesses module names from filenames.
+The [module name and glob rules](#leaf-models) also apply to encrypted models.
 
 [Narrowing](single-unit.md#narrow-a-list) retains all inputs of the component
 that supplies encrypted models. Disable narrowing if those models reference
