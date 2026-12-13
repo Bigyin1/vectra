@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -17,6 +17,7 @@ import yaml  # type: ignore[import-untyped]
 
 from ...api.config import LogLevel
 from ...api.errors import CatalogError, SingleUnitCheckError
+from ..timing import measure
 from .report import source_list_yaml
 from .single_unit.diagnostics import RtlDiagnostic
 
@@ -89,27 +90,17 @@ _PHASES = {
 }
 
 
-@contextmanager
-def timed(phase: str) -> Iterator[None]:
-    """Record phase times without enabling extra compiler analysis for logging."""
+def timed(phase: str) -> AbstractContextManager[None]:
+    """Accumulate RTL report timings even for phases with no progress message."""
     trace = decisions.get()
-    label = _PHASES.get(phase) if log.isEnabledFor(logging.INFO) else None
-    if trace is None and not label:
-        yield
-        return
-    if label:
-        log.info("%s...", label)
-    start = perf_counter()
-    outcome = "stopped"
-    try:
-        yield
-        outcome = "completed"
-    finally:
-        elapsed = (perf_counter() - start) * 1000
-        if trace is not None:
-            trace.timings[phase] = trace.timings.get(phase, 0.0) + elapsed
-        if label:
-            log.info("%s %s in %.1f ms", label, outcome, elapsed)
+    label = _PHASES.get(phase)
+    if trace is None:
+        return measure(label, log)
+
+    def record(elapsed: float) -> None:
+        trace.timings[phase] = trace.timings.get(phase, 0.0) + elapsed
+
+    return measure(label, log, record=record)
 
 
 def _source_groups(inputs: SourceList) -> list[dict[str, object]]:

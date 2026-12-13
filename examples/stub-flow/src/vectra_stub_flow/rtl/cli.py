@@ -11,6 +11,7 @@ from typing import Annotated
 
 import typer
 
+from vectra import timed
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
 from vectra.api.rtl import BuildContext
@@ -77,7 +78,7 @@ add_check_single_unit_command(app, context_factory=_build_context)
 @app.command()
 def publish(ctx: typer.Context, path: RecipePath = _ROOT_RECIPE) -> None:
     """Publish the RTL, technology library or compiled memory recipe."""
-    with _rtl_context(ctx, path) as context:
+    with _rtl_context(ctx, path) as context, timed("Publishing component package"):
         result = stage.publish(context)
         typer.echo(json.dumps(result.to_dict()))
 
@@ -92,7 +93,7 @@ def lint(
     target: RtlTarget = TargetName.LINT,
 ) -> None:
     """Lint a module or the recipe top with optional macro abstracts."""
-    with _rtl_context(ctx, path) as context:
+    with _rtl_context(ctx, path) as context, timed("Running RTL lint"):
         report = checks.lint(
             context,
             module=top,
@@ -111,7 +112,7 @@ def simulate(
     target: RtlTarget = TargetName.SIM,
 ) -> None:
     """Simulate one testbench or all declared or discovered testbenches."""
-    with _rtl_context(ctx, path) as context:
+    with _rtl_context(ctx, path) as context, timed("Running RTL simulation"):
         report = checks.simulate(
             context, module=top, target=TargetName.SIM if target is None else target
         )

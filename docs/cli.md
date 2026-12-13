@@ -444,3 +444,19 @@ completion, or use `RtlTop` for the empty context.
 Use `RecipeOption` and `RtlTarget` from `vectra.tools.cli` to share these
 options in your commands. Create flow loggers with `vectra.get_logger(__name__)`
 to use the same CLI log level. The flow defines tool calls such as `lint` and `simulate`.
+
+### Time a flow stage
+
+Wrap the tool call in `vectra.timed` to use the same progress messages as Vectra.
+
+```python
+from vectra import timed
+
+with timed("Running Xcelium"):
+    run_xcelium()
+```
+
+At `status` and `debug` the CLI logs the start and elapsed time to stderr and
+the optional `--log-file`. If the block raises, the timer logs `stopped` and
+propagates the original exception. Pass `logger=get_logger(__name__)` to use a
+named flow logger. Flow timers leave the RTL report's `timings_ms` unchanged.
