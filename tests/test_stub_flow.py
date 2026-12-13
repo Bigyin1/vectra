@@ -488,7 +488,9 @@ def test_rtl_publish_leaves_source_checks_to_ci(
     git_upstream(recipe.parent, tmp_path / "origin.git")
     locked_recipe(Catalog(home), recipe, commit=True)
     args = ["--conan-home", str(home), "--log-level", "debug"]
-    check = CliRunner().invoke(stub_clis["rtl"], [*args, "lint", "--recipe", str(recipe)])
+    check = CliRunner().invoke(
+        stub_clis["rtl"], [*args, "check-single-unit", "--recipe", str(recipe)]
+    )
     assert check.exit_code == 1, (check.output, check.exception)
     assert diagnostic in check.stderr
 
@@ -1239,13 +1241,10 @@ targets:
 @pytest.mark.parametrize(
     ("unit", "expected"),
     [
-        (("off", False), ["spare.sv", "top.sv"]),
         (("none", False), ["types.svh", "spare.sv", "top.sv"]),
-        (("packages", False), ["spare.sv", "types.svh", "top.sv"]),
-        (("full", False), ["types.svh", "spare.sv", "top.sv"]),
+        (("packages", False), ["types.svh", "spare.sv", "top.sv"]),
         (("none", True), ["types.svh", "top.sv"]),
         (("packages", True), ["types.svh", "top.sv"]),
-        (("full", True), ["types.svh", "top.sv"]),
     ],
 )
 def test_rtl_flow_applies_vectra_configuration(
@@ -1257,26 +1256,21 @@ def test_rtl_flow_applies_vectra_configuration(
     expected: list[str],
 ) -> None:
     mode, narrow = unit
-    if mode != "off":
-        pytest.importorskip("pyslang")
+    pytest.importorskip("pyslang")
     home = configured_home(tmp_path / "conan")
     project = tmp_path / "project"
     recipe = write_rtl_recipe(project, Ref("demo.configured/1.0"))
-    rtl = {"add": ["rtl"]}
-    if mode in {"none", "packages"}:
-        rtl = {
-            "add": ["rtl/include/types.svh", "rtl"],
-            "incdirs": ["rtl/include"],
-        }
-        if mode == "packages":
-            rtl["add"].reverse()
+    rtl = {
+        "add": ["rtl/*.sv*"] if mode == "packages" else ["rtl/types.svh", "rtl"],
+        "incdirs": ["rtl/include"],
+    }
     write_files(
         project,
         {
             "vectra.yaml": yaml.safe_dump(
                 {
                     "log_level": "debug",
-                    "single_unit": False if mode == "off" else {"ordering": mode, "narrow": narrow},
+                    "single_unit": {"ordering": mode, "narrow": narrow},
                 }
             ),
             "sources.yaml": yaml.safe_dump(
@@ -1289,7 +1283,7 @@ def test_rtl_flow_applies_vectra_configuration(
                 'module top;\nimport types_pkg::*;\n`include "body.svh"\nword_t value;\nendmodule\n'
             ),
             "rtl/spare.sv": "module spare; endmodule\n",
-            "rtl/include/types.svh": "package types_pkg; typedef logic word_t; endpackage\n",
+            "rtl/types.svh": "package types_pkg; typedef logic word_t; endpackage\n",
             "rtl/include/body.svh": "logic internal_signal;\n",
         },
     )
@@ -1302,14 +1296,13 @@ def test_rtl_flow_applies_vectra_configuration(
 
     assert result.exit_code == 0, (result.output, result.exception)
     assert "RTL build context for" in result.stderr
-    assert ("Promoting standalone header" in result.stderr) is (mode == "full")
     assert ("Reduction accepted" in result.stderr) is narrow
     assert ("Library lookup:" in result.stderr) is narrow
     if mode == "none" and not narrow:
-        assert result.stderr.count("Running PySlang") == 1
+        assert "Running PySlang" not in result.stderr
     report = yaml.safe_load(result.stdout)
     assert [Path(path).name for path in report["files"]] == expected
-    assert report.get("single_unit", False) is (mode != "off")
+    assert report["single_unit"]
 
     result = CliRunner().invoke(
         stub_clis["rtl"],
@@ -1325,7 +1318,7 @@ def test_rtl_flow_applies_vectra_configuration(
 
 
 @pytest.mark.parametrize("command", ["compile-inputs", "lint", "simulate"])
-def test_check_stops_before_tool_output_on_invalid_order(
+def test_flow_leaves_compiler_diagnostics_to_the_tool(
     stub_clis: dict[str, Typer], tmp_path: Path, command: str
 ) -> None:
     pytest.importorskip("pyslang")
@@ -1348,13 +1341,12 @@ def test_check_stops_before_tool_output_on_invalid_order(
 
     result = CliRunner().invoke(stub_clis["rtl"], args)
 
-    assert result.exit_code == 1, (result.output, result.exception)
-    assert not result.stdout
-    assert "Single-unit compilation failed" in result.stderr
-    assert "a_top.sv" in result.stderr and "SIZE" in result.stderr
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert result.stdout
+    assert "SIZE" not in result.stderr
 
 
-def test_stub_lint_stops_on_a_failed_check_after_package_sorting(
+def test_separate_check_reports_errors_while_lint_receives_sorted_inputs(
     stub_clis: dict[str, Typer], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     home = configured_home(tmp_path / "conan")
@@ -1366,13 +1358,20 @@ def test_stub_lint_stops_on_a_failed_check_after_package_sorting(
 
     result = CliRunner().invoke(stub_clis["rtl"], args)
 
-    assert result.exit_code == 1, (result.stderr, result.exception)
-    assert "a_top.sv" in result.stderr and "SIZE" in result.stderr
-    assert not result.stdout
+    assert result.exit_code == 0, (result.stderr, result.exception)
+    assert "SIZE" not in result.stderr
+    files = json.loads(result.stdout)["sources"]
+    assert files.index("z_pkg.sv") < files.index("wildcard.sv")
+    args[2] = "check-single-unit"
+    checked = CliRunner().invoke(stub_clis["rtl"], args)
+    assert checked.exit_code == 1
+    assert "a_top.sv" in checked.stderr and "SIZE" in checked.stderr
+    assert not checked.stdout
 
 
-def test_explicit_report_in_check_mode_compiles_once(
-    stub_clis: dict[str, Typer], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("ordering", ["none", "packages"])
+def test_explicit_report_compiles_an_ordered_list_once(
+    ordering: str, stub_clis: dict[str, Typer], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pytest.importorskip("pyslang")
     home = configured_home(tmp_path / "conan")
@@ -1380,24 +1379,24 @@ def test_explicit_report_in_check_mode_compiles_once(
     recipe = materialize("scoped-port", project)
     locked_recipe(Catalog(home), recipe)
     monkeypatch.chdir(project)
+    settings = f"{{ordering: {ordering}}}"
     write_files(
         project,
         {
-            "vectra.yaml": "log_level: debug\nsingle_unit: {ordering: none}\n"
+            "vectra.yaml": f"log_level: debug\nsingle_unit: {settings}\n"
             "reports: {compile_inputs: true, single_unit: true}\n"
         },
     )
-    args = ["--conan-home", str(home), "compile-inputs", "-t", "explicit", "--check-single-unit"]
+    args = ["--conan-home", str(home), "check-single-unit", "-t", "explicit"]
 
     result = CliRunner().invoke(stub_clis["rtl"], args)
 
     assert result.exit_code == 0, (result.output, result.exception)
-    assert "Single-unit compilation passed" in result.stderr
+    assert "Single-unit compilation passed" in result.stdout
     assert "Library lookup:" in result.stderr
     assert result.stderr.count("Running PySlang") == 1
-    assert yaml.safe_load(result.stdout)["single_unit"]
     directory = project / ".vectra/reports"
-    assert (directory / "compile-inputs.yaml").read_text() == result.stdout
+    assert yaml.safe_load((directory / "compile-inputs.yaml").read_text())["single_unit"]
     assert yaml.safe_load((directory / "single-unit.yaml").read_text())["status"] == "passed"
 
 
@@ -1409,7 +1408,7 @@ def test_foldable_debug_log_preserves_failure_and_resets_indentation(
     recipe = materialize("macro-cycle", tmp_path / "project")
     locked_recipe(Catalog(home), recipe)
     config = tmp_path / "vectra.yaml"
-    config.write_text("single_unit: {ordering: full, narrow: true}\n", encoding="utf-8")
+    config.write_text("single_unit: {ordering: packages, narrow: true}\n", encoding="utf-8")
     log = tmp_path / "vectra.log"
     args = [
         "--conan-home",
@@ -1420,7 +1419,7 @@ def test_foldable_debug_log_preserves_failure_and_resets_indentation(
         "debug",
         "--log-file",
         str(log),
-        "compile-inputs",
+        "check-single-unit",
         "--recipe",
         str(recipe),
         "-t",
@@ -1437,17 +1436,15 @@ def test_foldable_debug_log_preserves_failure_and_resets_indentation(
     assert "\nvectra: Resolve RTL components for fixture.macro-cycle" in text
     assert "\n    RTL inputs for fixture.macro-cycle" in text
     assert "\n        Resolving File Set 'rtl'" in text
-    assert "\nvectra: order_single_unit start" in text
-    assert "\n    Resolve header roles" in text
-    assert "\n        Order attempt 0" in text
-    assert "\n            Running PySlang" in text
+    assert "\nvectra: sort_packages start" in text
+    assert "\n    Compile inputs:" in text
+    assert "\n        Running PySlang" in text
     assert "    vectra:" not in text
     assert recipe.with_name("sources.yaml").as_uri() in text
     assert "leaf.sv#L3,12 DiagCode(UnknownDirective)" in text
-    assert "leaf.sv#L1 before " in text
-    assert "\nvectra: order_single_unit stopped" in text
-    assert "\nError: Cycle in single-unit order" in text
-    assert all(term in text for term in ("DATA_WIDTH", "ADDR_WIDTH", "leaf.sv", "top.sv"))
+    assert "\nvectra: sort_packages finished" in text
+    assert "\nError:" in text
+    assert all(term in text for term in ("ADDR_WIDTH", "leaf.sv", "top.sv"))
 
     again = runner.invoke(stub_clis["rtl"], args, env={"CONAN_LOG_LEVEL": "quiet"})
     assert "\nvectra: RTL resolution:" in "\n" + again.stderr
@@ -1464,9 +1461,9 @@ def test_log_file_links_escape_rtl_paths_and_stay_out_of_yaml(
     monkeypatch.chdir(recipe.parent)
     monkeypatch.setenv("CONAN_LOG_LEVEL", "quiet")
     Path("vectra.yaml").write_text(
-        "log_level: debug\nsingle_unit: {ordering: full, narrow: true}\n", encoding="utf-8"
+        "log_level: debug\nsingle_unit: {ordering: packages, narrow: true}\n", encoding="utf-8"
     )
-    args = ["--conan-home", str(home), "compile-inputs", "-t", "called"]
+    args = ["--conan-home", str(home), "compile-inputs", "-t", "prepared"]
     runner = CliRunner()
     saved = runner.invoke(stub_clis["rtl"], ["--log-file", "vectra.log", *args])
     plain = runner.invoke(stub_clis["rtl"], args)
@@ -1475,11 +1472,9 @@ def test_log_file_links_escape_rtl_paths_and_stay_out_of_yaml(
     assert saved.stdout == plain.stdout
     assert "file://" not in saved.stdout
     assert "file://" not in plain.stderr
-    assert "a_top.sv:2:19 DiagCode(UnknownDirective)" in plain.stderr
+    assert "wildcard.sv:1" in plain.stderr
     text = Path("vectra.log").read_text(encoding="utf-8")
-    top = (recipe.parent / "rtl/a_top.sv").as_uri()
-    assert f"{top}#L2,19 DiagCode(UnknownDirective)" in text
-    assert f"before {top}#L2)" in text
+    assert f"{(recipe.parent / 'z_pkg.sv').as_uri()}#L1" in text
     assert f"{recipe.with_name('wildcard.sv').as_uri()}#L1" in text
 
 
@@ -1572,3 +1567,59 @@ targets:
     empty = runner.invoke(stub_clis["rtl"], [*args, "verif"])
     assert empty.exit_code == 0, (empty.output, empty.exception)
     assert yaml.safe_load(empty.stdout)["files"] == []
+
+
+@pytest.mark.parametrize(
+    ("command", "level"),
+    [
+        ("compile-inputs", None),
+        ("lint", "warning"),
+        ("simulate", "status"),
+        ("compile-inputs", "debug"),
+        ("lint", "quiet"),
+    ],
+)
+def test_generation_logs_package_moves_before_running_tools(
+    stub_clis: dict[str, Typer], tmp_path: Path, command: str, level: str | None
+) -> None:
+    home = configured_home(tmp_path / "conan")
+    root = tmp_path / "project"
+    recipe = write_rtl_recipe(root, Ref("demo.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": (
+                "filesets: {rtl: {add: ['*.sv']}}\n"
+                "targets: {default: {filesets: [rtl], tops: [top]}}\n"
+            ),
+            "cfg.sv": "`define WIDTH 4\n",
+            "top.sv": "module top; import words::*; endmodule\n",
+            "words.sv": "package words; typedef logic [`WIDTH-1:0] word_t; endpackage\n",
+        },
+    )
+    locked_recipe(Catalog(home), recipe)
+    log = tmp_path / "run.log"
+    flags = [] if level is None else ["--log-level", level]
+    result = CliRunner().invoke(
+        stub_clis["rtl"],
+        [
+            "--conan-home",
+            str(home),
+            "--log-file",
+            str(log),
+            *flags,
+            command,
+            "--recipe",
+            str(recipe),
+            "-t",
+            "default",
+        ],
+        env={"CONAN_LOG_LEVEL": "quiet"},
+    )
+    assert result.exit_code == 0, result.output
+    assert yaml.safe_load(result.stdout)
+    assert result.stderr == log.read_text()
+    assert result.stderr.count("became undefined after package sorting") == int(level != "quiet")
+    if level != "quiet":
+        assert "`WIDTH is defined later" in result.stderr
+        assert "cfg.sv#L1" in result.stderr

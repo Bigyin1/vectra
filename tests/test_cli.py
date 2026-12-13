@@ -10,7 +10,7 @@ import pytest
 import typer
 import yaml  # type: ignore[import-untyped]
 from conan.api.output import LEVEL_WARNING, ConanOutput  # type: ignore[import-untyped]
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_git import git_commit, write_files
@@ -31,6 +31,7 @@ from vectra.tools.cli import (
     RecipeOption,
     RtlTarget,
     RtlTop,
+    add_check_single_unit_command,
     add_compile_inputs_command,
     add_lock_command,
     add_tree_command,
@@ -69,7 +70,8 @@ def test_flow_can_use_the_public_logger(tmp_path: Path, level: str) -> None:
 @pytest.mark.parametrize(
     ("contents", "message"),
     [
-        ("single_unit: {ordering: fast}\n", "single_unit"),
+        ("single_unit: false\n", "single_unit"),
+        ("single_unit: {ordering: full}\n", "ordering"),
         ("single_unit: {max_retries: -1}\n", "max_retries"),
         ("diagnostics: {max_errors: 0}\n", "max_errors"),
         ("diagnostics: {max_items: false}\n", "max_items"),
@@ -231,7 +233,13 @@ targets:
     add_compile_inputs_command(
         app, catalog_factory=lambda _: catalog, context_factory=build_context
     )
+    add_check_single_unit_command(
+        app, catalog_factory=lambda _: catalog, context_factory=build_context
+    )
     args = ("--recipe", str(recipe), "--target", "custom")
+    check = ("--model", "gate", "check-single-unit", *args)
+    assert _complete(app, (*check, "tb_")) == ["tb_gate"]
+    assert runner.invoke(app, (*check, "tb_gate")).exit_code == 0
     assert _complete(app, ("--model", "")) == ["behavioral", "gate"]
     assert _complete(app, ("run", *args, "tb_")) == [default_top]
     assert _complete(app, ("--model", "gate", "run", *args, "tb_")) == ["tb_gate"]
@@ -250,14 +258,14 @@ targets:
     [(True, False), (False, False), (True, True)],
     ids=("declared-order", "macro-after-use", "explicit-exclude"),
 )
-def test_compile_inputs_checks_single_unit_with_pyslang(
+def test_flow_can_register_a_standalone_single_unit_check(
     tmp_path: Path, *, valid: bool, excluded: bool
 ) -> None:
     project = tmp_path / "project"
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = write_rtl_recipe(project, Ref("ip.top/1.0"))
     inputs = ["macros.sv", "top.sv"] if valid else ["top.sv", "macros.sv"]
-    rtl = {"add": [*inputs, "unused.sv"]}
+    rtl = {"add": [*inputs, "unused.sv"], "incdirs": ["headers"]}
     if excluded:
         rtl["add"].append("omitted.sv")
         rtl["exclude"] = ["omitted.sv"]
@@ -277,23 +285,30 @@ def test_compile_inputs_checks_single_unit_with_pyslang(
             ),
             "unused.sv": "module unused; endmodule\n",
             "omitted.sv": "module intentionally_omitted; endmodule\n",
+            "headers/debug.vh": "`define DEBUG\n",
         },
     )
     locked_recipe(catalog, recipe)
     app = typer.Typer(callback=lambda: None)
-    add_compile_inputs_command(app, catalog_factory=lambda _: catalog)
-    result = runner.invoke(app, ["compile-inputs", "--recipe", str(recipe), "--check-single-unit"])
+    add_check_single_unit_command(app, catalog_factory=lambda _: catalog)
+    result = runner.invoke(
+        app, ["check-single-unit", "top", "--recipe", str(recipe), "-t", "default"]
+    )
     if valid and not excluded:
         assert result.exit_code == 0, (result.stderr, result.exception)
-        assert "Single-unit compilation passed" in result.stderr
-        assert f"Unused source: {project / 'unused.sv'}" in result.stderr
+        assert "Single-unit compilation passed" in result.stdout
+        assert f"Unused source: {project / 'unused.sv'}" in result.stdout
+        assert f"Unused include directory: {project / 'headers'}" in result.stdout
         assert "omitted.sv" not in result.stdout
-        assert result.stdout.index("macros.sv") < result.stdout.index("top.sv")
     else:
         assert result.exit_code == 1, (result.stderr, result.exception)
         diagnostic = "unknown module 'intentionally_omitted'" if excluded else "WIDTH"
         assert diagnostic in result.stderr
         assert "Single-unit compilation failed" in result.stderr
+        if not valid:
+            assert "`WIDTH is defined later at" in result.stderr
+            assert "macros.sv:1" in result.stderr
+            assert f"place {project / 'macros.sv'} before {project / 'top.sv'}" in result.stderr
         assert result.stdout == ""
 
 
@@ -301,6 +316,7 @@ def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> N
     app = typer.Typer()
     app.add_typer(create_workspace_app(catalog_factory=unavailable_catalog), name="workspace")
     add_compile_inputs_command(app, catalog_factory=lambda _: unavailable_catalog())
+    add_check_single_unit_command(app, catalog_factory=lambda _: unavailable_catalog())
     add_lock_command(app, catalog_factory=lambda _: unavailable_catalog())
     add_tree_command(app, catalog_factory=lambda _: unavailable_catalog())
 
@@ -320,6 +336,8 @@ def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> N
     assert "Traceback" not in result.output
 
     assert runner.invoke(app, ["compile-inputs", "--help"]).exit_code == 0
+    assert runner.invoke(app, ["check-single-unit", "--help"]).exit_code == 0
+    assert runner.invoke(app, ["compile-inputs", "--check-single-unit"]).exit_code == 2
     assert runner.invoke(app, ["lock", "--help"]).exit_code == 0
     assert runner.invoke(app, ["tree", "--help"]).exit_code == 0
     assert runner.invoke(app, ["lock", str(tmp_path / "missing.py")]).exit_code == 2
@@ -598,3 +616,167 @@ def test_cli_rejects_a_package_without_a_recipe(
     assert "Error:" in result.stderr and "Traceback" not in result.output
     assert not (project / "conanws.yml").exists()
     assert not (package / "conanfile.py").exists()
+
+
+def _unit_check(tmp_path: Path, inputs: dict[str, str], add: str) -> Result:
+    root = tmp_path / "project"
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    recipe = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    manifest = (
+        f"filesets: {{rtl: {{add: [{add}]}}}}\n"
+        "targets: {default: {filesets: [rtl], tops: [top]}}\n"
+    )
+    write_files(root, {"sources.yaml": manifest, **inputs})
+    locked_recipe(catalog, recipe)
+    app = typer.Typer(callback=lambda: None)
+    add_check_single_unit_command(app, catalog_factory=lambda _: catalog)
+    return runner.invoke(app, ["check-single-unit", "--recipe", str(recipe)])
+
+
+@pytest.mark.parametrize("use", ["import words::*;", "words::word_t f;"])
+def test_check_rejects_late_package_across_manual_entries(tmp_path: Path, use: str) -> None:
+    result = _unit_check(
+        tmp_path,
+        {
+            "top.sv": f"module top; {use} endmodule\n",
+            "defs.svh": "package words; typedef int word_t; endpackage\n",
+        },
+        "top.sv, defs.svh",
+    )
+    assert result.exit_code == 1, (result.output, result.exception)
+    assert "File order and input errors" in result.stderr
+    assert "package 'words' before its declaration" in result.stderr
+    assert "top.sv:1" in result.stderr and "defs.svh:1" in result.stderr
+    assert "sources.yaml" in result.stderr
+    assert "Design errors" not in result.stderr
+
+
+def test_check_groups_late_import_and_design_diagnostics(tmp_path: Path) -> None:
+    result = _unit_check(
+        tmp_path,
+        {
+            "top.sv": "module top; import words::*; logic [3:0] a; logic [7:0] b; assign a=b; "
+            "int x = not_declared; endmodule\n",
+            "defs.sv": "package words; endpackage\n",
+        },
+        "top.sv, defs.sv",
+    )
+    assert result.exit_code == 1, (result.output, result.exception)
+    assert "Design warnings" in result.stderr and "truncates" in result.stderr
+    order, design = result.stderr.split("Design errors")
+    assert "File order and input errors" in order and "before its declaration" in order
+    assert "undeclared identifier 'not_declared'" in design
+
+
+def test_check_warns_about_move_and_width_without_failing(tmp_path: Path) -> None:
+    result = _unit_check(
+        tmp_path,
+        {
+            "pre.svh": "`timescale 1ns/1ps\n",
+            "a_top.sv": "`timescale 1ps/1ps\nmodule top; import words::*; "
+            "logic [3:0] a; logic [7:0] b; assign a=b; endmodule\n",
+            "z_words.sv": "package words; localparam time DELAY = 1ns; endpackage\n",
+        },
+        "pre.svh, '*.sv'",
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert "Single-unit compilation passed" in result.stdout
+    order, design = result.stderr.split("Design warnings")
+    assert "File order and input warnings" in order
+    assert "changed compiler settings for package words" in order
+    assert "timescale from 1ps / 1ps to 1ns / 1ps" in order
+    assert "truncates" in design
+
+
+def test_check_explains_same_input_and_included_declarations(tmp_path: Path) -> None:
+    result = _unit_check(
+        tmp_path,
+        {
+            "top.sv": 'module top; import words::*; endmodule\n`include "defs.svh"\n',
+            "defs.svh": "package words; endpackage\n",
+        },
+        "top.sv",
+    )
+    assert result.exit_code == 1, (result.output, result.exception)
+    assert "Move the declaration or its include" in result.stderr
+    assert "defs.svh:1" in result.stderr and "top.sv:1" in result.stderr
+
+
+def test_check_lists_each_late_package_and_ignores_disabled_imports(tmp_path: Path) -> None:
+    result = _unit_check(
+        tmp_path,
+        {
+            "top.sv": "module top;\n`ifdef OFF\nimport spare::*;\n`endif\n"
+            "import first::*; import second::*; first::word_t x; endmodule\n",
+            "first.sv": "package first; typedef int word_t; endpackage\n",
+            "second.sv": "package second; endpackage\n",
+            "spare.sv": "package spare; endpackage\n",
+        },
+        "top.sv, '*.sv'",
+    )
+    assert result.exit_code == 1, (result.output, result.exception)
+    assert result.stderr.count("before its declaration") == 2
+    assert "first.sv" in result.stderr and "second.sv" in result.stderr
+    assert "spare.sv" not in result.stderr
+
+
+def test_check_suggests_moving_the_input_that_includes_a_late_macro(tmp_path: Path) -> None:
+    result = _unit_check(
+        tmp_path,
+        {
+            "top.sv": "module top; logic [`WIDTH-1:0] data; endmodule\n",
+            "wrapper.sv": '`include "defs.svh"\n',
+            "defs.svh": "// sizes\n`define WIDTH 4\n",
+        },
+        "top.sv, wrapper.sv",
+    )
+    assert result.exit_code == 1
+    assert "`WIDTH is defined later at" in result.stderr
+    assert "defs.svh:2" in result.stderr
+    root = tmp_path / "project"
+    assert f"place {root / 'wrapper.sv'} before {root / 'top.sv'}" in result.stderr
+
+
+def test_check_suggests_a_local_edit_for_a_late_function_macro(tmp_path: Path) -> None:
+    result = _unit_check(
+        tmp_path,
+        {
+            "top.sv": "module top; int x = `INC(4); endmodule\n`define INC(n) ((n) + 1)\n",
+        },
+        "top.sv",
+    )
+    assert result.exit_code == 1
+    assert "`INC is defined later at" in result.stderr and "top.sv:2" in result.stderr
+    assert "Move the definition or its include before the use" in result.stderr
+    assert "sources.yaml" not in result.stderr
+
+
+def test_check_ignores_inactive_unselected_and_undefined_macros(tmp_path: Path) -> None:
+    result = _unit_check(
+        tmp_path,
+        {
+            "top.sv": "`define WIDTH 8\n`undef WIDTH\nmodule top; logic [`WIDTH:0] x; endmodule\n",
+            "off.sv": "// `define WIDTH 9\n`ifdef OFF\n`define WIDTH 5\n`endif\n",
+            "unselected.svh": "`define WIDTH 4\n",
+        },
+        "top.sv, off.sv",
+    )
+    assert result.exit_code == 1
+    assert "unknown macro" in result.stderr
+    assert "defined later" not in result.stderr
+
+
+def test_check_reports_first_late_definition_after_package_sort(tmp_path: Path) -> None:
+    result = _unit_check(
+        tmp_path,
+        {
+            "a_macro.sv": "`define WIDTH 3\n`undef WIDTH\n`define WIDTH 4\n",
+            "top.sv": "module top; import words::*; endmodule\n",
+            "words.sv": "package words; typedef logic [`WIDTH-1:0] word_t; endpackage\n",
+        },
+        "'*.sv'",
+    )
+    assert result.exit_code == 1
+    assert "`WIDTH is defined later at" in result.stderr
+    assert "a_macro.sv:1" in result.stderr and "a_macro.sv:3" not in result.stderr
+    assert "words.sv" in result.stderr

@@ -2,26 +2,28 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
+from ...log_sections import source_location
 from .compiler import syntax_members, user_packages
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
-    from pyslang import BufferID, ConstantValue, SourceLocation, SourceManager
+    from pyslang import ConstantValue, SourceLocation, SourceManager
     from pyslang.ast import (
         Compilation,
         DefinitionSymbol,
         PackageSymbol,
-        ParameterSymbol,
-        TypeParameterSymbol,
     )
-    from pyslang.driver import Driver
+    from pyslang.syntax import SyntaxNode
 
     from .compiler import CompiledInputs
+
 
 _Definition = tuple[str, "Path", int, int, str, str, str, str, bool]
 _Export = tuple[str, "Path", int, str]
@@ -43,13 +45,13 @@ def _location(manager: SourceManager, location: SourceLocation) -> tuple[Path, i
     return manager.getFullPath(expanded.buffer), expanded.offset
 
 
-def _members_snapshot(driver: Driver, compilation: Compilation) -> tuple[_Member, ...]:
+def _members_snapshot(compilation: Compilation) -> tuple[_Member, ...]:
     from pyslang.syntax import CSTJsonMode
 
     active = []
     for tree in compilation.getSyntaxTrees():
         for node in syntax_members(tree):
-            path, _ = _location(driver.sourceManager, node.sourceRange.start)
+            path, _ = _location(compilation.sourceManager, node.sourceRange.start)
             tokens = node.to_json(CSTJsonMode.SimpleTokens)
             active.append((path, sha256(tokens.encode()).digest()))
     return tuple(active)
@@ -78,84 +80,12 @@ def directive_states(
     }
 
 
-def _unresolved_macros(model: Compilation) -> tuple[SourceLocation, ...]:
-    from pyslang import Diags
-
-    return tuple(d.location for d in model.getAllDiagnostics() if d.code == Diags.UnknownDirective)
-
-
-def _repair_tokens(
-    compiled: CompiledInputs, missing: set[tuple[Path, int]]
-) -> dict[Path, list[str]]:
-    """Compare active tokens except expansions at originally missing macro calls."""
-    from pyslang.parsing import Token, TokenKind
-
-    manager = compiled.model.sourceManager
-    plain = {buffer for buffer, text in compiled.design_buffers() if "`" not in text}
-    result: dict[Path, list[str]] = {}
-
-    def collect(item: object) -> None:
-        # Slang recovers a missing type with a placeholder instead of a missing token.
-        if not isinstance(item, Token) or item.isMissing or item.kind == TokenKind.Placeholder:
-            return
-        if manager.isMacroLoc(item.location) and _location(manager, item.location) in missing:
-            return
-        tokens.append(item.rawText)
-
-    for member in compiled.design_members(skip=plain):
-        path, _ = _location(manager, member.sourceRange.start)
-        tokens = result.setdefault(path, [])
-        member.visit(collect)
-    return result
-
-
-def changed_after_repair(before: CompiledInputs, after: CompiledInputs) -> list[Path]:
-    """Find files whose active tokens changed outside the missing expansions."""
-    missing = {
-        _location(before.model.sourceManager, loc) for loc in _unresolved_macros(before.model)
-    }
-    original = _repair_tokens(before, missing)
-    final = _repair_tokens(after, missing)
-    # A newly promoted header may introduce its own package declarations.
-    added = after.owners.keys() - before.owners.keys()
-    paths = original.keys() | (final.keys() - added)
-    return sorted(path for path in paths if original.get(path) != final.get(path))
-
-
-def _missing_parameter_macro(
-    symbol: ParameterSymbol | TypeParameterSymbol, missing: tuple[SourceLocation, ...]
-) -> bool:
-    # Slang can recover a missing type as logic or a broken vector range as [-1:0].
-    # A shared type affects all declarators, an initializer affects only its own.
-    node = symbol.syntax
-    if node is None:
-        return False
-    own = node.sourceRange
-    declaration = node.parent
-    start = declaration.sourceRange.start
-    first = declaration.declarators[0].sourceRange.start
-    return _contains_macro(missing, start, first) or _contains_macro(missing, own.start, own.end)
-
-
-def _contains_macro(
-    missing: tuple[SourceLocation, ...], start: SourceLocation, end: SourceLocation
-) -> bool:
-    return any(
-        start.buffer == loc.buffer == end.buffer and start.offset <= loc.offset < end.offset
-        for loc in missing
-    )
-
-
-def _package_values(
-    package: PackageSymbol, missing: tuple[SourceLocation, ...] = ()
-) -> dict[str, tuple[str, ConstantValue | None]]:
+def _package_values(package: PackageSymbol) -> dict[str, tuple[str, ConstantValue | None]]:
     from pyslang.ast import ParameterSymbol, TypeParameterSymbol
 
     values: dict[str, tuple[str, ConstantValue | None]] = {}
     for symbol in package:
         if not isinstance(symbol, (ParameterSymbol, TypeParameterSymbol)):
-            continue
-        if missing and _missing_parameter_macro(symbol, missing):
             continue
         if isinstance(symbol, TypeParameterSymbol):
             values[symbol.name] = (str(symbol.targetType.type), None)
@@ -167,28 +97,38 @@ def _package_values(
 def package_change(
     before: Compilation, after: Compilation, *, repairing: bool = False
 ) -> str | None:
-    """Compare the package defaults and constants that module snapshots miss."""
+    """Narrowing only needs the first reason to keep the original inputs."""
+    return next(_package_changes(before, after, repairing=repairing), None)
+
+
+def _package_changes(before: Compilation, after: Compilation, *, repairing: bool) -> Iterator[str]:
     previous = user_packages(before)
     current = user_packages(after)
     if not repairing and previous.keys() != current.keys():
-        return "changed the set of packages"
-    missing = _unresolved_macros(before) if repairing and previous else ()
+        yield "changed the set of packages"
     for name in sorted(previous.keys() & current.keys()):
-        if reason := _compare_package(previous[name], current[name], missing, repairing=repairing):
-            return reason
-    return None
+        if reason := _compare_package(previous[name], current[name], repairing=repairing):
+            yield reason
 
 
 def _package_settings(package: PackageSymbol) -> tuple[str, str, str]:
     return str(package.timeScale), package.defaultNetType.name, package.defaultLifetime.name
 
 
-def _compare_package(
-    old: PackageSymbol, new: PackageSymbol, missing: tuple[SourceLocation, ...], *, repairing: bool
-) -> str | None:
+def _compare_package(old: PackageSymbol, new: PackageSymbol, *, repairing: bool) -> str | None:
     if _package_settings(old) != _package_settings(new):
-        return f"changed compiler settings for package {old.name}"
-    original = _package_values(old, missing)
+        changes = [
+            f"{setting} from {before} to {after}"
+            for setting, before, after in zip(
+                ("timescale", "default_nettype", "lifetime"),
+                _package_settings(old),
+                _package_settings(new),
+                strict=True,
+            )
+            if before != after
+        ]
+        return f"changed compiler settings for package {old.name} ({', '.join(changes)})"
+    original = _package_values(old)
     final = _package_values(new)
     if not repairing and original.keys() != final.keys():
         return f"changed parameters of package {old.name}"
@@ -226,24 +166,61 @@ def _dpi_exports(compilation: Compilation) -> tuple[_Export, ...]:
     )
 
 
-def capture_single_unit(
-    driver: Driver, compilation: Compilation, *, buffers: list[BufferID] | None = None
-) -> SingleUnitSnapshot:
+def capture_single_unit(compiled: CompiledInputs) -> SingleUnitSnapshot:
     """Capture active tokens and elaboration facts for comparing two compilations."""
     from pyslang import BufferKind
 
-    manager = driver.sourceManager
+    compilation = compiled.model
+    manager = compiled.driver.sourceManager
     paths = (
         manager.getFullPath(buffer)
-        for buffer in (manager.getAllBuffers() if buffers is None else buffers)
+        for buffer in compiled.buffers
         if manager.getBufferKind(buffer)
         in {BufferKind.DesignFile, BufferKind.LibraryFile, BufferKind.IncludeFile}
     )
     # Slang also exposes synthetic buffers for built-in definitions and command-line options.
     loaded = frozenset(path for path in paths if path.is_absolute())
     return SingleUnitSnapshot(
-        _members_snapshot(driver, compilation),
+        _members_snapshot(compilation),
         loaded,
         _live_definitions(compilation),
         _dpi_exports(compilation),
     )
+
+
+def _syntax_by_file(compilation: Compilation) -> dict[Path, list[SyntaxNode]]:
+    """Keep nodes alive only for the comparison of the two loaded syntax trees."""
+    syntax: dict[Path, list[SyntaxNode]] = defaultdict(list)
+    for tree in compilation.getSyntaxTrees():
+        for node in syntax_members(tree):
+            path, _ = _location(compilation.sourceManager, node.sourceRange.start)
+            syntax[path].append(node)
+    return syntax
+
+
+def _same_syntax(before: list[SyntaxNode], after: list[SyntaxNode]) -> bool:
+    return len(before) == len(after) and all(
+        a.isEquivalentTo(b) for a, b in zip(before, after, strict=True)
+    )
+
+
+def order_warnings(original: CompiledInputs, result: CompiledInputs) -> Iterator[str]:
+    """Describe observed side effects without changing the package order."""
+    before, after = original.model, result.model
+    before.getAllDiagnostics()
+    after.getAllDiagnostics()
+    repairing = before.hasIssuedErrors or after.hasIssuedErrors
+    for reason in _package_changes(before, after, repairing=repairing):
+        yield f"Moving packages {reason}."
+
+    old = _syntax_by_file(before)
+    new = _syntax_by_file(after)
+    for path in sorted(old.keys() | new.keys()):
+        if not _same_syntax(old.get(path, []), new.get(path, [])):
+            yield f"Moving packages changes active syntax in {source_location(path)}."
+
+    settings = directive_states(before)
+    for key, state in directive_states(after).items():
+        if key in settings and settings[key] != state:
+            name, path = key
+            yield f"Compiler settings changed for {name} in {source_location(path)}."

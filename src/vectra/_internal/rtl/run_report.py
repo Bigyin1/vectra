@@ -21,17 +21,90 @@ if TYPE_CHECKING:
     from ...api.config import VectraConfig
     from ...api.rtl import SourceList
     from ..dependency_graph import Graph
+    from .single_unit.reduction import SingleUnitReport
 
 
 @dataclass
 class Decisions:
-    retries: list[str] = field(default_factory=list)
-    constraints: list[dict[str, str]] = field(default_factory=list)
+    report: SingleUnitReport | None = None
+    checked: bool = False
+    timings: dict[str, float] = field(default_factory=dict)
+    packages_before: int | None = None
+    package_moves: list[dict[str, object]] = field(default_factory=list)
+    includes: list[dict[str, object]] = field(default_factory=list)
+    incdir_usage: dict[str, str] = field(default_factory=dict)
     suppressed: dict[str, str] = field(default_factory=dict)
     reduction_fallback: str | None = None
 
+    def record_incdirs(
+        self, directories: dict[Path, Path], roots: set[Path | None], omitted: set[Path | None]
+    ) -> None:
+        searched = {
+            event["directory"]
+            for event in self.includes
+            if event.get("status") == "loaded" and event.get("local") is False
+        }
+        for path, directory in directories.items():
+            if str(directory) in searched:
+                reason = "include"
+            elif directory in omitted:
+                reason = "omission_check"
+            elif directory in roots:
+                reason = "local_or_skipped"
+            elif None in roots:
+                reason = "uncertain_origin"
+            else:
+                reason = "unused"
+            self.incdir_usage[str(path)] = reason
+
 
 decisions: ContextVar[Decisions | None] = ContextVar("rtl_decisions", default=None)
+
+
+@contextmanager
+def timed(phase: str) -> Iterator[None]:
+    """Accumulate elapsed time for phases that actually ran, including failed attempts."""
+    trace = decisions.get()
+    if trace is None:
+        yield
+        return
+    start = perf_counter()
+    try:
+        yield
+    finally:
+        trace.timings[phase] = trace.timings.get(phase, 0.0) + (perf_counter() - start) * 1000
+
+
+def _source_groups(inputs: SourceList) -> list[dict[str, object]]:
+    return [
+        {
+            "component": str(block.component),
+            "target": str(block.target),
+            "fileset": block.fileset,
+            "add": block.add,
+            "files": list(map(str, block.files)),
+        }
+        for block in inputs._order
+    ]
+
+
+def _counts(before: int, after: int) -> dict[str, int | float]:
+    return {
+        "before": before,
+        "after": after,
+        "reduction_pct": round(100 * (before - after) / before, 2) if before else 0.0,
+    }
+
+
+def _statistics(inputs: SourceList, output: SourceList, trace: Decisions) -> dict[str, object]:
+    packages = len(output.package_files)
+    before = trace.packages_before if trace.packages_before is not None else packages
+    return {
+        "files": _counts(len(inputs.files), len(output.files)),
+        "package_files": {"before": before, "after": packages},
+        "incdirs": _counts(len(inputs.incdirs), len(output.incdirs)),
+        "vlibs": _counts(len(inputs.vlibs), len(output.vlibs)),
+    }
 
 
 def _tree(graph: Graph) -> dict[str, object]:
@@ -68,22 +141,38 @@ class _Run:
     elapsed_ms: float = 0.0
 
     def summary(self, trace: Decisions) -> dict[str, object]:
+        report = trace.report
         data: dict[str, object] = {
             "elapsed_ms": self.elapsed_ms,
+            "timings_ms": {name: round(ms, 3) for name, ms in trace.timings.items()},
+            "context": dict(self.inputs.context),
+            "defines": list(self.inputs.defines),
             "input_files": list(map(str, self.inputs.files)),
-            "retries": trace.retries,
-            "constraints": trace.constraints,
+            "source_groups": _source_groups(self.inputs),
+            "package_moves": trace.package_moves,
+            "includes": trace.includes,
+            "incdir_usage": trace.incdir_usage
+            or dict.fromkeys(map(str, self.inputs.incdirs), "not_analyzed"),
+            "order_errors": list(report.order_errors) if report else [],
+            "design_errors": list(report.design_errors) if report else [],
+            "order_warnings": list(report.order_warnings) if report else [],
+            "design_warnings": list(report.design_warnings) if report else [],
             "suppressed_modules": trace.suppressed,
-            "diagnostics": list(self.errors),
+            "diagnostics": list(self.errors or (report.diagnostics if report else ())),
             "reduction_fallback": trace.reduction_fallback,
+            "unused_files": list(map(str, report.unused_files)) if report else [],
+            "unused_vlibs": list(map(str, report.unused_vlibs)) if report else [],
+            "unused_incdirs": list(map(str, report.unused_incdirs)) if report else [],
         }
         if self.output is not None:
             data.update(
+                statistics=_statistics(self.inputs, self.output, trace),
                 output_files=list(map(str, self.output.files)),
-                added_headers=_difference(self.output.files, self.inputs.files),
-                added_incdirs=_difference(self.output.incdirs, self.inputs.incdirs),
+                package_files=list(map(str, self.output.package_files)),
+                package_detection="pyslang" if "initial_compile" in trace.timings else "literal",
                 removed_files=_difference(self.inputs.files, self.output.files),
                 removed_vlibs=_difference(self.inputs.vlibs, self.output.vlibs),
+                removed_incdirs=_difference(self.inputs.incdirs, self.output.incdirs),
             )
         return data
 
@@ -107,13 +196,14 @@ def report_run(
     finally:
         if trace is not None:
             options = config.single_unit
+            status = "passed" if trace.checked else "prepared"
             _dump(
                 directory / "single-unit.yaml",
                 {
-                    "status": "failed" if run.errors else ("passed" if options else "skipped"),
+                    "status": "failed" if run.errors else status,
                     "target": inputs.target,
                     "tops": list(inputs.tops),
-                    "options": options.model_dump(mode="json") if options else False,
+                    "options": options.model_dump(mode="json"),
                     **run.summary(trace),
                 },
             )

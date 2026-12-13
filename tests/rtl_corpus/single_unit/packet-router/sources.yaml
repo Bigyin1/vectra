@@ -1,4 +1,4 @@
 filesets:
-  rtl: {add: [rtl]}
+  rtl: {add: [rtl/config/reset.svh, rtl]}
 targets:
   synth: {filesets: [rtl], tops: [packet_router]}

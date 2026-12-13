@@ -1,6 +1,0 @@
-filesets:
-  automatic: {add: [rtl]}
-  explicit: {add: [rtl], incdirs: [rtl/include]}
-targets:
-  synth: {filesets: [automatic], tops: [top]}
-  explicit: {filesets: [explicit], tops: [top]}

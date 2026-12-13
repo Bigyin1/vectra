@@ -47,6 +47,103 @@ def test_single_unit_uses_cross_file_macros_packages_and_includes(tmp_path: Path
     assert validate_single_unit(sources) == SingleUnitReport()
 
 
+def test_narrow_only_incdirs_tracks_nested_includes_and_search_order(tmp_path: Path) -> None:
+    top = _write(
+        tmp_path,
+        "top.sv",
+        '`define HEADER "sub/defs.svh"\n`include `HEADER\n`include `HEADER\n'
+        '`ifdef EXTRA\n`include "optional.svh"\n`endif\n'
+        "module top; logic [`WIDTH-1:0] data; endmodule",
+    )
+    _write(tmp_path, "inc/sub/defs.svh", '`ifndef DONE\n`define DONE\n`include "width.vh"\n`endif')
+    width = _write(tmp_path, "first/width.vh", "`define WIDTH 4").parent
+    shadow = _write(tmp_path, "second/width.vh", "`define WIDTH 8").parent
+    extra = _write(tmp_path, "extra/optional.svh", "`define FEATURE").parent
+    inc = tmp_path / "inc"
+    sources = SourceList(
+        (top,), "sim", tops=("top",), incdirs=(width, extra, inc, shadow, inc / "sub")
+    )
+
+    assert validate_single_unit(sources) == SingleUnitReport(
+        unused_incdirs=(extra, shadow, inc / "sub")
+    )
+    assert narrow_single_unit(sources) == replace(sources, incdirs=(width, inc))
+    enabled = replace(sources, defines=("EXTRA",))
+    assert narrow_single_unit(enabled).incdirs == (width, extra, inc)
+
+
+def test_incdirs_for_library_and_explicit_headers(tmp_path: Path) -> None:
+    top = _write(tmp_path, "top.sv", "module top; child u(); endmodule")
+    lib = _write(tmp_path, "lib/child.sv", '`include "model.svh"\nmodule child; endmodule')
+    model = _write(tmp_path, "include/model.svh", "`define MODEL")
+    header = _write(tmp_path, "shared/globals.svh", "`define GLOBAL")
+    sources = SourceList(
+        (header, top),
+        "sim",
+        tops=("top",),
+        vlibs=(lib.parent,),
+        incdirs=(header.parent, model.parent),
+    )
+    assert validate_single_unit(sources) == SingleUnitReport(unused_incdirs=(header.parent,))
+    assert narrow_single_unit(sources) == replace(sources, incdirs=(model.parent,))
+
+
+@pytest.mark.parametrize("filename", ["original.svh", "alias.svh"])
+def test_narrow_keeps_uncertain_include_paths(tmp_path: Path, filename: str) -> None:
+    top = _write(tmp_path, "top.sv", '`include "alias.svh"\nmodule top; endmodule')
+    original = _write(tmp_path, f"external/{filename}", "`define GLOBAL")
+    inc = tmp_path / "include"
+    inc.mkdir()
+    (inc / "alias.svh").symlink_to(original)
+    sources = SourceList((top,), "sim", tops=("top",), incdirs=(inc,))
+    assert validate_single_unit(sources) == SingleUnitReport()
+    assert narrow_single_unit(sources) == sources
+
+
+def test_local_and_absolute_headers_do_not_need_unrelated_incdirs(tmp_path: Path) -> None:
+    _write(tmp_path, "src/local.svh", "`define LOCAL")
+    absolute = _write(tmp_path, "other/shared.svh", "`define ABSOLUTE")
+    top = _write(
+        tmp_path,
+        "src/top.sv",
+        f'`include "local.svh"\n`include "{absolute}"\nmodule top; endmodule',
+    )
+    sources = SourceList((top,), "sim", tops=("top",), incdirs=(absolute.parent,))
+    assert validate_single_unit(sources) == SingleUnitReport(unused_incdirs=sources.incdirs)
+    assert narrow_single_unit(sources) == replace(sources, incdirs=())
+
+
+@pytest.mark.parametrize("local_on_path", [False, True])
+def test_local_header_preserves_matching_tool_search_paths(
+    tmp_path: Path, *, local_on_path: bool
+) -> None:
+    top = _write(tmp_path, "src/top.sv", '`include "sub/width.svh"\nmodule top; endmodule')
+    _write(tmp_path, "src/sub/width.svh", "`define WIDTH 4")
+    _write(tmp_path, "inc/sub/width.svh", "`define WIDTH 8")
+    spare = _write(tmp_path, "spare/width.svh", "`define WIDTH 16").parent
+    keep = (tmp_path / "inc", top.parent) if local_on_path else (tmp_path / "inc",)
+    sources = SourceList((top,), "sim", tops=("top",), incdirs=(spare, *keep))
+
+    assert validate_single_unit(sources) == SingleUnitReport(unused_incdirs=(spare,))
+    assert narrow_single_unit(sources) == replace(sources, incdirs=keep)
+
+
+def test_include_guard_with_two_spellings_keeps_both_search_roots(tmp_path: Path) -> None:
+    top = _write(
+        tmp_path, "top.sv", '`include "sub/defs.svh"\n`include "defs.svh"\nmodule top; endmodule'
+    )
+    _write(tmp_path, "inc/sub/defs.svh", "`ifndef DEFS\n`define DEFS\n`endif")
+    unused = _write(tmp_path, "unused.sv", "module unused; endmodule")
+    spare = _write(tmp_path, "spare/other.svh", "`define EXTRA").parent
+    keep = (tmp_path / "inc", tmp_path / "inc/sub")
+    sources = SourceList((top, unused), "sim", tops=("top",), incdirs=(*keep, spare))
+
+    assert validate_single_unit(sources) == SingleUnitReport(
+        unused_files=(unused,), unused_incdirs=(spare,)
+    )
+    assert narrow_single_unit(sources) == replace(sources, files=(top,), incdirs=keep)
+
+
 def test_single_unit_reports_macro_used_before_definition(tmp_path: Path) -> None:
     macro = _write(tmp_path, "macros.svh", "`define WIDTH 4")
     top = _write(tmp_path, "top.sv", "module top; logic [`WIDTH-1:0] value; endmodule")
@@ -320,10 +417,29 @@ def test_narrow_single_unit_preserves_intentional_missing_modules(tmp_path: Path
     assert narrow_single_unit(sources) == replace(sources, files=(top,))
 
     top.write_text("module top; intentional a(); fixed b(); typo c(); endmodule\n")
-    with pytest.raises(InvalidPackage, match="unknown module 'typo'") as error:
-        narrow_single_unit(sources)
-    assert "unknown module 'intentional'" not in str(error.value)
-    assert "unknown module 'fixed'" not in str(error.value)
+    result = narrow_single_unit(sources)
+    assert result.files == (top,)
+    (error,) = validate_single_unit(result).diagnostics
+    assert "unknown module 'typo'" in error
+    assert "intentional" not in error.splitlines()[0]
+
+
+def test_narrow_rejects_removing_an_existing_error(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    top = _write(tmp_path, "top.sv", "module top; missing u(); endmodule")
+    spare = _write(tmp_path, "spare.sv", "module spare; int invalid = ; endmodule")
+    sources = SourceList((top, spare), "synth", tops=("top",))
+    assert len(validate_single_unit(sources).diagnostics) == 2
+    assert narrow_single_unit(sources) == sources
+    assert "changed PySlang errors" in caplog.text
+
+
+def test_narrow_keeps_inputs_if_a_requested_top_is_missing(tmp_path: Path) -> None:
+    top = _write(tmp_path, "top.sv", "module top; endmodule")
+    spare = _write(tmp_path, "spare.sv", "module spare; endmodule")
+    sources = SourceList((top, spare), "synth", tops=("top", "unresolved"))
+    assert narrow_single_unit(sources) == sources
 
 
 @pytest.mark.parametrize(
@@ -339,12 +455,10 @@ def test_package_snapshot_checks_known_values_even_when_repairing(
 ) -> None:
     package = _write(tmp_path, "words.sv", f"package words; {declaration} endpackage")
     top = _write(tmp_path, "top.sv", "module top; endmodule")
-    sources = SourceList(
-        (package, top), "synth", tops=("top",), defines=(f"ARG={initial}",), single_unit=True
-    )
-    _, original = compile_sources(sources)
-    _, unchanged = compile_sources(sources)
-    _, modified = compile_sources(replace(sources, defines=(f"ARG={changed}",)))
+    sources = SourceList((package, top), "synth", tops=("top",), defines=(f"ARG={initial}",))
+    original = compile_sources(sources).model
+    unchanged = compile_sources(sources).model
+    modified = compile_sources(replace(sources, defines=(f"ARG={changed}",))).model
     assert package_change(original, unchanged) is None
     for repairing in (False, True):
         assert (
@@ -358,11 +472,9 @@ def test_repair_keeps_checking_other_parameters_in_the_same_declaration(tmp_path
         tmp_path, "words.sv", "package words; localparam int KEEP = `KNOWN, FIX = `LATE; endpackage"
     )
     top = _write(tmp_path, "top.sv", "module top; endmodule")
-    sources = SourceList(
-        (package, top), "synth", tops=("top",), defines=("KNOWN=0",), single_unit=True
-    )
-    _, original = compile_sources(sources)
-    _, changed = compile_sources(replace(sources, defines=("KNOWN=1", "LATE=8")))
+    sources = SourceList((package, top), "synth", tops=("top",), defines=("KNOWN=0",))
+    original = compile_sources(sources).model
+    changed = compile_sources(replace(sources, defines=("KNOWN=1", "LATE=8"))).model
     assert (
         package_change(original, changed, repairing=True)
         == "changed the value or type of words::KEEP"

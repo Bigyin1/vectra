@@ -21,6 +21,7 @@ from vectra.tools.cli import (
     LogLevelOption,
     RecipeOption,
     RtlTarget,
+    add_check_single_unit_command,
     add_compile_inputs_command,
     add_init_rtl_project_command,
     rtl_top_argument,
@@ -70,6 +71,7 @@ app = team_app(
 )
 add_init_rtl_project_command(app)
 add_compile_inputs_command(app, context_factory=_build_context)
+add_check_single_unit_command(app, context_factory=_build_context)
 
 
 @app.command()

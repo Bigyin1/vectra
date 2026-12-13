@@ -1,3 +1,0 @@
-axes: {index: 256}
-files:
-  rtl/include/spare_{index:04}.svh: spare.svh.j2

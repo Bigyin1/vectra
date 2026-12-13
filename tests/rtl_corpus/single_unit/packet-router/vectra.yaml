@@ -1,1 +1,1 @@
-single_unit: {ordering: full, narrow: true}
+single_unit: {ordering: packages, narrow: true}

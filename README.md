@@ -51,9 +51,9 @@ flowchart LR
 2. Declare the outputs of previous stages in `upstream` and add stage-specific
    dependencies such as shared Tcl scripts.
 3. Resolve inputs with Vectra in your Python CLI and pass them to the tools.
-   By default, Vectra orders active SystemVerilog package dependencies with
-   PySlang and checks the result before the EDA tool runs. A flow can
-   [keep the sorted list after a failed check](docs/single-unit.md#handle-a-failed-check).
+   By default, Vectra uses PySlang to sort packages within each glob or
+   directory in `add`. Run [`check-single-unit`](docs/single-unit.md#validate-a-list)
+   separately to require a clean PySlang compilation.
    For physical linting from the RTL CLI, use the same component graph to
    collect RTL source files alongside Liberty and LEF views.
 4. Publish completed stage outputs from CI. Downstream teams retrieve them
@@ -66,7 +66,7 @@ Run `uv sync --frozen` to install Vectra and its dependencies, including
 - [Project plan and architecture](docs/plan.md)
 - [Organizing a flow with Vectra](docs/flow-design.md)
 - [RTL source lists](docs/sources-yaml.md)
-- [Single-unit RTL validation and narrowing](docs/single-unit.md)
+- [Single-unit RTL preparation and validation](docs/single-unit.md)
 - [Vectra CLI commands and options](docs/cli.md)
 - [Experimental stub flow with diagrams](docs/stub-flow.md)
 - [Vectra development and verification](docs/development.md)

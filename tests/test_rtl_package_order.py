@@ -4,6 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+import yaml  # type: ignore[import-untyped]
 
 from tests.fixture_git import write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
@@ -12,7 +13,7 @@ from vectra.api.config import Ordering, SingleUnitOptions, VectraConfig
 from vectra.api.errors import InvalidPackage, SingleUnitCheckError
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, SourceOrderBlock, source_list
-from vectra.api.single_unit import order_single_unit
+from vectra.api.single_unit import sort_packages, validate_single_unit
 from vectra.testing.configuration import configured_home
 
 
@@ -35,15 +36,15 @@ endpackage
 def test_single_unit_package_sort_follows_only_the_active_branch(tmp_path: Path) -> None:
     pytest.importorskip("pyslang")
     files = _conditional_cycle(tmp_path)
-    inputs = SourceList(files, "synth", tops=("top",), single_unit=True)
-    assert order_single_unit(inputs, packages_only=True).files == files[::-1]
+    inputs = SourceList(files, "synth", tops=("top",))
+    assert sort_packages(inputs).files == files[::-1]
 
     enabled = replace(inputs, defines=("USE_SECOND",))
     with pytest.raises(InvalidPackage, match="Cycle in single-unit order"):
-        order_single_unit(enabled, packages_only=True)
+        sort_packages(enabled)
 
 
-def test_default_checks_sorted_list_and_distinguishes_omissions(
+def test_explicit_validation_of_sorted_list_distinguishes_omissions(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     root = tmp_path / "project"
@@ -53,9 +54,9 @@ def test_default_checks_sorted_list_and_distinguishes_omissions(
         {
             "sources.yaml": """\
 filesets:
-  rtl: {add: [top.sv, words.svh]}
+  rtl: {add: ['*.sv*']}
   models: {add: [models]}
-  filtered: {add: [top.sv, words.svh, models], exclude: [models]}
+  filtered: {add: ['*.sv*', models], exclude: [models]}
 targets:
   synth: {filesets: [rtl], tops: [top]}
   sim: {filesets: [rtl, models], tops: [top]}
@@ -73,15 +74,15 @@ targets:
     assert source_list(catalog, recipe, target="sim").files == (*expected, root / "models/gate.sv")
     assert not caplog.messages
 
-    with pytest.raises(SingleUnitCheckError, match="unknown module 'cell_model'") as error:
-        source_list(catalog, recipe, target="filtered")
-    assert error.value.sources.files == expected
-    assert "unknown module 'cell_model'" in error.value.diagnostics[0]
+    filtered = source_list(catalog, recipe, target="filtered")
+    assert filtered.files == expected
+    assert "unknown module 'cell_model'" in validate_single_unit(filtered).diagnostics[0]
+    assert not validate_single_unit(source_list(catalog, recipe, target="synth")).diagnostics
 
 
 @pytest.mark.parametrize("ordering", list(Ordering))
 @pytest.mark.parametrize("narrow", [False, True])
-def test_check_error_carries_unpruned_inputs(
+def test_narrow_accepts_identical_errors_after_sorting(
     tmp_path: Path, ordering: Ordering, *, narrow: bool
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
@@ -94,15 +95,22 @@ def test_check_error_carries_unpruned_inputs(
 filesets: {rtl: {add: [.]}}
 targets: {default: {filesets: [rtl], tops: [top]}}
 """,
-            "top.sv": "module top; missing_cell inst(); endmodule\n",
+            "top.sv": "module top; import words::*; missing_cell inst(); endmodule\n",
             "unused.sv": "module unused; endmodule\n",
+            "words.sv": "package words; endpackage\n",
         },
     )
     config = VectraConfig(single_unit=SingleUnitOptions(ordering=ordering, narrow=narrow))
-    with pytest.raises(SingleUnitCheckError) as error:
-        source_list(catalog, locked_recipe(catalog, path), config=config)
-    assert error.value.sources.files == (root / "top.sv", root / "unused.sv")
-    assert "missing_cell" in error.value.diagnostics[0]
+    inputs = source_list(catalog, locked_recipe(catalog, path), config=config)
+    expected = ["top.sv", "words.sv"] if narrow else ["top.sv", "unused.sv", "words.sv"]
+    if ordering is Ordering.PACKAGES:
+        expected.insert(0, expected.pop())
+    assert [path.name for path in inputs.files] == expected
+    report = validate_single_unit(inputs)
+    assert any("missing_cell" in item for item in report.order_errors)
+    assert any("before its declaration" in item for item in report.order_errors) is (
+        ordering is Ordering.NONE
+    )
 
 
 def test_package_cycles_provide_no_recoverable_list(tmp_path: Path) -> None:
@@ -119,17 +127,27 @@ targets: {default: {filesets: [rtl], defines: [USE_SECOND], tops: [top]}}
 """
         },
     )
+    config = VectraConfig.model_validate({"reports": {"directory": tmp_path, "single_unit": True}})
     with pytest.raises(InvalidPackage, match="Cycle in single-unit order") as caught:
-        source_list(catalog, locked_recipe(catalog, path))
+        source_list(catalog, locked_recipe(catalog, path), config=config)
     assert not isinstance(caught.value, SingleUnitCheckError)
+    unit = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
+    assert unit["status"] == "failed"
+    assert unit["source_groups"][0]["files"] == unit["input_files"]
+    assert unit["defines"] == ["USE_SECOND"]
+    assert "package_order" in unit["timings_ms"]
+    assert unit["package_moves"] == []
+    assert "output_files" not in unit
 
 
-def test_package_sort_rejects_a_changed_preprocessor_branch(tmp_path: Path) -> None:
+def test_package_sort_warns_on_a_changed_preprocessor_branch(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     files = write_files(
         tmp_path,
         {
             "top.sv": "module top; import words::*; word_t value; endmodule\n",
-            "width.svh": "`define WIDE\n",
+            "width.sv": "`define WIDE\n",
             "words.sv": """\
 package words;
 `ifdef WIDE
@@ -141,14 +159,14 @@ endpackage
 """,
         },
     )
-    inputs = SourceList(tuple(files.values()), "synth", tops=("top",), single_unit=True)
-    with pytest.raises(InvalidPackage, match="changes active syntax"):
-        order_single_unit(inputs, packages_only=True)
+    inputs = SourceList(tuple(files.values()), "synth", tops=("top",))
+    assert sort_packages(inputs).files[0] == files["words.sv"]
+    assert "changes active syntax" in caplog.text
 
 
 @pytest.mark.parametrize("narrow", [False, True])
-def test_full_order_cannot_hide_a_missing_module_behind_a_package_define(
-    tmp_path: Path, *, narrow: bool
+def test_package_sort_warns_if_a_define_hides_a_missing_module(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, *, narrow: bool
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
@@ -178,17 +196,16 @@ endmodule
         },
     )
     recipe = locked_recipe(catalog, path)
-    config = VectraConfig.model_validate({"single_unit": {"ordering": "full", "narrow": narrow}})
-    with pytest.raises(InvalidPackage, match="Ambiguous single-unit order") as caught:
-        source_list(catalog, recipe, target="synth", config=config)
-    assert not isinstance(caught.value, SingleUnitCheckError)
-    assert all(
-        term in str(caught.value) for term in ("FEATURE", "top.sv", "words.sv", "explicitly")
-    )
+    config = VectraConfig.model_validate({"single_unit": {"narrow": narrow}})
+    result = source_list(catalog, recipe, target="synth", config=config)
+    assert result.files == (root / "words.sv", root / "top.sv")
+    assert all(term in caplog.text for term in ("changes active syntax", "top.sv", "explicitly"))
+    caplog.clear()
     assert source_list(catalog, recipe, target="sim", config=config).files == (
         root / "words.sv",
         root / "top.sv",
     )
+    assert not caplog.messages
 
 
 @pytest.mark.parametrize(
@@ -198,20 +215,20 @@ endmodule
         ("`timescale 1ns/1ps", "`timescale 1ps/1ps", "missing_cell u();"),
     ],
 )
-def test_sorting_cannot_change_directives_even_if_the_baseline_fails(
-    tmp_path: Path, before: str, after: str, body: str
+def test_sorting_warns_on_setting_changes_even_if_the_baseline_fails(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, *, before: str, after: str, body: str
 ) -> None:
     files = write_files(
         tmp_path,
         {
             "pre.sv": before + "\n",
             "top.sv": f"module top; import words::*; {body} endmodule\n",
-            "words.sv": after + "\npackage words; typedef int word_t; endpackage\n",
+            "words.sv": "package words; typedef int word_t; endpackage\n" + after + "\n",
         },
     )
-    inputs = SourceList(tuple(files.values()), "synth", tops=("top",), single_unit=True)
-    with pytest.raises(InvalidPackage, match=r"compiler directive in .*words\.sv"):
-        order_single_unit(inputs, packages_only=True)
+    inputs = SourceList(tuple(files.values()), "synth", tops=("top",))
+    assert sort_packages(inputs).files[0].name == "words.sv"
+    assert "changed compiler settings for package words" in caplog.text
 
 
 @pytest.mark.parametrize("ordering", list(Ordering))
@@ -247,9 +264,8 @@ targets:
     assert selected.vlibs == (root / "library",)
 
 
-@pytest.mark.parametrize("packages_only", [True, False])
-def test_moving_a_time_literal_across_timescales_requires_manual_order(
-    tmp_path: Path, *, packages_only: bool
+def test_moving_a_time_literal_across_timescales_warns(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     paths = write_files(
         tmp_path,
@@ -262,23 +278,24 @@ def test_moving_a_time_literal_across_timescales_requires_manual_order(
     )
     files = tuple(paths.values())
     inputs = SourceList(
-        files, "synth", tops=("top",), single_unit=True, _order=(SourceOrderBlock(files, ()),)
+        files,
+        "synth",
+        tops=("top",),
+        _order=(SourceOrderBlock(files[:1]), SourceOrderBlock(files[1:])),
     )
-    # Both orders compile, but DELAY would silently change from 1000 to 1.
-    with pytest.raises(InvalidPackage, match=r"compiler directive in .*top\.sv") as caught:
-        order_single_unit(inputs, packages_only=packages_only)
-    assert not isinstance(caught.value, SingleUnitCheckError)
-    assert "words.sv" in str(caught.value)
-    manual = replace(inputs, files=(files[0], files[2], files[1]), _order=())
-    assert order_single_unit(manual, packages_only=packages_only).files == manual.files
+    # Both orders compile, but the effective DELAY changes from 1000 to 1.
+    manual = replace(inputs, files=(files[0], files[2], files[1]))
+    assert sort_packages(inputs).files == manual.files
+    assert "changed compiler settings for package words" in caplog.text
+    caplog.clear()
+    assert sort_packages(manual).files == manual.files
+    assert not caplog.messages
 
 
-@pytest.mark.parametrize("packages_only", [True, False])
-@pytest.mark.parametrize("directive", ["`default_nettype none", "`celldefine", "`resetall"])
-def test_directive_in_a_textual_include_pins_the_file_loading_it(
-    tmp_path: Path, directive: str, *, packages_only: bool
+def test_included_directive_changes_package_settings(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    write_files(tmp_path, {"state.svh": directive + "\n"})
+    write_files(tmp_path, {"state.svh": "`default_nettype none\n"})
     paths = write_files(
         tmp_path,
         {
@@ -292,18 +309,14 @@ def test_directive_in_a_textual_include_pins_the_file_loading_it(
         files,
         "synth",
         tops=("top",),
-        single_unit=True,
         incdirs=(tmp_path,),
-        _order=(SourceOrderBlock(files, ()),),
+        _order=(SourceOrderBlock(files),),
     )
-    with pytest.raises(InvalidPackage, match=r"compiler directive in .*config\.sv"):
-        order_single_unit(inputs, packages_only=packages_only)
+    assert sort_packages(inputs).files[0].name == "words.sv"
+    assert "changed compiler settings for package words" in caplog.text
 
 
-@pytest.mark.parametrize("packages_only", [True, False])
-def test_directive_before_the_region_does_not_prevent_local_sorting(
-    tmp_path: Path, *, packages_only: bool
-) -> None:
+def test_directive_before_the_region_does_not_prevent_local_sorting(tmp_path: Path) -> None:
     paths = write_files(
         tmp_path,
         {
@@ -315,9 +328,12 @@ def test_directive_before_the_region_does_not_prevent_local_sorting(
     )
     files = tuple(paths.values())
     inputs = SourceList(
-        files, "synth", tops=("top",), single_unit=True, _order=(SourceOrderBlock(files, ()),)
+        files,
+        "synth",
+        tops=("top",),
+        _order=(SourceOrderBlock(files[:1]), SourceOrderBlock(files[1:])),
     )
-    result = order_single_unit(inputs, packages_only=packages_only)
+    result = sort_packages(inputs)
     assert result.files == (files[0], files[2], files[1])
 
 
@@ -328,9 +344,7 @@ def test_directive_before_the_region_does_not_prevent_local_sorting(
         "localparam logic [`WIDTH-1:0] MASK = '1;",
     ],
 )
-def test_order_repairs_a_package_parameter_with_a_late_macro(
-    tmp_path: Path, declaration: str
-) -> None:
+def test_sort_keeps_late_macros_in_place(tmp_path: Path, declaration: str) -> None:
     paths = write_files(
         tmp_path,
         {
@@ -340,14 +354,13 @@ def test_order_repairs_a_package_parameter_with_a_late_macro(
         },
     )
     files = tuple(paths.values())
-    inputs = SourceList(
-        files, "synth", tops=("top",), single_unit=True, _order=(SourceOrderBlock(files, ()),)
-    )
-    ordered = order_single_unit(inputs)
-    assert ordered.files == (paths["config.svh"], paths["words.sv"], paths["top.sv"])
+    inputs = SourceList(files, "synth", tops=("top",), _order=(SourceOrderBlock(files),))
+    ordered = sort_packages(inputs)
+    assert ordered.files == inputs.files
+    assert validate_single_unit(ordered).diagnostics
 
 
-def test_package_sort_respects_directives_inside_a_module(tmp_path: Path) -> None:
+def test_unrelated_pragma_does_not_block_package_sorting(tmp_path: Path) -> None:
     paths = write_files(
         tmp_path,
         {
@@ -355,6 +368,187 @@ def test_package_sort_respects_directives_inside_a_module(tmp_path: Path) -> Non
             "words.sv": "package words; typedef int word_t; endpackage\n",
         },
     )
-    inputs = SourceList(tuple(paths.values()), "synth", tops=("top",), single_unit=True)
-    with pytest.raises(InvalidPackage, match=r"compiler directive in .*top\.sv"):
-        order_single_unit(inputs, packages_only=True)
+    inputs = SourceList(tuple(paths.values()), "synth", tops=("top",))
+    assert sort_packages(inputs).files == inputs.files[::-1]
+
+
+def test_package_dependencies_ignore_modules_in_the_same_file(tmp_path: Path) -> None:
+    paths = write_files(
+        tmp_path,
+        {
+            "top.sv": "module top; endmodule\n",
+            "first.sv": "package first; endpackage\nmodule helper; import second::*; endmodule\n",
+            "second.sv": "package second; import first::*; endpackage\n",
+            "unused.sv": "package unused; endpackage\n",
+        },
+    )
+    inputs = SourceList(tuple(paths.values()), "synth", tops=("top",))
+    ordered = sort_packages(inputs)
+    assert [path.name for path in ordered.files] == ["first.sv", "second.sv", "unused.sv", "top.sv"]
+    assert sort_packages(ordered) == ordered
+
+
+def test_order_uses_active_declarations_and_their_include_owners(tmp_path: Path) -> None:
+    write_files(tmp_path, {"types.svh": "package types; typedef int t; endpackage\n"})
+    paths = write_files(
+        tmp_path,
+        {
+            "top.sv": "module top; endmodule\n",
+            "optional.sv": "`ifdef EXTRA\npackage extra; endpackage\n`endif\n",
+            "consumer.sv": "package consumer; typedef types::t value_t; endpackage\n",
+            "provider.sv": '`include "types.svh"\n',
+        },
+    )
+    top, optional, consumer, provider = paths.values()
+    inputs = SourceList(tuple(paths.values()), "synth", incdirs=(tmp_path,), tops=("top",))
+    ordered = sort_packages(inputs)
+    assert ordered.files == (provider, consumer, top, optional)
+    assert ordered.package_files == (provider, consumer)
+    enabled = sort_packages(replace(inputs, defines=("EXTRA",)))
+    assert enabled.files == (optional, provider, consumer, top)
+    assert enabled.package_files == (optional, provider, consumer)
+
+
+def test_package_inventory_tracks_the_active_branch_after_a_move(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    paths = write_files(
+        tmp_path,
+        {
+            "config.sv": "`define ENABLED\n",
+            "top.sv": "module top; endmodule\n",
+            "words.sv": "`ifdef ENABLED\npackage words; endpackage\n`endif\n",
+        },
+    )
+    ordered = sort_packages(SourceList(tuple(paths.values()), "synth", tops=("top",)))
+    assert ordered.files[0] == paths["words.sv"]
+    assert not ordered.package_files
+    assert "changes active syntax" in caplog.text
+
+
+def test_generation_warns_about_imports_across_fixed_groups_only(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    paths = write_files(
+        tmp_path,
+        {
+            "top.sv": "module top; import words::*; missing_cell u(); endmodule\n",
+            "words.sv": "package words; endpackage\n",
+            "other.sv": "module other; endmodule\n",
+        },
+    )
+    files = tuple(paths.values())
+    inputs = SourceList(
+        files,
+        "synth",
+        tops=("top",),
+        _order=(
+            SourceOrderBlock(files[:1]),
+            SourceOrderBlock(files[1:]),
+        ),
+    )
+    assert sort_packages(inputs).files == files
+    assert "import of package 'words' before its declaration" in caplog.text
+    assert "missing_cell" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "binding", ["import types::cfg;", "import types::*;", "typedef types::cfg cfg;"]
+)
+def test_scoped_class_reference_does_not_create_a_package_cycle(
+    tmp_path: Path, binding: str
+) -> None:
+    files = write_files(
+        tmp_path,
+        {
+            "types.sv": "package types; class cfg; localparam int N=3; endclass endpackage\n",
+            "words.sv": f"package words; {binding} localparam int SIZE=cfg::N; endpackage\n",
+            "cfg.sv": "package cfg; import words::*; localparam int N=SIZE; endpackage\n",
+            "top.sv": "module top; int x=cfg::N; endmodule\n",
+        },
+    )
+    inputs = SourceList(tuple(files.values()), "sim", tops=("top",))
+    ordered = sort_packages(inputs)
+    assert ordered.files == inputs.files
+    assert not validate_single_unit(ordered).diagnostics
+
+
+def test_imported_class_in_a_module_does_not_require_a_later_package(tmp_path: Path) -> None:
+    files = write_files(
+        tmp_path,
+        {
+            "types.sv": "package types; class cfg; localparam int N=3; endclass endpackage\n",
+            "top.sv": "module top; import types::cfg; int x=cfg::N; endmodule\n",
+            "cfg.sv": "package cfg; localparam int N=4; endpackage\n",
+        },
+    )
+    assert not validate_single_unit(
+        SourceList(tuple(files.values()), "sim", tops=("top",))
+    ).diagnostics
+
+
+def test_changed_import_after_move_warns_without_retrying(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    files = write_files(
+        tmp_path,
+        {
+            "first.sv": "`define F\nmodule top; endmodule\n",
+            "p.sv": "package p;\n`ifndef F\nimport q::*;\n`endif\nendpackage\n",
+            "q.sv": "package q; endpackage\n",
+        },
+    )
+    result = sort_packages(SourceList(tuple(files.values()), "default", tops=("top",)))
+    assert result.files == (files["p.sv"], files["q.sv"], files["first.sv"])
+    assert any("conditional imports" in msg for msg in validate_single_unit(result).order_warnings)
+    assert "conditional imports" in caplog.text
+    assert "package 'q' before its declaration" in caplog.text
+
+
+def test_report_distinguishes_order_and_design_problems(tmp_path: Path) -> None:
+    files = write_files(
+        tmp_path,
+        {
+            "top.sv": (
+                "module top; import words::*; logic [3:0] a; logic [7:0] b; "
+                "assign a=b; int x=bad; endmodule\n"
+            ),
+            "words.sv": "package words; endpackage\n",
+        },
+    )
+    report = validate_single_unit(SourceList(tuple(files.values()), "sim", tops=("top",)))
+    assert "before its declaration" in report.order_errors[0]
+    assert "undeclared identifier 'bad'" in report.design_errors[0]
+    assert any("truncates" in item for item in report.design_warnings)
+    assert report.diagnostics == report.order_errors + report.design_errors
+
+
+def test_generated_package_inventory_uses_only_pyslang(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vectra._internal.rtl import syntax
+
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [defs.svh, lib, top.sv]}}\n"
+            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
+            "defs.svh": "`define WIDTH 4\n",
+            "lib/words.sv": "package words; typedef logic [`WIDTH-1:0] word_t; endpackage\n",
+            "lib/spare.sv": "module spare; endmodule\n",
+            "top.sv": "module top; import words::*; word_t value; endmodule\n",
+        },
+    )
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    recipe = locked_recipe(catalog, path)
+    manual = source_list(
+        catalog, recipe, config=VectraConfig(single_unit=SingleUnitOptions(ordering=Ordering.NONE))
+    )
+    monkeypatch.setattr(syntax, "package_names", lambda _: pytest.fail("redundant package scan"))
+    inputs = source_list(catalog, recipe)
+    assert inputs.files == sort_packages(manual).files
+    assert inputs.files[:2] == (root / "defs.svh", root / "lib/words.sv")
+    assert inputs.package_files == (root / "lib/words.sv",)
+    assert not validate_single_unit(inputs).diagnostics

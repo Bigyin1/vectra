@@ -14,7 +14,6 @@ class Ordering(str, Enum):
 
     NONE = "none"
     PACKAGES = "packages"
-    FULL = "full"
 
 
 class RtlTarget(str, Enum):

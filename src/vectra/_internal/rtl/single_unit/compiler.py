@@ -3,22 +3,19 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field
+from functools import cached_property
+from pathlib import Path
 from shlex import join
 from typing import TYPE_CHECKING
 
-from ....api.config import SingleUnitOptions
-from ....api.errors import InvalidPackage, SingleUnitCheckError
-from ...log_sections import display_errors, section, source_location
-from ..manifest import resolve_file
+from ....api.errors import InvalidPackage
+from ...log_sections import section, source_location
 from ..run_report import decisions
-from ..syntax import buffer_text
 from . import debug
-from .macros import MacroLocation, scan_macros
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
-    from pathlib import Path
 
     from pyslang import Bag, BufferID, Diagnostic, SourceBuffer, SourceLocation, SourceManager
     from pyslang.ast import Compilation, PackageSymbol
@@ -26,37 +23,16 @@ if TYPE_CHECKING:
     from pyslang.syntax import SyntaxNode, SyntaxTree
 
     from ....api.rtl import SourceList, _OmittedFileset
-    from .macros import MacroInventory
 
 
 log = logging.getLogger("vectra.api.single_unit")
 
 
-def compile_sources(
-    sources: SourceList,
-    *,
-    resolved_files: tuple[Path, ...] | None = None,
-    includes: dict[BufferID, bool] | None = None,
-) -> tuple[Driver, Compilation]:
-    if not sources.files:
-        raise InvalidPackage(
-            f"No RTL inputs for target {sources.target!r}. A top requires HDL sources in add. "
-            "Use vlibs only for instance lookup."
-        )
-    if resolved_files is None:
-        resolved_files = tuple(path.resolve() for path in sources.files)
-    driver = _parse_sources(_arguments(sources, resolved_files), includes)
-    model = driver.createCompilation()
-    if includes is None and log.isEnabledFor(logging.DEBUG):
-        debug.diagnostics(driver, _error_diagnostics(model))
-    return driver, model
+def raw_errors(compiled: CompiledInputs) -> tuple[str, ...]:
+    return tuple(sorted(format_diagnostics(compiled.driver, _error_diagnostics(compiled.model))))
 
 
-def raw_errors(driver: Driver, compilation: Compilation) -> tuple[str, ...]:
-    return tuple(sorted(_format_errors(driver, _error_diagnostics(compilation))))
-
-
-def _parse_sources(arguments: list[str], includes: dict[BufferID, bool] | None) -> Driver:
+def _parse_sources(arguments: list[str]) -> Driver:
     try:
         from pyslang import VersionInfo
         from pyslang.driver import CommandLineOptions, Driver
@@ -75,16 +51,24 @@ def _parse_sources(arguments: list[str], includes: dict[BufferID, bool] | None) 
     if not driver.parseCommandLine(join(arguments), options) or not driver.processOptions():
         raise InvalidPackage("PySlang could not configure single-unit compilation")
 
+    _load_inputs(driver)
+    return driver
+
+
+def _load_inputs(driver: Driver) -> None:
     manager = driver.sourceManager
+    includes: dict[BufferID, bool] = {}
+    trace = log.isEnabledFor(logging.DEBUG)
 
     def entered(buffer: BufferID, returning: bool, skipped: bool) -> None:
-        if includes is not None and not returning and manager.getIncludedFrom(buffer):
+        if not returning and manager.getIncludedFrom(buffer):
             includes[buffer] = not skipped
 
-    if not driver.parseAllSources(entered if includes is not None else None):
+    if not driver.parseAllSources(entered if trace else None):
         details = "\n".join(driver.sourceLoader.errors)
         raise InvalidPackage(f"PySlang could not load single-unit sources:\n{details}")
-    return driver
+    if trace:
+        debug.includes(manager, includes)
 
 
 def _arguments(sources: SourceList, resolved_files: tuple[Path, ...]) -> list[str]:
@@ -109,31 +93,24 @@ def _driver_path(path: Path) -> str:
     return absolute
 
 
-def compilation_errors(
-    driver: Driver, compilation: Compilation, sources: SourceList, *, report_omissions: bool = True
-) -> tuple[str, ...]:
-    errors = _error_diagnostics(compilation)
-    missing = {name for item in errors if (name := _unknown_module(item)) is not None}
+def compilation_errors(compiled: CompiledInputs) -> list[Diagnostic]:
+    sources = compiled.sources
+    errors = _error_diagnostics(compiled.model)
+    missing = compiled.missing
     if missing:
         blackboxes = set(sources.blackboxes)
-        omitted = _omitted_modules(driver, sources, missing - blackboxes)
+        omitted = compiled.omitted.modules
         allowed = blackboxes | omitted.keys()
         errors = [item for item in errors if _unknown_module(item) not in allowed]
-        if report_omissions and (trace := decisions.get()):
+        if trace := decisions.get():
             trace.suppressed.update(dict.fromkeys(sorted(missing & blackboxes), "blackbox"))
             trace.suppressed.update(
                 {name: f"{item.component}/{item.name}" for name, item in sorted(omitted.items())}
             )
-        if report_omissions and log.isEnabledFor(logging.DEBUG):
+        if log.isEnabledFor(logging.DEBUG):
             debug.unknown_modules(missing, blackboxes, omitted, sources.target)
-    if report_omissions:
-        log.debug("Single-unit errors after omission filtering: %d", len(errors))
-    return _format_errors(driver, errors)
-
-
-def check_compilation(driver: Driver, compilation: Compilation, sources: SourceList) -> None:
-    if errors := compilation_errors(driver, compilation, sources):
-        raise SingleUnitCheckError(sources, errors)
+    log.debug("Single-unit errors after omission filtering: %d", len(errors))
+    return errors
 
 
 def _error_diagnostics(compilation: Compilation) -> list[Diagnostic]:
@@ -146,19 +123,25 @@ def _error_diagnostics(compilation: Compilation) -> list[Diagnostic]:
     ]
 
 
-def _format_errors(driver: Driver, errors: list[Diagnostic]) -> tuple[str, ...]:
+def format_diagnostics(
+    driver: Driver, errors: list[Diagnostic], *, hints: dict[SourceLocation, str] | None = None
+) -> tuple[str, ...]:
     from pyslang import DiagnosticEngine, DiagnosticSeverity, Diags, TextDiagnosticClient
 
     if not errors:
         return ()
     engine = DiagnosticEngine(driver.sourceManager)
+    engine.setErrorLimit(0)
     engine.setSeverity(Diags.DuplicateDefinition, DiagnosticSeverity.Error)
     client = TextDiagnosticClient()
     engine.addClient(client)
     messages = []
     for item in errors:
         engine.issue(item)
-        messages.append(client.getString().rstrip())
+        if message := client.getString().rstrip():
+            if hints and item.location in hints:
+                message += "\n" + hints[item.location]
+            messages.append(message)
         client.clear()
     return tuple(messages)
 
@@ -169,25 +152,78 @@ def _unknown_module(item: Diagnostic) -> str | None:
     return str(item.args[0]) if item.code == Diags.UnknownModule and item.args else None
 
 
-def _omitted_modules(
-    driver: Driver, sources: SourceList, missing: set[str]
-) -> dict[str, _OmittedFileset]:
+@dataclass
+class _OmittedInputs:
+    directories: dict[Path, Path]
+    modules: dict[str, _OmittedFileset] = field(default_factory=dict)
+    roots: set[Path | None] = field(default_factory=set)
+
+    @cached_property
+    def search_path(self) -> set[Path]:
+        return set(self.directories.values())
+
+
+def include_root(manager: SourceManager, buffer: BufferID, name: Path) -> Path | None:
+    path: Path = manager.getFullPath(buffer)
+    # Symlinks and parent traversals can hide the actual lookup directory.
+    size = len(name.parts)
+    return path.parents[size - 1] if path.parts[-size:] == name.parts else None
+
+
+def include_roots(
+    tree: SyntaxTree, manager: SourceManager, known: set[Path]
+) -> Iterator[Path | None]:
+    """Recover search roots from expanded include names, including nested headers."""
+    lookups: set[Path] = set()
+    for include in tree.getIncludeDirectives():
+        name = Path(include.path)
+        if name.is_absolute():
+            continue
+        buffer = include.buffer.id
+        if not buffer:
+            # A guard may skip the header body after a successful lookup.
+            lookups.add(name)
+            continue
+        root = include_root(manager, buffer, name)
+        origin = manager.getFileLoc(manager.getIncludedFrom(buffer))
+        if root == manager.getFullPath(origin.buffer).parent:
+            # Other tools may search only the declared paths, even for local headers.
+            lookups.add(name)
+        else:
+            yield root if root in known else None
+
+    if lookups:
+        yield from _matching_directories(known, lookups)
+
+
+def _matching_directories(directories: set[Path], names: set[Path]) -> Iterator[Path | None]:
+    try:
+        for directory in directories:
+            if any((directory / name).is_file() for name in names):
+                yield directory
+    except OSError as error:
+        log.debug("Include lookup failed: %s", error)
+        yield None
+
+
+def _omitted_inputs(driver: Driver, sources: SourceList, missing: set[str]) -> _OmittedInputs:
     from pyslang import SourceManager
 
+    result = _OmittedInputs({path: path.resolve() for path in sources.incdirs})
     if not missing or not sources._omitted_filesets:
-        return {}
+        return result
 
     manager = SourceManager()
-    for directory in sources.incdirs:
-        manager.addUserDirectories(str(directory.resolve()))
+    for directory in result.directories.values():
+        manager.addUserDirectories(str(directory))
     options = driver.createOptionBag()
     libraries = set(sources.vlibs)
     seen = {*sources.files, *libraries, *sources.excluded_files}
-    omitted: dict[str, _OmittedFileset] = {}
+    omitted = result.modules
     for fileset in sources._omitted_filesets:
         pending = set(fileset.files) - seen
         candidates = (path for path in sorted(pending) if path.parent not in libraries)
-        names = _declared_modules(candidates, manager, options)
+        names = _declared_modules(candidates, manager, options, result)
         for name in sorted(missing.intersection(names)):
             omitted.setdefault(name, fileset)
         seen.update(pending)
@@ -195,18 +231,21 @@ def _omitted_modules(
     # An explicitly excluded definition stays an error even if an unselected
     # File Set supplies a separate definition of the same module.
     excluded = sources.excluded_files if omitted else ()
-    for name in _declared_modules(excluded, manager, options):
+    for name in _declared_modules(excluded, manager, options, result):
         omitted.pop(name, None)
-    return omitted
+    return result
 
 
-def _declared_modules(paths: Iterable[Path], manager: SourceManager, options: Bag) -> Iterator[str]:
+def _declared_modules(
+    paths: Iterable[Path], manager: SourceManager, options: Bag, result: _OmittedInputs
+) -> Iterator[str]:
     from pyslang.syntax import ModuleDeclarationSyntax, SyntaxKind, SyntaxTree
 
     for path in paths:
         if path.suffix.casefold() not in {".v", ".sv", ".vh", ".svh"} or not path.is_file():
             continue
         tree = SyntaxTree.fromFile(str(path), manager, options)
+        result.roots.update(include_roots(tree, manager, result.search_path))
         for node in syntax_members(tree):
             if (
                 isinstance(node, ModuleDeclarationSyntax)
@@ -246,55 +285,55 @@ def _macro_trace(manager: SourceManager, location: SourceLocation) -> tuple[str,
 
 
 @dataclass(frozen=True)
+class InputLocation:
+    """A source location and the primary input responsible for it."""
+
+    owner: Path
+    path: Path
+    line: int
+    expansion: tuple[str, ...] = ()
+
+    def describe(self) -> str:
+        position = source_location(self.path, self.line)
+        if self.expansion:
+            return f"{position} (expanded through {' -> '.join(self.expansion)})"
+        return position
+
+    def move_before(self, used: InputLocation, what: str) -> str:
+        """Suggest a local edit or an ordering change to the primary inputs."""
+        if self.owner == used.owner:
+            return (
+                f"Move the {what} or its include before the use in {source_location(used.owner)}."
+            )
+        return (
+            f"In sources.yaml, place {source_location(self.owner)} "
+            f"before {source_location(used.owner)} in add, or reorder their groups."
+        )
+
+
+@dataclass(frozen=True)
 class CompiledInputs:
     driver: Driver
     model: Compilation
     owners: dict[Path, Path]
     buffers: list[BufferID]
-    includes: dict[BufferID, bool]
+    sources: SourceList
 
-    def header_paths(self, *, active_only: bool) -> Iterator[tuple[Path, Path]]:
-        """Yield primary input and included path, optionally retaining guard skips."""
-        manager = self.driver.sourceManager
-        for buffer, entered in self.includes.items():
-            if active_only and not entered:
-                continue
-            parent = manager.getIncludedFrom(buffer)
-            if parent and (location := self.location(parent)) is not None:
-                path = manager.getFullPath(buffer)
-                yield location.owner, self.owners.get(path, path)
-
-    def design_buffers(self) -> Iterator[tuple[BufferID, str]]:
-        """Yield the original primary file texts already loaded by Slang."""
-        from pyslang import BufferKind
-
-        manager = self.driver.sourceManager
-        for buffer in self.buffers:
-            if manager.getBufferKind(buffer) == BufferKind.DesignFile:
-                yield buffer, buffer_text(manager, buffer)
-
-    def design_members(self, *, skip: set[BufferID]) -> Iterator[SyntaxNode]:
-        """Skip only complete declarations in known plain files, never mixed spans."""
-        for tree in self.model.getSyntaxTrees():
-            if tree.isLibraryUnit:
-                continue
-            for member in syntax_members(tree):
-                span = member.sourceRange
-                if span.start.buffer != span.end.buffer or span.start.buffer not in skip:
-                    yield member
-
-    def macros(self, sources: SourceList) -> MacroInventory:
-        """Only reopen inputs that could contain directives or macro expansions."""
-        manager = self.driver.sourceManager
-        plain = {
-            self.owners.get(manager.getFullPath(buffer))
-            for buffer, text in self.design_buffers()
-            if "`" not in text
+    @cached_property
+    def missing(self) -> set[str]:
+        return {
+            name
+            for item in self.model.getAllDiagnostics()
+            if (name := _unknown_module(item)) is not None
         }
-        files = tuple(path for path in sources.files if path not in plain)
-        return scan_macros(replace(sources, files=files))
 
-    def location(self, location: SourceLocation) -> MacroLocation | None:
+    @cached_property
+    def omitted(self) -> _OmittedInputs:
+        return _omitted_inputs(
+            self.driver, self.sources, self.missing.difference(self.sources.blackboxes)
+        )
+
+    def location(self, location: SourceLocation) -> InputLocation | None:
         if not location:
             return None
         manager: SourceManager = self.driver.sourceManager
@@ -308,7 +347,7 @@ class CompiledInputs:
         )
         if owner_path is None:
             return None
-        return MacroLocation(
+        return InputLocation(
             owner_path,
             path,
             manager.getLineNumber(original),
@@ -316,101 +355,83 @@ class CompiledInputs:
         )
 
 
-class OrderingTrials:
-    """Share a retry limit and resolved input paths across one ordering run."""
+def _resolve_files(files: tuple[Path, ...]) -> tuple[Path, ...]:
+    """Resolve each ordinary file's parent only once per compilation."""
+    directories = {parent: parent.resolve() for parent in {path.parent for path in files}}
+    return tuple(
+        path.resolve() if path.is_symlink() else directories[path.parent] / path.name
+        for path in files
+    )
 
-    def __init__(self, options: SingleUnitOptions | None = None) -> None:
-        self.options = options or SingleUnitOptions()
-        self.limit = self.options.max_retries
-        self.count = 0
-        self._paths: dict[Path, Path] = {}
 
-    def compile(
-        self, sources: SourceList, previous: CompiledInputs | None = None
-    ) -> CompiledInputs:
-        directories: dict[Path, Path] = {}
-        for path in sources.files:
-            if path not in self._paths:
-                _, self._paths[path] = resolve_file(path, directories)
-        files = tuple(self._paths[path] for path in sources.files)
-        owners = dict(zip(files, sources.files, strict=True))
-        # Library lookup depends on the new parse. Keep it under Slang's driver.
-        reuse = previous is not None and not sources.vlibs and bool(files)
-        with section(
-            log,
-            "Order attempt %d: files=%d reuse buffers=%s vlibs=%d",
-            self.count,
-            len(files),
-            reuse,
-            len(sources.vlibs),
-        ):
-            if previous is not None and reuse:
-                compiled = _reparse(previous, files, owners)
-            else:
-                includes: dict[BufferID, bool] = {}
-                driver, model = compile_sources(sources, resolved_files=files, includes=includes)
-                compiled = CompiledInputs(
-                    driver, model, owners, driver.sourceManager.getAllBuffers(), includes
-                )
-            if log.isEnabledFor(logging.DEBUG):
-                debug.diagnostics(compiled.driver, _error_diagnostics(compiled.model))
-                debug.includes(compiled)
-        return compiled
+def has_inputs(sources: SourceList) -> bool:
+    """Allow empty library components, but require a design file for a selected top."""
+    if sources.tops and not sources.files:
+        raise InvalidPackage(
+            f"No RTL inputs for target {sources.target!r}. A top requires HDL sources in add. "
+            "Use vlibs only for instance lookup."
+        )
+    return bool(sources.files)
 
-    def retry(self, sources: SourceList, previous: CompiledInputs, action: str) -> CompiledInputs:
-        if self.count >= self.limit:
-            diagnostics = compilation_errors(
-                previous.driver, previous.model, sources, report_omissions=False
+
+def compile_sources(sources: SourceList, previous: CompiledInputs | None = None) -> CompiledInputs:
+    """Compile a list or recheck the same inputs after a package move."""
+    # Library resolution depends on the new parse, so leave it to the driver.
+    reuse = previous is not None and not sources.vlibs
+    with section(
+        log,
+        "Compile inputs: files=%d reuse buffers=%s vlibs=%d",
+        len(sources.files),
+        reuse,
+        len(sources.vlibs),
+    ):
+        if reuse and previous is not None:
+            compiled = _reparse(previous, sources)
+        else:
+            files = _resolve_files(sources.files)
+            owners = dict(zip(files, sources.files, strict=True))
+            driver = _parse_sources(_arguments(sources, files))
+            compiled = CompiledInputs(
+                driver,
+                driver.createCompilation(),
+                owners,
+                driver.sourceManager.getAllBuffers(),
+                sources,
             )
-            message = (
-                f"Single-unit ordering reached the limit of {self.count} trials after the "
-                f"initial compilation. Another trial is needed for {action}. "
-                "List the required headers and file order explicitly in sources.yaml."
-            )
-            raise InvalidPackage(f"{message}\n{display_errors(diagnostics)}".rstrip())
-        self.count += 1
-        if trace := decisions.get():
-            trace.retries.append(action)
-        log.debug("Single-unit trial %d/%d: %s", self.count, self.limit, action)
-        return self.compile(sources, previous)
+        if log.isEnabledFor(logging.DEBUG):
+            debug.diagnostics(compiled.driver, _error_diagnostics(compiled.model))
+    return compiled
 
 
-def _trial_buffers(previous: CompiledInputs, files: tuple[Path, ...]) -> list[SourceBuffer]:
+def _cached_buffers(previous: CompiledInputs, files: tuple[Path, ...]) -> list[SourceBuffer]:
+    resolved = {path: real for real, path in previous.owners.items()}
     manager = previous.driver.sourceManager
     # Paths already loaded are canonical cache keys. Only skip canonicalization
     # for these lookups, never for new headers or for relative includes.
-    manager.setDisableProximatePaths(previous.owners.keys() >= set(files))
+    manager.setDisableProximatePaths(True)
     try:
-        return [manager.readSource(str(path)) for path in files]
+        return [
+            manager.readSource(str(resolved[path] if path in resolved else path.resolve()))
+            for path in files
+        ]
     except OSError as error:
         raise InvalidPackage(f"Cannot read single-unit source: {error}") from error
     finally:
         manager.setDisableProximatePaths(False)
 
 
-def _reparse(
-    previous: CompiledInputs, files: tuple[Path, ...], owners: dict[Path, Path]
-) -> CompiledInputs:
-    """Reuse Slang's file contents but give each trial new locations and macro state."""
-    from pyslang import BufferKind
+def _reparse(previous: CompiledInputs, sources: SourceList) -> CompiledInputs:
+    """Reuse Slang's file contents but give the new order fresh locations and macro state."""
     from pyslang.ast import Compilation
     from pyslang.syntax import SyntaxTree
 
     driver = previous.driver
     manager = driver.sourceManager
     start = len(manager.getAllBuffers())
-    inputs = _trial_buffers(previous, files)
+    inputs = _cached_buffers(previous, sources.files)
     options = driver.createOptionBag()
     tree = SyntaxTree.fromBuffers(inputs, manager, options)
     model = Compilation(options)
     model.addSyntaxTree(tree)
     buffers = manager.getAllBuffers()[start:]
-    # fromBuffers has no callback. A guard skip creates a buffer but leaves
-    # the include directive's source buffer empty.
-    active = {item.buffer.id for item in tree.getIncludeDirectives()}
-    includes = {
-        buf: buf in active
-        for buf in buffers
-        if manager.getBufferKind(buf) == BufferKind.IncludeFile
-    }
-    return CompiledInputs(driver, model, owners, buffers, includes)
+    return CompiledInputs(driver, model, previous.owners, buffers, sources)

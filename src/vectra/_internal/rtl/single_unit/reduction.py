@@ -8,18 +8,20 @@ from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
-from ....api.errors import InvalidPackage
+from ....api.errors import InvalidPackage, SingleUnitCheckError
 from ...log_sections import section
-from ..run_report import decisions
+from ..run_report import decisions, timed
 from ..syntax import buffer_text
 from . import debug
 from .compiler import (
-    check_compilation,
     compilation_errors,
     compile_sources,
+    has_inputs,
+    include_roots,
     raw_errors,
     syntax_members,
 )
+from .packages import forward_references
 from .snapshot import capture_single_unit, package_change
 
 if TYPE_CHECKING:
@@ -27,9 +29,9 @@ if TYPE_CHECKING:
 
     from pyslang import BufferID, SourceManager
     from pyslang.ast import Compilation
-    from pyslang.driver import Driver
 
     from ....api.rtl import SourceList
+    from .compiler import CompiledInputs
     from .snapshot import SingleUnitSnapshot
 
 
@@ -38,11 +40,20 @@ log = logging.getLogger("vectra.api.single_unit")
 
 @dataclass(frozen=True)
 class SingleUnitReport:
-    """Compiler errors and inputs that appear unused for the requested tops."""
+    """Diagnostics shared by the Python API, CLI and YAML, plus unused input candidates."""
 
-    diagnostics: tuple[str, ...] = ()
+    order_errors: tuple[str, ...] = ()
+    design_errors: tuple[str, ...] = ()
+    order_warnings: tuple[str, ...] = ()
+    design_warnings: tuple[str, ...] = ()
     unused_files: tuple[Path, ...] = ()
     unused_vlibs: tuple[Path, ...] = ()
+    unused_incdirs: tuple[Path, ...] = ()
+
+    @property
+    def diagnostics(self) -> tuple[str, ...]:
+        """All blocking errors, with order and input errors first."""
+        return self.order_errors + self.design_errors
 
 
 def validate_single_unit(sources: SourceList) -> SingleUnitReport:
@@ -52,84 +63,155 @@ def validate_single_unit(sources: SourceList) -> SingleUnitReport:
     unselected File Sets. Explicit exclusions may still cause compilation errors.
     """
     with debug.operation("validate_single_unit", sources):
-        if not sources.files and not sources.tops:
+        if not has_inputs(sources):
             return SingleUnitReport()
-        driver, compilation = compile_sources(sources)
-        errors = compilation_errors(driver, compilation, sources)
-        if errors or not sources.tops:
-            return SingleUnitReport(diagnostics=errors)
-        return _unused_inputs(
-            sources, *_unused_paths(driver, compilation, driver.sourceManager.getAllBuffers())
-        )
+        compiled = compile_sources(sources)
+        return _validate(sources, compiled, tuple(forward_references(compiled)))
 
 
-def _checked_compilation(sources: SourceList) -> tuple[Driver, Compilation]:
-    driver, compilation = compile_sources(sources)
-    check_compilation(driver, compilation, sources)
-    return driver, compilation
-
-
-# The explicit CLI check also inspects unused inputs in this same compilation.
-check_report: ContextVar[Callable[[SourceList], None] | None] = ContextVar(
+check_report: ContextVar[Callable[[SingleUnitReport], None] | None] = ContextVar(
     "check_report", default=None
 )
 
 
-def check_single_unit(sources: SourceList) -> None:
-    """Use a detailed check when requested, otherwise skip removal analysis."""
-    if report := check_report.get():
-        report(sources)
-        return
-    if not sources.files and not sources.tops:
-        return
-    with debug.operation("check_single_unit", sources):
-        _checked_compilation(sources)
-
-
 def narrow_single_unit(sources: SourceList) -> SourceList:
-    """Remove unused module files and libraries for the selected tops and defines.
-
-    Recompile one batch of suspected unused inputs. If the trial changes the
-    active design, log a warning and return the original list. Raise
-    InvalidPackage if the original list fails validation.
-    """
-    if not sources.tops:
-        check_single_unit(sources)
+    """Remove unused inputs only when the design and raw diagnostics stay the same."""
+    if not has_inputs(sources):
         return sources
     with debug.operation("narrow_single_unit", sources):
-        driver, compilation = _checked_compilation(sources)
-        return narrow_checked(sources, driver, compilation, driver.sourceManager.getAllBuffers())
+        compiled = compile_sources(sources)
+        return _narrow_checked(sources, compiled)
 
 
-def narrow_checked(
-    sources: SourceList, driver: Driver, compilation: Compilation, buffers: list[BufferID]
+def _validate(
+    sources: SourceList, compiled: CompiledInputs, early: tuple[str, ...]
+) -> SingleUnitReport:
+    from .check import check_messages
+
+    inputs, design, input_warnings, design_warnings = check_messages(compiled)
+    if trace := decisions.get():
+        trace.includes = list(debug.include_events(compiled))
+    errors = early + inputs
+    summary = SingleUnitReport() if errors or design else _unused_report(sources, compiled)
+    return replace(
+        summary,
+        order_errors=errors,
+        design_errors=design,
+        order_warnings=sources._order_warnings + input_warnings,
+        design_warnings=design_warnings,
+    )
+
+
+def _log_order(
+    original: CompiledInputs,
+    compiled: CompiledInputs,
+    moves: tuple[str, ...],
+    early: tuple[str, ...],
+) -> None:
+    from .check import new_macro_warnings
+
+    macros = () if original is compiled else tuple(new_macro_warnings(original, compiled))
+    if warnings := moves + macros + early:
+        log.warning("File order warning: %s", "\n".join(warnings))
+
+
+def _diagnose(
+    sources: SourceList, compiled: CompiledInputs, original: CompiledInputs | None
 ) -> SourceList:
-    """Narrow one verified pass, ignoring buffers retained from older order trials."""
-    loaded, unused = _unused_paths(driver, compilation, buffers)
-    report = _unused_inputs(sources, loaded, unused)
-    if not (report.unused_files or report.unused_vlibs):
-        return sources
+    from .check import sorting_warnings
 
+    check = check_report.get()
+    early = tuple(forward_references(compiled))
+    if original is not None:
+        moves = tuple(sorting_warnings(original, compiled, early))
+        if moves:
+            sources = replace(sources, _order_warnings=moves)
+        if not check and log.isEnabledFor(logging.WARNING):
+            _log_order(original, compiled, moves, early)
+    if check or decisions.get():
+        deliver_report(sources, _validate(sources, compiled, early))
+    elif log.isEnabledFor(logging.DEBUG):
+        compilation_errors(compiled)
+    return sources
+
+
+def deliver_report(sources: SourceList, result: SingleUnitReport) -> None:
+    check = check_report.get()
+    if trace := decisions.get():
+        trace.report = result
+        trace.checked = check is not None
+    if check:
+        check(result)
+        if result.diagnostics:
+            raise SingleUnitCheckError(
+                sources, result.design_errors, order_errors=result.order_errors
+            )
+
+
+def finish_check(
+    sources: SourceList, compiled: CompiledInputs, original: CompiledInputs | None, *, narrow: bool
+) -> SourceList:
+    """Check the final order on demand. Ordinary tool runs only warn about moves."""
+    if log.isEnabledFor(logging.DEBUG):
+        debug.listing("Active package files", sources.package_files)
+    if (
+        check_report.get()
+        or decisions.get()
+        or original is not None
+        or log.isEnabledFor(logging.DEBUG)
+    ):
+        with timed("diagnostics"):
+            sources = _diagnose(sources, compiled, original)
+    if narrow and not check_report.get():
+        with timed("narrowing"), debug.operation("narrow_single_unit", sources):
+            return _narrow_checked(sources, compiled)
+    return sources
+
+
+def _unused_report(sources: SourceList, compiled: CompiledInputs) -> SingleUnitReport:
+    if not sources.tops:
+        return SingleUnitReport()
+    return _unused_inputs(sources, compiled)[0]
+
+
+def _narrow_checked(sources: SourceList, compiled: CompiledInputs) -> SourceList:
+    if not sources.tops:
+        return sources
+    # Standalone narrowing may reach here before any diagnostic request.
+    # Instance counts are only meaningful after elaborating all selected roots.
+    compiled.model.getAllDiagnostics()
+    roots = compiled.model.getRoot().topInstances
+    if not set(sources.tops).issubset(instance.name for instance in roots):
+        return sources
+    report, unused = _unused_inputs(sources, compiled)
+    if not (report.unused_files or report.unused_vlibs or report.unused_incdirs):
+        return sources
     reduced = _without_unused(sources, report)
     with section(
-        log, "Checking reduction: files=%d vlibs=%d", len(reduced.files), len(reduced.vlibs)
+        log,
+        "Checking reduction: files=%d vlibs=%d incdirs=%d",
+        len(reduced.files),
+        len(reduced.vlibs),
+        len(reduced.incdirs),
     ):
-        reason = _check_reduction(driver, compilation, reduced, unused, buffers=buffers)
+        reason = _check_reduction(compiled, reduced, unused)
     if reason:
         if trace := decisions.get():
             trace.reduction_fallback = reason
         log.warning(
             "Kept the original single-unit source list because the trial %s "
-            "(source files=%d, Verilog libraries=%d)",
+            "(source files=%d, Verilog libraries=%d, include directories=%d)",
             reason,
             len(report.unused_files),
             len(report.unused_vlibs),
+            len(report.unused_incdirs),
         )
         return sources
     log.debug(
-        "Reduction accepted: removed files=%d vlibs=%d",
+        "Reduction accepted: removed files=%d vlibs=%d incdirs=%d",
         len(report.unused_files),
         len(report.unused_vlibs),
+        len(report.unused_incdirs),
     )
     return reduced
 
@@ -137,33 +219,29 @@ def narrow_checked(
 def _without_unused(sources: SourceList, report: SingleUnitReport) -> SourceList:
     unused_files = set(report.unused_files)
     unused_vlibs = set(report.unused_vlibs)
+    unused_incdirs = set(report.unused_incdirs)
     return replace(
         sources,
         files=tuple(path for path in sources.files if path not in unused_files),
         package_files=tuple(path for path in sources.package_files if path not in unused_files),
         vlibs=tuple(path for path in sources.vlibs if path not in unused_vlibs),
+        incdirs=tuple(path for path in sources.incdirs if path not in unused_incdirs),
     )
 
 
 def _check_reduction(
-    driver: Driver,
-    compilation: Compilation,
-    reduced: SourceList,
-    unused: set[Path],
-    *,
-    buffers: list[BufferID],
+    original: CompiledInputs, reduced: SourceList, unused: set[Path]
 ) -> str | None:
     try:
-        trial_driver, trial_compilation = compile_sources(reduced)
+        with timed("trial_compile"):
+            trial = compile_sources(reduced)
     except InvalidPackage as error:
         return f"prevented recompilation: {error}"
-    if raw_errors(trial_driver, trial_compilation) != raw_errors(driver, compilation):
+    if raw_errors(trial) != raw_errors(original):
         return "changed PySlang errors"
-    if reason := package_change(compilation, trial_compilation):
+    if reason := package_change(original.model, trial.model):
         return reason
-    before = capture_single_unit(driver, compilation, buffers=buffers)
-    after = capture_single_unit(trial_driver, trial_compilation)
-    return _input_change(before, after, unused)
+    return _input_change(capture_single_unit(original), capture_single_unit(trial), unused)
 
 
 def _input_change(
@@ -216,22 +294,37 @@ def _loaded_files(manager: SourceManager, buffers: list[BufferID]) -> tuple[set[
     return paths, keep
 
 
-def _unused_paths(
-    driver: Driver, compilation: Compilation, buffers: list[BufferID]
-) -> tuple[set[Path], set[Path]]:
-    manager: SourceManager = driver.sourceManager
-    loaded, keep = _loaded_files(manager, buffers)
+def _unused_paths(compiled: CompiledInputs) -> tuple[set[Path], set[Path]]:
+    manager: SourceManager = compiled.driver.sourceManager
+    loaded, keep = _loaded_files(manager, compiled.buffers)
     keep.update(
         manager.getFullPath(definition.location.buffer)
-        for definition in compilation.getDefinitions()
+        for definition in compiled.model.getDefinitions()
         if definition.instanceCount > 0
     )
-    return loaded, _module_only_files(compilation) - keep
+    return loaded, _module_only_files(compiled.model) - keep
+
+
+def _unused_incdirs(compiled: CompiledInputs) -> tuple[Path, ...]:
+    if not compiled.sources.incdirs:
+        return ()
+    # Omission checks may need their own headers to identify a missing model.
+    omitted = compiled.omitted
+    roots = omitted.roots.copy()
+    for tree in compiled.model.getSyntaxTrees():
+        roots.update(include_roots(tree, compiled.driver.sourceManager, omitted.search_path))
+    if trace := decisions.get():
+        trace.record_incdirs(omitted.directories, roots, omitted.roots)
+    if None in roots:
+        log.debug("Keeping all include directories because a header origin is uncertain")
+        return ()
+    return tuple(path for path, directory in omitted.directories.items() if directory not in roots)
 
 
 def _unused_inputs(
-    sources: SourceList, loaded: set[Path], candidates: set[Path]
-) -> SingleUnitReport:
+    sources: SourceList, compiled: CompiledInputs
+) -> tuple[SingleUnitReport, set[Path]]:
+    loaded, candidates = _unused_paths(compiled)
     files = {path: path.resolve() for path in sources.files}
     libraries = {path: path.resolve() for path in sources.vlibs}
     # Slang may label a file found via -y as a design input. Only paths that
@@ -243,6 +336,7 @@ def _unused_inputs(
     # that supplied a cell, so keep the search path intact in that case.
     known_dirs = used_dirs.issubset(libraries.values())
     report = SingleUnitReport(
+        unused_incdirs=_unused_incdirs(compiled),
         unused_files=tuple(path for path, resolved in files.items() if resolved in candidates),
         unused_vlibs=tuple(
             path
@@ -256,4 +350,5 @@ def _unused_inputs(
             debug.listing("Used directories", sorted(used_dirs))
             debug.listing("Unused file candidates", report.unused_files)
             debug.listing("Unused vlib candidates", report.unused_vlibs)
-    return report
+            debug.listing("Unused include directory candidates", report.unused_incdirs)
+    return report, candidates

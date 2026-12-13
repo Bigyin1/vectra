@@ -1,1 +1,0 @@
-`define FABRIC_WIDTH 8

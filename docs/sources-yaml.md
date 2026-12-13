@@ -67,7 +67,7 @@ Sources and search paths can be overridden independently of the layout.
 ```yaml
 filesets:
   rtl:
-    add: [rtl, config_pkg.sv]
+    add: [config_pkg.sv, rtl]
     exclude: [rtl/unused]
     incdirs: [include]
   fpga-io:
@@ -91,8 +91,7 @@ Absolute paths, including shared storage, and
 from the process environment or the recipe's `source_variables_hook`.
 Declare include directories in `incdirs` on the selected File Sets or
 their matching cases. A File Set with no declaration contributes an empty
-include path. The `ordering: full` setting can infer include
-directories. Use `vlibs` for tool-side Verilog library lookup.
+include path. Use `vlibs` for tool-side Verilog library lookup.
 `exclude` also filters the paths contributed by `vlibs`, including entries
 from matching cases. To exclude specific library files, list files or a glob
 such as `vendor/*.v`. When a directory is passed as one entry, the EDA tool
@@ -201,57 +200,29 @@ returns one entry per local bench top.
 
 ## Compilation order and tops
 
-Dependency inputs precede their consumers. The default
-[`ordering: packages` setting](single-unit.md#sort-packages-only) uses PySlang to
-identify package imports and qualified names under the selected defines
-and includes. Within each component, Vectra moves package files before
-their users and preserves the relative order of other files. References
-in inactive branches add no ordering constraints. Slang checks the result
-even if all packages were already in order.
-
-A literal header path or a matching glob in `add` contributes a
-compilation input. In `ordering: full`, Vectra
-can discover headers under directory entries such as `add: [rtl]`, select
-a standalone header for a missing package or macro, and remove redundant
-standalone occurrences of globbed headers. List a header by its literal path
-to require standalone compilation.
-List macro headers before their users. If a package move changes active
-syntax or crosses a [compiler directive](single-unit.md#when-to-set-the-order-manually)
-such as `timescale` or `default_nettype`, Vectra asks for an explicit order.
+Dependency inputs precede their consumers. Within a component, list files
+in compilation order. Put macro definitions and shared declarations first,
+then use a glob for the remaining files. Each path appears once at its first
+match. Distinct paths can share a filename.
 
 ```yaml
 filesets:
   rtl:
-    add: [defines.svh, types_pkg.sv, aliases.svh, top.sv]
-
+    add: [defines.svh, "packages/*.sv", aliases.svh, rtl]
+    incdirs: [include]
 targets:
   default: {filesets: [rtl]}
 ```
 
-Use `single_unit.ordering: none` in `vectra.yaml` for the expanded `add`
-order with validation. Set `single_unit: false` to skip validation as well.
+Here `defines.svh` and `aliases.svh` compile as standalone inputs. Headers
+under `include` are available for textual inclusion. To compile a header
+that declares a package, add its path or a matching glob to `add`.
 
-With `ordering: full`, a glob with one match still leaves that file
-free to move. Use a single-character set to match one exact filename.
-
-```yaml
-filesets:
-  rtl:
-    add: [top.sv, "rtl/[w]idth.sv", monitor.sv]
-```
-
-Here `[w]` matches only `w`. If `top.sv` needs a macro defined in
-`rtl/width.sv`, Vectra can move that file before `top.sv`. The two literal
-paths keep their relative order. Listing `rtl/width.sv` literally elsewhere
-in the selected inputs also fixes its relative order. An existing literal
-path containing brackets takes precedence over glob expansion.
-
-The flow selects the compilation unit mode when invoking the EDA tool. See
-[Single-unit RTL validation and narrowing](single-unit.md) for preserving a
-hand-ordered list, checking it with PySlang, and narrowing it for an EDA tool.
-
-Distinct paths can share a filename in compilation inputs or Verilog
-libraries. Repeated paths appear once in the source list.
+Each `add` entry defines a separate group, including entries contributed
+by a selected case. Vectra puts [package files first](single-unit.md#sort-packages-only)
+within `packages/*.sv` and again within `rtl`, even if no module imports them.
+Both headers keep their declared positions. The root project sets the same
+ordering policy for all dependencies.
 
 Declare design tops in `targets.<mode>.tops`. A hard macro or compiled memory
 publishes one logical design top across the resolved `synth`, `fpga`, and

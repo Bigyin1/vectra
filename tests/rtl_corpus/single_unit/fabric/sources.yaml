@@ -1,19 +1,6 @@
 filesets:
   rtl:
     add: [rtl/**/*.sv]
-  explicit:
-    add:
-      - configuration/z_enable.svh
-      - configuration/a_select.svh
-      - rtl/**/*.sv
-      - configuration/z_config.sv
-      - configuration/width*.svh
-    exclude: [rtl/z_config.sv]
-  inferred:
-    add: [configuration/*.svh, rtl/**/*.sv, configuration/z_config.sv]
-    exclude: [rtl/z_config.sv]
 targets:
   synth: {filesets: [rtl], tops: [fabric_top]}
   fast: {filesets: [rtl], tops: [fabric_top], defines: [FAST_MODEL]}
-  explicit: {filesets: [explicit], tops: [fabric_top]}
-  ambiguous: {filesets: [inferred], tops: [fabric_top]}

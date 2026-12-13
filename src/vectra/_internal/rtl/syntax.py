@@ -43,7 +43,7 @@ def source_tokens(text: str) -> Iterator[str]:
 
 
 def package_names(path: Path) -> tuple[str, ...]:
-    """Identify literal package declarations for reporting and header discovery."""
+    """Identify literal package declarations for source-list reporting."""
     text = read_source(path)
     if "package" not in text:
         return ()

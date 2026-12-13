@@ -15,14 +15,13 @@ import pytest
 import yaml  # type: ignore[import-untyped]
 
 from tests.fixture_git import git_repository, git_upstream
-from tests.helpers import locked_recipe, write_rtl_recipe
+from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
-from vectra.api.errors import SingleUnitCheckError
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, source_list
-from vectra.api.single_unit import narrow_single_unit, order_single_unit
+from vectra.api.single_unit import narrow_single_unit, sort_packages, validate_single_unit
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
@@ -120,9 +119,8 @@ def test_pulp_axi_rtl_corpus(
     assert isinstance(recipe, RtlRecipe)
 
     # Without the bench, implicit AXI roots lack their concrete parameter types.
-    with pytest.raises(SingleUnitCheckError) as incomplete:
-        source_list(reader, recipe, target="synth")
-    design = incomplete.value.sources
+    design = source_list(reader, recipe, target="synth")
+    assert validate_single_unit(design).diagnostics
     files = tuple(file.name for file in design.files)
     assert len(files) == 139
     assert files.index("cf_math_pkg.sv") < files.index("fifo_v3.sv") < files.index("axi_pkg.sv")
@@ -164,7 +162,7 @@ def test_veer_eh1_single_unit_rtl_corpus(rtl_corpus: Path, verilator: str, tmp_p
     (project / "sources.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, write_rtl_recipe(project, Ref("chipsalliance.veer-eh1/1.8")))
-    inputs = source_list(catalog, recipe, target="sim", single_unit=True)
+    inputs = source_list(catalog, recipe, target="sim", config=MANUAL_ORDER)
 
     assert inputs.files[0] == config / "common_defines.vh"
     assert project / "design/include/veer_types.sv" in inputs.package_files
@@ -174,7 +172,7 @@ def test_veer_eh1_single_unit_rtl_corpus(rtl_corpus: Path, verilator: str, tmp_p
     ):
         assert source_list(catalog, recipe, target="sim", config=settings) == inputs
 
-    narrowed = narrow_single_unit(order_single_unit(inputs))
+    narrowed = narrow_single_unit(sort_packages(inputs))
     assert spare in inputs.files
     assert spare not in narrowed.files
     assert narrowed.files[0] == config / "common_defines.vh"
@@ -244,18 +242,18 @@ def _publish_benchmark_dependencies(
         locked_recipe(catalog, recipe, commit=True).publish(catalog)
 
 
-def _write_benchmark_manifest(
-    project: Path, inputs: BenchmarkInputs, top: str, *, move_last: str | None = None
-) -> None:
+def _write_benchmark_manifest(project: Path, inputs: BenchmarkInputs, top: str) -> None:
     fileset = {
         key: [path for path in paths if not path.startswith("dependencies/")]
         for key, paths in inputs.fileset(project).items()
     }
-    if move_last is not None:
-        fileset["add"].remove(move_last)
-        fileset["add"].append(move_last)
     filesets = {"rtl": fileset}
     if top == "cva6":
+        # Alphabetical expansion puts ariane and build_config before config.
+        pattern = "main/core/include/*_pkg.sv"
+        packages = {path.relative_to(project).as_posix() for path in project.glob(pattern)}
+        fileset["exclude"] = sorted(packages.difference(fileset["add"]))
+        fileset["add"] = [pattern, *(path for path in fileset["add"] if path not in packages)]
         filesets["tracing"] = {"add": ["main/common/local/util/instr_tracer.sv"]}
     manifest = {
         "filesets": filesets,
@@ -273,10 +271,7 @@ def test_cva6_rtl_corpus(
     benchmark = BenchmarkInputs.read(project / "variants/default/filelist.f")
     publisher = Catalog(conan_server.configure(tmp_path / "publisher"))
     _publish_benchmark_dependencies(publisher, project, benchmark, _CVA6_DEPENDENCIES)
-    # Put a package after its users so Verilator checks Vectra's ordering.
-    _write_benchmark_manifest(
-        project, benchmark, "cva6", move_last="main/core/include/config_pkg.sv"
-    )
+    _write_benchmark_manifest(project, benchmark, "cva6")
 
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     requires = tuple(_benchmark_ref(project, name) for name in ("axi", "common_cells", "fpnew"))
@@ -289,6 +284,9 @@ def test_cva6_rtl_corpus(
     inputs = source_list(reader, recipe, target="synth")
     files = tuple(path.name for path in inputs.files)
     assert len(files) == 196
+    assert {path for path in inputs.files if path.is_relative_to(project)} == {
+        path for path in benchmark.files if not path.is_relative_to(project / "dependencies")
+    }
     assert files.count("cf_math_pkg.sv") == 1
     assert files.index("cf_math_pkg.sv") < files.index("axi_pkg.sv") < files.index("cva6.sv")
     assert files.index("div_sqrt_top_mvp.sv") < files.index("fpnew_top.sv") < files.index("cva6.sv")
@@ -337,10 +335,10 @@ def test_cheshire_rtl_corpus(
     assert len(recipe._resolve(reader).records) == 24
 
     # Slang rejects a forward reference in dmi_jtag. The target tool accepts it.
-    with pytest.raises(SingleUnitCheckError, match="dtmcs_q") as rejected:
-        source_list(reader, recipe, target="synth")
-    assert "unknown module 'instr_tracer'" not in str(rejected.value)
-    inputs = rejected.value.sources
+    inputs = source_list(reader, recipe, target="synth")
+    diagnostics = "\n".join(validate_single_unit(inputs).diagnostics)
+    assert "dtmcs_q" in diagnostics
+    assert "unknown module 'instr_tracer'" not in diagnostics
     files = tuple(path.name for path in inputs.files)
     assert len(files) == 434
     assert files.count("cf_math_pkg.sv") == files.count("axi_pkg.sv") == 1

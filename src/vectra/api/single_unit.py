@@ -2,54 +2,68 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from .._internal.rtl.run_report import timed
+from .._internal.rtl.single_unit.compiler import compile_sources, has_inputs
 from .._internal.rtl.single_unit.debug import operation
 from .._internal.rtl.single_unit.reduction import (
     SingleUnitReport,
-    narrow_checked,
+    check_report,
+    deliver_report,
+    finish_check,
     narrow_single_unit,
     validate_single_unit,
 )
 from .config import Ordering, SingleUnitOptions
+from .rtl import SourceList, SourceOrderBlock
 
 if TYPE_CHECKING:
-    from .rtl import SourceList
+    from pathlib import Path
 
 
-def order_single_unit(
-    sources: SourceList, *, packages_only: bool = False, narrow: bool = False
-) -> SourceList:
-    """Resolve a single-unit order from proven dependencies and authored intent.
+def sort_packages(sources: SourceList, *, narrow: bool = False) -> SourceList:
+    """Put active SV packages first in each add entry, in dependency order.
 
-    With ``packages_only``, default to moving only active package providers.
-    Dependencies can override the default for their own files in ``vectra.yaml``.
-
-    Keep each component in its resolved position. By default, respect the order of
-    literal file paths. Infer include directories where the manifest leaves
-    them open. Add a required standalone header or use textual inclusion
-    for a redundant one.
-    With narrow=True, reuse the checked compilation to remove unused inputs.
-    Raise InvalidPackage when a compilation or its order cannot be resolved.
+    A directly constructed SourceList without groups is one sortable group.
+    Unrelated compiler errors do not block sorting. Narrowing preserves diagnostics.
+    Keep the relative order of non-package files and retained include directories.
     """
-    ordering = Ordering.PACKAGES if packages_only else Ordering.FULL
-    return _ordered_sources(sources, SingleUnitOptions(ordering=ordering, narrow=narrow))
+    return _prepare_single_unit(sources, SingleUnitOptions(narrow=narrow))
 
 
-def _ordered_sources(sources: SourceList, options: SingleUnitOptions) -> SourceList:
-    from .._internal.rtl.single_unit.order import order_inputs, sort_packages
+def _sortable_groups(sources: SourceList) -> dict[Path, int]:
+    """Map files to their add entry, skipping groups that cannot change."""
+    groups = sources._order or (SourceOrderBlock(sources.files),)
+    sortable = {}
+    for index, group in enumerate(groups):
+        if len(group.files) > 1:
+            sortable.update(dict.fromkeys(group.files, index))
+    return sortable
 
-    packages_only = sources._ordering(options) is Ordering.PACKAGES
 
-    if not sources.files and not sources.tops:
+def _prepare_single_unit(sources: SourceList, options: SingleUnitOptions) -> SourceList:
+    if not has_inputs(sources):
+        deliver_report(sources, SingleUnitReport())
         return sources
-    with operation("sort_packages" if packages_only else "order_single_unit", sources):
-        prepare = sort_packages if packages_only else order_inputs
-        ordered, compiled = prepare(sources, options)
-    if not options.narrow or not ordered.tops:
-        return ordered
-    with operation("narrow_single_unit", ordered):
-        return narrow_checked(ordered, compiled.driver, compiled.model, compiled.buffers)
+    if options.ordering is Ordering.PACKAGES and (groups := _sortable_groups(sources)):
+        from .._internal.rtl.single_unit.packages import prepare_packages
+
+        with operation("sort_packages", sources):
+            sources, original, compiled = prepare_packages(sources, groups)
+    elif options.narrow or check_report.get():
+        from .._internal.rtl.single_unit.packages import active_packages
+
+        with operation("check_single_unit", sources), timed("initial_compile"):
+            compiled = compile_sources(sources)
+            original = None
+            sources = active_packages(sources, compiled)
+    else:
+        from .._internal.rtl.syntax import package_names
+
+        return replace(sources, package_files=tuple(p for p in sources.files if package_names(p)))
+    return finish_check(sources, compiled, original, narrow=options.narrow)
 
 
-__all__ = ["SingleUnitReport", "narrow_single_unit", "order_single_unit", "validate_single_unit"]
+__all__ = ["SingleUnitReport", "narrow_single_unit", "sort_packages", "validate_single_unit"]

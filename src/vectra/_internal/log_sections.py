@@ -36,11 +36,20 @@ def error_limit() -> int | None:
     return options.max_errors if options else None
 
 
-def display_errors(errors: tuple[str, ...]) -> str:
+def display_errors(design: tuple[str, ...], order: tuple[str, ...]) -> str:
+    """Prioritize file-order problems within the configured total error budget."""
     limit = error_limit()
-    if limit is not None and len(errors) > limit:
-        errors = (*errors[:limit], f"... (+{len(errors) - limit} more errors)")
-    return "\n".join(errors)
+    omitted = 0
+    messages: list[str] = []
+    for title, errors in (("File order and input errors", order), ("Design errors", design)):
+        if shown := errors[:limit]:
+            messages.extend((title, *shown))
+        if limit is not None:
+            limit -= len(shown)
+        omitted += len(errors) - len(shown)
+    if omitted:
+        messages.append(f"... (+{omitted} more errors)")
+    return "\n".join(messages)
 
 
 class _LogFormatter(logging.Formatter):
@@ -58,18 +67,25 @@ def log_to_file(path: Path, *, cli: bool = False) -> Iterator[None]:
     try:
         if cli:
             yield
-        else:
-            logger = logging.getLogger("vectra")
-            handler = logging.FileHandler(
-                path.expanduser(), encoding="utf-8", errors="backslashreplace"
-            )
-            handler.setFormatter(_LogFormatter())
-            logger.addHandler(handler)
-            try:
-                yield
-            finally:
-                logger.removeHandler(handler)
-                handler.close()
+            return
+        logger = logging.getLogger("vectra")
+        handler = logging.FileHandler(
+            path.expanduser(), encoding="utf-8", errors="backslashreplace"
+        )
+        handler.setFormatter(_LogFormatter())
+        # A file handler disables Python's fallback stderr output in a bare flow.
+        console = None if logger.hasHandlers() else logging.StreamHandler()
+        if console:
+            console.setLevel(logging.WARNING)
+            logger.addHandler(console)
+        logger.addHandler(handler)
+        try:
+            yield
+        finally:
+            if console:
+                logger.removeHandler(console)
+            logger.removeHandler(handler)
+            handler.close()
     finally:
         _log_path.reset(token)
 
