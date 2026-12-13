@@ -138,15 +138,7 @@ def _order_hint(name: str, use: str, used: InputLocation, declared: InputLocatio
         f"{used.describe()}: {use} of package '{name}' before its declaration "
         f"at {declared.describe()}."
     )
-    if used.owner == declared.owner:
-        return (
-            f"{location} Move the declaration or its include before the use "
-            f"in {source_location(used.owner)}."
-        )
-    return (
-        f"{location} In sources.yaml, place {source_location(declared.owner)} "
-        f"before {source_location(used.owner)} in add, or reorder their groups."
-    )
+    return f"{location} {declared.move_before(used, 'declaration')}"
 
 
 def _dependencies(

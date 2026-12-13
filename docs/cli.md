@@ -218,7 +218,10 @@ The command checks the resolved list before narrowing and prints unused
 candidates to stdout on success. Diagnostics go to stderr in separate groups.
 
 - **File order and inputs** covers late package declarations, missing inputs
-  and preprocessor issues. Check the suggested `add` order and `incdirs`.
+  and preprocessor issues. For an unknown macro, the check points to its
+  first later active definition in the same compilation unit. If a header
+  defines it, the hint identifies the file that includes the header. Check
+  the suggested `add` order and `incdirs`.
   If a move changes effective settings such as `timescale`, the command warns
   and keeps the sorted list.
 - **Design** covers issues such as assignment width and type mismatches.

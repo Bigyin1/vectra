@@ -121,7 +121,9 @@ def _error_diagnostics(compilation: Compilation) -> list[Diagnostic]:
     ]
 
 
-def format_diagnostics(driver: Driver, errors: list[Diagnostic]) -> tuple[str, ...]:
+def format_diagnostics(
+    driver: Driver, errors: list[Diagnostic], *, hints: dict[SourceLocation, str] | None = None
+) -> tuple[str, ...]:
     from pyslang import DiagnosticEngine, DiagnosticSeverity, Diags, TextDiagnosticClient
 
     if not errors:
@@ -135,6 +137,8 @@ def format_diagnostics(driver: Driver, errors: list[Diagnostic]) -> tuple[str, .
     for item in errors:
         engine.issue(item)
         if message := client.getString().rstrip():
+            if hints and item.location in hints:
+                message += "\n" + hints[item.location]
             messages.append(message)
         client.clear()
     return tuple(messages)
@@ -224,7 +228,7 @@ def _macro_trace(manager: SourceManager, location: SourceLocation) -> tuple[str,
 
 @dataclass(frozen=True)
 class InputLocation:
-    """A package declaration or use and the input file responsible for it."""
+    """A source location and the primary input responsible for it."""
 
     owner: Path
     path: Path
@@ -236,6 +240,17 @@ class InputLocation:
         if self.expansion:
             return f"{position} (expanded through {' -> '.join(self.expansion)})"
         return position
+
+    def move_before(self, used: InputLocation, what: str) -> str:
+        """Suggest a local edit or an ordering change to the primary inputs."""
+        if self.owner == used.owner:
+            return (
+                f"Move the {what} or its include before the use in {source_location(used.owner)}."
+            )
+        return (
+            f"In sources.yaml, place {source_location(self.owner)} "
+            f"before {source_location(used.owner)} in add, or reorder their groups."
+        )
 
 
 @dataclass(frozen=True)
