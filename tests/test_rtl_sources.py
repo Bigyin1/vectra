@@ -367,7 +367,7 @@ def test_sorting_in_a_workspace_keeps_each_dependency_together(
     workspace.add(library)
     monkeypatch.chdir(workspace.path.parent)
     recipe = locked_recipe(catalog, path)
-    config = VectraConfig.model_validate({"single_unit": {"ordering": "packages", "narrow": True}})
+    config = VectraConfig.model_validate({"ordering": "packages", "narrow": True})
     result = rtl.source_list(catalog, recipe, "top", config=config)
     assert result.files == (
         library / "words.sv",
@@ -1002,7 +1002,7 @@ def test_package_order_cycle_identifies_the_files(tmp_path: Path) -> None:
             "second.sv": "package second; import first::*; endpackage\n",
         },
     )
-    with pytest.raises(InvalidPackage, match="Cycle in single-unit order") as error:
+    with pytest.raises(InvalidPackage, match="Cycle in package order") as error:
         rtl.source_list(catalog, locked_recipe(catalog, path), target="synth")
     assert "first.sv" in str(error.value)
     assert "second.sv" in str(error.value)
@@ -1675,7 +1675,7 @@ def test_generation_accepts_top_parameters_supplied_by_the_tool(
             "unused.sv": "module unused; endmodule\n",
         },
     )
-    config = VectraConfig.model_validate({"single_unit": {"narrow": narrow}})
+    config = VectraConfig.model_validate({"narrow": narrow})
     inputs = rtl.source_list(catalog, locked_recipe(catalog, path), config=config)
     assert inputs.tops == ("fifo",)
     assert len(inputs.files) == 2

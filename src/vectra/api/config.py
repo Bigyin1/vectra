@@ -64,15 +64,6 @@ class ReportOptions(BaseModel):
         return self.single_unit or self.compile_inputs or self.dependency_tree
 
 
-class SingleUnitOptions(BaseModel):
-    """Sort packages and optionally narrow inputs for selected tops."""
-
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    ordering: Ordering = Ordering.PACKAGES
-    narrow: bool = False
-
-
 class VectraConfig(BaseModel):
     """Vectra settings with flow-specific top-level fields available in model_extra."""
 
@@ -86,7 +77,9 @@ class VectraConfig(BaseModel):
     log_file: Path | None = None
     diagnostics: DiagnosticsOptions = Field(default_factory=DiagnosticsOptions)
     reports: ReportOptions = Field(default_factory=ReportOptions)
-    single_unit: SingleUnitOptions = Field(default_factory=SingleUnitOptions)
+    single_unit: bool = Field(default=True, strict=True)
+    ordering: Ordering = Ordering.PACKAGES
+    narrow: bool = Field(default=False, strict=True)
 
     @field_validator("timescale")
     @classmethod

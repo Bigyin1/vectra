@@ -122,9 +122,9 @@ auto_incdirs: true
 testbench_patterns: ["tb", "tb_*", "*_tb"]
 tool_cwd: .
 timescale: 1ns/1ps
-single_unit:
-  ordering: packages
-  narrow: true
+single_unit: true
+ordering: packages
+narrow: true
 reports:
   directory: .vectra/reports
   compile_inputs: true
@@ -148,7 +148,7 @@ my_flow:
 
 Read these fields through `config.model_extra` after `VectraConfig.load(path)`
 or `vectra_config(ctx)`. The flow validates its own settings. Vectra still
-rejects unknown fields inside `diagnostics`, `single_unit` and `reports`.
+rejects unknown fields inside `diagnostics` and `reports`.
 A misspelled top-level key is treated as a flow setting.
 
 `diagnostics.max_items` limits debug previews to 12 items by default.
@@ -161,8 +161,8 @@ Set `file_links` to `true` or `false` to override automatic link formatting.
 The top-level [`timescale`](single-unit.md#time-scale) sets PySlang's fallback
 for elements without a time scale. Use `null` to disable the fallback.
 See [include search](single-unit.md#include-search) for `auto_incdirs` and
-`tool_cwd`, and [single-unit rules](single-unit.md) for package ordering,
-validation and optional narrowing.
+`tool_cwd`, and [RTL compilation modes](single-unit.md) for `single_unit`,
+`ordering` and `narrow`.
 
 ### Resolution reports
 
@@ -174,6 +174,9 @@ resolving inputs, using the existing Conan graph and PySlang results.
 | `compile_inputs` | `compile-inputs.yaml` | Prepared tool inputs in the same format as `compile-inputs`. |
 | `dependency_tree` | `dependency-tree.yaml` | Root reference, package options and direct dependencies. Shared nodes appear once. |
 | `single_unit` | `single-unit.yaml` | File Sets, package moves, header lookups, diagnostics, narrowing statistics and timings. |
+
+`reports.single_unit` controls the diagnostic report in either compilation mode.
+The report records `single_unit`, `ordering` and `narrow` under `options`.
 
 Vectra creates `reports.directory` (default `.vectra/reports`) on demand.
 Each call replaces the selected reports. A single call resolving multiple
@@ -196,7 +199,7 @@ Use these fields to investigate a run.
   `add` list including selected cases, and the files before sorting. The
   first matching File Set owns each file.
 - `package_moves` shows actual package file moves. Positions `from` and `to`
-  start at 1 in the whole compilation unit, before narrowing. A change of rank
+  start at 1 in the full source list, before narrowing. A change of rank
   among packages indicates dependency ordering. Other moves put packages
   ahead of ordinary files.
 - `timescale` shows the PySlang fallback used for this run.
@@ -249,8 +252,8 @@ at least one top from the command line, the target's `tops` or testbench
 discovery. This prevents PySlang from treating every uninstantiated wrapper
 as a root and checking it with default parameters.
 
-The `compile-inputs` report includes the context, tops, defines, time scale,
-include directories, Verilog libraries and files in compilation order.
+The `compile-inputs` report includes the compilation mode, context, tops,
+defines, time scale, include directories, Verilog libraries and files in compilation order.
 `tool_cwd` is the absolute directory searched before `incdirs`, or `null`
 for local include lookup. Keep this setting when reusing a narrowed list. The stub RTL app supplies
 `eda_vendor` through its `--eda-vendor` group option. See [RTL source lists](sources-yaml.md)
@@ -262,14 +265,15 @@ vectra-stub-rtl tree --recipe ./conanfile.py
 vectra-stub-rtl --eda-vendor cadence compile-inputs -t verif -o inputs.yml
 ```
 
-### Check a single compilation unit
+### Check RTL inputs
 
 ```sh
 vectra-stub-rtl check-single-unit soc --recipe conanfile.py -t synth
 ```
 
-The command checks the resolved list before narrowing and prints unused
-candidates to stdout on success. Diagnostics go to stderr in separate groups.
+The command checks the resolved list before narrowing. It uses one shared
+compilation unit by default and a separate unit per file with `single_unit: false`.
+Unused candidates go to stdout on success. Diagnostics go to stderr in separate groups.
 
 - **File order and inputs** covers late package declarations, missing inputs
   and preprocessor issues. For an unknown macro, the check points to its

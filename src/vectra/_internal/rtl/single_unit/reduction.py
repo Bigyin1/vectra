@@ -1,4 +1,4 @@
-"""Validate a single-unit list and conservatively remove unused inputs."""
+"""Validate an RTL source list and conservatively remove unused inputs."""
 
 from __future__ import annotations
 
@@ -58,7 +58,7 @@ class SingleUnitReport:
 
 
 def validate_single_unit(sources: SourceList) -> SingleUnitReport:
-    """Compile the supplied files in source-list order and report unused candidates.
+    """Compile in the supplied order and compilation mode and report unused candidates.
 
     Require explicit roots to avoid elaborating library wrappers with default parameters.
     Filter unknown-module diagnostics for known black boxes and modules in
@@ -239,8 +239,9 @@ def _narrow_checked(sources: SourceList, compiled: CompiledInputs) -> SourceList
         if trace := decisions.get():
             trace.reduction_fallback = reason
         log.warning(
-            "Kept the original single-unit source list because the trial %s "
+            "Kept the original %s source list because the trial %s "
             "(source files=%d, Verilog libraries=%d, include directories=%d)",
+            "single-unit" if sources.single_unit else "multi-unit",
             reason,
             len(report.unused_files),
             len(report.unused_vlibs),

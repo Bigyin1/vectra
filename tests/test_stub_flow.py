@@ -1270,7 +1270,8 @@ def test_rtl_flow_applies_vectra_configuration(
             "vectra.yaml": yaml.safe_dump(
                 {
                     "log_level": "debug",
-                    "single_unit": {"ordering": mode, "narrow": narrow},
+                    "ordering": mode,
+                    "narrow": narrow,
                 }
             ),
             "sources.yaml": yaml.safe_dump(
@@ -1327,7 +1328,7 @@ def test_flow_leaves_compiler_diagnostics_to_the_tool(
     recipe = materialize("unit-import", tmp_path / "project")
     locked_recipe(Catalog(home), recipe)
     config = tmp_path / "settings.yaml"
-    config.write_text("single_unit: {ordering: none}\n", encoding="utf-8")
+    config.write_text("ordering: none\n", encoding="utf-8")
     args = [
         "--conan-home",
         str(home),
@@ -1380,11 +1381,10 @@ def test_explicit_report_compiles_an_ordered_list_once(
     recipe = materialize("scoped-port", project)
     locked_recipe(Catalog(home), recipe)
     monkeypatch.chdir(project)
-    settings = f"{{ordering: {ordering}}}"
     write_files(
         project,
         {
-            "vectra.yaml": f"log_level: debug\nsingle_unit: {settings}\n"
+            "vectra.yaml": f"log_level: debug\nordering: {ordering}\n"
             "reports: {compile_inputs: true, single_unit: true}\n"
         },
     )
@@ -1400,6 +1400,16 @@ def test_explicit_report_compiles_an_ordered_list_once(
     assert yaml.safe_load((directory / "compile-inputs.yaml").read_text())["single_unit"]
     assert yaml.safe_load((directory / "single-unit.yaml").read_text())["status"] == "passed"
 
+    (project / "vectra.yaml").write_text(f"single_unit: false\nordering: {ordering}\n")
+    checked = CliRunner().invoke(stub_clis["rtl"], args)
+    assert checked.exit_code == 0, checked.output
+    assert "Multi-unit compilation passed" in checked.stdout
+    # The unit target imports word_t at compilation-unit scope in a separate file.
+    args[-1] = "unit"
+    missing = CliRunner().invoke(stub_clis["rtl"], args)
+    assert missing.exit_code == 1
+    assert "Multi-unit compilation failed" in missing.stderr and "word_t" in missing.stderr
+
 
 def test_foldable_debug_log_preserves_failure_and_resets_indentation(
     stub_clis: dict[str, Typer], tmp_path: Path
@@ -1409,7 +1419,7 @@ def test_foldable_debug_log_preserves_failure_and_resets_indentation(
     recipe = materialize("macro-cycle", tmp_path / "project")
     locked_recipe(Catalog(home), recipe)
     config = tmp_path / "vectra.yaml"
-    config.write_text("single_unit: {ordering: packages, narrow: true}\n", encoding="utf-8")
+    config.write_text("ordering: packages\nnarrow: true\n", encoding="utf-8")
     log = tmp_path / "vectra.log"
     args = [
         "--conan-home",
@@ -1462,7 +1472,7 @@ def test_log_file_links_escape_rtl_paths_and_stay_out_of_yaml(
     monkeypatch.chdir(recipe.parent)
     monkeypatch.setenv("CONAN_LOG_LEVEL", "quiet")
     Path("vectra.yaml").write_text(
-        "log_level: debug\nsingle_unit: {ordering: packages, narrow: true}\n", encoding="utf-8"
+        "log_level: debug\nordering: packages\nnarrow: true\n", encoding="utf-8"
     )
     args = ["--conan-home", str(home), "compile-inputs", "-t", "prepared"]
     runner = CliRunner()

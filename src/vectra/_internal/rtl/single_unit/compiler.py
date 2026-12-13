@@ -38,7 +38,7 @@ def _parse_sources(arguments: list[str]) -> Driver:
         from pyslang.driver import CommandLineOptions, Driver
     except ImportError as error:
         raise InvalidPackage(
-            "Single-unit validation requires PySlang. Check your Vectra installation. "
+            "RTL validation requires PySlang. Check your Vectra installation. "
             f"PySlang import failed: {error}"
         ) from error
 
@@ -49,7 +49,7 @@ def _parse_sources(arguments: list[str]) -> Driver:
     driver = Driver()
     driver.addStandardArgs()
     if not driver.parseCommandLine(join(arguments), options) or not driver.processOptions():
-        raise InvalidPackage("PySlang could not configure single-unit compilation")
+        raise InvalidPackage("PySlang could not configure RTL compilation")
 
     _load_inputs(driver)
     return driver
@@ -66,13 +66,13 @@ def _load_inputs(driver: Driver) -> None:
 
     if not driver.parseAllSources(entered if trace else None):
         details = "\n".join(driver.sourceLoader.errors)
-        raise InvalidPackage(f"PySlang could not load single-unit sources:\n{details}")
+        raise InvalidPackage(f"PySlang could not load RTL sources:\n{details}")
     if trace:
         debug.includes(manager, includes)
 
 
 def _arguments(sources: SourceList, resolved_files: tuple[Path, ...]) -> list[str]:
-    arguments = ["--single-unit"]
+    arguments = ["--single-unit"] if sources.single_unit else []
     if sources.timescale is not None:
         arguments.extend(("--timescale", sources.timescale))
     arguments.extend(_include_arguments(sources))
@@ -410,7 +410,7 @@ def require_top(sources: SourceList) -> None:
     """Prevent Slang from selecting all uninstantiated modules as implicit roots."""
     if not sources.tops:
         raise InvalidPackage(
-            f"Single-unit validation requires a top for target {sources.target!r}. "
+            f"RTL validation requires a top for target {sources.target!r}. "
             "Pass TOP to check-single-unit or set tops for this target in sources.yaml."
         )
 
@@ -427,8 +427,8 @@ def has_inputs(sources: SourceList) -> bool:
 
 def compile_sources(sources: SourceList, previous: CompiledInputs | None = None) -> CompiledInputs:
     """Compile a list or recheck the same inputs after a package move."""
-    # Library resolution depends on the new parse, so leave it to the driver.
-    reuse = previous is not None and not sources.vlibs
+    # fromBuffers merges its inputs. Let the driver keep separate units and resolve vlibs.
+    reuse = previous is not None and sources.single_unit and not sources.vlibs
     with section(
         log,
         "Compile inputs: files=%d reuse buffers=%s vlibs=%d",

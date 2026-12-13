@@ -64,6 +64,7 @@ class SourceList:
     ``incdirs`` contains declared paths followed by optional discovered paths.
     ``tool_cwd`` is searched before ``incdirs``. Set it to ``None`` for local lookup.
     ``timescale`` supplies PySlang's default for elements without a time scale.
+    ``single_unit`` selects one shared compilation unit or one per input file.
     The tool elaborates the requested ``tops``.
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
     ``vlibs`` lists library files and directories for module lookup in tool order.
@@ -82,7 +83,7 @@ class SourceList:
     vlibs: tuple[Path, ...] = ()
     excluded_files: tuple[Path, ...] = ()
     blackboxes: tuple[str, ...] = ()
-    single_unit: bool = field(default=True, init=False)
+    single_unit: bool = field(default=True, kw_only=True)
     tool_cwd: Path | None = field(default_factory=Path.cwd, kw_only=True)
     timescale: str | None = field(default=DEFAULT_TIMESCALE, kw_only=True)
     _top_scopes: tuple[_TopScope, ...] = field(default=(), repr=False, compare=False)
@@ -241,7 +242,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     Shared inputs reachable along another branch still contribute files.
     Published hard macros and compiled memories retain their fixed logical top.
     By default, sort packages within each File Set. Use validate_single_unit for diagnostics.
-    Set ``single_unit.ordering`` to ``none`` in the root config to keep the declared order.
+    Set ``ordering`` to ``none`` in the root config to keep the declared order.
     Pass ``config`` to apply the flow's logging and RTL options.
     """
     from .._internal.dependency_graph import Graph
@@ -301,7 +302,7 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
             if not inputs.tops:
                 raise InvalidPackage(f"Select a testbench top for {graph.root_ref}")
         # Only narrowing and per-bench reports need an individual preparation.
-        if not settings.single_unit.narrow and not settings.reports.enabled:
+        if not settings.narrow and not settings.reports.enabled:
             common = _prepare_sources(inputs, settings, graph)
             return {name: replace(common, tops=(name,)) for name in inputs.tops}
         return {
@@ -324,10 +325,12 @@ def _source_options(config: VectraConfig | None) -> Iterator[VectraConfig]:
         log = logging.getLogger(__name__)
         if log.isEnabledFor(logging.DEBUG):
             log.debug(
-                "RTL resolution: %s ordering=%s narrow=%s auto_incdirs=%s timescale=%s",
+                "RTL resolution: %s single_unit=%s ordering=%s narrow=%s "
+                "auto_incdirs=%s timescale=%s",
                 datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
-                settings.single_unit.ordering.value,
-                settings.single_unit.narrow,
+                settings.single_unit,
+                settings.ordering.value,
+                settings.narrow,
                 settings.auto_incdirs,
                 settings.timescale,
             )
@@ -337,15 +340,15 @@ def _source_options(config: VectraConfig | None) -> Iterator[VectraConfig]:
 def _prepare_sources(
     sources: SourceList, config: VectraConfig, graph: Graph, bench: str | None = None
 ) -> SourceList:
-    from .single_unit import _prepare_single_unit
+    from .single_unit import _prepare_inputs
 
     if not config.reports.enabled:
-        return _prepare_single_unit(sources, config.single_unit)
+        return _prepare_inputs(sources, ordering=config.ordering, narrow=config.narrow)
 
     from .._internal.rtl.run_report import report_run
 
     with report_run(config, graph, sources, bench) as run:
-        run.output = _prepare_single_unit(sources, config.single_unit)
+        run.output = _prepare_inputs(sources, ordering=config.ordering, narrow=config.narrow)
         return run.output
 
 

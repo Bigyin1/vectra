@@ -66,7 +66,7 @@ Run `uv sync --frozen` to install Vectra and its dependencies, including
 - [Project plan and architecture](docs/plan.md)
 - [Organizing a flow with Vectra](docs/flow-design.md)
 - [RTL source lists](docs/sources-yaml.md)
-- [Single-unit RTL preparation and validation](docs/single-unit.md)
+- [RTL compilation modes, ordering and validation](docs/single-unit.md)
 - [Vectra CLI commands and options](docs/cli.md)
 - [Experimental stub flow with diagrams](docs/stub-flow.md)
 - [Vectra development and verification](docs/development.md)

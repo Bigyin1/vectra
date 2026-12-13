@@ -19,6 +19,7 @@ from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
 from vectra.api.rtl import BuildContext, source_list
 from vectra.api.rtl import testbench_sources as resolve_benches
+from vectra.api.single_unit import validate_single_unit
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import (
@@ -98,7 +99,7 @@ targets:
     config = VectraConfig.model_validate(
         {
             "timescale": "10ns/1ps",
-            "single_unit": {"narrow": True},
+            "narrow": True,
             "reports": {
                 "directory": output,
                 "compile_inputs": True,
@@ -219,7 +220,7 @@ def test_limits_only_shorten_displayed_errors(tmp_path: Path) -> None:
         recipe,
         config=VectraConfig.model_validate(
             {
-                "single_unit": {"ordering": "none"},
+                "ordering": "none",
                 "reports": {"directory": tmp_path, "single_unit": True},
             }
         ),
@@ -249,7 +250,7 @@ def test_multiple_benches_have_separate_reports(tmp_path: Path) -> None:
     assert isinstance(recipe, RtlRecipe)
     config = VectraConfig.model_validate(
         {
-            "single_unit": {"ordering": "none"},
+            "ordering": "none",
             "reports": {"directory": tmp_path, "single_unit": True},
         }
     )
@@ -416,7 +417,7 @@ targets:
     config = VectraConfig.model_validate(
         {
             "tool_cwd": None,
-            "single_unit": {"narrow": True},
+            "narrow": True,
             "reports": {"single_unit": True, "directory": tmp_path},
         }
     )
@@ -507,3 +508,38 @@ def test_report_replaces_previous_success_on_input_errors(tmp_path: Path) -> Non
     for name in ("single-unit", "compile-inputs"):
         failed = yaml.safe_load((tmp_path / f"{name}.yaml").read_text())
         assert failed["status"] == "failed" and "pp.sv" in failed["diagnostics"][0]
+
+
+def test_compilation_mode_survives_package_moves_and_narrowing(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "ip"
+    path = write_rtl_recipe(root, Ref("ip.units/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
+            "targets: {default: {filesets: [rtl], tops: [top], defines: [BUILD]}}\n",
+            "defs.sv": "`define LOCAL_ONLY\n",
+            "top.sv": "`ifdef BUILD\nmodule top; import words::*; word_t word;\n"
+            "`ifdef LOCAL_ONLY\nmissing_cell leaked();\n`endif\nendmodule\n`endif\n",
+            "unused.sv": "module unused; endmodule\n",
+            "words.sv": "`ifdef BUILD\npackage words; typedef logic word_t; endpackage\n`endif\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    shared = source_list(catalog, recipe)
+    assert shared.single_unit
+    assert "missing_cell" in str(validate_single_unit(shared).diagnostics)
+    settings = tmp_path / "vectra.yaml"
+    settings.write_text(
+        "single_unit: false\nordering: packages\nnarrow: true\n"
+        f"reports: {{directory: {tmp_path}, compile_inputs: true, single_unit: true}}\n"
+    )
+    separate = source_list(catalog, recipe, config=VectraConfig.load(settings))
+    assert not separate.single_unit
+    assert [file.name for file in separate.files] == ["words.sv", "defs.sv", "top.sv"]
+    assert not validate_single_unit(separate).diagnostics
+    assert yaml.safe_load((tmp_path / "compile-inputs.yaml").read_text())["single_unit"] is False
+    report = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
+    assert report["options"] == {"ordering": "packages", "narrow": True, "single_unit": False}
+    assert not report["diagnostics"]

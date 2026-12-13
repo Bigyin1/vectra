@@ -9,7 +9,7 @@ import yaml  # type: ignore[import-untyped]
 from tests.fixture_git import write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
-from vectra.api.config import Ordering, SingleUnitOptions, VectraConfig
+from vectra.api.config import Ordering, VectraConfig
 from vectra.api.errors import InvalidPackage, SingleUnitCheckError
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, SourceOrderBlock, source_list
@@ -40,7 +40,7 @@ def test_single_unit_package_sort_follows_only_the_active_branch(tmp_path: Path)
     assert sort_packages(inputs).files == files[::-1]
 
     enabled = replace(inputs, defines=("USE_SECOND",))
-    with pytest.raises(InvalidPackage, match="Cycle in single-unit order"):
+    with pytest.raises(InvalidPackage, match="Cycle in package order"):
         sort_packages(enabled)
 
 
@@ -82,8 +82,9 @@ targets:
 
 @pytest.mark.parametrize("ordering", list(Ordering))
 @pytest.mark.parametrize("narrow", [False, True])
+@pytest.mark.parametrize("single_unit", [False, True])
 def test_narrow_accepts_identical_errors_after_sorting(
-    tmp_path: Path, ordering: Ordering, *, narrow: bool
+    tmp_path: Path, ordering: Ordering, *, narrow: bool, single_unit: bool
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
@@ -100,8 +101,9 @@ targets: {default: {filesets: [rtl], tops: [top]}}
             "words.sv": "package words; endpackage\n",
         },
     )
-    config = VectraConfig(single_unit=SingleUnitOptions(ordering=ordering, narrow=narrow))
+    config = VectraConfig(single_unit=single_unit, ordering=ordering, narrow=narrow)
     inputs = source_list(catalog, locked_recipe(catalog, path), config=config)
+    assert inputs.single_unit is single_unit
     expected = ["top.sv", "words.sv"] if narrow else ["top.sv", "unused.sv", "words.sv"]
     if ordering is Ordering.PACKAGES:
         expected.insert(0, expected.pop())
@@ -128,7 +130,7 @@ targets: {default: {filesets: [rtl], defines: [USE_SECOND], tops: [top]}}
         },
     )
     config = VectraConfig.model_validate({"reports": {"directory": tmp_path, "single_unit": True}})
-    with pytest.raises(InvalidPackage, match="Cycle in single-unit order") as caught:
+    with pytest.raises(InvalidPackage, match="Cycle in package order") as caught:
         source_list(catalog, locked_recipe(catalog, path), config=config)
     assert not isinstance(caught.value, SingleUnitCheckError)
     unit = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
@@ -196,7 +198,7 @@ endmodule
         },
     )
     recipe = locked_recipe(catalog, path)
-    config = VectraConfig.model_validate({"single_unit": {"narrow": narrow}})
+    config = VectraConfig.model_validate({"narrow": narrow})
     result = source_list(catalog, recipe, target="synth", config=config)
     assert result.files == (root / "words.sv", root / "top.sv")
     assert all(term in caplog.text for term in ("changes active syntax", "top.sv", "explicitly"))
@@ -255,7 +257,7 @@ targets:
         },
     )
     recipe = locked_recipe(catalog, path)
-    config = VectraConfig(single_unit=SingleUnitOptions(ordering=ordering, narrow=True))
+    config = VectraConfig(ordering=ordering, narrow=True)
     library = source_list(catalog, recipe, config=config)
     assert not library.tops
     assert library.files == (root / "top.sv", root / "unused.sv")
@@ -543,9 +545,7 @@ def test_generated_package_inventory_uses_only_pyslang(
     )
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
-    manual = source_list(
-        catalog, recipe, config=VectraConfig(single_unit=SingleUnitOptions(ordering=Ordering.NONE))
-    )
+    manual = source_list(catalog, recipe, config=VectraConfig(ordering=Ordering.NONE))
     monkeypatch.setattr(syntax, "package_names", lambda _: pytest.fail("redundant package scan"))
     inputs = source_list(catalog, recipe)
     assert inputs.files == sort_packages(manual).files

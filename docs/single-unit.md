@@ -1,8 +1,21 @@
-# Single-unit RTL preparation and validation
+# RTL compilation modes, ordering and validation
 
-The default in [`vectra.yaml`](cli.md#vectra-configuration) is
-`single_unit: {ordering: packages, narrow: false}`. The root configuration
-applies to the entire graph. Vectra ignores dependency `vectra.yaml` files.
+The root [`vectra.yaml`](cli.md#vectra-configuration) controls the entire
+dependency graph. The three settings are independent. Their defaults are
+
+```yaml
+single_unit: true
+ordering: packages
+narrow: false
+```
+
+With `single_unit: true`, a macro or compilation-unit import can affect
+later files. With `false`, PySlang parses each input in its own compilation
+unit. Include headers where needed and import packages in each consumer.
+Target `defines` apply to every unit.
+
+Both modes support package ordering and narrowing. The flow should use
+`SourceList.single_unit` to select the same mode in its EDA tool.
 
 ## Sort packages only
 
@@ -11,9 +24,10 @@ applies to the entire graph. Vectra ignores dependency `vectra.yaml` files.
   Other files keep their relative order. A file containing both a package
   and a module moves as a unit.
 - **Order File Sets in [`sources.yaml`](sources-yaml.md#compilation-order-and-tops).**
-  Put compiled headers that define macros for packages in an earlier File Set.
+  In single-unit mode, put compiled headers that define macros for packages
+  in an earlier File Set.
   Vectra never moves a file across a File Set or component boundary.
-- **Use `single_unit: {ordering: none}` for manual order.** A later call to
+- **Use `ordering: none` for manual order.** A later call to
   `sort_packages(inputs)` still respects those boundaries.
 
 A package dependency cycle within a File Set stops sorting. Vectra makes
@@ -26,11 +40,11 @@ lists skip the sorter.
 In Python, pass the root configuration explicitly when you need the original order.
 
 ```python
-from vectra.api.config import Ordering, SingleUnitOptions, VectraConfig
+from vectra.api.config import Ordering, VectraConfig
 from vectra.api.rtl import source_list
 from vectra.api.single_unit import sort_packages, validate_single_unit
 
-manual = VectraConfig(single_unit=SingleUnitOptions(ordering=Ordering.NONE))
+manual = VectraConfig(ordering=Ordering.NONE)
 inputs = source_list(catalog, recipe, config=manual)
 ordered = sort_packages(inputs)
 report = validate_single_unit(ordered)
@@ -44,8 +58,7 @@ the root `vectra.yaml`. Both `auto_incdirs` and `narrow` default to `false`.
 ```yaml
 auto_incdirs: true
 tool_cwd: .
-single_unit:
-  narrow: true
+narrow: true
 ```
 
 Vectra scans each selected RTL package from its root, independently of
@@ -75,7 +88,7 @@ Vectra leaves external simulator arguments to the flow.
 
 ## Validate a list
 
-Run [`check-single-unit`](cli.md#check-a-single-compilation-unit) for a strict
+Run [`check-single-unit`](cli.md#check-rtl-inputs) for a strict
 check before narrowing. Both this command and `validate_single_unit(inputs)`
 require at least one selected top. Pass a name such as `check-single-unit soc`
 if the target provides none. Libraries without tops still support source
@@ -103,7 +116,7 @@ still causes an error.
 
 ## Narrow a list
 
-Set `single_unit: {narrow: true}` at the root to try removing unused
+Set `narrow: true` at the root to try removing unused
 module files, `vlibs` and `incdirs` for the selected tops. Vectra tracks active
 includes, including nested headers and headers used by libraries or omission
 checks. For implicit local lookups or includes skipped under a guard,

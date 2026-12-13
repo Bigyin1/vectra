@@ -12,11 +12,12 @@ tool_cwd: .
 # PySlang fallback for elements without a time scale. Use null for strict checks.
 timescale: 1ns/1ps
 
+# Compile all files in one unit. Set false for a separate unit per file.
+single_unit: true
 # Use none to preserve the declared order or packages to sort SV packages.
+ordering: packages
 # Enable narrow to prune unused inputs for the selected tops after checking.
-single_unit:
-  ordering: packages
-  narrow: false
+narrow: false
 
 # Save diagnostic YAML files from the current run.
 # reports:

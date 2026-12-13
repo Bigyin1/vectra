@@ -70,15 +70,15 @@ def test_flow_can_use_the_public_logger(tmp_path: Path, level: str) -> None:
 @pytest.mark.parametrize(
     ("contents", "message"),
     [
-        ("single_unit: false\n", "single_unit"),
-        ("single_unit: {ordering: full}\n", "ordering"),
-        ("single_unit: {max_retries: -1}\n", "max_retries"),
+        ("single_unit: {ordering: packages}\n", "single_unit"),
+        ("ordering: full\n", "ordering"),
+        ("narrow: maybe\n", "narrow"),
         ("diagnostics: {max_errors: 0}\n", "max_errors"),
         ("diagnostics: {max_items: false}\n", "max_items"),
         ("reports: {unknown: true}\n", "unknown"),
         ("log_level: debug\nlog_level: status\n", "duplicate key"),
         ("diagnostics: {unknown: true}\n", "unknown"),
-        ("single_unit: {unknown: true}\n", "unknown"),
+        ("single_unit: 1\n", "single_unit"),
         ("my_flow: {}\nmy_flow: {}\n", "duplicate key"),
     ],
 )
@@ -282,8 +282,7 @@ targets:
     locked_recipe(catalog, recipe)
     config = project / "vectra.yaml"
     config.write_text(
-        f"single_unit: {{ordering: {ordering}}}\n"
-        f"reports: {{directory: {tmp_path}, single_unit: true}}\n"
+        f"ordering: {ordering}\nreports: {{directory: {tmp_path}, single_unit: true}}\n"
     )
     app = typer.Typer()
 

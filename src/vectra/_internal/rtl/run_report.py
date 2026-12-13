@@ -216,7 +216,6 @@ def report_run(
             yield run
     finally:
         if trace is not None:
-            options = config.single_unit
             status = "passed" if trace.checked else "prepared"
             _dump(
                 directory / "single-unit.yaml",
@@ -225,7 +224,11 @@ def report_run(
                     "target": inputs.target,
                     "tops": list(inputs.tops),
                     "auto_incdirs": config.auto_incdirs,
-                    "options": options.model_dump(mode="json"),
+                    "options": {
+                        "single_unit": inputs.single_unit,
+                        "ordering": config.ordering.value,
+                        "narrow": config.narrow,
+                    },
                     **run.summary(trace),
                 },
             )

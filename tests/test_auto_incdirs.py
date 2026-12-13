@@ -8,7 +8,7 @@ import yaml  # type: ignore[import-untyped]
 from tests.fixture_git import git_repository, git_upstream, write_files
 from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
-from vectra.api.config import SingleUnitOptions, VectraConfig
+from vectra.api.config import VectraConfig
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
@@ -52,7 +52,7 @@ def test_discovery_scans_the_package_without_compiling_headers(tmp_path: Path) -
     manual = source_list(catalog, recipe)
     assert manual.incdirs == (root / "manual",)
     config_path = root / "vectra.yaml"
-    config_path.write_text("auto_incdirs: true\nsingle_unit: {ordering: none}\n")
+    config_path.write_text("auto_incdirs: true\nordering: none\n")
     inputs = source_list(catalog, recipe, config=VectraConfig.load(config_path))
     assert inputs.files == manual.files == (root / "rtl/top.sv",)
     assert inputs.incdirs == tuple(
@@ -93,7 +93,7 @@ def test_auto_search_order_survives_narrowing(
     config = VectraConfig.model_validate(
         {
             "auto_incdirs": True,
-            "single_unit": {"narrow": True},
+            "narrow": True,
             "reports": {"single_unit": True, "directory": work},
         }
     )
@@ -126,7 +126,7 @@ def test_tool_workdir_controls_nested_includes_and_top_discovery(tmp_path: Path)
     work = tmp_path / "simulation"
     write_files(work, {"choose.h": '`include "body.vh"\n'})
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    config = VectraConfig(tool_cwd=work, single_unit=SingleUnitOptions(narrow=True))
+    config = VectraConfig(tool_cwd=work, narrow=True)
     inputs = source_list(catalog, locked_recipe(catalog, path), config=config)
     assert inputs.incdirs == (root / "manual",)
     assert not validate_single_unit(inputs).diagnostics

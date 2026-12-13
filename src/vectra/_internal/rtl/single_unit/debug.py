@@ -1,4 +1,4 @@
-"""Debug-only observations of the single-unit compiler and its ordering decisions."""
+"""Debug-only observations of the RTL compiler and its ordering decisions."""
 
 from __future__ import annotations
 
@@ -84,7 +84,9 @@ def operation(name: str, sources: SourceList) -> Iterator[None]:
 
 
 def _inputs(sources: SourceList) -> None:
-    with section(log, "Single-unit inputs"):
+    with section(
+        log, "Single-unit inputs" if sources.single_unit else "Separate compilation units"
+    ):
         listing("Files", sources.files, line=1)
         listing("Include directories", sources.incdirs)
         listing("Verilog libraries", sources.vlibs)

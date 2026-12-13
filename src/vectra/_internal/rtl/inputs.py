@@ -75,7 +75,7 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     )
     if sources.tops:
         log.info("Selected RTL tops: %s", ", ".join(sources.tops))
-    return replace(sources, timescale=config.timescale)
+    return replace(sources, timescale=config.timescale, single_unit=config.single_unit)
 
 
 def _select_components(

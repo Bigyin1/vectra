@@ -170,8 +170,8 @@ def test_veer_eh1_single_unit_rtl_corpus(rtl_corpus: Path, verilator: str, tmp_p
     assert inputs.files[0] == config / "common_defines.vh"
     assert project / "design/include/veer_types.sv" in inputs.package_files
     for settings in (
-        VectraConfig.model_validate({"single_unit": {"ordering": "none"}}),
-        VectraConfig.model_validate({"single_unit": {"ordering": "packages"}}),
+        VectraConfig.model_validate({"ordering": "none"}),
+        VectraConfig.model_validate({"ordering": "packages"}),
     ):
         assert source_list(catalog, recipe, target="sim", config=settings) == inputs
 

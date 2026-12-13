@@ -366,14 +366,14 @@ def add_check_single_unit_command(
         target: RtlTarget = None,
         exclude_macros: _ExcludeMacros = False,
     ) -> None:
-        """Check file order and design diagnostics separately before narrowing."""
+        """Check file order and design diagnostics in the configured mode before narrowing."""
         with _command_errors():
             config = vectra_config(ctx)
             with report_resolution_errors(config):
                 catalog = catalog_factory(ctx)
                 recipe = _rtl_recipe(catalog, path)
                 context = context_factory(ctx)
-            token = check_report.set(_report_single_unit)
+            token = check_report.set(partial(_report_single_unit, single_unit=config.single_unit))
             try:
                 source_list(
                     catalog,
@@ -388,7 +388,7 @@ def add_check_single_unit_command(
                 check_report.reset(token)
 
 
-def _report_single_unit(report: SingleUnitReport) -> None:
+def _report_single_unit(report: SingleUnitReport, *, single_unit: bool) -> None:
     for label, warnings in (
         ("File order and input warnings", report.order_warnings),
         ("Design warnings", report.design_warnings),
@@ -397,7 +397,7 @@ def _report_single_unit(report: SingleUnitReport) -> None:
             typer.echo("\n".join((label, *warnings)), err=True)
     if report.diagnostics:
         return
-    typer.echo("Single-unit compilation passed")
+    typer.echo("Single-unit compilation passed" if single_unit else "Multi-unit compilation passed")
     for label, paths in (
         ("source", report.unused_files),
         ("Verilog library", report.unused_vlibs),
