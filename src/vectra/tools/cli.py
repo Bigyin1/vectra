@@ -63,9 +63,13 @@ def _vectra_log_level(level: LogLevel) -> Iterator[None]:
 
 
 def _set_log_level(ctx: typer.Context, value: LogLevel | None) -> LogLevel | None:
-    if value is not None and not ctx.resilient_parsing:
+    if ctx.resilient_parsing:
+        return value
+    if value is not None:
         ctx.meta[_LOG_LEVEL_KEY] = value
         ctx.with_resource(_vectra_log_level(value))
+    elif _CONFIG_KEY not in ctx.meta and _LOG_LEVEL_KEY not in ctx.meta:
+        ctx.with_resource(_vectra_log_level(LogLevel.WARNING))
     return value
 
 

@@ -1,5 +1,6 @@
 """Flow-independent diagnostics and RTL reports through the public entry points."""
 
+import logging
 from pathlib import Path
 
 import pytest
@@ -272,3 +273,29 @@ def test_dependency_report_uses_workspace_options(
     packages = tree["packages"]
     assert packages[tree["root"]]["dependencies"] == ["demo.lib/1.0"]
     assert packages["demo.lib/1.0"] == {"options": {"width": "16"}, "dependencies": []}
+
+
+def test_flow_log_file_keeps_package_warnings_visible_without_handlers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    path = write_rtl_recipe(tmp_path / "project", Ref("demo.words/1.0"))
+    write_files(
+        path.parent,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
+            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
+            "top.sv": "module top; endmodule\n",
+            "config.sv": "`define ENABLED\n",
+            "words.sv": "`ifdef ENABLED\npackage words; endpackage\n`endif\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    log = tmp_path / "run.log"
+    logger = logging.getLogger("vectra")
+    monkeypatch.setattr(logger, "propagate", False)
+    monkeypatch.setattr(logger, "handlers", [])
+    source_list(catalog, recipe, config=VectraConfig(log_file=log))
+    assert "changes active syntax" in capsys.readouterr().err
+    assert "changes active syntax" in log.read_text()
+    assert not logger.handlers

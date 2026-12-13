@@ -399,3 +399,46 @@ def test_order_uses_active_declarations_and_their_include_owners(tmp_path: Path)
     enabled = sort_packages(replace(inputs, defines=("EXTRA",)))
     assert enabled.files == (optional, provider, consumer, top)
     assert enabled.package_files == (optional, provider, consumer)
+
+
+def test_package_inventory_tracks_the_active_branch_after_a_move(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    paths = write_files(
+        tmp_path,
+        {
+            "config.sv": "`define ENABLED\n",
+            "top.sv": "module top; endmodule\n",
+            "words.sv": "`ifdef ENABLED\npackage words; endpackage\n`endif\n",
+        },
+    )
+    ordered = sort_packages(SourceList(tuple(paths.values()), "synth", tops=("top",)))
+    assert ordered.files[0] == paths["words.sv"]
+    assert not ordered.package_files
+    assert "changes active syntax" in caplog.text
+
+
+def test_generation_warns_about_imports_across_fixed_groups_only(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    paths = write_files(
+        tmp_path,
+        {
+            "top.sv": "module top; import words::*; missing_cell u(); endmodule\n",
+            "words.sv": "package words; endpackage\n",
+            "other.sv": "module other; endmodule\n",
+        },
+    )
+    files = tuple(paths.values())
+    inputs = SourceList(
+        files,
+        "synth",
+        tops=("top",),
+        _order=(
+            SourceOrderBlock(files[:1]),
+            SourceOrderBlock(files[1:]),
+        ),
+    )
+    assert sort_packages(inputs).files == files
+    assert "import of package 'words' before its declaration" in caplog.text
+    assert "missing_cell" not in caplog.text

@@ -95,10 +95,24 @@ def _explicit_check(
         raise SingleUnitCheckError(sources, design, order_errors=order)
 
 
+def _order_warnings(original: CompiledInputs | None, compiled: CompiledInputs) -> tuple[str, ...]:
+    trace = decisions.get()
+    checking = check_report.get() is not None
+    if original is None or not (trace or checking or log.isEnabledFor(logging.WARNING)):
+        return ()
+    from .check import sorting_warnings
+
+    warnings = tuple(sorting_warnings(original, compiled, explicit_check=checking))
+    if trace:
+        trace.order_warnings = warnings
+    return warnings
+
+
 def finish_check(
-    sources: SourceList, compiled: CompiledInputs, warnings: tuple[str, ...], *, narrow: bool
+    sources: SourceList, compiled: CompiledInputs, original: CompiledInputs | None, *, narrow: bool
 ) -> SourceList:
     """Check the final order on demand. Ordinary tool runs only warn about moves."""
+    warnings = _order_warnings(original, compiled)
     if report := check_report.get():
         _explicit_check(sources, compiled, warnings, report)
         return sources

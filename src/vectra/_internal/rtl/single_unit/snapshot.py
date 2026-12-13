@@ -20,6 +20,7 @@ if TYPE_CHECKING:
         DefinitionSymbol,
         PackageSymbol,
     )
+    from pyslang.syntax import SyntaxNode
 
     from .compiler import CompiledInputs
 
@@ -187,11 +188,20 @@ def capture_single_unit(compiled: CompiledInputs) -> SingleUnitSnapshot:
     )
 
 
-def _syntax_by_file(members: tuple[_Member, ...]) -> dict[Path, list[bytes]]:
-    syntax: dict[Path, list[bytes]] = defaultdict(list)
-    for path, digest in members:
-        syntax[path].append(digest)
+def _syntax_by_file(compilation: Compilation) -> dict[Path, list[SyntaxNode]]:
+    """Keep nodes alive only for the comparison of the two loaded syntax trees."""
+    syntax: dict[Path, list[SyntaxNode]] = defaultdict(list)
+    for tree in compilation.getSyntaxTrees():
+        for node in syntax_members(tree):
+            path, _ = _location(compilation.sourceManager, node.sourceRange.start)
+            syntax[path].append(node)
     return syntax
+
+
+def _same_syntax(before: list[SyntaxNode], after: list[SyntaxNode]) -> bool:
+    return len(before) == len(after) and all(
+        a.isEquivalentTo(b) for a, b in zip(before, after, strict=True)
+    )
 
 
 def order_warnings(original: CompiledInputs, result: CompiledInputs) -> Iterator[str]:
@@ -203,10 +213,10 @@ def order_warnings(original: CompiledInputs, result: CompiledInputs) -> Iterator
     for reason in _package_changes(before, after, repairing=repairing):
         yield f"Moving packages {reason}."
 
-    old = _syntax_by_file(_members_snapshot(before))
-    new = _syntax_by_file(_members_snapshot(after))
+    old = _syntax_by_file(before)
+    new = _syntax_by_file(after)
     for path in sorted(old.keys() | new.keys()):
-        if old.get(path) != new.get(path):
+        if not _same_syntax(old.get(path, []), new.get(path, [])):
             yield f"Moving packages changes active syntax in {source_location(path)}."
 
     settings = directive_states(before)

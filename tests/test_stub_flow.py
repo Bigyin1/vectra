@@ -1573,3 +1573,59 @@ targets:
     empty = runner.invoke(stub_clis["rtl"], [*args, "verif"])
     assert empty.exit_code == 0, (empty.output, empty.exception)
     assert yaml.safe_load(empty.stdout)["files"] == []
+
+
+@pytest.mark.parametrize(
+    ("command", "level"),
+    [
+        ("compile-inputs", None),
+        ("lint", "warning"),
+        ("simulate", "status"),
+        ("compile-inputs", "debug"),
+        ("lint", "quiet"),
+    ],
+)
+def test_generation_logs_package_moves_before_running_tools(
+    stub_clis: dict[str, Typer], tmp_path: Path, command: str, level: str | None
+) -> None:
+    home = configured_home(tmp_path / "conan")
+    root = tmp_path / "project"
+    recipe = write_rtl_recipe(root, Ref("demo.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": (
+                "filesets: {rtl: {add: ['*.sv']}}\n"
+                "targets: {default: {filesets: [rtl], tops: [top]}}\n"
+            ),
+            "cfg.sv": "`define WIDTH 4\n",
+            "top.sv": "module top; import words::*; endmodule\n",
+            "words.sv": "package words; typedef logic [`WIDTH-1:0] word_t; endpackage\n",
+        },
+    )
+    locked_recipe(Catalog(home), recipe)
+    log = tmp_path / "run.log"
+    flags = [] if level is None else ["--log-level", level]
+    result = CliRunner().invoke(
+        stub_clis["rtl"],
+        [
+            "--conan-home",
+            str(home),
+            "--log-file",
+            str(log),
+            *flags,
+            command,
+            "--recipe",
+            str(recipe),
+            "-t",
+            "default",
+        ],
+        env={"CONAN_LOG_LEVEL": "quiet"},
+    )
+    assert result.exit_code == 0, result.output
+    assert yaml.safe_load(result.stdout)
+    assert result.stderr == log.read_text()
+    assert result.stderr.count("became undefined after package sorting") == int(level != "quiet")
+    if level != "quiet":
+        assert "`WIDTH is defined later" in result.stderr
+        assert "cfg.sv#L1" in result.stderr

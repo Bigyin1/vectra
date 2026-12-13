@@ -50,14 +50,14 @@ def _prepare_single_unit(sources: SourceList, options: SingleUnitOptions) -> Sou
         from .._internal.rtl.single_unit.packages import prepare_packages
 
         with operation("sort_packages", sources):
-            sources, compiled, warnings = prepare_packages(sources, groups)
+            sources, original, compiled = prepare_packages(sources, groups)
     elif options.narrow or check_report.get():
         with operation("check_single_unit", sources):
             compiled = compile_sources(sources)
-            warnings = ()
+            original = None
     else:
         return sources
-    return finish_check(sources, compiled, warnings, narrow=options.narrow)
+    return finish_check(sources, compiled, original, narrow=options.narrow)
 
 
 __all__ = ["SingleUnitReport", "narrow_single_unit", "sort_packages", "validate_single_unit"]

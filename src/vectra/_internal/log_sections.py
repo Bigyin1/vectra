@@ -67,18 +67,25 @@ def log_to_file(path: Path, *, cli: bool = False) -> Iterator[None]:
     try:
         if cli:
             yield
-        else:
-            logger = logging.getLogger("vectra")
-            handler = logging.FileHandler(
-                path.expanduser(), encoding="utf-8", errors="backslashreplace"
-            )
-            handler.setFormatter(_LogFormatter())
-            logger.addHandler(handler)
-            try:
-                yield
-            finally:
-                logger.removeHandler(handler)
-                handler.close()
+            return
+        logger = logging.getLogger("vectra")
+        handler = logging.FileHandler(
+            path.expanduser(), encoding="utf-8", errors="backslashreplace"
+        )
+        handler.setFormatter(_LogFormatter())
+        # A file handler disables Python's fallback stderr output in a bare flow.
+        console = None if logger.hasHandlers() else logging.StreamHandler()
+        if console:
+            console.setLevel(logging.WARNING)
+            logger.addHandler(console)
+        logger.addHandler(handler)
+        try:
+            yield
+        finally:
+            if console:
+                logger.removeHandler(console)
+            logger.removeHandler(handler)
+            handler.close()
     finally:
         _log_path.reset(token)
 

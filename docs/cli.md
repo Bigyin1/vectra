@@ -82,6 +82,10 @@ by four spaces per level. Use indentation-based folding to collapse a component,
 File Set, compilation, or list of paths. Final errors and operation
 summaries stay at the outer level.
 
+During source generation, [package order warnings](single-unit.md#sort-packages-only)
+go to stderr at `warning` (default), `status` and `debug`. Use `quiet` to
+suppress them. Run `check-single-unit` for full diagnostics.
+
 By default, when logging to a file, Vectra formats RTL source locations in the log and
 stderr as local file links. In VS Code, Cmd+click on macOS or Ctrl+click on
 Linux and Windows opens `file:///work/rtl/top.sv#L12,7` at line 12, column 7.

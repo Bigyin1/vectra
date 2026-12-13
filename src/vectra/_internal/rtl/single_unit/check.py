@@ -1,4 +1,4 @@
-"""Group diagnostics for an explicit single-unit check."""
+"""Separate package ordering warnings from explicit single-unit checks."""
 
 from __future__ import annotations
 
@@ -12,12 +12,15 @@ from pyslang.syntax import SyntaxKind
 
 from .compiler import compilation_errors, format_diagnostics
 from .packages import forward_references
+from .snapshot import order_warnings
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from pyslang import Diagnostic, SourceLocation
 
     from ....api.rtl import SourceList
-    from .compiler import CompiledInputs
+    from .compiler import CompiledInputs, InputLocation
 
 
 def _input_issue(item: Diagnostic) -> bool:
@@ -87,6 +90,43 @@ def _macro_hints(compiled: CompiledInputs, errors: list[Diagnostic]) -> dict[Sou
             tree.root.visit(macros.visit)
             hints.update(macros.hints)
     return hints
+
+
+def _unknown_macros(compiled: CompiledInputs) -> dict[tuple[str, InputLocation], Diagnostic]:
+    return {
+        (str(item.args[0]), location): item
+        for item in compiled.model.getParseDiagnostics()
+        if item.code == Diags.UnknownDirective and (location := compiled.location(item.location))
+    }
+
+
+def _new_macro_warnings(before: CompiledInputs, after: CompiledInputs) -> Iterator[str]:
+    missing = _unknown_macros(after)
+    if not missing:
+        return
+    previous = _unknown_macros(before)
+    new = {key: item for key, item in missing.items() if key not in previous}
+    hints = _macro_hints(after, list(new.values()))
+    for (name, location), item in new.items():
+        message = f"{location.describe()}: {name} became undefined after package sorting."
+        if hint := hints.get(item.location):
+            message += f"\n{hint}"
+        yield message
+
+
+def sorting_warnings(
+    before: CompiledInputs, after: CompiledInputs, *, explicit_check: bool
+) -> Iterator[str]:
+    """The standalone check reports premature uses and unknown macros as errors."""
+    if before is not after:
+        changes = tuple(order_warnings(before, after))
+        if changes:
+            yield from changes
+            yield "List order-sensitive files explicitly in sources.yaml before their users."
+        if not explicit_check:
+            yield from _new_macro_warnings(before, after)
+    if not explicit_check:
+        yield from forward_references(after)
 
 
 def _split_messages(

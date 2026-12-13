@@ -11,10 +11,8 @@ import networkx as nx  # type: ignore[import-untyped]
 
 from ....api.errors import InvalidPackage
 from ...log_sections import source_location
-from ..run_report import decisions
 from . import debug
 from .compiler import compile_sources, syntax_members
-from .snapshot import order_warnings
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
@@ -106,13 +104,14 @@ def _early_uses(compiled: CompiledInputs) -> Iterator[tuple[Token, str, SourceLo
     """Check all consumers in compilation order, including manually placed headers."""
     from pyslang.syntax import SyntaxKind
 
+    members = tuple(_design_members(compiled))
     pending = {
         node.header.name.valueText: node.header.name.location
-        for nodes in _declarations(compiled).values()
-        for node in nodes
+        for node in members
+        if node.kind == SyntaxKind.PackageDeclaration
     }
     active = _PackageUses()
-    for member in _design_members(compiled):
+    for member in members:
         if member.kind == SyntaxKind.PackageDeclaration:
             pending.pop(member.header.name.valueText, None)
         if not pending:
@@ -207,18 +206,16 @@ def _ordered_sources(
 
 def prepare_packages(
     sources: SourceList, groups: dict[Path, int]
-) -> tuple[SourceList, CompiledInputs, tuple[str, ...]]:
-    """Order by package edges alone. Report side effects after the move."""
+) -> tuple[SourceList, CompiledInputs, CompiledInputs]:
+    """Order by package edges alone. Return both parses for optional diagnostics."""
     original = compile_sources(sources)
     result = _ordered_sources(sources, original, groups)
     if result.files == sources.files:
-        return result, original, ()
+        return result, original, original
 
     debug.changes(sources.files, result.files)
     final = compile_sources(result, original)
-    warnings = tuple(order_warnings(original, final))
-    if warnings:
-        warnings += ("List order-sensitive files explicitly in sources.yaml before their users.",)
-    if trace := decisions.get():
-        trace.order_warnings = warnings
-    return result, final, warnings
+    # A moved file can enable or disable a declaration in a conditional branch.
+    active = _declarations(final)
+    result = replace(result, package_files=tuple(p for p in result.files if p in active))
+    return result, original, final

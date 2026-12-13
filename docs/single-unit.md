@@ -16,6 +16,10 @@ at the root to skip both sorting and narrowing.
 - **Use `ordering: none` for manual order.** Dependencies inherit the root
   `single_unit.ordering` unless they override it in their own `vectra.yaml`.
 
+When the sorter runs, it also warns about package uses before declaration
+and macros that became undefined after a move. These warnings appear during
+source generation, before the EDA tool starts. Fully manual lists skip the sorter.
+
 ## Validate a list
 
 Run [`check-single-unit`](cli.md#check-a-single-compilation-unit) for a strict
