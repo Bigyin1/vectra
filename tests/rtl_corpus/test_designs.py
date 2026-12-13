@@ -152,12 +152,13 @@ def test_veer_eh1_single_unit_rtl_corpus(rtl_corpus: Path, verilator: str, tmp_p
     spare.write_text("module spare_model; endmodule\n", encoding="utf-8")
     manifest = {
         "filesets": {
+            "prelude": {"add": ["config/common_defines.vh"]},
             "rtl": {
-                "add": ["config/common_defines.vh", *filesets["rtl"]["files"], *bench, spare.name],
+                "add": [*filesets["rtl"]["files"], *bench, spare.name],
                 "incdirs": ["config", "design/include", "design/lib", "testbench"],
-            }
+            },
         },
-        "targets": {"sim": {"filesets": ["rtl"], "tops": ["tb_top"]}},
+        "targets": {"sim": {"filesets": ["prelude", "rtl"], "tops": ["tb_top"]}},
     }
     (project / "sources.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
     catalog = Catalog(configured_home(tmp_path / "conan"))
@@ -344,7 +345,9 @@ def test_cheshire_rtl_corpus(
     assert files.count("cf_math_pkg.sv") == files.count("axi_pkg.sv") == 1
     assert sum((path / "axi_stream/typedef.svh").is_file() for path in inputs.incdirs) == 1
     assert files.index("cf_math_pkg.sv") < files.index("axi_pkg.sv") < files.index("idma_pkg.sv")
+    # The synthesis wrapper also declares pulp_benchmark_cheshire_pkg.
+    assert inputs.files[files.index("cheshire_synth.sv")] in inputs.package_files
     assert (
-        files.index("cva6.sv") < files.index("cheshire_soc.sv") < files.index("cheshire_synth.sv")
+        files.index("cva6.sv") < files.index("cheshire_synth.sv") < files.index("cheshire_soc.sv")
     )
     _elaborate(verilator, inputs, recipe.lockfile.parent)

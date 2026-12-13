@@ -1,4 +1,4 @@
-"""Put active SystemVerilog packages first within each add entry."""
+"""Put active SystemVerilog packages first within each File Set."""
 
 from __future__ import annotations
 

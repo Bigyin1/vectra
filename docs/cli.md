@@ -107,7 +107,7 @@ of argument order. Relative paths start at the working directory.
 Commit `vectra.yaml` alongside `conanfile.py` to share the project's defaults.
 `--config` selects the root configuration for this run. Its
 [ordering policy](single-unit.md#sort-packages-only) applies to every dependency.
-Each component still declares its own `add` groups in `sources.yaml`.
+Each component declares its own File Sets in `sources.yaml`.
 
 This example turns on detailed logs and reports for package sorting and narrowing.
 
@@ -166,7 +166,7 @@ resolving inputs, using the existing Conan graph and PySlang results.
 |---|---|---|
 | `compile_inputs` | `compile-inputs.yaml` | Prepared tool inputs in the same format as `compile-inputs`. |
 | `dependency_tree` | `dependency-tree.yaml` | Root reference, package options and direct dependencies. Shared nodes appear once. |
-| `single_unit` | `single-unit.yaml` | File groups, package moves, header lookups, diagnostics, narrowing statistics and timings. |
+| `single_unit` | `single-unit.yaml` | File Sets, package moves, header lookups, diagnostics, narrowing statistics and timings. |
 
 Vectra creates `reports.directory` (default `.vectra/reports`) on demand.
 Each call replaces the selected reports. A single call resolving multiple
@@ -184,9 +184,10 @@ actually removed.
 
 Use these fields to investigate a run.
 
-- `source_groups` lists the component, selected target, File Set, original
-  `add` entry and input files for each nonempty group. The first matching
-  entry owns the file. Group boundaries stay fixed.
+- `source_groups` has one entry per File Set that contributes compilation
+  inputs. It records the component, target, File Set name, the complete
+  `add` list including selected cases, and the files before sorting. The
+  first matching File Set owns each file.
 - `package_moves` shows actual package file moves. Positions `from` and `to`
   start at 1 in the whole compilation unit, before narrowing. A change of rank
   among packages indicates dependency ordering. Other moves put packages
@@ -252,7 +253,7 @@ candidates to stdout on success. Diagnostics go to stderr in separate groups.
   and preprocessor issues. For an unknown macro, the check points to its
   first later active definition in the same compilation unit. If a header
   defines it, the hint identifies the file that includes the header. Check
-  the suggested `add` order and `incdirs`.
+  the suggested File Set order and `incdirs`.
   If a move changes effective settings such as `timescale`, the command warns
   and keeps the sorted list.
 - **Design** covers issues such as assignment width and type mismatches.

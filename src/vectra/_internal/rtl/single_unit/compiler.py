@@ -307,7 +307,7 @@ class InputLocation:
             )
         return (
             f"In sources.yaml, place {source_location(self.owner)} "
-            f"before {source_location(used.owner)} in add, or reorder their groups."
+            f"before {source_location(used.owner)} using an earlier File Set."
         )
 
 

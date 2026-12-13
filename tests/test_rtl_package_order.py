@@ -533,8 +533,8 @@ def test_generated_package_inventory_uses_only_pyslang(
     write_files(
         root,
         {
-            "sources.yaml": "filesets: {rtl: {add: [defs.svh, lib, top.sv]}}\n"
-            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
+            "sources.yaml": "filesets: {prelude: {add: [defs.svh]}, rtl: {add: [lib, top.sv]}}\n"
+            "targets: {default: {filesets: [prelude, rtl], tops: [top]}}\n",
             "defs.svh": "`define WIDTH 4\n",
             "lib/words.sv": "package words; typedef logic [`WIDTH-1:0] word_t; endpackage\n",
             "lib/spare.sv": "module spare; endmodule\n",

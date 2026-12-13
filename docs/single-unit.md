@@ -6,21 +6,20 @@ applies to the entire graph. Vectra ignores dependency `vectra.yaml` files.
 
 ## Sort packages only
 
-- **Packages come first in each glob or directory.** Vectra orders active
-  package files by dependencies between packages. Other files keep their
-  relative order. A file containing both a package and a module moves as a unit.
-- **Order groups and compiled headers in [`sources.yaml`](sources-yaml.md#compilation-order-and-tops).**
-  A package dependency cycle stops sorting. If PySlang detects changed
-  settings, constants or active code after a move, Vectra warns and keeps
-  the new order. List shared directives explicitly before their users.
+- **Each File Set is sorted independently.** Vectra moves active package
+  files to the front in dependency order, across all `add` entries.
+  Other files keep their relative order. A file containing both a package
+  and a module moves as a unit.
+- **Order File Sets in [`sources.yaml`](sources-yaml.md#compilation-order-and-tops).**
+  Put compiled headers that define macros for packages in an earlier File Set.
+  Vectra never moves a file across a File Set or component boundary.
 - **Use `single_unit: {ordering: none}` for manual order.** A later call to
-  `sort_packages(inputs)` still respects every component and `add` boundary.
+  `sort_packages(inputs)` still respects those boundaries.
 
-When the sorter runs, it also warns about package uses before declaration
-and macros that became undefined after a move. These warnings appear during
-source generation, before the EDA tool starts. Fully manual lists skip the sorter.
-If a move changes a conditional import, put the controlling definitions in
-an earlier entry. Vectra makes one ordering pass.
+A package dependency cycle within a File Set stops sorting. Vectra makes
+one pass and warns if a move changes compiler settings, constants or active
+code, leaves an early package use or makes a macro undefined. The sorted
+list is still returned. Fully manual lists skip the sorter.
 
 In Python, pass the root configuration explicitly when you need the original order.
 

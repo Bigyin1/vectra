@@ -200,28 +200,29 @@ returns one entry per local bench top.
 
 ## Compilation order and tops
 
-Dependency inputs precede their consumers. Within a component, list files
-in compilation order. Put macro definitions and shared declarations first,
-then use a glob for the remaining files. Each path appears once at its first
-match. Distinct paths can share a filename.
+Dependency inputs precede their consumers. Each target lists its File Sets in
+compilation order. Use separate File Sets to enforce an ordering boundary.
 
 ```yaml
 filesets:
+  prelude: {add: [defines.svh]}
   rtl:
-    add: [defines.svh, "packages/*.sv", aliases.svh, rtl]
+    add: [aliases.svh, rtl, "packages/*.sv"]
     incdirs: [include]
 targets:
-  default: {filesets: [rtl]}
+  default: {filesets: [prelude, rtl]}
 ```
 
-Here `defines.svh` and `aliases.svh` compile as standalone inputs. Headers
-under `include` are available for textual inclusion. To compile a header
-that declares a package, add its path or a matching glob to `add`.
+Here `defines.svh` compiles first. Vectra then [sorts all package files](single-unit.md#sort-packages-only)
+in `rtl` together, including packages from both the directory and the glob.
+They compile before `aliases.svh` and the remaining RTL sources. To compile
+a package in a header, add the header or a matching glob to `add`. Headers
+under `include` are available for textual inclusion.
 
-Each `add` entry defines a separate group, including entries contributed
-by a selected case. Vectra puts [package files first](single-unit.md#sort-packages-only)
-within `packages/*.sv` and again within `rtl`, even if no module imports them.
-Both headers keep their declared positions. The root project sets the same
+By default, each File Set contributes one sortable group. This includes
+explicit paths and additions from matching `select` cases. Other files retain
+their relative order. Each path appears once in the first File Set that
+selects it. Distinct paths can share a filename. The root project sets the
 ordering policy for all dependencies.
 
 Declare design tops in `targets.<mode>.tops`. A hard macro or compiled memory

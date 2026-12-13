@@ -41,7 +41,7 @@ def preview(items: Collection[object]) -> str:
 
 
 def listing(title: str, items: Collection[object], *, line: int = 0) -> None:
-    """Give each file or ordering constraint its own line in a foldable group."""
+    """Give each item its own line in a foldable group."""
     with section(log, "%s: %d", title, len(items)):
         for item in islice(items, item_limit()):
             log.debug("%s", _display(item, line))

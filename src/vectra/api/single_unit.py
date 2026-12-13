@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 
 def sort_packages(sources: SourceList, *, narrow: bool = False) -> SourceList:
-    """Put active SV packages first in each add entry, in dependency order.
+    """Put active SV packages first in each File Set, in dependency order.
 
     A directly constructed SourceList without groups is one sortable group.
     Unrelated compiler errors do not block sorting. Narrowing preserves diagnostics.
@@ -34,7 +34,7 @@ def sort_packages(sources: SourceList, *, narrow: bool = False) -> SourceList:
 
 
 def _sortable_groups(sources: SourceList) -> dict[Path, int]:
-    """Map files to their add entry, skipping groups that cannot change."""
+    """Map files to their File Set, skipping groups that cannot change."""
     groups = sources._order or (SourceOrderBlock(sources.files),)
     sortable = {}
     for index, group in enumerate(groups):

@@ -311,7 +311,7 @@ def test_dependency_report_uses_workspace_options(
             "component": ref,
             "target": "default",
             "fileset": "rtl",
-            "add": ".",
+            "add": ["."],
             "files": [str(folder / "unit.sv")],
         }
         for ref, folder in (("demo.lib/1.0", dependency), ("demo.root/1.0", root))
@@ -352,9 +352,10 @@ def test_single_unit_reports_group_boundaries_and_pre_narrowing_positions(tmp_pa
         {
             "sources.yaml": """\
 filesets:
-  rtl: {add: [spare.sv, "rtl/*.sv*", rtl, top.sv], incdirs: [inc, inc/sub, shadow]}
+  spares: {add: [spare.sv]}
+  rtl: {add: [rtl/a_words.svh, "rtl/*.sv*", rtl, top.sv], incdirs: [inc, inc/sub, shadow]}
 targets:
-  synth: {filesets: [rtl], tops: [top]}
+  synth: {filesets: [spares, rtl], tops: [top]}
 """,
             "spare.sv": "module spare; endmodule\n",
             "rtl/a_words.svh": "package words; typedef base::word_t t; endpackage\n",
@@ -375,7 +376,10 @@ targets:
     )
     source_list(catalog, locked_recipe(catalog, path), target="synth", config=config)
     unit = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
-    assert [item["add"] for item in unit["source_groups"]] == ["spare.sv", "rtl/*.sv*", "top.sv"]
+    assert [(item["fileset"], item["add"]) for item in unit["source_groups"]] == [
+        ("spares", ["spare.sv"]),
+        ("rtl", ["rtl/a_words.svh", "rtl/*.sv*", "rtl", "top.sv"]),
+    ]
     assert unit["timings_ms"]["dependency_graph"] <= unit["timings_ms"]["package_order"]
     assert unit["package_moves"] == [
         {

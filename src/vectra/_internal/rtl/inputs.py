@@ -411,9 +411,9 @@ class _SourceSelection:
             vlibs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.vlibs)),
             excluded_files=tuple(path for item in inputs.values() for path in item.excluded_files),
             _order=tuple(
-                SourceOrderBlock(group, ref, self.configuration.name, name, entry)
+                SourceOrderBlock(item.files, ref, self.configuration.name, name, item.add)
                 for name, item in inputs.items()
-                for entry, group in item.groups
+                if item.files
             ),
             _omitted_filesets=tuple(self._unselected_filesets(paths, ref, options, context)),
         )

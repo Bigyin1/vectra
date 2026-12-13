@@ -618,13 +618,16 @@ def test_cli_rejects_a_package_without_a_recipe(
     assert not (package / "conanfile.py").exists()
 
 
-def _unit_check(tmp_path: Path, inputs: dict[str, str], add: str) -> Result:
+def _unit_check(tmp_path: Path, inputs: dict[str, str], *groups: list[str]) -> Result:
     root = tmp_path / "project"
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = write_rtl_recipe(root, Ref("ip.top/1.0"))
-    manifest = (
-        f"filesets: {{rtl: {{add: [{add}]}}}}\n"
-        "targets: {default: {filesets: [rtl], tops: [top]}}\n"
+    filesets = {f"group{i}": {"add": entries} for i, entries in enumerate(groups)}
+    manifest = yaml.safe_dump(
+        {
+            "filesets": filesets,
+            "targets": {"default": {"filesets": list(filesets), "tops": ["top"]}},
+        }
     )
     write_files(root, {"sources.yaml": manifest, **inputs})
     locked_recipe(catalog, recipe)
@@ -634,14 +637,15 @@ def _unit_check(tmp_path: Path, inputs: dict[str, str], add: str) -> Result:
 
 
 @pytest.mark.parametrize("use", ["import words::*;", "words::word_t f;"])
-def test_check_rejects_late_package_across_manual_entries(tmp_path: Path, use: str) -> None:
+def test_check_rejects_late_package_across_filesets(tmp_path: Path, use: str) -> None:
     result = _unit_check(
         tmp_path,
         {
             "top.sv": f"module top; {use} endmodule\n",
             "defs.svh": "package words; typedef int word_t; endpackage\n",
         },
-        "top.sv, defs.svh",
+        ["top.sv"],
+        ["defs.svh"],
     )
     assert result.exit_code == 1, (result.output, result.exception)
     assert "File order and input errors" in result.stderr
@@ -659,7 +663,8 @@ def test_check_groups_late_import_and_design_diagnostics(tmp_path: Path) -> None
             "int x = not_declared; endmodule\n",
             "defs.sv": "package words; endpackage\n",
         },
-        "top.sv, defs.sv",
+        ["top.sv"],
+        ["defs.sv"],
     )
     assert result.exit_code == 1, (result.output, result.exception)
     assert "Design warnings" in result.stderr and "truncates" in result.stderr
@@ -677,7 +682,8 @@ def test_check_warns_about_move_and_width_without_failing(tmp_path: Path) -> Non
             "logic [3:0] a; logic [7:0] b; assign a=b; endmodule\n",
             "z_words.sv": "package words; localparam time DELAY = 1ns; endpackage\n",
         },
-        "pre.svh, '*.sv'",
+        ["pre.svh"],
+        ["*.sv"],
     )
     assert result.exit_code == 0, (result.output, result.exception)
     assert "Single-unit compilation passed" in result.stdout
@@ -695,7 +701,7 @@ def test_check_explains_same_input_and_included_declarations(tmp_path: Path) -> 
             "top.sv": 'module top; import words::*; endmodule\n`include "defs.svh"\n',
             "defs.svh": "package words; endpackage\n",
         },
-        "top.sv",
+        ["top.sv"],
     )
     assert result.exit_code == 1, (result.output, result.exception)
     assert "Move the declaration or its include" in result.stderr
@@ -712,7 +718,8 @@ def test_check_lists_each_late_package_and_ignores_disabled_imports(tmp_path: Pa
             "second.sv": "package second; endpackage\n",
             "spare.sv": "package spare; endpackage\n",
         },
-        "top.sv, '*.sv'",
+        ["top.sv"],
+        ["*.sv"],
     )
     assert result.exit_code == 1, (result.output, result.exception)
     assert result.stderr.count("before its declaration") == 2
@@ -728,7 +735,7 @@ def test_check_suggests_moving_the_input_that_includes_a_late_macro(tmp_path: Pa
             "wrapper.sv": '`include "defs.svh"\n',
             "defs.svh": "// sizes\n`define WIDTH 4\n",
         },
-        "top.sv, wrapper.sv",
+        ["top.sv", "wrapper.sv"],
     )
     assert result.exit_code == 1
     assert "`WIDTH is defined later at" in result.stderr
@@ -743,7 +750,7 @@ def test_check_suggests_a_local_edit_for_a_late_function_macro(tmp_path: Path) -
         {
             "top.sv": "module top; int x = `INC(4); endmodule\n`define INC(n) ((n) + 1)\n",
         },
-        "top.sv",
+        ["top.sv"],
     )
     assert result.exit_code == 1
     assert "`INC is defined later at" in result.stderr and "top.sv:2" in result.stderr
@@ -759,7 +766,7 @@ def test_check_ignores_inactive_unselected_and_undefined_macros(tmp_path: Path) 
             "off.sv": "// `define WIDTH 9\n`ifdef OFF\n`define WIDTH 5\n`endif\n",
             "unselected.svh": "`define WIDTH 4\n",
         },
-        "top.sv, off.sv",
+        ["top.sv", "off.sv"],
     )
     assert result.exit_code == 1
     assert "unknown macro" in result.stderr
@@ -774,9 +781,10 @@ def test_check_reports_first_late_definition_after_package_sort(tmp_path: Path) 
             "top.sv": "module top; import words::*; endmodule\n",
             "words.sv": "package words; typedef logic [`WIDTH-1:0] word_t; endpackage\n",
         },
-        "'*.sv'",
+        ["*.sv"],
     )
     assert result.exit_code == 1
     assert "`WIDTH is defined later at" in result.stderr
+    assert "earlier File Set" in result.stderr
     assert "a_macro.sv:1" in result.stderr and "a_macro.sv:3" not in result.stderr
     assert "words.sv" in result.stderr

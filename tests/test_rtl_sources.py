@@ -265,7 +265,7 @@ filesets:
       - context: model
         cases:
           gate:
-            add: [headers/a.svh, rtl/top.sv]
+            add: [headers/a.svh, rtl/top.sv, words.sv]
             exclude: [headers/skip.svh]
           rtl: {add: [inactive.sv]}
 targets:
@@ -274,6 +274,7 @@ targets:
             "headers/a.svh": "",
             "headers/b.svh": "",
             "headers/skip.svh": "",
+            "words.sv": "package words; endpackage\n",
             "rtl/extra.sv": "module extra; endmodule\n",
             "rtl/top.sv": "module top; endmodule\n",
             "inactive.sv": "module inactive; endmodule\n",
@@ -283,10 +284,11 @@ targets:
     context = rtl.BuildContext(model="gate")
     inputs = rtl.source_list(catalog, recipe, context=context, config=MANUAL_ORDER)
     assert [tuple(p.name for p in block.files) for block in inputs._order] == [
-        ("a.svh", "b.svh"),
-        ("extra.sv", "top.sv"),
+        ("a.svh", "b.svh", "extra.sv", "top.sv", "words.sv"),
     ]
-    assert rtl.source_list(catalog, recipe, context=context)._order == inputs._order
+    ordered = rtl.source_list(catalog, recipe, context=context)
+    assert ordered._order == inputs._order
+    assert ordered.files == (root / "words.sv", *inputs.files[:-1])
 
 
 def test_single_unit_keeps_first_component_ownership_after_deduplication(
@@ -327,8 +329,7 @@ def test_single_unit_keeps_first_component_ownership_after_deduplication(
     inputs = rtl.source_list(catalog, locked_recipe(catalog, path), config=MANUAL_ORDER)
     assert inputs.files == (shared, library / "library.sv", root / "top.sv")
     assert [block.files for block in inputs._order] == [
-        (shared,),
-        (library / "library.sv",),
+        (shared, library / "library.sv"),
         (root / "top.sv",),
     ]
 
@@ -393,7 +394,7 @@ def test_undeclared_filesets_do_not_search_project_directories(tmp_path: Path) -
     assert sim.tops == ()
 
 
-def test_literal_paths_and_globs_keep_their_declared_order(tmp_path: Path) -> None:
+def test_literal_paths_and_globs_keep_their_declared_order_in_manual_mode(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
@@ -430,7 +431,9 @@ targets: {{synth: {{filesets: [rtl]}}}}
             "headers/top.svh": "",
         },
     )
-    sources = rtl.source_list(catalog, locked_recipe(catalog, path), "top", target="synth")
+    sources = rtl.source_list(
+        catalog, locked_recipe(catalog, path), "top", target="synth", config=MANUAL_ORDER
+    )
     relative = root.resolve()
     assert tuple(p.relative_to(relative).as_posix() for p in sources.files) == (
         "rtl/z_init.vh",
@@ -530,9 +533,9 @@ targets:
 
     common = rtl.source_list(catalog, recipe, target="synth")
     assert common.files == (
+        root / "rtl/constants.sv",
         root / "rtl/z_base.vh",
         root / "rtl/a_config.svh",
-        root / "rtl/constants.sv",
         root / "rtl/top.sv",
     )
     assert common.incdirs == ()
@@ -544,7 +547,7 @@ targets:
     assert benches["top"].files == sim.files
 
 
-def test_package_sorting_preserves_the_positions_of_explicit_headers(tmp_path: Path) -> None:
+def test_package_sorting_respects_interleaved_header_filesets(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
@@ -553,9 +556,11 @@ def test_package_sorting_preserves_the_positions_of_explicit_headers(tmp_path: P
         {
             "sources.yaml": """\
 filesets:
-  rtl:
-    add: [config.vh, base.sv, consumer.sv, types.svh, defs.svh, independent.sv, top.sv, helper.sv]
-targets: {synth: {filesets: [rtl]}}
+  config: {add: [config.vh]}
+  packages: {add: [consumer.sv, base.sv]}
+  declarations: {add: [types.svh, defs.svh]}
+  rtl: {add: [top.sv, independent.sv, helper.sv]}
+targets: {synth: {filesets: [config, packages, declarations, rtl]}}
 """,
             "config.vh": "`define WIDTH 4\n",
             "types.svh": "typedef consumer::word_t alias_t;\n",
@@ -594,9 +599,9 @@ def test_packages_move_before_non_package_users(tmp_path: Path) -> None:
         {
             "sources.yaml": """\
 filesets:
-  rtl:
-    add: [config.svh, helper.sv, '*.sv*', top.sv]
-targets: {synth: {filesets: [rtl]}}
+  prelude: {add: [config.svh]}
+  rtl: {add: [helper.sv, '*.sv*', top.sv]}
+targets: {synth: {filesets: [prelude, rtl]}}
 """,
             "config.svh": "`define WIDTH 4\n",
             "helper.sv": "module helper; endmodule\n",
@@ -611,10 +616,10 @@ targets: {synth: {filesets: [rtl]}}
     sources = rtl.source_list(catalog, locked_recipe(catalog, path), target="synth")
     assert tuple(path.name for path in sources.files) == (
         "config.svh",
-        "helper.sv",
         "base.sv",
         "consumer.sv",
         "independent.sv",
+        "helper.sv",
         "aliases.svh",
         "top.sv",
     )
@@ -920,12 +925,12 @@ endmodule
     )
     files = rtl.source_list(catalog, locked_recipe(catalog, path), target="synth").files
     assert tuple(file.name for file in files) == (
-        "helper.sv",
         "a.sv",
         "b.sv",
         "q.sv",
         "z.sv",
         "n.sv",
+        "helper.sv",
         "top.sv",
     )
 
@@ -967,7 +972,7 @@ endpackage
         root / "packages/consumer.svh",
     )
     top, config = root / "top.sv", root / "config.svh"
-    assert sources.files == (config, *packages, top)
+    assert sources.files == (*packages, config, top)
     assert sources.package_files == packages
     assert root / "include" in sources.incdirs
 
@@ -1083,13 +1088,13 @@ endpackage
     )
     sources = rtl.source_list(env.catalog, locked_recipe(env.catalog, path), target="synth")
     assert tuple(file.name for file in sources.files) == (
-        "library_config.vh",
         "library_types.sv",
         "library_pkg.sv",
+        "library_config.vh",
         "leaf.sv",
-        "local_config.svh",
         "local_types.sv",
         "local_pkg.sv",
+        "local_config.svh",
         "top.sv",
     )
     assert library.ref.revision is not None

@@ -22,22 +22,18 @@ def require_pyslang() -> None:
 
 def _project_sources(
     tmp_path: Path,
-    add: tuple[str, ...],
+    add: tuple[str, ...] | dict[str, tuple[str, ...]],
     files: dict[str, str],
-    *,
-    incdirs: tuple[str, ...] | None = None,
-    tops: tuple[str, ...] = ("top",),
 ) -> SourceList:
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
-    include_dirs = "" if incdirs is None else f"\n    incdirs: {dumps(incdirs)}"
-    manifest = f"""\
-filesets:
-  rtl:
-    add: {dumps(add)}{include_dirs}
-targets:
-  synth: {{filesets: [rtl], tops: {dumps(tops)}}}
-"""
+    groups = {"rtl": add} if isinstance(add, tuple) else add
+    manifest = dumps(
+        {
+            "filesets": {name: {"add": entries} for name, entries in groups.items()},
+            "targets": {"synth": {"filesets": list(groups), "tops": ["top"]}},
+        }
+    )
     write_files(root, {**files, "sources.yaml": manifest})
     catalog = Catalog(configured_home(tmp_path / "conan"))
     return source_list(catalog, locked_recipe(catalog, path), target="synth", config=MANUAL_ORDER)
@@ -61,7 +57,7 @@ def test_order_puts_package_before_active_import(tmp_path: Path) -> None:
     assert not validate_single_unit(ordered).diagnostics
 
 
-def test_glob_cannot_reorder_a_package_already_listed_explicitly(tmp_path: Path) -> None:
+def test_explicit_package_sorts_with_glob_without_duplication(tmp_path: Path) -> None:
     sources = _project_sources(
         tmp_path,
         ("words.sv", "*.sv"),
@@ -72,21 +68,23 @@ def test_glob_cannot_reorder_a_package_already_listed_explicitly(tmp_path: Path)
         },
     )
     ordered = sort_packages(sources)
-    assert tuple(path.name for path in ordered.files) == ("words.sv", "z_base.sv", "a_top.sv")
-    assert any("base" in msg for msg in validate_single_unit(ordered).order_errors)
+    assert tuple(path.name for path in ordered.files) == ("z_base.sv", "words.sv", "a_top.sv")
+    assert not validate_single_unit(ordered).diagnostics
 
 
 def test_order_ignores_package_import_in_inactive_branch(tmp_path: Path) -> None:
     sources = _project_sources(
         tmp_path,
-        ("top.sv", "config_pkg.sv"),
+        ("other.sv", "config_pkg.sv", "top.sv"),
         {
-            "top.sv": "module top;\n`ifdef FEATURE\nimport config_pkg::*;\n`endif\nendmodule\n",
+            "other.sv": "package other;\n`ifdef FEATURE\nimport config_pkg::*;\n"
+            "`endif\nendpackage\n",
+            "top.sv": "module top; endmodule\n",
             "config_pkg.sv": "package config_pkg; typedef logic word_t; endpackage\n",
         },
     )
 
-    assert sort_packages(sources) == sources
+    assert sort_packages(sources).files == sources.files
 
 
 def test_order_reports_active_syntax_change_after_package_reorder(
@@ -163,9 +161,9 @@ def test_sort_and_narrow_preserve_non_package_order(tmp_path: Path) -> None:
     )
     ordered = sort_packages(inputs)
     assert [path.name for path in ordered.files] == [
+        "z_pkg.svh",
         "defines.svh",
         "leaf.sv",
-        "z_pkg.svh",
         "top.sv",
         "spare.sv",
     ]
@@ -188,25 +186,28 @@ def test_timescales_do_not_block_an_unchanged_glob(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("header", ["defs.svh", "defs.vh"])
 @pytest.mark.parametrize("use", ["", "import words::*;", "typedef words::word_t alias_t;"])
-def test_standalone_header_keeps_its_position(tmp_path: Path, header: str, use: str) -> None:
+def test_standalone_header_in_same_fileset_follows_packages(
+    tmp_path: Path, header: str, use: str
+) -> None:
     inputs = _project_sources(
         tmp_path,
         (header, "*.sv"),
         {
-            header: "`define WIDTH 4\n" + use + "\n",
+            header: use + "\n",
             "top.sv": "module top; import words::*; word_t data; endmodule\n",
-            "words.sv": "package words; typedef logic [`WIDTH-1:0] word_t; endpackage\n",
+            "words.sv": "package words; typedef logic word_t; endpackage\n",
         },
     )
     ordered = sort_packages(inputs)
-    assert [p.name for p in ordered.files] == [header, "words.sv", "top.sv"]
+    assert [p.name for p in ordered.files] == ["words.sv", header, "top.sv"]
+    assert not validate_single_unit(ordered).diagnostics
 
 
 @pytest.mark.parametrize("first", ["core", "core/*.sv", "core/*"])
-def test_each_add_entry_sorts_its_own_packages(tmp_path: Path, first: str) -> None:
+def test_sort_across_entries_preserves_an_earlier_macro_fileset(tmp_path: Path, first: str) -> None:
     inputs = _project_sources(
         tmp_path,
-        ("defs.svh", first, "aliases.vh", "logic/**/*.sv", "top.sv"),
+        {"prelude": ("defs.svh",), "rtl": ("aliases.vh", "logic/**/*.sv", first, "top.sv")},
         {
             "defs.svh": "`define WIDTH 4\n",
             "core/a.sv": "package words; import base::*; typedef data_t word_t; endpackage\n",
@@ -218,13 +219,13 @@ def test_each_add_entry_sorts_its_own_packages(tmp_path: Path, first: str) -> No
         },
     )
     ordered = sort_packages(inputs)
-    assert [p.name for p in ordered.files] == [
+    assert [p.relative_to(tmp_path / "project").as_posix() for p in ordered.files] == [
         "defs.svh",
-        "z.sv",
-        "a.sv",
+        "core/z.sv",
+        "core/a.sv",
+        "logic/types/z.sv",
         "aliases.vh",
-        "z.sv",
-        "a.sv",
+        "logic/a.sv",
         "top.sv",
     ]
     assert not validate_single_unit(ordered).diagnostics
@@ -239,9 +240,7 @@ def test_each_add_entry_sorts_its_own_packages(tmp_path: Path, first: str) -> No
         ("top.sv", "*.sv"),
     ],
 )
-def test_manual_order_between_entries_survives_a_forward_reference(
-    tmp_path: Path, add: tuple[str, ...]
-) -> None:
+def test_package_moves_across_entries_in_one_fileset(tmp_path: Path, add: tuple[str, ...]) -> None:
     inputs = _project_sources(
         tmp_path,
         add,
@@ -251,6 +250,22 @@ def test_manual_order_between_entries_survives_a_forward_reference(
         },
     )
     assert [path.name for path in inputs.files] == ["top.sv", "words.sv"]
+    ordered = sort_packages(inputs)
+    assert ordered.files == inputs.files[::-1]
+    assert not validate_single_unit(ordered).diagnostics
+
+
+def test_fileset_boundary_preserves_a_forward_reference(tmp_path: Path) -> None:
+    inputs = _project_sources(
+        tmp_path,
+        {"consumer": ("top.sv",), "library": ("*.sv",)},
+        {
+            "top.sv": "module top; import words::*; word_t value; endmodule\n",
+            "words.sv": "package words; typedef logic word_t; endpackage\n",
+        },
+    )
+    assert [p.name for p in inputs.files] == ["top.sv", "words.sv"]
     with patch("pyslang.driver.Driver") as driver:
         assert sort_packages(inputs).files == inputs.files
         driver.assert_not_called()
+    assert "before its declaration" in validate_single_unit(inputs).order_errors[0]

@@ -25,13 +25,13 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class SourceOrderBlock:
-    """Files in their original order and the manifest entry that selected them."""
+    """One selected File Set with its inputs in original expansion order."""
 
     files: tuple[Path, ...]
     component: Ref | None = None
     target: str = ""
     fileset: str = ""
-    add: str = ""
+    add: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -48,8 +48,8 @@ class SourceList:
     """HDL paths and compiler options prepared for an EDA tool.
 
     ``files`` lists each dependency's sources before its consumers' sources.
-    By default Vectra puts active package files first within each glob or
-    directory and orders them by their package dependencies.
+    By default Vectra puts active package files first within each File Set
+    and orders them by their package dependencies.
     ``incdirs`` contains the declared include search path. The tool elaborates
     the requested ``tops``.
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
@@ -217,7 +217,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     With ``exclude_macros``, macro branches contribute their exact references.
     Shared inputs reachable along another branch still contribute files.
     Published hard macros and compiled memories retain their fixed logical top.
-    By default, sort packages within each add entry. Use validate_single_unit for diagnostics.
+    By default, sort packages within each File Set. Use validate_single_unit for diagnostics.
     Set ``single_unit.ordering`` to ``none`` in the root config to keep the declared order.
     Pass ``config`` to apply the flow's logging and RTL options.
     """

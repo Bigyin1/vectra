@@ -124,10 +124,10 @@ def sorting_warnings(
         if early:
             yield (
                 "The final order still has early package uses. Check conditional imports "
-                "and place shared macro definitions before the group in sources.yaml."
+                "and place shared macro definitions in an earlier File Set in sources.yaml."
             )
         else:
-            yield "List order-sensitive files explicitly in sources.yaml before their users."
+            yield "Use separate File Sets in sources.yaml to order these inputs explicitly."
 
 
 def _split_messages(

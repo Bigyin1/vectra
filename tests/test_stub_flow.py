@@ -1533,9 +1533,9 @@ targets:
         "files": [
             str(project / filename)
             for filename in (
+                "rtl/constants.sv",
                 "rtl/prelude/config.vh",
                 "rtl/prelude/defines.svh",
-                "rtl/constants.sv",
                 "rtl/first.v",
                 "rtl/middle # model.sv",
                 "rtl/z_last.v",
@@ -1544,9 +1544,9 @@ targets:
         ],
     }
     assert [line.strip() for line in result.stdout.splitlines() if line.startswith("  # ")] == [
+        "# SystemVerilog package files",
         "# Verilog headers (.vh)",
         "# SystemVerilog headers (.svh)",
-        "# SystemVerilog package files",
         "# Verilog sources (.v)",
         "# SystemVerilog sources (.sv)",
         "# Verilog sources (.v)",

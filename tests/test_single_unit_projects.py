@@ -173,7 +173,7 @@ def test_single_unit_does_not_import_package_members_implicitly(
 def test_inactive_package_name_and_class_scope_do_not_constrain_order(tmp_path: Path) -> None:
     inputs = resolve(tmp_path, "scoped-port", "inactive")
     ordered = sort_packages(inputs)
-    assert ordered.files == inputs.files
+    assert [p.name for p in ordered.files] == ["types_pkg.sv", "inactive.sv"]
     assert not validate_single_unit(ordered).diagnostics
 
 
@@ -223,5 +223,7 @@ def test_validation_reports_active_duplicate_definitions_after_narrowing(
 def test_inactive_duplicate_definitions_are_ignored(tmp_path: Path) -> None:
     inputs = resolve(tmp_path, "duplicate-definitions")
     assert not validate_single_unit(inputs).diagnostics
-    assert sort_packages(inputs) == inputs
-    assert not validate_single_unit(narrow_single_unit(inputs)).diagnostics
+    ordered = sort_packages(inputs)
+    assert ordered.files == inputs.files
+    assert ordered.package_files == inputs.files[:1]
+    assert not validate_single_unit(narrow_single_unit(ordered)).diagnostics

@@ -81,7 +81,7 @@ def _source_groups(inputs: SourceList) -> list[dict[str, object]]:
             "component": str(block.component),
             "target": str(block.target),
             "fileset": block.fileset,
-            "add": block.add,
+            "add": list(block.add),
             "files": list(map(str, block.files)),
         }
         for block in inputs._order
