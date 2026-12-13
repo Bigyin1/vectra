@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from ....api.errors import SingleUnitCheckError
 from . import debug
-from .compiler import user_packages
+from .compiler import check_compilation, compilation_errors, compile_sources, user_packages
 from .directives import active_barriers, check_directive_order
-from .graph import Constraint, FileOrder
+from .graph import Constraint, package_order
+from .snapshot import verify_package_order
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
 
     from pyslang.parsing import Token
     from pyslang.syntax import (
@@ -100,20 +102,29 @@ def package_edges(compilation: CompiledInputs) -> list[Constraint]:
     return edges
 
 
-def package_order(
-    sources: SourceList, compiled: CompiledInputs, options: SingleUnitOptions
-) -> tuple[Path, ...]:
-    """Preserve non-package order and keep every provider in its own component."""
-    edges = package_edges(compiled)
-    barriers = active_barriers(compiled)
-    positions = {path: i for i, path in enumerate(sources.files)}
-    result = sources.files
-    if any(positions[edge.before.owner] > positions[edge.after.owner] for edge in edges):
-        # Only package providers can move ahead of earlier users, including literal paths.
-        ordering = FileOrder(sources, barriers, options)
-        for edge in edges:
-            ordering.add(edge)
-        debug.constraints(sources.files, ordering.graph.edges(data="reason"))
-        result = ordering.files_in_order()
+def sort_and_check(
+    sources: SourceList, options: SingleUnitOptions
+) -> tuple[SourceList, CompiledInputs]:
+    """Use only active package edges and check the final single unit."""
+    original = compile_sources(sources)
+    barriers = active_barriers(original)
+    ordered = package_order(sources, package_edges(original), barriers, options)
     check_directive_order(sources, barriers, options)
-    return result
+    if ordered == sources.files:
+        check_compilation(original, sources)
+        return sources, original
+
+    debug.changes(sources.files, ordered)
+    packages = frozenset(sources.package_files)
+    result = replace(
+        sources, files=ordered, package_files=tuple(path for path in ordered if path in packages)
+    )
+    baseline = compilation_errors(original, sources, report_omissions=False)
+    final = compile_sources(result, original)
+    # Force elaboration before comparing instance counts. Even a failed
+    # compilation can reveal a preprocessor branch changed by the move.
+    errors = compilation_errors(final, result)
+    verify_package_order(original, final, repairing=bool(baseline or errors))
+    if errors:
+        raise SingleUnitCheckError(result, errors)
+    return result, final

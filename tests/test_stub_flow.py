@@ -1368,8 +1368,9 @@ def test_stub_lint_stops_on_a_failed_check_after_package_sorting(
     assert not result.stdout
 
 
-def test_explicit_report_in_check_mode_compiles_once(
-    stub_clis: dict[str, Typer], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("ordering", ["none", "packages"])
+def test_explicit_report_compiles_an_ordered_list_once(
+    ordering: str, stub_clis: dict[str, Typer], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     pytest.importorskip("pyslang")
     home = configured_home(tmp_path / "conan")
@@ -1380,7 +1381,7 @@ def test_explicit_report_in_check_mode_compiles_once(
     write_files(
         project,
         {
-            "vectra.yaml": "log_level: debug\nsingle_unit: {ordering: none}\n"
+            "vectra.yaml": f"log_level: debug\nsingle_unit: {{ordering: {ordering}}}\n"
             "reports: {compile_inputs: true, single_unit: true}\n"
         },
     )
@@ -1435,7 +1436,7 @@ def test_foldable_debug_log_preserves_failure_and_resets_indentation(
     assert "\n    RTL inputs for fixture.macro-cycle" in text
     assert "\n        Resolving File Set 'rtl'" in text
     assert "\nvectra: sort_packages start" in text
-    assert "\n    Package sort:" in text
+    assert "\n    Compile inputs:" in text
     assert "\n        Running PySlang" in text
     assert "    vectra:" not in text
     assert recipe.with_name("sources.yaml").as_uri() in text

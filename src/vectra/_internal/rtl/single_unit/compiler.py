@@ -28,31 +28,11 @@ if TYPE_CHECKING:
 log = logging.getLogger("vectra.api.single_unit")
 
 
-def compile_sources(
-    sources: SourceList,
-    *,
-    resolved_files: tuple[Path, ...] | None = None,
-    includes: dict[BufferID, bool] | None = None,
-) -> tuple[Driver, Compilation]:
-    if not sources.files:
-        raise InvalidPackage(
-            f"No RTL inputs for target {sources.target!r}. A top requires HDL sources in add. "
-            "Use vlibs only for instance lookup."
-        )
-    if resolved_files is None:
-        resolved_files = tuple(path.resolve() for path in sources.files)
-    driver = _parse_sources(_arguments(sources, resolved_files), includes)
-    model = driver.createCompilation()
-    if includes is None and log.isEnabledFor(logging.DEBUG):
-        debug.diagnostics(driver, _error_diagnostics(model))
-    return driver, model
+def raw_errors(compiled: CompiledInputs) -> tuple[str, ...]:
+    return tuple(sorted(_format_errors(compiled.driver, _error_diagnostics(compiled.model))))
 
 
-def raw_errors(driver: Driver, compilation: Compilation) -> tuple[str, ...]:
-    return tuple(sorted(_format_errors(driver, _error_diagnostics(compilation))))
-
-
-def _parse_sources(arguments: list[str], includes: dict[BufferID, bool] | None) -> Driver:
+def _parse_sources(arguments: list[str]) -> Driver:
     try:
         from pyslang import VersionInfo
         from pyslang.driver import CommandLineOptions, Driver
@@ -71,16 +51,24 @@ def _parse_sources(arguments: list[str], includes: dict[BufferID, bool] | None) 
     if not driver.parseCommandLine(join(arguments), options) or not driver.processOptions():
         raise InvalidPackage("PySlang could not configure single-unit compilation")
 
+    _load_inputs(driver)
+    return driver
+
+
+def _load_inputs(driver: Driver) -> None:
     manager = driver.sourceManager
+    includes: dict[BufferID, bool] = {}
+    trace = log.isEnabledFor(logging.DEBUG)
 
     def entered(buffer: BufferID, returning: bool, skipped: bool) -> None:
-        if includes is not None and not returning and manager.getIncludedFrom(buffer):
+        if not returning and manager.getIncludedFrom(buffer):
             includes[buffer] = not skipped
 
-    if not driver.parseAllSources(entered if includes is not None else None):
+    if not driver.parseAllSources(entered if trace else None):
         details = "\n".join(driver.sourceLoader.errors)
         raise InvalidPackage(f"PySlang could not load single-unit sources:\n{details}")
-    return driver
+    if trace:
+        debug.includes(manager, includes)
 
 
 def _arguments(sources: SourceList, resolved_files: tuple[Path, ...]) -> list[str]:
@@ -106,13 +94,13 @@ def _driver_path(path: Path) -> str:
 
 
 def compilation_errors(
-    driver: Driver, compilation: Compilation, sources: SourceList, *, report_omissions: bool = True
+    compiled: CompiledInputs, sources: SourceList, *, report_omissions: bool = True
 ) -> tuple[str, ...]:
-    errors = _error_diagnostics(compilation)
+    errors = _error_diagnostics(compiled.model)
     missing = {name for item in errors if (name := _unknown_module(item)) is not None}
     if missing:
         blackboxes = set(sources.blackboxes)
-        omitted = _omitted_modules(driver, sources, missing - blackboxes)
+        omitted = _omitted_modules(compiled.driver, sources, missing - blackboxes)
         allowed = blackboxes | omitted.keys()
         errors = [item for item in errors if _unknown_module(item) not in allowed]
         if report_omissions and (trace := decisions.get()):
@@ -124,11 +112,11 @@ def compilation_errors(
             debug.unknown_modules(missing, blackboxes, omitted, sources.target)
     if report_omissions:
         log.debug("Single-unit errors after omission filtering: %d", len(errors))
-    return _format_errors(driver, errors)
+    return _format_errors(compiled.driver, errors)
 
 
-def check_compilation(driver: Driver, compilation: Compilation, sources: SourceList) -> None:
-    if errors := compilation_errors(driver, compilation, sources):
+def check_compilation(compiled: CompiledInputs, sources: SourceList) -> None:
+    if errors := compilation_errors(compiled, sources):
         raise SingleUnitCheckError(sources, errors)
 
 
@@ -263,7 +251,6 @@ class CompiledInputs:
     model: Compilation
     owners: dict[Path, Path]
     buffers: list[BufferID]
-    includes: dict[BufferID, bool]
 
     def design_buffers(self) -> Iterator[tuple[BufferID, str]]:
         """Yield the original primary file texts already loaded by Slang."""
@@ -315,76 +302,65 @@ def _resolve_files(files: tuple[Path, ...]) -> tuple[Path, ...]:
     )
 
 
-def compile_inputs(sources: SourceList, previous: CompiledInputs | None = None) -> CompiledInputs:
-    """Parse the original inputs or check the same files after a package move."""
-    if previous is None:
-        files = _resolve_files(sources.files)
-        owners = dict(zip(files, sources.files, strict=True))
-    else:
-        owners = previous.owners
-        resolved = {path: real for real, path in owners.items()}
-        files = tuple(
-            resolved[path] if path in resolved else path.resolve() for path in sources.files
+def compile_sources(sources: SourceList, previous: CompiledInputs | None = None) -> CompiledInputs:
+    """Compile a list or recheck the same inputs after a package move."""
+    if not sources.files:
+        raise InvalidPackage(
+            f"No RTL inputs for target {sources.target!r}. A top requires HDL sources in add. "
+            "Use vlibs only for instance lookup."
         )
     # Library resolution depends on the new parse, so leave it to the driver.
     reuse = previous is not None and not sources.vlibs
     with section(
         log,
-        "Package sort: files=%d reuse buffers=%s vlibs=%d",
-        len(files),
+        "Compile inputs: files=%d reuse buffers=%s vlibs=%d",
+        len(sources.files),
         reuse,
         len(sources.vlibs),
     ):
         if reuse and previous is not None:
-            compiled = _reparse(previous, files, owners)
+            compiled = _reparse(previous, sources.files)
         else:
-            includes: dict[BufferID, bool] = {}
-            driver, model = compile_sources(sources, resolved_files=files, includes=includes)
+            files = _resolve_files(sources.files)
+            owners = dict(zip(files, sources.files, strict=True))
+            driver = _parse_sources(_arguments(sources, files))
             compiled = CompiledInputs(
-                driver, model, owners, driver.sourceManager.getAllBuffers(), includes
+                driver, driver.createCompilation(), owners, driver.sourceManager.getAllBuffers()
             )
         if log.isEnabledFor(logging.DEBUG):
             debug.diagnostics(compiled.driver, _error_diagnostics(compiled.model))
-            debug.includes(compiled)
     return compiled
 
 
-def _trial_buffers(previous: CompiledInputs, files: tuple[Path, ...]) -> list[SourceBuffer]:
+def _cached_buffers(previous: CompiledInputs, files: tuple[Path, ...]) -> list[SourceBuffer]:
+    resolved = {path: real for real, path in previous.owners.items()}
     manager = previous.driver.sourceManager
     # Paths already loaded are canonical cache keys. Only skip canonicalization
     # for these lookups, never for new headers or for relative includes.
     manager.setDisableProximatePaths(True)
     try:
-        return [manager.readSource(str(path)) for path in files]
+        return [
+            manager.readSource(str(resolved[path] if path in resolved else path.resolve()))
+            for path in files
+        ]
     except OSError as error:
         raise InvalidPackage(f"Cannot read single-unit source: {error}") from error
     finally:
         manager.setDisableProximatePaths(False)
 
 
-def _reparse(
-    previous: CompiledInputs, files: tuple[Path, ...], owners: dict[Path, Path]
-) -> CompiledInputs:
+def _reparse(previous: CompiledInputs, files: tuple[Path, ...]) -> CompiledInputs:
     """Reuse Slang's file contents but give the new order fresh locations and macro state."""
-    from pyslang import BufferKind
     from pyslang.ast import Compilation
     from pyslang.syntax import SyntaxTree
 
     driver = previous.driver
     manager = driver.sourceManager
     start = len(manager.getAllBuffers())
-    inputs = _trial_buffers(previous, files)
+    inputs = _cached_buffers(previous, files)
     options = driver.createOptionBag()
     tree = SyntaxTree.fromBuffers(inputs, manager, options)
     model = Compilation(options)
     model.addSyntaxTree(tree)
     buffers = manager.getAllBuffers()[start:]
-    # fromBuffers has no callback. A guard skip creates a buffer but leaves
-    # the include directive's source buffer empty.
-    active = {item.buffer.id for item in tree.getIncludeDirectives()}
-    includes = {
-        buf: buf in active
-        for buf in buffers
-        if manager.getBufferKind(buf) == BufferKind.IncludeFile
-    }
-    return CompiledInputs(driver, model, owners, buffers, includes)
+    return CompiledInputs(driver, model, previous.owners, buffers)

@@ -18,11 +18,10 @@ from ..run_report import decisions
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Iterator
 
-    from pyslang import Diagnostic
+    from pyslang import BufferID, Diagnostic, SourceManager
     from pyslang.driver import Driver
 
     from ....api.rtl import SourceList, _OmittedFileset
-    from .compiler import CompiledInputs
 
 log = logging.getLogger("vectra.api.single_unit")
 
@@ -104,7 +103,7 @@ def _inputs(sources: SourceList) -> None:
 
 
 def diagnostics(driver: Driver, errors: list[Diagnostic]) -> None:
-    """Summarize intermediate errors without dumping the HDL text for each attempt."""
+    """Show diagnostic locations before filtering missing modules."""
     manager = driver.sourceManager
     with section(log, "PySlang errors before omission filtering: %d", len(errors)):
         for error in errors[: error_limit() or item_limit()]:
@@ -133,13 +132,10 @@ def unknown_modules(
         log.debug("Unresolved: %s", preview(sorted(missing - blackboxes - omitted.keys())))
 
 
-def includes(compiled: CompiledInputs) -> None:
-    manager = compiled.driver.sourceManager
-    active = sum(compiled.includes.values())
-    with section(
-        log, "Include events: entered=%d skipped=%d", active, len(compiled.includes) - active
-    ):
-        for buffer, entered in islice(compiled.includes.items(), item_limit()):
+def includes(manager: SourceManager, events: dict[BufferID, bool]) -> None:
+    active = sum(events.values())
+    with section(log, "Include events: entered=%d skipped=%d", active, len(events) - active):
+        for buffer, entered in islice(events.items(), item_limit()):
             parent = manager.getFileLoc(manager.getIncludedFrom(buffer))
             log.debug(
                 "%s %s %s",

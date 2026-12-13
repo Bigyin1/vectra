@@ -342,9 +342,9 @@ def test_package_snapshot_checks_known_values_even_when_repairing(
     sources = SourceList(
         (package, top), "synth", tops=("top",), defines=(f"ARG={initial}",), single_unit=True
     )
-    _, original = compile_sources(sources)
-    _, unchanged = compile_sources(sources)
-    _, modified = compile_sources(replace(sources, defines=(f"ARG={changed}",)))
+    original = compile_sources(sources).model
+    unchanged = compile_sources(sources).model
+    modified = compile_sources(replace(sources, defines=(f"ARG={changed}",))).model
     assert package_change(original, unchanged) is None
     for repairing in (False, True):
         assert (
@@ -361,8 +361,8 @@ def test_repair_keeps_checking_other_parameters_in_the_same_declaration(tmp_path
     sources = SourceList(
         (package, top), "synth", tops=("top",), defines=("KNOWN=0",), single_unit=True
     )
-    _, original = compile_sources(sources)
-    _, changed = compile_sources(replace(sources, defines=("KNOWN=1", "LATE=8")))
+    original = compile_sources(sources).model
+    changed = compile_sources(replace(sources, defines=("KNOWN=1", "LATE=8"))).model
     assert (
         package_change(original, changed, repairing=True)
         == "changed the value or type of words::KEEP"

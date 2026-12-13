@@ -2,22 +2,27 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
 from hashlib import sha256
 from typing import TYPE_CHECKING
 
-from .compiler import syntax_members, user_packages
+from ....api.errors import InvalidPackage
+from ...log_sections import source_location
+from . import debug
+from .compiler import raw_errors, syntax_members, user_packages
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from pyslang import BufferID, ConstantValue, SourceLocation, SourceManager
+    from pyslang import ConstantValue, SourceLocation, SourceManager
     from pyslang.ast import (
         Compilation,
         DefinitionSymbol,
         PackageSymbol,
     )
-    from pyslang.driver import Driver
+
+    from .compiler import CompiledInputs
 
 
 _Definition = tuple[str, "Path", int, int, str, str, str, str, bool]
@@ -40,13 +45,13 @@ def _location(manager: SourceManager, location: SourceLocation) -> tuple[Path, i
     return manager.getFullPath(expanded.buffer), expanded.offset
 
 
-def _members_snapshot(driver: Driver, compilation: Compilation) -> tuple[_Member, ...]:
+def _members_snapshot(compilation: Compilation) -> tuple[_Member, ...]:
     from pyslang.syntax import CSTJsonMode
 
     active = []
     for tree in compilation.getSyntaxTrees():
         for node in syntax_members(tree):
-            path, _ = _location(driver.sourceManager, node.sourceRange.start)
+            path, _ = _location(compilation.sourceManager, node.sourceRange.start)
             tokens = node.to_json(CSTJsonMode.SimpleTokens)
             active.append((path, sha256(tokens.encode()).digest()))
     return tuple(active)
@@ -148,24 +153,78 @@ def _dpi_exports(compilation: Compilation) -> tuple[_Export, ...]:
     )
 
 
-def capture_single_unit(
-    driver: Driver, compilation: Compilation, *, buffers: list[BufferID] | None = None
-) -> SingleUnitSnapshot:
+def capture_single_unit(compiled: CompiledInputs) -> SingleUnitSnapshot:
     """Capture active tokens and elaboration facts for comparing two compilations."""
     from pyslang import BufferKind
 
-    manager = driver.sourceManager
+    compilation = compiled.model
+    manager = compiled.driver.sourceManager
     paths = (
         manager.getFullPath(buffer)
-        for buffer in (manager.getAllBuffers() if buffers is None else buffers)
+        for buffer in compiled.buffers
         if manager.getBufferKind(buffer)
         in {BufferKind.DesignFile, BufferKind.LibraryFile, BufferKind.IncludeFile}
     )
     # Slang also exposes synthetic buffers for built-in definitions and command-line options.
     loaded = frozenset(path for path in paths if path.is_absolute())
     return SingleUnitSnapshot(
-        _members_snapshot(driver, compilation),
+        _members_snapshot(compilation),
         loaded,
         _live_definitions(compilation),
         _dpi_exports(compilation),
     )
+
+
+def _syntax_by_file(members: tuple[_Member, ...]) -> dict[Path, list[bytes]]:
+    syntax: dict[Path, list[bytes]] = defaultdict(list)
+    for path, digest in members:
+        syntax[path].append(digest)
+    return syntax
+
+
+def _check_syntax(before: tuple[_Member, ...], after: tuple[_Member, ...]) -> None:
+    # A package move can change the order of files, never the tokens within a file.
+    old, new = _syntax_by_file(before), _syntax_by_file(after)
+    if old != new:
+        changed = sorted(path for path in old.keys() | new.keys() if old.get(path) != new.get(path))
+        paths = ", ".join(map(source_location, changed[:3]))
+        raise InvalidPackage(
+            f"Moving packages changes active syntax in {paths}. Set the order explicitly."
+        )
+
+
+def verify_package_order(
+    original: CompiledInputs, result: CompiledInputs, *, repairing: bool
+) -> None:
+    """Check that moving a package preserved the meaning of the active inputs."""
+    debug.log.debug("Checking reordered design against the original compilation")
+    if reason := package_change(original.model, result.model, repairing=repairing):
+        raise InvalidPackage(
+            f"Ambiguous single-unit order: reordering {reason}. "
+            "List the files explicitly in the intended order."
+        )
+    if repairing:
+        # Elaboration errors make instance counts unreliable. Compare only
+        # active tokens and settings on declarations present in both parses.
+        _check_syntax(_members_snapshot(original.model), _members_snapshot(result.model))
+        _verify_directives(original, result)
+        return
+    before, after = capture_single_unit(original), capture_single_unit(result)
+    _check_syntax(before.members, after.members)
+    if (before.definitions, before.exports, before.loaded) != (
+        after.definitions,
+        after.exports,
+        after.loaded,
+    ) or raw_errors(original) != raw_errors(result):
+        raise InvalidPackage("Moving packages changes the active design. Set the order explicitly.")
+
+
+def _verify_directives(original: CompiledInputs, result: CompiledInputs) -> None:
+    before = directive_states(original.model)
+    for key, state in directive_states(result.model).items():
+        if key in before and before[key] != state:
+            name, path = key
+            raise InvalidPackage(
+                f"Ambiguous single-unit order changes compiler directives for {name} "
+                f"in {source_location(path)}. List the files explicitly in the intended order."
+            )

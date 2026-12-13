@@ -71,13 +71,6 @@ class SourceList:
     _order: tuple[SourceOrderBlock, ...] = field(default=(), repr=False, compare=False)
     _omitted_filesets: tuple[_OmittedFileset, ...] = field(default=(), repr=False, compare=False)
 
-    def _ordering(self, options: SingleUnitOptions) -> Ordering:
-        """Choose the shared compiler pass while keeping each block's own rules."""
-        modes = {options.ordering, *(block.ordering for block in self._order)}
-        if Ordering.PACKAGES in modes:
-            return Ordering.PACKAGES
-        return Ordering.NONE
-
 
 @dataclass(frozen=True)
 class RtlMetadata:
@@ -327,15 +320,9 @@ def _apply_options(sources: SourceList, options: SingleUnitOptions | bool) -> So
     if isinstance(options, bool):
         return sources
 
-    from .._internal.rtl.single_unit.reduction import check_single_unit
-    from .single_unit import _sort_packages, narrow_single_unit
+    from .single_unit import _prepare_single_unit
 
-    if sources._ordering(options) is not Ordering.NONE:
-        return _sort_packages(sources, options)
-    if options.narrow:
-        return narrow_single_unit(sources)
-    check_single_unit(sources)
-    return sources
+    return _prepare_single_unit(sources, options)
 
 
 __all__ = [

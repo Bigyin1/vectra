@@ -32,7 +32,7 @@ requires 95% coverage across the unit and integration suites. To run only the
 tests marked as registry integration tests, run
 `uv run --frozen pytest -m 'conan_remote and not rtl_corpus'`.
 
-The performance suite measures SDK overhead and single-unit RTL ordering.
+The performance suite measures SDK overhead and SystemVerilog package sorting.
 It also checks the number of Conan commands and PySlang compilations.
 CI uploads its JSON report as the `api-performance` artifact.
 

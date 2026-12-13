@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections import defaultdict
-from dataclasses import dataclass, replace
-from itertools import pairwise
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import networkx as nx  # type: ignore[import-untyped]
 
 from ....api.config import Ordering, SingleUnitOptions
 from ....api.errors import InvalidPackage
-from ....api.rtl import SourceOrderBlock
 from ...log_sections import source_location
+from . import debug
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -32,112 +32,81 @@ class Constraint:
         return f"{self.reason} ({first.describe()} before {second.describe()})"
 
 
-def source_blocks(sources: SourceList) -> tuple[SourceOrderBlock, ...]:
-    if not sources._order:
-        return (SourceOrderBlock(sources.files, sources.files),)
-    owners = {path: index for index, block in enumerate(sources._order) for path in block.files}
-    groups: dict[int, list[Path]] = defaultdict(list)
-    for path in sources.files:
-        groups[owners.get(path, len(sources._order))].append(path)
-    blocks = [
-        replace(block, files=tuple(groups.get(index, ())))
-        for index, block in enumerate(sources._order)
-        if index in groups
-    ]
-    if unknown := groups.get(len(sources._order)):
-        blocks.append(SourceOrderBlock(tuple(unknown), tuple(unknown)))
-    return tuple(blocks)
+def package_order(
+    sources: SourceList,
+    edges: list[Constraint],
+    barriers: frozenset[Path],
+    options: SingleUnitOptions,
+) -> tuple[Path, ...]:
+    """Move only package providers, and only as far as their first consumer."""
+    files = sources.files
+    positions = {path: i for i, path in enumerate(files)}
+    if not any(positions[e.before.owner] > positions[e.after.owner] for e in edges):
+        return files
 
-
-class FileOrder:
-    """Precedence constraints and the tie-break order for files that can move."""
-
-    def __init__(
-        self, sources: SourceList, barriers: frozenset[Path], options: SingleUnitOptions
-    ) -> None:
-        blocks = source_blocks(sources)
-        self.files = sources.files
-        self.modes = tuple(block.ordering or options.ordering for block in blocks)
-        self.components = {
-            path: index for index, block in enumerate(blocks) for path in block.files
-        }
-        self.barriers = barriers
-        self.regions = _regions(blocks, barriers)
-        self.graph = nx.DiGraph()
-        self.graph.add_nodes_from(sources.files)
-
-    def add(self, edge: Constraint) -> None:
+    blocks = {path: block for block in sources._order for path in block.files}
+    pinned = sorted((positions[path], path) for path in barriers)
+    graph = nx.DiGraph()
+    for edge in edges:
         first, second = edge.before.owner, edge.after.owner
-        component = self.components[first]
-        if component == self.components[second] and self.modes[component] is Ordering.NONE:
+        if first == second or graph.has_edge(first, second):
+            continue
+        block = blocks.get(first)
+        same_block = block is blocks.get(second)
+        mode = block.ordering if block and block.ordering else options.ordering
+        if same_block and mode is Ordering.NONE:
+            continue
+        if positions[first] > positions[second]:
+            _check_move(edge, positions, pinned, same_block=same_block)
+        graph.add_edge(first, second, reason=edge.describe())
+    debug.constraints(files, graph.edges(data="reason"))
+    return _ordered_files(graph, files, positions)
+
+
+def _check_move(
+    edge: Constraint,
+    positions: dict[Path, int],
+    pinned: list[tuple[int, Path]],
+    *,
+    same_block: bool,
+) -> None:
+    start, end = positions[edge.after.owner], positions[edge.before.owner]
+    boundary = "a component boundary"
+    if same_block:
+        i = bisect_left(pinned, start, key=lambda item: item[0])
+        if i == len(pinned) or pinned[i][0] > end:
             return
-        if first == second:
-            return
-        reason = edge.describe()
-        if self.regions[first] > self.regions[second]:
-            boundary = self._boundary(first, second)
-            raise InvalidPackage(
-                f"Single-unit order conflicts with {boundary}: {reason}. "
-                "Check the explicit order in sources.yaml."
-            )
-        if not self.graph.has_edge(first, second):
-            self.graph.add_edge(first, second, reason=reason)
-
-    def _boundary(self, first: Path, second: Path) -> str:
-        if self.components[first] != self.components[second]:
-            return "a component boundary"
-        barrier = next(
-            path
-            for path in self.files
-            if path in self.barriers
-            and self.regions[second] <= self.regions[path] <= self.regions[first]
-        )
-        return f"a compiler directive in {source_location(barrier)}"
-
-    def files_in_order(self) -> tuple[Path, ...]:
-        priority = {path: index for index, path in enumerate(self.files)}
-        if all(priority[first] < priority[second] for first, second in self.graph.edges) and all(
-            self.regions[first] <= self.regions[second] for first, second in pairwise(self.files)
-        ):
-            return self.files
-        earliest = self._earliest_consumers(priority)
-        return tuple(
-            nx.lexicographical_topological_sort(
-                self.graph, key=lambda path: (self.regions[path], earliest[path], priority[path])
-            )
-        )
-
-    def _earliest_consumers(self, priority: dict[Path, int]) -> dict[Path, int]:
-        earliest = priority.copy()
-        try:
-            # Give a prerequisite its earliest consumer's priority so unrelated
-            # files do not get moved ahead of a blocked consumer.
-            for path in reversed(tuple(nx.topological_sort(self.graph))):
-                for provider in self.graph.predecessors(path):
-                    earliest[provider] = min(earliest[provider], earliest[path])
-        except nx.NetworkXUnfeasible as error:
-            reasons = [
-                self.graph.edges[first, second]["reason"]
-                for first, second in nx.find_cycle(self.graph)
-            ]
-            cycle = "\n".join(reasons)
-            raise InvalidPackage(
-                f"Cycle in single-unit order\n{cycle}\n"
-                "Check the dependencies and reorder the explicit paths in sources.yaml."
-            ) from error
-        return earliest
+        boundary = f"a compiler directive in {source_location(pinned[i][1])}"
+    raise InvalidPackage(
+        f"Single-unit order conflicts with {boundary}: {edge.describe()}. "
+        "Check the explicit order in sources.yaml."
+    )
 
 
-def _regions(blocks: tuple[SourceOrderBlock, ...], barriers: frozenset[Path]) -> dict[Path, int]:
-    regions = {}
-    region = 0
-    for block in blocks:
-        for path in block.files:
-            if path in barriers:
-                region += 1
-                regions[path] = region
-                region += 1
-            else:
-                regions[path] = region
-        region += 1
-    return regions
+def _ordered_files(
+    graph: nx.DiGraph, files: tuple[Path, ...], positions: dict[Path, int]
+) -> tuple[Path, ...]:
+    # Propagate each consumer's position back through its prerequisites.
+    earliest = {path: positions[path] for path in graph}
+    try:
+        for path in reversed(tuple(nx.topological_sort(graph))):
+            for provider in graph.predecessors(path):
+                earliest[provider] = min(earliest[provider], earliest[path])
+    except nx.NetworkXUnfeasible as error:
+        cycle = "\n".join(graph.edges[a, b]["reason"] for a, b in nx.find_cycle(graph))
+        raise InvalidPackage(
+            f"Cycle in single-unit order\n{cycle}\n"
+            "Check the dependencies and reorder the explicit paths in sources.yaml."
+        ) from error
+
+    # Files outside the package graph keep their slots relative to each consumer.
+    groups: dict[int, list[Path]] = defaultdict(list)
+    for path in nx.lexicographical_topological_sort(
+        graph, key=lambda p: (earliest[p], positions[p])
+    ):
+        groups[earliest[path]].append(path)
+    return tuple(
+        path
+        for index, file in enumerate(files)
+        for path in (groups[index] if file in graph else (file,))
+    )

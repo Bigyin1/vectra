@@ -23,11 +23,11 @@ from ..api.config import (
     VectraConfig,
     _verbosity,
 )
-from ..api.errors import CatalogError, InvalidPackage, SingleUnitCheckError
+from ..api.errors import CatalogError, InvalidPackage
 from ..api.recipes import RtlRecipe
 from ..api.records import Ref
-from ..api.rtl import BuildContext, SourceList, source_list
-from ..api.single_unit import validate_single_unit
+from ..api.rtl import BuildContext, source_list
+from ..api.single_unit import SingleUnitReport
 from ..api.workspace import Workspace
 from ._completion import RtlTarget, RtlTop, _empty_build_context, rtl_top_argument
 from ._tree import dependency_tree
@@ -306,7 +306,9 @@ def add_compile_inputs_command(
         output: _CompileInputsOutput = None,
         check_single_unit: Annotated[
             bool,
-            typer.Option("--check-single-unit", help="Validate the declared order with PySlang."),
+            typer.Option(
+                "--check-single-unit", help="Check the resolved list and report unused inputs."
+            ),
         ] = False,
         exclude_macros: Annotated[
             bool, typer.Option("--exclude-macros", help="Leave out hard macro RTL models.")
@@ -323,10 +325,7 @@ def add_compile_inputs_command(
             if check_single_unit and not unit:
                 unit = SingleUnitOptions(ordering=Ordering.NONE)
                 config = config.model_copy(update={"single_unit": unit})
-            manual_check = (
-                check_single_unit and unit and unit.ordering is Ordering.NONE and not unit.narrow
-            )
-            token = check_report.set(_report_single_unit if manual_check else None)
+            token = check_report.set(_report_single_unit if check_single_unit else None)
             try:
                 resolved = source_list(
                     catalog,
@@ -339,12 +338,6 @@ def add_compile_inputs_command(
                 )
             finally:
                 check_report.reset(token)
-            if (
-                check_single_unit
-                and unit
-                and (not manual_check or resolved._ordering(unit) is not Ordering.NONE)
-            ):
-                _report_single_unit(resolved)
             report = source_list_yaml(resolved)
             if output is None:
                 typer.echo(report, nl=False)
@@ -352,10 +345,7 @@ def add_compile_inputs_command(
                 output.write_text(report, encoding="utf-8")
 
 
-def _report_single_unit(sources: SourceList) -> None:
-    report = validate_single_unit(sources)
-    if report.diagnostics:
-        raise SingleUnitCheckError(sources, report.diagnostics)
+def _report_single_unit(report: SingleUnitReport) -> None:
     typer.echo("Single-unit compilation passed", err=True)
     for path in report.unused_files:
         typer.echo(f"Unused source: {source_location(path)}", err=True)

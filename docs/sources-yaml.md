@@ -200,44 +200,28 @@ returns one entry per local bench top.
 
 ## Compilation order and tops
 
-Dependency inputs precede their consumers. The default
-[`ordering: packages` setting](single-unit.md#sort-packages-only) uses PySlang to
-identify package imports and qualified names under the selected defines
-and includes. Within each component, Vectra moves package files before
-their users and preserves the relative order of other files. References
-in inactive branches add no ordering constraints. Slang checks the result
-even if all packages were already in order.
-
-A literal header path or a matching glob in `add` contributes a
-compilation input. A directory entry selects `.sv` and `.v` files recursively.
-For textual inclusion, declare the search path in `incdirs` and use the
-SystemVerilog include directive in the consuming file.
-List macro headers before their users. If a package move changes active
-syntax or crosses a [compiler directive](single-unit.md#when-to-set-the-order-manually)
-such as `timescale` or `default_nettype`, Vectra asks for an explicit order.
+Dependency inputs precede their consumers. Within a component, list files
+in compilation order. Put macro definitions and shared declarations first,
+then use a glob for the remaining files. Each path appears once at its first
+match. Distinct paths can share a filename.
 
 ```yaml
 filesets:
   rtl:
-    add: [defines.svh, types_pkg.sv, aliases.svh, top.sv]
-
+    add: [defines.svh, types_pkg.sv, aliases.svh, "rtl/**/*.sv"]
+    incdirs: [include]
 targets:
   default: {filesets: [rtl]}
 ```
 
-Use `single_unit.ordering: none` in `vectra.yaml` for the expanded `add`
-order with validation. Set `single_unit: false` to skip validation as well.
+Here `defines.svh` and `aliases.svh` compile as standalone inputs. Headers
+under `include` are available for textual inclusion. To compile a header
+that declares a package, add its path or a matching glob to `add`.
 
-If one file defines a macro used by another, list the provider first.
-Place a glob after the explicitly ordered files to pick up the rest of the
-directory. Each file appears once, at its first match before package sorting.
-
-The flow selects the compilation unit mode when invoking the EDA tool. See
-[Single-unit RTL validation and narrowing](single-unit.md) for preserving a
-hand-ordered list, checking it with PySlang, and narrowing it for an EDA tool.
-
-Distinct paths can share a filename in compilation inputs or Verilog
-libraries. Repeated paths appear once in the source list.
+By default, [package sorting](single-unit.md#sort-packages-only) can move a
+package provider before its users. Other files retain their relative order.
+See [manual ordering](single-unit.md#when-to-set-the-order-manually) for
+shared compiler directives and how to keep a hand-ordered list.
 
 Declare design tops in `targets.<mode>.tops`. A hard macro or compiled memory
 publishes one logical design top across the resolved `synth`, `fpga`, and

@@ -79,7 +79,7 @@ vectra-stub-rtl --log-level debug --log-file vectra.log compile-inputs -t synth
 
 The CLI prefixes top-level records with `vectra:` and indents nested sections
 by four spaces per level. Use indentation-based folding to collapse a component,
-File Set, compiler attempt, or list of paths. Final errors and operation
+File Set, compilation, or list of paths. Final errors and operation
 summaries stay at the outer level.
 
 By default, when logging to a file, Vectra formats RTL source locations in the log and
@@ -143,22 +143,17 @@ rejects unknown fields inside `diagnostics`, `single_unit` and `reports`.
 A misspelled top-level key is treated as a flow setting.
 
 `diagnostics.max_items` limits debug previews to 12 items by default.
-`max_errors` limits the number of PySlang errors displayed per attempt and
+`max_errors` limits the number of PySlang errors displayed per compilation and
 in the final exception message. By default intermediate previews use
 `max_items` and the final error list is unlimited. Both limits must be
 positive integers. The API retains all `SingleUnitCheckError.diagnostics`.
 Set `file_links` to `true` or `false` to override automatic link formatting.
 
-The default ordering is `packages` with `narrow: false`.
-
-| `single_unit.ordering` | Preparation before the PySlang check |
-|---|---|
-| `none` | Keep the expanded File Set order. |
-| `packages` | Move active package providers before their users inside each component. |
-
-Set `narrow: true` with any ordering to remove unused inputs after a
-successful check for a selected top. Without a top, Vectra keeps all
-modules. Set `single_unit: false` to skip ordering, validation and narrowing.
+By default Vectra sorts packages and checks the result with PySlang.
+Use `ordering: none` to preserve the supplied order, `narrow: true` to
+remove verified unused inputs, or `single_unit: false` to disable processing.
+See [single-unit settings](single-unit.md#configure-an-rtl-flow) for combinations
+and dependency overrides.
 
 The stub CLI stops on check failures. A Python flow can
 [inspect diagnostics and forward a prepared list](single-unit.md#handle-a-failed-check)
@@ -219,8 +214,9 @@ vectra-stub-rtl --eda-vendor cadence compile-inputs -t verif -o inputs.yml
 ### Check a single compilation unit
 
 Pass `--check-single-unit` to validate the resolved list with PySlang and
-report potentially unused files and libraries. This explicit check exits
-with status 1 on compiler errors. For validation alone, set
+report potentially unused files and libraries. The report reuses the
+checked compilation. Even with `single_unit: false`, the flag requests a
+check in the supplied order. Compiler errors produce exit status 1. For validation alone, set
 `single_unit.ordering` to `none` and leave `narrow` disabled in `vectra.yaml`.
 Dependencies with their own ordering mode still apply it.
 See [Single-unit RTL validation and narrowing](single-unit.md#validate-a-list)
