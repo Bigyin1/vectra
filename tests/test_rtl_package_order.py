@@ -132,7 +132,7 @@ def test_package_sort_rejects_a_changed_preprocessor_branch(tmp_path: Path) -> N
         tmp_path,
         {
             "top.sv": "module top; import words::*; word_t value; endmodule\n",
-            "width.svh": "`define WIDE\n",
+            "width.sv": "`define WIDE\n",
             "words.sv": """\
 package words;
 `ifdef WIDE

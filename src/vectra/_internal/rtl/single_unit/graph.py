@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -12,7 +12,9 @@ import networkx as nx  # type: ignore[import-untyped]
 from ....api.config import Ordering, SingleUnitOptions
 from ....api.errors import InvalidPackage
 from ...log_sections import source_location
+from ..manifest import HEADER_SUFFIXES
 from . import debug
+from .compiler import user_packages
 from .directives import active_barriers
 
 if TYPE_CHECKING:
@@ -61,6 +63,7 @@ def package_order(
             _check_move(edge, positions, pinned, same_block=same_block)
         graph.add_edge(first, second, reason=edge.describe())
     debug.constraints(files, graph.edges(data="reason"))
+    _check_headers(graph, files, positions, compiled)
     return _ordered_files(graph, files, positions)
 
 
@@ -82,6 +85,41 @@ def _check_move(
         f"Single-unit order conflicts with {boundary}: {edge.describe()}. "
         "Check the explicit order in sources.yaml."
     )
+
+
+def _standalone_headers(files: tuple[Path, ...], compiled: CompiledInputs) -> list[int]:
+    """Headers declaring active packages are themselves sortable package inputs."""
+    headers = {path: i for i, path in enumerate(files) if path.suffix in HEADER_SUFFIXES}
+    if headers:
+        for package in user_packages(compiled.model).values():
+            if location := compiled.location(package.location):
+                headers.pop(location.owner, None)
+    return list(headers.values())
+
+
+def _check_headers(
+    graph: nx.DiGraph,
+    files: tuple[Path, ...],
+    positions: dict[Path, int],
+    compiled: CompiledInputs,
+) -> None:
+    """A standalone header may supply macros to any later package."""
+    indices = _standalone_headers(files, compiled)
+    if not indices:
+        return
+    for provider, user, reason in graph.edges(data="reason"):
+        # A move up to the importing header itself is always allowed here.
+        start = bisect_right(indices, positions[user])
+        stop = bisect_left(indices, positions[provider])
+        for index in indices[start:stop]:
+            header = files[index]
+            if header in graph and nx.has_path(graph, provider, header):
+                continue
+            raise InvalidPackage(
+                f"Cannot move a package across compiled header {source_location(header)}: "
+                f"{reason}. Put the header before the first user or set the package order "
+                "explicitly in sources.yaml."
+            )
 
 
 def _ordered_files(

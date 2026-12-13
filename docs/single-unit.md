@@ -52,6 +52,14 @@ For example, if `top.sv` imports `words`, the list
 relative order. If a textual include declares the package, its includer
 moves as a whole. `vlibs` stay in search order.
 
+A standalone `.svh` or `.vh` in `add` can supply macros to later files,
+whether selected by name or by glob. Vectra stops if a package would
+cross that header, unless the header itself needs the package through
+an active import, a qualified name or a transitive package dependency.
+Each intervening header must satisfy this rule. A header declaring an
+active package is itself a sortable package file. Headers used only
+through textual inclusion do not create separate boundaries.
+
 If the list is already ordered, Vectra does not recompile it. After a
 move, Vectra checks once for changes to active syntax, compiler settings
 and package values. With `vlibs` it repeats library lookup. Setup errors
@@ -59,9 +67,13 @@ and unsafe moves still stop preparation.
 
 ## When to set package order manually
 
-- If a package needs a macro, list its provider before the package and
-  the first consumer. Moving the package ahead of the macro could silently
-  select a different `ifdef` branch.
+- With `[top.sv, defs.svh, words.sv]`, an import of `words` in `top.sv`
+  alone cannot move `words.sv` past `defs.svh`. Put `defs.svh` first
+  if it supplies macros for `words`.
+- Vectra does not infer macro dependencies. If `defs.svh` also imports
+  `words`, the import permits the move even if `words` needs a macro
+  from that header. Split the definitions and imports into separate
+  files and list them as `[defs.svh, words.sv, aliases.svh, top.sv]`.
 - An active directive such as `timescale` or `default_nettype` can affect
   later files. Vectra refuses to move a package across a file that sets
   such a directive, including through a textual include. This also applies

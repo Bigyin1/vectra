@@ -165,3 +165,77 @@ def test_timescales_do_not_block_an_unchanged_glob(tmp_path: Path) -> None:
     assert sort_packages(inputs).files == inputs.files
     manual = _project_sources(tmp_path / "manual", ("b.svh", "a.svh", "*.sv"), files)
     assert sort_packages(manual).files == manual.files
+
+
+@pytest.mark.parametrize("header", ["defs.svh", "defs.vh"])
+@pytest.mark.parametrize("add_glob", [False, True])
+def test_package_cannot_pass_a_compiled_header(
+    tmp_path: Path, header: str, *, add_glob: bool
+) -> None:
+    inputs = _project_sources(
+        tmp_path,
+        ("top.sv", "defs.*" if add_glob else header, "words.sv"),
+        {
+            "top.sv": "module top; import words::*; endmodule\n",
+            header: "`define WIDTH 4\n",
+            "words.sv": "package words; typedef logic word_t; endpackage\n",
+        },
+    )
+    with pytest.raises(InvalidPackage, match="compiled header") as caught:
+        sort_packages(inputs)
+    assert all(term in str(caught.value) for term in (header, "top.sv", "words.sv", "sources.yaml"))
+
+
+@pytest.mark.parametrize("use", ["import words::*;", "typedef words::word_t alias_t;"])
+@pytest.mark.parametrize("top_import", ["words", "base"])
+def test_header_allows_its_own_package_and_prerequisites(
+    tmp_path: Path, use: str, top_import: str
+) -> None:
+    inputs = _project_sources(
+        tmp_path,
+        ("top.sv", "aliases.svh", "words.svh", "base.sv"),
+        {
+            "top.sv": f"module top; import {top_import}::*; endmodule\n",
+            "aliases.svh": use + "\n",
+            "words.svh": "package words; import base::*; typedef bit_t word_t; endpackage\n",
+            "base.sv": "package base; typedef logic bit_t; endpackage\n",
+        },
+    )
+    result = sort_packages(inputs)
+    expected = (
+        ["base.sv", "words.svh", "top.sv", "aliases.svh"]
+        if top_import == "words"
+        else ["base.sv", "top.sv", "words.svh", "aliases.svh"]
+    )
+    assert [p.name for p in result.files] == expected
+    assert not validate_single_unit(result).diagnostics
+
+
+def test_unrelated_or_inactive_import_does_not_authorize_a_move(tmp_path: Path) -> None:
+    inputs = _project_sources(
+        tmp_path,
+        ("other.sv", "top.sv", "defs.svh", "words.sv"),
+        {
+            "other.sv": "package other; endpackage\n",
+            "top.sv": "module top; import words::*; endmodule\n",
+            "defs.svh": "import other::*;\n`ifdef OFF\nimport words::*;\n`endif\n",
+            "words.sv": "package words; endpackage\n",
+        },
+    )
+    with pytest.raises(InvalidPackage, match=r"compiled header .*defs\.svh"):
+        sort_packages(inputs)
+
+
+def test_header_import_cannot_pull_a_package_across_another_header(tmp_path: Path) -> None:
+    inputs = _project_sources(
+        tmp_path,
+        ("aliases.svh", "settings.vh", "words.sv", "top.sv"),
+        {
+            "aliases.svh": "import words::*;\n",
+            "settings.vh": "`define WIDTH 8\n",
+            "words.sv": "package words; typedef logic [`WIDTH-1:0] word_t; endpackage\n",
+            "top.sv": "module top; word_t data; endmodule\n",
+        },
+    )
+    with pytest.raises(InvalidPackage, match=r"compiled header .*settings\.vh"):
+        sort_packages(inputs)

@@ -219,9 +219,11 @@ under `include` are available for textual inclusion. To compile a header
 that declares a package, add its path or a matching glob to `add`.
 
 By default, [package sorting](single-unit.md#sort-packages-only) can move a
-package provider before its users. Other files retain their relative order.
-See [manual package ordering](single-unit.md#when-to-set-package-order-manually) for
-shared compiler directives and how to keep a hand-ordered list.
+package provider before its users. It can cross a standalone header such
+as `aliases.svh` only if that header needs the package. A header declaring
+a package is itself sortable. Other files retain their relative order.
+See [manual package ordering](single-unit.md#when-to-set-package-order-manually)
+for macro definitions, shared compiler directives and hand-ordered lists.
 
 Declare design tops in `targets.<mode>.tops`. A hard macro or compiled memory
 publishes one logical design top across the resolved `synth`, `fpga`, and
