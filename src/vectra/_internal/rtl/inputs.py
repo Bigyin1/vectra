@@ -16,7 +16,14 @@ from ...api._rtl_configuration import BuildContext, RtlTarget
 from ...api.errors import InvalidPackage
 from ...api.recipes import RtlRecipe
 from ...api.records import Record, Ref
-from ...api.rtl import SourceList, SourceOrderBlock, _OmittedFileset, _TargetOverride, _TopScope
+from ...api.rtl import (
+    SourceList,
+    SourceOrderBlock,
+    _ModelGroup,
+    _OmittedFileset,
+    _TargetOverride,
+    _TopScope,
+)
 from ..dependency_graph import Graph
 from ..log_sections import section, source_location
 from .manifest import (
@@ -65,8 +72,12 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
             graph.root_ref, blocks, macros, discovered=discovered, include_cwd=include_cwd
         )
     if exclude_macros:
-        names = (*sources.blackboxes, *_macro_blackboxes(graph, macros))
-        sources = replace(sources, blackboxes=tuple(dict.fromkeys(names)))
+        names = _macro_blackboxes(graph, macros)
+        sources = replace(
+            sources,
+            blackboxes=tuple(dict.fromkeys((*sources.blackboxes, *names))),
+            _model_groups=(*sources._model_groups, _ModelGroup(names)),
+        )
     log.info(
         "Collected RTL inputs (files=%d, include directories=%d, Verilog libraries=%d) in %.1f ms",
         len(sources.files),
@@ -327,6 +338,7 @@ def _merge_sources(
         context=resolved[root].context,
         incdirs=tuple(incdirs),
         _protected_inputs=_protected_inputs(resolved, discovered),
+        _model_groups=tuple(group for block in blocks for group in block._model_groups),
         tool_cwd=include_cwd,
         defines=_merge_defines({ref: block.defines for ref, block in resolved.items()}),
         macros=macros,
@@ -551,6 +563,13 @@ class _SourceSelection:
             blackbox_files=tuple(dict.fromkeys(p for item in leaf for p in item.files)),
             blackbox_vlibs=tuple(dict.fromkeys(p for item in leaf for p in item.vlibs)),
             blackboxes=tuple(dict.fromkeys(n for item in inputs.values() for n in item.modules)),
+            _model_groups=tuple(
+                _ModelGroup(item.modules, item.files, item.vlibs)
+                if item.blackbox
+                else _ModelGroup(item.modules)
+                for item in inputs.values()
+                if item.blackbox or item.encrypted
+            ),
             excluded_files=tuple(path for item in inputs.values() for path in item.excluded_files),
             _order=tuple(
                 SourceOrderBlock(item.files, ref, self.configuration.name, name, item.add)

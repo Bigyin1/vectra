@@ -249,6 +249,8 @@ inspection.
   when no candidates were found, `accepted` if any reduction succeeded, or
   `rolled_back` if every trial failed. For an accepted result, `partial: true`
   means some candidates were retained, even if the last trial failed.
+- `narrowing.trimmed_models: true` records removal of unused leaf models.
+  This can succeed without any recompilation attempts.
 - `narrowing.attempts` records each actual trial in order. Modes are `full`,
   `files`, `independent_files`, `vlibs` and `incdirs`. Candidate counts include
   earlier accepted removals. Each entry gives the elapsed time, acceptance

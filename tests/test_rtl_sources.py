@@ -1577,6 +1577,78 @@ targets: {default: {filesets: [rtl, ram], tops: [ram_1]}}
         rtl.source_list(catalog, recipe, "ram_1")
 
 
+@pytest.mark.parametrize("single_unit", [True, False])
+def test_blackbox_narrowing_selects_whole_filesets_per_top(
+    tmp_path: Path, *, single_unit: bool
+) -> None:
+    from pyslang.driver import Driver
+
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "ip"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets:
+  rtl: {add: [top.sv]}
+  a: {blackbox: true, modules: ['sram_*', extra], add: [a.v, b.v], vlibs: [lib.v, cells]}
+  b: {blackbox: true, modules: [rom], add: [rom.v]}
+  unknown: {blackbox: true, add: [unknown.v]}
+targets: {default: {filesets: [rtl, a, b, unknown]}}
+""",
+            "top.sv": "module one; sram_12 a(); endmodule\nmodule two; rom b(); endmodule\n",
+            "a.v": "invalid",
+            "b.v": "invalid",
+            "lib.v": "invalid",
+            "cells/sram_12.v": "invalid",
+            "rom.v": "invalid",
+            "unknown.v": "invalid",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    config = VectraConfig(narrow=True, single_unit=single_unit)
+    with patch("pyslang.driver.Driver", side_effect=Driver) as driver:
+        one = rtl.source_list(catalog, recipe, "one", config=config)
+        two = rtl.source_list(catalog, recipe, "two", config=config)
+    assert driver.call_count == 2
+    assert one.blackbox_files == (root / "a.v", root / "b.v", root / "unknown.v")
+    assert one.blackboxes == ("sram_*", "extra")
+    assert one.vlibs == one.blackbox_vlibs == (root / "lib.v", root / "cells")
+    assert two.files == (root / "top.sv", root / "rom.v", root / "unknown.v")
+    assert two.blackbox_files == two.files[1:]
+    assert two.blackboxes == ("rom",)
+    assert not two.vlibs and not two.blackbox_vlibs
+    assert not validate_single_unit(two).diagnostics
+
+
+def test_blackbox_narrowing_keeps_models_in_encrypted_components(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "ip"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets:
+  rtl: {add: [top.sv]}
+  secure: {encrypted: true, add: [protected.v], modules: ['hidden*']}
+  private: {blackbox: true, add: [local.v], modules: [local_ram]}
+targets: {default: {filesets: [rtl, secure, private], tops: [top]}}
+""",
+            "top.sv": "module top; endmodule\n",
+            "protected.v": "invalid",
+            "local.v": "invalid",
+        },
+    )
+    inputs = rtl.source_list(
+        catalog, locked_recipe(catalog, path), config=VectraConfig(narrow=True)
+    )
+    assert inputs.blackboxes == ("hidden*", "local_ram")
+    assert inputs.encrypted_files == (root / "protected.v",)
+    assert inputs.blackbox_files == (root / "local.v",)
+
+
 def test_blackbox_with_no_names_keeps_unknown_module_errors(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "ip"

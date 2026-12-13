@@ -137,9 +137,14 @@ the bound module or checker, even when the target has no instances.
 It also preserves implementations declared by `extern module` and files
 containing user-defined primitives.
 
-For [leaf models](sources-yaml.md#leaf-models) marked `blackbox: true`, Vectra
-keeps the models and their component's include directories. Other RTL can still
-be narrowed. A standalone `SourceList` keeps all include directories in this case.
+[Leaf models](sources-yaml.md#leaf-models) marked `blackbox: true` are pruned
+per File Set. Vectra compares `modules` with unresolved instances, active
+definitions and names required by `bind` or `extern`. A match, an empty list,
+a protected input or outstanding compiler errors keep the models. Shared
+paths needed by another retained set stay in the list. Vectra preserves
+include directories of components with leaf models. A standalone `SourceList`
+treats its leaf models as one group and retains all include directories.
+Removing skipped models alone needs no second PySlang compilation.
 
 If a selected component has [encrypted models](sources-yaml.md#encrypted-models),
 Vectra retains all its selected files, library paths and include directories,

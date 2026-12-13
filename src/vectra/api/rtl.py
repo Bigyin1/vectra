@@ -40,6 +40,31 @@ class SourceOrderBlock:
 
 
 @dataclass(frozen=True)
+class _ModelGroup:
+    """One leaf File Set, or names supplied independently of the removable models."""
+
+    modules: tuple[str, ...]
+    files: tuple[Path, ...] = ()
+    vlibs: tuple[Path, ...] = ()
+
+    def must_keep(self, names: set[str], protected: frozenset[Path]) -> bool:
+        if not self.modules or not (self.files or self.vlibs):
+            return True
+        if not protected.isdisjoint(self.files) or not protected.isdisjoint(self.vlibs):
+            return True
+        return bool(self.matches(names))
+
+    def matches(self, names: set[str]) -> set[str]:
+        matched = names.intersection(self.modules)
+        patterns = [p for p in self.modules if any(c in p for c in "*?[")]
+        if patterns:
+            for name in names - matched:
+                if any(fnmatchcase(name, pattern) for pattern in patterns):
+                    matched.add(name)
+        return matched
+
+
+@dataclass(frozen=True)
 class _TargetOverride:
     component: str
     requested_by: str
@@ -114,6 +139,7 @@ class SourceList:
     _skipped_omission_roots: frozenset[Path] = field(
         kw_only=True, default_factory=frozenset, repr=False
     )
+    _model_groups: tuple[_ModelGroup, ...] = field(default=(), repr=False, kw_only=True)
     _protected_inputs: frozenset[Path] = field(default_factory=frozenset, repr=False, kw_only=True)
     _library_owners: tuple[tuple[Path, Ref], ...] = field(default=(), repr=False, compare=False)
     _bench_tops: tuple[str, ...] = field(default=(), repr=False, compare=False, kw_only=True)
@@ -202,14 +228,7 @@ class SourceList:
         return tuple(path for path in self.incdirs if not self._skipped_by_pyslang(path))
 
     def _matched_blackboxes(self, names: set[str]) -> set[str]:
-        """Match explicit names in bulk before checking the remaining names against globs."""
-        allowed = names.intersection(self.blackboxes)
-        patterns = [p for p in self.blackboxes if any(c in p for c in "*?[")]
-        if patterns:
-            for name in names - allowed:
-                if any(fnmatchcase(name, pattern) for pattern in patterns):
-                    allowed.add(name)
-        return allowed
+        return _ModelGroup(self.blackboxes).matches(names)
 
     @property
     def _has_selected_tops(self) -> bool:

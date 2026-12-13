@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 class Decisions:
     report: SingleUnitReport | None = None
     checked: bool = False
+    trimmed_models: bool = False
     timings: dict[str, float] = field(default_factory=dict)
     packages_before: int | None = None
     package_moves: list[dict[str, object]] = field(default_factory=list)
@@ -51,8 +52,10 @@ class Decisions:
         elif "narrowing" in self.timings and self.report and not self.report.unused_skipped_reason:
             status = "unchanged"
         result: dict[str, object] = {"status": status, "attempts": self.attempts}
-        if status == "accepted":
-            result["partial"] = not self.attempts[0]["accepted"]
+        if self.trimmed_models:
+            result.update(status="accepted", trimmed_models=True)
+        if result["status"] == "accepted":
+            result["partial"] = bool(self.attempts and not self.attempts[0]["accepted"])
         return result
 
     def record_incdirs(

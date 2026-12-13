@@ -173,9 +173,12 @@ entry. The root top still needs readable RTL. PySlang cannot check ports,
 parameters or internals of skipped modules. Keep their files out of textual
 includes and ordinary library search paths.
 
-Narrowing retains the leaf models and their component's include directories.
-Ordinary RTL in the same component can still be removed. Use this flag only
-for models that do not depend on other RTL. Choose one flag per File Set.
+With `narrow: true`, Vectra can remove a whole leaf File Set when none of
+its declared modules are needed. List **every** module the set provides.
+One matching name retains all its files and libraries. Use separate File Sets
+for independently removable memory families. Omit `modules` to always keep a set.
+Vectra keeps the component's include directories and can still narrow ordinary
+RTL. Choose one flag per File Set. Use `blackbox` only for self-contained models.
 
 ### Encrypted models
 
