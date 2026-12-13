@@ -202,14 +202,15 @@ def _discover_incdirs(selections: Mapping[Ref, _SourceSelection]) -> dict[Ref, t
 def _protected_inputs(
     resolved: Mapping[Ref, SourceList], discovered: Mapping[Ref, tuple[Path, ...]]
 ) -> frozenset[Path]:
-    """Tool-only models may depend on any input of their own component."""
+    """Encrypted models may depend on any input of their own component."""
     protected: set[Path] = set()
     for ref, block in resolved.items():
-        if block.tool_only_vlibs:
+        if block._has_encrypted_inputs:
             log.info(
-                "Keeping all inputs of %s (tool-only libraries skipped by PySlang: %d)",
+                "Keeping all inputs of %s (skipped by PySlang: encrypted files=%d, libraries=%d)",
                 ref,
-                len(block.tool_only_vlibs),
+                len(block.encrypted_files),
+                len(block.encrypted_vlibs),
             )
             protected.update(block.files, block.vlibs, block.incdirs, discovered.get(ref, ()))
     return frozenset(protected)
@@ -246,7 +247,8 @@ def _merge_sources(
         macros=macros,
         tops=resolved[root].tops,
         vlibs=tuple(libraries),
-        tool_only_vlibs=tuple(dict.fromkeys(p for block in blocks for p in block.tool_only_vlibs)),
+        encrypted_files=tuple(dict.fromkeys(p for block in blocks for p in block.encrypted_files)),
+        encrypted_vlibs=tuple(dict.fromkeys(p for block in blocks for p in block.encrypted_vlibs)),
         blackboxes=tuple(dict.fromkeys(name for block in blocks for name in block.blackboxes)),
         excluded_files=tuple(excluded),
         _omitted_filesets=tuple(item for block in blocks for item in block._omitted_filesets),
@@ -443,6 +445,7 @@ class _SourceSelection:
         log.debug("Preparing source variables for %s", ref)
         paths = self.paths
         inputs = self._inputs(paths, ref, options, context)
+        encrypted = [item for item in inputs.values() if item.encrypted]
         files = tuple(dict.fromkeys(file for item in inputs.values() for file in item.files))
         return SourceList(
             files=files,
@@ -452,10 +455,9 @@ class _SourceSelection:
             defines=tuple(self.configuration.definition.defines),
             tops=self._tops(inputs),
             vlibs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.vlibs)),
-            tool_only_vlibs=tuple(
-                dict.fromkeys(p for item in inputs.values() for p in item.tool_only_vlibs)
-            ),
-            blackboxes=tuple(dict.fromkeys(n for item in inputs.values() for n in item.blackboxes)),
+            encrypted_files=tuple(dict.fromkeys(p for item in encrypted for p in item.files)),
+            encrypted_vlibs=tuple(dict.fromkeys(p for item in encrypted for p in item.vlibs)),
+            blackboxes=tuple(dict.fromkeys(n for item in encrypted for n in item.modules)),
             excluded_files=tuple(path for item in inputs.values() for path in item.excluded_files),
             _order=tuple(
                 SourceOrderBlock(item.files, ref, self.configuration.name, name, item.add)

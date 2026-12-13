@@ -94,15 +94,8 @@
         },
         "vlibs": {
           "items": {
-            "anyOf": [
-              {
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "$ref": "#/$defs/ToolLibrary"
-              }
-            ]
+            "minLength": 1,
+            "type": "string"
           },
           "title": "Vlibs",
           "type": "array"
@@ -149,17 +142,25 @@
         },
         "vlibs": {
           "items": {
-            "anyOf": [
-              {
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "$ref": "#/$defs/ToolLibrary"
-              }
-            ]
+            "minLength": 1,
+            "type": "string"
           },
           "title": "Vlibs",
+          "type": "array"
+        },
+        "encrypted": {
+          "default": false,
+          "description": "Pass these sources and Verilog libraries only to the EDA tool.",
+          "title": "Encrypted",
+          "type": "boolean"
+        },
+        "modules": {
+          "description": "Additional module names provided by encrypted models.",
+          "items": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Modules",
           "type": "array"
         },
         "select": {
@@ -242,30 +243,6 @@
         }
       },
       "title": "Target",
-      "type": "object"
-    },
-    "ToolLibrary": {
-      "additionalProperties": false,
-      "description": "Pass a library file or directory to the EDA tool without parsing it in PySlang.",
-      "properties": {
-        "tool_only": {
-          "minLength": 1,
-          "title": "Tool Only",
-          "type": "string"
-        },
-        "modules": {
-          "items": {
-            "minLength": 1,
-            "type": "string"
-          },
-          "title": "Modules",
-          "type": "array"
-        }
-      },
-      "required": [
-        "tool_only"
-      ],
-      "title": "ToolLibrary",
       "type": "object"
     }
   },

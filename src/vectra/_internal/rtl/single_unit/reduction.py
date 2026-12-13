@@ -513,7 +513,7 @@ def _unused_incdirs(compiled: CompiledInputs) -> tuple[Path, ...]:
     roots.update(protected)
     if trace := decisions.get():
         trace.record_incdirs(omitted.directories, roots, omitted.roots)
-        trace.incdir_usage.update(dict.fromkeys(map(str, protected), "tool_only_component"))
+        trace.incdir_usage.update(dict.fromkeys(map(str, protected), "encrypted_component"))
     if None in roots:
         log.debug("Keeping all include directories because a header origin is uncertain")
         return ()
@@ -524,12 +524,12 @@ def _unused_inputs(
     sources: SourceList, compiled: CompiledInputs
 ) -> tuple[SingleUnitReport, set[Path]]:
     protected = sources._protected_inputs
-    if sources.tool_only_vlibs and not protected:
+    if sources._has_encrypted_inputs and not protected:
         # A standalone SourceList has no component boundaries.
-        return SingleUnitReport(unused_skipped_reason="tool_only_vlibs"), set()
+        return SingleUnitReport(unused_skipped_reason="encrypted_inputs"), set()
     loaded, candidates = _unused_paths(compiled)
     candidates.difference_update(protected)
-    files = {path: path.resolve() for path in sources.files}
+    files = {path: path.resolve() for path in sources._analysis_files}
     libraries = {path: path.resolve() for path in sources._analysis_vlibs}
     # Slang may label a file found via -y as a design input. Only paths that
     # were not passed directly (as sources or -v) prove a search directory was used.

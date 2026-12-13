@@ -33,15 +33,20 @@ def _invoke(
     *,
     command: str = "check-single-unit",
     settings: str = "",
-    fileset: str = "add: [.]",
+    filesets: dict[str, object] | None = None,
 ) -> Result:
     catalog = Catalog(configured_home(root / "conan"))
     recipe = write_rtl_recipe(root / "project", Ref("demo.feedback/1.0"))
+    filesets = filesets or {"rtl": {"add": ["."]}}
     write_files(
         recipe.parent,
         {
-            "sources.yaml": f"filesets:\n  rtl: {{{fileset}}}\n"
-            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
+            "sources.yaml": yaml.safe_dump(
+                {
+                    "filesets": filesets,
+                    "targets": {"default": {"filesets": list(filesets), "tops": ["top"]}},
+                }
+            ),
             "top.sv": rtl,
         },
     )
@@ -89,7 +94,7 @@ def test_compile_inputs_reports_a_failed_write_once(tmp_path: Path) -> None:
 
 def test_unwritable_directory_preserves_resolution_error(tmp_path: Path) -> None:
     (tmp_path / "reports").write_text("blocked")
-    result = _invoke(tmp_path, "module top; endmodule\n", fileset="add: [missing.sv]")
+    result = _invoke(tmp_path, "module top; endmodule\n", filesets={"rtl": {"add": ["missing.sv"]}})
     assert "Missing source path" in result.stderr and "missing.sv" in result.stderr
     assert result.exit_code == 1
     assert "Cannot write RTL report" in result.stderr
@@ -155,14 +160,14 @@ def test_category_history_preserves_partial_success_after_rejected_library(
             "inc/spare.vh": "`define SPARE\n",
         },
     )
-    fileset = "add: ['*.sv'], vlibs: [broken_lib.v]"
+    fileset = {"add": ["*.sv"], "vlibs": ["broken_lib.v"]}
     if include_directory:
-        fileset += ", incdirs: [inc]"
+        fileset["incdirs"] = ["inc"]
     result = _invoke(
         tmp_path,
         "module top; endmodule\n",
         command="compile-inputs",
-        fileset=fileset,
+        filesets={"rtl": fileset},
         settings="narrow: true\n",
     )
     assert result.exit_code == 0, result.stderr
@@ -248,18 +253,34 @@ def test_conan_url_redaction_in_console_and_log(tmp_path: Path, level: str) -> N
     assert log.read_text() == result.stderr
 
 
-def test_tool_only_library_visible_in_tool_inputs_and_check_report(tmp_path: Path) -> None:
-    write_files(tmp_path / "project", {"cells.v": "module bad; int a = ; endmodule\n"})
+def test_encrypted_fileset_visible_in_tool_inputs_and_check_report(tmp_path: Path) -> None:
+    write_files(
+        tmp_path / "project",
+        {"cells.v": "module bad; int a = ; endmodule\n", "bundle.v": "invalid"},
+    )
     result = _invoke(
         tmp_path,
         "module top; vendor_cell m(); endmodule\n",
-        fileset="add: [top.sv], vlibs: [{tool_only: cells.v, modules: [vendor_cell]}]",
+        filesets={
+            "rtl": {"add": ["top.sv"]},
+            "cells": {
+                "encrypted": True,
+                "modules": ["vendor_cell"],
+                "add": ["cells.v"],
+                "vlibs": ["bundle.v"],
+            },
+        },
         settings="log_level: status\n",
     )
     assert result.exit_code == 0, result.stderr
-    assert "tool-only libraries skipped by PySlang: 1" in result.stderr
+    assert "skipped by PySlang: encrypted files=1, libraries=1" in result.stderr
     report = yaml.safe_load((tmp_path / "reports/single-unit.yaml").read_text())
     inputs = yaml.safe_load((tmp_path / "reports/compile-inputs.yaml").read_text())
     assert report["suppressed_modules"] == {"vendor_cell": "blackbox"}
-    assert report["tool_only_vlibs"] == inputs["tool_only_vlibs"] == inputs["vlibs"]
-    assert inputs["vlibs"] == [str(tmp_path / "project/cells.v")]
+    assert report["encrypted_vlibs"] == inputs["encrypted_vlibs"] == inputs["vlibs"]
+    assert inputs["vlibs"] == [str(tmp_path / "project/bundle.v")]
+    assert (
+        report["encrypted_files"]
+        == inputs["encrypted_files"]
+        == [str(tmp_path / "project/cells.v")]
+    )

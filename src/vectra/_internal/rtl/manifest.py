@@ -6,7 +6,7 @@ import logging
 import re
 from collections.abc import Callable, Iterable, Mapping, Set
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from functools import cached_property
 from glob import escape
@@ -43,15 +43,6 @@ _DEPENDENCY_MODES = {
 }
 
 
-class ToolLibrary(BaseModel):
-    """Pass a library file or directory to the EDA tool without parsing it in PySlang."""
-
-    model_config = ConfigDict(extra="forbid", strict=True)
-
-    tool_only: Name
-    modules: list[TopName] = Field(default_factory=list)
-
-
 class FileSelection(BaseModel):
     """Files and search paths contributed by a File Set or a matched selector."""
 
@@ -60,7 +51,7 @@ class FileSelection(BaseModel):
     add: list[Name] = Field(default_factory=list)
     exclude: list[Name] = Field(default_factory=list)
     incdirs: list[Name] | None = None
-    vlibs: list[Name | ToolLibrary] = Field(default_factory=list)
+    vlibs: list[Name] = Field(default_factory=list)
 
 
 class SelectorCases(BaseModel):
@@ -98,6 +89,12 @@ def _selector_key(selector: Selector) -> tuple[str, str]:
 class FileSet(FileSelection):
     """A named group of source files with optional configuration alternatives."""
 
+    encrypted: bool = Field(
+        default=False, description="Pass these sources and Verilog libraries only to the EDA tool."
+    )
+    modules: list[TopName] = Field(
+        default_factory=list, description="Additional module names provided by encrypted models."
+    )
     select: list[Selector] = Field(default_factory=list)
     discover_tops: bool | None = Field(
         default=None,
@@ -106,6 +103,8 @@ class FileSet(FileSelection):
 
     @model_validator(mode="after")
     def _check_select(self) -> Self:
+        if not self.encrypted and self.modules:
+            raise ValueError("modules requires encrypted: true")
         seen: set[tuple[str, str]] = set()
         for selector in self.select:
             kind, field = _selector_key(selector)
@@ -217,6 +216,8 @@ class SourcesManifest(BaseModel):
 
     def discovers_tops(self, name: str) -> bool:
         definition = self.filesets.get(name)
+        if definition is not None and definition.encrypted:
+            return False
         if definition is not None and definition.discover_tops is not None:
             return definition.discover_tops
         return name == "testbench"
@@ -255,8 +256,8 @@ class FileInputs:
     vlibs: tuple[Path, ...]
     add: tuple[str, ...]
     excluded_files: tuple[Path, ...] = ()
-    tool_only_vlibs: tuple[Path, ...] = ()
-    blackboxes: tuple[str, ...] = ()
+    encrypted: bool = False
+    modules: tuple[str, ...] = ()
 
 
 def resolve_fileset(
@@ -279,19 +280,19 @@ def resolve_fileset(
     files = tuple(dict.fromkeys(_source_files(paths, additions, excluded)))
     include_lists = [item.incdirs for item in selected if item.incdirs is not None]
     incdirs = _include_dirs(paths, (path for group in include_lists for path in group))
-    libraries = _libraries(paths, selected, excluded)
+    entries = tuple(paths.matches(entry for item in selected for entry in item.vlibs))
+    libraries = tuple(dict.fromkeys(_library_paths(paths, entries, excluded)))
     omitted: tuple[Path, ...] = ()
-    if excluded:
-        removed = _excluded_files(paths, additions, libraries.entries, excluded)
-        omitted = tuple(dict.fromkeys(removed))
+    if excluded and not definition.encrypted:
+        omitted = tuple(dict.fromkeys(_excluded_files(paths, additions, entries, excluded)))
     return FileInputs(
         files,
         incdirs,
-        tuple(libraries.paths),
+        libraries,
         add,
         omitted,
-        tool_only_vlibs=tuple(libraries.tool_only),
-        blackboxes=tuple(libraries.modules),
+        encrypted=definition.encrypted,
+        modules=tuple(definition.modules) if files or libraries else (),
     )
 
 
@@ -299,6 +300,8 @@ def unselected_inputs(
     paths: SourcePaths, definition: FileSet, cases: tuple[FileSelection, ...]
 ) -> tuple[Path, ...]:
     """Collect declarations that may explain intentionally missing modules."""
+    if definition.encrypted:
+        return ()
     selected = (definition, *cases)
     excluded = frozenset(
         Path(abspath(match.path))
@@ -308,13 +311,7 @@ def unselected_inputs(
     )
     additions = tuple(
         _available_matches(
-            paths,
-            (
-                entry
-                for item in selected
-                for entry in (*item.add, *item.vlibs)
-                if isinstance(entry, str)
-            ),
+            paths, (entry for item in selected for entry in (*item.add, *item.vlibs))
         )
     )
     files = []
@@ -336,36 +333,6 @@ def _include_dirs(paths: SourcePaths, entries: Iterable[str]) -> tuple[Path, ...
     if any(not path.is_dir() for path in directories):
         raise InvalidPackage(f"Include paths must be directories in {paths.root}")
     return directories
-
-
-@dataclass
-class _Libraries:
-    paths: dict[Path, None] = field(default_factory=dict)
-    tool_only: dict[Path, None] = field(default_factory=dict)
-    modules: dict[str, None] = field(default_factory=dict)
-    entries: list[_PathMatch] = field(default_factory=list)
-
-
-def _libraries(
-    paths: SourcePaths, selected: tuple[FileSelection, ...], excluded: Set[Path]
-) -> _Libraries:
-    result = _Libraries()
-    for entry in chain.from_iterable(item.vlibs for item in selected):
-        template = entry if isinstance(entry, str) else entry.tool_only
-        matches = tuple(paths.matches((template,)))
-        kept = tuple(_library_paths(paths, matches, excluded))
-        result.paths.update(dict.fromkeys(kept))
-        if isinstance(entry, str):
-            result.entries.extend(matches)
-        elif kept:
-            if entry.modules and len(kept) != len(matches):
-                raise InvalidPackage(
-                    f"Partial exclusion of tool-only library {template!r}. "
-                    "Declare modules per file to avoid hiding missing definitions."
-                )
-            result.tool_only.update(dict.fromkeys(kept))
-            result.modules.update(dict.fromkeys(entry.modules))
-    return result
 
 
 def _library_paths(

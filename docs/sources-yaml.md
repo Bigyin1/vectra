@@ -115,40 +115,38 @@ from matching cases. To exclude specific library files, list files or a glob
 such as `vendor/*.v`. When a directory is passed as one entry, the EDA tool
 searches that entire directory.
 
-### Encrypted library models
+### Encrypted models
 
-Mark a file or directory as `tool_only` when only the EDA tool can read it.
+Put encrypted sources and libraries in their own File Set. The flag applies
+to all selected `add` and `vlibs` paths, including those from `select` cases.
 
 ```yaml
 filesets:
+  rtl:
+    add: [top.sv]
   cells:
-    vlibs:
-      - vendor/open.v
-      - tool_only: vendor/secure.v
-        modules: [secure_cell]
-      - tool_only: vendor/encrypted_models
+    encrypted: true
+    add: [vendor/secure.sv]
+    vlibs: [vendor/bundle.v, vendor/models]
+    modules: [secure_cell]  # optional
 targets:
-  default: {filesets: [cells]}
+  default: {filesets: [rtl, cells], tops: [top]}
 ```
 
-The flow still receives every path in `SourceList.vlibs` in the original order
-(`-v` for files and `-y` for directories). Marked entries stay in the list
-during narrowing, even with `modules: []` or no `modules` field.
+The tool receives the original sources, library files (`-v`) and library
+directories (`-y`). Vectra expands paths without parsing encrypted models
+and omits them from PySlang. Keep the top in readable RTL. Avoid textually
+including encrypted files from readable code, since an explicit
+`` `include `` can bypass input filtering.
 
-Vectra checks paths without reading model contents. It skips marked paths
-and their descendants when building PySlang library and include search
-paths and inspecting omitted or excluded files. Keep these models out of
-`add` and Verilog `` `include `` directives. An explicit include through
-an absolute path or a parent directory can still reach a model directly.
+Use `modules` only for names the selected models actually provide. PySlang
+checks skip missing definitions for those names but cannot check their ports
+or parameters. Leaving the list empty keeps unknown-module errors visible.
+Vectra never guesses module names from filenames.
 
-Optional `modules` lists the exact module names supplied by a marked entry.
-The check tolerates missing definitions for these names only. It cannot
-check their ports or parameters. If a glob is partially excluded, list its
-files separately before assigning module names.
-
-[Narrowing](single-unit.md#narrow-a-list) assumes that hidden references
-stay within the component that owns the library. Disable narrowing if a
-protected model can reference another component.
+[Narrowing](single-unit.md#narrow-a-list) retains all inputs of the component
+that supplies encrypted models. Disable narrowing if those models reference
+other components whose inputs might otherwise be removed.
 
 ## Conan options and build context
 
@@ -289,6 +287,6 @@ declaration counts toward the input that introduced it. Source generation
 allows the tool to supply required parameters. The separate
 [validation step](single-unit.md#validate-a-list) needs parameter defaults.
 
-Use `vlibs` for instance lookup. To use a library model as a top, list
+Use `vlibs` for instance lookup. To use a readable library model as a top, list
 the file explicitly in `add` and select the name in `tops`. Vectra never
 searches `vlibs` to locate a top.

@@ -298,7 +298,7 @@ def _omitted_inputs(driver: Driver, sources: SourceList, missing: set[str]) -> _
         candidates = (
             path
             for path in sorted(pending)
-            if path.parent not in libraries and not sources._is_tool_only(path)
+            if path.parent not in libraries and not sources._is_encrypted(path)
         )
         names = _declared_modules(candidates, manager, options, result)
         for name in sorted(missing.intersection(names)):
@@ -308,7 +308,7 @@ def _omitted_inputs(driver: Driver, sources: SourceList, missing: set[str]) -> _
     # An explicitly excluded definition stays an error even if an unselected
     # File Set supplies a separate definition of the same module.
     if omitted:
-        excluded = (p for p in sources.excluded_files if not sources._is_tool_only(p))
+        excluded = (p for p in sources.excluded_files if not sources._is_encrypted(p))
         for name in _declared_modules(excluded, manager, options, result):
             omitted.pop(name, None)
     return result
@@ -485,12 +485,14 @@ def require_top(sources: SourceList) -> None:
 
 def has_inputs(sources: SourceList) -> bool:
     """Allow empty library components, but require a design file for a selected top."""
-    if sources._has_selected_tops and not sources.files:
+    if sources._has_selected_tops and not sources._analysis_files:
+        if sources.encrypted_files:
+            raise InvalidPackage("PySlang requires an unencrypted RTL source for the selected top")
         raise InvalidPackage(
             f"No RTL inputs for target {sources.target!r}. A top requires HDL sources in add. "
             "Use vlibs only for instance lookup."
         )
-    return bool(sources.files)
+    return bool(sources._analysis_files)
 
 
 def compile_sources(sources: SourceList, previous: CompiledInputs | None = None) -> CompiledInputs:
@@ -500,15 +502,15 @@ def compile_sources(sources: SourceList, previous: CompiledInputs | None = None)
     with section(
         log,
         "Compile inputs: files=%d reuse buffers=%s vlibs=%d",
-        len(sources.files),
+        len(sources._analysis_files),
         reuse,
         len(sources._analysis_vlibs),
     ):
         if reuse and previous is not None:
             compiled = _reparse(previous, sources)
         else:
-            files = _resolve_files(sources.files)
-            owners = dict(zip(files, sources.files, strict=True))
+            files = _resolve_files(sources._analysis_files)
+            owners = dict(zip(files, sources._analysis_files, strict=True))
             driver = _parse_sources(_arguments(sources, files))
             compiled = CompiledInputs(
                 driver,
@@ -547,7 +549,7 @@ def _reparse(previous: CompiledInputs, sources: SourceList) -> CompiledInputs:
     driver = previous.driver
     manager = driver.sourceManager
     start = len(manager.getAllBuffers())
-    inputs = _cached_buffers(previous, sources.files)
+    inputs = _cached_buffers(previous, sources._analysis_files)
     options = driver.createOptionBag()
     tree = SyntaxTree.fromBuffers(inputs, manager, options)
     model = Compilation(options)

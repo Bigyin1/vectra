@@ -31,8 +31,9 @@ def source_list_yaml(sources: SourceList) -> str:
         "timescale": sources.timescale,
         "tool_cwd": str(sources.tool_cwd) if sources.tool_cwd else None,
     }
-    if sources.tool_only_vlibs:
-        config["tool_only_vlibs"] = list(map(str, sources.tool_only_vlibs))
+    if sources._has_encrypted_inputs:
+        config["encrypted_files"] = list(map(str, sources.encrypted_files))
+        config["encrypted_vlibs"] = list(map(str, sources.encrypted_vlibs))
     options: str = yaml.safe_dump(config, sort_keys=False, allow_unicode=True)
     if not sources.files:
         return options + "files: []\n"

@@ -227,8 +227,8 @@ inspection.
 - Package move warnings are recorded even with quiet logging. Design warnings
   show up to `diagnostics.max_items` examples and a `design_warnings_omitted`
   count. Debug mode writes all design warnings to YAML.
-- `tool_only_vlibs` identifies the [library paths](sources-yaml.md#encrypted-library-models)
-  omitted from PySlang but retained in the tool's `vlibs`. The check lists
+- `encrypted_files` and `encrypted_vlibs` identify [encrypted models](sources-yaml.md#encrypted-models)
+  omitted from PySlang and retained in the tool inputs. The check lists
   explicitly allowed missing module names under `suppressed_modules`.
 - `unused_analysis.status` is `completed` or `skipped`. A skipped analysis
   records a reason and omits the candidate lists. A completed analysis

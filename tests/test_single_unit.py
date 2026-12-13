@@ -34,7 +34,7 @@ def _write(root: Path, name: str, text: str) -> Path:
     return path
 
 
-def test_tool_only_libraries_skip_both_driver_flags_and_keep_unknown_errors(tmp_path: Path) -> None:
+def test_encrypted_libraries_skip_both_driver_flags_and_keep_unknown_errors(tmp_path: Path) -> None:
     top = _write(tmp_path, "top.sv", "module top; secret a(); hidden b(); typo c(); endmodule")
     package = _write(tmp_path, "pkg.sv", "package pkg; endpackage")
     model = _write(tmp_path, "secret.v", "module secret; int a = ; endmodule")
@@ -45,7 +45,7 @@ def test_tool_only_libraries_skip_both_driver_flags_and_keep_unknown_errors(tmp_
         "sim",
         tops=("top",),
         vlibs=libraries,
-        tool_only_vlibs=libraries,
+        encrypted_vlibs=libraries,
         blackboxes=("secret", "hidden"),
     )
     ordered = sort_packages(sources, narrow=True)
@@ -55,11 +55,11 @@ def test_tool_only_libraries_skip_both_driver_flags_and_keep_unknown_errors(tmp_
     errors = validate_single_unit(ordered).diagnostics
     assert len(errors) == 1 and "typo" in errors[0]
     complete = replace(ordered, blackboxes=(*ordered.blackboxes, "typo"))
-    assert validate_single_unit(complete).unused_skipped_reason == "tool_only_vlibs"
+    assert validate_single_unit(complete).unused_skipped_reason == "encrypted_inputs"
     assert narrow_single_unit(complete) == complete
 
 
-def test_tool_only_tree_is_skipped_during_library_and_omission_lookups(tmp_path: Path) -> None:
+def test_encrypted_tree_is_skipped_during_library_and_omission_lookups(tmp_path: Path) -> None:
     from pyslang.syntax import SyntaxTree
 
     top = _write(tmp_path, "top.sv", "module top; secret a(); hidden b(); omitted c(); endmodule")
@@ -73,7 +73,7 @@ def test_tool_only_tree_is_skipped_during_library_and_omission_lookups(tmp_path:
         "sim",
         tops=("top",),
         vlibs=(library, model, cell.parent),
-        tool_only_vlibs=(library,),
+        encrypted_vlibs=(library,),
         excluded_files=(excluded,),
         _omitted_filesets=(_OmittedFileset(Ref("ip.top/1.0"), "models", (ordinary, model, cell)),),
     )
@@ -81,18 +81,24 @@ def test_tool_only_tree_is_skipped_during_library_and_omission_lookups(tmp_path:
         result = validate_single_unit(sources)
     assert [call.args[0] for call in reader.call_args_list] == [str(ordinary)]
     assert [item.code for item in result.issues] == ["UnknownModule", "UnknownModule"]
-    with pytest.raises(InvalidPackage, match="also selected by add"):
+    with pytest.raises(InvalidPackage, match="also selected by ordinary add"):
         replace(sources, files=(top, model))
 
 
-def test_tool_only_model_cannot_also_be_an_ordinary_input(tmp_path: Path) -> None:
+def test_encrypted_model_cannot_also_be_an_ordinary_input(tmp_path: Path) -> None:
     model = _write(tmp_path, "vendor/model.v", "")
+    with pytest.raises(InvalidPackage, match="missing from files"):
+        SourceList((), "sim", encrypted_files=(model,))
     with pytest.raises(InvalidPackage, match="missing from vlibs"):
-        SourceList((), "sim", tool_only_vlibs=(model,))
-    with pytest.raises(InvalidPackage, match="also selected by add"):
-        SourceList((model,), "sim", vlibs=(model,), tool_only_vlibs=(model,))
+        SourceList((), "sim", encrypted_vlibs=(model,))
+    with pytest.raises(InvalidPackage, match="also selected by ordinary add"):
+        SourceList((model,), "sim", vlibs=(model,), encrypted_vlibs=(model,))
     with pytest.raises(InvalidPackage, match="visible via library directory"):
-        SourceList((), "sim", vlibs=(model, model.parent), tool_only_vlibs=(model,))
+        SourceList((), "sim", vlibs=(model, model.parent), encrypted_vlibs=(model,))
+    with pytest.raises(InvalidPackage, match="visible via library directory"):
+        SourceList((model,), "sim", vlibs=(model.parent,), encrypted_files=(model,))
+    with pytest.raises(InvalidPackage, match="unencrypted RTL source"):
+        validate_single_unit(SourceList((model,), "sim", tops=("model",), encrypted_files=(model,)))
 
 
 def test_default_timescale_preserves_explicit_scales_and_errors(tmp_path: Path) -> None:
