@@ -253,6 +253,80 @@ targets:
     assert inputs["context"] == {"simulation_model": "gate"}
 
 
+@pytest.mark.parametrize("ordering", ["packages", "none"])
+def test_rtl_commands_agree_on_top_selection(tmp_path: Path, ordering: str) -> None:
+    project = tmp_path / "project"
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    recipe = write_rtl_recipe(project, Ref("ip.top/1.0"))
+    write_files(
+        project,
+        {
+            "sources.yaml": """\
+filesets:
+  rtl: {add: [wrapper.sv, top.sv], vlibs: [library]}
+  testbench: {add: [tb_wrong.sv]}
+targets:
+  default: {filesets: [rtl]}
+  sim: {filesets: [testbench]}
+  broken: {filesets: [rtl], tops: [top, typo]}
+  enabled: {filesets: [rtl], defines: [FEATURE], tops: [gated]}
+""",
+            "wrapper.sv": "module wrapper #(parameter int W = 0);\n"
+            '  if (W == 0) begin : guard $error("bad default width"); end\nendmodule\n',
+            "top.sv": "module top; wrapper #(.W(8)) child(); endmodule\n"
+            "`ifdef FEATURE\nmodule gated; endmodule\n`endif\n",
+            "library/model.v": "module model; endmodule\n",
+            "tb_wrong.sv": "module actual_tb; endmodule\n",
+        },
+    )
+    locked_recipe(catalog, recipe)
+    config = project / "vectra.yaml"
+    config.write_text(f"single_unit: {{ordering: {ordering}}}\n")
+    app = typer.Typer()
+
+    @app.callback()
+    def configure(settings: ConfigOption = None) -> None:
+        pass
+
+    add_compile_inputs_command(app, catalog_factory=lambda _: catalog)
+    add_check_single_unit_command(app, catalog_factory=lambda _: catalog)
+
+    def invoke(command: str, *args: str) -> Result:
+        return runner.invoke(
+            app, ["--config", str(config), command, "--recipe", str(recipe), *args]
+        )
+
+    library = invoke("compile-inputs")
+    assert library.exit_code == 0
+    assert yaml.safe_load(library.stdout)["tops"] == []
+    no_top = invoke("check-single-unit")
+    assert no_top.exit_code == 1
+    assert "requires a top" in no_top.stderr and "sources.yaml" in no_top.stderr
+    assert "bad default width" not in no_top.stderr
+
+    for command in ("compile-inputs", "check-single-unit"):
+        for args, name in [
+            (["typo"], "typo"),
+            (["gated"], "gated"),
+            (["model"], "model"),
+            (["-t", "broken"], "typo"),
+            (["-t", "sim"], "tb_wrong"),
+        ]:
+            result = invoke(command, *args)
+            assert result.exit_code == 1 and not result.stdout
+            assert f"No RTL declarations for '{name}'" in result.stderr
+            assert "bad default width" not in result.stderr
+            assert "Design errors" not in result.stderr
+        for args in (
+            ["top"],
+            ["-t", "enabled"],
+            ["-t", "broken", "top"],
+            ["-t", "sim", "actual_tb"],
+        ):
+            result = invoke(command, *args)
+            assert result.exit_code == 0, (result.output, result.exception)
+
+
 @pytest.mark.parametrize(
     ("valid", "excluded"),
     [(True, False), (False, False), (True, True)],

@@ -261,10 +261,13 @@ def test_single_unit_preserves_all_files_without_a_selected_top(tmp_path: Path) 
     top = _write(tmp_path, "top.sv", "module top; endmodule")
     unused = _write(tmp_path, "unused.sv", "module unused; endmodule")
     sources = SourceList((top, unused), "default")
-    assert validate_single_unit(sources) == SingleUnitReport()
+    with pytest.raises(InvalidPackage, match="requires a top"):
+        validate_single_unit(sources)
     assert narrow_single_unit(sources) == sources
     top.write_text("module top; missing x(); endmodule")
-    assert validate_single_unit(sources).diagnostics
+    assert validate_single_unit(replace(sources, tops=("top",))).diagnostics
+    with pytest.raises(InvalidPackage, match="No RTL declarations for 'typo'"):
+        validate_single_unit(replace(sources, tops=("typo",)))
 
 
 def test_single_unit_does_not_expand_a_literal_wildcard(tmp_path: Path) -> None:

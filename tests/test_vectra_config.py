@@ -210,6 +210,10 @@ def test_limits_only_shorten_displayed_errors(tmp_path: Path) -> None:
     prepared = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
     assert prepared["status"] == "prepared"
     assert prepared["diagnostics"] == unit["diagnostics"]
+    # A manually ordered library without tops needs no PySlang validation.
+    (path.parent / "sources.yaml").write_text(
+        "filesets: {rtl: {add: [.]}}\ntargets: {default: {filesets: [rtl]}}\n"
+    )
     source_list(
         catalog,
         recipe,

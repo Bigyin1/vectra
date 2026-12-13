@@ -74,12 +74,18 @@ Vectra leaves external simulator arguments to the flow.
 ## Validate a list
 
 Run [`check-single-unit`](cli.md#check-a-single-compilation-unit) for a strict
-check before narrowing. It also checks manual order. For example, `defs.sv`
+check before narrowing. Both this command and `validate_single_unit(inputs)`
+require at least one selected top. Pass a name such as `check-single-unit soc`
+if the target provides none. Libraries without tops still support source
+generation and package sorting.
+
+The check also covers manual order. For example, `defs.sv`
 must precede a file that imports `defs::*` or uses `defs::word_t`, even when
 PySlang accepts the reverse order. The command shows both locations and
 groups file-order and input problems separately from design diagnostics.
 
 In Python, `report = validate_single_unit(inputs)` checks the supplied order.
+Missing or invalid roots raise `InvalidPackage` before design diagnostics.
 Inspect `report.order_errors`, `report.design_errors`, `report.order_warnings`
 and `report.design_warnings`. `report.diagnostics` combines both error groups.
 `report.unused_files`, `report.unused_vlibs` and `report.unused_incdirs` list

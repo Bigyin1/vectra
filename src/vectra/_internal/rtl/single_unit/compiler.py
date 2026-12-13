@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from pyslang.driver import Driver
     from pyslang.syntax import SyntaxNode, SyntaxTree
 
+    from ....api.records import Ref
     from ....api.rtl import SourceList, _OmittedFileset
 
 
@@ -342,6 +343,33 @@ class CompiledInputs:
     buffers: list[BufferID]
     sources: SourceList
 
+    def validate_tops(self, root: Ref | None = None) -> None:
+        """Verify the active roots before collecting unrelated design diagnostics."""
+        local = (
+            set(self.sources.files)
+            if root is None
+            else {
+                path
+                for block in self.sources._order
+                if block.component == root
+                for path in block.files
+            }
+        )
+        active = set()
+        for instance in self.model.getRoot().topInstances:
+            location = self.location(instance.definition.location)
+            if location and location.owner in local:
+                active.add(instance.name)
+        missing = [name for name in self.sources.tops if name not in active]
+        if missing:
+            names = ", ".join(map(repr, missing))
+            component = f" of {root}" if root is not None else ""
+            raise InvalidPackage(
+                f"No RTL declarations for {names} usable as tops in target "
+                f"{self.sources.target!r}{component}. Check the selected files, defines and "
+                "parameter defaults. Tops must come from local inputs, outside vlibs."
+            )
+
     @cached_property
     def missing(self) -> set[str]:
         return {
@@ -385,6 +413,15 @@ def _resolve_files(files: tuple[Path, ...]) -> tuple[Path, ...]:
         path.resolve() if path.is_symlink() else directories[path.parent] / path.name
         for path in files
     )
+
+
+def require_top(sources: SourceList) -> None:
+    """Prevent Slang from selecting all uninstantiated modules as implicit roots."""
+    if not sources.tops:
+        raise InvalidPackage(
+            f"Single-unit validation requires a top for target {sources.target!r}. "
+            "Pass TOP to check-single-unit or set tops for this target in sources.yaml."
+        )
 
 
 def has_inputs(sources: SourceList) -> bool:

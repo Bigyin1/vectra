@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -259,7 +259,7 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
     conventionally named local testbench files if the list is omitted. An explicit
     ``None`` target raises ``InvalidPackage``. Use the same root config as for ``source_list``.
     """
-    from .._internal.rtl.inputs import resolve_sources, select_testbenches
+    from .._internal.rtl.inputs import resolve_sources
 
     if target is None:
         raise InvalidPackage("Testbench target cannot be None. Omit target to use 'sim'.")
@@ -267,17 +267,23 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
         graph = project._resolve(catalog)
         inputs = resolve_sources(
             graph,
-            None,
+            module,
             target,
             context,
             recipe=project,
             exclude_macros=False,
             config=settings,
         )
-        benches = select_testbenches(inputs, graph.root_ref, module)
+        if not inputs.tops:
+            raise InvalidPackage(f"Select a testbench top for {graph.root_ref}")
         return {
-            name: _prepare_sources(sources, settings, graph, name if len(benches) > 1 else None)
-            for name, sources in benches.items()
+            name: _prepare_sources(
+                replace(inputs, tops=(name,)),
+                settings,
+                graph,
+                name if len(inputs.tops) > 1 else None,
+            )
+            for name in inputs.tops
         }
 
 
@@ -307,12 +313,12 @@ def _prepare_sources(
 
     reports = config.reports
     if not (reports.compile_inputs or reports.dependency_tree or reports.single_unit):
-        return _prepare_single_unit(sources, config.single_unit)
+        return _prepare_single_unit(sources, config.single_unit, root=graph.root_ref)
 
     from .._internal.rtl.run_report import report_run
 
     with report_run(config, graph, sources, bench) as run:
-        run.output = _prepare_single_unit(sources, config.single_unit)
+        run.output = _prepare_single_unit(sources, config.single_unit, root=graph.root_ref)
         return run.output
 
 

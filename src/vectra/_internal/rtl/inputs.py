@@ -53,7 +53,7 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     log.debug("RTL build context for %s: %s", graph.root_ref, dict(context))
     with section(log, "Resolve RTL components for %s", graph.root_ref):
         selections, macros = _select_components(
-            graph, target, recipe=recipe, exclude_macros=exclude_macros
+            graph, target, top, recipe=recipe, exclude_macros=exclude_macros
         )
         include_cwd = config.tool_cwd.resolve() if config.tool_cwd is not None else None
         if include_cwd is not None:
@@ -72,34 +72,15 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
         len(sources.incdirs),
         len(sources.vlibs),
     )
-    if top is not None:
-        if recipe is None and _is_macro_primary(graph.record) and sources.tops != (top,):
-            fixed_top = sources.tops[0]
-            raise InvalidPackage(
-                f"Hard macro or compiled memory {graph.root_ref} fixes RTL top {fixed_top!r}"
-            )
-        sources = replace(sources, tops=(top,))
     if sources.tops:
         log.info("Selected RTL tops: %s", ", ".join(sources.tops))
     return replace(sources, timescale=config.timescale)
 
 
-def select_testbenches(
-    sources: SourceList,
-    ref: Ref,
-    module: str | None,
-) -> dict[str, SourceList]:
-    """Select one or all local testbench tops from a resolved source list."""
-    names = (module,) if module is not None else sources.tops
-    if not names:
-        raise InvalidPackage(f"Select a testbench top for {ref}")
-    log.info("Selected testbenches: %s", ", ".join(names))
-    return {name: replace(sources, tops=(name,)) for name in names}
-
-
 def _select_components(
     graph: Graph,
     target: str | None,
+    top: str | None,
     *,
     recipe: PackageRecipe | None,
     exclude_macros: bool,
@@ -119,6 +100,12 @@ def _select_components(
         if recipe is None
         else _working_sources(recipe, target)
     )
+    if top is not None:
+        if root.fixed_top is not None and root.fixed_top != top:
+            raise InvalidPackage(
+                f"Hard macro or compiled memory {graph.root_ref} fixes RTL top {root.fixed_top!r}"
+            )
+        root = replace(root, fixed_top=top)
     return _select_sources(graph, materialized, root), macros
 
 
@@ -203,9 +190,10 @@ def _resolve_components(
 
     incdirs = _include_directories(resolved.values(), selections.values() if auto_incdirs else ())
     for ref, selection in selections.items():
-        if selection.fixed_top is None and selection.configuration.definition.tops is None:
-            continue
         sources = resolved[ref]
+        # Check multiple names together before splitting a simulation into individual runs.
+        if not sources.tops or (ref == graph.root_ref and len(sources.tops) == 1):
+            continue
         sources = replace(sources, incdirs=incdirs, tool_cwd=include_cwd)
         validate_tops(sources, ref, selection.root / SOURCES_MANIFEST)
     return resolved, incdirs

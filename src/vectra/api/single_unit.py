@@ -6,7 +6,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from .._internal.rtl.run_report import timed
-from .._internal.rtl.single_unit.compiler import compile_sources, has_inputs
+from .._internal.rtl.single_unit.compiler import compile_sources, has_inputs, require_top
 from .._internal.rtl.single_unit.debug import operation
 from .._internal.rtl.single_unit.reduction import (
     SingleUnitReport,
@@ -21,6 +21,8 @@ from .rtl import SourceList, SourceOrderBlock
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from .records import Ref
 
 
 def sort_packages(sources: SourceList, *, narrow: bool = False) -> SourceList:
@@ -43,7 +45,11 @@ def _sortable_groups(sources: SourceList) -> dict[Path, int]:
     return sortable
 
 
-def _prepare_single_unit(sources: SourceList, options: SingleUnitOptions) -> SourceList:
+def _prepare_single_unit(
+    sources: SourceList, options: SingleUnitOptions, *, root: Ref | None = None
+) -> SourceList:
+    if check_report.get():
+        require_top(sources)
     if not has_inputs(sources):
         deliver_report(sources, SingleUnitReport())
         return sources
@@ -52,7 +58,7 @@ def _prepare_single_unit(sources: SourceList, options: SingleUnitOptions) -> Sou
 
         with operation("sort_packages", sources):
             sources, original, compiled = prepare_packages(sources, groups)
-    elif options.narrow or check_report.get():
+    elif options.narrow or check_report.get() or (root is not None and sources.tops):
         from .._internal.rtl.single_unit.packages import active_packages
 
         with operation("check_single_unit", sources), timed("initial_compile"):
@@ -63,6 +69,8 @@ def _prepare_single_unit(sources: SourceList, options: SingleUnitOptions) -> Sou
         from .._internal.rtl.syntax import package_names
 
         return replace(sources, package_files=tuple(p for p in sources.files if package_names(p)))
+    if root is not None and sources.tops:
+        compiled.validate_tops(root)
     return finish_check(sources, compiled, original, narrow=options.narrow)
 
 

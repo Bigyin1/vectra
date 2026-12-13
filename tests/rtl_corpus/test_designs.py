@@ -18,6 +18,7 @@ from tests.fixture_git import git_repository, git_upstream
 from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
+from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, source_list
@@ -120,7 +121,8 @@ def test_pulp_axi_rtl_corpus(
 
     # Without the bench, implicit AXI roots lack their concrete parameter types.
     design = source_list(reader, recipe, target="synth")
-    assert validate_single_unit(design).diagnostics
+    with pytest.raises(InvalidPackage, match="requires a top"):
+        validate_single_unit(design)
     files = tuple(file.name for file in design.files)
     assert len(files) == 139
     assert files.index("cf_math_pkg.sv") < files.index("fifo_v3.sv") < files.index("axi_pkg.sv")

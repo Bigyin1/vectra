@@ -233,7 +233,12 @@ ordering policy for all dependencies.
 Declare design tops in `targets.<mode>.tops`. A hard macro or compiled memory
 publishes one logical design top across the resolved `synth`, `fpga`, and
 `verif` settings. Local simulation tops can be different. Libraries can omit
-tops. Vectra validates declared tops against the selected local inputs.
+tops. A positional top replaces the target's suggestions for that run.
+Vectra checks the selected roots with PySlang even when `ordering: none`.
+A top must be active under the selected defines, belong to the root component
+and be instantiable with default parameters. A declaration included by a
+local input counts as local.
+
 Use `vlibs` for instance lookup. To use a library model as a top, list
 the file explicitly in `add` and select the name in `tops`. Vectra never
 searches `vlibs` to locate a top.

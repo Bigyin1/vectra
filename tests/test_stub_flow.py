@@ -1299,7 +1299,8 @@ def test_rtl_flow_applies_vectra_configuration(
     assert ("Reduction accepted" in result.stderr) is narrow
     assert ("Library lookup:" in result.stderr) is narrow
     if mode == "none" and not narrow:
-        assert "Running PySlang" not in result.stderr
+        assert result.stderr.count("Running PySlang") == 1
+        assert "sort_packages start" not in result.stderr
     report = yaml.safe_load(result.stdout)
     assert [Path(path).name for path in report["files"]] == expected
     assert report["single_unit"]

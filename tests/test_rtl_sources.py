@@ -86,8 +86,8 @@ def test_common_sources_include_the_full_candidate_set(project: tuple[Catalog, R
     )
     assert common.defines == ("COMMON",)
     assert common.tops == ()
-    missing = rtl.source_list(catalog, recipe, "any_top", target="synth")
-    assert "any_top" in validate_single_unit(missing).diagnostics[0]
+    with pytest.raises(InvalidPackage, match="No RTL declarations for 'any_top'"):
+        rtl.source_list(catalog, recipe, "any_top", target="synth")
     overridden = rtl.source_list(catalog, recipe, "implementation", target="synth")
     assert overridden.tops == ("implementation",)
     assert overridden.files == common.files
@@ -733,6 +733,8 @@ targets:
     with pytest.raises(InvalidPackage, match="Select a testbench top"):
         rtl.testbench_sources(catalog, recipe)
     assert tuple(rtl.testbench_sources(catalog, recipe, "clock_test")) == ("clock_test",)
+    with pytest.raises(InvalidPackage, match="No RTL declarations for 'wrong'"):
+        rtl.testbench_sources(catalog, recipe, "wrong")
     with pytest.raises(InvalidPackage, match="Testbench target cannot be None"):
         rtl.testbench_sources(catalog, recipe, "clock_test", target=None)  # type: ignore[arg-type]
 

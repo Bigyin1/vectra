@@ -19,9 +19,9 @@ if TYPE_CHECKING:
 
 def validate_tops(sources: SourceList, ref: Ref, manifest: Path) -> None:
     """Find literal design-unit declarations without running an EDA tool."""
-    missing = {top.removeprefix("\\") for top in sources.tops}
-    if not missing:
+    if not sources.tops:
         return
+    missing = {top.removeprefix("\\") for top in sources.tops}
     for name in _design_units(sources):
         missing.discard(name)
         if not missing:
@@ -29,7 +29,8 @@ def validate_tops(sources: SourceList, ref: Ref, manifest: Path) -> None:
     names = ", ".join(repr(top) for top in sources.tops if top.removeprefix("\\") in missing)
     raise InvalidPackage(
         f"No RTL declarations for {names} in the selected sources of {ref}. "
-        f"Check the selected target's tops and source paths in {source_location(manifest)}."
+        f"Check the top name and the files selected by target {sources.target!r} "
+        f"in {source_location(manifest)}."
     )
 
 

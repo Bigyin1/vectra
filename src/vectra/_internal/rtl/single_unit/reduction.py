@@ -19,6 +19,7 @@ from .compiler import (
     has_inputs,
     include_roots,
     raw_errors,
+    require_top,
     syntax_members,
 )
 from .packages import forward_references
@@ -59,13 +60,15 @@ class SingleUnitReport:
 def validate_single_unit(sources: SourceList) -> SingleUnitReport:
     """Compile the supplied files in source-list order and report unused candidates.
 
+    Require explicit roots to avoid elaborating library wrappers with default parameters.
     Filter unknown-module diagnostics for known black boxes and modules in
     unselected File Sets. Explicit exclusions may still cause compilation errors.
     """
     with debug.operation("validate_single_unit", sources):
-        if not has_inputs(sources):
-            return SingleUnitReport()
+        require_top(sources)
+        has_inputs(sources)
         compiled = compile_sources(sources)
+        compiled.validate_tops()
         return _validate(sources, compiled, tuple(forward_references(compiled)))
 
 

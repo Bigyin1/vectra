@@ -236,7 +236,16 @@ example `demo.cells/1.0 [tracks=9]`. It reads recipe metadata without
 downloading package binaries or checking out Git sources.
 
 `compile-inputs` and `check-single-unit` use the `default` target unless you pass `-t`. Supply a
-top as the positional `TOP` argument or use the selected target's tops.
+top as the positional `TOP` argument to override the selected target's tops.
+Both commands check that each selected top is active in the root component
+after preprocessing and package ordering. This also applies to manual order.
+An invalid selection stops the command before design diagnostics.
+
+`compile-inputs` can list a library with no tops. `check-single-unit` requires
+at least one top from the command line, the target's `tops` or testbench
+discovery. This prevents PySlang from treating every uninstantiated wrapper
+as a root and checking it with default parameters.
+
 The `compile-inputs` report includes the context, tops, defines, include directories,
 Verilog libraries, and files in compilation order. The stub RTL app supplies
 `eda_vendor` through its `--eda-vendor` group option. See [RTL source lists](sources-yaml.md)
