@@ -35,7 +35,7 @@ endpackage
 def test_single_unit_package_sort_follows_only_the_active_branch(tmp_path: Path) -> None:
     pytest.importorskip("pyslang")
     files = _conditional_cycle(tmp_path)
-    inputs = SourceList(files, "synth", tops=("top",), single_unit=True)
+    inputs = SourceList(files, "synth", tops=("top",))
     assert sort_packages(inputs).files == files[::-1]
 
     enabled = replace(inputs, defines=("USE_SECOND",))
@@ -105,7 +105,11 @@ targets: {default: {filesets: [rtl], tops: [top]}}
     if ordering is Ordering.PACKAGES:
         expected.insert(0, expected.pop())
     assert [path.name for path in inputs.files] == expected
-    assert "missing_cell" in validate_single_unit(inputs).diagnostics[0]
+    report = validate_single_unit(inputs)
+    assert any("missing_cell" in item for item in report.order_errors)
+    assert any("before its declaration" in item for item in report.order_errors) is (
+        ordering is Ordering.NONE
+    )
 
 
 def test_package_cycles_provide_no_recoverable_list(tmp_path: Path) -> None:
@@ -146,7 +150,7 @@ endpackage
 """,
         },
     )
-    inputs = SourceList(tuple(files.values()), "synth", tops=("top",), single_unit=True)
+    inputs = SourceList(tuple(files.values()), "synth", tops=("top",))
     assert sort_packages(inputs).files[0] == files["words.sv"]
     assert "changes active syntax" in caplog.text
 
@@ -213,7 +217,7 @@ def test_sorting_warns_on_setting_changes_even_if_the_baseline_fails(
             "words.sv": "package words; typedef int word_t; endpackage\n" + after + "\n",
         },
     )
-    inputs = SourceList(tuple(files.values()), "synth", tops=("top",), single_unit=True)
+    inputs = SourceList(tuple(files.values()), "synth", tops=("top",))
     assert sort_packages(inputs).files[0].name == "words.sv"
     assert "changed compiler settings for package words" in caplog.text
 
@@ -268,7 +272,6 @@ def test_moving_a_time_literal_across_timescales_warns(
         files,
         "synth",
         tops=("top",),
-        single_unit=True,
         _order=(SourceOrderBlock(files[:1]), SourceOrderBlock(files[1:])),
     )
     # Both orders compile, but the effective DELAY changes from 1000 to 1.
@@ -297,7 +300,6 @@ def test_included_directive_changes_package_settings(
         files,
         "synth",
         tops=("top",),
-        single_unit=True,
         incdirs=(tmp_path,),
         _order=(SourceOrderBlock(files),),
     )
@@ -320,7 +322,6 @@ def test_directive_before_the_region_does_not_prevent_local_sorting(tmp_path: Pa
         files,
         "synth",
         tops=("top",),
-        single_unit=True,
         _order=(SourceOrderBlock(files[:1]), SourceOrderBlock(files[1:])),
     )
     result = sort_packages(inputs)
@@ -344,9 +345,7 @@ def test_sort_keeps_late_macros_in_place(tmp_path: Path, declaration: str) -> No
         },
     )
     files = tuple(paths.values())
-    inputs = SourceList(
-        files, "synth", tops=("top",), single_unit=True, _order=(SourceOrderBlock(files),)
-    )
+    inputs = SourceList(files, "synth", tops=("top",), _order=(SourceOrderBlock(files),))
     ordered = sort_packages(inputs)
     assert ordered.files == inputs.files
     assert validate_single_unit(ordered).diagnostics
@@ -360,7 +359,7 @@ def test_unrelated_pragma_does_not_block_package_sorting(tmp_path: Path) -> None
             "words.sv": "package words; typedef int word_t; endpackage\n",
         },
     )
-    inputs = SourceList(tuple(paths.values()), "synth", tops=("top",), single_unit=True)
+    inputs = SourceList(tuple(paths.values()), "synth", tops=("top",))
     assert sort_packages(inputs).files == inputs.files[::-1]
 
 
@@ -442,3 +441,105 @@ def test_generation_warns_about_imports_across_fixed_groups_only(
     assert sort_packages(inputs).files == files
     assert "import of package 'words' before its declaration" in caplog.text
     assert "missing_cell" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "binding", ["import types::cfg;", "import types::*;", "typedef types::cfg cfg;"]
+)
+def test_scoped_class_reference_does_not_create_a_package_cycle(
+    tmp_path: Path, binding: str
+) -> None:
+    files = write_files(
+        tmp_path,
+        {
+            "types.sv": "package types; class cfg; localparam int N=3; endclass endpackage\n",
+            "words.sv": f"package words; {binding} localparam int SIZE=cfg::N; endpackage\n",
+            "cfg.sv": "package cfg; import words::*; localparam int N=SIZE; endpackage\n",
+            "top.sv": "module top; int x=cfg::N; endmodule\n",
+        },
+    )
+    inputs = SourceList(tuple(files.values()), "sim", tops=("top",))
+    ordered = sort_packages(inputs)
+    assert ordered.files == inputs.files
+    assert not validate_single_unit(ordered).diagnostics
+
+
+def test_imported_class_in_a_module_does_not_require_a_later_package(tmp_path: Path) -> None:
+    files = write_files(
+        tmp_path,
+        {
+            "types.sv": "package types; class cfg; localparam int N=3; endclass endpackage\n",
+            "top.sv": "module top; import types::cfg; int x=cfg::N; endmodule\n",
+            "cfg.sv": "package cfg; localparam int N=4; endpackage\n",
+        },
+    )
+    assert not validate_single_unit(
+        SourceList(tuple(files.values()), "sim", tops=("top",))
+    ).diagnostics
+
+
+def test_changed_import_after_move_warns_without_retrying(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    files = write_files(
+        tmp_path,
+        {
+            "first.sv": "`define F\nmodule top; endmodule\n",
+            "p.sv": "package p;\n`ifndef F\nimport q::*;\n`endif\nendpackage\n",
+            "q.sv": "package q; endpackage\n",
+        },
+    )
+    result = sort_packages(SourceList(tuple(files.values()), "default", tops=("top",)))
+    assert result.files == (files["p.sv"], files["q.sv"], files["first.sv"])
+    assert any("conditional imports" in msg for msg in validate_single_unit(result).order_warnings)
+    assert "conditional imports" in caplog.text
+    assert "package 'q' before its declaration" in caplog.text
+
+
+def test_report_distinguishes_order_and_design_problems(tmp_path: Path) -> None:
+    files = write_files(
+        tmp_path,
+        {
+            "top.sv": (
+                "module top; import words::*; logic [3:0] a; logic [7:0] b; "
+                "assign a=b; int x=bad; endmodule\n"
+            ),
+            "words.sv": "package words; endpackage\n",
+        },
+    )
+    report = validate_single_unit(SourceList(tuple(files.values()), "sim", tops=("top",)))
+    assert "before its declaration" in report.order_errors[0]
+    assert "undeclared identifier 'bad'" in report.design_errors[0]
+    assert any("truncates" in item for item in report.design_warnings)
+    assert report.diagnostics == report.order_errors + report.design_errors
+
+
+def test_generated_package_inventory_uses_only_pyslang(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vectra._internal.rtl import syntax
+
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [defs.svh, lib, top.sv]}}\n"
+            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
+            "defs.svh": "`define WIDTH 4\n",
+            "lib/words.sv": "package words; typedef logic [`WIDTH-1:0] word_t; endpackage\n",
+            "lib/spare.sv": "module spare; endmodule\n",
+            "top.sv": "module top; import words::*; word_t value; endmodule\n",
+        },
+    )
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    recipe = locked_recipe(catalog, path)
+    manual = source_list(
+        catalog, recipe, config=VectraConfig(single_unit=SingleUnitOptions(ordering=Ordering.NONE))
+    )
+    monkeypatch.setattr(syntax, "package_names", lambda _: pytest.fail("redundant package scan"))
+    inputs = source_list(catalog, recipe)
+    assert inputs.files == sort_packages(manual).files
+    assert inputs.files[:2] == (root / "defs.svh", root / "lib/words.sv")
+    assert inputs.package_files == (root / "lib/words.sv",)
+    assert not validate_single_unit(inputs).diagnostics

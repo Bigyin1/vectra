@@ -18,8 +18,6 @@ from ..api.catalog import Catalog
 from ..api.config import (
     CONFIG_FILENAME,
     LogLevel,
-    Ordering,
-    SingleUnitOptions,
     VectraConfig,
     _verbosity,
 )
@@ -361,8 +359,6 @@ def add_check_single_unit_command(
             catalog = catalog_factory(ctx)
             recipe = _rtl_recipe(catalog, path)
             config = vectra_config(ctx)
-            ordering = config.single_unit.ordering if config.single_unit else Ordering.NONE
-            unit = SingleUnitOptions(ordering=ordering)
             token = check_report.set(_report_single_unit)
             try:
                 source_list(
@@ -372,15 +368,19 @@ def add_check_single_unit_command(
                     target=target,
                     context=context_factory(ctx),
                     exclude_macros=exclude_macros,
-                    config=config.model_copy(update={"single_unit": unit}),
+                    config=config,
                 )
             finally:
                 check_report.reset(token)
 
 
-def _report_single_unit(report: SingleUnitReport, warnings: tuple[str, ...]) -> None:
-    if warnings:
-        typer.echo("\n".join(warnings), err=True)
+def _report_single_unit(report: SingleUnitReport) -> None:
+    for label, warnings in (
+        ("File order and input warnings", report.order_warnings),
+        ("Design warnings", report.design_warnings),
+    ):
+        if warnings:
+            typer.echo("\n".join((label, *warnings)), err=True)
     if report.diagnostics:
         return
     typer.echo("Single-unit compilation passed")

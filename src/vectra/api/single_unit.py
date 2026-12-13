@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from .._internal.rtl.single_unit.compiler import compile_sources, has_inputs
@@ -9,6 +10,7 @@ from .._internal.rtl.single_unit.debug import operation
 from .._internal.rtl.single_unit.reduction import (
     SingleUnitReport,
     check_report,
+    deliver_report,
     finish_check,
     narrow_single_unit,
     validate_single_unit,
@@ -30,33 +32,36 @@ def sort_packages(sources: SourceList, *, narrow: bool = False) -> SourceList:
     return _prepare_single_unit(sources, SingleUnitOptions(narrow=narrow))
 
 
-def _sortable_groups(sources: SourceList, options: SingleUnitOptions) -> dict[Path, int]:
+def _sortable_groups(sources: SourceList) -> dict[Path, int]:
     """Map files to their add entry, skipping groups that cannot change."""
     groups = sources._order or (SourceOrderBlock(sources.files),)
     sortable = {}
     for index, group in enumerate(groups):
-        mode = group.ordering or options.ordering
-        if mode is Ordering.PACKAGES and len(group.files) > 1:
+        if len(group.files) > 1:
             sortable.update(dict.fromkeys(group.files, index))
     return sortable
 
 
 def _prepare_single_unit(sources: SourceList, options: SingleUnitOptions) -> SourceList:
     if not has_inputs(sources):
-        if report := check_report.get():
-            report(SingleUnitReport(), ())
+        deliver_report(sources, SingleUnitReport())
         return sources
-    if groups := _sortable_groups(sources, options):
+    if options.ordering is Ordering.PACKAGES and (groups := _sortable_groups(sources)):
         from .._internal.rtl.single_unit.packages import prepare_packages
 
         with operation("sort_packages", sources):
             sources, original, compiled = prepare_packages(sources, groups)
     elif options.narrow or check_report.get():
+        from .._internal.rtl.single_unit.packages import active_packages
+
         with operation("check_single_unit", sources):
             compiled = compile_sources(sources)
             original = None
+            sources = active_packages(sources, compiled)
     else:
-        return sources
+        from .._internal.rtl.syntax import package_names
+
+        return replace(sources, package_files=tuple(p for p in sources.files if package_names(p)))
     return finish_check(sources, compiled, original, narrow=options.narrow)
 
 

@@ -105,8 +105,9 @@ Explicit `--log-level` and `--log-file` options take precedence regardless
 of argument order. Relative paths start at the working directory.
 
 Commit `vectra.yaml` alongside `conanfile.py` to share the project's defaults.
-`--config` selects the root configuration for this run. Dependencies can
-[override ordering for their own files](single-unit.md#sort-packages-only).
+`--config` selects the root configuration for this run. Its
+[ordering policy](single-unit.md#sort-packages-only) applies to every dependency.
+Each component still declares its own `add` groups in `sources.yaml`.
 
 This example turns on detailed logs and reports for package sorting and narrowing.
 
@@ -172,10 +173,12 @@ Each call replaces the selected reports. A single call resolving multiple
 testbenches writes one set per `tb-<top>` subdirectory. Choose separate
 directories for concurrent runs.
 
-The status in `single-unit.yaml` is `passed` after a clean check,
-`prepared` when the inputs are ready without a check or with nonblocking
-diagnostics, and `skipped` for `single_unit: false`. A failed explicit check
-records `failed` and preserves the prepared list for inspection.
+Source generation records `prepared` in `single-unit.yaml`, even when
+PySlang produced no diagnostics. Only a successful `check-single-unit`
+records `passed`. A failed check records `failed` and preserves the list for
+inspection. The report separates `order_errors`, `design_errors`,
+`order_warnings` and `design_warnings`. It lists unused candidates in
+`unused_files` and `unused_vlibs` when available.
 When ordering itself fails, `compile-inputs.yaml` instead contains a failed
 status and diagnostics. Failures before input resolution completes, such
 as a missing Conan dependency, leave previous reports untouched. Check
@@ -231,9 +234,9 @@ candidates to stdout on success. Diagnostics go to stderr in separate groups.
 - **Design** covers issues such as assignment width and type mismatches.
 
 Warnings alone return status 0. Errors in either group return status 1.
-The CLI checks package declaration order beyond the compiler diagnostics
-returned by `validate_single_unit`. Register `add_check_single_unit_command` in any
-Typer flow. See [validation rules](single-unit.md#validate-a-list) for
+`validate_single_unit(inputs)` and the CLI both check package declaration order
+and group diagnostics by category. Register `add_check_single_unit_command` in
+any Typer flow. See [validation rules](single-unit.md#validate-a-list) for
 intentional omissions and package ordering.
 
 Use `--help` on any command for its usage. The stub team CLIs expose Typer's

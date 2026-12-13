@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from tests.fixture_git import write_files
-from tests.helpers import locked_recipe, write_rtl_recipe
+from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, source_list
@@ -40,7 +40,7 @@ targets:
 """
     write_files(root, {**files, "sources.yaml": manifest})
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    return source_list(catalog, locked_recipe(catalog, path), target="synth", single_unit=True)
+    return source_list(catalog, locked_recipe(catalog, path), target="synth", config=MANUAL_ORDER)
 
 
 def test_order_puts_package_before_active_import(tmp_path: Path) -> None:
@@ -88,7 +88,9 @@ def test_order_reports_active_syntax_change_after_package_reorder(
             "z_config.sv": "`define FEATURE\npackage config_pkg; endpackage\n",
         },
     )
-    assert not validate_single_unit(sources).diagnostics
+    report = validate_single_unit(sources)
+    assert "before its declaration" in report.order_errors[0]
+    assert not report.design_errors
 
     assert sort_packages(sources).files == sources.files[::-1]
     assert "changes active syntax" in caplog.text

@@ -1241,7 +1241,6 @@ targets:
 @pytest.mark.parametrize(
     ("unit", "expected"),
     [
-        (("off", False), ["spare.sv", "top.sv"]),
         (("none", False), ["types.svh", "spare.sv", "top.sv"]),
         (("packages", False), ["types.svh", "spare.sv", "top.sv"]),
         (("none", True), ["types.svh", "top.sv"]),
@@ -1257,26 +1256,21 @@ def test_rtl_flow_applies_vectra_configuration(
     expected: list[str],
 ) -> None:
     mode, narrow = unit
-    if mode != "off":
-        pytest.importorskip("pyslang")
+    pytest.importorskip("pyslang")
     home = configured_home(tmp_path / "conan")
     project = tmp_path / "project"
     recipe = write_rtl_recipe(project, Ref("demo.configured/1.0"))
-    rtl = {"add": ["rtl"]}
-    if mode in {"none", "packages"}:
-        rtl = {
-            "add": ["rtl/types.svh", "rtl"],
-            "incdirs": ["rtl/include"],
-        }
-        if mode == "packages":
-            rtl["add"] = ["rtl/*.sv*"]
+    rtl = {
+        "add": ["rtl/*.sv*"] if mode == "packages" else ["rtl/types.svh", "rtl"],
+        "incdirs": ["rtl/include"],
+    }
     write_files(
         project,
         {
             "vectra.yaml": yaml.safe_dump(
                 {
                     "log_level": "debug",
-                    "single_unit": False if mode == "off" else {"ordering": mode, "narrow": narrow},
+                    "single_unit": {"ordering": mode, "narrow": narrow},
                 }
             ),
             "sources.yaml": yaml.safe_dump(
@@ -1308,7 +1302,7 @@ def test_rtl_flow_applies_vectra_configuration(
         assert "Running PySlang" not in result.stderr
     report = yaml.safe_load(result.stdout)
     assert [Path(path).name for path in report["files"]] == expected
-    assert report.get("single_unit", False) is (mode != "off")
+    assert report["single_unit"]
 
     result = CliRunner().invoke(
         stub_clis["rtl"],
@@ -1375,7 +1369,7 @@ def test_separate_check_reports_errors_while_lint_receives_sorted_inputs(
     assert not checked.stdout
 
 
-@pytest.mark.parametrize("ordering", ["none", "packages", "off"])
+@pytest.mark.parametrize("ordering", ["none", "packages"])
 def test_explicit_report_compiles_an_ordered_list_once(
     ordering: str, stub_clis: dict[str, Typer], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1385,7 +1379,7 @@ def test_explicit_report_compiles_an_ordered_list_once(
     recipe = materialize("scoped-port", project)
     locked_recipe(Catalog(home), recipe)
     monkeypatch.chdir(project)
-    settings = "false" if ordering == "off" else f"{{ordering: {ordering}}}"
+    settings = f"{{ordering: {ordering}}}"
     write_files(
         project,
         {

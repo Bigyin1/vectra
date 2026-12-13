@@ -239,7 +239,6 @@ def resolve_fileset(
     cases: tuple[FileSelection, ...],
     *,
     name: str = "rtl",
-    single_unit: bool = False,
 ) -> FileInputs:
     """Expand declared additions and apply exclusions in declaration order."""
     selected = (definition, *cases)
@@ -258,7 +257,7 @@ def resolve_fileset(
     library_entries = tuple(paths.matches(entry for item in selected for entry in item.vlibs))
     libraries = tuple(dict.fromkeys(_library_paths(paths, library_entries, excluded)))
     omitted: tuple[Path, ...] = ()
-    if single_unit and excluded:
+    if excluded:
         entries = tuple(chain.from_iterable(additions))
         omitted = tuple(dict.fromkeys(_excluded_files(paths, entries, library_entries, excluded)))
     return FileInputs(groups, incdirs, libraries, omitted)

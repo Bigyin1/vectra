@@ -3,9 +3,12 @@
 from pathlib import Path
 
 import pytest
+import typer
+import yaml  # type: ignore[import-untyped]
+from typer.testing import CliRunner
 
 from tests.fixture_git import git_repository, git_upstream, write_files
-from tests.helpers import locked_recipe, write_rtl_recipe
+from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
 from vectra.api.records import Ref
@@ -14,6 +17,7 @@ from vectra.api.single_unit import sort_packages, validate_single_unit
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
+from vectra.tools.cli import ConfigOption, add_check_single_unit_command, add_compile_inputs_command
 
 _FILES = "filesets: {rtl: {add: ['*.sv']}}\ntargets: {default: {filesets: [rtl]}}\n"
 _LIB = '    requires_packages = ("ip.library/1.0",)\n'
@@ -33,7 +37,7 @@ def _workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Catalog:
 
 
 @pytest.mark.parametrize("root_mode", ["none", "packages"])
-def test_dependency_sorts_only_its_own_packages(
+def test_root_controls_package_order_for_all_components(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, root_mode: str
 ) -> None:
     library = tmp_path / "library"
@@ -52,19 +56,24 @@ def test_dependency_sorts_only_its_own_packages(
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
     recipe = locked_recipe(catalog, path)
     config = VectraConfig.model_validate({"single_unit": {"ordering": root_mode}})
-    expected = (library / "width.sv", library / "leaf.sv", root / "top.sv")
+    sorted_files = (library / "width.sv", library / "leaf.sv", root / "top.sv")
+    expected = (
+        sorted_files
+        if root_mode == "packages"
+        else (library / "leaf.sv", library / "width.sv", root / "top.sv")
+    )
     assert source_list(catalog, recipe, "top", config=config).files == expected
-    raw = source_list(catalog, recipe, "top", single_unit=True)
-    assert sort_packages(raw).files == expected
+    raw = source_list(catalog, recipe, "top", config=MANUAL_ORDER)
+    assert sort_packages(raw).files == sorted_files
     (root / "top.sv").write_text("module top; leaf dut(); logic [`ROOT_WIDTH:0] a; endmodule\n")
     (root / "width.sv").write_text("`define ROOT_WIDTH 3\n")
     resolved = source_list(catalog, recipe, "top", config=config)
     assert resolved.files == (*expected, root / "width.sv")
-    assert "ROOT_WIDTH" in validate_single_unit(resolved).diagnostics[0]
+    assert any("ROOT_WIDTH" in msg for msg in validate_single_unit(resolved).diagnostics)
 
 
-@pytest.mark.parametrize("local_mode", ["{ordering: none}", "false"])
-def test_dependency_can_keep_its_declared_order(
+@pytest.mark.parametrize("local_mode", ["{ordering: none}", "not-a-valid-config"])
+def test_root_packages_ignores_dependency_configuration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, local_mode: str
 ) -> None:
     library = tmp_path / "library"
@@ -84,12 +93,10 @@ def test_dependency_can_keep_its_declared_order(
     recipe = locked_recipe(catalog, path)
     config = VectraConfig()
     leaf, words, top = library / "leaf.sv", library / "words.sv", root / "top.sv"
-    assert source_list(catalog, recipe, "top", config=config).files == (leaf, words, top)
-    (library / "vectra.yaml").write_text("single_unit: {ordering: packages}\n")
     assert source_list(catalog, recipe, "top", config=config).files == (words, leaf, top)
 
 
-def test_transitive_inheritance_uses_root_and_keeps_package_only_block(
+def test_manual_root_preserves_every_transitive_group(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
@@ -130,9 +137,9 @@ def test_transitive_inheritance_uses_root_and_keeps_package_only_block(
     assert result.files == (
         library / "leaf.sv",
         library / "width.sv",
-        middle / "words.sv",
         middle / "middle.sv",
         middle / "option.sv",
+        middle / "words.sv",
         root / "top.sv",
     )
     assert not result.incdirs
@@ -142,7 +149,7 @@ def test_transitive_inheritance_uses_root_and_keeps_package_only_block(
 
 @pytest.mark.conan_remote
 @pytest.mark.parametrize("checkout", [True, False])
-def test_published_dependency_keeps_its_ordering(
+def test_root_controls_published_dependency_ordering(
     catalog: Catalog, conan_server: LocalServer, tmp_path: Path, *, checkout: bool
 ) -> None:
     library = tmp_path / "library"
@@ -164,11 +171,70 @@ def test_published_dependency_keeps_its_ordering(
         git_repository(library)
         git_upstream(library, tmp_path / "library.git")
     locked_recipe(catalog, path, commit=checkout).publish(catalog)
-    (library / "vectra.yaml").write_text("single_unit: false\n")
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     root = tmp_path / "root"
     consumer = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
     config = VectraConfig.model_validate({"single_unit": {"ordering": "none"}})
     result = source_list(reader, locked_recipe(reader, consumer), "top", config=config)
-    assert [item.name for item in result.files] == ["width.sv", "leaf.sv", "top.sv"]
+    assert [item.name for item in result.files] == ["leaf.sv", "width.sv", "top.sv"]
+    assert [item.name for item in sort_packages(result).files] == ["width.sv", "leaf.sv", "top.sv"]
+
+
+def _cli(catalog: Catalog) -> typer.Typer:
+    app = typer.Typer()
+
+    @app.callback()
+    def configure(config: ConfigOption = None) -> None:
+        pass
+
+    add_compile_inputs_command(app, catalog_factory=lambda _: catalog)
+    add_check_single_unit_command(app, catalog_factory=lambda _: catalog)
+    return app
+
+
+@pytest.mark.parametrize("mode", ["packages", "none"])
+def test_check_uses_the_generated_dependency_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    write_files(
+        tmp_path / "library",
+        {
+            "sources.yaml": _FILES,
+            "vectra.yaml": "single_unit: {ordering: packages}\n",
+            "leaf.sv": _LEAF,
+            "width.sv": _WIDTHS,
+        },
+    )
+    catalog = _workspace(tmp_path, monkeypatch)
+    root = tmp_path / "root"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
+    write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
+    cfg = tmp_path / "vectra.yaml"
+    cfg.write_text(
+        f"single_unit: {{ordering: {mode}}}\n"
+        f"reports: {{single_unit: true, directory: {tmp_path}}}\n"
+    )
+    inputs = source_list(
+        catalog, locked_recipe(catalog, path), "top", config=VectraConfig.load(cfg)
+    )
+    report = validate_single_unit(inputs)
+    app = _cli(catalog)
+
+    def invoke(command: str) -> dict[str, object]:
+        result = CliRunner().invoke(
+            app, ["--config", str(cfg), command, "top", "--recipe", str(path)]
+        )
+        assert result.exit_code == int(command == "check-single-unit" and mode == "none"), (
+            result.output
+        )
+        return dict(yaml.safe_load((tmp_path / "single-unit.yaml").read_text()))
+
+    generated = invoke("compile-inputs")
+    checked = invoke("check-single-unit")
+    assert generated["status"] == "prepared"
+    assert checked["status"] == ("passed" if mode == "packages" else "failed")
+    assert generated["output_files"] == checked["output_files"] == list(map(str, inputs.files))
+    assert checked["order_errors"] == list(report.order_errors)
+    assert bool(report.order_errors) is (mode == "none")
+    assert not report.design_errors

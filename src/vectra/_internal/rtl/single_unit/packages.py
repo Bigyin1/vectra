@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import replace
+from functools import cached_property
 from itertools import groupby
 from typing import TYPE_CHECKING
 
@@ -15,14 +16,16 @@ from . import debug
 from .compiler import compile_sources, syntax_members
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Collection, Iterable, Iterator
     from pathlib import Path
 
     from pyslang import SourceLocation
+    from pyslang.ast import InstanceBodySymbol, PackageSymbol
     from pyslang.parsing import Token
     from pyslang.syntax import (
         ClassDeclarationSyntax,
         ModuleDeclarationSyntax,
+        NameSyntax,
         PackageImportItemSyntax,
         ScopedNameSyntax,
         SyntaxNode,
@@ -35,8 +38,10 @@ if TYPE_CHECKING:
 class _PackageUses:
     """Collect active package uses, ignoring names shadowed by a local class."""
 
-    def __init__(self) -> None:
-        self.uses: list[tuple[Token, str]] = []
+    def __init__(self, compiled: CompiledInputs, packages: Collection[str]) -> None:
+        self.model = compiled.model
+        self.packages = packages
+        self.uses: list[tuple[Token, NameSyntax | None]] = []
         self.classes: dict[str, set[SyntaxNode]] = defaultdict(set)
 
     def collect(self, nodes: Iterable[SyntaxNode]) -> Iterator[tuple[Token, str]]:
@@ -50,8 +55,54 @@ class _PackageUses:
                     SyntaxKind.ClassDeclaration: self.add_class,
                 }
             )
-            yield from self.uses
+            for token, qualifier in self.uses:
+                if token.valueText not in self.packages:
+                    continue
+                if qualifier is not None and self._class_name(node, qualifier):
+                    continue
+                yield token, "qualified use" if qualifier is not None else "import"
             self.uses.clear()
+
+    @cached_property
+    def _instances(self) -> dict[SyntaxNode, InstanceBodySymbol]:
+        from pyslang.ast import SymbolKind
+
+        instances: dict[SyntaxNode, InstanceBodySymbol] = {}
+
+        def record(body: InstanceBodySymbol) -> None:
+            instances.setdefault(body.syntax, body)
+
+        self.model.getRoot().visit(lookup_table={SymbolKind.InstanceBody: record})
+        return instances
+
+    def _class_name(self, member: SyntaxNode, qualifier: NameSyntax) -> bool:
+        """Resolve possible imports and typedefs at the use, before adding a package edge."""
+        from pyslang.ast import (
+            ASTContext,
+            Lookup,
+            LookupFlags,
+            LookupLocation,
+            LookupResult,
+            SymbolKind,
+            Type,
+        )
+        from pyslang.syntax import SyntaxKind
+
+        scope: PackageSymbol | InstanceBodySymbol | None
+        if member.kind == SyntaxKind.PackageDeclaration:
+            scope = self.model.getPackage(member.header.name.valueText)
+        else:
+            scope = self._instances.get(member)
+        if scope is None:
+            return False
+        # Keep lookup diagnostics local. A package name alone is not a class reference.
+        result = LookupResult()
+        context = ASTContext(scope, LookupLocation.sourceOrdered)
+        Lookup.name(qualifier, context, LookupFlags.NoUndeclaredError, result)
+        symbol = result.found
+        return (isinstance(symbol, Type) and symbol.isClass) or (
+            symbol is not None and symbol.kind == SymbolKind.GenericClassDef
+        )
 
     def add_class(self, node: ClassDeclarationSyntax) -> None:
         self.classes[node.name.valueText].add(node.parent)
@@ -60,7 +111,7 @@ class _PackageUses:
         from pyslang.syntax import SyntaxKind
 
         if node.parent.kind == SyntaxKind.PackageImportDeclaration:
-            self.uses.append((node.package, "import"))
+            self.uses.append((node.package, None))
 
     def add_scope(self, node: ScopedNameSyntax) -> None:
         from pyslang.parsing import TokenKind
@@ -78,7 +129,7 @@ class _PackageUses:
                 if parent in scopes:
                     return
                 parent = parent.parent
-        self.uses.append((token, "qualified use"))
+        self.uses.append((token, node.left))
 
 
 def _design_members(compiled: CompiledInputs) -> Iterator[SyntaxNode]:
@@ -110,7 +161,7 @@ def _early_uses(compiled: CompiledInputs) -> Iterator[tuple[Token, str, SourceLo
         for node in members
         if node.kind == SyntaxKind.PackageDeclaration
     }
-    active = _PackageUses()
+    active = _PackageUses(compiled, pending)
     for member in members:
         if member.kind == SyntaxKind.PackageDeclaration:
             pending.pop(member.header.name.valueText, None)
@@ -149,7 +200,7 @@ def _dependencies(
         node.header.name.valueText: path for path, nodes in packages.items() for node in nodes
     }
     for path, nodes in packages.items():
-        for token, use in _PackageUses().collect(nodes):
+        for token, use in _PackageUses(compiled, providers).collect(nodes):
             provider = providers.get(token.valueText)
             if provider is None or provider == path or graph.has_edge(provider, path):
                 continue
@@ -204,6 +255,12 @@ def _ordered_sources(
     )
 
 
+def active_packages(sources: SourceList, compiled: CompiledInputs) -> SourceList:
+    """Reflect declarations active in the actual order, including textual includes."""
+    active = _declarations(compiled)
+    return replace(sources, package_files=tuple(p for p in sources.files if p in active))
+
+
 def prepare_packages(
     sources: SourceList, groups: dict[Path, int]
 ) -> tuple[SourceList, CompiledInputs, CompiledInputs]:
@@ -215,7 +272,4 @@ def prepare_packages(
 
     debug.changes(sources.files, result.files)
     final = compile_sources(result, original)
-    # A moved file can enable or disable a declaration in a conditional branch.
-    active = _declarations(final)
-    result = replace(result, package_files=tuple(p for p in result.files if p in active))
-    return result, original, final
+    return active_packages(result, final), original, final

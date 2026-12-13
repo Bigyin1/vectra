@@ -84,7 +84,6 @@ def operation(name: str, sources: SourceList) -> Iterator[None]:
 def _inputs(sources: SourceList) -> None:
     with section(log, "Single-unit inputs"):
         listing("Files", sources.files)
-        listing("Package files", sources.package_files)
         listing("Include directories", sources.incdirs)
         listing("Verilog libraries", sources.vlibs)
         listing("Explicit exclusions", sources.excluded_files)

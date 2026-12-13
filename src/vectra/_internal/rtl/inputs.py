@@ -12,7 +12,6 @@ from subprocess import SubprocessError
 from typing import TYPE_CHECKING
 
 from ...api._rtl_configuration import BuildContext, RtlTarget
-from ...api.config import CONFIG_FILENAME, Ordering, VectraConfig
 from ...api.errors import InvalidPackage
 from ...api.recipes import RtlRecipe
 from ...api.records import Record, Ref
@@ -32,7 +31,6 @@ from .manifest import (
     unselected_inputs,
 )
 from .metadata import has_rtl_inputs, is_rtl_model_package, read_rtl_metadata
-from .syntax import package_names
 from .tops import discover_testbench_tops, validate_tops
 
 if TYPE_CHECKING:
@@ -49,7 +47,6 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     *,
     exclude_macros: bool,
     recipe: PackageRecipe | None = None,
-    single_unit: bool = False,
 ) -> SourceList:
     sources = _collect_sources(
         graph,
@@ -57,7 +54,6 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
         context,
         exclude_macros=exclude_macros,
         recipe=recipe,
-        single_unit=single_unit,
     )
     if top is not None:
         if recipe is None and _is_macro_primary(graph.record) and sources.tops != (top,):
@@ -71,18 +67,15 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     return sources
 
 
-def resolve_testbenches(  # noqa: PLR0913 - Separate project, tool and graph inputs.
+def resolve_testbenches(
     graph: Graph,
     recipe: PackageRecipe,
     module: str | None,
     context: BuildContext,
     *,
     target: str,
-    single_unit: bool,
 ) -> dict[str, SourceList]:
-    sources = _collect_sources(
-        graph, target, context, exclude_macros=False, recipe=recipe, single_unit=single_unit
-    )
+    sources = _collect_sources(graph, target, context, exclude_macros=False, recipe=recipe)
     names = (module,) if module is not None else sources.tops
     if not names:
         raise InvalidPackage(f"Select a testbench top for {graph.root_ref}")
@@ -90,14 +83,13 @@ def resolve_testbenches(  # noqa: PLR0913 - Separate project, tool and graph inp
     return {name: replace(sources, tops=(name,)) for name in names}
 
 
-def _collect_sources(  # noqa: PLR0913 - Separate graph, target and compiler inputs.
+def _collect_sources(
     graph: Graph,
     target: str | None,
     context: BuildContext,
     *,
     exclude_macros: bool,
     recipe: PackageRecipe | None,
-    single_unit: bool,
 ) -> SourceList:
     log.info(
         "Collecting RTL sources for %s (target %s)",
@@ -117,8 +109,8 @@ def _collect_sources(  # noqa: PLR0913 - Separate graph, target and compiler inp
     )
     with section(log, "Resolve RTL components for %s", graph.root_ref):
         selections = _select_sources(graph, materialized, root)
-        sources = _merge_sources(graph, selections, macros, context, single_unit=single_unit)
-    if single_unit and exclude_macros:
+        sources = _merge_sources(graph, selections, macros, context)
+    if exclude_macros:
         sources = replace(sources, blackboxes=_macro_blackboxes(graph, macros))
     log.info(
         "Collected RTL inputs (files=%d, include directories=%d, Verilog libraries=%d)",
@@ -194,8 +186,6 @@ def _merge_sources(
     selections: Mapping[Ref, _SourceSelection],
     macros: tuple[Ref, ...],
     context: BuildContext,
-    *,
-    single_unit: bool,
 ) -> SourceList:
     project = selections[graph.root_ref]
     resolved = {}
@@ -207,7 +197,7 @@ def _merge_sources(
             selection.configuration.name,
             ", ".join(selection.configuration.filesets),
         ):
-            sources = selection.resolve(ref, graph.options(ref), context, single_unit=single_unit)
+            sources = selection.resolve(ref, graph.options(ref), context)
             if (
                 selection.fixed_top is not None
                 or selection.configuration.definition.tops is not None
@@ -231,40 +221,21 @@ def _merge_sources(
         defines=_merge_defines({ref: block.defines for ref, block in resolved.items()}),
         macros=macros,
         tops=resolved[graph.root_ref].tops,
-        package_files=tuple(
-            dict.fromkeys(path for block in blocks for path in block.package_files)
-        ),
         vlibs=tuple(libraries),
         excluded_files=tuple(excluded),
-        single_unit=single_unit,
         _omitted_filesets=tuple(item for block in blocks for item in block._omitted_filesets),
-        _order=_merge_source_order(resolved, selections, graph.root_ref) if single_unit else (),
+        _order=_merge_source_order(blocks),
     )
 
 
-def _dependency_order(path: Path | None) -> Ordering | None:
-    if path is None or not path.is_file():
-        return None
-    options = VectraConfig.load(path).single_unit
-    if options is False:
-        return Ordering.NONE
-    if "ordering" not in options.model_fields_set:
-        return None
-    log.debug("Dependency ordering from %s: %s", source_location(path), options.ordering)
-    return options.ordering
-
-
-def _merge_source_order(
-    resolved: Mapping[Ref, SourceList], selections: Mapping[Ref, _SourceSelection], root: Ref
-) -> tuple[SourceOrderBlock, ...]:
+def _merge_source_order(sources: Iterable[SourceList]) -> tuple[SourceOrderBlock, ...]:
     seen: set[Path] = set()
     order = []
-    for ref, sources in resolved.items():
-        mode = None if ref == root else _dependency_order(selections[ref].config_path)
-        for block in sources._order:
+    for component in sources:
+        for block in component._order:
             files = tuple(path for path in block.files if path not in seen)
             if files:
-                order.append(SourceOrderBlock(files, mode))
+                order.append(SourceOrderBlock(files))
                 seen.update(files)
     return tuple(order)
 
@@ -362,8 +333,7 @@ def _declared_sources(graph: Graph, record: Record, target: str | None) -> _Sour
     else:
         root = graph.recipe_source_directory(record)
         manifest, models = SourcesManifest.load(root), ()
-    config_path = root / CONFIG_FILENAME if from_checkout else record.files.get(CONFIG_FILENAME)
-    return _SourceSelection(root, manifest, target, models, recipe, fixed_top, config_path)
+    return _SourceSelection(root, manifest, target, models, recipe, fixed_top)
 
 
 def _published_top(record: Record) -> str | None:
@@ -385,7 +355,6 @@ class _SourceSelection:
     models: tuple[Path, ...]
     recipe: RtlRecipe | None
     fixed_top: str | None = None
-    config_path: Path | None = None
 
     @cached_property
     def configuration(self) -> SelectedTarget:
@@ -425,35 +394,26 @@ class _SourceSelection:
             raise InvalidPackage(f"Source variables for {self.root} must be a mapping of strings")
         return values
 
-    def resolve(
-        self, ref: Ref, options: Mapping[str, str], context: BuildContext, *, single_unit: bool
-    ) -> SourceList:
+    def resolve(self, ref: Ref, options: Mapping[str, str], context: BuildContext) -> SourceList:
         if log.isEnabledFor(logging.DEBUG) and self.manifest.filesets:
             log.debug("Source manifest: %s", source_location(self.root / SOURCES_MANIFEST))
         log.debug("Preparing source variables for %s", ref)
         paths = SourcePaths(self.root, self._source_variables())
-        inputs = self._inputs(paths, ref, options, context, single_unit=single_unit)
+        inputs = self._inputs(paths, ref, options, context)
         files = tuple(dict.fromkeys(file for item in inputs.values() for file in item.files))
         return SourceList(
             files=files,
             target=self.configuration.name,
             context=context,
-            package_files=tuple(path for path in files if package_names(path)),
             incdirs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.incdirs)),
             defines=tuple(self.configuration.definition.defines),
             tops=self._tops(inputs),
             vlibs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.vlibs)),
             excluded_files=tuple(path for item in inputs.values() for path in item.excluded_files),
-            _order=(
-                tuple(SourceOrderBlock(group) for item in inputs.values() for group in item.groups)
-                if single_unit
-                else ()
+            _order=tuple(
+                SourceOrderBlock(group) for item in inputs.values() for group in item.groups
             ),
-            _omitted_filesets=(
-                tuple(self._unselected_filesets(paths, ref, options, context))
-                if single_unit
-                else ()
-            ),
+            _omitted_filesets=tuple(self._unselected_filesets(paths, ref, options, context)),
         )
 
     def _inputs(
@@ -462,8 +422,6 @@ class _SourceSelection:
         ref: Ref,
         options: Mapping[str, str],
         context: BuildContext,
-        *,
-        single_unit: bool,
     ) -> dict[str, FileInputs]:
         if self.models:
             models = FileSet(add=list(map(str, self.models)))
@@ -473,9 +431,7 @@ class _SourceSelection:
             with section(log, "Resolving File Set %r in %s", name, ref):
                 definition = self.manifest.filesets[name]
                 selectors = definition.selected(options, context, f"{ref}, File Set {name!r}")
-                item = resolve_fileset(
-                    paths, definition, selectors, name=name, single_unit=single_unit
-                )
+                item = resolve_fileset(paths, definition, selectors, name=name)
                 result[name] = item
                 log.debug(
                     "Files=%d exclusions=%d incdirs=%d vlibs=%d",

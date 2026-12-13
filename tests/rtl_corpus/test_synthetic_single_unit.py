@@ -8,7 +8,7 @@ from subprocess import run
 
 import pytest
 
-from tests.helpers import locked_recipe
+from tests.helpers import MANUAL_ORDER, locked_recipe
 from tests.rtl_corpus.projects import materialize, resolve
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
@@ -83,7 +83,7 @@ def test_order_nearly_separable_packet_router(tmp_path: Path) -> None:
     config = VectraConfig.load(root / "vectra.yaml")
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
-    raw = source_list(catalog, recipe, target="synth", single_unit=True)
+    raw = source_list(catalog, recipe, target="synth", config=MANUAL_ORDER)
     assert len(raw.files) == 204
     assert raw.files[0].name == "reset.svh"
 

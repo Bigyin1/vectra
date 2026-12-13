@@ -15,7 +15,7 @@ import pytest
 import yaml  # type: ignore[import-untyped]
 
 from tests.fixture_git import git_repository, git_upstream
-from tests.helpers import locked_recipe, write_rtl_recipe
+from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
 from vectra.api.recipes import RtlRecipe
@@ -162,7 +162,7 @@ def test_veer_eh1_single_unit_rtl_corpus(rtl_corpus: Path, verilator: str, tmp_p
     (project / "sources.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, write_rtl_recipe(project, Ref("chipsalliance.veer-eh1/1.8")))
-    inputs = source_list(catalog, recipe, target="sim", single_unit=True)
+    inputs = source_list(catalog, recipe, target="sim", config=MANUAL_ORDER)
 
     assert inputs.files[0] == config / "common_defines.vh"
     assert project / "design/include/veer_types.sv" in inputs.package_files

@@ -21,12 +21,13 @@ if TYPE_CHECKING:
     from ...api.config import VectraConfig
     from ...api.rtl import SourceList
     from ..dependency_graph import Graph
+    from .single_unit.reduction import SingleUnitReport
 
 
 @dataclass
 class Decisions:
-    diagnostics: tuple[str, ...] | None = None
-    order_warnings: tuple[str, ...] = ()
+    report: SingleUnitReport | None = None
+    checked: bool = False
     constraints: list[dict[str, str]] = field(default_factory=list)
     suppressed: dict[str, str] = field(default_factory=dict)
     reduction_fallback: str | None = None
@@ -69,14 +70,20 @@ class _Run:
     elapsed_ms: float = 0.0
 
     def summary(self, trace: Decisions) -> dict[str, object]:
+        report = trace.report
         data: dict[str, object] = {
             "elapsed_ms": self.elapsed_ms,
             "input_files": list(map(str, self.inputs.files)),
             "constraints": trace.constraints,
-            "order_warnings": list(trace.order_warnings),
+            "order_errors": list(report.order_errors) if report else [],
+            "design_errors": list(report.design_errors) if report else [],
+            "order_warnings": list(report.order_warnings) if report else [],
+            "design_warnings": list(report.design_warnings) if report else [],
             "suppressed_modules": trace.suppressed,
-            "diagnostics": list(self.errors or trace.diagnostics or ()),
+            "diagnostics": list(self.errors or (report.diagnostics if report else ())),
             "reduction_fallback": trace.reduction_fallback,
+            "unused_files": list(map(str, report.unused_files)) if report else [],
+            "unused_vlibs": list(map(str, report.unused_vlibs)) if report else [],
         }
         if self.output is not None:
             data.update(
@@ -106,14 +113,14 @@ def report_run(
     finally:
         if trace is not None:
             options = config.single_unit
-            status = "passed" if trace.diagnostics == () else "prepared"
+            status = "passed" if trace.checked else "prepared"
             _dump(
                 directory / "single-unit.yaml",
                 {
-                    "status": "failed" if run.errors else (status if options else "skipped"),
+                    "status": "failed" if run.errors else status,
                     "target": inputs.target,
                     "tops": list(inputs.tops),
-                    "options": options.model_dump(mode="json") if options else False,
+                    "options": options.model_dump(mode="json"),
                     **run.summary(trace),
                 },
             )

@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from tests.fixture_git import git_repository, git_upstream
-from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
+from tests.helpers import MANUAL_ORDER, locked_recipe, rtl_recipe, write_rtl_recipe
 from tests.sandbox import Sandbox
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage, NotFound
@@ -297,9 +297,9 @@ def test_single_unit_only_tracks_excluded_macro_top(
 ) -> None:
     env, project, _ = macro_project
     reader = env.new_catalog()
-    source = source_list(reader, project, "soc", exclude_macros=True, single_unit=True)
+    source = source_list(reader, project, "soc", exclude_macros=True, config=MANUAL_ORDER)
     assert source.blackboxes == ("macro",)
-    full = source_list(reader, project, "soc", single_unit=True)
+    full = source_list(reader, project, "soc", config=MANUAL_ORDER)
     assert full.blackboxes == ()
 
 

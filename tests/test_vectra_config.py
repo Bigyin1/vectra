@@ -81,7 +81,7 @@ targets:
     tree = yaml.safe_load((output / "dependency-tree.yaml").read_text())
     unit = yaml.safe_load((output / "single-unit.yaml").read_text())
     assert tree["packages"][tree["root"]]["options"] == {"tracks": "7"}
-    assert unit["status"] == "passed"
+    assert unit["status"] == "prepared"
     assert unit["output_files"] == inputs["files"] == list(map(str, sources.files))
     assert unit["constraints"][0]["before"].endswith("words.sv")
     assert unit["suppressed_modules"]["cell_model"].endswith("/models")
@@ -176,14 +176,17 @@ def test_multiple_benches_have_separate_reports(tmp_path: Path) -> None:
     recipe = locked_recipe(catalog, path)
     assert isinstance(recipe, RtlRecipe)
     config = VectraConfig.model_validate(
-        {"single_unit": False, "reports": {"directory": tmp_path, "single_unit": True}}
+        {
+            "single_unit": {"ordering": "none"},
+            "reports": {"directory": tmp_path, "single_unit": True},
+        }
     )
     result = resolve_benches(catalog, recipe, config=config)
     assert set(result) == {"first_tb", "second_tb"}
     for name in result:
         folder = tmp_path / f"tb-{name}"
         unit = yaml.safe_load((folder / "single-unit.yaml").read_text())
-        assert unit["status"] == "skipped"
+        assert unit["status"] == "prepared"
         assert unit["tops"] == [name]
         assert not (folder / "compile-inputs.yaml").exists()
 

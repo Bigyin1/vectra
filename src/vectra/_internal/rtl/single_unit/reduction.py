@@ -16,11 +16,11 @@ from . import debug
 from .compiler import (
     compilation_errors,
     compile_sources,
-    format_diagnostics,
     has_inputs,
     raw_errors,
     syntax_members,
 )
+from .packages import forward_references
 from .snapshot import capture_single_unit, package_change
 
 if TYPE_CHECKING:
@@ -39,11 +39,19 @@ log = logging.getLogger("vectra.api.single_unit")
 
 @dataclass(frozen=True)
 class SingleUnitReport:
-    """Compiler errors and inputs that appear unused for the requested tops."""
+    """Diagnostics shared by the Python API, CLI and YAML, plus unused input candidates."""
 
-    diagnostics: tuple[str, ...] = ()
+    order_errors: tuple[str, ...] = ()
+    design_errors: tuple[str, ...] = ()
+    order_warnings: tuple[str, ...] = ()
+    design_warnings: tuple[str, ...] = ()
     unused_files: tuple[Path, ...] = ()
     unused_vlibs: tuple[Path, ...] = ()
+
+    @property
+    def diagnostics(self) -> tuple[str, ...]:
+        """All blocking errors, with order and input errors first."""
+        return self.order_errors + self.design_errors
 
 
 def validate_single_unit(sources: SourceList) -> SingleUnitReport:
@@ -56,14 +64,10 @@ def validate_single_unit(sources: SourceList) -> SingleUnitReport:
         if not has_inputs(sources):
             return SingleUnitReport()
         compiled = compile_sources(sources)
-        errors = format_diagnostics(compiled.driver, compilation_errors(compiled, sources))
-        if errors:
-            return SingleUnitReport(diagnostics=errors)
-        return _unused_report(sources, compiled)
+        return _validate(sources, compiled, tuple(forward_references(compiled)))
 
 
-# A CLI can request an unused-input report from the same verified compilation.
-check_report: ContextVar[Callable[[SingleUnitReport, tuple[str, ...]], None] | None] = ContextVar(
+check_report: ContextVar[Callable[[SingleUnitReport], None] | None] = ContextVar(
     "check_report", default=None
 )
 
@@ -77,54 +81,83 @@ def narrow_single_unit(sources: SourceList) -> SourceList:
         return _narrow_checked(sources, compiled)
 
 
-def _explicit_check(
-    sources: SourceList,
+def _validate(
+    sources: SourceList, compiled: CompiledInputs, early: tuple[str, ...]
+) -> SingleUnitReport:
+    from .check import check_messages
+
+    inputs, design, input_warnings, design_warnings = check_messages(compiled, sources)
+    errors = early + inputs
+    summary = SingleUnitReport() if errors or design else _unused_report(sources, compiled)
+    return replace(
+        summary,
+        order_errors=errors,
+        design_errors=design,
+        order_warnings=sources._order_warnings + input_warnings,
+        design_warnings=design_warnings,
+    )
+
+
+def _log_order(
+    original: CompiledInputs,
     compiled: CompiledInputs,
     moves: tuple[str, ...],
-    report: Callable[[SingleUnitReport, tuple[str, ...]], None],
+    early: tuple[str, ...],
 ) -> None:
-    from .check import check_errors, check_warnings
+    from .check import new_macro_warnings
 
-    order, design = check_errors(compiled, sources)
-    errors = order + design
-    if trace := decisions.get():
-        trace.diagnostics = errors
-    summary = SingleUnitReport(diagnostics=errors) if errors else _unused_report(sources, compiled)
-    report(summary, check_warnings(compiled, moves))
-    if errors:
-        raise SingleUnitCheckError(sources, design, order_errors=order)
+    macros = () if original is compiled else tuple(new_macro_warnings(original, compiled))
+    if warnings := moves + macros + early:
+        log.warning("File order warning: %s", "\n".join(warnings))
 
 
-def _order_warnings(original: CompiledInputs | None, compiled: CompiledInputs) -> tuple[str, ...]:
-    trace = decisions.get()
-    checking = check_report.get() is not None
-    if original is None or not (trace or checking or log.isEnabledFor(logging.WARNING)):
-        return ()
+def _diagnose(
+    sources: SourceList, compiled: CompiledInputs, original: CompiledInputs | None
+) -> SourceList:
     from .check import sorting_warnings
 
-    warnings = tuple(sorting_warnings(original, compiled, explicit_check=checking))
-    if trace:
-        trace.order_warnings = warnings
-    return warnings
+    check = check_report.get()
+    early = tuple(forward_references(compiled))
+    if original is not None:
+        moves = tuple(sorting_warnings(original, compiled, early))
+        if moves:
+            sources = replace(sources, _order_warnings=moves)
+        if not check and log.isEnabledFor(logging.WARNING):
+            _log_order(original, compiled, moves, early)
+    if check or decisions.get():
+        deliver_report(sources, _validate(sources, compiled, early))
+    elif log.isEnabledFor(logging.DEBUG):
+        compilation_errors(compiled, sources)
+    return sources
+
+
+def deliver_report(sources: SourceList, result: SingleUnitReport) -> None:
+    check = check_report.get()
+    if trace := decisions.get():
+        trace.report = result
+        trace.checked = check is not None
+    if check:
+        check(result)
+        if result.diagnostics:
+            raise SingleUnitCheckError(
+                sources, result.design_errors, order_errors=result.order_errors
+            )
 
 
 def finish_check(
     sources: SourceList, compiled: CompiledInputs, original: CompiledInputs | None, *, narrow: bool
 ) -> SourceList:
     """Check the final order on demand. Ordinary tool runs only warn about moves."""
-    warnings = _order_warnings(original, compiled)
-    if report := check_report.get():
-        _explicit_check(sources, compiled, warnings, report)
-        return sources
-    if warnings:
-        log.warning("File order warning: %s", "\n".join(warnings))
-    if trace := decisions.get():
-        trace.diagnostics = format_diagnostics(
-            compiled.driver, compilation_errors(compiled, sources)
-        )
-    elif log.isEnabledFor(logging.DEBUG):
-        compilation_errors(compiled, sources)
-    if narrow:
+    if log.isEnabledFor(logging.DEBUG):
+        debug.listing("Active package files", sources.package_files)
+    if (
+        check_report.get()
+        or decisions.get()
+        or original is not None
+        or log.isEnabledFor(logging.DEBUG)
+    ):
+        sources = _diagnose(sources, compiled, original)
+    if narrow and not check_report.get():
         with debug.operation("narrow_single_unit", sources):
             return _narrow_checked(sources, compiled)
     return sources

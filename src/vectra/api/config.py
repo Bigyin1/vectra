@@ -7,7 +7,6 @@ from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from enum import Enum
 from pathlib import Path
-from typing import Literal
 
 import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel, ConfigDict, Field
@@ -76,7 +75,7 @@ class VectraConfig(BaseModel):
     log_file: Path | None = None
     diagnostics: DiagnosticsOptions = Field(default_factory=DiagnosticsOptions)
     reports: ReportOptions = Field(default_factory=ReportOptions)
-    single_unit: SingleUnitOptions | Literal[False] = Field(default_factory=SingleUnitOptions)
+    single_unit: SingleUnitOptions = Field(default_factory=SingleUnitOptions)
 
     @classmethod
     def load(cls, path: Path) -> Self:

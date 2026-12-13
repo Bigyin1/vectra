@@ -11,7 +11,6 @@ from pyslang.parsing import Token, TriviaKind
 from pyslang.syntax import SyntaxKind
 
 from .compiler import compilation_errors, format_diagnostics
-from .packages import forward_references
 from .snapshot import order_warnings
 
 if TYPE_CHECKING:
@@ -100,7 +99,7 @@ def _unknown_macros(compiled: CompiledInputs) -> dict[tuple[str, InputLocation],
     }
 
 
-def _new_macro_warnings(before: CompiledInputs, after: CompiledInputs) -> Iterator[str]:
+def new_macro_warnings(before: CompiledInputs, after: CompiledInputs) -> Iterator[str]:
     missing = _unknown_macros(after)
     if not missing:
         return
@@ -115,18 +114,21 @@ def _new_macro_warnings(before: CompiledInputs, after: CompiledInputs) -> Iterat
 
 
 def sorting_warnings(
-    before: CompiledInputs, after: CompiledInputs, *, explicit_check: bool
+    before: CompiledInputs, after: CompiledInputs, early: tuple[str, ...]
 ) -> Iterator[str]:
-    """The standalone check reports premature uses and unknown macros as errors."""
-    if before is not after:
-        changes = tuple(order_warnings(before, after))
-        if changes:
-            yield from changes
+    """Explain moves. A strict check reports unresolved macros as input errors."""
+    if before is after:
+        return
+    changes = tuple(order_warnings(before, after))
+    if changes:
+        yield from changes
+        if early:
+            yield (
+                "The final order still has early package uses. Check conditional imports "
+                "and place shared macro definitions before the group in sources.yaml."
+            )
+        else:
             yield "List order-sensitive files explicitly in sources.yaml before their users."
-        if not explicit_check:
-            yield from _new_macro_warnings(before, after)
-    if not explicit_check:
-        yield from forward_references(after)
 
 
 def _split_messages(
@@ -143,26 +145,13 @@ def _split_messages(
     return messages, format_diagnostics(compiled.driver, design)
 
 
-def check_errors(
+def check_messages(
     compiled: CompiledInputs, sources: SourceList
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Include manual order failures that Slang accepts in a single compilation unit."""
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     errors = compilation_errors(compiled, sources)
-    inputs, design = _split_messages(compiled, errors)
-    return (*forward_references(compiled), *inputs), design
-
-
-def check_warnings(compiled: CompiledInputs, moves: tuple[str, ...]) -> tuple[str, ...]:
-    """Keep warnings visible even if the check also reports errors."""
     warnings = [
         item
         for item in compiled.model.getAllDiagnostics()
         if not item.isError() and item.code != Diags.DuplicateDefinition
     ]
-    inputs, design = _split_messages(compiled, warnings)
-    lines: list[str] = []
-    if moves or inputs:
-        lines.extend(("File order and input warnings", *moves, *inputs))
-    if design:
-        lines.extend(("Design warnings", *design))
-    return tuple(lines)
+    return (*_split_messages(compiled, errors), *_split_messages(compiled, warnings))

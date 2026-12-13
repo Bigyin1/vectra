@@ -27,9 +27,8 @@ def source_list_yaml(sources: SourceList) -> str:
         "defines": list(sources.defines),
         "incdirs": [str(path) for path in sources.incdirs],
         "vlibs": [str(path) for path in sources.vlibs],
+        "single_unit": sources.single_unit,
     }
-    if sources.single_unit:
-        config["single_unit"] = True
     options: str = yaml.safe_dump(config, sort_keys=False, allow_unicode=True)
     if not sources.files:
         return options + "files: []\n"

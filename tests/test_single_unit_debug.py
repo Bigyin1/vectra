@@ -22,6 +22,7 @@ def test_repair_explains_diagnostics_and_dependency_edges(
     sources = resolve(tmp_path, "unit-import", "prepared")
     ordered = sort_packages(sources)
     assert ordered.files != sources.files
+    assert "Active package files: 1" in caplog.text
     assert "package files first" in caplog.text
     assert "z_pkg.sv #2 -> #1" in caplog.text
     assert "reuse buffers=True" in caplog.text

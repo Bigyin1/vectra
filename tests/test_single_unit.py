@@ -358,9 +358,7 @@ def test_package_snapshot_checks_known_values_even_when_repairing(
 ) -> None:
     package = _write(tmp_path, "words.sv", f"package words; {declaration} endpackage")
     top = _write(tmp_path, "top.sv", "module top; endmodule")
-    sources = SourceList(
-        (package, top), "synth", tops=("top",), defines=(f"ARG={initial}",), single_unit=True
-    )
+    sources = SourceList((package, top), "synth", tops=("top",), defines=(f"ARG={initial}",))
     original = compile_sources(sources).model
     unchanged = compile_sources(sources).model
     modified = compile_sources(replace(sources, defines=(f"ARG={changed}",))).model
@@ -377,9 +375,7 @@ def test_repair_keeps_checking_other_parameters_in_the_same_declaration(tmp_path
         tmp_path, "words.sv", "package words; localparam int KEEP = `KNOWN, FIX = `LATE; endpackage"
     )
     top = _write(tmp_path, "top.sv", "module top; endmodule")
-    sources = SourceList(
-        (package, top), "synth", tops=("top",), defines=("KNOWN=0",), single_unit=True
-    )
+    sources = SourceList((package, top), "synth", tops=("top",), defines=("KNOWN=0",))
     original = compile_sources(sources).model
     changed = compile_sources(replace(sources, defines=("KNOWN=1", "LATE=8"))).model
     assert (
