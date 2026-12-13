@@ -6,6 +6,7 @@ import logging
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from functools import cached_property
 from time import perf_counter
 from typing import TYPE_CHECKING
 
@@ -246,33 +247,25 @@ def _narrow_checked(sources: SourceList, compiled: CompiledInputs) -> SourceList
     _record_candidates(report)
     if not (report.unused_files or report.unused_vlibs or report.unused_incdirs):
         return sources
-    reduced, reason = _try_reduction(sources, compiled, report, unused)
-    if reason and (retry := _retry_candidates(compiled, report)):
-        log.info("First reduction %s. Retrying with independent source files only.", reason)
-        report = retry
-        reduced, reason = _try_reduction(
-            sources, compiled, report, {path.resolve() for path in report.unused_files}
-        )
-    if reason:
-        if trace := decisions.get():
-            trace.reduction_fallback = reason
-        log.warning(
-            "Kept the original %s source list because the trial %s "
-            "(source files=%d, Verilog libraries=%d, include directories=%d)",
-            "single-unit" if sources.single_unit else "multi-unit",
-            reason,
-            len(report.unused_files),
-            len(report.unused_vlibs),
-            len(report.unused_incdirs),
-        )
-        return sources
-    log.debug(
-        "Reduction accepted: removed files=%d vlibs=%d incdirs=%d",
+    reduction = _Reduction(sources, compiled, report, unused)
+    reason = reduction.attempt("full", report)
+    if not reason:
+        return reduction.current
+    reduction.retry_categories()
+    if reduction.current is not sources:
+        return reduction.current
+    if trace := decisions.get():
+        trace.reduction_fallback = reason
+    log.warning(
+        "Kept the original %s source list because the trial %s "
+        "(source files=%d, Verilog libraries=%d, include directories=%d)",
+        "single-unit" if sources.single_unit else "multi-unit",
+        reason,
         len(report.unused_files),
         len(report.unused_vlibs),
         len(report.unused_incdirs),
     )
-    return reduced
+    return sources
 
 
 def _record_candidates(candidates: SingleUnitReport) -> None:
@@ -282,42 +275,105 @@ def _record_candidates(candidates: SingleUnitReport) -> None:
         trace.report = replace(candidates, issues=trace.report.issues)
 
 
-def _try_reduction(
-    sources: SourceList, compiled: CompiledInputs, report: SingleUnitReport, unused: set[Path]
-) -> tuple[SourceList, str | None]:
-    start = perf_counter()
-    reduced = _without_unused(sources, report)
-    with section(
-        log,
-        "Checking reduction: files=%d vlibs=%d incdirs=%d",
-        len(reduced.files),
-        len(reduced.vlibs),
-        len(reduced.incdirs),
-    ):
-        reason = _check_reduction(compiled, reduced, unused)
-    if trace := decisions.get():
-        trace.attempts.append(
-            {
-                "mode": "independent_files" if trace.attempts else "full",
-                "accepted": reason is None,
-                "reason": reason,
-                "elapsed_ms": round((perf_counter() - start) * 1000, 3),
-                "candidate_files": len(report.unused_files),
-                "candidate_vlibs": len(report.unused_vlibs),
-                "candidate_incdirs": len(report.unused_incdirs),
-            }
+@dataclass
+class _Reduction:
+    """Keep accepted removals while validating every trial against the same baseline."""
+
+    current: SourceList
+    original: CompiledInputs
+    candidates: SingleUnitReport
+    unused: set[Path]
+    accepted: SingleUnitReport = SingleUnitReport()
+
+    @cached_property
+    def baseline(self) -> SingleUnitSnapshot:
+        return capture_single_unit(self.original)
+
+    def retry_categories(self) -> None:
+        files = self.candidates.unused_files
+        if files:
+            self.attempt("files", SingleUnitReport(unused_files=files))
+            if not self.accepted.unused_files and (
+                retry := _retry_candidates(self.original, files)
+            ):
+                log.info("Retrying with independent source files only.")
+                self.attempt("independent_files", retry)
+        if libraries := self.candidates.unused_vlibs:
+            self.attempt("vlibs", replace(self.accepted, unused_vlibs=libraries))
+        if directories := self.candidates.unused_incdirs:
+            self.attempt("incdirs", replace(self.accepted, unused_incdirs=directories))
+
+    def attempt(self, mode: str, proposed: SingleUnitReport) -> str | None:
+        # Each category is visited once. Only the original full trial can recur.
+        if mode != "full" and proposed == self.candidates:
+            return None
+        start = perf_counter()
+        reduced = _without_unused(self.current, proposed)
+        with section(
+            log,
+            "Checking reduction (%s): files=%d vlibs=%d incdirs=%d",
+            mode,
+            len(reduced.files),
+            len(reduced.vlibs),
+            len(reduced.incdirs),
+        ):
+            reason = self._check(reduced, proposed)
+        if trace := decisions.get():
+            trace.attempts.append(
+                {
+                    "mode": mode,
+                    "accepted": reason is None,
+                    "reason": reason,
+                    "elapsed_ms": round((perf_counter() - start) * 1000, 3),
+                    "candidate_files": len(proposed.unused_files),
+                    "candidate_vlibs": len(proposed.unused_vlibs),
+                    "candidate_incdirs": len(proposed.unused_incdirs),
+                }
+            )
+        if reason:
+            log.info("Rejected %s reduction: %s", mode, reason)
+        else:
+            self.current = reduced
+            self.accepted = proposed
+            log.debug(
+                "Reduction accepted: removed files=%d vlibs=%d incdirs=%d",
+                len(proposed.unused_files),
+                len(proposed.unused_vlibs),
+                len(proposed.unused_incdirs),
+            )
+        return reason
+
+    def _check(self, reduced: SourceList, proposed: SingleUnitReport) -> str | None:
+        try:
+            with timed("trial_compile"):
+                trial = compile_sources(reduced)
+        except InvalidPackage as error:
+            return f"prevented recompilation: {error}"
+        if change := error_change(self.original, trial):
+            return change
+        if reason := package_change(self.original.model, trial.model):
+            return reason
+        return _input_change(
+            self.baseline, capture_single_unit(trial), self._allowed_losses(proposed)
         )
-    return reduced, reason
+
+    def _allowed_losses(self, proposed: SingleUnitReport) -> set[Path]:
+        if proposed == self.candidates:
+            return self.unused
+        # A partial trial may lose only the files and library cells it actually removed.
+        files = {path.resolve() for path in proposed.unused_files}
+        if proposed.unused_vlibs:
+            libraries = {path.resolve() for path in proposed.unused_vlibs}
+            files.update(p for p in self.unused if p in libraries or p.parent in libraries)
+        return files
 
 
 def _retry_candidates(
-    compiled: CompiledInputs, report: SingleUnitReport
+    compiled: CompiledInputs, candidates: tuple[Path, ...]
 ) -> SingleUnitReport | None:
     """Try only independent source files, preserving libraries and existing errors."""
     from pyslang.syntax import SyntaxKind
 
-    if not report.unused_files:
-        return None
     manager = compiled.driver.sourceManager
     keep = error_files(compiled.model)
 
@@ -334,9 +390,10 @@ def _retry_candidates(
         }
         for tree in compiled.model.getSyntaxTrees():
             tree.root.visit(lookup_table=references)
-    files = tuple(path for path in report.unused_files if path.resolve() not in keep)
-    retry = SingleUnitReport(unused_files=files)
-    return retry if files and retry != report else None
+    files = tuple(path for path in candidates if path.resolve() not in keep)
+    if not files or files == candidates:
+        return None
+    return SingleUnitReport(unused_files=files)
 
 
 def _without_unused(sources: SourceList, report: SingleUnitReport) -> SourceList:
@@ -352,21 +409,6 @@ def _without_unused(sources: SourceList, report: SingleUnitReport) -> SourceList
         vlibs=tuple(path for path in sources.vlibs if path not in unused_vlibs),
         incdirs=tuple(path for path in sources.incdirs if path not in unused_incdirs),
     )
-
-
-def _check_reduction(
-    original: CompiledInputs, reduced: SourceList, unused: set[Path]
-) -> str | None:
-    try:
-        with timed("trial_compile"):
-            trial = compile_sources(reduced)
-    except InvalidPackage as error:
-        return f"prevented recompilation: {error}"
-    if change := error_change(original, trial):
-        return change
-    if reason := package_change(original.model, trial.model):
-        return reason
-    return _input_change(capture_single_unit(original), capture_single_unit(trial), unused)
 
 
 def _input_change(

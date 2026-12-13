@@ -28,14 +28,19 @@ from vectra.tools.cli import (
 
 
 def _invoke(
-    root: Path, rtl: str, *, command: str = "check-single-unit", settings: str = "", add: str = "."
+    root: Path,
+    rtl: str,
+    *,
+    command: str = "check-single-unit",
+    settings: str = "",
+    fileset: str = "add: [.]",
 ) -> Result:
     catalog = Catalog(configured_home(root / "conan"))
     recipe = write_rtl_recipe(root / "project", Ref("demo.feedback/1.0"))
     write_files(
         recipe.parent,
         {
-            "sources.yaml": f"filesets: {{rtl: {{add: [{add}]}}}}\n"
+            "sources.yaml": f"filesets:\n  rtl: {{{fileset}}}\n"
             "targets: {default: {filesets: [rtl], tops: [top]}}\n",
             "top.sv": rtl,
         },
@@ -84,7 +89,7 @@ def test_compile_inputs_reports_a_failed_write_once(tmp_path: Path) -> None:
 
 def test_unwritable_directory_preserves_resolution_error(tmp_path: Path) -> None:
     (tmp_path / "reports").write_text("blocked")
-    result = _invoke(tmp_path, "module top; endmodule\n", add="missing.sv")
+    result = _invoke(tmp_path, "module top; endmodule\n", fileset="add: [missing.sv]")
     assert "Missing source path" in result.stderr and "missing.sv" in result.stderr
     assert result.exit_code == 1
     assert "Cannot write RTL report" in result.stderr
@@ -126,6 +131,7 @@ def test_status_describes_retry_and_final_tool_inputs(tmp_path: Path) -> None:
     assert "RTL inputs prepared in" in result.stderr
     unit = yaml.safe_load((tmp_path / "reports/single-unit.yaml").read_text())
     assert unit["narrowing"]["status"] == "accepted"
+    assert unit["narrowing"]["partial"] is True
     first, second = unit["narrowing"]["attempts"]
     assert first["mode"] == "full" and first["candidate_files"] == 2
     assert not first["accepted"] and "changed PySlang errors" in first["reason"]
@@ -133,6 +139,47 @@ def test_status_describes_retry_and_final_tool_inputs(tmp_path: Path) -> None:
     assert second["mode"] == "independent_files" and second["accepted"]
     assert second["elapsed_ms"] >= 0 and second["candidate_files"] == 1
     assert unit["reduction_fallback"] is None
+
+
+@pytest.mark.parametrize("include_directory", [True, False])
+def test_category_history_preserves_partial_success_after_rejected_library(
+    tmp_path: Path, *, include_directory: bool
+) -> None:
+    project = tmp_path / "project"
+    write_files(
+        project,
+        {
+            "broken.sv": "module broken; int a = ; endmodule\n",
+            "spare.sv": "module spare; endmodule\n",
+            "broken_lib.v": "module broken_lib; wire x = ; endmodule\n",
+            "inc/spare.vh": "`define SPARE\n",
+        },
+    )
+    fileset = "add: ['*.sv'], vlibs: [broken_lib.v]"
+    if include_directory:
+        fileset += ", incdirs: [inc]"
+    result = _invoke(
+        tmp_path,
+        "module top; endmodule\n",
+        command="compile-inputs",
+        fileset=fileset,
+        settings="narrow: true\n",
+    )
+    assert result.exit_code == 0, result.stderr
+    unit = yaml.safe_load((tmp_path / "reports/single-unit.yaml").read_text())
+    narrowing = unit["narrowing"]
+    assert narrowing["status"] == "accepted" and narrowing["partial"]
+    assert unit["reduction_fallback"] is None
+    attempts = [(a["mode"], a["accepted"]) for a in narrowing["attempts"]]
+    expected = [("full", False), ("files", False), ("independent_files", True), ("vlibs", False)]
+    if include_directory:
+        expected.append(("incdirs", True))
+    assert attempts == expected
+    assert [item["attempt"] for item in unit["reduction_error_diffs"]] == [1, 2, 4]
+    assert unit["removed_files"] == [str(project / "spare.sv")]
+    assert unit["removed_incdirs"] == ([str(project / "inc")] if include_directory else [])
+    assert unit["removed_vlibs"] == []
+    assert unit["rollup"]["errors"] == 2
 
 
 def test_remaining_bench_reports_replace_previous_success(tmp_path: Path) -> None:

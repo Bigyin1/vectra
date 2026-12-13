@@ -231,11 +231,13 @@ inspection.
   records a reason and omits the candidate lists. A completed analysis
   reports `unused_files`, `unused_vlibs` and `unused_incdirs`, possibly empty.
 - `narrowing.status` is `skipped` when narrowing did not run, `unchanged`
-  when no candidates were found, `accepted` after a successful trial, or
-  `rolled_back` when the original list was retained after rejected trials.
-  `narrowing.attempts` records each trial in order, including its mode
-  (`full` or `independent_files`), candidate counts, time, acceptance and
-  rejection reason. `check-single-unit` always skips narrowing.
+  when no candidates were found, `accepted` if any reduction succeeded, or
+  `rolled_back` if every trial failed. For an accepted result, `partial: true`
+  means some candidates were retained, even if the last trial failed.
+- `narrowing.attempts` records each actual trial in order. Modes are `full`,
+  `files`, `independent_files`, `vlibs` and `incdirs`. Candidate counts include
+  earlier accepted removals. Each entry gives the elapsed time, acceptance
+  and any rejection reason. `check-single-unit` always skips narrowing.
 - `reduction_error_diffs` lists trials that changed raw PySlang errors, even
   if a subsequent trial succeeded. Each entry has a one-based `attempt`
   number and `added` and `removed` totals with up to `diagnostics.max_items`

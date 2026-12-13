@@ -46,10 +46,13 @@ class Decisions:
     def narrowing(self) -> dict[str, object]:
         status = "skipped"
         if self.attempts:
-            status = "accepted" if self.attempts[-1]["accepted"] else "rolled_back"
+            status = "accepted" if any(a["accepted"] for a in self.attempts) else "rolled_back"
         elif "narrowing" in self.timings and self.report and not self.report.unused_skipped_reason:
             status = "unchanged"
-        return {"status": status, "attempts": self.attempts}
+        result: dict[str, object] = {"status": status, "attempts": self.attempts}
+        if status == "accepted":
+            result["partial"] = not self.attempts[0]["accepted"]
+        return result
 
     def record_incdirs(
         self, directories: dict[Path, Path], roots: set[Path | None], omitted: set[Path | None]

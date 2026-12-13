@@ -131,9 +131,17 @@ libraries or omission checks. For implicit local lookups or includes skipped und
 Vectra keeps all matching directories. Retained directories keep their
 search order. A header listed in
 `add` remains a compilation input even if its directory leaves `incdirs`.
-Vectra checks the reduced list against the original design and errors. If the
-trial fails, Vectra can try once more with all library and include paths restored.
-This pass keeps files associated with existing errors. With library search
-directories (`-y`), it also keeps files that may trigger library lookup through
-instantiations, imports, scoped names or virtual interfaces. If neither trial passes, Vectra
-returns the original list.
+
+Vectra first tries removing all candidates together. If that fails, it
+tries the following groups in order.
+
+1. Unused source files. If rejected, try a smaller independent subset
+   that preserves files tied to errors and potential `-y` library lookups.
+2. Unused Verilog libraries.
+3. Unused include directories.
+
+Each trial keeps earlier accepted removals and compares the result with
+the original design and raw diagnostics. For example, a rejected library
+removal still allows unused sources and include directories to be dropped.
+Vectra skips empty groups and duplicate combinations, so there are at most
+five trial compilations. See [attempt history](cli.md#resolution-reports).

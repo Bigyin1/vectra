@@ -131,6 +131,8 @@ targets:
     assert tree["packages"][tree["root"]]["options"] == {"tracks": "7"}
     assert unit["status"] == "prepared"
     assert unit["narrowing"]["status"] == "accepted"
+    assert unit["narrowing"]["partial"] is False
+    assert [attempt["mode"] for attempt in unit["narrowing"]["attempts"]] == ["full"]
     assert unit["timescale"] == inputs["timescale"] == sources.timescale == "10ns/1ps"
     assert unit["output_files"] == inputs["files"] == list(map(str, sources.files))
     assert "constraints" not in unit

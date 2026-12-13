@@ -470,7 +470,84 @@ def test_narrow_removes_unrelated_cells_when_a_wrapper_loads_a_library(
     assert result.files == (wrapper, top)
     assert result.vlibs == (library,)
     assert not validate_single_unit(result).diagnostics
-    assert compile_calls.call_count == 3
+    if "`include" in model:
+        assert result.incdirs == (inc,)
+        assert compile_calls.call_count == 3  # original, full, independent files
+    else:
+        assert result.incdirs == ()
+        assert compile_calls.call_count == 5  # also try files alone and then remove incdirs
+
+
+@pytest.mark.parametrize("single_unit", [True, False])
+def test_bad_vlib_keeps_its_diagnostics_without_blocking_files_or_incdirs(
+    tmp_path: Path, *, single_unit: bool
+) -> None:
+    top = _write(tmp_path, "top.sv", "module top; endmodule")
+    spare = _write(tmp_path, "unused.sv", "module unused; endmodule")
+    lib = _write(tmp_path, "broken.v", "module broken; wire x = ; endmodule")
+    inc = _write(tmp_path, "include/spare.vh", "`define SPARE").parent
+    original = SourceList(
+        (top, spare), "sim", tops=("top",), incdirs=(inc,), vlibs=(lib,), single_unit=single_unit
+    )
+    errors = validate_single_unit(original).diagnostics
+    assert errors
+    with patch.object(reduction, "compile_sources", wraps=compile_sources) as calls:
+        result = narrow_single_unit(original)
+    assert result == replace(original, files=(top,), incdirs=())
+    assert validate_single_unit(result).diagnostics == errors
+    assert [call.args[0] for call in calls.call_args_list] == [
+        original,
+        replace(original, files=(top,), vlibs=(), incdirs=()),
+        replace(original, files=(top,)),
+        replace(original, files=(top,), vlibs=()),
+        result,
+    ]
+
+
+def test_rejected_files_still_allow_cumulative_library_and_include_removal(tmp_path: Path) -> None:
+    top = _write(tmp_path, "top.sv", "module top; endmodule")
+    broken = _write(tmp_path, "broken.sv", "module broken; int n = ; endmodule")
+    lib = _write(tmp_path, "lib/spare.v", "module spare; endmodule").parent
+    inc = _write(tmp_path, "inc/spare.vh", "`define SPARE").parent
+    original = SourceList((top, broken), "sim", tops=("top",), incdirs=(inc,), vlibs=(lib,))
+    errors = validate_single_unit(original).diagnostics
+    assert errors
+    result = narrow_single_unit(original)
+    assert result == replace(original, vlibs=(), incdirs=())
+    assert validate_single_unit(result).diagnostics == errors
+
+
+@pytest.mark.parametrize("has_files", [False, True])
+def test_only_library_removal_fails_without_repeated_trials(
+    tmp_path: Path, *, has_files: bool
+) -> None:
+    top = _write(tmp_path, "top.sv", "module top; endmodule")
+    spare = _write(tmp_path, "unused.sv", "module spare; endmodule")
+    lib = _write(tmp_path, "lib.sv", "module lib; int x = ; endmodule")
+    inc = _write(tmp_path, "include/spare.vh", "`define SPARE").parent
+    files = (top, spare) if has_files else (top,)
+    directories = () if has_files else (inc,)
+    original = SourceList(files, "sim", tops=("top",), incdirs=directories, vlibs=(lib,))
+    with patch.object(reduction, "compile_sources", wraps=compile_sources) as calls:
+        result = narrow_single_unit(original)
+    assert result == replace(original, files=(top,), incdirs=())
+    trials = [call.args[0] for call in calls.call_args_list]
+    assert len(trials) == len(set(trials)) == (3 if has_files else 4)
+
+
+def test_rejected_incdir_does_not_restore_removed_library(tmp_path: Path) -> None:
+    inc = _write(tmp_path, "include/width.svh", "`define WIDTH 4").parent
+    top = _write(
+        tmp_path, "top.sv", '`include "width.svh"\nmodule top; logic [`WIDTH:0] x; endmodule'
+    )
+    broken = _write(tmp_path, "broken.sv", "module broken; int n = ; endmodule")
+    lib = _write(tmp_path, "lib/spare.v", "module spare; endmodule").parent
+    original = SourceList((top, broken), "sim", tops=("top",), incdirs=(inc,), vlibs=(lib,))
+    # Simulate a misclassified include directory. PySlang still validates every trial.
+    with patch.object(reduction, "_unused_incdirs", return_value=(inc,)):
+        result = narrow_single_unit(original)
+    assert result == replace(original, vlibs=())
+    assert validate_single_unit(result).diagnostics == validate_single_unit(original).diagnostics
 
 
 @pytest.mark.parametrize("duplicate", [True, False])
