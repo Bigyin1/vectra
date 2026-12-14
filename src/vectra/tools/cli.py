@@ -1,182 +1,33 @@
 """Reusable Typer commands; requires the vectra[cli] optional dependency."""
 
-import logging
-import sys
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager, redirect_stderr
-from functools import partial
+from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated, TextIO, cast
+from typing import Annotated
 
 import typer
 from rich.console import Console
 
 from .._internal.conan.lockfile import create_lockfile
-from .._internal.log_sections import (
-    cli_message,
-    diagnostic_settings,
-    log_to_file,
-    strip_ansi_colors,
-)
 from .._internal.rtl.resolution.resolver import resolve_sources
 from ..api.catalog import Catalog
-from ..api.config import CONFIG_FILENAME, LogLevel, VectraConfig, _verbosity
-from ..api.errors import CatalogError, InvalidPackage
+from ..api.errors import InvalidPackage
 from ..api.recipes import RtlRecipe
-from ..api.records import Ref
 from ..api.rtl import BuildContext, SourceList
-from ..api.workspace import Workspace
 from ._completion import RtlTarget, RtlTop, _empty_build_context, rtl_top_argument
+from ._options import (
+    ConfigOption,
+    LogFileOption,
+    LogLevelOption,
+    RecipeOption,
+    catalog_for_context,
+    command_errors,
+    vectra_config,
+)
 from ._slang import run_check
 from ._tree import dependency_tree
-
-_CONFIG_KEY = "vectra.config"
-_LOG_FILE_KEY = "vectra.cli_log_file"
-_LOG_LEVEL_KEY = "vectra.cli_log_level"
-_DEFAULT_CONFIG = VectraConfig()
-
-
-class _CliLogHandler(logging.Handler):
-    def emit(self, record: logging.LogRecord) -> None:
-        typer.echo(cli_message(self.format(record)), err=True)
-
-
-_CLI_LOG_HANDLER = _CliLogHandler()
-
-
-@contextmanager
-def _vectra_log_level(level: LogLevel) -> Iterator[None]:
-    logger = logging.getLogger("vectra")
-    previous_propagate = logger.propagate
-    handler_present = _CLI_LOG_HANDLER in logger.handlers
-    logger.addHandler(_CLI_LOG_HANDLER)
-    logger.propagate = False
-    try:
-        with _verbosity(level):
-            yield
-    finally:
-        if not handler_present:
-            logger.removeHandler(_CLI_LOG_HANDLER)
-        logger.propagate = previous_propagate
-
-
-def _set_log_level(ctx: typer.Context, value: LogLevel | None) -> LogLevel | None:
-    if ctx.resilient_parsing:
-        return value
-    if value is not None:
-        ctx.meta[_LOG_LEVEL_KEY] = value
-        ctx.with_resource(_vectra_log_level(value))
-    elif _CONFIG_KEY not in ctx.meta and _LOG_LEVEL_KEY not in ctx.meta:
-        ctx.with_resource(_vectra_log_level(LogLevel.WARNING))
-    return value
-
-
-LogLevelOption = Annotated[
-    LogLevel | None,
-    typer.Option(
-        "--log-level",
-        callback=_set_log_level,
-        help="Log level for Vectra and Conan. Defaults to warning. "
-        "CONAN_LOG_LEVEL overrides Conan verbosity.",
-    ),
-]
-
-
-def _load_vectra_config(ctx: typer.Context, path: Path | None) -> Path | None:
-    if ctx.resilient_parsing:
-        return path
-    selected = Path(CONFIG_FILENAME) if path is None else path
-    if path is None and not selected.exists():
-        return None
-    try:
-        config = VectraConfig.load(selected)
-    except InvalidPackage as error:
-        raise typer.BadParameter(str(error), param_hint="--config") from error
-    if _LOG_FILE_KEY not in ctx.meta and config.log_file is not None:
-        _set_log_file(ctx, config.log_file)
-    ctx.with_resource(diagnostic_settings(config.diagnostics))
-    ctx.meta[_CONFIG_KEY] = config
-    if _LOG_LEVEL_KEY not in ctx.meta:
-        ctx.with_resource(_vectra_log_level(config.log_level or LogLevel.WARNING))
-    return path
-
-
-ConfigOption = Annotated[
-    Path | None,
-    typer.Option(
-        "--config",
-        dir_okay=False,
-        help=f"Vectra settings file. Defaults to {CONFIG_FILENAME} in the working directory.",
-        callback=_load_vectra_config,
-    ),
-]
-
-
-def vectra_config(ctx: typer.Context) -> VectraConfig:
-    """Get the flow's configuration, including its explicit log level."""
-    config = cast(VectraConfig, ctx.meta.get(_CONFIG_KEY, _DEFAULT_CONFIG))
-    return config.model_copy(
-        update={
-            "log_level": ctx.meta.get(_LOG_LEVEL_KEY, config.log_level),
-            "log_file": ctx.meta.get(_LOG_FILE_KEY, config.log_file),
-        }
-    )
-
-
-class _DiagnosticLog:
-    def __init__(self, terminal: TextIO, log: TextIO) -> None:
-        self._terminal = terminal
-        self._log = log
-
-    def write(self, text: str) -> int:
-        written = self._terminal.write(text)
-        self._log.write(strip_ansi_colors(text))
-        return written
-
-    def flush(self) -> None:
-        self._terminal.flush()
-        self._log.flush()
-
-    def __getattr__(self, name: str) -> object:
-        return getattr(self._terminal, name)
-
-
-def _set_log_file(ctx: typer.Context, path: Path | None) -> Path | None:
-    if path is None or ctx.resilient_parsing:
-        return path
-    try:
-        log = ctx.with_resource(
-            path.expanduser().open("a", encoding="utf-8", errors="backslashreplace")
-        )
-    except (OSError, RuntimeError) as error:
-        raise typer.BadParameter(str(error), param_hint="--log-file") from error
-    ctx.meta[_LOG_FILE_KEY] = path
-    ctx.with_resource(log_to_file(path, cli=True))
-    ctx.with_resource(redirect_stderr(cast(TextIO, _DiagnosticLog(sys.stderr, log))))
-    return path
-
-
-LogFileOption = Annotated[
-    Path | None,
-    typer.Option(
-        "--log-file",
-        dir_okay=False,
-        callback=_set_log_file,
-        is_eager=True,  # Select the override before opening any configured file.
-        help="Append diagnostics from stderr to this file.",
-    ),
-]
-
-ProjectDir = Annotated[Path, typer.Option(help="Project containing conanws.yml.")]
-SourceDirectory = Annotated[
-    Path | None,
-    typer.Option(help="Git checkout root. The package supplies the recipe subdirectory."),
-]
+from ._workspace import create_workspace_app
 
 _RecipePath = Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)]
-RecipeOption = Annotated[
-    Path, typer.Option("--recipe", exists=True, dir_okay=False, readable=True, help="Recipe file.")
-]
 _ExcludeMacros = Annotated[
     bool, typer.Option("--exclude-macros", help="Leave out hard macro RTL models.")
 ]
@@ -184,63 +35,6 @@ _SlangOutput = Annotated[
     Path | None,
     typer.Option("--output", "-o", dir_okay=False, writable=True, help="Write YAML to this file."),
 ]
-
-
-@contextmanager
-def _command_errors() -> Iterator[None]:
-    try:
-        yield
-    except (CatalogError, OSError, ValueError, TypeError) as error:
-        typer.echo(f"Error: {error}", err=True)
-        raise typer.Exit(1) from error
-
-
-def _catalog(ctx: typer.Context) -> Catalog:
-    factory = Catalog if ctx.obj is None else cast(Callable[[], Catalog], ctx.obj)
-    return factory()
-
-
-def _workspace(ctx: typer.Context, project_dir: Path) -> Workspace:
-    return Workspace(_catalog(ctx), project_dir / "conanws.yml")
-
-
-def _init(ctx: typer.Context, project_dir: ProjectDir = Path(".")) -> None:
-    """Initialize a native workspace."""
-    with _command_errors():
-        _workspace(ctx, project_dir).init()
-
-
-def _add(ctx: typer.Context, directory: Path, project_dir: ProjectDir = Path(".")) -> None:
-    """Register an existing package directory with Conan."""
-    with _command_errors():
-        source = directory.expanduser().resolve()
-        _workspace(ctx, project_dir).add(source)
-        typer.echo(source)
-
-
-def _open(
-    ctx: typer.Context,
-    ref: str,
-    project_dir: ProjectDir = Path("."),
-    directory: SourceDirectory = None,
-) -> None:
-    """Obtain a package repository and register it in the workspace."""
-    with _command_errors():
-        typer.echo(_workspace(ctx, project_dir).open(Ref(ref), directory=directory))
-
-
-def _remove(ctx: typer.Context, directory: Path, project_dir: ProjectDir = Path(".")) -> None:
-    """Unregister a directory while preserving its contents."""
-    with _command_errors():
-        _workspace(ctx, project_dir).remove(directory)
-        typer.echo(f"Removed {directory}")
-
-
-def _list(ctx: typer.Context, project_dir: ProjectDir = Path(".")) -> None:
-    """List package references and paths of registered editable packages."""
-    with _command_errors():
-        for ref, path in sorted(_workspace(ctx, project_dir).members.items()):
-            typer.echo(f"{ref}\t{path}")
 
 
 def add_init_rtl_project_command(app: typer.Typer, *, name: str = "init") -> None:
@@ -260,7 +54,7 @@ def add_init_rtl_project_command(app: typer.Typer, *, name: str = "init") -> Non
         """Create an RTL recipe, source manifest and project settings."""
         from ._init import initialize_project
 
-        with _command_errors():
+        with command_errors():
             for message in initialize_project(project_dir.resolve(), package, version):
                 typer.echo(message)
             typer.echo(
@@ -269,7 +63,7 @@ def add_init_rtl_project_command(app: typer.Typer, *, name: str = "init") -> Non
 
 
 def add_lock_command(
-    app: typer.Typer, *, catalog_factory: Callable[[typer.Context], Catalog] = _catalog
+    app: typer.Typer, *, catalog_factory: Callable[[typer.Context], Catalog] = catalog_for_context
 ) -> None:
     """Register ``lock`` with the flow's catalog and native Conan lockfile format."""
 
@@ -283,7 +77,7 @@ def add_lock_command(
         ] = False,
     ) -> None:
         """Create or refresh conan.lock next to the recipe."""
-        with _command_errors():
+        with command_errors():
             catalog = catalog_factory(ctx)
             typer.echo(create_lockfile(catalog._client, path.resolve(), update=update))
 
@@ -298,7 +92,7 @@ def _rtl_recipe(catalog: Catalog, path: Path) -> RtlRecipe:
 def add_slang_command(
     app: typer.Typer,
     *,
-    catalog_factory: Callable[[typer.Context], Catalog] = _catalog,
+    catalog_factory: Callable[[typer.Context], Catalog] = catalog_for_context,
     context_factory: Callable[[typer.Context], BuildContext] = _empty_build_context,
 ) -> None:
     """Register a full Slang check and YAML report on a flow CLI."""
@@ -338,55 +132,22 @@ def add_slang_command(
                 config=config,
             )
 
-        with _command_errors():
+        with command_errors():
             run_check(load_inputs, config, output)
 
 
 def add_tree_command(
-    app: typer.Typer, *, catalog_factory: Callable[[typer.Context], Catalog] = _catalog
+    app: typer.Typer, *, catalog_factory: Callable[[typer.Context], Catalog] = catalog_for_context
 ) -> None:
     """Register ``tree`` to show the recipe's resolved Conan dependencies."""
 
     @app.command()
     def tree(ctx: typer.Context, *, path: RecipeOption = Path("conanfile.py")) -> None:
         """Show the dependency tree. (*) marks a subtree shown above."""
-        with _command_errors():
+        with command_errors():
             catalog = catalog_factory(ctx)
             graph = catalog.read_recipe(path)._resolve(catalog)
             Console().print(dependency_tree(graph), soft_wrap=True)
-
-
-def create_workspace_app(*, catalog_factory: Callable[[], Catalog] = Catalog) -> typer.Typer:
-    """Build a workspace group for app.add_typer(..., name="workspace").
-
-    The factory is called only when a command runs, never for help. It can return
-    the flow's configured Catalog. Explicit Conan options select the catalog
-    for that invocation.
-    """
-    app = typer.Typer(
-        no_args_is_help=True, add_completion=False, help="Manage editable dependencies."
-    )
-
-    @app.callback()
-    def configure(
-        ctx: typer.Context,
-        conan_home: Path | None = None,
-        remote: str | None = None,
-        _log_level: LogLevelOption = None,
-        _log_file: LogFileOption = None,
-    ) -> None:
-        ctx.obj = (
-            catalog_factory
-            if conan_home is None and remote is None
-            else partial(Catalog, conan_home, remote=remote)
-        )
-
-    app.command("add")(_add)
-    app.command("init")(_init)
-    app.command("open")(_open)
-    app.command("remove")(_remove)
-    app.command("list")(_list)
-    return app
 
 
 __all__ = [
