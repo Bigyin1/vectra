@@ -18,7 +18,7 @@ from .diagnostics import Ownership, compiler_issue
 from .parse_limit import check_parse_limit
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Iterable, Iterator, Mapping
 
     from pyslang import Bag, BufferID, Diagnostic, SourceBuffer, SourceLocation, SourceManager
     from pyslang.ast import Compilation, DefinitionSymbol, PackageSymbol
@@ -121,8 +121,8 @@ def _arguments(sources: SourceList, resolved_files: tuple[Path, ...]) -> list[st
 def _include_arguments(sources: SourceList) -> Iterator[str]:
     if sources.tool_cwd is not None:
         yield from ("--disable-local-includes", "-I", str(sources.tool_cwd))
-    for directory in sources._analysis_incdirs:
-        yield from ("-I", str(directory.resolve()))
+    for directory in sources._resolved_incdirs.values():
+        yield from ("-I", str(directory))
 
 
 def _driver_path(path: Path) -> str:
@@ -138,12 +138,12 @@ def compilation_errors(compiled: CompiledInputs) -> list[Diagnostic]:
     errors = _error_diagnostics(compiled.model)
     missing = compiled.missing
     if missing:
-        blackboxes = set(sources.blackboxes)
+        blackboxes = compiled.blackboxed
         omitted = compiled.omitted.modules
         allowed = blackboxes | omitted.keys()
         errors = [item for item in errors if _unknown_module(item) not in allowed]
         if trace := decisions.get():
-            trace.suppressed.update(dict.fromkeys(sorted(missing & blackboxes), "blackbox"))
+            trace.suppressed.update(dict.fromkeys(sorted(blackboxes), "blackbox"))
             trace.suppressed.update(
                 {name: f"{item.component}/{item.name}" for name, item in sorted(omitted.items())}
             )
@@ -213,6 +213,7 @@ def _unknown_module(item: Diagnostic) -> str | None:
 class _OmittedInputs:
     directories: dict[Path, Path]
     cwd: Path | None
+    index: Mapping[Path, frozenset[str] | None]
     modules: dict[str, _OmittedFileset] = field(default_factory=dict)
     roots: set[Path | None] = field(default_factory=set)
 
@@ -244,7 +245,7 @@ def include_root(manager: SourceManager, buffer: BufferID, name: Path) -> Path |
 
 
 def include_roots(
-    tree: SyntaxTree, manager: SourceManager, known: set[Path]
+    tree: SyntaxTree, manager: SourceManager, lookup: _OmittedInputs
 ) -> Iterator[Path | None]:
     """Recover search roots from expanded include names, including nested headers."""
     lookups: set[Path] = set()
@@ -266,16 +267,26 @@ def include_roots(
             # Other tools may search only the declared paths, even for local headers.
             lookups.add(name)
         else:
-            yield root if root in known else None
+            yield root if root in lookup.search_path else None
 
     if lookups:
-        yield from _matching_directories(known, lookups)
+        yield from _matching_directories(lookup, lookups)
 
 
-def _matching_directories(directories: set[Path], names: set[Path]) -> Iterator[Path | None]:
+def _matching_directories(lookup: _OmittedInputs, names: set[Path]) -> Iterator[Path | None]:
+    # The scan already saw bare filenames. Nested includes and paths outside
+    # discovered directories still need the filesystem's lookup semantics.
+    # Keep case aliases conservatively on case-insensitive mounts.
+    bare = {name.name.casefold() for name in names if len(name.parts) == 1}
+    nested = [name for name in names if len(name.parts) > 1]
     try:
-        for directory in directories:
-            if any((directory / name).is_file() for name in names):
+        for directory in lookup.search_path:
+            index = lookup.index.get(directory)
+            if index is not None and not index.isdisjoint(bare):
+                yield directory
+                continue
+            candidates = names if index is None else nested
+            if any((directory / name).is_file() for name in candidates):
                 yield directory
     except OSError as error:
         log.debug("Include lookup failed: %s", error)
@@ -283,9 +294,7 @@ def _matching_directories(directories: set[Path], names: set[Path]) -> Iterator[
 
 
 def _omitted_inputs(driver: Driver, sources: SourceList, missing: set[str]) -> _OmittedInputs:
-    result = _OmittedInputs(
-        {path: path.resolve() for path in sources._analysis_incdirs}, sources.tool_cwd
-    )
+    result = _OmittedInputs(sources._resolved_incdirs, sources.tool_cwd, sources._incdir_index)
     if not missing or not sources._omitted_filesets:
         return result
 
@@ -324,7 +333,7 @@ def _declared_modules(
         if path.suffix.casefold() not in {".v", ".sv", ".vh", ".svh"} or not path.is_file():
             continue
         tree = SyntaxTree.fromFile(str(path), manager, options)
-        result.roots.update(include_roots(tree, manager, result.search_path))
+        result.roots.update(include_roots(tree, manager, result))
         for node in syntax_members(tree):
             if (
                 isinstance(node, ModuleDeclarationSyntax)
@@ -439,10 +448,12 @@ class CompiledInputs:
         }
 
     @cached_property
+    def blackboxed(self) -> set[str]:
+        return self.sources._matched_blackboxes(self.missing)
+
+    @cached_property
     def omitted(self) -> _OmittedInputs:
-        return _omitted_inputs(
-            self.driver, self.sources, self.missing.difference(self.sources.blackboxes)
-        )
+        return _omitted_inputs(self.driver, self.sources, self.missing - self.blackboxed)
 
     def location(self, location: SourceLocation) -> InputLocation | None:
         if not location:
@@ -487,6 +498,8 @@ def require_top(sources: SourceList) -> None:
 def has_inputs(sources: SourceList) -> bool:
     """Allow empty library components, but require a design file for a selected top."""
     if sources._has_selected_tops and not sources._analysis_files:
+        if sources.blackbox_files:
+            raise InvalidPackage("PySlang requires a top outside blackbox File Sets")
         if sources.encrypted_files:
             raise InvalidPackage("PySlang requires an unencrypted RTL source for the selected top")
         raise InvalidPackage(

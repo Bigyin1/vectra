@@ -102,7 +102,7 @@ def validate_single_unit(sources: SourceList) -> SingleUnitReport:
             return _parse_failure(error)
         early = tuple(forward_references(compiled))
         _require_tops(sources, compiled, early, strict=True)
-        return _validate(sources, compiled, early)
+        return _validate(_Analysis(sources, compiled), early)
 
 
 check_report: ContextVar[Callable[[SingleUnitReport], None] | None] = ContextVar(
@@ -119,7 +119,7 @@ def narrow_single_unit(sources: SourceList) -> SourceList:
             compiled = compile_sources(sources)
         except ParseErrorLimit as error:
             return keep_unchecked_inputs(sources, error)
-        return _narrow_checked(sources, compiled)
+        return _narrow_checked(_Analysis(sources, compiled))
 
 
 def _parse_failure(error: ParseErrorLimit) -> SingleUnitReport:
@@ -164,11 +164,22 @@ def _require_tops(
         raise InvalidPackage(display_errors((), report.order_errors))
 
 
-def _validate(
-    sources: SourceList, compiled: CompiledInputs, early: tuple[RtlDiagnostic, ...]
-) -> SingleUnitReport:
+@dataclass(frozen=True)
+class _Analysis:
+    """Share unused-input analysis between reporting and narrowing in a single run."""
+
+    sources: SourceList
+    compiled: CompiledInputs
+
+    @cached_property
+    def unused(self) -> tuple[SingleUnitReport, set[Path], SourceList]:
+        return _unused_inputs(self.sources, self.compiled)
+
+
+def _validate(analysis: _Analysis, early: tuple[RtlDiagnostic, ...]) -> SingleUnitReport:
     from .check import check_messages
 
+    sources, compiled = analysis.sources, analysis.compiled
     if not sources.tops:
         return _parse_report(sources, compiled, early)
     issues = early + sources._order_warnings + tuple(check_messages(compiled))
@@ -176,7 +187,8 @@ def _validate(
         trace.includes = list(debug.include_events(compiled))
     if any(issue.severity == "error" for issue in issues):
         return SingleUnitReport(issues=issues, unused_skipped_reason="compilation_errors")
-    return replace(_unused_inputs(sources, compiled)[0], issues=issues)
+    report, _, trimmed = analysis.unused
+    return replace(_with_models(report, sources, trimmed), issues=issues)
 
 
 def _log_order(warnings: tuple[RtlDiagnostic, ...]) -> None:
@@ -190,7 +202,7 @@ def _diagnose(
     original: CompiledInputs | None,
     *,
     check_selection: bool,
-) -> SourceList:
+) -> _Analysis:
     from .check import sorting_warnings
 
     check = check_report.get()
@@ -203,11 +215,12 @@ def _diagnose(
         _log_order(moves + early)
     if check_selection:
         _require_tops(sources, compiled, early, strict=check is not None)
+    analysis = _Analysis(sources, compiled)
     if check or decisions.get():
-        deliver_report(sources, _validate(sources, compiled, early))
+        deliver_report(sources, _validate(analysis, early))
     elif log.isEnabledFor(logging.DEBUG):
         compilation_errors(compiled)
-    return sources
+    return analysis
 
 
 def deliver_report(sources: SourceList, result: SingleUnitReport) -> None:
@@ -235,10 +248,11 @@ def finish_check(
     if log.isEnabledFor(logging.DEBUG):
         debug.listing("Active package files", sources.package_files)
     with timed("diagnostics"):
-        sources = _diagnose(sources, compiled, original, check_selection=check_selection)
+        analysis = _diagnose(sources, compiled, original, check_selection=check_selection)
+        sources = analysis.sources
     if narrow and not check_report.get():
         with timed("narrowing"), debug.operation("narrow_single_unit", sources):
-            result = _narrow_checked(sources, compiled)
+            result = _narrow_checked(analysis)
         log.info(
             "Narrowing result: files=%d -> %d, incdirs=%d -> %d, vlibs=%d -> %d",
             len(sources.files),
@@ -261,39 +275,53 @@ def _has_elaborated_tops(compiled: CompiledInputs) -> bool:
     return set(compiled.sources.tops).issubset(instance.name for instance in roots)
 
 
-def _narrow_checked(sources: SourceList, compiled: CompiledInputs) -> SourceList:
+def _narrow_checked(analysis: _Analysis) -> SourceList:
+    sources, compiled = analysis.sources, analysis.compiled
     if not _has_elaborated_tops(compiled):
         return sources
-    report, unused = _unused_inputs(sources, compiled)
-    _record_candidates(report)
+    report, unused, trimmed = analysis.unused
+    _record_candidates(report, sources, trimmed)
     if not (report.unused_files or report.unused_vlibs or report.unused_incdirs):
-        return sources
-    reduction = _Reduction(sources, compiled, report, unused)
+        return trimmed
+    reduction = _Reduction(trimmed, compiled, report, unused)
     reason = reduction.attempt("full", report)
     if not reason:
         return reduction.current
     reduction.retry_categories()
-    if reduction.current is not sources:
+    if reduction.current is not trimmed:
         return reduction.current
     if trace := decisions.get():
         trace.reduction_fallback = reason
     log.warning(
-        "Kept the original %s source list because the trial %s "
+        "Kept the %s %s source list because the trial %s "
         "(source files=%d, Verilog libraries=%d, include directories=%d)",
+        "original" if trimmed is sources else "remaining",
         "single-unit" if sources.single_unit else "multi-unit",
         reason,
         len(report.unused_files),
         len(report.unused_vlibs),
         len(report.unused_incdirs),
     )
-    return sources
+    return trimmed
 
 
-def _record_candidates(candidates: SingleUnitReport) -> None:
-    # Non-strict runs can still narrow with existing errors. Report what actually ran.
+def _record_candidates(
+    candidates: SingleUnitReport, sources: SourceList, trimmed: SourceList
+) -> None:
     trace = decisions.get()
+    if trimmed is not sources:
+        log.info(
+            "Removed unused blackbox inputs: files=%d libraries=%d",
+            len(sources.files) - len(trimmed.files),
+            len(sources.vlibs) - len(trimmed.vlibs),
+        )
+        if trace:
+            trace.trimmed_models = True
+    # Non-strict runs can still narrow with existing errors. Report what actually ran.
     if trace and trace.report and trace.report.unused_skipped_reason:
-        trace.report = replace(candidates, issues=trace.report.issues)
+        trace.report = replace(
+            _with_models(candidates, sources, trimmed), issues=trace.report.issues
+        )
 
 
 @dataclass
@@ -482,7 +510,7 @@ def _loaded_files(manager: SourceManager, buffers: list[BufferID]) -> tuple[set[
     return paths, keep
 
 
-def _referenced_modules(compilation: Compilation) -> set[Path]:
+def _referenced_modules(compilation: Compilation) -> tuple[set[Path], set[str]]:
     """Bind directives and extern prototypes can require uninstantiated definitions."""
     from pyslang.syntax import HierarchyInstantiationSyntax, IdentifierNameSyntax, SyntaxKind
 
@@ -507,19 +535,75 @@ def _referenced_modules(compilation: Compilation) -> set[Path]:
     }
     for tree in compilation.getSyntaxTrees():
         tree.root.visit(lookup_table=references)
-    keep.update(
-        manager.getFullPath(definition.location.buffer)
-        for definition in module_definitions(compilation)
-        if definition.instanceCount > 0 or definition.name in required
+    return keep, required
+
+
+def _trim_models(sources: SourceList, compiled: CompiledInputs, referenced: set[str]) -> SourceList:
+    """Drop complete leaf groups only when the visible compilation stays identical."""
+    from ....api.rtl import _ModelGroup
+
+    if not sources._has_blackbox_inputs or compilation_errors(compiled):
+        return sources
+    groups = sources._model_groups or (
+        _ModelGroup(sources.blackboxes, sources.blackbox_files, sources.blackbox_vlibs),
     )
-    return keep
+    names = compiled.missing | referenced
+    retained = tuple(group for group in groups if group.must_keep(names, sources._protected_inputs))
+    if len(retained) == len(groups):
+        return sources
+
+    files = set(sources.blackbox_files) - sources._protected_inputs
+    libraries = set(sources.blackbox_vlibs) - sources._protected_inputs
+    for group in retained:
+        files.difference_update(group.files)
+        libraries.difference_update(group.vlibs)
+    if not files and not libraries:
+        return sources
+    result = replace(
+        sources,
+        files=tuple(p for p in sources.files if p not in files),
+        vlibs=tuple(p for p in sources.vlibs if p not in libraries),
+        blackbox_files=tuple(p for p in sources.blackbox_files if p not in files),
+        blackbox_vlibs=tuple(p for p in sources.blackbox_vlibs if p not in libraries),
+        blackboxes=tuple(dict.fromkeys(name for group in retained for name in group.modules)),
+        _model_groups=retained,
+        _skipped_omission_roots=sources._skipped_omission_roots.union(files, libraries),
+    )
+    # A skipped library directory may have hidden a nested search path.
+    if (
+        result._analysis_vlibs != sources._analysis_vlibs
+        or result._analysis_incdirs != sources._analysis_incdirs
+    ):
+        return sources
+    return result
 
 
-def _unused_paths(compiled: CompiledInputs) -> tuple[set[Path], set[Path]]:
+def _with_models(
+    report: SingleUnitReport, sources: SourceList, trimmed: SourceList
+) -> SingleUnitReport:
+    if sources is trimmed:
+        return report
+    files = set(sources.blackbox_files).difference(trimmed.blackbox_files)
+    libraries = set(sources.blackbox_vlibs).difference(trimmed.blackbox_vlibs)
+    files.update(report.unused_files)
+    libraries.update(report.unused_vlibs)
+    return replace(
+        report,
+        unused_files=tuple(p for p in sources.files if p in files),
+        unused_vlibs=tuple(p for p in sources.vlibs if p in libraries),
+    )
+
+
+def _unused_paths(compiled: CompiledInputs) -> tuple[set[Path], set[Path], set[str]]:
     manager: SourceManager = compiled.driver.sourceManager
     loaded, keep = _loaded_files(manager, compiled.buffers)
-    keep.update(_referenced_modules(compiled.model))
-    return loaded, _module_only_files(compiled.model) - keep
+    referenced, names = _referenced_modules(compiled.model)
+    keep.update(referenced)
+    for definition in module_definitions(compiled.model):
+        if definition.instanceCount > 0 or definition.name in names:
+            keep.add(manager.getFullPath(definition.location.buffer))
+            names.add(definition.name)
+    return loaded, _module_only_files(compiled.model) - keep, names
 
 
 def _unused_incdirs(compiled: CompiledInputs) -> tuple[Path, ...]:
@@ -529,12 +613,18 @@ def _unused_incdirs(compiled: CompiledInputs) -> tuple[Path, ...]:
     omitted = compiled.omitted
     roots = omitted.roots.copy()
     for tree in compiled.model.getSyntaxTrees():
-        roots.update(include_roots(tree, compiled.driver.sourceManager, omitted.search_path))
+        roots.update(include_roots(tree, compiled.driver.sourceManager, omitted))
     protected = compiled.sources._protected_inputs.intersection(compiled.sources.incdirs)
+    if compiled.sources._has_blackbox_inputs and not compiled.sources._top_scopes:
+        # A standalone list has no component boundaries for hidden include lookups.
+        protected = frozenset(compiled.sources.incdirs)
     roots.update(protected)
     if trace := decisions.get():
         trace.record_incdirs(omitted.directories, roots, omitted.roots)
-        trace.incdir_usage.update(dict.fromkeys(map(str, protected), "encrypted_component"))
+        reason = (
+            "model_component" if compiled.sources._has_blackbox_inputs else "encrypted_component"
+        )
+        trace.incdir_usage.update(dict.fromkeys(map(str, protected), reason))
     if None in roots:
         log.debug("Keeping all include directories because a header origin is uncertain")
         return ()
@@ -543,13 +633,13 @@ def _unused_incdirs(compiled: CompiledInputs) -> tuple[Path, ...]:
 
 def _unused_inputs(
     sources: SourceList, compiled: CompiledInputs
-) -> tuple[SingleUnitReport, set[Path]]:
-    protected = sources._protected_inputs
-    if sources._has_encrypted_inputs and not protected:
+) -> tuple[SingleUnitReport, set[Path], SourceList]:
+    if sources._has_encrypted_inputs and not sources._protected_inputs:
         # A standalone SourceList has no component boundaries.
-        return SingleUnitReport(unused_skipped_reason="encrypted_inputs"), set()
-    loaded, candidates = _unused_paths(compiled)
-    candidates.difference_update(protected)
+        return SingleUnitReport(unused_skipped_reason="encrypted_inputs"), set(), sources
+    loaded, candidates, names = _unused_paths(compiled)
+    trimmed = _trim_models(sources, compiled, names)
+    candidates.difference_update(sources._protected_inputs)
     files = {path: path.resolve() for path in sources._analysis_files}
     libraries = {path: path.resolve() for path in sources._analysis_vlibs}
     # Slang may label a file found via -y as a design input. Only paths that
@@ -566,7 +656,7 @@ def _unused_inputs(
         unused_vlibs=tuple(
             path
             for path, resolved in libraries.items()
-            if path not in protected
+            if path not in sources._protected_inputs
             and (
                 resolved in candidates
                 or (known_dirs and resolved.is_dir() and resolved not in used_dirs)
@@ -579,4 +669,4 @@ def _unused_inputs(
             debug.listing("Unused file candidates", report.unused_files)
             debug.listing("Unused vlib candidates", report.unused_vlibs)
             debug.listing("Unused include directory candidates", report.unused_incdirs)
-    return report, candidates
+    return report, candidates, trimmed

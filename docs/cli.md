@@ -114,7 +114,9 @@ of argument order. Relative paths start at the working directory.
 Commit `vectra.yaml` alongside `conanfile.py` to share the project's defaults.
 `--config` selects the root configuration for this run. Its
 [ordering policy](single-unit.md#sort-packages-only) applies to every dependency.
-Each component declares its own File Sets in `sources.yaml`.
+Each component declares its own File Sets in `sources.yaml`. Dependencies
+can override [header discovery](single-unit.md#include-search) for their own
+files using `auto_incdirs` in `vectra.yaml` alongside `conanfile.py`.
 
 This example turns on detailed logs and reports for package sorting and narrowing.
 
@@ -234,12 +236,15 @@ inspection.
   `unused_analysis.reason` is `parse_error_limit`. Each affected file has one
   summary with its first location. The optional `occurrences` field counts
   errors represented by that entry and contributes to the rollup.
-- Package move warnings are recorded even with quiet logging. Design warnings
-  show up to `diagnostics.max_items` examples and a `design_warnings_omitted`
-  count. Debug mode writes all design warnings to YAML.
+- `includes`, `package_moves`, `order_warnings` and `design_warnings` each show
+  the first `diagnostics.max_items` entries (12 by default). Each section has
+  an `_omitted` counter, for example `includes_omitted`. Use `log_level: debug`
+  to write all entries. Errors, totals and include usage always use the full data.
 - `encrypted_files` and `encrypted_vlibs` identify [encrypted models](sources-yaml.md#encrypted-models)
-  omitted from PySlang and retained in the tool inputs. The check lists
-  explicitly allowed missing module names under `suppressed_modules`.
+  omitted from PySlang and retained in the tool inputs. `blackbox_files` and
+  `blackbox_vlibs` identify [leaf models](sources-yaml.md#leaf-models).
+  `suppressed_modules` lists the actual missing names that matched a
+  `modules` entry, including matches from glob patterns.
 - `unused_analysis.status` is `completed` or `skipped`. A skipped analysis
   records a reason and omits the candidate lists. A completed analysis
   reports `unused_files`, `unused_vlibs` and `unused_incdirs`, possibly empty.
@@ -247,6 +252,8 @@ inspection.
   when no candidates were found, `accepted` if any reduction succeeded, or
   `rolled_back` if every trial failed. For an accepted result, `partial: true`
   means some candidates were retained, even if the last trial failed.
+- `narrowing.trimmed_models: true` records removal of unused leaf models.
+  This can succeed without any recompilation attempts.
 - `narrowing.attempts` records each actual trial in order. Modes are `full`,
   `files`, `independent_files`, `vlibs` and `incdirs`. Candidate counts include
   earlier accepted removals. Each entry gives the elapsed time, acceptance
@@ -270,8 +277,10 @@ Use these fields to investigate a run.
   among packages indicates dependency ordering. Other moves put packages
   ahead of ordinary files.
 - `timescale` shows the PySlang fallback used for this run.
-- `tool_cwd` and `auto_incdirs` record the working directory and discovery setting.
-- `includes` traces each directive in the prepared order, including nested
+- `tool_cwd` and `auto_incdirs` record the working directory and root discovery
+  setting. `auto_incdirs_overrides` maps dependency references to settings
+  that differ from the root.
+- `includes` traces directives in the prepared order, including nested
   includes. Check the source line, expanded name, status (`loaded`, `skipped`
   or `missing`) and resolved path. `incdir_usage` distinguishes direct lookups,
   local or guarded includes, omission checks, uncertain origins and unused

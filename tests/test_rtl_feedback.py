@@ -254,6 +254,82 @@ def test_conan_url_redaction_in_console_and_log(tmp_path: Path, level: str) -> N
     assert log.read_text() == result.stderr
 
 
+@pytest.mark.parametrize("kind", ["blackbox", "encrypted"])
+def test_model_globs_match_only_unknown_module_names(tmp_path: Path, kind: str) -> None:
+    root = tmp_path / "project"
+    write_files(
+        root,
+        {
+            "ram.v": "invalid model body",
+            "lib/rom_A.v": "invalid model body",
+            "vendor.v": "invalid model body",
+        },
+    )
+    result = _invoke(
+        tmp_path,
+        "module top; sram_16x8 a(); rom_A b(); cell3 c(); fixed d(); "
+        "SRAM_16x8 e(); rom_AB f(); cell9 g(); not_fixed h(); endmodule\n",
+        filesets={
+            "rtl": {"add": ["top.sv"]},
+            "mem": {
+                kind: True,
+                "modules": ["sram_*", "rom_?", "cell[1-4]", "fixed"],
+                "add": ["ram.v"],
+                "vlibs": ["lib", "vendor.v"],
+            },
+        },
+    )
+    assert result.exit_code == 1
+    report = yaml.safe_load((tmp_path / "reports/single-unit.yaml").read_text())
+    inputs = yaml.safe_load((tmp_path / "reports/compile-inputs.yaml").read_text())
+    assert report["suppressed_modules"] == dict.fromkeys(
+        ["sram_16x8", "rom_A", "cell3", "fixed"], "blackbox"
+    )
+    assert not report["design_errors"]
+    errors = report["order_errors"]
+    assert len(errors) == 4
+    for name in ("SRAM_16x8", "rom_AB", "cell9", "not_fixed"):
+        assert any(f"unknown module '{name}'" in item["message"] for item in errors)
+    assert report[f"{kind}_files"] == inputs[f"{kind}_files"] == [str(root / "ram.v")]
+    assert report[f"{kind}_vlibs"] == inputs[f"{kind}_vlibs"] == inputs["vlibs"]
+    assert inputs["vlibs"] == [str(root / "lib"), str(root / "vendor.v")]
+
+
+@pytest.mark.parametrize("command", ["compile-inputs", "check-single-unit"])
+def test_unused_blackbox_report(tmp_path: Path, command: str) -> None:
+    root = tmp_path / "project"
+    write_files(root, {"a.v": "invalid", "unused.v": "invalid", "cells/m.v": "invalid"})
+    result = _invoke(
+        tmp_path,
+        "module top; ram_A a(); endmodule\n",
+        command=command,
+        filesets={
+            "rtl": {"add": ["top.sv"]},
+            "used": {"add": ["a.v"], "blackbox": True, "modules": ["ram_*"]},
+            "unused": {
+                "add": ["a.v", "unused.v"],
+                "vlibs": ["cells"],
+                "blackbox": True,
+                "modules": ["other"],
+            },
+        },
+        settings="narrow: true\n",
+    )
+    assert result.exit_code == 0, result.stderr
+    report = yaml.safe_load((tmp_path / "reports/single-unit.yaml").read_text())
+    assert report["unused_files"] == [str(root / "unused.v")]
+    assert report["unused_vlibs"] == [str(root / "cells")]
+    if command == "compile-inputs":
+        assert report["narrowing"]["status"] == "accepted"
+        assert report["narrowing"]["trimmed_models"]
+        assert report["removed_files"] == report["unused_files"]
+        assert report["removed_vlibs"] == report["unused_vlibs"]
+        assert yaml.safe_load(result.stdout)["blackbox_files"] == [str(root / "a.v")]
+    else:
+        assert report["narrowing"]["status"] == "skipped"
+        assert not report["removed_files"]
+
+
 def test_encrypted_fileset_visible_in_tool_inputs_and_check_report(tmp_path: Path) -> None:
     write_files(
         tmp_path / "project",

@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 class Decisions:
     report: SingleUnitReport | None = None
     checked: bool = False
+    trimmed_models: bool = False
     timings: dict[str, float] = field(default_factory=dict)
     packages_before: int | None = None
     package_moves: list[dict[str, object]] = field(default_factory=list)
@@ -51,8 +52,10 @@ class Decisions:
         elif "narrowing" in self.timings and self.report and not self.report.unused_skipped_reason:
             status = "unchanged"
         result: dict[str, object] = {"status": status, "attempts": self.attempts}
-        if status == "accepted":
-            result["partial"] = not self.attempts[0]["accepted"]
+        if self.trimmed_models:
+            result.update(status="accepted", trimmed_models=True)
+        if result["status"] == "accepted":
+            result["partial"] = bool(self.attempts and not self.attempts[0]["accepted"])
         return result
 
     def record_incdirs(
@@ -212,7 +215,7 @@ class _Run:
     errors: tuple[str, ...] = ()
     elapsed_ms: float = 0.0
 
-    def summary(self, trace: Decisions) -> dict[str, object]:
+    def summary(self, trace: Decisions, limit: int | None) -> dict[str, object]:
         data: dict[str, object] = {
             "elapsed_ms": self.elapsed_ms,
             "timings_ms": {name: round(ms, 3) for name, ms in trace.timings.items()},
@@ -223,9 +226,13 @@ class _Run:
             "input_files": list(map(str, self.inputs.files)),
             "encrypted_files": list(map(str, self.inputs.encrypted_files)),
             "encrypted_vlibs": list(map(str, self.inputs.encrypted_vlibs)),
+            "blackbox_files": list(map(str, self.inputs.blackbox_files)),
+            "blackbox_vlibs": list(map(str, self.inputs.blackbox_vlibs)),
             "source_groups": _source_groups(self.inputs),
-            "package_moves": trace.package_moves,
-            "includes": trace.includes,
+            "package_moves": trace.package_moves[:limit],
+            "package_moves_omitted": _omitted_count(len(trace.package_moves), limit),
+            "includes": trace.includes[:limit],
+            "includes_omitted": _omitted_count(len(trace.includes), limit),
             "incdir_usage": trace.incdir_usage
             or dict.fromkeys(map(str, self.inputs.incdirs), "not_analyzed"),
             "suppressed_modules": trace.suppressed,
@@ -246,6 +253,10 @@ class _Run:
         return data
 
 
+def _omitted_count(total: int, limit: int | None) -> int:
+    return 0 if limit is None else max(0, total - limit)
+
+
 def _diagnostic_fields(
     report: SingleUnitReport | None,
     errors: tuple[str, ...] = (),
@@ -264,12 +275,12 @@ def _diagnostic_fields(
         "rollup": report.rollup,
         "unused_analysis": {"status": "skipped" if reason else "completed", "reason": reason},
     }
-    for group in ("order_errors", "design_errors", "order_warnings"):
+    for group in ("order_errors", "design_errors"):
         result[group] = [i.record() for i in report.issues if i.group == group]
-    warnings = [i for i in report.issues if i.group == "design_warnings"]
-    shown = warnings[:warning_limit]
-    result["design_warnings"] = [i.record() for i in shown]
-    result["design_warnings_omitted"] = len(warnings) - len(shown)
+    for group in ("order_warnings", "design_warnings"):
+        warnings = [i for i in report.issues if i.group == group]
+        result[group] = [i.record() for i in warnings[:warning_limit]]
+        result[f"{group}_omitted"] = _omitted_count(len(warnings), warning_limit)
     if not reason:
         result.update(
             unused_files=list(map(str, report.unused_files)),
@@ -349,6 +360,7 @@ def report_run(
     finally:
         if trace is not None:
             status = "passed" if trace.checked else "prepared"
+            limit = None if config.log_level == LogLevel.DEBUG else config.diagnostics.max_items
             batch.write(
                 directory / "single-unit.yaml",
                 {
@@ -356,20 +368,19 @@ def report_run(
                     **_diagnostic_fields(
                         trace.report,
                         run.errors,
-                        warning_limit=None
-                        if config.log_level == LogLevel.DEBUG
-                        else config.diagnostics.max_items,
+                        warning_limit=limit,
                     ),
                     "target": inputs.target,
                     **target_overrides(inputs),
                     "tops": list(inputs.tops),
                     "auto_incdirs": config.auto_incdirs,
+                    "auto_incdirs_overrides": dict(inputs._auto_incdirs_overrides),
                     "options": {
                         "single_unit": inputs.single_unit,
                         "ordering": config.ordering.value,
                         "narrow": config.narrow,
                     },
-                    **run.summary(trace),
+                    **run.summary(trace, limit),
                 },
             )
         if reports.compile_inputs:

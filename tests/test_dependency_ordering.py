@@ -160,14 +160,15 @@ def test_root_controls_published_dependency_ordering(
         if checkout
         else (
             "    track_sources = False\n"
-            '    artifacts = {"rtl/leaf.sv":"rtl/leaf.sv","rtl/width.sv":"rtl/width.sv"}\n'
+            '    artifacts = {"rtl/leaf.sv":"rtl/leaf.sv","rtl/width.sv":"rtl/width.sv",'
+            '"rtl/inc/dep.vh":"rtl/inc/dep.vh"}\n'
         )
     )
     path = write_rtl_recipe(library, Ref("ip.library/1.0"), fields)
-    write_files(library, {"vectra.yaml": "ordering: packages\n"})
+    write_files(library, {"vectra.yaml": "ordering: packages\nauto_incdirs: true\n"})
     write_files(
         library if checkout else library / "rtl",
-        {"sources.yaml": _FILES, "leaf.sv": _LEAF, "width.sv": _WIDTHS},
+        {"sources.yaml": _FILES, "leaf.sv": _LEAF, "width.sv": _WIDTHS, "inc/dep.vh": ""},
     )
     if checkout:
         git_repository(library)
@@ -179,6 +180,7 @@ def test_root_controls_published_dependency_ordering(
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
     config = VectraConfig.model_validate({"ordering": "none"})
     result = source_list(reader, locked_recipe(reader, consumer), "top", config=config)
+    assert result.incdirs == (result.files[0].parent / "inc",)
     assert [item.name for item in result.files] == ["leaf.sv", "width.sv", "top.sv"]
     assert [item.name for item in sort_packages(result).files] == ["width.sv", "leaf.sv", "top.sv"]
 

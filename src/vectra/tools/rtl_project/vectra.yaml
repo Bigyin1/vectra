@@ -2,8 +2,9 @@
 log_level: warning
 # log_file: vectra.log
 
-# Add directories containing .h, .vh or .svh files from each RTL package.
-auto_incdirs: false
+# Discover directories containing .h, .vh or .svh files. Defaults to false.
+# As a dependency, inherit the root setting unless explicitly set here.
+# auto_incdirs: false
 # Search the tool working directory before incdirs. Use null for local lookup.
 tool_cwd: .
 # PySlang fallback for elements without a time scale. Use null for strict checks.

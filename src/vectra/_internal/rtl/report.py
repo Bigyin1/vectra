@@ -43,6 +43,9 @@ def source_list_yaml(sources: SourceList) -> str:
     if sources._has_encrypted_inputs:
         config["encrypted_files"] = list(map(str, sources.encrypted_files))
         config["encrypted_vlibs"] = list(map(str, sources.encrypted_vlibs))
+    if sources._has_blackbox_inputs:
+        config["blackbox_files"] = list(map(str, sources.blackbox_files))
+        config["blackbox_vlibs"] = list(map(str, sources.blackbox_vlibs))
     options: str = yaml.safe_dump(config, sort_keys=False, allow_unicode=True)
     if not sources.files:
         return options + "files: []\n"

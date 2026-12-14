@@ -63,6 +63,31 @@ class ReportOptions(BaseModel):
         return self.single_unit or self.compile_inputs or self.dependency_tree
 
 
+def _read_yaml(path: Path) -> dict[str, object]:
+    with path.open(encoding="utf-8") as stream:
+        data = yaml.load(stream, Loader=UniqueKeyLoader)  # noqa: S506 - safe loader subclass
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise ValueError("Expected a mapping")
+    return data
+
+
+def _dependency_auto_incdirs(path: Path | None) -> bool | None:
+    """Read only the package-local switch. Other settings belong to its own flow."""
+    if path is None:
+        return None
+    try:
+        data = _read_yaml(path)
+        if "auto_incdirs" not in data:
+            return None
+        return VectraConfig.model_validate({"auto_incdirs": data["auto_incdirs"]}).auto_incdirs
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, yaml.YAMLError) as error:
+        raise InvalidPackage(f"Invalid Vectra configuration {path}: {error}") from error
+
+
 class VectraConfig(BaseModel):
     """Vectra settings with flow-specific top-level fields available in model_extra."""
 
@@ -94,9 +119,7 @@ class VectraConfig(BaseModel):
     def load(cls, path: Path) -> Self:
         """Read a specific configuration file."""
         try:
-            with path.open(encoding="utf-8") as stream:
-                data = yaml.load(stream, Loader=UniqueKeyLoader)  # noqa: S506 - safe loader subclass
-            return cls.model_validate({} if data is None else data)
+            return cls.model_validate(_read_yaml(path))
         except (OSError, ValueError, yaml.YAMLError) as error:
             raise InvalidPackage(f"Invalid Vectra configuration {path}: {error}") from error
 

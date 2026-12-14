@@ -1,7 +1,8 @@
 # RTL compilation modes, ordering and validation
 
-The root [`vectra.yaml`](cli.md#vectra-configuration) controls the entire
-dependency graph. The three settings are independent. Their defaults are
+The root [`vectra.yaml`](cli.md#vectra-configuration) controls compilation,
+ordering and narrowing for the entire graph. The three settings are
+independent. Their defaults are
 
 ```yaml
 single_unit: true
@@ -61,12 +62,28 @@ tool_cwd: .
 narrow: true
 ```
 
-Vectra scans each selected RTL package from its root, independently of
-File Sets, `add` and `exclude`. It skips `.git` and ignored untracked paths.
+Each dependency can set `auto_incdirs` in its own `vectra.yaml`. For example,
+set it to `false` in a large memory package to skip its header scan while the
+root uses `true`. A dependency can also opt in when the root uses `false`.
+Omitting the field or file inherits the run's root setting, even for
+transitive dependencies. A package's override affects only that package.
+
+Explicit `incdirs` still work with discovery disabled. Directory and glob
+entries in `add` still enumerate sources and apply Git ignore rules. Listing
+only individual files avoids that Git scan. With discovery enabled, Vectra
+scans the package from its root, independently of File Sets, `add` and
+`exclude`. It skips `.git` and ignored untracked paths.
 Any directory containing a `.h`, `.vh` or `.svh` file qualifies. Discovery
 does not add compilation inputs. Explicit `incdirs` come first, followed by
 discovered directories in component order and lexical order within each
 component. Repeated paths keep their first position.
+
+Recursive directory entries in `add` and header discovery share directory
+listings during one resolution. A new resolution sees filesystem changes.
+For guarded includes, Vectra reuses the discovered filenames where possible.
+Explicit paths outside the scan and nested include names may still require
+filesystem lookups. Globs expand separately. Debug logs show discovery time
+per component.
 
 By default PySlang searches `tool_cwd` first, then `incdirs`, even when
 discovery is off. Set `tool_cwd` to the existing directory where the flow
@@ -136,6 +153,15 @@ files containing a preprocessed `bind` directive, its target definition and
 the bound module or checker, even when the target has no instances.
 It also preserves implementations declared by `extern module` and files
 containing user-defined primitives.
+
+[Leaf models](sources-yaml.md#leaf-models) marked `blackbox: true` are pruned
+per File Set. Vectra compares `modules` with unresolved instances, active
+definitions and names required by `bind` or `extern`. A match, an empty list,
+a protected input or outstanding compiler errors keep the models. Shared
+paths needed by another retained set stay in the list. Vectra preserves
+include directories of components with leaf models. A standalone `SourceList`
+treats its leaf models as one group and retains all include directories.
+Removing skipped models alone needs no second PySlang compilation.
 
 If a selected component has [encrypted models](sources-yaml.md#encrypted-models),
 Vectra retains all its selected files, library paths and include directories,
