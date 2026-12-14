@@ -253,6 +253,43 @@ targets:
         rtl.source_list(catalog, recipe, target="sim", config=MANUAL_ORDER)
 
 
+def test_missing_module_lookup_defers_globs_and_stops_at_first_definition(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pyslang.syntax import SyntaxTree
+
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "ip"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets:
+  rtl: {add: [top.sv]}
+  models: {add: ['${VECTRA_MODELS}/*.sv']}
+  other: {add: ['more/**/*.sv']}
+  skipped: {blackbox: true, add: ['vendor/*.v']}
+targets:
+  default: {filesets: [rtl], tops: [top]}
+""",
+            "top.sv": "module top; ram u(); endmodule\n",
+            "memory/a.sv": "module ram; endmodule\n",
+            "memory/b.sv": "module another; endmodule\n",
+            "more/extra.sv": "module extra; endmodule\n",
+            "vendor/skip.v": "module vendor; endmodule\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    monkeypatch.setenv("VECTRA_MODELS", str(root / "memory"))
+    with patch.object(Path, "glob", side_effect=AssertionError("premature glob")):
+        inputs = rtl.source_list(catalog, recipe)
+    monkeypatch.delenv("VECTRA_MODELS")
+    with patch.object(SyntaxTree, "fromFile", wraps=SyntaxTree.fromFile) as parse:
+        assert not validate_single_unit(inputs).diagnostics
+    assert [call.args[0] for call in parse.call_args_list] == [str(root / "memory/a.sv")]
+
+
 def test_single_unit_groups_selected_entries_in_source_order(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
@@ -2235,7 +2272,13 @@ def test_generation_accepts_top_parameters_supplied_by_the_tool(
         validate_single_unit(inputs)
 
 
-def test_macro_benches_share_preprocessing_and_ordering(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "reports",
+    [(), ("compile_inputs",), ("dependency_tree",), ("compile_inputs", "dependency_tree")],
+)
+def test_macro_benches_share_preprocessing_and_ordering(
+    tmp_path: Path, reports: tuple[str, ...]
+) -> None:
     from pyslang.driver import Driver
 
     catalog = Catalog(configured_home(tmp_path / "conan"))
@@ -2252,14 +2295,25 @@ def test_macro_benches_share_preprocessing_and_ordering(tmp_path: Path) -> None:
     )
     recipe = locked_recipe(catalog, path)
     assert isinstance(recipe, RtlRecipe)
+    config = VectraConfig.model_validate(
+        {"reports": {"directory": tmp_path, **dict.fromkeys(reports, True)}}
+    )
     with patch("pyslang.driver.Driver", wraps=Driver) as driver:
-        benches = rtl.testbench_sources(catalog, recipe)
+        benches = rtl.testbench_sources(catalog, recipe, config=config)
     assert driver.call_count == 1
     assert tuple(benches) == ("one", "two")
     for top, inputs in benches.items():
         assert inputs.tops == (top,)
         assert inputs.files == (root / "lib.sv", root / "bench.sv")
         assert not validate_single_unit(inputs).diagnostics
+        directory = tmp_path / f"tb-{top}"
+        if "compile_inputs" in reports:
+            snapshot = yaml.safe_load((directory / "compile-inputs.yaml").read_text())
+            assert snapshot["tops"] == [top]
+            assert snapshot["files"] == list(map(str, inputs.files))
+        if "dependency_tree" in reports:
+            tree = yaml.safe_load((directory / "dependency-tree.yaml").read_text())
+            assert tree["root"] == "ip.benches/1.0"
 
 
 def test_active_tops_belong_to_their_own_workspace_components(

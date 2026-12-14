@@ -6,7 +6,7 @@ import logging
 from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
-from functools import cached_property
+from functools import cached_property, partial
 from pathlib import Path
 from subprocess import SubprocessError
 from time import perf_counter
@@ -95,9 +95,15 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
             for ref, selection in selections.items()
             if selection.auto_incdirs is not None and selection.auto_incdirs != config.auto_incdirs
         },
-        _skipped_omission_roots=_skipped_omission_roots(sources, selections),
+        _omission_guards=tuple(
+            partial(item.manifest.skipped_omission_roots, item.paths, item.configuration.filesets)
+            for item in selections.values()
+            if sources._omitted_filesets
+            and any(f.skip_pyslang for f in item.manifest.filesets.values())
+        ),
         timescale=config.timescale,
         single_unit=config.single_unit,
+        pyslang_warnings=config.diagnostics.pyslang_warnings,
         _target_overrides=tuple(
             item for selection in selections.values() for item in selection.overrides
         ),
@@ -283,18 +289,6 @@ def _discover_incdirs(
         )
         directories[ref] = local
     return directories
-
-
-def _skipped_omission_roots(
-    sources: SourceList, selections: Mapping[Ref, _SourceSelection]
-) -> frozenset[Path]:
-    if not sources._omitted_filesets:
-        return frozenset()
-    roots: set[Path] = set()
-    for selection in selections.values():
-        selected = selection.configuration.filesets
-        roots.update(selection.manifest.skipped_omission_roots(selection.paths, selected))
-    return frozenset(roots)
 
 
 def _protected_inputs(
@@ -569,7 +563,7 @@ class _SourceSelection:
 
     @cached_property
     def paths(self) -> SourcePaths:
-        return SourcePaths(self.root, self._source_variables())
+        return self.manifest.source_paths(self.root, self._source_variables())
 
     def resolve(
         self,
@@ -645,11 +639,11 @@ class _SourceSelection:
     ) -> Iterable[_OmittedFileset]:
         selected = frozenset(self.configuration.filesets)
         for name, definition in self.manifest.filesets.items():
-            if name not in selected:
+            if name not in selected and not definition.skip_pyslang:
                 cases = definition.selected(options, context, name, required=False)
-                files = unselected_inputs(paths, definition, cases)
-                if files:
-                    yield _OmittedFileset(ref, name, files)
+                yield _OmittedFileset(
+                    ref, name, partial(unselected_inputs, paths, definition, cases)
+                )
 
 
 def _packaged_sources(

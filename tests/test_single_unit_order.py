@@ -109,6 +109,116 @@ def test_order_reports_active_syntax_change_after_package_reorder(
     assert "changes active syntax" in caplog.text
 
 
+def test_order_reuses_explicit_library_units_and_their_headers(tmp_path: Path) -> None:
+    from pyslang.driver import Driver
+
+    from vectra._internal.rtl.single_unit.compiler import compile_sources
+    from vectra._internal.rtl.single_unit.debug import include_events
+    from vectra._internal.rtl.single_unit.snapshot import capture_single_unit
+
+    files = write_files(
+        tmp_path,
+        {
+            "top.sv": "module top; p::word_t a; wrapper u(); endmodule\n",
+            "pkg.sv": "`define LOCAL_ONLY\npackage p; typedef logic word_t; endpackage\n",
+            "lib.v": '`include "wrapper.vh"\n',
+            "inc/wrapper.vh": '`include "leaf.vh"\nmodule wrapper; leaf i(); endmodule\n',
+            "inc/leaf.vh": "`ifndef LOCAL_ONLY\nmodule leaf; endmodule\n`endif\n",
+            "spare.v": "module spare; endmodule\n",
+        },
+    )
+    inputs = SourceList(
+        (files["top.sv"], files["pkg.sv"]),
+        "sim",
+        tops=("top",),
+        incdirs=(tmp_path / "inc",),
+        vlibs=(files["lib.v"], files["spare.v"]),
+    )
+    with patch("pyslang.driver.Driver", wraps=Driver) as driver:
+        ordered = sort_packages(inputs)
+    assert driver.call_count == 1
+    assert ordered.files == inputs.files[::-1]
+    initial = compile_sources(inputs)
+    cached = compile_sources(ordered, initial)
+    fresh = compile_sources(ordered)
+    assert not cached.raw_errors
+    assert not fresh.raw_errors
+    assert capture_single_unit(cached) == capture_single_unit(fresh)
+    assert list(include_events(cached)) == list(include_events(fresh))
+    assert sort_packages(inputs, narrow=True).vlibs == (files["lib.v"],)
+
+
+@pytest.mark.parametrize("with_explicit", [False, True])
+def test_order_repeats_directory_lookup_with_fresh_driver(
+    tmp_path: Path, *, with_explicit: bool
+) -> None:
+    from pyslang.driver import Driver
+
+    from vectra._internal.rtl.single_unit.compiler import compile_sources
+    from vectra._internal.rtl.single_unit.snapshot import capture_single_unit
+
+    files = write_files(
+        tmp_path,
+        {
+            "top.sv": (
+                "module top; localparam string SRC = `__FILE__;\n"
+                "`ifdef ACTIVE\ncurrent c();\n`else\nold o();\n`endif\n"
+                "always_used i(); endmodule\n"
+            ),
+            "pkg.sv": "`define ACTIVE\npackage p; endpackage\n",
+            "rtl.sv": "module other; endmodule\n",
+            "cells/current.sv": "module current; child u(); endmodule\n",
+            "cells/old.v": "module old; endmodule\n",
+            "cells/child.v": "module child; endmodule\n",
+            "cells/always_used.v": "module always_used; endmodule\n",
+            "unused/current.sv": "module current; typo u(); endmodule\n",
+            "models.v": "module models; endmodule\n",
+        },
+    )
+    libraries: tuple[Path, ...] = (tmp_path / "cells", tmp_path / "unused")
+    if with_explicit:
+        libraries = (files["models.v"], *libraries)
+    inputs = SourceList(
+        (files["top.sv"], files["pkg.sv"], files["rtl.sv"]),
+        "sim",
+        tops=("top",),
+        vlibs=libraries,
+    )
+    original = compile_sources(inputs)
+    assert files["cells/old.v"] in capture_single_unit(original).loaded
+    with patch("pyslang.driver.Driver", wraps=Driver) as driver:
+        ordered = sort_packages(inputs)
+    assert driver.call_count == 2
+    assert ordered.files[0] == files["pkg.sv"]
+    reparsed = compile_sources(ordered, original)
+    assert not reparsed.raw_errors
+    snapshot = capture_single_unit(reparsed)
+    assert files["cells/old.v"] not in snapshot.loaded
+    assert files["cells/child.v"] in snapshot.loaded
+    assert files["cells/always_used.v"] in snapshot.loaded
+
+
+def test_directory_reparse_preserves_errors_and_non_utf8_comments(tmp_path: Path) -> None:
+    files = write_files(
+        tmp_path,
+        {
+            "top.sv": "module top; missing m(); leaf l(); endmodule\n",
+            "pkg.sv": b"// Caf\xe9\npackage p; endpackage\n",
+            "spare.sv": "module spare; endmodule\n",
+            "cells/leaf.v": "module leaf; endmodule\n",
+        },
+    )
+    inputs = SourceList(
+        (files["top.sv"], files["pkg.sv"], files["spare.sv"]),
+        "sim",
+        tops=("top",),
+        vlibs=(tmp_path / "cells",),
+    )
+    ordered = sort_packages(inputs, narrow=True)
+    assert ordered.files == (files["pkg.sv"], files["top.sv"])
+    assert "unknown module 'missing'" in validate_single_unit(ordered).diagnostics[0]
+
+
 def test_order_keeps_independent_files_and_composes_with_narrowing(tmp_path: Path) -> None:
     files = write_files(
         tmp_path,

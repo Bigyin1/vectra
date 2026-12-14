@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from tests.fixture_git import git_repository, write_files
-from vectra._internal.rtl.manifest import FileSet, SourcePaths, resolve_fileset
+from vectra._internal.rtl.manifest import FileSet, SourcePaths, resolve_fileset, unselected_inputs
 from vectra.api.errors import InvalidPackage
 
 
@@ -85,3 +85,80 @@ def test_unmatched_add_glob_names_the_manifest_and_fileset(tmp_path: Path) -> No
 
     sources = resolve_fileset(paths, FileSet(exclude=["wrong/*.sv"]), (), name="board")
     assert sources.files == ()
+
+
+def test_overlapping_globs_resolve_each_candidate_once(tmp_path: Path) -> None:
+    files = ("a.sv", "rtl/deep/b.sv", "rtl/deep/defs.svh")
+    write_files(tmp_path, dict.fromkeys(files, ""))
+    paths = SourcePaths(tmp_path, {})
+    fileset = FileSet(add=["a.sv", "rtl/**/*", "rtl", "**/*.sv"])
+    with patch.object(Path, "resolve", autospec=True, side_effect=Path.resolve) as resolve:
+        selected = resolve_fileset(paths, fileset, ())
+    assert selected.files == tuple(tmp_path / name for name in files)
+    assert resolve.call_count == len(files)
+
+
+def test_skipped_model_guard_reuses_selected_glob(tmp_path: Path) -> None:
+    from vectra._internal.rtl.manifest import SourcesManifest
+
+    write_files(tmp_path, {"models/a.v": "", "models/b.v": ""})
+    models = FileSet(blackbox=True, add=["models/*.v"], exclude=["models/b.v"])
+    manifest = SourcesManifest(filesets={"models": models})
+    paths = SourcePaths(tmp_path, {})
+    with patch.object(Path, "glob", autospec=True, side_effect=Path.glob) as glob:
+        selected = resolve_fileset(paths, models, ())
+        guarded = tuple(manifest.skipped_omission_roots(paths, ("models",)))
+    assert selected.files == (tmp_path / "models/a.v",)
+    assert guarded == (tmp_path / "models/a.v", tmp_path / "models/b.v")
+    assert glob.call_count == 1
+
+
+def test_exclude_never_expands_a_glob_on_disk(tmp_path: Path) -> None:
+    root = tmp_path / "workspace"
+    shared = tmp_path / "models"
+    write_files(root, {"rtl/top.sv": "", "rtl/debug.sv": "", "other/debug.sv": ""})
+    write_files(shared, {"fast/ram.v": "", "slow/ram.v": ""})
+    paths = SourcePaths(root, {"MODELS": str(shared)})
+    fileset = FileSet(
+        add=["rtl/top.sv", "rtl/debug.sv"],
+        vlibs=["${MODELS}/slow/ram.v", "${MODELS}/fast/ram.v"],
+        exclude=["**/debug.sv", "${MODELS}/**/slow/*.v", "/unrelated/**/*.sv"],
+    )
+    with patch.object(Path, "glob", side_effect=AssertionError("unexpected glob scan")):
+        selected = resolve_fileset(paths, fileset, ())
+        omitted = unselected_inputs(paths, fileset, ())
+    assert selected.files == (root / "rtl/top.sv",)
+    assert selected.vlibs == (shared / "fast/ram.v",)
+    assert selected.excluded_files == (root / "rtl/debug.sv", shared / "slow/ram.v")
+    assert omitted == (*selected.files, *selected.vlibs)
+
+
+def test_exclude_patterns_are_anchored_and_match_directory_components(tmp_path: Path) -> None:
+    files = ("a.sv", "rtl/a.sv", "rtl/b.sv", "rtl/nested/a.sv", "rtl/nested/tmp1/x.v", "tmp2/y.v")
+    write_files(tmp_path, dict.fromkeys(files, ""))
+    paths = SourcePaths(tmp_path, {})
+    fileset = FileSet(add=["."], exclude=["*.sv", "rtl/?.sv", "**/tmp[12]"])
+    selected = resolve_fileset(paths, fileset, ())
+    assert selected.files == (tmp_path / "rtl/nested/a.sv",)
+    assert set(selected.excluded_files) == {tmp_path / f for f in files} - set(selected.files)
+    assert unselected_inputs(paths, fileset, ()) == selected.files
+
+
+def test_unselected_exclude_can_reference_an_unavailable_installation(tmp_path: Path) -> None:
+    write_files(tmp_path, {"a.sv": "", "b.sv": ""})
+    paths = SourcePaths(tmp_path, {})
+    fileset = FileSet(add=["."], exclude=["${VECTRA_TEST_UNSET}/**/*.sv", "**/a.sv"])
+    assert unselected_inputs(paths, fileset, ()) == (tmp_path / "b.sv",)
+    with pytest.raises(InvalidPackage, match="VECTRA_TEST_UNSET"):
+        resolve_fileset(paths, fileset, ())
+
+
+def test_recursive_exclude_matches_library_directory_without_enumerating_cells(
+    tmp_path: Path,
+) -> None:
+    write_files(tmp_path, {"vendor/cell.v": "", "other/cell.v": ""})
+    fileset = FileSet(vlibs=["vendor", "other"], exclude=["vendor/**", "other/*.v"])
+    with patch.object(Path, "glob", side_effect=AssertionError("unexpected glob scan")):
+        selected = resolve_fileset(SourcePaths(tmp_path, {}), fileset, ())
+    assert selected.vlibs == (tmp_path / "other",)
+    assert not selected.excluded_files

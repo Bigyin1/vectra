@@ -571,7 +571,12 @@ def test_compilation_mode_survives_package_moves_and_narrowing(tmp_path: Path) -
     assert not validate_single_unit(separate).diagnostics
     assert yaml.safe_load((tmp_path / "compile-inputs.yaml").read_text())["single_unit"] is False
     report = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
-    assert report["options"] == {"ordering": "packages", "narrow": True, "single_unit": False}
+    assert report["options"] == {
+        "ordering": "packages",
+        "narrow": True,
+        "single_unit": False,
+        "pyslang_warnings": False,
+    }
     assert report["rollup"]["errors"] == 0
     assert report["unused_analysis"]["status"] == "completed"
 
@@ -661,7 +666,7 @@ def test_unit_report_bounds_each_section_and_debug_restores_all(tmp_path: Path) 
         config = VectraConfig.model_validate(
             {
                 "log_level": level,
-                "diagnostics": {"max_items": 1},
+                "diagnostics": {"max_items": 1, "pyslang_warnings": True},
                 "reports": {"single_unit": True, "directory": tmp_path},
             }
         )
@@ -678,7 +683,36 @@ def test_unit_report_bounds_each_section_and_debug_restores_all(tmp_path: Path) 
         assert full[f"{key}_omitted"] == 0
 
 
-def test_design_warning_display_is_bounded_but_totals_are_complete(tmp_path: Path) -> None:
+@pytest.mark.parametrize("enabled", [False, True])
+def test_preprocessor_warnings_follow_the_same_switch_without_a_top(
+    tmp_path: Path, *, enabled: bool
+) -> None:
+    root = tmp_path / "lib"
+    path = write_rtl_recipe(root, Ref("ip.lib/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [defs.svh, lib.sv]}}\n"
+            "targets: {default: {filesets: [rtl]}}\n",
+            "defs.svh": "`define FOO 0\n`define FOO 1\n",
+            "lib.sv": "`BAD_DIRECTIVE\nmodule lib; endmodule\n",
+        },
+    )
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    config = VectraConfig.model_validate(
+        {
+            "diagnostics": {"pyslang_warnings": enabled},
+            "reports": {"single_unit": True, "directory": tmp_path},
+        }
+    )
+    source_list(catalog, locked_recipe(catalog, path), config=config)
+    report = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
+    assert [issue["code"] for issue in report["order_errors"]] == ["UnknownDirective"]
+    warnings = [issue["code"] for issue in report["order_warnings"]]
+    assert warnings == (["RedefiningMacro"] if enabled else [])
+
+
+def _width_check(tmp_path: Path) -> tuple[typer.Typer, list[str]]:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     path = write_rtl_recipe(tmp_path / "project", Ref("demo.widths/1.0"))
     write_files(
@@ -699,9 +733,29 @@ def test_design_warning_display_is_bounded_but_totals_are_complete(tmp_path: Pat
 
     add_check_single_unit_command(app, catalog_factory=lambda _: catalog)
     cfg = tmp_path / "vectra.yaml"
-    args = ["--config", str(cfg), "check-single-unit", "--recipe", str(path)]
+    return app, ["--config", str(cfg), "check-single-unit", "--recipe", str(path)]
+
+
+@pytest.mark.parametrize("level", ["warning", "debug"])
+def test_compiler_warnings_are_opt_in_even_with_debug_logs(tmp_path: Path, level: str) -> None:
+    app, args = _width_check(tmp_path)
+    (tmp_path / "vectra.yaml").write_text(
+        f"reports: {{single_unit: true, directory: {tmp_path}}}\nlog_level: {level}\n"
+    )
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0 and "truncates" not in result.stderr
+    assert "Summary  errors=0  warnings=0" in result.stderr
+    unit = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
+    assert unit["rollup"]["warnings"] == 0
+    assert "design_warnings" not in unit and "design_warnings_omitted" not in unit
+
+
+def test_design_warning_display_is_bounded_but_totals_are_complete(tmp_path: Path) -> None:
+    app, args = _width_check(tmp_path)
+    cfg = tmp_path / "vectra.yaml"
     config = (
-        f"reports: {{single_unit: true, directory: {tmp_path}}}\ndiagnostics: {{max_items: 1}}\n"
+        f"reports: {{single_unit: true, directory: {tmp_path}}}\n"
+        "diagnostics: {max_items: 1, pyslang_warnings: true}\n"
     )
     cfg.write_text(config)
     result = CliRunner().invoke(app, args)

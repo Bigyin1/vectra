@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Annotated
 
 import yaml  # type: ignore[import-untyped]
+from pathspec import PathSpec, Pattern
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from typing_extensions import Self
 
@@ -108,6 +109,12 @@ class FileSet(FileSelection):
     @property
     def skip_pyslang(self) -> bool:
         return self.encrypted or self.blackbox
+
+    def all_selections(self) -> Iterable[FileSelection]:
+        """Include inactive cases when binding paths and protecting vendor models."""
+        yield self
+        for selector in self.select:
+            yield from selector.cases.values()
 
     @model_validator(mode="after")
     def _check_select(self) -> Self:
@@ -224,6 +231,19 @@ class SourcesManifest(BaseModel):
     def target_names(self) -> tuple[str, ...]:
         return tuple(dict.fromkeys((*map(str, RtlTarget), *self.targets)))
 
+    def _model_entries(self) -> Iterable[str]:
+        for definition in self.filesets.values():
+            for item in definition.all_selections():
+                yield from chain(item.add, item.vlibs, item.exclude)
+
+    def source_paths(self, root: Path, variables: Mapping[str, str]) -> SourcePaths:
+        """Bind referenced environment values before any deferred model lookup."""
+        values = dict(variables)
+        for entry in self._model_entries():
+            for name in _ENVIRONMENT_NAME.findall(entry):
+                values.setdefault(name, environ.get(name, ""))
+        return SourcePaths(root, values)
+
     def skipped_omission_roots(
         self, paths: SourcePaths, selected: tuple[str, ...]
     ) -> Iterable[Path]:
@@ -234,10 +254,11 @@ class SourcesManifest(BaseModel):
             if name in selected and not definition.exclude and not definition.select:
                 # The selected inputs already protect these paths.
                 continue
-            cases = (case for selector in definition.select for case in selector.cases.values())
-            for item in chain((definition,), cases):
+            for item in definition.all_selections():
                 entries = chain(item.add, item.vlibs)
-                yield from (match.path.resolve() for match in _available_matches(paths, entries))
+                yield from (
+                    paths.canonical(match.path) for match in _available_matches(paths, entries)
+                )
 
     def discovers_tops(self, name: str) -> bool:
         definition = self.filesets.get(name)
@@ -296,27 +317,23 @@ def resolve_fileset(
     """Expand declared additions and apply exclusions in declaration order."""
     selected = (definition, *cases)
     add = tuple(entry for item in selected for entry in item.add)
-    additions = tuple(paths.matches(add, name=name))
-    excluded = frozenset(
-        Path(abspath(match.path))
-        for match in paths.matches(
-            (entry for item in selected for entry in item.exclude), optional=True
-        )
+    excluded = paths.exclusions(selected)
+    omitted: dict[Path, None] | None = None if definition.skip_pyslang else {}
+    candidates = _source_candidates(
+        paths, paths.matches(add, name=name), prune=excluded if definition.skip_pyslang else None
     )
-    files = tuple(dict.fromkeys(_source_files(paths, additions, excluded)))
-    include_lists = [item.incdirs for item in selected if item.incdirs is not None]
-    incdirs = _include_dirs(paths, (path for group in include_lists for path in group))
-    entries = tuple(paths.matches(entry for item in selected for entry in item.vlibs))
-    libraries = tuple(dict.fromkeys(_library_paths(paths, entries, excluded)))
-    omitted: tuple[Path, ...] = ()
-    if excluded and not definition.skip_pyslang:
-        omitted = tuple(dict.fromkeys(_excluded_files(paths, additions, entries, excluded)))
+    files = tuple(dict.fromkeys(_filtered(paths, candidates, excluded, omitted)))
+    incdirs = _include_dirs(paths, (path for item in selected for path in item.incdirs or ()))
+    entries = paths.matches(entry for item in selected for entry in item.vlibs)
+    libraries = tuple(dict.fromkeys(_filtered(paths, entries, excluded, omitted)))
+    if any(not (path.is_dir() or path.is_file()) for path in libraries):
+        raise InvalidPackage(f"Verilog libraries must be files or directories in {paths.root}")
     return FileInputs(
         files,
         incdirs,
         libraries,
         add,
-        omitted,
+        tuple(omitted or ()),
         encrypted=definition.encrypted,
         blackbox=definition.blackbox,
         modules=tuple(definition.modules) if files or libraries else (),
@@ -330,23 +347,10 @@ def unselected_inputs(
     if definition.skip_pyslang:
         return ()
     selected = (definition, *cases)
-    excluded = frozenset(
-        Path(abspath(match.path))
-        for match in _available_matches(
-            paths, (entry for item in selected for entry in item.exclude)
-        )
-    )
-    additions = tuple(
-        _available_matches(
-            paths, (entry for item in selected for entry in (*item.add, *item.vlibs))
-        )
-    )
-    files = []
-    for match in _source_candidates(paths, additions, excluded):
-        path = match.path.resolve()
-        if (not match.relative or path.is_relative_to(paths.root)) and _kept(path, excluded):
-            files.append(path)
-    return tuple(files)
+    excluded = paths.exclusions(selected, optional=True)
+    entries = (entry for item in selected for entry in (*item.add, *item.vlibs))
+    candidates = _source_candidates(paths, _available_matches(paths, entries), prune=excluded)
+    return tuple(_filtered(paths, candidates, excluded, None, optional=True))
 
 
 def _available_matches(paths: SourcePaths, entries: Iterable[str]) -> Iterable[_PathMatch]:
@@ -362,57 +366,60 @@ def _include_dirs(paths: SourcePaths, entries: Iterable[str]) -> tuple[Path, ...
     return directories
 
 
-def _library_paths(
-    paths: SourcePaths, entries: Iterable[_PathMatch], excluded: Set[Path]
-) -> Iterable[Path]:
+def _unique_paths(entries: Iterable[_PathMatch]) -> Iterable[_PathMatch]:
+    # Relative additions must still be checked for escapes after an absolute one.
+    seen: set[tuple[Path, bool]] = set()
     for match in entries:
-        if not _kept(match.path, excluded):
-            continue
-        path = _resolve(match.path, paths.root if match.relative else None)
-        if not _kept(path, excluded):
-            continue
-        if not (path.is_dir() or path.is_file()):
-            raise InvalidPackage(f"Verilog libraries must be files or directories in {paths.root}")
-        yield path
+        key = (match.path, match.relative)
+        if key not in seen:
+            seen.add(key)
+            yield match
 
 
-def _source_files(
-    paths: SourcePaths, additions: tuple[_PathMatch, ...], excluded: Set[Path]
-) -> Iterable[Path]:
-    for match in _source_candidates(paths, additions, excluded):
-        path = _resolve(match.path, paths.root if match.relative else None)
-        if _kept(path, excluded):
-            yield path
-
-
-def _excluded_files(
+def _filtered(
     paths: SourcePaths,
-    additions: tuple[_PathMatch, ...],
-    libraries: Iterable[_PathMatch],
-    excluded: Set[Path],
+    entries: Iterable[_PathMatch],
+    excluded: PathSpec[Pattern] | None,
+    omitted: dict[Path, None] | None,
+    *,
+    optional: bool = False,
 ) -> Iterable[Path]:
-    library_files = (
-        entry for entry in libraries if entry.path.is_file() and _kept(entry.path, frozenset())
-    )
-    candidates = chain(_source_candidates(paths, additions, frozenset()), library_files)
-    for match in candidates:
-        boundary = paths.root if match.relative else None
-        resolved = match.path.resolve()
-        if boundary is not None and not resolved.is_relative_to(boundary):
+    """Filter candidates once, keeping explicit omissions for module diagnostics."""
+    for match in _unique_paths(entries):
+        path = match.path
+        resolved = paths.canonical(path)
+        if ".git" in path.parts or ".git" in resolved.parts:
             continue
-        if not (_kept(match.path, excluded) and _kept(resolved, excluded)):
-            yield resolved
+        outside = match.relative and not resolved.is_relative_to(paths.root)
+        if (outside and optional) or _excluded(excluded, path, resolved):
+            if omitted is not None and not outside and resolved.is_file():
+                omitted[resolved] = None
+            continue
+        if outside:
+            raise InvalidPackage(f"Source path escapes the source tree {paths.root}: {path}")
+        yield resolved
+
+
+def _excluded(spec: PathSpec[Pattern] | None, path: Path, resolved: Path) -> bool:
+    if spec is None:
+        return False
+    lexical = Path(abspath(path)) if ".." in path.parts else path
+    for candidate in (lexical,) if lexical == resolved else (lexical, resolved):
+        if spec.match_file(candidate):
+            return True
+        # A trailing /** also matches the directory itself, including a -y entry.
+        if spec.match_file(f"{candidate}/") and resolved.is_dir():
+            return True
+    return False
 
 
 def _source_candidates(
-    paths: SourcePaths, additions: tuple[_PathMatch, ...], excluded: Set[Path]
+    paths: SourcePaths, additions: Iterable[_PathMatch], *, prune: PathSpec[Pattern] | None
 ) -> Iterable[_PathMatch]:
     for addition in additions:
         path = addition.path
-        if not _kept(path, excluded):
-            continue
         if path.is_dir():
-            files = sorted(paths.hdl_files(path, excluded | paths.ignored))
+            files = sorted(paths.hdl_files(path, prune))
             yield from (
                 _PathMatch(file, explicit=False, relative=addition.relative) for file in files
             )
@@ -474,16 +481,28 @@ class SourcePaths:
     _directories: dict[Path, _Directory] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
+    _globs: dict[Path, list[Path]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+    _resolved: dict[Path, Path] = field(default_factory=dict, init=False, repr=False, compare=False)
+
+    def canonical(self, path: Path) -> Path:
+        """Share symlink resolution across overlapping additions in this component."""
+        if path not in self._resolved:
+            self._resolved[path] = path.resolve()
+        return self._resolved[path]
 
     @cached_property
     def ignored(self) -> frozenset[Path]:
         return ignored_paths(self.root)
 
-    def _walk(self, root: Path, excluded: Set[Path]) -> Iterable[tuple[Path, frozenset[str]]]:
+    def _walk(
+        self, root: Path, prune: PathSpec[Pattern] | None = None
+    ) -> Iterable[tuple[Path, frozenset[str]]]:
         pending = [root]
         while pending:
             parent = pending.pop()
-            if not _kept(parent, excluded):
+            if not _kept(parent, self.ignored) or (prune and prune.match_file(f"{parent}/")):
                 continue
             if parent not in self._directories:
                 self._directories[parent] = _scan(parent)
@@ -491,23 +510,46 @@ class SourcePaths:
             pending.extend(directory.children)
             yield parent, directory.files
 
-    def hdl_files(self, root: Path, excluded: Set[Path]) -> Iterable[Path]:
-        for parent, files in self._walk(root, excluded):
+    def hdl_files(self, root: Path, prune: PathSpec[Pattern] | None) -> Iterable[Path]:
+        for parent, files in self._walk(root, prune):
             for name in files:
-                if Path(name).suffix.lower() in HDL_SUFFIXES and parent / name not in excluded:
+                if Path(name).suffix.lower() in HDL_SUFFIXES and parent / name not in self.ignored:
                     yield parent / name
 
     def header_directories(self) -> dict[Path, frozenset[str]]:
         """Index all names in discovered include directories for later tool lookups."""
         found = {
             parent: frozenset(name.casefold() for name in files)
-            for parent, files in self._walk(self.root, self.ignored)
+            for parent, files in self._walk(self.root)
             if any(
                 name.endswith(INCLUDE_SUFFIXES) and parent / name not in self.ignored
                 for name in files
             )
         }
         return dict(sorted(found.items()))
+
+    def exclusions(
+        self, selected: Iterable[FileSelection], *, optional: bool = False
+    ) -> PathSpec[Pattern] | None:
+        """Anchor globs at the manifest without expanding them on disk."""
+        patterns = []
+        root = Path(escape(str(self.root)))
+        for entry in chain.from_iterable(item.exclude for item in selected):
+            try:
+                value = self._expand_variables(entry)
+            except InvalidPackage:
+                if optional:
+                    continue
+                raise
+            patterns.append(abspath(root / value))
+        if not patterns:
+            return None
+        try:
+            return PathSpec.from_lines("gitignore", patterns)
+        except (ValueError, re.error) as error:
+            raise InvalidPackage(
+                f"Invalid exclude in {self.root / SOURCES_MANIFEST}: {error}"
+            ) from error
 
     def resolve(
         self,
@@ -542,7 +584,9 @@ class SourcePaths:
     def _glob(self, path: Path, name: str | None, *, relative: bool) -> Iterable[_PathMatch]:
         base = self.root if relative else Path(path.anchor)
         pattern = path if relative else path.relative_to(base)
-        matches = sorted(base.glob(str(pattern)))
+        if path not in self._globs:
+            self._globs[path] = sorted(base.glob(str(pattern)))
+        matches = self._globs[path]
         if not matches and name is not None:
             raise InvalidPackage(
                 f"No paths match add glob {str(path)!r} in File Set {name!r} "

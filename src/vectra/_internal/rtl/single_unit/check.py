@@ -154,13 +154,15 @@ def _issues(
 
 def check_messages(compiled: CompiledInputs) -> Iterator[RtlDiagnostic]:
     errors = compilation_errors(compiled)
+    yield from _issues(compiled, [e for e in errors if _input_issue(e)], "order_errors")
+    yield from _issues(compiled, [e for e in errors if not _input_issue(e)], "design_errors")
+    if not compiled.sources.pyslang_warnings:
+        return
     warnings = [
         item
         for item in compiled.model.getAllDiagnostics()
         if not item.isError() and item.code != Diags.DuplicateDefinition
     ]
-    yield from _issues(compiled, [e for e in errors if _input_issue(e)], "order_errors")
-    yield from _issues(compiled, [e for e in errors if not _input_issue(e)], "design_errors")
     yield from _issues(compiled, [w for w in warnings if _input_issue(w)], "order_warnings")
     yield from _issues(compiled, [w for w in warnings if not _input_issue(w)], "design_warnings")
 
@@ -239,4 +241,7 @@ def parse_messages(compiled: CompiledInputs) -> Iterator[RtlDiagnostic]:
     """Preserve preprocessing and syntax failures without elaborating implicit roots."""
     items = compiled.model.getParseDiagnostics()
     yield from _issues(compiled, [item for item in items if item.isError()], "order_errors")
-    yield from _issues(compiled, [item for item in items if not item.isError()], "order_warnings")
+    if compiled.sources.pyslang_warnings:
+        yield from _issues(
+            compiled, [item for item in items if not item.isError()], "order_warnings"
+        )

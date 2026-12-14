@@ -124,9 +124,13 @@ targets:
 Listed directories are scanned recursively for `.sv` and `.v` files.
 Directory and glob discovery in a Git checkout skips paths ignored by
 `.gitignore`. Use an explicit file path in `add` to include an ignored file.
-`exclude` also applies to explicit entries and skips excluded directories
-during the scan. Use `add` globs that match an input path. An unmatched
-`exclude` is allowed. Relative paths are based on the manifest directory.
+`exclude` filters the candidates from `add` and `vlibs` in memory, including
+explicit files. It never starts a filesystem search. A directory match
+excludes its descendants. For example, `*.sv` matches files at the
+manifest root, `rtl/*.sv` matches files directly under `rtl`, and
+`**/debug.sv` matches at any depth. An unmatched `exclude` is allowed.
+Use `add` globs that match an input path. Relative paths are based on the
+manifest directory.
 Absolute paths, including shared storage, and
 `${NAME}` substitutions are supported. Substitutions can come
 from the process environment or the recipe's `source_variables_hook`.

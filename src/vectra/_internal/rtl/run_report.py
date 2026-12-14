@@ -18,7 +18,7 @@ import yaml  # type: ignore[import-untyped]
 from ...api.config import LogLevel
 from ...api.errors import CatalogError, SingleUnitCheckError
 from ..timing import measure
-from .report import source_list_yaml, target_overrides
+from .report import dump_yaml, source_list_yaml, target_overrides
 from .single_unit.diagnostics import RtlDiagnostic
 
 if TYPE_CHECKING:
@@ -193,7 +193,7 @@ class ReportBatch:
         else:
             inputs = source_list_yaml(data)
         with path.open("w", encoding="utf-8") as stream:
-            yaml.safe_dump(header, stream, sort_keys=False, allow_unicode=True)
+            dump_yaml(header, stream)
             stream.write(inputs)
         log.info(
             "Wrote RTL report %s (run_id=%s, %.1f ms)",
@@ -262,6 +262,7 @@ def _diagnostic_fields(
     errors: tuple[str, ...] = (),
     *,
     warning_limit: int | None = None,
+    pyslang_warnings: bool = False,
 ) -> dict[str, object]:
     from .single_unit.reduction import SingleUnitReport
 
@@ -277,7 +278,8 @@ def _diagnostic_fields(
     }
     for group in ("order_errors", "design_errors"):
         result[group] = [i.record() for i in report.issues if i.group == group]
-    for group in ("order_warnings", "design_warnings"):
+    groups = ("order_warnings", "design_warnings") if pyslang_warnings else ("order_warnings",)
+    for group in groups:
         warnings = [i for i in report.issues if i.group == group]
         result[group] = [i.record() for i in warnings[:warning_limit]]
         result[f"{group}_omitted"] = _omitted_count(len(warnings), warning_limit)
@@ -369,6 +371,7 @@ def report_run(
                         trace.report,
                         run.errors,
                         warning_limit=limit,
+                        pyslang_warnings=inputs.pyslang_warnings,
                     ),
                     "target": inputs.target,
                     **target_overrides(inputs),
@@ -377,6 +380,7 @@ def report_run(
                     "auto_incdirs_overrides": dict(inputs._auto_incdirs_overrides),
                     "options": {
                         "single_unit": inputs.single_unit,
+                        "pyslang_warnings": inputs.pyslang_warnings,
                         "ordering": config.ordering.value,
                         "narrow": config.narrow,
                     },

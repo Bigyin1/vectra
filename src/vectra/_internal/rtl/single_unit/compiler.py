@@ -34,7 +34,7 @@ log = logging.getLogger("vectra.api.single_unit")
 def _error_records(
     compiled: CompiledInputs,
 ) -> tuple[Counter[str], dict[str, Diagnostic]]:
-    pairs = format_diagnostics(compiled.driver, _error_diagnostics(compiled.model))
+    pairs = format_diagnostics(compiled.driver, compiled.raw_errors)
     return Counter(text for _, text in pairs), {text: item for item, text in pairs}
 
 
@@ -105,6 +105,8 @@ def _load_inputs(driver: Driver) -> None:
 
 def _arguments(sources: SourceList, resolved_files: tuple[Path, ...]) -> list[str]:
     arguments = ["--single-unit"] if sources.single_unit else []
+    if not sources.pyslang_warnings:
+        arguments.append("-Wnone")
     if sources.timescale is not None:
         arguments.extend(("--timescale", sources.timescale))
     arguments.extend(_include_arguments(sources))
@@ -135,7 +137,7 @@ def _driver_path(path: Path) -> str:
 
 def compilation_errors(compiled: CompiledInputs) -> list[Diagnostic]:
     sources = compiled.sources
-    errors = _error_diagnostics(compiled.model)
+    errors = compiled.raw_errors
     missing = compiled.missing
     if missing:
         blackboxes = compiled.blackboxed
@@ -153,22 +155,13 @@ def compilation_errors(compiled: CompiledInputs) -> list[Diagnostic]:
     return errors
 
 
-def _error_diagnostics(compilation: Compilation) -> list[Diagnostic]:
-    from pyslang import Diags
-
-    return [
-        item
-        for item in compilation.getAllDiagnostics()
-        if item.isError() or item.code == Diags.DuplicateDefinition
-    ]
-
-
-def error_files(model: Compilation) -> set[Path]:
+def error_files(compiled: CompiledInputs) -> set[Path]:
     """Protect inputs that explain existing errors, including both sides of duplicates."""
     from pyslang import Diags
 
+    model = compiled.model
     manager = model.sourceManager
-    errors = _error_diagnostics(model)
+    errors = compiled.raw_errors
     paths = {manager.getFullPath(item.location.buffer) for item in errors if item.location}
     duplicates = {str(item.args[0]) for item in errors if item.code == Diags.DuplicateDefinition}
     if duplicates:
@@ -300,9 +293,27 @@ def _omitted_inputs(driver: Driver, sources: SourceList, missing: set[str]) -> _
 
     manager = result.source_manager()
     options = driver.createOptionBag()
+    _find_omissions(sources, missing, manager, options, result=result)
+    # Explicit exclusions always take precedence, even over another definition.
+    if result.modules:
+        excluded = (p for p in sources.excluded_files if sources._can_inspect_omission(p))
+        for name in _declared_modules(excluded, manager, options, result):
+            result.modules.pop(name, None)
+            if not result.modules:
+                break
+    return result
+
+
+def _find_omissions(
+    sources: SourceList,
+    missing: set[str],
+    manager: SourceManager,
+    options: Bag,
+    *,
+    result: _OmittedInputs,
+) -> None:
     libraries = set(sources.vlibs)
     seen = {*sources.files, *libraries, *sources.excluded_files}
-    omitted = result.modules
     for fileset in sources._omitted_filesets:
         pending = set(fileset.files) - seen
         candidates = (
@@ -310,18 +321,12 @@ def _omitted_inputs(driver: Driver, sources: SourceList, missing: set[str]) -> _
             for path in sorted(pending)
             if path.parent not in libraries and sources._can_inspect_omission(path)
         )
-        names = _declared_modules(candidates, manager, options, result)
-        for name in sorted(missing.intersection(names)):
-            omitted.setdefault(name, fileset)
+        for name in _declared_modules(candidates, manager, options, result):
+            if name in missing:
+                result.modules.setdefault(name, fileset)
+            if len(result.modules) == len(missing):
+                return
         seen.update(pending)
-
-    # An explicitly excluded definition stays an error even if an unselected
-    # File Set supplies a separate definition of the same module.
-    if omitted:
-        excluded = (p for p in sources.excluded_files if sources._can_inspect_omission(p))
-        for name in _declared_modules(excluded, manager, options, result):
-            omitted.pop(name, None)
-    return result
 
 
 def _declared_modules(
@@ -420,6 +425,12 @@ class CompiledInputs:
     def ownership(self) -> Ownership:
         return Ownership(self.sources)
 
+    @cached_property
+    def resolved_files(self) -> dict[Path, Path]:
+        """Retain the original paths even when multiple symlinks share an owner."""
+        known = {path: real for real, path in self.owners.items()}
+        return {path: known.get(path) or path.resolve() for path in self.sources._analysis_files}
+
     def top_declarations(self, requested: set[str]) -> dict[str, set[Path]]:
         """Index active module and program names by the input that introduced them."""
         from pyslang.syntax import ModuleDeclarationSyntax, SyntaxKind
@@ -440,12 +451,28 @@ class CompiledInputs:
         return result
 
     @cached_property
+    def raw_errors(self) -> list[Diagnostic]:
+        """Keep errors before filtering missing modules, including duplicate definitions."""
+        from pyslang import DiagnosticEngine, DiagnosticSeverity, Diags
+
+        items = self.model.getAllDiagnostics()
+        if not items:
+            return []
+        # -Wnone affects the driver, but the raw collection still contains warnings.
+        # Let Slang check warning-only batches in C++ before iterating them in Python.
+        if not self.model.hasIssuedErrors:
+            engine = DiagnosticEngine(self.driver.sourceManager)
+            engine.setIgnoreAllWarnings(True)
+            engine.setSeverity(Diags.DuplicateDefinition, DiagnosticSeverity.Error)
+            engine.setErrorLimit(1)
+            engine.issue(items)
+            if not engine.numErrors:
+                return []
+        return [item for item in items if item.isError() or item.code == Diags.DuplicateDefinition]
+
+    @cached_property
     def missing(self) -> set[str]:
-        return {
-            name
-            for item in self.model.getAllDiagnostics()
-            if (name := _unknown_module(item)) is not None
-        }
+        return {name for item in self.raw_errors if (name := _unknown_module(item)) is not None}
 
     @cached_property
     def blackboxed(self) -> set[str]:
@@ -509,10 +536,20 @@ def has_inputs(sources: SourceList) -> bool:
     return bool(sources._analysis_files)
 
 
+def _fixed_libraries(previous: CompiledInputs) -> bool:
+    """Repeat Slang lookup for -y directories and files shared by add and -v."""
+    libraries = previous.sources._analysis_vlibs
+    if not libraries:
+        return True
+    if any(path.is_dir() for path in libraries):
+        return False
+    units = sum(1 for tree in previous.model.getSyntaxTrees() if tree.isLibraryUnit)
+    return units == len(libraries)
+
+
 def compile_sources(sources: SourceList, previous: CompiledInputs | None = None) -> CompiledInputs:
     """Compile a list or recheck the same inputs after a package move."""
-    # fromBuffers merges its inputs. Let the driver keep separate units and resolve vlibs.
-    reuse = previous is not None and sources.single_unit and not sources._analysis_vlibs
+    reuse = previous is not None and sources.single_unit and _fixed_libraries(previous)
     with section(
         log,
         "Compile inputs: files=%d reuse buffers=%s vlibs=%d",
@@ -535,12 +572,12 @@ def compile_sources(sources: SourceList, previous: CompiledInputs | None = None)
                 sources,
             )
         if log.isEnabledFor(logging.DEBUG):
-            debug.diagnostics(compiled.driver, _error_diagnostics(compiled.model))
+            debug.diagnostics(compiled.driver, compiled.raw_errors)
     return compiled
 
 
 def _cached_buffers(previous: CompiledInputs, files: tuple[Path, ...]) -> list[SourceBuffer]:
-    resolved = {path: real for real, path in previous.owners.items()}
+    resolved = previous.resolved_files
     manager = previous.driver.sourceManager
     # Paths already loaded are canonical cache keys. Only skip canonicalization
     # for these lookups, never for new headers or for relative includes.
@@ -556,19 +593,37 @@ def _cached_buffers(previous: CompiledInputs, files: tuple[Path, ...]) -> list[S
         manager.setDisableProximatePaths(False)
 
 
+def _library_buffers(previous: CompiledInputs) -> Iterator[BufferID]:
+    """Retain include events rooted in the reused -v units only."""
+    from pyslang import BufferKind
+
+    manager = previous.driver.sourceManager
+    for buffer in previous.buffers:
+        root = buffer
+        while site := manager.getIncludedFrom(root):
+            root = manager.getFileLoc(site).buffer
+        if manager.getBufferKind(root) == BufferKind.LibraryFile:
+            yield buffer
+
+
 def _reparse(previous: CompiledInputs, sources: SourceList) -> CompiledInputs:
     """Reuse Slang's file contents but give the new order fresh locations and macro state."""
     from pyslang.ast import Compilation
     from pyslang.syntax import SyntaxTree
 
+    libraries = [item for item in previous.model.getSyntaxTrees() if item.isLibraryUnit]
     driver = previous.driver
     manager = driver.sourceManager
     start = len(manager.getAllBuffers())
     inputs = _cached_buffers(previous, sources._analysis_files)
     options = driver.createOptionBag()
     tree = SyntaxTree.fromBuffers(inputs, manager, options)
-    check_parse_limit((tree,), manager, sources)
+    # Explicit -v files are separate units with independent preprocessor state.
+    check_parse_limit((*libraries, tree), manager, sources)
     model = Compilation(options)
+    for library in libraries:
+        model.addSyntaxTree(library)
     model.addSyntaxTree(tree)
-    buffers = manager.getAllBuffers()[start:]
+    buffers = list(_library_buffers(previous)) if libraries else []
+    buffers.extend(manager.getAllBuffers()[start:])
     return CompiledInputs(driver, model, previous.owners, buffers, sources)

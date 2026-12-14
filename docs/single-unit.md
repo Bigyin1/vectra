@@ -38,6 +38,11 @@ list is still returned unless a selected top disappears. In that case,
 inspect the ordering warnings and any preprocessing errors. Fully manual
 lists skip the sorter.
 
+After a package move in single-unit mode, Vectra can reuse the RTL buffers
+and the separate syntax trees of explicit `-v` libraries. If any `-y` directory
+is passed to Slang, Vectra starts a fresh parse of all inputs. Reordering
+can change which cells the preprocessor selects.
+
 In Python, pass the root configuration explicitly when you need the original order.
 
 ```python
@@ -130,6 +135,12 @@ The check also covers manual order. For example, `defs.sv`
 must precede a file that imports `defs::*` or uses `defs::word_t`, even when
 PySlang accepts the reverse order. The command shows both locations and
 groups file-order and input problems separately from design diagnostics.
+
+Vectra passes `-Wnone` to PySlang by default. Slang can still create raw
+diagnostics internally. Vectra skips formatting compiler warnings and
+keeps its own package ordering advice. Set `diagnostics.pyslang_warnings: true`
+in `vectra.yaml` or pass `pyslang_warnings=True` to `SourceList` to include
+compiler warnings.
 
 In Python, `report = validate_single_unit(inputs)` checks the supplied order.
 Missing or invalid roots raise `InvalidPackage` before design diagnostics.

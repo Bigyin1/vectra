@@ -188,7 +188,10 @@ def test_category_history_preserves_partial_success_after_rejected_library(
     assert unit["rollup"]["errors"] == 2
 
 
-def test_remaining_bench_reports_replace_previous_success(tmp_path: Path) -> None:
+@pytest.mark.parametrize("single_unit", [False, True])
+def test_remaining_bench_reports_replace_previous_success(
+    tmp_path: Path, *, single_unit: bool
+) -> None:
     catalog = Catalog(configured_home(tmp_path / "home"))
     root = tmp_path / "ip"
     path = write_rtl_recipe(root, Ref("demo.benches/1.0"))
@@ -207,7 +210,7 @@ def test_remaining_bench_reports_replace_previous_success(tmp_path: Path) -> Non
         {
             "reports": {
                 "directory": tmp_path,
-                "single_unit": True,
+                "single_unit": single_unit,
                 "compile_inputs": True,
                 "dependency_tree": True,
             }
@@ -220,11 +223,15 @@ def test_remaining_bench_reports_replace_previous_success(tmp_path: Path) -> Non
     with pytest.raises(InvalidPackage) as reported:
         benches(catalog, recipe, config=config)
     assert str(original.value) == str(reported.value)
+    filename = "single-unit.yaml" if single_unit else "compile-inputs.yaml"
     first, second, third = (
-        yaml.safe_load((tmp_path / f"tb-{name}/single-unit.yaml").read_text())
+        yaml.safe_load((tmp_path / f"tb-{name}" / filename).read_text())
         for name in ("first", "second", "third")
     )
-    assert first["status"] == "prepared" and second["status"] == "failed"
+    assert first["tops"] == ["first"]
+    if single_unit:
+        assert first["status"] == "prepared"
+    assert second["status"] == "failed"
     assert first["run_id"] == second["run_id"] == third["run_id"]
     assert third["status"] == "skipped" and third["failed_top"] == "second"
     for filename in ("compile-inputs.yaml", "dependency-tree.yaml"):

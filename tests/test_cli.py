@@ -768,13 +768,13 @@ def test_check_groups_late_import_and_design_diagnostics(tmp_path: Path) -> None
         ["defs.sv"],
     )
     assert result.exit_code == 1, (result.output, result.exception)
-    assert "Design warnings" in result.stderr and "truncates" not in result.stderr
+    assert "Design warnings" not in result.stderr and "truncates" not in result.stderr
     order, design = result.stderr.split("Design errors")
     assert "File order and input errors" in order and "before its declaration" in order
     assert "undeclared identifier 'not_declared'" in design
 
 
-def test_check_warns_about_move_and_width_without_failing(tmp_path: Path) -> None:
+def test_check_preserves_package_move_warning_without_width_noise(tmp_path: Path) -> None:
     result = _unit_check(
         tmp_path,
         {
@@ -788,11 +788,10 @@ def test_check_warns_about_move_and_width_without_failing(tmp_path: Path) -> Non
     )
     assert result.exit_code == 0, (result.output, result.exception)
     assert "Single-unit compilation passed" in result.stdout
-    order, design = result.stderr.split("Design warnings")
-    assert "File order and input warnings" in order
-    assert "changed compiler settings for package words" in order
-    assert "timescale from 1ps / 1ps to 1ns / 1ps" in order
-    assert "truncates" not in design and "debug" in design
+    assert "File order and input warnings" in result.stderr
+    assert "changed compiler settings for package words" in result.stderr
+    assert "timescale from 1ps / 1ps to 1ns / 1ps" in result.stderr
+    assert "Design warnings" not in result.stderr and "truncates" not in result.stderr
 
 
 def test_check_explains_same_input_and_included_declarations(tmp_path: Path) -> None:
