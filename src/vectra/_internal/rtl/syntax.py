@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -14,17 +13,9 @@ if TYPE_CHECKING:
 
 # Keep literals and escaped identifiers intact, and skip macro definitions including continuations.
 _TOKENS = re.compile(
-    r"(?P<skip>//[^\n]*|/\*[\s\S]*?\*/)|(?P<define>\x60define\b(?:\\[\s\S]|[^\\\n])*)"
-    r'|\(\*[\s\S]*?\*\)|"(?:\\[\s\S]|[^"\\])*"|\\\S+|\x60?[A-Za-z_$][A-Za-z0-9_$]*|::|\S'
+    r"//[^\n]*|/\*[\s\S]*?\*/|\x60define\b(?:\\[\s\S]|[^\\\n])*"
+    r'|\(\*[\s\S]*?\*\)|"(?:\\[\s\S]|[^"\\])*"|\\\S+|\x60?[A-Za-z_$][A-Za-z0-9_$]*'
 )
-_IDENTIFIER = re.compile(r"(?:[A-Za-z_$][A-Za-z0-9_$]*|\\\S+)")
-
-
-def read_source(path: Path) -> str:
-    try:
-        return path.read_text(encoding="utf-8", errors="surrogateescape")
-    except OSError as error:
-        raise InvalidPackage(f"Cannot read RTL source file {path}") from error
 
 
 def buffer_text(manager: SourceManager, buffer: BufferID) -> str:
@@ -36,23 +27,10 @@ def buffer_text(manager: SourceManager, buffer: BufferID) -> str:
         return error.object.decode("utf-8", errors="surrogateescape")
 
 
-def source_tokens(text: str) -> Iterator[str]:
-    for match in _TOKENS.finditer(text):
-        if match.lastgroup is None:
-            yield match.group()
-
-
-def package_names(path: Path) -> tuple[str, ...]:
-    """Identify literal package declarations for source-list reporting."""
-    text = read_source(path)
-    if "package" not in text:
-        return ()
-    tokens = source_tokens(text)
-    return tuple(unit_name(tokens) for keyword in tokens if keyword == "package")
-
-
-def unit_name(tokens: Iterator[str]) -> str:
-    name = next(tokens, "")
-    if name in ("automatic", "static"):
-        name = next(tokens, "")
-    return name.removeprefix("\\") if _IDENTIFIER.fullmatch(name) else ""
+def has_package(path: Path) -> bool:
+    """Quick inventory when neither ordering nor top selection requires a compiler pass."""
+    try:
+        text = path.read_text(encoding="utf-8", errors="surrogateescape")
+    except OSError as error:
+        raise InvalidPackage(f"Cannot read RTL source file {path}") from error
+    return "package" in text and any(token.group() == "package" for token in _TOKENS.finditer(text))

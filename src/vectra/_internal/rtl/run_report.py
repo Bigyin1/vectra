@@ -166,7 +166,7 @@ def write_report(path: Path, config: VectraConfig, trace: SlangRun, report: Slan
     """Write a fresh result for successful and failed checks alike."""
     limit = None if config.log_level == LogLevel.DEBUG else config.diagnostics.max_items
     data = {
-        "status": "failed" if report.diagnostics else "passed",
+        "status": "failed" if report.failed else "passed",
         "run_id": uuid4().hex,
         "started_at": trace.started_at,
         "generated_at": _utc_now(),
@@ -176,8 +176,7 @@ def write_report(path: Path, config: VectraConfig, trace: SlangRun, report: Slan
         "options": {
             "single_unit": config.single_unit,
             "sort_packages": config.sort_packages,
-            "warnings": config.slang.warnings,
-            "args": list(config.slang.args),
+            **config.slang.model_dump(mode="json", exclude={"report", "timescale"}),
         },
     }
     if trace.inputs is not None:

@@ -260,24 +260,27 @@ class SourcesManifest(BaseModel):
                     paths.canonical(match.path) for match in _available_matches(paths, entries)
                 )
 
-    def discovers_tops(self, name: str) -> bool:
-        definition = self.filesets.get(name)
-        if definition is not None and definition.skip_pyslang:
-            return False
-        if definition is not None and definition.discover_tops is not None:
-            return definition.discover_tops
-        return name == "testbench"
-
-    def discover_testbench_tops(self, files: Iterable[Path]) -> tuple[str, ...]:
-        """Match stems in input order and preserve the original spelling."""
+    def resolve_tops(
+        self, target: SelectedTarget, files_for: Callable[[str], Iterable[Path]]
+    ) -> tuple[str, ...]:
+        """Use declared tops, including an explicit empty list, before inspecting files."""
+        if target.definition.tops is not None:
+            return tuple(dict.fromkeys(target.definition.tops))
         globs = tuple(pattern.casefold() for pattern in self.testbench_patterns)
-        tops = []
-        for path in files:
-            if path.suffix.lower() not in HDL_SUFFIXES:
+        tops: list[str] = []
+        for name in target.filesets:
+            definition = self.filesets[name]
+            enabled = definition.discover_tops
+            if enabled is None:
+                enabled = name == "testbench"
+            if not enabled or definition.skip_pyslang:
                 continue
-            stem = path.stem.casefold()
-            if any(fnmatchcase(stem, pattern) for pattern in globs):
-                tops.append(path.stem)
+            tops.extend(
+                path.stem
+                for path in files_for(name)
+                if path.suffix.lower() in HDL_SUFFIXES
+                and any(fnmatchcase(path.stem.casefold(), pattern) for pattern in globs)
+            )
         return tuple(dict.fromkeys(tops))
 
     def select(self, target: str | None = None) -> SelectedTarget:

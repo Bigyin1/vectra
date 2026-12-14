@@ -7,6 +7,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property, partial
+from itertools import chain
 from pathlib import Path
 from subprocess import SubprocessError
 from time import perf_counter
@@ -71,12 +72,6 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
         sources = _merge_sources(
             graph.root_ref, blocks, macros, discovered=discovered, include_cwd=include_cwd
         )
-    if exclude_macros:
-        names = _macro_blackboxes(graph, macros)
-        sources = replace(
-            sources,
-            blackboxes=tuple(dict.fromkeys((*sources.blackboxes, *names))),
-        )
     log.info(
         "Collected RTL inputs (files=%d, include directories=%d, Verilog libraries=%d) in %.1f ms",
         len(sources.files),
@@ -86,8 +81,12 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     )
     if sources.tops:
         log.info("Selected RTL tops: %s", ", ".join(sources.tops))
+    blackboxes = sources.blackboxes
+    if exclude_macros:
+        blackboxes = tuple(dict.fromkeys((*blackboxes, *_macro_blackboxes(graph, macros))))
     return replace(
         sources,
+        blackboxes=blackboxes,
         _auto_incdirs_overrides={
             str(ref): selection.auto_incdirs
             for ref, selection in selections.items()
@@ -318,8 +317,7 @@ def _merge_sources(
 ) -> SourceList:
     blocks = resolved.values()
     # Every explicit search path takes priority over discovered directories.
-    incdirs = dict.fromkeys(path for block in blocks for path in block.incdirs)
-    incdirs.update(dict.fromkeys(discovered))
+    explicit = (path for block in blocks for path in block.incdirs)
     files = dict.fromkeys(path for block in blocks for path in block.files)
     libraries = dict.fromkeys(path for block in blocks for path in block.vlibs)
     excluded = dict.fromkeys(
@@ -332,7 +330,7 @@ def _merge_sources(
         files=tuple(files),
         target=resolved[root].target,
         context=resolved[root].context,
-        incdirs=tuple(incdirs),
+        incdirs=tuple(dict.fromkeys(chain(explicit, discovered))),
         _canonical_incdirs=True,
         tool_cwd=include_cwd,
         defines=_merge_defines({ref: block.defines for ref, block in resolved.items()}),
@@ -511,20 +509,6 @@ class _SourceSelection:
                 f"{source_location(self.root / SOURCES_MANIFEST)}: {error}"
             ) from error
 
-    def _tops(self, inputs: Mapping[str, FileInputs]) -> tuple[str, ...]:
-        if self.fixed_top is not None:
-            return (self.fixed_top,)
-        declared = self.configuration.definition.tops
-        if declared is not None:
-            return tuple(dict.fromkeys(declared))
-        files = (
-            path
-            for name, item in inputs.items()
-            if self.manifest.discovers_tops(name)
-            for path in item.files
-        )
-        return self.manifest.discover_testbench_tops(files)
-
     def _source_variables(self) -> Mapping[str, str]:
         if self.recipe is None:
             return {}
@@ -564,7 +548,9 @@ class _SourceSelection:
             context=context,
             incdirs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.incdirs)),
             defines=tuple(self.configuration.definition.defines),
-            tops=self._tops(inputs),
+            tops=(self.fixed_top,)
+            if self.fixed_top is not None
+            else self.manifest.resolve_tops(self.configuration, lambda name: inputs[name].files),
             vlibs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.vlibs)),
             encrypted_files=tuple(dict.fromkeys(p for item in encrypted for p in item.files)),
             encrypted_vlibs=tuple(dict.fromkeys(p for item in encrypted for p in item.vlibs)),

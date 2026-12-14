@@ -132,7 +132,8 @@ sort_packages: true
 slang:
   timescale: 1ns/1ps
   warnings: false
-  args: ["--compat=vcs"]
+  compat_vcs: false
+  args: []
   report: .vectra/reports/slang.yaml
 ```
 
@@ -174,8 +175,15 @@ The root `single_unit` and `sort_packages` options apply to the whole graph.
 See [RTL compilation](single-unit.md) for header discovery, `tool_cwd` and
 the default [time scale](single-unit.md#time-scale).
 
+Set `slang.compat_vcs: true` to pass `--compat=vcs` to PySlang during
+package sorting, top validation and the `slang` check. The default is `false`.
+This changes some language rules and gives explicit include paths priority
+when local lookup is enabled (`tool_cwd: null`). Vectra still checks the order
+of package declarations. The flow chooses the actual simulator.
+
 Use `slang.args` for extra PySlang compiler options. Each list item is one
-argument. Use `--std=1800-2017`, `--compat=vcs` or `-GWIDTH=32` for values.
+argument. Use `--std=1800-2017` or `-GWIDTH=32` for values.
+Omit `--compat=...` from `args` when `compat_vcs` is enabled.
 Vectra also accepts flags starting with `--allow-`, `--relax-`, `--max-`,
 `--ignore-` and `--disallow-`. PySlang checks the option names and values.
 For example, `--ignore-unknown-modules` suppresses all missing modules,

@@ -86,10 +86,10 @@ def _prepare_inputs(
         return sources
     groups = _sortable_groups(sources) if sort_packages else {}
     if not groups and not (check_selection and sources._has_selected_tops):
-        from .._internal.rtl.syntax import package_names
+        from .._internal.rtl.syntax import has_package
 
         return replace(
-            sources, package_files=tuple(p for p in sources._analysis_files if package_names(p))
+            sources, package_files=tuple(p for p in sources._analysis_files if has_package(p))
         )
     try:
         ordered, compiled, _ = _compile(sources, groups, announce=True)

@@ -9,7 +9,7 @@ from enum import Enum
 from pathlib import Path
 
 import yaml  # type: ignore[import-untyped]
-from pydantic import BaseModel, ConfigDict, DirectoryPath, Field, field_validator
+from pydantic import BaseModel, ConfigDict, DirectoryPath, Field, field_validator, model_validator
 from typing_extensions import Self
 
 from .._internal.yaml import UniqueKeyLoader
@@ -51,13 +51,23 @@ class SlangOptions(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     timescale: str | None = "1ns/1ps"
+    compat_vcs: bool = Field(default=False, strict=True)
     warnings: bool = Field(default=False, strict=True)
     args: tuple[str, ...] = ()
     report: Path = Path(".vectra/reports/slang.yaml")
 
-    @field_validator("args")
-    @classmethod
-    def _compiler_options(cls, args: tuple[str, ...]) -> tuple[str, ...]:
+    def _compiler_args(self) -> Iterator[str]:
+        """Flags shared by package sorting, top selection and the explicit check."""
+        if self.compat_vcs:
+            yield "--compat=vcs"
+        if not self.warnings:
+            yield "-Wnone"
+        if self.timescale is not None:
+            yield from ("--timescale", self.timescale)
+        yield from self.args
+
+    @model_validator(mode="after")
+    def _compiler_options(self) -> Self:
         """Keep compiler options separate from Vectra's input selection."""
         options = (
             "--allow-",
@@ -69,12 +79,14 @@ class SlangOptions(BaseModel):
             "--std=",
             "-G",
         )
-        for arg in args:
+        for arg in self.args:
+            if self.compat_vcs and arg.startswith("--compat="):
+                raise ValueError("Choose either slang.compat_vcs or --compat in slang.args")
             if not arg.startswith(options) or arg == "-G":
                 raise ValueError(
                     f"Unsupported Slang option {arg!r}. Use one compiler flag per item."
                 )
-        return args
+        return self
 
     @field_validator("timescale")
     @classmethod

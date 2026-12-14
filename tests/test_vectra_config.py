@@ -490,7 +490,7 @@ def test_slang_settings_and_cli_report_are_independent_of_source_generation(tmp_
     destination = tmp_path / "custom.yaml"
     settings = (
         f"slang:\n  report: {destination}\n  timescale: 10ns/1ps\n"
-        "  args: [--compat=vcs, --ignore-unknown-modules]\n"
+        "  compat_vcs: true\n  args: [--ignore-unknown-modules]\n"
     )
     (tmp_path / "vectra.yaml").write_text(settings)
 
@@ -506,6 +506,7 @@ def test_slang_settings_and_cli_report_are_independent_of_source_generation(tmp_
     report = _slang_report(catalog, path, tmp_path, settings)
     assert report["status"] == "passed"
     assert report["options"]["sort_packages"] is True
+    assert report["options"]["compat_vcs"] is True
     assert report["options"]["args"] == list(config.slang.args)
     assert report["timescale"] == "10ns/1ps"
     assert report["output_files"] == list(map(str, inputs.files))
@@ -520,3 +521,68 @@ def test_slang_args_cannot_replace_the_selected_inputs(tmp_path: Path, flag: str
     cfg.write_text(f"slang: {{args: ['{flag}']}}\n")
     with pytest.raises(InvalidPackage, match="Unsupported Slang option"):
         VectraConfig.load(cfg)
+
+
+@pytest.mark.parametrize("sort_packages", [False, True])
+def test_vcs_compatibility_applies_to_top_selection_and_check(
+    tmp_path: Path, sort_packages: bool
+) -> None:
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("demo.includes/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": "filesets: {testbench: {add: [tb_fifo.sv, words.sv], incdirs: [inc]}}\n"
+            "targets: {sim: {filesets: [testbench]}}\n",
+            "tb_fifo.sv": '`include "top.svh"\nmodule `NAME; endmodule\n',
+            "words.sv": "package words; endpackage\n",
+            "top.svh": "`define NAME local_top\n",
+            "inc/top.svh": "`define NAME tb_fifo\n",
+        },
+    )
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    recipe = locked_recipe(catalog, path)
+    manual = VectraConfig(tool_cwd=None, sort_packages=sort_packages)
+    assert not manual.slang.compat_vcs
+    with pytest.raises(InvalidPackage, match="No RTL declarations for 'tb_fifo'"):
+        source_list(catalog, recipe, target="sim", config=manual)
+    assert source_list(catalog, recipe, "local_top", target="sim", config=manual).tops == (
+        "local_top",
+    )
+
+    settings = f"tool_cwd: null\nsort_packages: {sort_packages}\nslang: {{compat_vcs: true}}\n"
+    report = _slang_report(catalog, path, tmp_path, settings, "-t", "sim")
+    assert report["status"] == "passed"
+    assert report["tops"] == ["tb_fifo"]
+    assert report["includes"][0]["resolved"] == str(root / "inc/top.svh")
+
+
+@pytest.mark.parametrize(
+    "options", ["compat_vcs: 'false'", "compat_vcs: true, args: [--compat=all]"]
+)
+def test_invalid_compat_vcs_configuration(tmp_path: Path, options: str) -> None:
+    cfg = tmp_path / "vectra.yaml"
+    cfg.write_text(f"slang: {{{options}}}\n")
+    with pytest.raises(InvalidPackage, match="compat_vcs"):
+        VectraConfig.load(cfg)
+
+
+def test_vcs_include_order_also_applies_to_omitted_models(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("demo.models/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": "filesets:\n  rtl: {add: [top.sv], incdirs: [inc]}\n"
+            "  models: {add: [models]}\ntargets: {default: {filesets: [rtl], tops: [top]}}\n",
+            "top.sv": "module top; cell_model u(); endmodule\n",
+            "inc/name.svh": "`define NAME cell_model\n",
+            "models/name.svh": "`define NAME other_model\n",
+            "models/cell.sv": '`include "name.svh"\nmodule `NAME; endmodule\n',
+        },
+    )
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    locked_recipe(catalog, path)
+    report = _slang_report(catalog, path, tmp_path, "tool_cwd: null\nslang: {compat_vcs: true}\n")
+    assert report["status"] == "passed"
+    assert report["suppressed_modules"] == {"cell_model": "demo.models/1.0/models"}

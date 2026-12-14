@@ -546,7 +546,7 @@ def test_generated_package_inventory_uses_only_pyslang(
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
     manual = source_list(catalog, recipe, config=VectraConfig(sort_packages=False))
-    monkeypatch.setattr(syntax, "package_names", lambda _: pytest.fail("redundant package scan"))
+    monkeypatch.setattr(syntax, "has_package", lambda _: pytest.fail("redundant package scan"))
     inputs = source_list(catalog, recipe)
     assert inputs.files == sort_packages(manual).files
     assert inputs.files[:2] == (root / "defs.svh", root / "lib/words.sv")

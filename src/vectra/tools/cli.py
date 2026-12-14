@@ -346,7 +346,7 @@ def add_slang_command(
         )
         with _command_errors():
             write_report((output or config.slang.report).expanduser(), config, trace, report)
-        if report.diagnostics:
+        if report.failed:
             raise typer.Exit(1)
 
 

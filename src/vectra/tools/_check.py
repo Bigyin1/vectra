@@ -79,7 +79,7 @@ def _repeated_errors(rollup: Rollup, report: SlangReport) -> None:
 
 
 def _summary(report: SlangReport) -> None:
-    rollup = Rollup(report.issues)
+    rollup = report._summary
     typer.echo(f"Summary  errors={rollup.total.errors}  warnings={rollup.total.warnings}", err=True)
     for origin, counts in rollup.origins.items():
         if counts.errors + counts.warnings == 0:
@@ -99,9 +99,9 @@ def _summary(report: SlangReport) -> None:
 
 def show_check(report: SlangReport, *, single_unit: bool, verbose: bool) -> None:
     mode = "Single-unit" if single_unit else "Multi-unit"
-    if report.diagnostics:
+    if report.failed:
         typer.echo(f"Error: {mode} compilation failed", err=True)
     _details(report, verbose=verbose)
-    if not report.diagnostics:
+    if not report.failed:
         typer.echo(f"{mode} compilation passed")
     _summary(report)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
@@ -159,10 +160,18 @@ class SlangReport:
 
     issues: tuple[RtlDiagnostic, ...] = ()
 
+    @cached_property
+    def _summary(self) -> Rollup:
+        return Rollup(self.issues)
+
+    @property
+    def failed(self) -> bool:
+        return self._summary.total.errors > 0
+
     @property
     def rollup(self) -> dict[str, object]:
         """Aggregate the complete set of diagnostics independently of console limits."""
-        return Rollup(self.issues).record()
+        return self._summary.record()
 
     def _render(self, group: Group) -> tuple[str, ...]:
         return tuple(i.rendered or i.message for i in self.issues if i.group == group)

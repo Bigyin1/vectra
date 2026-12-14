@@ -70,11 +70,7 @@ def _load_inputs(driver: Driver) -> None:
 
 def _arguments(sources: SourceList, resolved_files: tuple[Path, ...]) -> list[str]:
     arguments = ["--single-unit"] if sources.single_unit else []
-    if not sources.slang.warnings:
-        arguments.append("-Wnone")
-    if sources.slang.timescale is not None:
-        arguments.extend(("--timescale", sources.slang.timescale))
-    arguments.extend(sources.slang.args)
+    arguments.extend(sources.slang._compiler_args())
     arguments.extend(_include_arguments(sources))
     for top in sources.tops:
         arguments.extend(("--top", top))
@@ -154,11 +150,12 @@ def include_root(manager: SourceManager, buffer: BufferID, name: Path) -> Path |
     return path.parents[size - 1] if path.parts[-size:] == name.parts else None
 
 
-def _omission_manager(sources: SourceList) -> SourceManager:
+def _omission_manager(driver: Driver, sources: SourceList) -> SourceManager:
     """Parse unselected models with the same header search order as selected files."""
     from pyslang import SourceManager
 
     manager = SourceManager()
+    manager.setIncDirFirst(driver.sourceManager.getIncDirFirst())
     if sources.tool_cwd is not None:
         manager.setDisableLocalIncludes(True)
         manager.addUserDirectories(str(sources.tool_cwd))
@@ -173,7 +170,7 @@ def _omitted_inputs(
     if not missing or not sources._omitted_filesets:
         return {}
 
-    manager = _omission_manager(sources)
+    manager = _omission_manager(driver, sources)
     options = driver.createOptionBag()
     result = _find_omissions(sources, missing, manager, options)
     # Explicit exclusions always take precedence, even over another definition.
