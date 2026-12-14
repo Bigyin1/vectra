@@ -525,11 +525,7 @@ def test_report_distinguishes_order_and_design_problems(tmp_path: Path) -> None:
     assert report.diagnostics == report.order_errors + report.design_errors
 
 
-def test_generated_package_inventory_uses_only_pyslang(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from vectra._internal.rtl import syntax
-
+def test_generated_package_inventory_uses_only_pyslang(tmp_path: Path) -> None:
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
     write_files(
@@ -546,9 +542,40 @@ def test_generated_package_inventory_uses_only_pyslang(
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
     manual = source_list(catalog, recipe, config=VectraConfig(sort_packages=False))
-    monkeypatch.setattr(syntax, "has_package", lambda _: pytest.fail("redundant package scan"))
     inputs = source_list(catalog, recipe)
     assert inputs.files == sort_packages(manual).files
     assert inputs.files[:2] == (root / "defs.svh", root / "lib/words.sv")
     assert inputs.package_files == (root / "lib/words.sv",)
     assert not run_slang(inputs).diagnostics
+
+
+def test_sort_rejects_top_disabled_by_package_move(tmp_path: Path) -> None:
+    prefix, package = tmp_path / "defs.sv", tmp_path / "pkg.sv"
+    prefix.write_text("`define ENABLE\n")
+    package.write_text("package words; endpackage\n`ifdef ENABLE\nmodule top; endmodule\n`endif\n")
+    inputs = SourceList((prefix, package), "sim", tops=("top",))
+    assert not run_slang(inputs).failed
+    with pytest.raises(InvalidPackage, match="No RTL declarations for 'top'"):
+        sort_packages(inputs)
+
+
+def test_single_file_inventory_without_top_uses_active_declarations(tmp_path: Path) -> None:
+    source = tmp_path / "lib.sv"
+    source.write_text('`ifdef ENABLE\n`include "words.svh"\n`endif\n')
+    (tmp_path / "words.svh").write_text("package words; endpackage\n")
+    inputs = SourceList((source,), "sim", incdirs=(tmp_path,))
+    assert not sort_packages(inputs).package_files
+    assert sort_packages(replace(inputs, defines=("ENABLE",))).package_files == (source,)
+    source.write_text("`ifdef ENABLE\npackage words; endpackage\n`endif\n")
+    assert not sort_packages(inputs).package_files
+
+
+@pytest.mark.parametrize("compat_vcs", [False, True])
+def test_driver_errors_survive_disabled_warnings(tmp_path: Path, compat_vcs: bool) -> None:
+    path = tmp_path / "top.sv"
+    path.write_text("module top; initial $nosuchfunction; endmodule\n")
+    inputs = SourceList((path,), "sim", tops=("top",), slang=SlangOptions(compat_vcs=compat_vcs))
+    report = run_slang(inputs)
+    assert report.failed
+    assert [issue.code for issue in report.issues] == ["UnknownSystemName"]
+    assert "error: unknown system name" in report.design_errors[0]

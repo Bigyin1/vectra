@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 
 from ....api.errors import InvalidPackage
 from ...log_sections import source_location
-from ..syntax import buffer_text
 from .diagnostics import Ownership, RtlDiagnostic
 
 if TYPE_CHECKING:
@@ -34,9 +33,18 @@ class ParseErrorLimit(InvalidPackage):
         super().__init__(f"PySlang reached {_LIMIT} parse errors in one file.\n{examples}")
 
 
+def _buffer_text(manager: SourceManager, buffer: BufferID) -> str:
+    """Preserve non-UTF-8 bytes in comments when inspecting a Slang buffer."""
+    try:
+        text: str = manager.getSourceText(buffer)
+        return text
+    except UnicodeDecodeError as error:
+        return error.object.decode("utf-8", errors="surrogateescape")
+
+
 def _hint(manager: SourceManager, first: Diagnostic) -> str:
     loc = manager.getFileLoc(first.location)
-    text = buffer_text(manager, loc.buffer)
+    text = _buffer_text(manager, loc.buffer)
     sample = text[max(0, loc.offset - 2048) : loc.offset + 2048]
     if _BASE64.search(sample):
         return (

@@ -95,6 +95,10 @@ def test_flow_timer_reports_stopped_stage_and_preserves_error(
     [
         ("single_unit: {sort_packages: true}\n", "single_unit"),
         ("sort_packages: packages\n", "sort_packages"),
+        ("ordering: none\n", "ordering"),
+        ("narrow: true\n", "narrow"),
+        ("reports: {}\n", "reports"),
+        ("timescale: null\n", "timescale"),
         ("diagnostics: {max_errors: 0}\n", "max_errors"),
         ("diagnostics: {max_items: false}\n", "max_items"),
         ("slang: {unknown: true}\n", "unknown"),

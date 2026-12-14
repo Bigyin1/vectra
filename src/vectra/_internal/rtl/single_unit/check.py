@@ -158,13 +158,7 @@ def check_messages(compiled: CompiledInputs) -> Iterator[RtlDiagnostic]:
     errors = compilation_errors(compiled)
     yield from _issues(compiled, [e for e in errors if _input_issue(e)], "order_errors")
     yield from _issues(compiled, [e for e in errors if not _input_issue(e)], "design_errors")
-    if not compiled.sources.slang.warnings:
-        return
-    warnings = [
-        item
-        for item in compiled.model.getAllDiagnostics()
-        if not item.isError() and item.code != Diags.DuplicateDefinition
-    ]
+    _, warnings = compiled.diagnostics
     yield from _issues(compiled, [w for w in warnings if _input_issue(w)], "order_warnings")
     yield from _issues(compiled, [w for w in warnings if not _input_issue(w)], "design_warnings")
 
@@ -226,12 +220,9 @@ def top_errors(compiled: CompiledInputs, *, strict: bool) -> tuple[RtlDiagnostic
 
 def parse_messages(compiled: CompiledInputs) -> Iterator[RtlDiagnostic]:
     """Preserve preprocessing and syntax failures without elaborating implicit roots."""
-    items = compiled.model.getParseDiagnostics()
-    yield from _issues(compiled, [item for item in items if item.isError()], "order_errors")
-    if compiled.sources.slang.warnings:
-        yield from _issues(
-            compiled, [item for item in items if not item.isError()], "order_warnings"
-        )
+    errors, warnings = compiled.split_diagnostics(compiled.model.getParseDiagnostics())
+    yield from _issues(compiled, errors, "order_errors")
+    yield from _issues(compiled, warnings, "order_warnings")
 
 
 class InvalidTop(InvalidPackage):

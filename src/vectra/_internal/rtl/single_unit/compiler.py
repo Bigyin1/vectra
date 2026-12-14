@@ -18,7 +18,15 @@ from .parse_limit import check_parse_limit
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
-    from pyslang import Bag, BufferID, Diagnostic, SourceBuffer, SourceLocation, SourceManager
+    from pyslang import (
+        Bag,
+        BufferID,
+        Diagnostic,
+        Diagnostics,
+        SourceBuffer,
+        SourceLocation,
+        SourceManager,
+    )
     from pyslang.ast import Compilation, DefinitionSymbol, PackageSymbol
     from pyslang.driver import Driver
     from pyslang.syntax import SyntaxNode, SyntaxTree
@@ -48,6 +56,9 @@ def _parse_sources(arguments: list[str]) -> Driver:
     if not driver.parseCommandLine(join(arguments), options) or not driver.processOptions():
         raise InvalidPackage("PySlang could not configure RTL compilation")
 
+    # Vectra renders selected diagnostics itself, using this driver's severity settings.
+    driver.diagEngine.clearClients()
+    driver.diagEngine.setErrorLimit(0)
     _load_inputs(driver)
     return driver
 
@@ -99,7 +110,7 @@ def _driver_path(path: Path) -> str:
 
 def compilation_errors(compiled: CompiledInputs) -> list[Diagnostic]:
     sources = compiled.sources
-    errors = compiled.raw_errors
+    errors, _ = compiled.diagnostics
     if log.isEnabledFor(logging.DEBUG):
         debug.diagnostics(compiled.driver, errors)
     missing = compiled.missing
@@ -117,13 +128,11 @@ def compilation_errors(compiled: CompiledInputs) -> list[Diagnostic]:
 def format_diagnostics(
     driver: Driver, errors: list[Diagnostic], *, hints: dict[SourceLocation, str] | None = None
 ) -> list[tuple[Diagnostic, str]]:
-    from pyslang import DiagnosticEngine, DiagnosticSeverity, Diags, TextDiagnosticClient
+    from pyslang import TextDiagnosticClient
 
     if not errors:
         return []
-    engine = DiagnosticEngine(driver.sourceManager)
-    engine.setErrorLimit(0)
-    engine.setSeverity(Diags.DuplicateDefinition, DiagnosticSeverity.Error)
+    engine = driver.diagEngine
     client = TextDiagnosticClient()
     engine.addClient(client)
     messages = []
@@ -134,6 +143,7 @@ def format_diagnostics(
                 message += "\n" + hints[item.location]
             messages.append((item, message))
         client.clear()
+    engine.clearClients()
     return messages
 
 
@@ -323,29 +333,36 @@ class CompiledInputs:
                     result.setdefault(token.valueText, set()).add(location.owner)
         return result
 
-    @cached_property
-    def raw_errors(self) -> list[Diagnostic]:
-        """Keep errors before filtering missing modules, including duplicate definitions."""
-        from pyslang import DiagnosticEngine, DiagnosticSeverity, Diags
+    def split_diagnostics(self, items: Diagnostics) -> tuple[list[Diagnostic], list[Diagnostic]]:
+        """Use the driver's effective severity, including compatibility overrides."""
+        from pyslang import DiagnosticSeverity
 
+        engine = self.driver.diagEngine
+        errors, warnings = [], []
+        for item in items:
+            severity = engine.getSeverity(item.code, item.location)
+            if severity in (DiagnosticSeverity.Error, DiagnosticSeverity.Fatal):
+                errors.append(item)
+            elif severity == DiagnosticSeverity.Warning and self.sources.slang.warnings:
+                warnings.append(item)
+        return errors, warnings
+
+    @cached_property
+    def diagnostics(self) -> tuple[list[Diagnostic], list[Diagnostic]]:
         items = self.model.getAllDiagnostics()
-        if not items:
-            return []
-        # -Wnone affects the driver, but the raw collection still contains warnings.
-        # Let Slang check warning-only batches in C++ before iterating them in Python.
-        if not self.model.hasIssuedErrors:
-            engine = DiagnosticEngine(self.driver.sourceManager)
-            engine.setIgnoreAllWarnings(True)
-            engine.setSeverity(Diags.DuplicateDefinition, DiagnosticSeverity.Error)
-            engine.setErrorLimit(1)
+        if items and not self.sources.slang.warnings and not self.model.hasIssuedErrors:
+            # Skip a potentially large batch of suppressed warnings in C++.
+            engine = self.driver.diagEngine
+            engine.clearCounts()
             engine.issue(items)
             if not engine.numErrors:
-                return []
-        return [item for item in items if item.isError() or item.code == Diags.DuplicateDefinition]
+                return [], []
+        return self.split_diagnostics(items)
 
     @cached_property
     def missing(self) -> set[str]:
-        return {name for item in self.raw_errors if (name := _unknown_module(item)) is not None}
+        errors, _ = self.diagnostics
+        return {name for item in errors if (name := _unknown_module(item)) is not None}
 
     @cached_property
     def blackboxed(self) -> set[str]:
@@ -445,7 +462,7 @@ def compile_sources(sources: SourceList, previous: CompiledInputs | None = None)
                 sources,
             )
         if log.isEnabledFor(logging.DEBUG):
-            errors = [d for d in compiled.model.getParseDiagnostics() if d.isError()]
+            errors, _ = compiled.split_diagnostics(compiled.model.getParseDiagnostics())
             if errors:
                 debug.diagnostics(compiled.driver, errors)
     return compiled

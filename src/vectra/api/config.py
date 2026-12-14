@@ -60,14 +60,14 @@ class SlangOptions(BaseModel):
         """Flags shared by package sorting, top selection and the explicit check."""
         if self.compat_vcs:
             yield "--compat=vcs"
-        if not self.warnings:
-            yield "-Wnone"
+        yield "-Wextra" if self.warnings else "-Wnone"
         if self.timescale is not None:
             yield from ("--timescale", self.timescale)
         yield from self.args
 
-    @model_validator(mode="after")
-    def _compiler_options(self) -> Self:
+    @field_validator("args")
+    @classmethod
+    def _compiler_options(cls, args: tuple[str, ...]) -> tuple[str, ...]:
         """Keep compiler options separate from Vectra's input selection."""
         options = (
             "--allow-",
@@ -75,18 +75,17 @@ class SlangOptions(BaseModel):
             "--max-",
             "--ignore-",
             "--disallow-",
-            "--compat=",
             "--std=",
             "-G",
         )
-        for arg in self.args:
-            if self.compat_vcs and arg.startswith("--compat="):
-                raise ValueError("Choose either slang.compat_vcs or --compat in slang.args")
+        for arg in args:
+            if arg.startswith("--compat"):
+                raise ValueError("Set slang.compat_vcs instead of passing --compat in slang.args")
             if not arg.startswith(options) or arg == "-G":
                 raise ValueError(
                     f"Unsupported Slang option {arg!r}. Use one compiler flag per item."
                 )
-        return self
+        return args
 
     @field_validator("timescale")
     @classmethod
@@ -138,6 +137,15 @@ class VectraConfig(BaseModel):
     diagnostics: DiagnosticsOptions = Field(default_factory=DiagnosticsOptions)
     single_unit: bool = Field(default=True, strict=True)
     sort_packages: bool = Field(default=True, strict=True)
+
+    @model_validator(mode="after")
+    def _validate_flow_fields(self) -> Self:
+        unsupported = {"ordering", "narrow", "timescale", "reports"}.intersection(
+            self.model_extra or {}
+        )
+        if unsupported:
+            raise ValueError(f"Unsupported Vectra settings: {', '.join(sorted(unsupported))}")
+        return self
 
     @classmethod
     def load(cls, path: Path) -> Self:

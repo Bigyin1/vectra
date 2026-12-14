@@ -558,7 +558,8 @@ def test_vcs_compatibility_applies_to_top_selection_and_check(
 
 
 @pytest.mark.parametrize(
-    "options", ["compat_vcs: 'false'", "compat_vcs: true, args: [--compat=all]"]
+    "options",
+    ["compat_vcs: 'false'", "compat_vcs: true, args: [--compat=all]", "args: [--compat=vcs]"],
 )
 def test_invalid_compat_vcs_configuration(tmp_path: Path, options: str) -> None:
     cfg = tmp_path / "vectra.yaml"
@@ -586,3 +587,26 @@ def test_vcs_include_order_also_applies_to_omitted_models(tmp_path: Path) -> Non
     report = _slang_report(catalog, path, tmp_path, "tool_cwd: null\nslang: {compat_vcs: true}\n")
     assert report["status"] == "passed"
     assert report["suppressed_modules"] == {"cell_model": "demo.models/1.0/models"}
+
+
+def test_slang_exit_code_and_report_follow_driver_severity(tmp_path: Path) -> None:
+    app, args = _width_check(tmp_path)
+    (tmp_path / "project/top.sv").write_text(
+        "module top; logic [3:0] a; wire x=a[5]; initial $finish(4); endmodule\n"
+    )
+    config = tmp_path / "vectra.yaml"
+    report = tmp_path / "slang.yaml"
+    config.write_text("slang: {warnings: false}\n")
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 1, result.output
+    assert "error:" in result.stderr
+    unit = yaml.safe_load(report.read_text())
+    assert unit["status"] == "failed"
+    assert [issue["code"] for issue in unit["design_errors"]] == ["IndexOOB"]
+
+    config.write_text("slang: {compat_vcs: true, warnings: true}\n")
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
+    unit = yaml.safe_load(report.read_text())
+    assert unit["status"] == "passed"
+    assert [issue["code"] for issue in unit["design_warnings"]] == ["IndexOOB"]

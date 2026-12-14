@@ -32,7 +32,10 @@ def sort_packages(sources: SourceList) -> SourceList:
     Unrelated compiler errors do not block sorting.
     Keep the relative order of non-package files and include directories.
     """
-    return _prepare_inputs(sources, sort_packages=True, check_selection=False)
+    if sources._top_scopes and all(len(group.files) <= 1 for group in sources._order):
+        # A prepared list with singleton File Sets already has its active packages and tops.
+        return sources
+    return _prepare_inputs(sources, sort_packages=True)
 
 
 def _sortable_groups(sources: SourceList) -> dict[Path, int]:
@@ -79,27 +82,18 @@ def _compile(
     return sources, compiled, early
 
 
-def _prepare_inputs(
-    sources: SourceList, *, sort_packages: bool, check_selection: bool = True
-) -> SourceList:
+def _prepare_inputs(sources: SourceList, *, sort_packages: bool) -> SourceList:
+    from .._internal.rtl.single_unit.check import require_tops
+
     if not has_inputs(sources):
         return sources
     groups = _sortable_groups(sources) if sort_packages else {}
-    if not groups and not (check_selection and sources._has_selected_tops):
-        from .._internal.rtl.syntax import has_package
-
-        return replace(
-            sources, package_files=tuple(p for p in sources._analysis_files if has_package(p))
-        )
     try:
         ordered, compiled, _ = _compile(sources, groups, announce=True)
     except ParseErrorLimit as error:
         log.warning("Keeping original inputs without package sorting or top validation.\n%s", error)
         return sources
-    if check_selection:
-        from .._internal.rtl.single_unit.check import require_tops
-
-        require_tops(ordered, compiled, strict=False)
+    require_tops(ordered, compiled, strict=False)
     return ordered
 
 

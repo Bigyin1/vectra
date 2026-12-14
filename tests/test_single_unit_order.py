@@ -146,8 +146,8 @@ def test_order_reuses_explicit_library_units_and_their_headers(tmp_path: Path) -
     initial = compile_sources(inputs)
     cached = compile_sources(ordered, initial)
     fresh = compile_sources(ordered)
-    assert not cached.raw_errors
-    assert not fresh.raw_errors
+    assert not any(cached.diagnostics)
+    assert not any(fresh.diagnostics)
     assert _loaded(cached) == _loaded(fresh)
     assert list(include_events(cached)) == list(include_events(fresh))
     assert ordered.vlibs == inputs.vlibs
@@ -195,7 +195,7 @@ def test_order_repeats_directory_lookup_with_fresh_driver(
     assert driver.call_count == 2
     assert ordered.files[0] == files["pkg.sv"]
     reparsed = compile_sources(ordered, original)
-    assert not reparsed.raw_errors
+    assert not any(reparsed.diagnostics)
     loaded = _loaded(reparsed)
     assert files["cells/old.v"] not in loaded
     assert files["cells/child.v"] in loaded

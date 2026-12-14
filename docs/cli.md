@@ -180,10 +180,12 @@ package sorting, top validation and the `slang` check. The default is `false`.
 This changes some language rules and gives explicit include paths priority
 when local lookup is enabled (`tool_cwd: null`). Vectra still checks the order
 of package declarations. The flow chooses the actual simulator.
+The CLI and API use the severity assigned by the configured Slang driver.
+Disabling warnings leaves diagnostics promoted to errors visible.
 
 Use `slang.args` for extra PySlang compiler options. Each list item is one
 argument. Use `--std=1800-2017` or `-GWIDTH=32` for values.
-Omit `--compat=...` from `args` when `compat_vcs` is enabled.
+Set compatibility only through `slang.compat_vcs`. The CLI rejects `--compat` in `args`.
 Vectra also accepts flags starting with `--allow-`, `--relax-`, `--max-`,
 `--ignore-` and `--disallow-`. PySlang checks the option names and values.
 For example, `--ignore-unknown-modules` suppresses all missing modules,

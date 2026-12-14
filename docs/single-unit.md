@@ -135,7 +135,8 @@ groups file-order and input problems separately from design diagnostics.
 Vectra passes `-Wnone` to PySlang by default. Slang can still create raw
 diagnostics internally. Vectra skips formatting compiler warnings and
 keeps its own package ordering advice. Set `slang.warnings: true`
-in `vectra.yaml` to include compiler warnings. For a manually constructed
+in `vectra.yaml` to enable `-Wextra`, including width truncation warnings.
+For a manually constructed
 `SourceList`, pass `slang=SlangOptions(warnings=True)` from `vectra.api.config`.
 
 In Python, `report = run_slang(inputs)` checks the supplied order.
