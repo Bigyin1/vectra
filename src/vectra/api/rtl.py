@@ -139,6 +139,9 @@ class SourceList:
     _skipped_omission_roots: frozenset[Path] = field(
         kw_only=True, default_factory=frozenset, repr=False
     )
+    _auto_incdirs_overrides: Mapping[str, bool] = field(
+        default_factory=dict, repr=False, compare=False, kw_only=True
+    )
     _incdir_index: Mapping[Path, frozenset[str] | None] = field(
         default_factory=dict, repr=False, compare=False, kw_only=True
     )

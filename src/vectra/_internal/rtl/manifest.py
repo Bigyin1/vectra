@@ -407,19 +407,16 @@ def _excluded_files(
 def _source_candidates(
     paths: SourcePaths, additions: tuple[_PathMatch, ...], excluded: Set[Path]
 ) -> Iterable[_PathMatch]:
-    if not additions:
-        return
-    implicit_exclusions = excluded | paths.ignored
     for addition in additions:
         path = addition.path
-        if not _kept(path, excluded if addition.explicit else implicit_exclusions):
+        if not _kept(path, excluded):
             continue
         if path.is_dir():
-            files = sorted(paths.hdl_files(path, implicit_exclusions))
+            files = sorted(paths.hdl_files(path, excluded | paths.ignored))
             yield from (
                 _PathMatch(file, explicit=False, relative=addition.relative) for file in files
             )
-        elif _hdl_file(path):
+        elif (addition.explicit or _kept(path, paths.ignored)) and _hdl_file(path):
             yield addition
 
 

@@ -254,6 +254,58 @@ def test_discovery_in_workspace_keeps_all_explicit_paths_first(
     assert narrow_single_unit(inputs).incdirs == inputs.incdirs[:2]
 
 
+@pytest.mark.parametrize("enabled", [False, True])
+def test_dependency_can_override_discovery_without_affecting_children(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, enabled: bool
+) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
+    leaf, dep, root = (tmp_path / name for name in ("leaf", "dep", "top"))
+    for package, child in ((leaf, None), (dep, leaf), (root, dep)):
+        write_rtl_recipe(
+            package,
+            Ref(f"ip.{package.name}/1.0"),
+            f'    requires_packages = ("ip.{child.name}/1.0",)\n' if child else "",
+        )
+        write_files(
+            package,
+            {
+                "sources.yaml": "filesets: {rtl: {add: [unit.sv], incdirs: [manual]}}\n"
+                "targets: {default: {filesets: [rtl]}}\n",
+                "unit.sv": f"module {package.name}; endmodule\n",
+                "manual/type.h": "",
+                "extra/other.svh": "",
+            },
+        )
+    write_files(leaf, {"vectra.yaml": "ordering: none\n"})
+    write_files(dep, {"vectra.yaml": f"auto_incdirs: {enabled}\ntool_cwd: /does/not/exist\n"})
+    workspace.add(leaf)
+    workspace.add(dep)
+    monkeypatch.chdir(workspace.path.parent)
+    recipe = locked_recipe(catalog, root / "conanfile.py")
+    config = VectraConfig.model_validate(
+        {"auto_incdirs": not enabled, "reports": {"single_unit": True, "directory": tmp_path}}
+    )
+    with patch("vectra._internal.rtl.manifest.scandir", wraps=os.scandir) as scans:
+        result = source_list(catalog, recipe, "top", config=config)
+    expected = [dep] if enabled else [leaf, root]
+    assert result.incdirs == (
+        leaf / "manual",
+        dep / "manual",
+        root / "manual",
+        *(p / "extra" for p in expected),
+    )
+    assert {call.args[0] for call in scans.call_args_list} == {
+        directory for p in expected for directory in (p, p / "manual", p / "extra")
+    }
+    report = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
+    assert report["auto_incdirs"] is not enabled
+    assert report["auto_incdirs_overrides"] == {"ip.dep/1.0": enabled}
+    (dep / "vectra.yaml").write_text("auto_incdirs: invalid\n")
+    with pytest.raises(InvalidPackage, match=r"dep/vectra\.yaml(?s:.*)auto_incdirs"):
+        source_list(catalog, recipe, "top", config=config)
+
+
 @pytest.mark.conan_remote
 def test_discovery_from_a_published_checkout(catalog: Catalog, tmp_path: Path) -> None:
     root = git_repository(

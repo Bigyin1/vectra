@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -54,11 +55,14 @@ def test_explicit_ignored_file_only_yields_to_manifest_exclusions(tmp_path: Path
     root = git_repository(tmp_path / "checkout", {".gitignore": "generated/\n"})
     path = write_files(root, {"generated/top.sv": ""})["generated/top.sv"]
     paths = SourcePaths(root, {})
-    sources = resolve_fileset(paths, FileSet(add=["generated/top.sv"]), ())
-    assert sources.files == (path,)
-
-    excluded = resolve_fileset(paths, FileSet(add=["generated/top.sv"], exclude=["generated"]), ())
-    assert excluded.files == ()
+    with patch("vectra._internal.rtl.gitignore.run") as git:
+        sources = resolve_fileset(paths, FileSet(add=["generated/top.sv"]), ())
+        assert sources.files == (path,)
+        excluded = resolve_fileset(
+            paths, FileSet(add=["generated/top.sv"], exclude=["generated"]), ()
+        )
+        assert excluded.files == ()
+        git.assert_not_called()
     ignored = resolve_fileset(paths, FileSet(add=["generated/*.sv"]), ())
     assert ignored.files == ()
 

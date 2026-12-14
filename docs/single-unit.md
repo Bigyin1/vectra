@@ -1,7 +1,8 @@
 # RTL compilation modes, ordering and validation
 
-The root [`vectra.yaml`](cli.md#vectra-configuration) controls the entire
-dependency graph. The three settings are independent. Their defaults are
+The root [`vectra.yaml`](cli.md#vectra-configuration) controls compilation,
+ordering and narrowing for the entire graph. The three settings are
+independent. Their defaults are
 
 ```yaml
 single_unit: true
@@ -61,8 +62,17 @@ tool_cwd: .
 narrow: true
 ```
 
-Vectra scans each selected RTL package from its root, independently of
-File Sets, `add` and `exclude`. It skips `.git` and ignored untracked paths.
+Each dependency can set `auto_incdirs` in its own `vectra.yaml`. For example,
+set it to `false` in a large memory package to skip its header scan while the
+root uses `true`. A dependency can also opt in when the root uses `false`.
+Omitting the field or file inherits the run's root setting, even for
+transitive dependencies. A package's override affects only that package.
+
+Explicit `incdirs` still work with discovery disabled. Directory and glob
+entries in `add` still enumerate sources and apply Git ignore rules. Listing
+only individual files avoids that Git scan. With discovery enabled, Vectra
+scans the package from its root, independently of File Sets, `add` and
+`exclude`. It skips `.git` and ignored untracked paths.
 Any directory containing a `.h`, `.vh` or `.svh` file qualifies. Discovery
 does not add compilation inputs. Explicit `incdirs` come first, followed by
 discovered directories in component order and lexical order within each

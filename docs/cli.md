@@ -114,7 +114,9 @@ of argument order. Relative paths start at the working directory.
 Commit `vectra.yaml` alongside `conanfile.py` to share the project's defaults.
 `--config` selects the root configuration for this run. Its
 [ordering policy](single-unit.md#sort-packages-only) applies to every dependency.
-Each component declares its own File Sets in `sources.yaml`.
+Each component declares its own File Sets in `sources.yaml`. Dependencies
+can override [header discovery](single-unit.md#include-search) for their own
+files using `auto_incdirs` in `vectra.yaml` alongside `conanfile.py`.
 
 This example turns on detailed logs and reports for package sorting and narrowing.
 
@@ -275,7 +277,9 @@ Use these fields to investigate a run.
   among packages indicates dependency ordering. Other moves put packages
   ahead of ordinary files.
 - `timescale` shows the PySlang fallback used for this run.
-- `tool_cwd` and `auto_incdirs` record the working directory and discovery setting.
+- `tool_cwd` and `auto_incdirs` record the working directory and root discovery
+  setting. `auto_incdirs_overrides` maps dependency references to settings
+  that differ from the root.
 - `includes` traces directives in the prepared order, including nested
   includes. Check the source line, expanded name, status (`loaded`, `skipped`
   or `missing`) and resolved path. `incdir_usage` distinguishes direct lookups,

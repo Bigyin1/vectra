@@ -374,6 +374,7 @@ def report_run(
                     **target_overrides(inputs),
                     "tops": list(inputs.tops),
                     "auto_incdirs": config.auto_incdirs,
+                    "auto_incdirs_overrides": dict(inputs._auto_incdirs_overrides),
                     "options": {
                         "single_unit": inputs.single_unit,
                         "ordering": config.ordering.value,

@@ -13,6 +13,7 @@ from time import perf_counter
 from typing import TYPE_CHECKING
 
 from ...api._rtl_configuration import BuildContext, RtlTarget
+from ...api.config import CONFIG_FILENAME, _dependency_auto_incdirs
 from ...api.errors import InvalidPackage
 from ...api.recipes import RtlRecipe
 from ...api.records import Record, Ref
@@ -67,7 +68,7 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
         if include_cwd is not None:
             log.debug("Header lookup starts at %s, then searches incdirs", include_cwd)
         blocks = _resolve_components(graph, selections, context)
-        discovered = _discover_incdirs(selections) if config.auto_incdirs else {}
+        discovered = _discover_incdirs(selections, default=config.auto_incdirs)
         sources = _merge_sources(
             graph.root_ref, blocks, macros, discovered=discovered, include_cwd=include_cwd
         )
@@ -89,6 +90,11 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
         log.info("Selected RTL tops: %s", ", ".join(sources.tops))
     return replace(
         sources,
+        _auto_incdirs_overrides={
+            str(ref): selection.auto_incdirs
+            for ref, selection in selections.items()
+            if selection.auto_incdirs is not None and selection.auto_incdirs != config.auto_incdirs
+        },
         _skipped_omission_roots=_skipped_omission_roots(sources, selections),
         timescale=config.timescale,
         single_unit=config.single_unit,
@@ -259,10 +265,14 @@ def _resolve_components(
 
 
 def _discover_incdirs(
-    selections: Mapping[Ref, _SourceSelection],
+    selections: Mapping[Ref, _SourceSelection], *, default: bool
 ) -> dict[Ref, dict[Path, frozenset[str]]]:
     directories = {}
     for ref, selection in selections.items():
+        enabled = default if selection.auto_incdirs is None else selection.auto_incdirs
+        if not enabled:
+            log.debug("Skipping header discovery for %s (auto_incdirs=false)", ref)
+            continue
         start = perf_counter()
         local = selection.paths.header_directories()
         log.debug(
@@ -479,10 +489,22 @@ def _declared_sources(graph: Graph, record: Record, target: str | None) -> _Sour
     fixed_top = _published_top(record)
     if not from_checkout:
         root, manifest, models = _packaged_sources(record.ref, record.files)
+        config_path = record.files.get(CONFIG_FILENAME)
     else:
         root = graph.recipe_source_directory(record)
         manifest, models = SourcesManifest.load(root), ()
-    return _SourceSelection(root, manifest, target, models, recipe, fixed_top)
+        config_path = root / CONFIG_FILENAME
+    return _SourceSelection(
+        root,
+        manifest,
+        target,
+        models,
+        recipe,
+        fixed_top,
+        auto_incdirs=None
+        if record.ref == graph.root_ref
+        else _dependency_auto_incdirs(config_path),
+    )
 
 
 def _published_top(record: Record) -> str | None:
@@ -505,6 +527,7 @@ class _SourceSelection:
     recipe: RtlRecipe | None
     fixed_top: str | None = None
     overrides: tuple[_TargetOverride, ...] = ()
+    auto_incdirs: bool | None = None
 
     @cached_property
     def configuration(self) -> SelectedTarget:
