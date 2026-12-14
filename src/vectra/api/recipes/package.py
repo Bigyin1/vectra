@@ -1,9 +1,8 @@
-"""Conan recipe bases for projects that declare their Vectra manifest in Python."""
+"""Common Conan hooks for component packages and downstream stages."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, cast
 
@@ -11,33 +10,16 @@ from conan import ConanFile  # type: ignore[import-untyped]
 from conan.tools.files import update_conandata  # type: ignore[import-untyped]
 from conan.tools.scm import Git  # type: ignore[import-untyped]
 
-from .._internal.conan.lockfile import validate_release_lockfile
-from .._internal.packages.graph import Graph
-from .._internal.publication import PackageInput, publication_for, publish
-from .._internal.rtl.model import RtlTarget
-from .._internal.rtl.sources.manifest import SourcesManifest
-from .._internal.rtl.sources.paths import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
-from .config import CONFIG_FILENAME
-from .errors import InvalidPackage
-from .records import JSON, ComponentKind, Record, Ref
+from ..._internal.conan.lockfile import validate_release_lockfile
+from ..._internal.packages.graph import Graph
+from ..._internal.publication.dependencies import pin_dependencies
+from ..._internal.publication.inputs import PackageInput, publication_for, require_publication
+from ..._internal.publication.release import publish
+from ..errors import InvalidPackage
+from ..records import JSON, ComponentKind, Record, Ref
 
 if TYPE_CHECKING:
-    from .catalog import Catalog
-
-
-def _pin_locked_refs(
-    dependencies: tuple[Ref, ...], inputs: tuple[Record, ...], *, group: str
-) -> tuple[Ref, ...]:
-    pins = {record.ref.without_revision(): record.ref for record in inputs}
-    if pins.keys() != {dep.without_revision() for dep in dependencies}:
-        raise InvalidPackage(f"A {group} must publish its declared dependencies")
-    resolved = []
-    for reference in dependencies:
-        exact = pins[reference.without_revision()]
-        if reference.revision is not None and exact != reference:
-            raise InvalidPackage(f"Publication input {reference} disagrees with locked {exact}")
-        resolved.append(exact)
-    return tuple(resolved)
+    from ..catalog import Catalog
 
 
 class PackageRecipe(ConanFile):  # type: ignore[misc]
@@ -141,12 +123,10 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         self._set_publication_files(record, files, external_names)
         validate_release_lockfile(self.lockfile)
         declared = self._references
-        inputs = self._locked_inputs(catalog, declared) if declared else ()
-        requirements = _pin_locked_refs(
-            declared if dependencies is None else dependencies, inputs, group="package"
+        graph = self._resolve(catalog) if declared else None
+        record, requirements = pin_dependencies(
+            record, graph, declared, dependencies=dependencies, upstream_count=len(self.upstream)
         )
-        if self.upstream:
-            record = self._result_publication(record, inputs[: len(self.upstream)])
         return publish(
             catalog,
             Path(self.recipe_folder) / "conanfile.py",
@@ -164,32 +144,6 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         if files is not None:
             record.files = dict(files)
         record.external_names = external_names
-
-    def _result_publication(
-        self, record: PackageInput, upstream: tuple[Record, ...]
-    ) -> PackageInput:
-        if any(parent.primary_ref is None for parent in upstream):
-            raise InvalidPackage("Every upstream requires a published primary release")
-        lineages = {(parent.primary_ref, parent.component_kind) for parent in upstream}
-        if len(lineages) != 1:
-            raise InvalidPackage("Upstream stages must identify one exact primary release")
-        ((primary, kind),) = lineages
-        return replace(record, primary_ref=primary, component_kind=kind)
-
-    def _locked_inputs(self, catalog: Catalog, references: tuple[Ref, ...]) -> tuple[Record, ...]:
-        graph = self._resolve(catalog)
-        for record in graph.records:
-            if record.is_editable:
-                raise InvalidPackage(f"Publication cannot use editable input {record.ref}")
-        inputs = []
-        for reference in references:
-            record = graph.info(reference)
-            if record.ref.revision is None:
-                raise InvalidPackage(
-                    f"Publication input {reference} needs an exact published revision"
-                )
-            inputs.append(record)
-        return tuple(inputs)
 
     def _resolve(self, catalog: Catalog) -> Graph:
         return Graph(
@@ -242,9 +196,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
 
     def export(self) -> None:
         """Write publication metadata directly into Conan's recipe export."""
-        publication = publication_for(Path(self.recipe_folder))
-        if publication is None:
-            raise InvalidPackage("Use PackageRecipe.publish() to export a Vectra package")
+        publication = require_publication(Path(self.recipe_folder))
         data: dict[str, JSON] = {
             "requires": list(publication.requirements),
             "vectra": publication.metadata,
@@ -275,96 +227,5 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
 
     def package(self) -> None:
         """Copy the selected output files from their original locations."""
-        publication = publication_for(Path(self.recipe_folder))
-        if publication is None:
-            raise InvalidPackage("Use PackageRecipe.publish() to export a Vectra package")
+        publication = require_publication(Path(self.recipe_folder))
         publication.copy_files(Path(self.package_folder) / "artifacts")
-
-
-class RtlRecipe(PackageRecipe):
-    """Publish a Git-backed RTL project with optional typed RTL metadata."""
-
-    stage = "rtl"
-    track_sources = True
-    component_kind = ComponentKind.SOFT_IP
-
-    def source_variables_hook(self, _root: Path) -> Mapping[str, str]:
-        """Provide path variable overrides for this component's source manifest.
-
-        Called when the flow resolves RTL inputs. The root is the directory
-        containing the manifest in the checkout or Conan package. The returned
-        values take precedence over the process environment for this component.
-        """
-        return {}
-
-    def _artifact_paths(self) -> Mapping[str, str]:
-        if self.track_sources:
-            return self.artifacts
-        root = Path(self.recipe_folder)
-        paths = dict(self.artifacts)
-        for name in (PACKAGED_SOURCES_MANIFEST, CONFIG_FILENAME):
-            if (root / name).is_file():
-                paths.setdefault(name, name)
-        return paths
-
-    def _set_publication_files(
-        self,
-        record: PackageInput,
-        files: Mapping[str, Path] | None,
-        external_names: frozenset[str],
-    ) -> None:
-        declared = record.files
-        super()._set_publication_files(record, files, external_names)
-        if not self.track_sources:
-            for name in (PACKAGED_SOURCES_MANIFEST, CONFIG_FILENAME):
-                self._include_manifest(record, name, declared.get(name))
-
-    @staticmethod
-    def _include_manifest(record: PackageInput, name: str, manifest: Path | None) -> None:
-        supplied = record.files.get(name)
-        if (
-            supplied is not None
-            and supplied != manifest
-            and (manifest is None or supplied.expanduser().resolve() != manifest.resolve())
-        ):
-            raise InvalidPackage(f"Publication must use the declared {name}")
-        if manifest is not None:
-            if name in record.external_names:
-                raise InvalidPackage(f"{name} must be included in the Conan package")
-            record.files[name] = manifest
-
-    def _package_payload(self, payload: JSON = None) -> JSON:
-        data = super()._package_payload(payload)
-        if isinstance(data, Mapping) and "rtl" in data:
-            raise InvalidPackage("RtlRecipe reserves the 'rtl' payload field for sources.yaml")
-        kind = self.component_kind
-        if kind is None or not kind.is_macro:
-            return data
-        return {**cast(Mapping[str, JSON], data), "rtl": {"top": self._release_top()}}
-
-    def _release_top(self) -> str:
-        sources = self._release_sources()
-        tops = {
-            top
-            for name in (RtlTarget.SYNTH, RtlTarget.FPGA, RtlTarget.VERIF)
-            for top in sources.select(name).definition.tops or ()
-        }
-        if len(tops) != 1:
-            raise InvalidPackage(
-                f"A hard macro or compiled memory requires exactly one unique RTL top across "
-                f"synth, fpga and verif in {SOURCES_MANIFEST}"
-            )
-        return tops.pop()
-
-    def _release_sources(self) -> SourcesManifest:
-        root = Path(self.recipe_folder).resolve()
-        if self.track_sources:
-            return SourcesManifest.load(root)
-        manifest = self._artifact_paths().get(PACKAGED_SOURCES_MANIFEST)
-        if manifest is None:
-            return SourcesManifest()
-        path = root / manifest
-        return SourcesManifest.load(path.parent.resolve(), manifest_path=path)
-
-
-__all__ = ["PackageRecipe", "RtlRecipe"]

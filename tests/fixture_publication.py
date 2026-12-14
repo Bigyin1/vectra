@@ -9,8 +9,8 @@ from vectra._internal.conan import registry
 from vectra._internal.conan.graph import ResolvedConanGraph
 from vectra._internal.packages.graph import _graph_recipes
 from vectra._internal.packages.recipe import StoredRecipe
-from vectra._internal.publication import PackageInput, Publication, _prepare, publishing
-from vectra._internal.publication import publish as publish_recipe
+from vectra._internal.publication.inputs import PackageInput, Publication, _prepare, publishing
+from vectra._internal.publication.release import publish as publish_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Record, Ref
