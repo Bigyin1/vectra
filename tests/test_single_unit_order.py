@@ -149,12 +149,12 @@ def test_order_reuses_explicit_library_units_and_their_headers(tmp_path: Path) -
 
 
 @pytest.mark.parametrize("with_explicit", [False, True])
-def test_order_repeats_directory_lookup_with_cached_design_inputs(
+def test_order_repeats_directory_lookup_with_fresh_driver(
     tmp_path: Path, *, with_explicit: bool
 ) -> None:
-    from pyslang import SourceManager
+    from pyslang.driver import Driver
 
-    from vectra._internal.rtl.single_unit.compiler import compile_sources, error_change
+    from vectra._internal.rtl.single_unit.compiler import compile_sources
     from vectra._internal.rtl.single_unit.snapshot import capture_single_unit
 
     files = write_files(
@@ -186,31 +186,19 @@ def test_order_repeats_directory_lookup_with_cached_design_inputs(
     )
     original = compile_sources(inputs)
     assert files["cells/old.v"] in capture_single_unit(original).loaded
-    ordered = sort_packages(inputs)
+    with patch("pyslang.driver.Driver", wraps=Driver) as driver:
+        ordered = sort_packages(inputs)
+    assert driver.call_count == 2
     assert ordered.files[0] == files["pkg.sv"]
-    assigned = set()
-    assign = SourceManager.assignText
-
-    def record(manager: SourceManager, path: str, text: str) -> object:
-        assigned.add(Path(path))
-        return assign(manager, path, text)
-
-    with patch.object(SourceManager, "assignText", record):
-        cached = compile_sources(ordered, original)
-    assert assigned == set(inputs.files) | ({files["models.v"]} if with_explicit else set())
-    fresh = compile_sources(ordered)
-    assert not cached.raw_errors
-    assert error_change(fresh, cached) is None
-    snapshot = capture_single_unit(cached)
-    assert snapshot == capture_single_unit(fresh)
+    reparsed = compile_sources(ordered, original)
+    assert not reparsed.raw_errors
+    snapshot = capture_single_unit(reparsed)
     assert files["cells/old.v"] not in snapshot.loaded
     assert files["cells/child.v"] in snapshot.loaded
     assert files["cells/always_used.v"] in snapshot.loaded
 
 
 def test_directory_reparse_preserves_errors_and_non_utf8_comments(tmp_path: Path) -> None:
-    from vectra._internal.rtl.single_unit.compiler import compile_sources, error_change
-
     files = write_files(
         tmp_path,
         {
@@ -226,11 +214,9 @@ def test_directory_reparse_preserves_errors_and_non_utf8_comments(tmp_path: Path
         tops=("top",),
         vlibs=(tmp_path / "cells",),
     )
-    ordered = sort_packages(inputs)
-    cached = compile_sources(ordered, compile_sources(inputs))
-    assert cached.missing == {"missing"}
-    assert error_change(cached, compile_sources(ordered)) is None
-    assert sort_packages(inputs, narrow=True).files == (files["pkg.sv"], files["top.sv"])
+    ordered = sort_packages(inputs, narrow=True)
+    assert ordered.files == (files["pkg.sv"], files["top.sv"])
+    assert "unknown module 'missing'" in validate_single_unit(ordered).diagnostics[0]
 
 
 def test_order_keeps_independent_files_and_composes_with_narrowing(tmp_path: Path) -> None:

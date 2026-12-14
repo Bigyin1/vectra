@@ -38,11 +38,10 @@ list is still returned unless a selected top disappears. In that case,
 inspect the ordering warnings and any preprocessing errors. Fully manual
 lists skip the sorter.
 
-After a package move in single-unit mode, Vectra reuses the RTL buffers.
-With explicit `-v` libraries it can also reuse their separate syntax trees.
-With `-y` directories, Slang repeats library lookup because a macro can change
-which cells are needed. Vectra transfers the explicit input text to the new
-driver and lets Slang reload files that cannot be decoded as UTF-8.
+After a package move in single-unit mode, Vectra can reuse the RTL buffers
+and the separate syntax trees of explicit `-v` libraries. If any `-y` directory
+is passed to Slang, Vectra starts a fresh parse of all inputs. Reordering
+can change which cells the preprocessor selects.
 
 In Python, pass the root configuration explicitly when you need the original order.
 

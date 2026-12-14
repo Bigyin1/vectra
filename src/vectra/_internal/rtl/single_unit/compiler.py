@@ -34,8 +34,7 @@ log = logging.getLogger("vectra.api.single_unit")
 def _error_records(
     compiled: CompiledInputs,
 ) -> tuple[Counter[str], dict[str, Diagnostic]]:
-    # Cached input names can be absolute while fresh ones are cwd-relative.
-    pairs = format_diagnostics(compiled.driver, compiled.raw_errors, absolute_paths=True)
+    pairs = format_diagnostics(compiled.driver, compiled.raw_errors)
     return Counter(text for _, text in pairs), {text: item for item, text in pairs}
 
 
@@ -65,7 +64,7 @@ def error_change(original: CompiledInputs, trial: CompiledInputs) -> str | None:
     return f"changed PySlang errors (+{added['total']}, -{removed['total']})"
 
 
-def _configure_driver(arguments: list[str]) -> Driver:
+def _parse_sources(arguments: list[str]) -> Driver:
     try:
         from pyslang import VersionInfo
         from pyslang.driver import CommandLineOptions, Driver
@@ -84,6 +83,7 @@ def _configure_driver(arguments: list[str]) -> Driver:
     if not driver.parseCommandLine(join(arguments), options) or not driver.processOptions():
         raise InvalidPackage("PySlang could not configure RTL compilation")
 
+    _load_inputs(driver)
     return driver
 
 
@@ -174,11 +174,7 @@ def error_files(compiled: CompiledInputs) -> set[Path]:
 
 
 def format_diagnostics(
-    driver: Driver,
-    errors: list[Diagnostic],
-    *,
-    hints: dict[SourceLocation, str] | None = None,
-    absolute_paths: bool = False,
+    driver: Driver, errors: list[Diagnostic], *, hints: dict[SourceLocation, str] | None = None
 ) -> list[tuple[Diagnostic, str]]:
     from pyslang import DiagnosticEngine, DiagnosticSeverity, Diags, TextDiagnosticClient
 
@@ -188,7 +184,6 @@ def format_diagnostics(
     engine.setErrorLimit(0)
     engine.setSeverity(Diags.DuplicateDefinition, DiagnosticSeverity.Error)
     client = TextDiagnosticClient()
-    client.showAbsPaths(absolute_paths)
     engine.addClient(client)
     messages = []
     for item in errors:
@@ -541,10 +536,20 @@ def has_inputs(sources: SourceList) -> bool:
     return bool(sources._analysis_files)
 
 
+def _fixed_libraries(previous: CompiledInputs) -> bool:
+    """Repeat Slang lookup for -y directories and files shared by add and -v."""
+    libraries = previous.sources._analysis_vlibs
+    if not libraries:
+        return True
+    if any(path.is_dir() for path in libraries):
+        return False
+    units = sum(1 for tree in previous.model.getSyntaxTrees() if tree.isLibraryUnit)
+    return units == len(libraries)
+
+
 def compile_sources(sources: SourceList, previous: CompiledInputs | None = None) -> CompiledInputs:
     """Compile a list or recheck the same inputs after a package move."""
-    # A package move changes only the order of the design files.
-    reuse = previous is not None and sources.single_unit
+    reuse = previous is not None and sources.single_unit and _fixed_libraries(previous)
     with section(
         log,
         "Compile inputs: files=%d reuse buffers=%s vlibs=%d",
@@ -555,57 +560,20 @@ def compile_sources(sources: SourceList, previous: CompiledInputs | None = None)
         if reuse and previous is not None:
             compiled = _reparse(previous, sources)
         else:
-            compiled = _compile_with_driver(sources)
+            files = _resolve_files(sources._analysis_files)
+            owners = dict(zip(files, sources._analysis_files, strict=True))
+            driver = _parse_sources(_arguments(sources, files))
+            check_parse_limit(driver.syntaxTrees, driver.sourceManager, sources)
+            compiled = CompiledInputs(
+                driver,
+                driver.createCompilation(),
+                owners,
+                driver.sourceManager.getAllBuffers(),
+                sources,
+            )
         if log.isEnabledFor(logging.DEBUG):
             debug.diagnostics(compiled.driver, compiled.raw_errors)
     return compiled
-
-
-def _compile_with_driver(
-    sources: SourceList, previous: CompiledInputs | None = None
-) -> CompiledInputs:
-    if previous is None:
-        files = _resolve_files(sources._analysis_files)
-        owners = dict(zip(files, sources._analysis_files, strict=True))
-    else:
-        files = tuple(previous.resolved_files[path] for path in sources._analysis_files)
-        owners = previous.owners
-    driver = _configure_driver(_arguments(sources, files))
-    manager = driver.sourceManager
-    start = _seed_explicit_inputs(manager, previous) if previous is not None else 0
-    _load_inputs(driver)
-    check_parse_limit(driver.syntaxTrees, manager, sources)
-    return CompiledInputs(
-        driver, driver.createCompilation(), owners, manager.getAllBuffers()[start:], sources
-    )
-
-
-def _seed_explicit_inputs(manager: SourceManager, previous: CompiledInputs) -> int:
-    """Slang skips cached -y candidates. Seed only ordinary inputs and explicit -v files."""
-    from pyslang import BufferKind
-
-    old = previous.driver.sourceManager
-    seeded: set[Path] = set()
-    for buffer in previous.buffers:
-        kind = old.getBufferKind(buffer)
-        if kind not in (BufferKind.DesignFile, BufferKind.LibraryFile):
-            continue
-        path = old.getFullPath(buffer)
-        if path in seeded or (kind != BufferKind.LibraryFile and path not in previous.owners):
-            continue
-        try:
-            text = old.getSourceText(buffer)
-        except UnicodeDecodeError:
-            # The Python text binding cannot transfer arbitrary bytes. Let Slang read them.
-            continue
-        # Slang uses the display path for `__FILE__, including inside macro expansions.
-        # Plain inputs can use their canonical key without a filesystem lookup.
-        manager.setDisableProximatePaths("`" not in text)
-        manager.assignText(str(path), text)
-        seeded.add(path)
-    manager.setDisableProximatePaths(False)
-    log.debug("Seeded %d explicit buffers before repeating library lookup", len(seeded))
-    return len(manager.getAllBuffers())
 
 
 def _cached_buffers(previous: CompiledInputs, files: tuple[Path, ...]) -> list[SourceBuffer]:
@@ -615,7 +583,10 @@ def _cached_buffers(previous: CompiledInputs, files: tuple[Path, ...]) -> list[S
     # for these lookups, never for new headers or for relative includes.
     manager.setDisableProximatePaths(True)
     try:
-        return [manager.readSource(str(resolved[path])) for path in files]
+        return [
+            manager.readSource(str(resolved[path] if path in resolved else path.resolve()))
+            for path in files
+        ]
     except OSError as error:
         raise InvalidPackage(f"Cannot read single-unit source: {error}") from error
     finally:
@@ -640,14 +611,7 @@ def _reparse(previous: CompiledInputs, sources: SourceList) -> CompiledInputs:
     from pyslang.ast import Compilation
     from pyslang.syntax import SyntaxTree
 
-    # Reordering can change which cells are referenced. A fresh loader must
-    # resolve directory libraries and handle files shared by add and -v.
     libraries = [item for item in previous.model.getSyntaxTrees() if item.isLibraryUnit]
-    if len(libraries) != len(sources._analysis_vlibs) or any(
-        path.is_dir() for path in sources._analysis_vlibs
-    ):
-        return _compile_with_driver(sources, previous)
-
     driver = previous.driver
     manager = driver.sourceManager
     start = len(manager.getAllBuffers())
