@@ -87,6 +87,32 @@ def test_unmatched_add_glob_names_the_manifest_and_fileset(tmp_path: Path) -> No
     assert sources.files == ()
 
 
+def test_overlapping_globs_resolve_each_candidate_once(tmp_path: Path) -> None:
+    files = ("a.sv", "rtl/deep/b.sv", "rtl/deep/defs.svh")
+    write_files(tmp_path, dict.fromkeys(files, ""))
+    paths = SourcePaths(tmp_path, {})
+    fileset = FileSet(add=["a.sv", "rtl/**/*", "rtl", "**/*.sv"])
+    with patch.object(Path, "resolve", autospec=True, side_effect=Path.resolve) as resolve:
+        selected = resolve_fileset(paths, fileset, ())
+    assert selected.files == tuple(tmp_path / name for name in files)
+    assert resolve.call_count == len(files)
+
+
+def test_skipped_model_guard_reuses_selected_glob(tmp_path: Path) -> None:
+    from vectra._internal.rtl.manifest import SourcesManifest
+
+    write_files(tmp_path, {"models/a.v": "", "models/b.v": ""})
+    models = FileSet(blackbox=True, add=["models/*.v"], exclude=["models/b.v"])
+    manifest = SourcesManifest(filesets={"models": models})
+    paths = SourcePaths(tmp_path, {})
+    with patch.object(Path, "glob", autospec=True, side_effect=Path.glob) as glob:
+        selected = resolve_fileset(paths, models, ())
+        guarded = tuple(manifest.skipped_omission_roots(paths, ("models",)))
+    assert selected.files == (tmp_path / "models/a.v",)
+    assert guarded == (tmp_path / "models/a.v", tmp_path / "models/b.v")
+    assert glob.call_count == 1
+
+
 def test_exclude_never_expands_a_glob_on_disk(tmp_path: Path) -> None:
     root = tmp_path / "workspace"
     shared = tmp_path / "models"

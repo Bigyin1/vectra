@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+from functools import partial
 from itertools import groupby
 from pathlib import Path
 from textwrap import indent
@@ -10,6 +11,13 @@ from textwrap import indent
 import yaml  # type: ignore[import-untyped]
 
 from ...api.rtl import SourceList
+
+dump_yaml = partial(
+    yaml.dump,
+    Dumper=getattr(yaml, "CSafeDumper", yaml.SafeDumper),
+    sort_keys=False,
+    allow_unicode=True,
+)
 
 _FILE_SECTIONS = {
     ".svh": "SystemVerilog headers (.svh)",
@@ -46,7 +54,7 @@ def source_list_yaml(sources: SourceList) -> str:
     if sources._has_blackbox_inputs:
         config["blackbox_files"] = list(map(str, sources.blackbox_files))
         config["blackbox_vlibs"] = list(map(str, sources.blackbox_vlibs))
-    options: str = yaml.safe_dump(config, sort_keys=False, allow_unicode=True)
+    options: str = dump_yaml(config)
     if not sources.files:
         return options + "files: []\n"
 
@@ -55,7 +63,7 @@ def source_list_yaml(sources: SourceList) -> str:
     for section, files in groupby(
         sources.files, key=lambda path: _file_section(path, package_files)
     ):
-        items = yaml.safe_dump([str(path) for path in files], allow_unicode=True)
+        items = dump_yaml([str(path) for path in files])
         blocks.extend((f"  # {section}\n", indent(items, "  ")))
     return "".join(blocks)
 

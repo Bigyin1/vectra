@@ -18,7 +18,7 @@ import yaml  # type: ignore[import-untyped]
 from ...api.config import LogLevel
 from ...api.errors import CatalogError, SingleUnitCheckError
 from ..timing import measure
-from .report import source_list_yaml, target_overrides
+from .report import dump_yaml, source_list_yaml, target_overrides
 from .single_unit.diagnostics import RtlDiagnostic
 
 if TYPE_CHECKING:
@@ -193,7 +193,7 @@ class ReportBatch:
         else:
             inputs = source_list_yaml(data)
         with path.open("w", encoding="utf-8") as stream:
-            yaml.safe_dump(header, stream, sort_keys=False, allow_unicode=True)
+            dump_yaml(header, stream)
             stream.write(inputs)
         log.info(
             "Wrote RTL report %s (run_id=%s, %.1f ms)",

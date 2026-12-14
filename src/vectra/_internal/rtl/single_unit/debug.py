@@ -99,10 +99,7 @@ def _inputs(sources: SourceList) -> None:
         listing("Explicit exclusions", sources.excluded_files)
         listing(
             "Omitted File Sets",
-            [
-                f"{item.component}/{item.name} ({len(item.files)} files)"
-                for item in sources._omitted_filesets
-            ],
+            [f"{item.component}/{item.name}" for item in sources._omitted_filesets],
         )
         log.debug(
             "Define names=%s blackboxes=%s",

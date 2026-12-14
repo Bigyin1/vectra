@@ -293,9 +293,27 @@ def _omitted_inputs(driver: Driver, sources: SourceList, missing: set[str]) -> _
 
     manager = result.source_manager()
     options = driver.createOptionBag()
+    _find_omissions(sources, missing, manager, options, result=result)
+    # Explicit exclusions always take precedence, even over another definition.
+    if result.modules:
+        excluded = (p for p in sources.excluded_files if sources._can_inspect_omission(p))
+        for name in _declared_modules(excluded, manager, options, result):
+            result.modules.pop(name, None)
+            if not result.modules:
+                break
+    return result
+
+
+def _find_omissions(
+    sources: SourceList,
+    missing: set[str],
+    manager: SourceManager,
+    options: Bag,
+    *,
+    result: _OmittedInputs,
+) -> None:
     libraries = set(sources.vlibs)
     seen = {*sources.files, *libraries, *sources.excluded_files}
-    omitted = result.modules
     for fileset in sources._omitted_filesets:
         pending = set(fileset.files) - seen
         candidates = (
@@ -303,18 +321,12 @@ def _omitted_inputs(driver: Driver, sources: SourceList, missing: set[str]) -> _
             for path in sorted(pending)
             if path.parent not in libraries and sources._can_inspect_omission(path)
         )
-        names = _declared_modules(candidates, manager, options, result)
-        for name in sorted(missing.intersection(names)):
-            omitted.setdefault(name, fileset)
+        for name in _declared_modules(candidates, manager, options, result):
+            if name in missing:
+                result.modules.setdefault(name, fileset)
+            if len(result.modules) == len(missing):
+                return
         seen.update(pending)
-
-    # An explicitly excluded definition stays an error even if an unselected
-    # File Set supplies a separate definition of the same module.
-    if omitted:
-        excluded = (p for p in sources.excluded_files if sources._can_inspect_omission(p))
-        for name in _declared_modules(excluded, manager, options, result):
-            omitted.pop(name, None)
-    return result
 
 
 def _declared_modules(
@@ -412,6 +424,12 @@ class CompiledInputs:
     @cached_property
     def ownership(self) -> Ownership:
         return Ownership(self.sources)
+
+    @cached_property
+    def resolved_files(self) -> dict[Path, Path]:
+        """Retain the original paths even when multiple symlinks share an owner."""
+        known = {path: real for real, path in self.owners.items()}
+        return {path: known.get(path) or path.resolve() for path in self.sources._analysis_files}
 
     def top_declarations(self, requested: set[str]) -> dict[str, set[Path]]:
         """Index active module and program names by the input that introduced them."""
@@ -549,7 +567,7 @@ def compile_sources(sources: SourceList, previous: CompiledInputs | None = None)
 
 
 def _cached_buffers(previous: CompiledInputs, files: tuple[Path, ...]) -> list[SourceBuffer]:
-    resolved = {path: real for real, path in previous.owners.items()}
+    resolved = previous.resolved_files
     manager = previous.driver.sourceManager
     # Paths already loaded are canonical cache keys. Only skip canonicalization
     # for these lookups, never for new headers or for relative includes.

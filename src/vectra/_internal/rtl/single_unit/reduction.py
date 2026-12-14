@@ -410,7 +410,7 @@ class _Reduction:
         if proposed == self.candidates:
             return self.unused
         # A partial trial may lose only the files and library cells it actually removed.
-        files = {path.resolve() for path in proposed.unused_files}
+        files = {self.original.resolved_files[path] for path in proposed.unused_files}
         if proposed.unused_vlibs:
             libraries = {path.resolve() for path in proposed.unused_vlibs}
             files.update(p for p in self.unused if p in libraries or p.parent in libraries)
@@ -439,7 +439,7 @@ def _retry_candidates(
         }
         for tree in compiled.model.getSyntaxTrees():
             tree.root.visit(lookup_table=references)
-    files = tuple(path for path in candidates if path.resolve() not in keep)
+    files = tuple(path for path in candidates if compiled.resolved_files[path] not in keep)
     if not files or files == candidates:
         return None
     return SingleUnitReport(unused_files=files)
@@ -640,7 +640,7 @@ def _unused_inputs(
     loaded, candidates, names = _unused_paths(compiled)
     trimmed = _trim_models(sources, compiled, names)
     candidates.difference_update(sources._protected_inputs)
-    files = {path: path.resolve() for path in sources._analysis_files}
+    files = compiled.resolved_files
     libraries = {path: path.resolve() for path in sources._analysis_vlibs}
     # Slang may label a file found via -y as a design input. Only paths that
     # were not passed directly (as sources or -v) prove a search directory was used.

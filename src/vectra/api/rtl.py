@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
@@ -52,14 +52,19 @@ class _ModelGroup:
             return True
         if not protected.isdisjoint(self.files) or not protected.isdisjoint(self.vlibs):
             return True
-        return bool(self.matches(names))
+        if not names.isdisjoint(self.modules):
+            return True
+        return any(fnmatchcase(name, pattern) for pattern in self.patterns for name in names)
+
+    @cached_property
+    def patterns(self) -> tuple[str, ...]:
+        return tuple(p for p in self.modules if any(c in p for c in "*?["))
 
     def matches(self, names: set[str]) -> set[str]:
         matched = names.intersection(self.modules)
-        patterns = [p for p in self.modules if any(c in p for c in "*?[")]
-        if patterns:
+        if self.patterns:
             for name in names - matched:
-                if any(fnmatchcase(name, pattern) for pattern in patterns):
+                if any(fnmatchcase(name, pattern) for pattern in self.patterns):
                     matched.add(name)
         return matched
 
@@ -79,7 +84,12 @@ class _OmittedFileset:
 
     component: Ref
     name: str
-    files: tuple[Path, ...]
+    _inputs: tuple[Path, ...] | Callable[[], tuple[Path, ...]]
+
+    @cached_property
+    def files(self) -> tuple[Path, ...]:
+        """Expand only if a missing module needs explaining, once per source list."""
+        return self._inputs() if callable(self._inputs) else self._inputs
 
 
 @dataclass(frozen=True)
@@ -136,6 +146,9 @@ class SourceList:
     tool_cwd: Path | None = field(default_factory=Path.cwd, kw_only=True)
     timescale: str | None = field(default=DEFAULT_TIMESCALE, kw_only=True)
     _target_overrides: tuple[_TargetOverride, ...] = field(
+        default=(), repr=False, compare=False, kw_only=True
+    )
+    _omission_guards: tuple[Callable[[], Iterable[Path]], ...] = field(
         default=(), repr=False, compare=False, kw_only=True
     )
     _skipped_omission_roots: frozenset[Path] = field(
@@ -210,8 +223,12 @@ class SourceList:
         roots = self._skipped_roots
         return any(parts[:size] in roots for size in range(len(parts), 0, -1))
 
+    @cached_property
+    def _omission_roots(self) -> frozenset[Path]:
+        return self._skipped_omission_roots.union(*(guard() for guard in self._omission_guards))
+
     def _can_inspect_omission(self, path: Path) -> bool:
-        roots = self._skipped_omission_roots
+        roots = self._omission_roots
         if roots and (path in roots or not roots.isdisjoint(path.parents)):
             return False
         return not self._skipped_by_pyslang(path)
@@ -456,15 +473,40 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
             )
             if not inputs.tops:
                 raise InvalidPackage(f"Select a testbench top for {graph.root_ref}")
-        # Only narrowing and per-bench reports need an individual preparation.
-        if not settings.narrow and batch is None:
-            common = _prepare_sources(inputs, settings, graph, batch)
+        common = _shared_bench_inputs(inputs, settings, graph, batch)
+        if common is not None and batch is None:
             return {name: replace(common, tops=(name,)) for name in inputs.tops}
-        return _prepare_benches(inputs, settings, graph, batch)
+        return _prepare_benches(
+            common or inputs, settings, graph, batch, prepared=common is not None
+        )
+
+
+def _shared_bench_inputs(
+    inputs: SourceList, settings: VectraConfig, graph: Graph, batch: ReportBatch | None
+) -> SourceList | None:
+    """Only checks, narrowing and single-unit diagnostics need per-top elaboration."""
+    from .._internal.rtl.single_unit.reduction import check_report
+
+    if settings.narrow or settings.reports.single_unit or check_report.get():
+        return None
+    if batch is None:
+        return _prepare_sources(inputs, settings, graph, None)
+    if len(inputs.tops) == 1:
+        return None
+    try:
+        return _prepare_sources(inputs, settings, graph, None)
+    except InvalidPackage:
+        # Retry individually to attribute the error and replace stale sibling reports.
+        return None
 
 
 def _prepare_benches(
-    inputs: SourceList, settings: VectraConfig, graph: Graph, batch: ReportBatch | None
+    inputs: SourceList,
+    settings: VectraConfig,
+    graph: Graph,
+    batch: ReportBatch | None,
+    *,
+    prepared: bool,
 ) -> dict[str, SourceList]:
     from .._internal.rtl.run_report import mark_skipped
 
@@ -475,14 +517,9 @@ def _prepare_benches(
                 logging.getLogger(__name__).info(
                     "Preparing testbench %d/%d: %s", index, len(inputs.tops), name
                 )
-            prepared = _prepare_sources(
-                replace(inputs, tops=(name,), _bench_tops=inputs.tops),
-                settings,
-                graph,
-                batch,
-                bench=name if len(inputs.tops) > 1 else None,
-            )
-            benches[name] = replace(prepared, _bench_tops=())
+            local = replace(inputs, tops=(name,), _bench_tops=inputs.tops)
+            result = _prepare_sources(local, settings, graph, batch, prepared=prepared)
+            benches[name] = replace(result, _bench_tops=())
     except Exception:
         if batch:
             failed, *remaining = inputs.tops[len(benches) :]
@@ -524,7 +561,7 @@ def _prepare_sources(
     graph: Graph,
     batch: ReportBatch | None,
     *,
-    bench: str | None = None,
+    prepared: bool = False,
 ) -> SourceList:
     from .single_unit import _prepare_inputs
 
@@ -533,8 +570,13 @@ def _prepare_sources(
 
     from .._internal.rtl.run_report import report_run
 
+    bench = sources.tops[0] if len(sources._bench_tops) > 1 else None
     with report_run(config, graph, sources, batch, bench=bench) as run:
-        run.output = _prepare_inputs(sources, ordering=config.ordering, narrow=config.narrow)
+        run.output = (
+            sources
+            if prepared
+            else _prepare_inputs(sources, ordering=config.ordering, narrow=config.narrow)
+        )
         return run.output
 
 

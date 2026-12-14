@@ -110,6 +110,12 @@ class FileSet(FileSelection):
     def skip_pyslang(self) -> bool:
         return self.encrypted or self.blackbox
 
+    def all_selections(self) -> Iterable[FileSelection]:
+        """Include inactive cases when binding paths and protecting vendor models."""
+        yield self
+        for selector in self.select:
+            yield from selector.cases.values()
+
     @model_validator(mode="after")
     def _check_select(self) -> Self:
         if self.encrypted and self.blackbox:
@@ -225,6 +231,19 @@ class SourcesManifest(BaseModel):
     def target_names(self) -> tuple[str, ...]:
         return tuple(dict.fromkeys((*map(str, RtlTarget), *self.targets)))
 
+    def _model_entries(self) -> Iterable[str]:
+        for definition in self.filesets.values():
+            for item in definition.all_selections():
+                yield from chain(item.add, item.vlibs, item.exclude)
+
+    def source_paths(self, root: Path, variables: Mapping[str, str]) -> SourcePaths:
+        """Bind referenced environment values before any deferred model lookup."""
+        values = dict(variables)
+        for entry in self._model_entries():
+            for name in _ENVIRONMENT_NAME.findall(entry):
+                values.setdefault(name, environ.get(name, ""))
+        return SourcePaths(root, values)
+
     def skipped_omission_roots(
         self, paths: SourcePaths, selected: tuple[str, ...]
     ) -> Iterable[Path]:
@@ -235,10 +254,11 @@ class SourcesManifest(BaseModel):
             if name in selected and not definition.exclude and not definition.select:
                 # The selected inputs already protect these paths.
                 continue
-            cases = (case for selector in definition.select for case in selector.cases.values())
-            for item in chain((definition,), cases):
+            for item in definition.all_selections():
                 entries = chain(item.add, item.vlibs)
-                yield from (match.path.resolve() for match in _available_matches(paths, entries))
+                yield from (
+                    paths.canonical(match.path) for match in _available_matches(paths, entries)
+                )
 
     def discovers_tops(self, name: str) -> bool:
         definition = self.filesets.get(name)
@@ -346,6 +366,16 @@ def _include_dirs(paths: SourcePaths, entries: Iterable[str]) -> tuple[Path, ...
     return directories
 
 
+def _unique_paths(entries: Iterable[_PathMatch]) -> Iterable[_PathMatch]:
+    # Relative additions must still be checked for escapes after an absolute one.
+    seen: set[tuple[Path, bool]] = set()
+    for match in entries:
+        key = (match.path, match.relative)
+        if key not in seen:
+            seen.add(key)
+            yield match
+
+
 def _filtered(
     paths: SourcePaths,
     entries: Iterable[_PathMatch],
@@ -355,9 +385,9 @@ def _filtered(
     optional: bool = False,
 ) -> Iterable[Path]:
     """Filter candidates once, keeping explicit omissions for module diagnostics."""
-    for match in entries:
+    for match in _unique_paths(entries):
         path = match.path
-        resolved = path.resolve()
+        resolved = paths.canonical(path)
         if ".git" in path.parts or ".git" in resolved.parts:
             continue
         outside = match.relative and not resolved.is_relative_to(paths.root)
@@ -451,6 +481,16 @@ class SourcePaths:
     _directories: dict[Path, _Directory] = field(
         default_factory=dict, init=False, repr=False, compare=False
     )
+    _globs: dict[Path, list[Path]] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
+    _resolved: dict[Path, Path] = field(default_factory=dict, init=False, repr=False, compare=False)
+
+    def canonical(self, path: Path) -> Path:
+        """Share symlink resolution across overlapping additions in this component."""
+        if path not in self._resolved:
+            self._resolved[path] = path.resolve()
+        return self._resolved[path]
 
     @cached_property
     def ignored(self) -> frozenset[Path]:
@@ -544,7 +584,9 @@ class SourcePaths:
     def _glob(self, path: Path, name: str | None, *, relative: bool) -> Iterable[_PathMatch]:
         base = self.root if relative else Path(path.anchor)
         pattern = path if relative else path.relative_to(base)
-        matches = sorted(base.glob(str(pattern)))
+        if path not in self._globs:
+            self._globs[path] = sorted(base.glob(str(pattern)))
+        matches = self._globs[path]
         if not matches and name is not None:
             raise InvalidPackage(
                 f"No paths match add glob {str(path)!r} in File Set {name!r} "
