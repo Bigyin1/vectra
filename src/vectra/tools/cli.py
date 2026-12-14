@@ -11,6 +11,7 @@ from typing import Annotated, TextIO, cast
 import typer
 from rich.console import Console
 
+from .._internal.conan.lockfile import create_lockfile
 from .._internal.log_sections import (
     cli_message,
     diagnostic_settings,
@@ -284,7 +285,7 @@ def add_lock_command(
         """Create or refresh conan.lock next to the recipe."""
         with _command_errors():
             catalog = catalog_factory(ctx)
-            typer.echo(catalog._client.create_lockfile(path.resolve(), update=update))
+            typer.echo(create_lockfile(catalog._client, path.resolve(), update=update))
 
 
 def _rtl_recipe(catalog: Catalog, path: Path) -> RtlRecipe:

@@ -15,9 +15,9 @@ from tests.fixture_publication import export_recipe, publish, registry_refs
 from tests.graph_helpers import Graph
 from tests.helpers import local_record, resolve_published
 from tests.native_recipes import LocalRecipe
+from vectra._internal.conan.types import declared_requirements
 from vectra._internal.publication import PackageInput
 from vectra._internal.recipe import StoredRecipe
-from vectra._internal.types import declared_requirements
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage, NotFound
 from vectra.api.records import Record, Ref

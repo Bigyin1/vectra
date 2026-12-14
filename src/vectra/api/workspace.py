@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .._internal.conan import workspace
 from .catalog import Catalog
 from .errors import InvalidPackage
 from .records import Ref
@@ -28,7 +29,9 @@ class Workspace:
             return {}
         return {
             Ref(ref): path
-            for ref, path in self._catalog._client.workspace_members(self.path.parent).items()
+            for ref, path in workspace.workspace_members(
+                self._catalog._client, self.path.parent
+            ).items()
         }
 
     def init(self) -> None:
@@ -53,11 +56,11 @@ class Workspace:
             else self.path.parent.parent / repository.checkout_name
         )
         if checkout.exists():
-            self._catalog._client.check_checkout(
-                checkout, repository, recipe.directory / "conanfile.py"
+            workspace.check_checkout(
+                self._catalog._client, checkout, repository, recipe.directory / "conanfile.py"
             )
         else:
-            self._catalog._client.open_sources(recipe.reference, checkout)
+            workspace.open_sources(self._catalog._client, recipe.reference, checkout)
         source = repository.recipe_directory(checkout)
         expected = ref.without_revision()
         if self._catalog.read_recipe(source / "conanfile.py")._package_ref != expected:

@@ -11,6 +11,7 @@ from conan import ConanFile  # type: ignore[import-untyped]
 from conan.tools.files import update_conandata  # type: ignore[import-untyped]
 from conan.tools.scm import Git  # type: ignore[import-untyped]
 
+from .._internal.conan.lockfile import validate_release_lockfile
 from .._internal.dependency_graph import Graph
 from .._internal.publication import PackageInput, publication_for, publish
 from .._internal.rtl.model import RtlTarget
@@ -138,7 +139,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         """
         record = self._publication_input(payload)
         self._set_publication_files(record, files, external_names)
-        catalog._client.validate_release_lockfile(self.lockfile)
+        validate_release_lockfile(self.lockfile)
         declared = self._references
         inputs = self._locked_inputs(catalog, declared) if declared else ()
         requirements = _pin_locked_refs(

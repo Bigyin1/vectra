@@ -25,7 +25,7 @@ from tests.helpers import locked_recipe, resolve_published, write_rtl_recipe
 from tests.operation_trace import trace_operations
 from tests.rtl_corpus.projects import materialize
 from tests.sandbox import Sandbox
-from vectra._internal.client import ConanClient
+from vectra._internal.conan.client import ConanClient
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage

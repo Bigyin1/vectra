@@ -22,7 +22,7 @@ def list_packages(client: ConanCommands, pattern: str) -> dict[str, tuple[str, .
     """Return exact recipe references and any binary revisions requested by the pattern."""
     try:
         with conan_output():
-            api = client._api(configure=True)
+            api = client.api(configure=True)
             remotes = api.remotes.list(client.remote) if client.remote else []
             if client.remote and not remotes:
                 raise CatalogError(

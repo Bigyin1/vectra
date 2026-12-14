@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Mapping
 from contextlib import ExitStack
 from functools import cache
 from pathlib import Path
-from typing import Protocol, TypedDict, cast
+from typing import cast
 
 from conan.api.conan_api import ConanAPI  # type: ignore[import-untyped]
-from conan.api.model import ListPattern  # type: ignore[import-untyped]
 from conan.api.output import LEVEL_STATUS, ConanOutput  # type: ignore[import-untyped]
 from conan.api.subapi.workspace import _load_workspace  # type: ignore[import-untyped]
 from conan.cli.cli import Cli  # type: ignore[import-untyped]
@@ -25,72 +24,11 @@ from conan.internal.graph.graph_error import (  # type: ignore[import-untyped]
 )
 
 from ...api.errors import CatalogError, Conflict, InvalidPackage, NotFound
-from ..types import NativeBinaryReference, NativeGraph, NativePackage, NativeReference
+from .lockfile import check_lock_editables
 from .output import conan_detail, conan_output
+from .types import NativeAPI, NativeGraph, NativePackage, NativeProfiles
 
 _MISSING_REFERENCE = (ConanReferenceDoesNotExistInDB, NotFoundException)
-
-
-class _Commands(Protocol):
-    def run(self, cmd: list[str], raise_on_errors: bool) -> object: ...
-
-
-class _Remote(Protocol):
-    name: str
-
-
-class _Remotes(Protocol):
-    def list(self, pattern: str | None = None) -> list[_Remote]: ...
-
-
-class _WorkspaceEntry(TypedDict):
-    path: str
-    conanfile: NativePackage
-
-
-class _Workspace(Protocol):
-    _folder: str | None
-    _ws: object
-    packages: Callable[[], dict[NativeReference, _WorkspaceEntry] | None]
-
-    def enable(self, value: bool) -> None: ...
-
-    def open(self, ref: str, remotes: list[_Remote], *, cwd: str, folder: str) -> str: ...
-
-
-class _Local(Protocol):
-    def editable_list(self) -> Mapping[NativeReference, object]: ...
-
-
-class _Config(Protocol):
-    def get(self, name: str, default: str) -> str: ...
-
-
-class _PackageList(Protocol):
-    def items(self) -> Iterable[tuple[NativeReference, Mapping[NativeBinaryReference, object]]]: ...
-
-
-class _List(Protocol):
-    def select(self, pattern: ListPattern, *, remote: _Remote | None) -> _PackageList: ...
-
-
-class _Profiles(Protocol):
-    def get_default_host(self) -> str: ...
-
-    def get_default_build(self) -> str: ...
-
-
-class _API(Protocol):
-    command: _Commands
-    remotes: _Remotes
-    workspace: _Workspace
-    local: _Local
-    config: _Config
-    list: _List
-    profiles: _Profiles
-
-    @property
-    def home_folder(self) -> str: ...
 
 
 class ConanCommands:
@@ -100,7 +38,7 @@ class ConanCommands:
         try:
             folder = str(home.expanduser().resolve()) if home is not None else None
             with conan_output():
-                api = cast(_API, ConanAPI(cache_folder=folder))
+                api = cast(NativeAPI, ConanAPI(cache_folder=folder))
             self.home = Path(api.home_folder).resolve()
         except (ConanException, OSError, ValueError) as error:
             requested = f" at {home}" if home is not None else ""
@@ -114,7 +52,7 @@ class ConanCommands:
     def cache_directory(self) -> Path:
         try:
             with conan_output():
-                storage = self._api().config.get(
+                storage = self.api().config.get(
                     "core.cache:storage_path", default=str(self.home / "p")
                 )
             return Path(storage).expanduser().resolve()
@@ -180,7 +118,7 @@ class ConanCommands:
     def _core_config(self) -> tuple[str, str]:
         return "core:non_interactive=True", f"core.net.http:timeout={self.timeout}"
 
-    def _api(self, workspace: Path | None = None, *, configure: bool = False) -> _API:
+    def api(self, workspace: Path | None = None, *, configure: bool = False) -> NativeAPI:
         conan = ConanAPI(cache_folder=str(self.home))
         if configure:
             conan._api_helpers.set_core_confs(self._core_config)
@@ -188,18 +126,18 @@ class ConanCommands:
             # Conan 2.35 discovers workspaces only from cwd; bind an explicit path here.
             conan.workspace._folder = str(workspace)
             conan.workspace._ws = _load_workspace(str(workspace), conan)
-        return cast(_API, conan)
+        return cast(NativeAPI, conan)
 
     def _execute(self, arguments: tuple[str, ...], *, workspace: Path | None = None) -> object:
         with conan_output() as verbosity, ExitStack() as cleanup:
-            conan = self._api(workspace)
+            conan = self.api(workspace)
             if arguments[:2] == ("graph", "info") and conan.workspace._folder is not None:
                 # Conan reads the same workspace to load the consumer and then its dependencies.
                 packages = conan.workspace.packages
                 cleanup.callback(setattr, conan.workspace, "packages", packages)
                 conan.workspace.packages = cache(packages)
             if arguments[:2] == ("lock", "create"):
-                _check_lock_editables(conan)
+                check_lock_editables(conan)
             _log_default_profiles(conan.profiles, arguments)
             Cli(conan).add_commands()
             result = conan.command.run(
@@ -233,7 +171,7 @@ class ConanCommands:
             raise CatalogError("Publish requires a configured registry remote")
         return self.remote
 
-    def _configured_remote(self, api: _API, requested: str | None) -> str | None:
+    def _configured_remote(self, api: NativeAPI, requested: str | None) -> str | None:
         if requested is not None:
             return requested
         try:
@@ -259,7 +197,7 @@ def _check_command_result(result: Mapping[str, object]) -> None:
         raise ConanException(str(error))
 
 
-def _log_default_profiles(profiles: _Profiles, arguments: tuple[str, ...]) -> None:
+def _log_default_profiles(profiles: NativeProfiles, arguments: tuple[str, ...]) -> None:
     command = arguments[0]
     # Commands such as graph info and install already print the profiles they load.
     needs_profile_log = command == "export-pkg" or arguments[:2] == ("lock", "create")
@@ -272,13 +210,3 @@ def _log_default_profiles(profiles: _Profiles, arguments: tuple[str, ...]) -> No
         # Let the command report missing profiles in its native validation order.
         return
     ConanOutput(scope="vectra").status(f"Conan profiles for {command}: host={host}, build={build}")
-
-
-def _check_lock_editables(conan: _API) -> None:
-    editables = {*conan.local.editable_list(), *(conan.workspace.packages() or ())}
-    if editables:
-        names = ", ".join(sorted(ref.repr_notime() for ref in editables))
-        raise InvalidPackage(
-            f"Cannot create a release lockfile while Conan editable packages are active: {names}. "
-            "Use the existing lockfile or run 'lock' without active editable packages."
-        )

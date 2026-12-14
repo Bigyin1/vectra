@@ -171,7 +171,7 @@ class VectraConfig(BaseModel):
 
 @contextmanager
 def _verbosity(level: LogLevel) -> Iterator[None]:
-    from .._internal.client.output import conan_log_level
+    from .._internal.conan.output import conan_log_level
 
     logger = logging.getLogger("vectra")
     previous = logger.level

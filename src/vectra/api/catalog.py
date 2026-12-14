@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .._internal.client import ConanClient
+from .._internal.conan.client import ConanClient
 from .._internal.package import StoredPackage
 from .._internal.references import REVISION
 from .errors import InvalidPackage

@@ -13,6 +13,7 @@ from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish, registry_refs
 from tests.graph_helpers import Graph
 from tests.helpers import local_record, write_rtl_recipe
+from vectra._internal.conan.lockfile import create_lockfile
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
@@ -45,7 +46,7 @@ def test_clean_conan_home_needs_profiles_only_for_dependency_resolution(
     lock = recipe.with_name("conan.lock")
     lock.write_bytes(b"previous lock contents\n")
     with pytest.raises(CatalogError, match="Could not create the dependency lockfile") as caught:
-        catalog._client.create_lockfile(recipe)
+        create_lockfile(catalog._client, recipe)
     assert f"default build profile '{home / 'profiles/default'}' doesn't exist" in str(caught.value)
     assert "conan profile detect" in str(caught.value)
     assert lock.read_bytes() == b"previous lock contents\n"
@@ -97,7 +98,7 @@ def test_unknown_explicit_remote_is_named_in_lock_error(tmp_path: Path) -> None:
     home = configured_home(tmp_path / "home")
     recipe = write_rtl_recipe(tmp_path / "project", Ref("ip.consumer/1.0"))
     with pytest.raises(CatalogError, match=r"Remote 'unknown'.*disabled"):
-        Catalog(home, remote="unknown")._client.create_lockfile(recipe)
+        create_lockfile(Catalog(home, remote="unknown")._client, recipe)
     assert not recipe.with_name("conan.lock").exists()
 
 

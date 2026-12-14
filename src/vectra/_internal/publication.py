@@ -21,8 +21,9 @@ from ..api.records import (
     _validate_external_files,
     _validate_lineage,
 )
+from .conan import registry
+from .conan.types import NativeGraph
 from .recipe import StoredRecipe, _validate_packaged_name
-from .types import NativeGraph
 
 if TYPE_CHECKING:
     from ..api.catalog import Catalog
@@ -154,9 +155,9 @@ def _upload(catalog: Catalog, native: NativeGraph) -> Record:
     installed = stored.installed(native.root.conanfile, with_sources=False)
     binary = native.root.pref.repr_notime()
     logical_ref = installed.ref.without_revision()
-    revisions = client.list_packages(f"{logical_ref}#*")
+    revisions = registry.list_packages(client, f"{logical_ref}#*")
     accepted = (
-        client.list_packages(f"{pinned}:{native.root.pref.package_id}#*").get(pinned, ())
+        registry.list_packages(client, f"{pinned}:{native.root.pref.package_id}#*").get(pinned, ())
         if pinned in revisions
         else ()
     )

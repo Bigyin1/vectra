@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from functools import cached_property
 
-from ..api.errors import InvalidPackage
-from ..api.records import Ref
+from ...api.errors import InvalidPackage
+from ...api.records import Ref
 from .types import NativeGraph, NativePackage, declared_requirements, resolved_options
 
 

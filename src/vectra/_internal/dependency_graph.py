@@ -11,10 +11,11 @@ from typing import TYPE_CHECKING
 
 from ..api.errors import Conflict, InvalidPackage
 from ..api.records import Record, Ref
-from .graph import ResolvedConanGraph
+from .conan import lockfile as locks
+from .conan.graph import ResolvedConanGraph
+from .conan.types import NativePackage, resolved_options
 from .recipe import StoredRecipe
 from .references import from_conan_reference
-from .types import NativePackage, resolved_options
 
 if TYPE_CHECKING:
     from ..api.catalog import Catalog
@@ -235,7 +236,7 @@ class Graph:
             )
         with TemporaryDirectory(prefix="vectra-lock-") as directory:
             lockfile = Path(directory) / "conan.lock"
-            self._client.save_lockfile(self._native.native, lockfile)
+            locks.save_lockfile(self._native.native, lockfile)
             return ResolvedConanGraph(
                 self._client.install(
                     requires, sources, lockfile=lockfile, options=self._native.install_options

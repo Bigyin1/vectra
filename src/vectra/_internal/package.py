@@ -6,8 +6,9 @@ from typing import TYPE_CHECKING
 
 from ..api.errors import Conflict, InvalidPackage, NotFound
 from ..api.records import Record, Ref
+from .conan import registry, workspace
+from .conan.graph import ResolvedConanGraph
 from .dependency_graph import Graph
-from .graph import ResolvedConanGraph
 from .recipe import StoredRecipe
 
 if TYPE_CHECKING:
@@ -28,9 +29,11 @@ class StoredPackage:
         reference = str(self.ref)
         if self.ref.revision is not None:
             return self._load_recipe(reference)
-        revisions = self._client.list_packages(f"{reference}#*")
+        revisions = registry.list_packages(self._client, f"{reference}#*")
         multiple = len(revisions) > 1
-        candidates = self._client.list_packages(f"{reference}#latest") if multiple else revisions
+        candidates = (
+            registry.list_packages(self._client, f"{reference}#latest") if multiple else revisions
+        )
         if not candidates:
             raise NotFound(self.ref)
         recipe = self._load_recipe(next(iter(candidates)))
@@ -42,7 +45,7 @@ class StoredPackage:
         return StoredRecipe(self._client.download_recipe(reference), reference=reference)
 
     def get(self, *, with_sources: bool = False) -> Record:
-        if self._client.editable(str(self.ref)) is not None:
+        if workspace.editable(self._client, str(self.ref)) is not None:
             resolved = Graph(self._catalog, self.ref)
             return (
                 resolved.get_with_sources((self.ref,))
@@ -72,7 +75,7 @@ class StoredPackage:
             graph = ResolvedConanGraph(self._client.graph(requires=(recipe.reference,)))
             package_id = graph.package(recipe.record.ref).pref.package_id
         pattern = f"{recipe.reference}:{package_id}#*"
-        binaries = self._client.list_packages(pattern).get(recipe.reference, ())
+        binaries = registry.list_packages(self._client, pattern).get(recipe.reference, ())
         if not binaries:
             raise NotFound(f"No published binary for {self.ref}")
         if len(binaries) != 1:

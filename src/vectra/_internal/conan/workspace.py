@@ -13,15 +13,15 @@ from .output import conan_detail, conan_output
 
 if TYPE_CHECKING:
     from ..recipe import Repository
-    from ..types import NativePackage, NativeReference
-    from .commands import ConanCommands, _WorkspaceEntry
+    from .commands import ConanCommands
+    from .types import NativePackage, NativeReference, WorkspaceEntry
 
 
 def _workspace_packages(
     client: ConanCommands, directory: Path | None = None
-) -> dict[NativeReference, _WorkspaceEntry]:
+) -> dict[NativeReference, WorkspaceEntry]:
     with conan_output():
-        return client._api(directory).workspace.packages() or {}
+        return client.api(directory).workspace.packages() or {}
 
 
 def editable(client: ConanCommands, reference: str) -> NativePackage | None:
@@ -40,7 +40,7 @@ def open_sources(client: ConanCommands, reference: str, destination: Path) -> No
     """Use Conan's workspace SCM checkout directly, without installing cache sources."""
     try:
         with conan_output():
-            conan = client._api()
+            conan = client.api()
             remotes = conan.remotes.list(client.remote) if client.remote is not None else []
             destination.parent.mkdir(parents=True, exist_ok=True)
             conan.workspace.enable(False)

@@ -12,8 +12,8 @@ import yaml  # type: ignore[import-untyped]
 
 from ..api.errors import CatalogError, InvalidPackage
 from ..api.records import ComponentKind, Record, Ref
+from .conan.types import NativePackage
 from .references import from_conan_reference
-from .types import NativePackage
 
 
 def _validate_packaged_name(name: str) -> None:

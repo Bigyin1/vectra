@@ -8,8 +8,8 @@ import pytest
 
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish, registry_refs
+from vectra._internal.conan.types import NativeGraph
 from vectra._internal.publication import PackageInput
-from vectra._internal.types import NativeGraph
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.records import JSON, Ref
