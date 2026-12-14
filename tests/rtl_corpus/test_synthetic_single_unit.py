@@ -13,7 +13,7 @@ from tests.rtl_corpus.projects import materialize, resolve
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
 from vectra.api.rtl import SourceList, source_list
-from vectra.api.single_unit import narrow_single_unit, sort_packages, validate_single_unit
+from vectra.api.single_unit import run_slang, sort_packages
 from vectra.testing.configuration import configured_home
 
 pytestmark = pytest.mark.rtl_corpus
@@ -59,22 +59,20 @@ def test_acquisition_pipeline_single_unit(
         assert ordered.files == inputs.files
     else:
         assert ordered.files != inputs.files
-    narrowed = narrow_single_unit(ordered)
-    names = tuple(path.name for path in narrowed.files)
-    assert len(ordered.files) - len(narrowed.files) == 144
+    assert set(ordered.files) == set(inputs.files)
+    names = tuple(path.name for path in ordered.files)
     assert names.index("width_alias.svh") < names.index("unit_constants.sv")
     assert names.index("sample_config.svh") < names.index("acquisition_top.sv")
     package_name = "measurement_pkg.svh" if header_packages else "measurement_pkg.sv"
     assert names.index(package_name) < names.index("acquisition_top.sv")
     if header_packages:
         assert names.index("acquisition_scale_pkg.svh") < names.index(package_name)
-        assert root / "rtl/include" in narrowed.incdirs
+        assert root / "rtl/include" in ordered.incdirs
     assert {"measurement_constants.svh", "noise_config.svh"}.isdisjoint(names)
     assert {"capture_ff.sv", "sample_valid.v"}.issubset(names)
-    assert all(not name.startswith("unused_") for name in names)
     assert ("calibration.sv" in names) == (target == "calibrated")
-    assert not validate_single_unit(narrowed).diagnostics
-    _lint(narrowed, root)
+    assert not run_slang(ordered).diagnostics
+    _lint(ordered, root)
 
 
 def test_order_nearly_separable_packet_router(tmp_path: Path) -> None:
@@ -99,5 +97,5 @@ def test_order_nearly_separable_packet_router(tmp_path: Path) -> None:
     assert names.index("reset.svh") < names.index("a_packet_router.sv")
     assert names.index("y_queue_policy_pkg.sv") < names.index("queue_0_0.sv")
     assert sort_packages(ordered) == ordered
-    assert not validate_single_unit(ordered).diagnostics
+    assert not run_slang(ordered).diagnostics
     _lint(ordered, root)

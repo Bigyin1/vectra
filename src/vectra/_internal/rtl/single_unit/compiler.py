@@ -3,24 +3,30 @@
 from __future__ import annotations
 
 import logging
-from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 from shlex import join
 from typing import TYPE_CHECKING
 
 from ....api.errors import InvalidPackage
-from ...log_sections import item_limit, section, source_location
-from ..run_report import decisions
+from ...log_sections import section, source_location
 from . import debug
-from .diagnostics import Ownership, compiler_issue
+from .diagnostics import Ownership
 from .parse_limit import check_parse_limit
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Mapping
+    from collections.abc import Iterable, Iterator
 
-    from pyslang import Bag, BufferID, Diagnostic, SourceBuffer, SourceLocation, SourceManager
+    from pyslang import (
+        Bag,
+        BufferID,
+        Diagnostic,
+        Diagnostics,
+        SourceBuffer,
+        SourceLocation,
+        SourceManager,
+    )
     from pyslang.ast import Compilation, DefinitionSymbol, PackageSymbol
     from pyslang.driver import Driver
     from pyslang.syntax import SyntaxNode, SyntaxTree
@@ -29,39 +35,6 @@ if TYPE_CHECKING:
 
 
 log = logging.getLogger("vectra.api.single_unit")
-
-
-def _error_records(
-    compiled: CompiledInputs,
-) -> tuple[Counter[str], dict[str, Diagnostic]]:
-    pairs = format_diagnostics(compiled.driver, compiled.raw_errors)
-    return Counter(text for _, text in pairs), {text: item for item, text in pairs}
-
-
-def _difference(
-    compiled: CompiledInputs, items: dict[str, Diagnostic], counts: Counter[str]
-) -> dict[str, object]:
-    records = []
-    for text, count in counts.most_common(item_limit()):
-        item = compiler_issue(compiled, items[text], "design_errors")
-        records.append({"count": count, **item.record()})
-    return {"total": counts.total(), "examples": records}
-
-
-def error_change(original: CompiledInputs, trial: CompiledInputs) -> str | None:
-    """Compare unfiltered messages with multiplicity. Bound only the diagnostic preview."""
-    before, old = _error_records(original)
-    after, new = _error_records(trial)
-    if before == after:
-        return None
-    added = _difference(trial, new, after - before)
-    removed = _difference(original, old, before - after)
-    if trace := decisions.get():
-        trace.error_diffs.append(
-            {"attempt": len(trace.attempts) + 1, "added": added, "removed": removed}
-        )
-    log.debug("Narrowing changed PySlang errors: added=%s removed=%s", added, removed)
-    return f"changed PySlang errors (+{added['total']}, -{removed['total']})"
 
 
 def _parse_sources(arguments: list[str]) -> Driver:
@@ -83,6 +56,9 @@ def _parse_sources(arguments: list[str]) -> Driver:
     if not driver.parseCommandLine(join(arguments), options) or not driver.processOptions():
         raise InvalidPackage("PySlang could not configure RTL compilation")
 
+    # Vectra renders selected diagnostics itself, using this driver's severity settings.
+    driver.diagEngine.clearClients()
+    driver.diagEngine.setErrorLimit(0)
     _load_inputs(driver)
     return driver
 
@@ -105,10 +81,7 @@ def _load_inputs(driver: Driver) -> None:
 
 def _arguments(sources: SourceList, resolved_files: tuple[Path, ...]) -> list[str]:
     arguments = ["--single-unit"] if sources.single_unit else []
-    if not sources.pyslang_warnings:
-        arguments.append("-Wnone")
-    if sources.timescale is not None:
-        arguments.extend(("--timescale", sources.timescale))
+    arguments.extend(sources.slang._compiler_args())
     arguments.extend(_include_arguments(sources))
     for top in sources.tops:
         arguments.extend(("--top", top))
@@ -123,7 +96,7 @@ def _arguments(sources: SourceList, resolved_files: tuple[Path, ...]) -> list[st
 def _include_arguments(sources: SourceList) -> Iterator[str]:
     if sources.tool_cwd is not None:
         yield from ("--disable-local-includes", "-I", str(sources.tool_cwd))
-    for directory in sources._resolved_incdirs.values():
+    for directory in sources._resolved_incdirs:
         yield from ("-I", str(directory))
 
 
@@ -137,52 +110,30 @@ def _driver_path(path: Path) -> str:
 
 def compilation_errors(compiled: CompiledInputs) -> list[Diagnostic]:
     sources = compiled.sources
-    errors = compiled.raw_errors
+    errors, _ = compiled.diagnostics
+    preview = not sources.slang.local_only and log.isEnabledFor(logging.DEBUG)
+    if preview:
+        debug.diagnostics(compiled.driver, errors)
     missing = compiled.missing
     if missing:
         blackboxes = compiled.blackboxed
-        omitted = compiled.omitted.modules
+        omitted = compiled.omitted
         allowed = blackboxes | omitted.keys()
         errors = [item for item in errors if _unknown_module(item) not in allowed]
-        if trace := decisions.get():
-            trace.suppressed.update(dict.fromkeys(sorted(blackboxes), "blackbox"))
-            trace.suppressed.update(
-                {name: f"{item.component}/{item.name}" for name, item in sorted(omitted.items())}
-            )
-        if log.isEnabledFor(logging.DEBUG):
+        if preview:
             debug.unknown_modules(missing, blackboxes, omitted, sources.target)
     log.debug("Single-unit errors after omission filtering: %d", len(errors))
     return errors
 
 
-def error_files(compiled: CompiledInputs) -> set[Path]:
-    """Protect inputs that explain existing errors, including both sides of duplicates."""
-    from pyslang import Diags
-
-    model = compiled.model
-    manager = model.sourceManager
-    errors = compiled.raw_errors
-    paths = {manager.getFullPath(item.location.buffer) for item in errors if item.location}
-    duplicates = {str(item.args[0]) for item in errors if item.code == Diags.DuplicateDefinition}
-    if duplicates:
-        paths.update(
-            manager.getFullPath(symbol.location.buffer)
-            for symbol in model.getDefinitions()
-            if symbol.name in duplicates
-        )
-    return paths
-
-
 def format_diagnostics(
     driver: Driver, errors: list[Diagnostic], *, hints: dict[SourceLocation, str] | None = None
 ) -> list[tuple[Diagnostic, str]]:
-    from pyslang import DiagnosticEngine, DiagnosticSeverity, Diags, TextDiagnosticClient
+    from pyslang import TextDiagnosticClient
 
     if not errors:
         return []
-    engine = DiagnosticEngine(driver.sourceManager)
-    engine.setErrorLimit(0)
-    engine.setSeverity(Diags.DuplicateDefinition, DiagnosticSeverity.Error)
+    engine = driver.diagEngine
     client = TextDiagnosticClient()
     engine.addClient(client)
     messages = []
@@ -193,6 +144,7 @@ def format_diagnostics(
                 message += "\n" + hints[item.location]
             messages.append((item, message))
         client.clear()
+    engine.clearClients()
     return messages
 
 
@@ -202,34 +154,6 @@ def _unknown_module(item: Diagnostic) -> str | None:
     return str(item.args[0]) if item.code == Diags.UnknownModule and item.args else None
 
 
-@dataclass
-class _OmittedInputs:
-    directories: dict[Path, Path]
-    cwd: Path | None
-    index: Mapping[Path, frozenset[str] | None]
-    modules: dict[str, _OmittedFileset] = field(default_factory=dict)
-    roots: set[Path | None] = field(default_factory=set)
-
-    def source_manager(self) -> SourceManager:
-        """Use the same header lookup order when parsing omitted models."""
-        from pyslang import SourceManager
-
-        manager = SourceManager()
-        if self.cwd is not None:
-            manager.setDisableLocalIncludes(True)
-            manager.addUserDirectories(str(self.cwd))
-        for directory in self.directories.values():
-            manager.addUserDirectories(str(directory))
-        return manager
-
-    @cached_property
-    def search_path(self) -> set[Path]:
-        roots = set(self.directories.values())
-        if self.cwd is not None:
-            roots.add(self.cwd)
-        return roots
-
-
 def include_root(manager: SourceManager, buffer: BufferID, name: Path) -> Path | None:
     path: Path = manager.getFullPath(buffer)
     # Symlinks and parent traversals can hide the actual lookup directory.
@@ -237,81 +161,43 @@ def include_root(manager: SourceManager, buffer: BufferID, name: Path) -> Path |
     return path.parents[size - 1] if path.parts[-size:] == name.parts else None
 
 
-def include_roots(
-    tree: SyntaxTree, manager: SourceManager, lookup: _OmittedInputs
-) -> Iterator[Path | None]:
-    """Recover search roots from expanded include names, including nested headers."""
-    lookups: set[Path] = set()
-    for include in tree.getIncludeDirectives():
-        name = Path(include.path)
-        if name.is_absolute():
-            continue
-        buffer = include.buffer.id
-        if not buffer:
-            # A guard may skip the header body after a successful lookup.
-            lookups.add(name)
-            continue
-        root = include_root(manager, buffer, name)
-        origin = manager.getFileLoc(manager.getIncludedFrom(buffer))
-        if (
-            not manager.getDisableLocalIncludes()
-            and root == manager.getFullPath(origin.buffer).parent
-        ):
-            # Other tools may search only the declared paths, even for local headers.
-            lookups.add(name)
-        else:
-            yield root if root in lookup.search_path else None
+def _omission_manager(driver: Driver, sources: SourceList) -> SourceManager:
+    """Parse unselected models with the same header search order as selected files."""
+    from pyslang import SourceManager
 
-    if lookups:
-        yield from _matching_directories(lookup, lookups)
+    manager = SourceManager()
+    manager.setIncDirFirst(driver.sourceManager.getIncDirFirst())
+    if sources.tool_cwd is not None:
+        manager.setDisableLocalIncludes(True)
+        manager.addUserDirectories(str(sources.tool_cwd))
+    for directory in sources._resolved_incdirs:
+        manager.addUserDirectories(str(directory))
+    return manager
 
 
-def _matching_directories(lookup: _OmittedInputs, names: set[Path]) -> Iterator[Path | None]:
-    # The scan already saw bare filenames. Nested includes and paths outside
-    # discovered directories still need the filesystem's lookup semantics.
-    # Keep case aliases conservatively on case-insensitive mounts.
-    bare = {name.name.casefold() for name in names if len(name.parts) == 1}
-    nested = [name for name in names if len(name.parts) > 1]
-    try:
-        for directory in lookup.search_path:
-            index = lookup.index.get(directory)
-            if index is not None and not index.isdisjoint(bare):
-                yield directory
-                continue
-            candidates = names if index is None else nested
-            if any((directory / name).is_file() for name in candidates):
-                yield directory
-    except OSError as error:
-        log.debug("Include lookup failed: %s", error)
-        yield None
-
-
-def _omitted_inputs(driver: Driver, sources: SourceList, missing: set[str]) -> _OmittedInputs:
-    result = _OmittedInputs(sources._resolved_incdirs, sources.tool_cwd, sources._incdir_index)
+def _omitted_inputs(
+    driver: Driver, sources: SourceList, missing: set[str]
+) -> dict[str, _OmittedFileset]:
     if not missing or not sources._omitted_filesets:
-        return result
+        return {}
 
-    manager = result.source_manager()
+    manager = _omission_manager(driver, sources)
     options = driver.createOptionBag()
-    _find_omissions(sources, missing, manager, options, result=result)
+    result = _find_omissions(sources, missing, manager, options)
     # Explicit exclusions always take precedence, even over another definition.
-    if result.modules:
+    if result:
         excluded = (p for p in sources.excluded_files if sources._can_inspect_omission(p))
-        for name in _declared_modules(excluded, manager, options, result):
-            result.modules.pop(name, None)
-            if not result.modules:
+        for name in _declared_modules(excluded, manager, options):
+            result.pop(name, None)
+            if not result:
                 break
     return result
 
 
 def _find_omissions(
-    sources: SourceList,
-    missing: set[str],
-    manager: SourceManager,
-    options: Bag,
-    *,
-    result: _OmittedInputs,
-) -> None:
+    sources: SourceList, missing: set[str], manager: SourceManager, options: Bag
+) -> dict[str, _OmittedFileset]:
+    result: dict[str, _OmittedFileset] = {}
     libraries = set(sources.vlibs)
     seen = {*sources.files, *libraries, *sources.excluded_files}
     for fileset in sources._omitted_filesets:
@@ -321,24 +207,22 @@ def _find_omissions(
             for path in sorted(pending)
             if path.parent not in libraries and sources._can_inspect_omission(path)
         )
-        for name in _declared_modules(candidates, manager, options, result):
+        for name in _declared_modules(candidates, manager, options):
             if name in missing:
-                result.modules.setdefault(name, fileset)
-            if len(result.modules) == len(missing):
-                return
+                result.setdefault(name, fileset)
+            if len(result) == len(missing):
+                return result
         seen.update(pending)
+    return result
 
 
-def _declared_modules(
-    paths: Iterable[Path], manager: SourceManager, options: Bag, result: _OmittedInputs
-) -> Iterator[str]:
+def _declared_modules(paths: Iterable[Path], manager: SourceManager, options: Bag) -> Iterator[str]:
     from pyslang.syntax import ModuleDeclarationSyntax, SyntaxKind, SyntaxTree
 
     for path in paths:
         if path.suffix.casefold() not in {".v", ".sv", ".vh", ".svh"} or not path.is_file():
             continue
         tree = SyntaxTree.fromFile(str(path), manager, options)
-        result.roots.update(include_roots(tree, manager, result))
         for node in syntax_members(tree):
             if (
                 isinstance(node, ModuleDeclarationSyntax)
@@ -450,36 +334,43 @@ class CompiledInputs:
                     result.setdefault(token.valueText, set()).add(location.owner)
         return result
 
-    @cached_property
-    def raw_errors(self) -> list[Diagnostic]:
-        """Keep errors before filtering missing modules, including duplicate definitions."""
-        from pyslang import DiagnosticEngine, DiagnosticSeverity, Diags
+    def split_diagnostics(self, items: Diagnostics) -> tuple[list[Diagnostic], list[Diagnostic]]:
+        """Use the driver's effective severity, including compatibility overrides."""
+        from pyslang import DiagnosticSeverity
 
+        engine = self.driver.diagEngine
+        errors, warnings = [], []
+        for item in items:
+            severity = engine.getSeverity(item.code, item.location)
+            if severity in (DiagnosticSeverity.Error, DiagnosticSeverity.Fatal):
+                errors.append(item)
+            elif severity == DiagnosticSeverity.Warning and self.sources.slang.warnings:
+                warnings.append(item)
+        return errors, warnings
+
+    @cached_property
+    def diagnostics(self) -> tuple[list[Diagnostic], list[Diagnostic]]:
         items = self.model.getAllDiagnostics()
-        if not items:
-            return []
-        # -Wnone affects the driver, but the raw collection still contains warnings.
-        # Let Slang check warning-only batches in C++ before iterating them in Python.
-        if not self.model.hasIssuedErrors:
-            engine = DiagnosticEngine(self.driver.sourceManager)
-            engine.setIgnoreAllWarnings(True)
-            engine.setSeverity(Diags.DuplicateDefinition, DiagnosticSeverity.Error)
-            engine.setErrorLimit(1)
+        if items and not self.sources.slang.warnings and not self.model.hasIssuedErrors:
+            # Skip a potentially large batch of suppressed warnings in C++.
+            engine = self.driver.diagEngine
+            engine.clearCounts()
             engine.issue(items)
             if not engine.numErrors:
-                return []
-        return [item for item in items if item.isError() or item.code == Diags.DuplicateDefinition]
+                return [], []
+        return self.split_diagnostics(items)
 
     @cached_property
     def missing(self) -> set[str]:
-        return {name for item in self.raw_errors if (name := _unknown_module(item)) is not None}
+        errors, _ = self.diagnostics
+        return {name for item in errors if (name := _unknown_module(item)) is not None}
 
     @cached_property
     def blackboxed(self) -> set[str]:
         return self.sources._matched_blackboxes(self.missing)
 
     @cached_property
-    def omitted(self) -> _OmittedInputs:
+    def omitted(self) -> dict[str, _OmittedFileset]:
         return _omitted_inputs(self.driver, self.sources, self.missing - self.blackboxed)
 
     def location(self, location: SourceLocation) -> InputLocation | None:
@@ -518,7 +409,7 @@ def require_top(sources: SourceList) -> None:
     if not sources.tops:
         raise InvalidPackage(
             f"RTL validation requires a top for target {sources.target!r}. "
-            "Pass TOP to check-single-unit or set tops for this target in sources.yaml."
+            "Pass TOP to slang or set tops for this target in sources.yaml."
         )
 
 
@@ -571,8 +462,10 @@ def compile_sources(sources: SourceList, previous: CompiledInputs | None = None)
                 driver.sourceManager.getAllBuffers(),
                 sources,
             )
-        if log.isEnabledFor(logging.DEBUG):
-            debug.diagnostics(compiled.driver, compiled.raw_errors)
+        if not sources.slang.local_only and log.isEnabledFor(logging.DEBUG):
+            errors, _ = compiled.split_diagnostics(compiled.model.getParseDiagnostics())
+            if errors:
+                debug.diagnostics(compiled.driver, errors)
     return compiled
 
 

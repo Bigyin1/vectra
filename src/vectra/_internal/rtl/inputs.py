@@ -7,6 +7,7 @@ from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from functools import cached_property, partial
+from itertools import chain
 from pathlib import Path
 from subprocess import SubprocessError
 from time import perf_counter
@@ -20,7 +21,6 @@ from ...api.records import Record, Ref
 from ...api.rtl import (
     SourceList,
     SourceOrderBlock,
-    _ModelGroup,
     _OmittedFileset,
     _TargetOverride,
     _TopScope,
@@ -72,13 +72,6 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
         sources = _merge_sources(
             graph.root_ref, blocks, macros, discovered=discovered, include_cwd=include_cwd
         )
-    if exclude_macros:
-        names = _macro_blackboxes(graph, macros)
-        sources = replace(
-            sources,
-            blackboxes=tuple(dict.fromkeys((*sources.blackboxes, *names))),
-            _model_groups=(*sources._model_groups, _ModelGroup(names)),
-        )
     log.info(
         "Collected RTL inputs (files=%d, include directories=%d, Verilog libraries=%d) in %.1f ms",
         len(sources.files),
@@ -88,8 +81,12 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     )
     if sources.tops:
         log.info("Selected RTL tops: %s", ", ".join(sources.tops))
+    blackboxes = sources.blackboxes
+    if exclude_macros:
+        blackboxes = tuple(dict.fromkeys((*blackboxes, *_macro_blackboxes(graph, macros))))
     return replace(
         sources,
+        blackboxes=blackboxes,
         _auto_incdirs_overrides={
             str(ref): selection.auto_incdirs
             for ref, selection in selections.items()
@@ -101,9 +98,8 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
             if sources._omitted_filesets
             and any(f.skip_pyslang for f in item.manifest.filesets.values())
         ),
-        timescale=config.timescale,
+        slang=config.slang,
         single_unit=config.single_unit,
-        pyslang_warnings=config.diagnostics.pyslang_warnings,
         _target_overrides=tuple(
             item for selection in selections.values() for item in selection.overrides
         ),
@@ -266,14 +262,13 @@ def _resolve_components(
             ", ".join(selection.configuration.filesets),
         ):
             resolved[ref] = selection.resolve(ref, graph.options(ref), context)
+            _log_skipped_models(ref, resolved[ref])
 
     return resolved
 
 
-def _discover_incdirs(
-    selections: Mapping[Ref, _SourceSelection], *, default: bool
-) -> dict[Ref, dict[Path, frozenset[str]]]:
-    directories = {}
+def _discover_incdirs(selections: Mapping[Ref, _SourceSelection], *, default: bool) -> list[Path]:
+    directories: list[Path] = []
     for ref, selection in selections.items():
         enabled = default if selection.auto_incdirs is None else selection.auto_incdirs
         if not enabled:
@@ -287,33 +282,21 @@ def _discover_incdirs(
             selection.root,
             (perf_counter() - start) * 1000,
         )
-        directories[ref] = local
+        directories.extend(local)
     return directories
 
 
-def _protected_inputs(
-    resolved: Mapping[Ref, SourceList], discovered: Mapping[Ref, Mapping[Path, frozenset[str]]]
-) -> frozenset[Path]:
-    """Leaf models can use headers. Encrypted models can also instantiate local RTL."""
-    protected: set[Path] = set()
-    for ref, block in resolved.items():
-        if block._has_blackbox_inputs:
-            log.info(
-                "Skipping leaf models of %s in PySlang (blackbox files=%d, libraries=%d)",
-                ref,
-                len(block.blackbox_files),
-                len(block.blackbox_vlibs),
-            )
-            protected.update(block.incdirs, discovered.get(ref, ()))
-        if block._has_encrypted_inputs:
-            log.info(
-                "Keeping all inputs of %s (skipped by PySlang: encrypted files=%d, libraries=%d)",
-                ref,
-                len(block.encrypted_files),
-                len(block.encrypted_vlibs),
-            )
-            protected.update(block.files, block.vlibs, block.incdirs, discovered.get(ref, ()))
-    return frozenset(protected)
+def _log_skipped_models(ref: Ref, block: SourceList) -> None:
+    if block._has_skipped_inputs:
+        log.info(
+            "Skipping models of %s in PySlang (blackbox files=%d, libraries=%d, "
+            "encrypted files=%d, libraries=%d)",
+            ref,
+            len(block.blackbox_files),
+            len(block.blackbox_vlibs),
+            len(block.encrypted_files),
+            len(block.encrypted_vlibs),
+        )
 
 
 def _dependency_tops(block: SourceList) -> tuple[str, ...]:
@@ -329,16 +312,12 @@ def _merge_sources(
     resolved: Mapping[Ref, SourceList],
     macros: tuple[Ref, ...],
     *,
-    discovered: Mapping[Ref, Mapping[Path, frozenset[str]]],
+    discovered: Iterable[Path],
     include_cwd: Path | None,
 ) -> SourceList:
     blocks = resolved.values()
     # Every explicit search path takes priority over discovered directories.
-    incdirs: dict[Path, frozenset[str] | None] = dict.fromkeys(
-        path for block in blocks for path in block.incdirs
-    )
-    for directories in discovered.values():
-        incdirs.update(directories)
+    explicit = (path for block in blocks for path in block.incdirs)
     files = dict.fromkeys(path for block in blocks for path in block.files)
     libraries = dict.fromkeys(path for block in blocks for path in block.vlibs)
     excluded = dict.fromkeys(
@@ -351,10 +330,8 @@ def _merge_sources(
         files=tuple(files),
         target=resolved[root].target,
         context=resolved[root].context,
-        incdirs=tuple(incdirs),
-        _incdir_index=incdirs,
-        _protected_inputs=_protected_inputs(resolved, discovered),
-        _model_groups=tuple(group for block in blocks for group in block._model_groups),
+        incdirs=tuple(dict.fromkeys(chain(explicit, discovered))),
+        _canonical_incdirs=True,
         tool_cwd=include_cwd,
         defines=_merge_defines({ref: block.defines for ref, block in resolved.items()}),
         macros=macros,
@@ -532,20 +509,6 @@ class _SourceSelection:
                 f"{source_location(self.root / SOURCES_MANIFEST)}: {error}"
             ) from error
 
-    def _tops(self, inputs: Mapping[str, FileInputs]) -> tuple[str, ...]:
-        if self.fixed_top is not None:
-            return (self.fixed_top,)
-        declared = self.configuration.definition.tops
-        if declared is not None:
-            return tuple(dict.fromkeys(declared))
-        files = (
-            path
-            for name, item in inputs.items()
-            if self.manifest.discovers_tops(name)
-            for path in item.files
-        )
-        return self.manifest.discover_testbench_tops(files)
-
     def _source_variables(self) -> Mapping[str, str]:
         if self.recipe is None:
             return {}
@@ -585,20 +548,15 @@ class _SourceSelection:
             context=context,
             incdirs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.incdirs)),
             defines=tuple(self.configuration.definition.defines),
-            tops=self._tops(inputs),
+            tops=(self.fixed_top,)
+            if self.fixed_top is not None
+            else self.manifest.resolve_tops(self.configuration, lambda name: inputs[name].files),
             vlibs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.vlibs)),
             encrypted_files=tuple(dict.fromkeys(p for item in encrypted for p in item.files)),
             encrypted_vlibs=tuple(dict.fromkeys(p for item in encrypted for p in item.vlibs)),
             blackbox_files=tuple(dict.fromkeys(p for item in leaf for p in item.files)),
             blackbox_vlibs=tuple(dict.fromkeys(p for item in leaf for p in item.vlibs)),
             blackboxes=tuple(dict.fromkeys(n for item in inputs.values() for n in item.modules)),
-            _model_groups=tuple(
-                _ModelGroup(item.modules, item.files, item.vlibs)
-                if item.blackbox
-                else _ModelGroup(item.modules)
-                for item in inputs.values()
-                if item.blackbox or item.encrypted
-            ),
             excluded_files=tuple(path for item in inputs.values() for path in item.excluded_files),
             _order=tuple(
                 SourceOrderBlock(item.files, ref, self.configuration.name, name, item.add)

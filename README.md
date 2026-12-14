@@ -52,7 +52,7 @@ flowchart LR
    dependencies such as shared Tcl scripts.
 3. Resolve inputs with Vectra in your Python CLI and pass them to the tools.
    By default, Vectra uses PySlang to sort packages within each File Set.
-   Run [`check-single-unit`](docs/single-unit.md#validate-a-list)
+   Run [`slang`](docs/single-unit.md#validate-a-list)
    separately to require a clean PySlang compilation.
    For physical linting from the RTL CLI, use the same component graph to
    collect RTL source files alongside Liberty and LEF views.

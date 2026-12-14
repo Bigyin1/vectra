@@ -8,15 +8,6 @@ from typing_extensions import Self
 
 from .errors import InvalidPackage
 
-DEFAULT_TIMESCALE = "1ns/1ps"
-
-
-class Ordering(str, Enum):
-    """Ordering constraints to apply before checking a compilation unit."""
-
-    NONE = "none"
-    PACKAGES = "packages"
-
 
 class RtlTarget(str, Enum):
     """Standard RTL target names and their dependency selection conventions."""

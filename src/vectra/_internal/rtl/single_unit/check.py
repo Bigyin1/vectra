@@ -10,8 +10,10 @@ from pyslang.ast import VisitAction
 from pyslang.parsing import Token, TriviaKind
 from pyslang.syntax import SyntaxKind
 
+from ....api.errors import InvalidPackage
+from ...log_sections import display_errors
 from .compiler import compilation_errors, format_diagnostics
-from .diagnostics import Group, RtlDiagnostic, compiler_issue
+from .diagnostics import Group, RtlDiagnostic, SlangReport, compiler_issue
 from .snapshot import order_warnings
 
 if TYPE_CHECKING:
@@ -20,7 +22,7 @@ if TYPE_CHECKING:
 
     from pyslang import Diagnostic, SourceLocation
 
-    from ....api.rtl import _TopScope
+    from ....api.rtl import SourceList
     from .compiler import CompiledInputs, InputLocation
 
 
@@ -156,13 +158,7 @@ def check_messages(compiled: CompiledInputs) -> Iterator[RtlDiagnostic]:
     errors = compilation_errors(compiled)
     yield from _issues(compiled, [e for e in errors if _input_issue(e)], "order_errors")
     yield from _issues(compiled, [e for e in errors if not _input_issue(e)], "design_errors")
-    if not compiled.sources.pyslang_warnings:
-        return
-    warnings = [
-        item
-        for item in compiled.model.getAllDiagnostics()
-        if not item.isError() and item.code != Diags.DuplicateDefinition
-    ]
+    _, warnings = compiled.diagnostics
     yield from _issues(compiled, [w for w in warnings if _input_issue(w)], "order_warnings")
     yield from _issues(compiled, [w for w in warnings if not _input_issue(w)], "design_warnings")
 
@@ -177,24 +173,6 @@ def _owns_declaration(local: set[Path], owners: set[Path] | None) -> bool:
     return any(path.resolve() in resolved for path in local)
 
 
-def _missing_tops(
-    compiled: CompiledInputs, scope: _TopScope, active: dict[str, set[Path]]
-) -> list[str]:
-    sources = compiled.sources
-    names = sources.tops if scope.tops is None else scope.tops
-    local = set(scope.files)
-    missing = [repr(name) for name in names if not _owns_declaration(local, active.get(name))]
-    if not missing or scope.tops is not None or len(sources._bench_tops) <= 1:
-        return missing
-    # Reuse the current syntax trees to diagnose all missing benches without elaborating them.
-    declared = compiled.top_declarations(set(sources._bench_tops))
-    return [
-        repr(name)
-        for name in sources._bench_tops
-        if not _owns_declaration(local, declared.get(name))
-    ]
-
-
 def top_errors(compiled: CompiledInputs, *, strict: bool) -> tuple[RtlDiagnostic, ...]:
     """Check active local declarations. Only explicit checks require elaborated roots."""
     from ....api.rtl import _TopScope
@@ -207,7 +185,10 @@ def top_errors(compiled: CompiledInputs, *, strict: bool) -> tuple[RtlDiagnostic
     active = compiled.top_declarations(requested) if requested else {}
     errors = []
     for scope in scopes:
-        if missing := _missing_tops(compiled, scope, active):
+        names = sources.tops if scope.tops is None else scope.tops
+        local = set(scope.files)
+        missing = [repr(name) for name in names if not _owns_declaration(local, active.get(name))]
+        if missing:
             owner = f" of {scope.component}" if scope.component else ""
             errors.append(
                 RtlDiagnostic(
@@ -239,9 +220,24 @@ def top_errors(compiled: CompiledInputs, *, strict: bool) -> tuple[RtlDiagnostic
 
 def parse_messages(compiled: CompiledInputs) -> Iterator[RtlDiagnostic]:
     """Preserve preprocessing and syntax failures without elaborating implicit roots."""
-    items = compiled.model.getParseDiagnostics()
-    yield from _issues(compiled, [item for item in items if item.isError()], "order_errors")
-    if compiled.sources.pyslang_warnings:
-        yield from _issues(
-            compiled, [item for item in items if not item.isError()], "order_warnings"
+    errors, warnings = compiled.split_diagnostics(compiled.model.getParseDiagnostics())
+    yield from _issues(compiled, errors, "order_errors")
+    yield from _issues(compiled, warnings, "order_warnings")
+
+
+class InvalidTop(InvalidPackage):
+    def __init__(self, report: SlangReport) -> None:
+        self.report = report
+        messages = tuple(
+            i.rendered or i.message for i in report.visible_issues if i.group == "order_errors"
         )
+        super().__init__(
+            display_errors((), messages)
+            or "Invalid dependency top. Check all packages for details."
+        )
+
+
+def require_tops(sources: SourceList, compiled: CompiledInputs, *, strict: bool) -> None:
+    if errors := top_errors(compiled, strict=strict):
+        issues = errors + sources._order_warnings + tuple(parse_messages(compiled))
+        raise InvalidTop(SlangReport(issues, local_only=sources.slang.local_only))

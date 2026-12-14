@@ -22,8 +22,8 @@ The renderer leaves existing output directories untouched.
 | [packet-router](packet-router) | Eight banks of 24 queues, two packages and one reset header. Only the reset macro requires shared preprocessor state. |
 | [acquisition](acquisition) | Twelve channels of eight stages, nested headers, aliases and 144 spare models. Compare `capture` and `calibrated` with their `_headers` counterparts, which select two package headers with one glob. |
 | [fabric](fabric) | A 119-file datapath with `synth` and `fast` implementations. |
-| [library](library) | Preserve library lookup order, distinguish an omitted model from an explicit exclusion and narrow unused libraries. |
-| [cell-bank](cell-bank) | Retain two cells from two 32-cell libraries and remove the rest in one batch. |
+| [library](library) | Preserve library lookup order and distinguish an omitted model from an explicit exclusion. |
+| [cell-bank](cell-bank) | Check a design that uses two cells from two 32-cell libraries. |
 | [macro-cycle](macro-cycle) | Two modules require macros defined by each other. The compiler reports the first undefined macro. |
 
 ## Scale one input dimension
@@ -31,7 +31,7 @@ The renderer leaves existing output directories untouched.
 The `--size` option changes the `index` axis of a scalable project.
 The performance tests resolve each manifest once. They count Slang driver
 constructions, buffer reparses, cache hits, header lookups and source line lookups in a separate warm-up. Each timed sample runs only `sort_packages` on the same raw inputs.
-File creation, Conan, narrowing and the final correctness check are outside
+File creation, Conan and the final correctness check are outside
 the five timed samples. CI enforces compilation counts and records timings
 in the benchmark JSON for comparisons on equivalent machines.
 
@@ -53,7 +53,7 @@ Run `uv run --frozen pytest tests/test_single_unit_projects.py`.
   distinguish entered headers from skipped ones.
 - [duplicate-definitions](duplicate-definitions) declares a module and a
   package twice under `SECOND`. Explicit validation reports both conflicts
-  before and after narrowing, even if neither definition is used.
+  before and after sorting, even if neither definition is used.
 - [selection](selection) keeps testbench headers out of synthesis. The
   `sim` and `restricted` targets exercise selection and exclusion.
 - [shared-header](shared-header) includes the same guarded macro from two

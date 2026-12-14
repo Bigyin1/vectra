@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
     from pathlib import Path
 
     from pyslang import Diagnostic
@@ -125,14 +125,15 @@ class Counts:
 class Rollup:
     """Count all occurrences before any display limits are applied."""
 
-    def __init__(self, issues: Iterable[RtlDiagnostic]) -> None:
+    def __init__(self, report: SlangReport) -> None:
         self.total = Counts()
         self.origins = {name: Counts() for name in ("local", "inherited", "unknown")}
         self.components: dict[tuple[str | None, Origin], Counts] = {}
         self.causes: Counter[tuple[str, str, str]] = Counter()
-        for issue in issues:
+        for issue in report.issues:
             self.total.add(issue)
             self.origins[issue.origin].add(issue)
+        for issue in report.visible_issues:
             self.components.setdefault((issue.component, issue.origin), Counts()).add(issue)
             # Width and type warnings often differ only in operands. Summarize them by code.
             message = "" if issue.group == "design_warnings" else issue.message
@@ -151,3 +152,55 @@ class Rollup:
                 for (severity, code, message), count in self.causes.most_common()
             ],
         }
+
+
+@dataclass(frozen=True)
+class SlangReport:
+    """Diagnostics shared by the Python API, CLI and YAML."""
+
+    issues: tuple[RtlDiagnostic, ...] = ()
+    local_only: bool = field(default=False, kw_only=True)
+
+    @cached_property
+    def visible_issues(self) -> tuple[RtlDiagnostic, ...]:
+        """Keep global diagnostics, including failures without a source location."""
+        if not self.local_only:
+            return self.issues
+        return tuple(i for i in self.issues if i.origin != "inherited")
+
+    @cached_property
+    def _summary(self) -> Rollup:
+        return Rollup(self)
+
+    @property
+    def failed(self) -> bool:
+        return self._summary.total.errors > 0
+
+    @property
+    def rollup(self) -> dict[str, object]:
+        """Count all diagnostics, with component and cause details for visible issues."""
+        return self._summary.record()
+
+    def _render(self, group: Group) -> tuple[str, ...]:
+        return tuple(i.rendered or i.message for i in self.issues if i.group == group)
+
+    @property
+    def order_errors(self) -> tuple[str, ...]:
+        return self._render("order_errors")
+
+    @property
+    def order_warnings(self) -> tuple[str, ...]:
+        return self._render("order_warnings")
+
+    @property
+    def design_errors(self) -> tuple[str, ...]:
+        return self._render("design_errors")
+
+    @property
+    def design_warnings(self) -> tuple[str, ...]:
+        return self._render("design_warnings")
+
+    @property
+    def diagnostics(self) -> tuple[str, ...]:
+        """All blocking errors, with order and input errors first."""
+        return self.order_errors + self.design_errors

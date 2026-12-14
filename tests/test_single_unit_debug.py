@@ -1,4 +1,4 @@
-"""Debug reports for real single-unit ordering and narrowing decisions."""
+"""Debug reports for real single-unit ordering decisions."""
 
 import logging
 from dataclasses import replace
@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests.rtl_corpus.projects import resolve
-from vectra.api.single_unit import narrow_single_unit, sort_packages, validate_single_unit
+from vectra.api.single_unit import run_slang, sort_packages
 
 
 @pytest.fixture(autouse=True)
@@ -33,17 +33,13 @@ def test_debug_explains_library_and_model_decisions(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     ordered = sort_packages(resolve(tmp_path, "library"))
-    assert not validate_single_unit(ordered).diagnostics
-    narrowed = narrow_single_unit(ordered)
-    assert len(narrowed.vlibs) == 1
+    assert not run_slang(ordered).diagnostics
     assert "delay_model from fixture.library/1.0, File Set 'models' (target synth)" in caplog.text
     assert "Single-unit errors after omission filtering: 0" in caplog.text
-    assert "Unused vlib candidates: 1" in caplog.text
-    assert "Reduction accepted: removed files=0 vlibs=1" in caplog.text
     caplog.clear()
-    assert not validate_single_unit(replace(ordered, blackboxes=("delay_model",))).diagnostics
+    assert not run_slang(replace(ordered, blackboxes=("delay_model",))).diagnostics
     assert "Blackboxed: 1 [delay_model]" in caplog.text
-    assert validate_single_unit(replace(ordered, _omitted_filesets=())).diagnostics
+    assert run_slang(replace(ordered, _omitted_filesets=())).diagnostics
     assert "Unresolved: 1 [delay_model]" in caplog.text
 
 

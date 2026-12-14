@@ -12,7 +12,7 @@ vectra-stub-rtl init demo.counter --project-dir counter
 cd counter
 # Add counter.sv and review the recipe and targets.
 vectra-stub-rtl lock
-vectra-stub-rtl compile-inputs counter
+vectra-stub-rtl slang counter
 ```
 
 `init [PACKAGE]` defaults to the current directory, `local.<directory>`
@@ -56,7 +56,7 @@ directory or an absolute path to a profile file.
 
 ```sh
 CONAN_DEFAULT_PROFILE=rtl-host CONAN_DEFAULT_BUILD_PROFILE=build \
-  vectra-stub-rtl --log-level status compile-inputs -t synth
+  vectra-stub-rtl --log-level status slang -t synth
 ```
 
 Vectra uses the same profile settings for `lock`, dependency resolution and
@@ -72,8 +72,7 @@ available when invoking `conan` directly. For a fresh Conan home, use
 tops and progress through the RTL flow. It times Conan graph resolution,
 source collection, PySlang phases and the complete RTL preparation. The graph
 counts workspace and packaged dependencies, excluding the root. Package
-ordering shows how many package files moved. Narrowing compares the original
-and final counts of files, include directories and Verilog libraries.
+ordering shows how many package files moved.
 `debug` adds each component's effective target and File Sets. Progress and
 diagnostics go to stderr, so stdout can be piped or redirected.
 
@@ -81,7 +80,7 @@ Vectra masks URL user information in Conan errors and warnings at every level.
 Review other output, including tool commands, before sharing a log.
 
 ```sh
-vectra-stub-rtl --log-level debug --log-file vectra.log compile-inputs -t synth
+vectra-stub-rtl --log-level debug --log-file vectra.log slang -t synth
 ```
 
 The CLI prefixes top-level records with `vectra:` and indents nested sections
@@ -91,7 +90,7 @@ summaries stay at the outer level.
 
 During source generation, [package order warnings](single-unit.md#sort-packages-only)
 go to stderr at `warning` (default), `status` and `debug`. Use `quiet` to
-suppress them. Run `check-single-unit` for grouped diagnostics.
+suppress them. Run `slang` for grouped diagnostics.
 
 By default, when logging to a file, Vectra formats RTL source locations in the log and
 stderr as local file links. In VS Code, Cmd+click on macOS or Ctrl+click on
@@ -101,7 +100,10 @@ the terminal keeps the usual `path:line:column` format.
 YAML output and native tool diagnostics retain their original format.
 Set `CONAN_LOG_LEVEL=warning` to reduce Conan progress output.
 
-The log accumulates runs. Find the latest `RTL resolution` timestamp and
+Terminal colors stay in the console. Vectra strips ANSI color codes from log
+files and Slang input errors in YAML.
+
+The log accumulates runs. Find the latest `RTL resolution` or `run_slang` timestamp and
 look under `sort_packages` for the reason behind each move.
 
 ## Vectra configuration
@@ -118,27 +120,25 @@ Each component declares its own File Sets in `sources.yaml`. Dependencies
 can override [header discovery](single-unit.md#include-search) for their own
 files using `auto_incdirs` in `vectra.yaml` alongside `conanfile.py`.
 
-This example turns on detailed logs and reports for package sorting and narrowing.
+This example enables automatic include discovery and configures Slang.
 
 ```yaml
-log_level: debug
-log_file: vectra.log
+log_level: warning
 diagnostics:
-  pyslang_warnings: false
-  max_items: 50
+  max_items: 12
   max_errors: 100
   file_links: true
 auto_incdirs: true
 tool_cwd: .
-timescale: 1ns/1ps
 single_unit: true
-ordering: packages
-narrow: true
-reports:
-  directory: .vectra/reports
-  compile_inputs: true
-  dependency_tree: true
-  single_unit: true
+sort_packages: true
+slang:
+  timescale: 1ns/1ps
+  warnings: false
+  local_only: false
+  compat_vcs: false
+  args: []
+  report: .vectra/reports/slang.yaml
 ```
 
 The same configuration works with any flow that passes `vectra_config(ctx)`
@@ -157,151 +157,44 @@ my_flow:
 
 Read these fields through `config.model_extra` after `VectraConfig.load(path)`
 or `vectra_config(ctx)`. The flow validates its own settings. Vectra still
-rejects unknown fields inside `diagnostics` and `reports`.
+rejects unknown fields inside `diagnostics` and `slang`.
 A misspelled top-level key is treated as a flow setting.
 
 PySlang warnings are off by default, including at the `debug` log level.
-Set `diagnostics.pyslang_warnings: true` to collect them in checks and reports.
+Set `slang.warnings: true` to collect them in checks and reports.
 Compiler errors, duplicate definitions and Vectra's own package ordering
 warnings remain enabled.
 
 `diagnostics.max_items` limits debug previews to 12 items by default.
-For `check-single-unit`, `max_errors` limits distinct error groups across
+For `slang`, `max_errors` limits distinct error groups across
 components and causes, starting with input and ordering errors. Repeated
 occurrences count once toward this limit. Group counts and the summary
 cover all occurrences. Debug mode shows up to `max_items` examples per group.
 Raw compiler previews and API exception messages count individual errors.
 By default intermediate previews use `max_items` and the final error list
-is unlimited. Both limits must be positive integers. The API retains the full `validate_single_unit` report.
+is unlimited. Both limits must be positive integers. The API retains the full `run_slang` report.
 Set `file_links` to `true` or `false` to override automatic link formatting.
 
-The top-level [`timescale`](single-unit.md#time-scale) sets PySlang's fallback
-for elements without a time scale. Use `null` to disable the fallback.
-See [include search](single-unit.md#include-search) for `auto_incdirs` and
-`tool_cwd`, and [RTL compilation modes](single-unit.md) for `single_unit`,
-`ordering` and `narrow`.
+The root `single_unit` and `sort_packages` options apply to the whole graph.
+See [RTL compilation](single-unit.md) for header discovery, `tool_cwd` and
+the default [time scale](single-unit.md#time-scale).
 
-### Resolution reports
+Set `slang.compat_vcs: true` to pass `--compat=vcs` to PySlang during
+package sorting, top validation and the `slang` check. The default is `false`.
+This changes some language rules and gives explicit include paths priority
+when local lookup is enabled (`tool_cwd: null`). Vectra still checks the order
+of package declarations. The flow chooses the actual simulator.
+The CLI and API use the severity assigned by the configured Slang driver.
+Disabling warnings leaves diagnostics promoted to errors visible.
 
-All three reports are opt-in. The RTL API writes the selected files after
-resolving inputs, using the existing Conan graph and PySlang results.
-
-| Switch under `reports` | File | Contents |
-|---|---|---|
-| `compile_inputs` | `compile-inputs.yaml` | Prepared tool inputs with the same fields as `compile-inputs`, plus report metadata. |
-| `dependency_tree` | `dependency-tree.yaml` | Root reference, package options and direct dependencies. Shared nodes appear once. |
-| `single_unit` | `single-unit.yaml` | File Sets, package moves, header lookups, diagnostics, narrowing statistics and timings. |
-
-When [an explicit root target](sources-yaml.md#root-overrides)
-replaces a request, `compile-inputs` and all three reports include
-`target_overrides`. Each entry identifies the `component`, the consumer
-(`requested_by`), its `requested` target, the `root_target` and the
-locally `selected` target after fallback.
-
-`reports.single_unit` controls the diagnostic report in either compilation mode.
-The report records `single_unit`, `ordering` and `narrow` under `options`.
-
-Vectra creates `reports.directory` (default `.vectra/reports`) on demand.
-Each call replaces the selected reports. A single call resolving multiple
-testbenches writes one set per `tb-<top>` subdirectory. Choose separate
-directories for concurrent runs.
-
-Each saved YAML report includes a `run_id` and two ISO 8601 timestamps in UTC.
-All reports from one RTL resolution share the same `run_id` and `started_at`,
-including reports for different testbenches. Each file has its own `generated_at`
-recorded just before writing. Compare IDs before combining results.
-
-If a testbench fails during preparation, each remaining selected testbench
-receives a `skipped` report with `reason: previous_failure` and `failed_top`.
-A failure before testbench selection can only update root reports.
-If a report cannot be written, Vectra logs the destination and cause, tries
-the other requested reports and preserves the original RTL diagnostics.
-A successful compilation with a failed write still exits with code 1.
-
-At `status` or `debug`, the log records the path, run ID and time spent
-serializing and writing each report. The regular `compile-inputs` output
-(stdout or `--output`) stays independent of the run.
-
-Source generation records `prepared` in `single-unit.yaml`, even when
-PySlang produced no diagnostics. Only a successful `check-single-unit`
-records `passed`. A failed check records `failed` and preserves the list for
-inspection.
-
-- `rollup` counts all errors and warnings by origin, component and cause before
-  display limits. A cause groups matching severity, code and message across
-  locations. Design warnings group by code alone. This is a frequency summary,
-  so one underlying problem can still contribute multiple diagnostics.
-- Read `order_errors`, `design_errors` and `order_warnings` as lists of
-  records. The report includes `design_warnings` and `design_warnings_omitted`
-  only when `options.pyslang_warnings` is true. Each record has `code`, `message`, `file`, `line`, `column`,
-  `component`, `origin` and an optional `hint`. Locations are one-based when
-  known. Headers belong to the component compiling the including input.
-  `local` denotes the root, `inherited` a dependency, and `unknown` an
-  unattributed issue. Unavailable fields are null.
-- If one file reaches the [parse error limit](single-unit.md#validate-a-list),
-  `unused_analysis.reason` is `parse_error_limit`. Each affected file has one
-  summary with its first location. The optional `occurrences` field counts
-  errors represented by that entry and contributes to the rollup.
-- `includes`, `package_moves`, `order_warnings` and `design_warnings` each show
-  the first `diagnostics.max_items` entries (12 by default). Each section has
-  an `_omitted` counter, for example `includes_omitted`. Use `log_level: debug`
-  to write all entries. Errors, totals and include usage always use the full data.
-- `encrypted_files` and `encrypted_vlibs` identify [encrypted models](sources-yaml.md#encrypted-models)
-  omitted from PySlang and retained in the tool inputs. `blackbox_files` and
-  `blackbox_vlibs` identify [leaf models](sources-yaml.md#leaf-models).
-  `suppressed_modules` lists the actual missing names that matched a
-  `modules` entry, including matches from glob patterns.
-- `unused_analysis.status` is `completed` or `skipped`. A skipped analysis
-  records a reason and omits the candidate lists. A completed analysis
-  reports `unused_files`, `unused_vlibs` and `unused_incdirs`, possibly empty.
-- `narrowing.status` is `skipped` when narrowing did not run, `unchanged`
-  when no candidates were found, `accepted` if any reduction succeeded, or
-  `rolled_back` if every trial failed. For an accepted result, `partial: true`
-  means some candidates were retained, even if the last trial failed.
-- `narrowing.trimmed_models: true` records removal of unused leaf models.
-  This can succeed without any recompilation attempts.
-- `narrowing.attempts` records each actual trial in order. Modes are `full`,
-  `files`, `independent_files`, `vlibs` and `incdirs`. Candidate counts include
-  earlier accepted removals. Each entry gives the elapsed time, acceptance
-  and any rejection reason. `check-single-unit` always skips narrowing.
-- `reduction_error_diffs` lists trials that changed raw PySlang errors, even
-  if a subsequent trial succeeded. Each entry has a one-based `attempt`
-  number and `added` and `removed` totals with up to `diagnostics.max_items`
-  examples per side. `reduction_fallback` explains a final rollback.
-
-`removed_files`, `removed_vlibs` and `removed_incdirs` show what narrowing
-actually removed.
-
-Use these fields to investigate a run.
-
-- `source_groups` has one entry per File Set that contributes compilation
-  inputs. It records the component, target, File Set name, the complete
-  `add` list including selected cases, and the files before sorting. The
-  first matching File Set owns each file.
-- `package_moves` shows actual package file moves. Positions `from` and `to`
-  start at 1 in the full source list, before narrowing. A change of rank
-  among packages indicates dependency ordering. Other moves put packages
-  ahead of ordinary files.
-- `timescale` shows the PySlang fallback used for this run.
-- `tool_cwd` and `auto_incdirs` record the working directory and root discovery
-  setting. `auto_incdirs_overrides` maps dependency references to settings
-  that differ from the root.
-- `includes` traces directives in the prepared order, including nested
-  includes. Check the source line, expanded name, status (`loaded`, `skipped`
-  or `missing`) and resolved path. `incdir_usage` distinguishes direct lookups,
-  local or guarded includes, omission checks, uncertain origins and unused
-  directories. `not_analyzed` means no assessment was made.
-- `statistics` compares input and output counts. `package_files` counts files
-  containing packages. `package_detection` identifies active PySlang declarations
-  or literal declarations when preparation skipped compilation.
-- `timings_ms` lists phases that ran. `package_order` includes `dependency_graph`
-  and `narrowing` includes `trial_compile`. Use `elapsed_ms` for total preparation
-  time, excluding Conan resolution and report writing.
-
-If preparation fails before a list is available, `compile-inputs.yaml`
-contains a failed status and diagnostics. A recipe, graph or manifest
-resolution failure replaces the enabled reports in the report directory
-with a failure summary. Reports may contain absolute paths and defines. Review them before sharing.
+Use `slang.args` for extra PySlang compiler options. Each list item is one
+argument. Use `--std=1800-2017` or `-GWIDTH=32` for values.
+Set compatibility only through `slang.compat_vcs`. The CLI rejects `--compat` in `args`.
+Vectra also accepts flags starting with `--allow-`, `--relax-`, `--max-`,
+`--ignore-` and `--disallow-`. PySlang checks the option names and values.
+For example, `--ignore-unknown-modules` suppresses all missing modules,
+including typos. Leave `args` empty by default. Keep source paths, defines
+and tops in `sources.yaml` so all tools use the same inputs.
 
 ## Recipe commands
 
@@ -309,75 +202,66 @@ with a failure summary. Reports may contain absolute paths and defines. Review t
 |---|---|---|
 | `lock [RECIPE]` | Optional positional recipe path. `--update` checks the remote for newer revisions. | Creates or refreshes `conan.lock` next to the recipe. Without `--update`, Conan uses locally cached revisions when available. |
 | `tree` | `--recipe FILE` | Shows the Conan dependencies resolved using the recipe's lockfile. `(*)` marks a subtree shown earlier. `(editable)` marks a workspace dependency. |
-| `compile-inputs [TOP]` | `--recipe FILE`, `--target NAME` / `-t NAME`, `--output FILE` / `-o FILE`, `--exclude-macros` | Writes the resolved RTL compilation inputs as YAML, to stdout by default. |
-| `check-single-unit [TOP]` | `--recipe FILE`, `--target NAME` / `-t NAME`, `--exclude-macros` | Checks RTL with PySlang and reports unused inputs. |
+| `slang [TOP]` | `--recipe FILE`, `--target NAME` / `-t NAME`, `--output FILE` / `-o FILE`, `--exclude-macros`, `--local-only` / `--all-packages` | Checks RTL and writes a YAML report. |
 
-All four commands use `./conanfile.py` when you omit the recipe path.
-`lock` requires a Conan profile and rejects active editables. Create and
-commit the lockfile before adding editable dependencies. `tree`,
-`compile-inputs` and `check-single-unit` use the existing lockfile and respect active editables.
-`tree` lists each package's resolved Conan options next to its name, for
-example `demo.cells/1.0 [tracks=9]`. It reads recipe metadata without
-downloading package binaries or checking out Git sources.
-
-`compile-inputs` and `check-single-unit` use the `default` target unless you pass `-t`. Supply a
-top as the positional `TOP` argument to override the selected target's tops.
-Both commands check that each selected top is active in the root component
-after preprocessing and package ordering. This also applies to manual order.
-An invalid selection shows preprocessing failures and ordering warnings
-before stopping. Use `testbench_patterns` in `sources.yaml` to customize
-[testbench discovery](sources-yaml.md) and shell completion.
-
-`compile-inputs` can list a library with no tops. `check-single-unit` requires
-at least one top from the command line, the target's `tops` or testbench
-discovery. This prevents PySlang from treating every uninstantiated wrapper
-as a root and checking it with default parameters.
-
-The `compile-inputs` report includes the compilation mode, context, tops,
-defines, time scale, include directories, Verilog libraries and files in compilation order.
-`tool_cwd` is the absolute directory searched before `incdirs`, or `null`
-for local include lookup. Keep this setting when reusing a narrowed list. The stub RTL app supplies
-`eda_vendor` through its `--eda-vendor` group option. See [RTL source lists](sources-yaml.md)
-for target and File Set syntax.
-
-```sh
-vectra-stub-rtl lock --update
-vectra-stub-rtl tree --recipe ./conanfile.py
-vectra-stub-rtl --eda-vendor cadence compile-inputs -t verif -o inputs.yml
-```
+All three commands default to `./conanfile.py`. Create and commit `conan.lock`
+before adding editable dependencies. `lock` requires a profile and rejects
+active editables. `tree` and `slang` use the existing lockfile and respect
+active editables. `tree` shows resolved options such as `demo.cells/1.0 [tracks=9]`
+without downloading binaries or checking out Git sources.
 
 ### Check RTL inputs
 
 ```sh
-vectra-stub-rtl check-single-unit soc --recipe conanfile.py -t synth
+vectra-stub-rtl slang soc --recipe conanfile.py -t synth
+vectra-stub-rtl slang --local-only -t sim
+vectra-stub-rtl --eda-vendor cadence slang -t verif -o build/verif.yaml
 ```
 
-The command checks the resolved list before narrowing. It uses one shared
-compilation unit by default and a separate unit per file with `single_unit: false`.
-Unused candidates go to stdout on success. Diagnostics go to stderr in separate groups.
+`slang` selects the `default` target unless you pass `-t`. The optional
+positional `TOP` overrides the target's tops. The check needs at least one
+top from the CLI, the target or [testbench discovery](sources-yaml.md).
+It sorts packages according to `sort_packages` and checks the final compilation
+in the configured mode. See [validation rules](single-unit.md#validate-a-list).
 
-- **File order and inputs** covers late package declarations, missing inputs
-  and preprocessor issues. For an unknown macro, the check points to its
-  first later active definition in the same compilation unit. If a header
-  defines it, the hint identifies the file that includes the header. Check
-  the suggested File Set order and `incdirs`.
-  If a move changes effective settings such as `timescale`, the command warns
-  and keeps the sorted list.
-- **Design** covers issues such as assignment width and type mismatches.
+Set `slang.local_only: true` in `vectra.yaml` or pass `--local-only` to hide
+dependency errors and warnings in the console and YAML, even at debug level.
+The recipe selected by `--recipe` is local. Editable dependencies count as
+dependencies. Headers belong to the primary file that includes them.
+Global diagnostics without an owner stay visible. Use `--all-packages` to
+override the setting for one run. Compiler warnings still require `slang.warnings: true`.
 
-The check groups details by component and cause, shows one example per group
-and ends stderr with counts by origin and component plus repeated errors.
-When `diagnostics.pyslang_warnings` is enabled, the check shows a count
-of design warnings. Select `--log-level debug` to see their details. Console warning previews respect
-`diagnostics.max_items`. Warnings alone return status 0. Errors return status 1.
-`validate_single_unit(inputs)` and the CLI both check package declaration order
-and group diagnostics by category. Register `add_check_single_unit_command` in
-any Typer flow. See [validation rules](single-unit.md#validate-a-list) for
-intentional omissions and package ordering.
+The full design is checked. Dependency errors still fail the command.
+The summary and `rollup.by_origin.inherited` count hidden diagnostics.
+Component and cause breakdowns cover only visible diagnostics.
 
-Use `--help` on any command for its usage. The stub team CLIs expose Typer's
-`--install-completion` and `--show-completion` at the root. The RTL command
-helpers use the local manifest for target and top suggestions.
+Progress, diagnostics and the summary go to stderr. A successful compilation
+prints a confirmation on stdout. The exit code is 1 on input, compilation or
+report write failures. A warning alone does not fail the check.
+
+### Slang report
+
+Only the `slang` command writes a report. The default destination is
+`.vectra/reports/slang.yaml`. Set `slang.report` in `vectra.yaml` or pass
+`--output` to override it for one call. Paths are relative to the invocation
+directory. A failed resolution also writes a failed result when possible.
+
+- `status` is `passed` or `failed`. The report starts with a run ID, UTC
+  timestamps, elapsed time and a `rollup` by component, origin and cause.
+- `order_errors` and `order_warnings` cover file order and inputs.
+  `design_errors` and optional `design_warnings` cover the design.
+  Each entry carries a code, message, location, component and origin where known.
+- `input_files`, `source_groups`, `output_files` and `package_moves` explain
+  the final order. Positions start at 1. `incdirs` and `vlibs` retain tool order.
+- `includes` tracks header lookups. `suppressed_modules` records known
+  black boxes and modules supplied by intentionally omitted File Sets.
+  `target_overrides` records dependency target conflicts resolved by the root.
+- `diagnostics.max_items` bounds the two warning lists, package moves and
+  includes. Each list has a matching `_omitted` count. Debug mode includes
+  all visible entries. Display limits never truncate visible error groups.
+
+Use `--help` for command usage. The stub CLIs offer Typer's
+`--install-completion` and `--show-completion` at the root.
 
 ## Workspace commands
 
@@ -412,8 +296,7 @@ from vectra.tools.cli import (
     ConfigOption,
     LogFileOption,
     LogLevelOption,
-    add_check_single_unit_command,
-    add_compile_inputs_command,
+    add_slang_command,
     add_init_rtl_project_command,
     add_lock_command,
     add_tree_command,
@@ -450,8 +333,7 @@ def build_context(ctx: typer.Context) -> BuildContext:
 add_init_rtl_project_command(app)  # Or pass name="init-rtl-project".
 add_lock_command(app)
 add_tree_command(app)
-add_compile_inputs_command(app, context_factory=build_context)
-add_check_single_unit_command(app, context_factory=build_context)
+add_slang_command(app, context_factory=build_context)
 app.add_typer(create_workspace_app(), name="workspace")
 ```
 
@@ -463,7 +345,7 @@ another workspace subcommand.
 
 The flow's Typer options define choices and defaults. Here Typer exposes
 `--simulation-mode rtl|gate` as a group option. The context factory supplies
-the same value to both RTL commands and their top completions. In your own
+the same value to `slang` and its top completion. In your own
 commands, pass that context and `config=vectra_config(ctx)` to `source_list`.
 Both `ConfigOption` and `vectra_config` are available in `vectra.tools.cli`. Use
 `Annotated[str | None, rtl_top_argument(build_context)]` for context-aware

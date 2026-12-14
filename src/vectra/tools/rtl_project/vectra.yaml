@@ -7,25 +7,20 @@ log_level: warning
 # auto_incdirs: false
 # Search the tool working directory before incdirs. Use null for local lookup.
 tool_cwd: .
-# PySlang fallback for elements without a time scale. Use null for strict checks.
-timescale: 1ns/1ps
-
 # Compile all files in one unit. Set false for a separate unit per file.
 single_unit: true
-# Use none to preserve the declared order or packages to sort SV packages.
-ordering: packages
-# Enable narrow to prune unused inputs for the selected tops after checking.
-narrow: false
+# Sort SV packages within each File Set. Set false to keep the declared order.
+sort_packages: true
 
-# Save diagnostic YAML files from the current run.
-# reports:
-#   directory: .vectra/reports
-#   compile_inputs: true
-#   dependency_tree: true
-#   single_unit: true
+# PySlang settings. Only the slang command writes a report.
+slang:
+  timescale: 1ns/1ps  # null requires explicit time scales in mixed designs
+  warnings: false
+  local_only: false  # Hide dependency diagnostics. Their errors still fail the check.
+  compat_vcs: false  # Use Slang’s VCS compatibility mode.
+  args: []  # e.g. ["--allow-use-before-declare"]
+  report: .vectra/reports/slang.yaml
 
 # diagnostics:
-#   # Include compiler warnings in checks and reports, even for large designs.
-#   pyslang_warnings: false
 #   max_items: 12
 #   file_links: true

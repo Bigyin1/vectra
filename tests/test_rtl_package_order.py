@@ -4,16 +4,15 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-import yaml  # type: ignore[import-untyped]
 
 from tests.fixture_git import write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
-from vectra.api.config import Ordering, VectraConfig
-from vectra.api.errors import InvalidPackage, SingleUnitCheckError
+from vectra.api.config import SlangOptions, VectraConfig
+from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, SourceOrderBlock, source_list
-from vectra.api.single_unit import sort_packages, validate_single_unit
+from vectra.api.single_unit import run_slang, sort_packages
 from vectra.testing.configuration import configured_home
 
 
@@ -31,6 +30,20 @@ endpackage
     }
     write_files(tmp_path, declarations)
     return tuple(tmp_path / name for name in declarations)
+
+
+def test_package_sort_skips_full_design_diagnostics(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("pyslang")
+    files = _conditional_cycle(tmp_path)
+    inputs = SourceList(files, "synth", tops=("top",))
+
+    def unexpected_check(*_args: object) -> None:
+        pytest.fail("Only an explicit Slang check should request all diagnostics")
+
+    monkeypatch.setattr("pyslang.ast.Compilation.getAllDiagnostics", unexpected_check)
+    assert sort_packages(inputs).files == files[::-1]
 
 
 def test_single_unit_package_sort_follows_only_the_active_branch(tmp_path: Path) -> None:
@@ -76,15 +89,14 @@ targets:
 
     filtered = source_list(catalog, recipe, target="filtered")
     assert filtered.files == expected
-    assert "unknown module 'cell_model'" in validate_single_unit(filtered).diagnostics[0]
-    assert not validate_single_unit(source_list(catalog, recipe, target="synth")).diagnostics
+    assert "unknown module 'cell_model'" in run_slang(filtered).diagnostics[0]
+    assert not run_slang(source_list(catalog, recipe, target="synth")).diagnostics
 
 
-@pytest.mark.parametrize("ordering", list(Ordering))
-@pytest.mark.parametrize("narrow", [False, True])
+@pytest.mark.parametrize("enabled", [True, False])
 @pytest.mark.parametrize("single_unit", [False, True])
-def test_narrow_accepts_identical_errors_after_sorting(
-    tmp_path: Path, ordering: Ordering, *, narrow: bool, single_unit: bool
+def test_missing_module_preserves_all_selected_inputs(
+    tmp_path: Path, enabled: bool, single_unit: bool
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
@@ -101,18 +113,16 @@ targets: {default: {filesets: [rtl], tops: [top]}}
             "words.sv": "package words; endpackage\n",
         },
     )
-    config = VectraConfig(single_unit=single_unit, ordering=ordering, narrow=narrow)
+    config = VectraConfig(single_unit=single_unit, sort_packages=enabled)
     inputs = source_list(catalog, locked_recipe(catalog, path), config=config)
     assert inputs.single_unit is single_unit
-    expected = ["top.sv", "words.sv"] if narrow else ["top.sv", "unused.sv", "words.sv"]
-    if ordering is Ordering.PACKAGES:
+    expected = ["top.sv", "unused.sv", "words.sv"]
+    if enabled:
         expected.insert(0, expected.pop())
     assert [path.name for path in inputs.files] == expected
-    report = validate_single_unit(inputs)
+    report = run_slang(inputs)
     assert any("missing_cell" in item for item in report.order_errors)
-    assert any("before its declaration" in item for item in report.order_errors) is (
-        ordering is Ordering.NONE
-    )
+    assert any("before its declaration" in item for item in report.order_errors) is (not enabled)
 
 
 def test_package_cycles_provide_no_recoverable_list(tmp_path: Path) -> None:
@@ -129,17 +139,8 @@ targets: {default: {filesets: [rtl], defines: [USE_SECOND], tops: [top]}}
 """
         },
     )
-    config = VectraConfig.model_validate({"reports": {"directory": tmp_path, "single_unit": True}})
-    with pytest.raises(InvalidPackage, match="Cycle in package order") as caught:
-        source_list(catalog, locked_recipe(catalog, path), config=config)
-    assert not isinstance(caught.value, SingleUnitCheckError)
-    unit = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
-    assert unit["status"] == "failed"
-    assert unit["source_groups"][0]["files"] == unit["input_files"]
-    assert unit["defines"] == ["USE_SECOND"]
-    assert "package_order" in unit["timings_ms"]
-    assert unit["package_moves"] == []
-    assert "output_files" not in unit
+    with pytest.raises(InvalidPackage, match="Cycle in package order"):
+        source_list(catalog, locked_recipe(catalog, path))
 
 
 def test_package_sort_warns_on_a_changed_preprocessor_branch(
@@ -166,9 +167,8 @@ endpackage
     assert "changes active syntax" in caplog.text
 
 
-@pytest.mark.parametrize("narrow", [False, True])
 def test_package_sort_warns_if_a_define_hides_a_missing_module(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, *, narrow: bool
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
@@ -198,7 +198,7 @@ endmodule
         },
     )
     recipe = locked_recipe(catalog, path)
-    config = VectraConfig.model_validate({"narrow": narrow})
+    config = VectraConfig()
     result = source_list(catalog, recipe, target="synth", config=config)
     assert result.files == (root / "words.sv", root / "top.sv")
     assert all(term in caplog.text for term in ("changes active syntax", "top.sv", "explicitly"))
@@ -233,10 +233,8 @@ def test_sorting_warns_on_setting_changes_even_if_the_baseline_fails(
     assert "changed compiler settings for package words" in caplog.text
 
 
-@pytest.mark.parametrize("ordering", list(Ordering))
-def test_no_top_preserves_soft_ip_and_library_lookup_is_lazy(
-    tmp_path: Path, ordering: Ordering
-) -> None:
+@pytest.mark.parametrize("enabled", [True, False])
+def test_no_top_preserves_soft_ip_and_library_lookup_is_lazy(tmp_path: Path, enabled: bool) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.library/1.0"))
@@ -257,12 +255,12 @@ targets:
         },
     )
     recipe = locked_recipe(catalog, path)
-    config = VectraConfig(ordering=ordering, narrow=True)
+    config = VectraConfig(sort_packages=enabled)
     library = source_list(catalog, recipe, config=config)
     assert not library.tops
     assert library.files == (root / "top.sv", root / "unused.sv")
     selected = source_list(catalog, recipe, target="synth", config=config)
-    assert selected.files == (root / "top.sv",)
+    assert selected.files == library.files
     assert selected.vlibs == (root / "library",)
 
 
@@ -359,7 +357,7 @@ def test_sort_keeps_late_macros_in_place(tmp_path: Path, declaration: str) -> No
     inputs = SourceList(files, "synth", tops=("top",), _order=(SourceOrderBlock(files),))
     ordered = sort_packages(inputs)
     assert ordered.files == inputs.files
-    assert validate_single_unit(ordered).diagnostics
+    assert run_slang(ordered).diagnostics
 
 
 def test_unrelated_pragma_does_not_block_package_sorting(tmp_path: Path) -> None:
@@ -472,7 +470,7 @@ def test_scoped_class_reference_does_not_create_a_package_cycle(
     inputs = SourceList(tuple(files.values()), "sim", tops=("top",))
     ordered = sort_packages(inputs)
     assert ordered.files == inputs.files
-    assert not validate_single_unit(ordered).diagnostics
+    assert not run_slang(ordered).diagnostics
 
 
 def test_imported_class_in_a_module_does_not_require_a_later_package(tmp_path: Path) -> None:
@@ -484,9 +482,7 @@ def test_imported_class_in_a_module_does_not_require_a_later_package(tmp_path: P
             "cfg.sv": "package cfg; localparam int N=4; endpackage\n",
         },
     )
-    assert not validate_single_unit(
-        SourceList(tuple(files.values()), "sim", tops=("top",))
-    ).diagnostics
+    assert not run_slang(SourceList(tuple(files.values()), "sim", tops=("top",))).diagnostics
 
 
 def test_changed_import_after_move_warns_without_retrying(
@@ -502,7 +498,7 @@ def test_changed_import_after_move_warns_without_retrying(
     )
     result = sort_packages(SourceList(tuple(files.values()), "default", tops=("top",)))
     assert result.files == (files["p.sv"], files["q.sv"], files["first.sv"])
-    assert any("conditional imports" in msg for msg in validate_single_unit(result).order_warnings)
+    assert any("conditional imports" in msg for msg in run_slang(result).order_warnings)
     assert "conditional imports" in caplog.text
     assert "package 'q' before its declaration" in caplog.text
 
@@ -519,8 +515,8 @@ def test_report_distinguishes_order_and_design_problems(tmp_path: Path) -> None:
         },
     )
     inputs = SourceList(tuple(files.values()), "sim", tops=("top",))
-    quiet = validate_single_unit(inputs)
-    report = validate_single_unit(replace(inputs, pyslang_warnings=True))
+    quiet = run_slang(inputs)
+    report = run_slang(replace(inputs, slang=SlangOptions(warnings=True)))
     assert not quiet.design_warnings
     assert quiet.diagnostics == report.diagnostics
     assert "before its declaration" in report.order_errors[0]
@@ -529,11 +525,7 @@ def test_report_distinguishes_order_and_design_problems(tmp_path: Path) -> None:
     assert report.diagnostics == report.order_errors + report.design_errors
 
 
-def test_generated_package_inventory_uses_only_pyslang(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from vectra._internal.rtl import syntax
-
+def test_generated_package_inventory_uses_only_pyslang(tmp_path: Path) -> None:
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
     write_files(
@@ -549,10 +541,41 @@ def test_generated_package_inventory_uses_only_pyslang(
     )
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
-    manual = source_list(catalog, recipe, config=VectraConfig(ordering=Ordering.NONE))
-    monkeypatch.setattr(syntax, "package_names", lambda _: pytest.fail("redundant package scan"))
+    manual = source_list(catalog, recipe, config=VectraConfig(sort_packages=False))
     inputs = source_list(catalog, recipe)
     assert inputs.files == sort_packages(manual).files
     assert inputs.files[:2] == (root / "defs.svh", root / "lib/words.sv")
     assert inputs.package_files == (root / "lib/words.sv",)
-    assert not validate_single_unit(inputs).diagnostics
+    assert not run_slang(inputs).diagnostics
+
+
+def test_sort_rejects_top_disabled_by_package_move(tmp_path: Path) -> None:
+    prefix, package = tmp_path / "defs.sv", tmp_path / "pkg.sv"
+    prefix.write_text("`define ENABLE\n")
+    package.write_text("package words; endpackage\n`ifdef ENABLE\nmodule top; endmodule\n`endif\n")
+    inputs = SourceList((prefix, package), "sim", tops=("top",))
+    assert not run_slang(inputs).failed
+    with pytest.raises(InvalidPackage, match="No RTL declarations for 'top'"):
+        sort_packages(inputs)
+
+
+def test_single_file_inventory_without_top_uses_active_declarations(tmp_path: Path) -> None:
+    source = tmp_path / "lib.sv"
+    source.write_text('`ifdef ENABLE\n`include "words.svh"\n`endif\n')
+    (tmp_path / "words.svh").write_text("package words; endpackage\n")
+    inputs = SourceList((source,), "sim", incdirs=(tmp_path,))
+    assert not sort_packages(inputs).package_files
+    assert sort_packages(replace(inputs, defines=("ENABLE",))).package_files == (source,)
+    source.write_text("`ifdef ENABLE\npackage words; endpackage\n`endif\n")
+    assert not sort_packages(inputs).package_files
+
+
+@pytest.mark.parametrize("compat_vcs", [False, True])
+def test_driver_errors_survive_disabled_warnings(tmp_path: Path, compat_vcs: bool) -> None:
+    path = tmp_path / "top.sv"
+    path.write_text("module top; initial $nosuchfunction; endmodule\n")
+    inputs = SourceList((path,), "sim", tops=("top",), slang=SlangOptions(compat_vcs=compat_vcs))
+    report = run_slang(inputs)
+    assert report.failed
+    assert [issue.code for issue in report.issues] == ["UnknownSystemName"]
+    assert "error: unknown system name" in report.design_errors[0]

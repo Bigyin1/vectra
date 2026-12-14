@@ -11,10 +11,14 @@ from typing import Annotated, TextIO, cast
 import typer
 from rich.console import Console
 
-from .._internal.log_sections import cli_message, diagnostic_settings, log_to_file
-from .._internal.rtl.report import source_list_yaml
-from .._internal.rtl.run_report import ReportWriteError, report_resolution_errors
-from .._internal.rtl.single_unit.reduction import check_report
+from .._internal.log_sections import (
+    cli_message,
+    diagnostic_settings,
+    log_to_file,
+    strip_ansi_colors,
+)
+from .._internal.rtl.inputs import resolve_sources
+from .._internal.rtl.run_report import slang_run, write_report
 from ..api.catalog import Catalog
 from ..api.config import (
     CONFIG_FILENAME,
@@ -25,8 +29,8 @@ from ..api.config import (
 from ..api.errors import CatalogError, InvalidPackage
 from ..api.recipes import RtlRecipe
 from ..api.records import Ref
-from ..api.rtl import BuildContext, source_list
-from ..api.single_unit import RtlDiagnostic, SingleUnitReport
+from ..api.rtl import BuildContext
+from ..api.single_unit import RtlDiagnostic, SlangReport, _run_slang
 from ..api.workspace import Workspace
 from ._check import show_check
 from ._completion import (
@@ -137,7 +141,7 @@ class _DiagnosticLog:
 
     def write(self, text: str) -> int:
         written = self._terminal.write(text)
-        self._log.write(text)
+        self._log.write(strip_ansi_colors(text))
         return written
 
     def flush(self) -> None:
@@ -187,7 +191,7 @@ RecipeOption = Annotated[
 _ExcludeMacros = Annotated[
     bool, typer.Option("--exclude-macros", help="Leave out hard macro RTL models.")
 ]
-_CompileInputsOutput = Annotated[
+_SlangOutput = Annotated[
     Path | None,
     typer.Option("--output", "-o", dir_okay=False, writable=True, help="Write YAML to this file."),
 ]
@@ -197,9 +201,6 @@ _CompileInputsOutput = Annotated[
 def _command_errors() -> Iterator[None]:
     try:
         yield
-    except ReportWriteError as error:
-        # The writer has already logged each failed destination.
-        raise typer.Exit(1) from error
     except (CatalogError, OSError, ValueError, TypeError) as error:
         typer.echo(f"Error: {error}", err=True)
         raise typer.Exit(1) from error
@@ -305,116 +306,68 @@ def _rtl_recipe(catalog: Catalog, path: Path) -> RtlRecipe:
     return recipe
 
 
-def add_compile_inputs_command(
+def add_slang_command(
     app: typer.Typer,
     *,
     catalog_factory: Callable[[typer.Context], Catalog] = _catalog,
     context_factory: Callable[[typer.Context], BuildContext] = _empty_build_context,
 ) -> None:
-    """Register ``compile-inputs`` on a flow's CLI.
-
-    The default uses the catalog factory in ``ctx.obj`` or the standard Conan
-    configuration. The optional build context factory supplies the flow's
-    selector values for source resolution and shell completion.
-    """
+    """Register a full Slang check and YAML report on a flow CLI."""
 
     @app.command()
-    def compile_inputs(  # noqa: PLR0913 - Each option maps to a CLI parameter.
-        ctx: typer.Context,
-        top: Annotated[str | None, rtl_top_argument(context_factory)] = None,
-        *,
-        path: RecipeOption = Path("conanfile.py"),
-        target: RtlTarget = None,
-        output: _CompileInputsOutput = None,
-        exclude_macros: _ExcludeMacros = False,
-    ) -> None:
-        """Show the resolved RTL compilation inputs as YAML."""
-        with _command_errors():
-            config = vectra_config(ctx)
-            with report_resolution_errors(config):
-                catalog = catalog_factory(ctx)
-                recipe = _rtl_recipe(catalog, path)
-                context = context_factory(ctx)
-            resolved = source_list(
-                catalog,
-                recipe,
-                top,
-                target=target,
-                context=context,
-                exclude_macros=exclude_macros,
-                config=config,
-            )
-            report = source_list_yaml(resolved)
-            if output is None:
-                typer.echo(report, nl=False)
-            else:
-                output.write_text(report, encoding="utf-8")
-
-
-def add_check_single_unit_command(
-    app: typer.Typer,
-    *,
-    catalog_factory: Callable[[typer.Context], Catalog] = _catalog,
-    context_factory: Callable[[typer.Context], BuildContext] = _empty_build_context,
-) -> None:
-    """Register a strict PySlang check independently of compile-inputs."""
-
-    @app.command()
-    def check_single_unit(
+    def slang(  # noqa: PLR0913 - Each option maps to a CLI parameter.
         ctx: typer.Context,
         top: Annotated[str | None, rtl_top_argument(context_factory)] = None,
         *,
         path: RecipeOption = Path("conanfile.py"),
         target: RtlTarget = None,
         exclude_macros: _ExcludeMacros = False,
+        local_only: Annotated[
+            bool | None,
+            typer.Option(
+                "--local-only/--all-packages",
+                help="Hide diagnostics from dependencies. All errors still count.",
+            ),
+        ] = None,
+        output: _SlangOutput = None,
     ) -> None:
-        """Check file order and design diagnostics in the configured mode before narrowing."""
+        """Check the selected RTL and write a Slang diagnostics report."""
+        from .._internal.rtl.single_unit.check import InvalidTop
+
         config = vectra_config(ctx)
-        with _check_output(config):
-            with report_resolution_errors(config):
+        if local_only is not None:
+            options = config.slang.model_copy(update={"local_only": local_only})
+            config = config.model_copy(update={"slang": options})
+
+        with slang_run() as trace:
+            try:
                 catalog = catalog_factory(ctx)
                 recipe = _rtl_recipe(catalog, path)
-                context = context_factory(ctx)
-            source_list(
-                catalog,
-                recipe,
-                top,
-                target=target,
-                context=context,
-                exclude_macros=exclude_macros,
-                config=config,
-            )
-
-
-@contextmanager
-def _check_output(config: VectraConfig) -> Iterator[None]:
-    reports: list[SingleUnitReport] = []
-    token = check_report.set(reports.append)
-    try:
-        yield
-    except ReportWriteError as error:
-        # The writer already logged each path and cause. Keep the actual check result.
-        if reports:
-            show_check(
-                reports[-1],
-                single_unit=config.single_unit,
-                verbose=config.log_level == LogLevel.DEBUG,
-            )
-        raise typer.Exit(1) from error
-    except (CatalogError, OSError, ValueError, TypeError) as error:
-        if not reports or not reports[-1].diagnostics:
-            reports.append(
-                SingleUnitReport(
-                    issues=(RtlDiagnostic("order_errors", "InputError", str(error)),),
-                    unused_skipped_reason="input_error",
+                trace.inputs = resolve_sources(
+                    recipe._resolve(catalog),
+                    top,
+                    target,
+                    context_factory(ctx),
+                    exclude_macros=exclude_macros,
+                    config=config,
+                    recipe=recipe,
                 )
-            )
-    finally:
-        check_report.reset(token)
-    report = reports[-1]
-    show_check(report, single_unit=config.single_unit, verbose=config.log_level == LogLevel.DEBUG)
-    if report.diagnostics:
-        raise typer.Exit(1)
+                report = _run_slang(trace.inputs, sort_packages=config.sort_packages, trace=trace)
+            except InvalidTop as error:
+                report = error.report
+            except (CatalogError, OSError, ValueError, TypeError) as error:
+                text = str(error)
+                issue = RtlDiagnostic(
+                    "order_errors", "InputError", strip_ansi_colors(text), rendered=text
+                )
+                report = SlangReport((issue,))
+        show_check(
+            report, single_unit=config.single_unit, verbose=config.log_level == LogLevel.DEBUG
+        )
+        with _command_errors():
+            write_report((output or config.slang.report).expanduser(), config, trace, report)
+        if report.failed:
+            raise typer.Exit(1)
 
 
 def add_tree_command(
@@ -471,10 +424,9 @@ __all__ = [
     "RecipeOption",
     "RtlTarget",
     "RtlTop",
-    "add_check_single_unit_command",
-    "add_compile_inputs_command",
     "add_init_rtl_project_command",
     "add_lock_command",
+    "add_slang_command",
     "add_tree_command",
     "create_workspace_app",
     "rtl_top_argument",

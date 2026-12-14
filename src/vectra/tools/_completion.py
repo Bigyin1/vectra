@@ -56,19 +56,15 @@ def _manifest_tops(
     manifest: SourcesManifest,
     target: str | None,
     context: BuildContext,
-) -> list[str]:
-    selection = manifest.select(target)
-    tops = selection.definition.tops
-    if tops is not None:
-        return tops
+) -> tuple[str, ...]:
     paths = SourcePaths(root, {})
-    files: list[Path] = []
-    for name in selection.filesets:
-        if manifest.discovers_tops(name):
-            definition = manifest.filesets[name]
-            cases = definition.selected({}, context, f"{root}, File Set {name!r}")
-            files.extend(resolve_fileset(paths, definition, cases, name=name).files)
-    return list(manifest.discover_testbench_tops(files))
+
+    def files_for(name: str) -> tuple[Path, ...]:
+        definition = manifest.filesets[name]
+        cases = definition.selected({}, context, f"{root}, File Set {name!r}")
+        return resolve_fileset(paths, definition, cases, name=name).files
+
+    return manifest.resolve_tops(manifest.select(target), files_for)
 
 
 def _empty_build_context(_ctx: typer.Context) -> BuildContext:
