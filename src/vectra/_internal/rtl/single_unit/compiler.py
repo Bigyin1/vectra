@@ -34,7 +34,7 @@ log = logging.getLogger("vectra.api.single_unit")
 def _error_records(
     compiled: CompiledInputs,
 ) -> tuple[Counter[str], dict[str, Diagnostic]]:
-    pairs = format_diagnostics(compiled.driver, _error_diagnostics(compiled.model))
+    pairs = format_diagnostics(compiled.driver, compiled.raw_errors)
     return Counter(text for _, text in pairs), {text: item for item, text in pairs}
 
 
@@ -105,6 +105,8 @@ def _load_inputs(driver: Driver) -> None:
 
 def _arguments(sources: SourceList, resolved_files: tuple[Path, ...]) -> list[str]:
     arguments = ["--single-unit"] if sources.single_unit else []
+    if not sources.pyslang_warnings:
+        arguments.append("-Wnone")
     if sources.timescale is not None:
         arguments.extend(("--timescale", sources.timescale))
     arguments.extend(_include_arguments(sources))
@@ -135,7 +137,7 @@ def _driver_path(path: Path) -> str:
 
 def compilation_errors(compiled: CompiledInputs) -> list[Diagnostic]:
     sources = compiled.sources
-    errors = _error_diagnostics(compiled.model)
+    errors = compiled.raw_errors
     missing = compiled.missing
     if missing:
         blackboxes = compiled.blackboxed
@@ -153,22 +155,13 @@ def compilation_errors(compiled: CompiledInputs) -> list[Diagnostic]:
     return errors
 
 
-def _error_diagnostics(compilation: Compilation) -> list[Diagnostic]:
-    from pyslang import Diags
-
-    return [
-        item
-        for item in compilation.getAllDiagnostics()
-        if item.isError() or item.code == Diags.DuplicateDefinition
-    ]
-
-
-def error_files(model: Compilation) -> set[Path]:
+def error_files(compiled: CompiledInputs) -> set[Path]:
     """Protect inputs that explain existing errors, including both sides of duplicates."""
     from pyslang import Diags
 
+    model = compiled.model
     manager = model.sourceManager
-    errors = _error_diagnostics(model)
+    errors = compiled.raw_errors
     paths = {manager.getFullPath(item.location.buffer) for item in errors if item.location}
     duplicates = {str(item.args[0]) for item in errors if item.code == Diags.DuplicateDefinition}
     if duplicates:
@@ -440,12 +433,28 @@ class CompiledInputs:
         return result
 
     @cached_property
+    def raw_errors(self) -> list[Diagnostic]:
+        """Keep errors before filtering missing modules, including duplicate definitions."""
+        from pyslang import DiagnosticEngine, DiagnosticSeverity, Diags
+
+        items = self.model.getAllDiagnostics()
+        if not items:
+            return []
+        # -Wnone affects the driver, but the raw collection still contains warnings.
+        # Let Slang check warning-only batches in C++ before iterating them in Python.
+        if not self.model.hasIssuedErrors:
+            engine = DiagnosticEngine(self.driver.sourceManager)
+            engine.setIgnoreAllWarnings(True)
+            engine.setSeverity(Diags.DuplicateDefinition, DiagnosticSeverity.Error)
+            engine.setErrorLimit(1)
+            engine.issue(items)
+            if not engine.numErrors:
+                return []
+        return [item for item in items if item.isError() or item.code == Diags.DuplicateDefinition]
+
+    @cached_property
     def missing(self) -> set[str]:
-        return {
-            name
-            for item in self.model.getAllDiagnostics()
-            if (name := _unknown_module(item)) is not None
-        }
+        return {name for item in self.raw_errors if (name := _unknown_module(item)) is not None}
 
     @cached_property
     def blackboxed(self) -> set[str]:
@@ -535,7 +544,7 @@ def compile_sources(sources: SourceList, previous: CompiledInputs | None = None)
                 sources,
             )
         if log.isEnabledFor(logging.DEBUG):
-            debug.diagnostics(compiled.driver, _error_diagnostics(compiled.model))
+            debug.diagnostics(compiled.driver, compiled.raw_errors)
     return compiled
 
 

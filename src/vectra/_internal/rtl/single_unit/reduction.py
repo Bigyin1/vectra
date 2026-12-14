@@ -424,7 +424,7 @@ def _retry_candidates(
     from pyslang.syntax import SyntaxKind
 
     manager = compiled.driver.sourceManager
-    keep = error_files(compiled.model)
+    keep = error_files(compiled)
 
     # References can trigger -y lookup even inside an uninstantiated module.
     def keep_consumer(node: SyntaxNode) -> None:

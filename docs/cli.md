@@ -124,6 +124,7 @@ This example turns on detailed logs and reports for package sorting and narrowin
 log_level: debug
 log_file: vectra.log
 diagnostics:
+  pyslang_warnings: false
   max_items: 50
   max_errors: 100
   file_links: true
@@ -158,6 +159,11 @@ Read these fields through `config.model_extra` after `VectraConfig.load(path)`
 or `vectra_config(ctx)`. The flow validates its own settings. Vectra still
 rejects unknown fields inside `diagnostics` and `reports`.
 A misspelled top-level key is treated as a flow setting.
+
+PySlang warnings are off by default, including at the `debug` log level.
+Set `diagnostics.pyslang_warnings: true` to collect them in checks and reports.
+Compiler errors, duplicate definitions and Vectra's own package ordering
+warnings remain enabled.
 
 `diagnostics.max_items` limits debug previews to 12 items by default.
 For `check-single-unit`, `max_errors` limits distinct error groups across
@@ -225,9 +231,9 @@ inspection.
   display limits. A cause groups matching severity, code and message across
   locations. Design warnings group by code alone. This is a frequency summary,
   so one underlying problem can still contribute multiple diagnostics.
-- Read `order_errors`, `design_errors`, `order_warnings` and `design_warnings`
-  as lists of records. These replace the old flat `diagnostics` list in
-  `single-unit.yaml`. Each record has `code`, `message`, `file`, `line`, `column`,
+- Read `order_errors`, `design_errors` and `order_warnings` as lists of
+  records. The report includes `design_warnings` and `design_warnings_omitted`
+  only when `options.pyslang_warnings` is true. Each record has `code`, `message`, `file`, `line`, `column`,
   `component`, `origin` and an optional `hint`. Locations are one-based when
   known. Headers belong to the component compiling the including input.
   `local` denotes the root, `inherited` a dependency, and `unknown` an
@@ -361,8 +367,8 @@ Unused candidates go to stdout on success. Diagnostics go to stderr in separate 
 
 The check groups details by component and cause, shows one example per group
 and ends stderr with counts by origin and component plus repeated errors.
-Design warnings appear as a count by default. Select `--log-level debug`
-before the command to see details. Console warning previews respect
+When `diagnostics.pyslang_warnings` is enabled, the check shows a count
+of design warnings. Select `--log-level debug` to see their details. Console warning previews respect
 `diagnostics.max_items`. Warnings alone return status 0. Errors return status 1.
 `validate_single_unit(inputs)` and the CLI both check package declaration order
 and group diagnostics by category. Register `add_check_single_unit_command` in

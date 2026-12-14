@@ -103,6 +103,7 @@ class SourceList:
     ``incdirs`` contains declared paths followed by optional discovered paths.
     ``tool_cwd`` is searched before ``incdirs``. Set it to ``None`` for local lookup.
     ``timescale`` supplies PySlang's default for elements without a time scale.
+    ``pyslang_warnings`` opts into compiler warnings during validation.
     ``single_unit`` selects one shared compilation unit or one per input file.
     The tool elaborates the requested ``tops``.
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
@@ -131,6 +132,7 @@ class SourceList:
     blackbox_files: tuple[Path, ...] = field(default=(), kw_only=True)
     blackbox_vlibs: tuple[Path, ...] = field(default=(), kw_only=True)
     single_unit: bool = field(default=True, kw_only=True)
+    pyslang_warnings: bool = field(default=False, kw_only=True)
     tool_cwd: Path | None = field(default_factory=Path.cwd, kw_only=True)
     timescale: str | None = field(default=DEFAULT_TIMESCALE, kw_only=True)
     _target_overrides: tuple[_TargetOverride, ...] = field(

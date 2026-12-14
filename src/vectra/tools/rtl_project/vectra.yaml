@@ -25,5 +25,7 @@ narrow: false
 #   single_unit: true
 
 # diagnostics:
+#   # Include compiler warnings in checks and reports, even for large designs.
+#   pyslang_warnings: false
 #   max_items: 12
 #   file_links: true
