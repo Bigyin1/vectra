@@ -234,9 +234,10 @@ inspection.
   `unused_analysis.reason` is `parse_error_limit`. Each affected file has one
   summary with its first location. The optional `occurrences` field counts
   errors represented by that entry and contributes to the rollup.
-- Package move warnings are recorded even with quiet logging. Design warnings
-  show up to `diagnostics.max_items` examples and a `design_warnings_omitted`
-  count. Debug mode writes all design warnings to YAML.
+- `includes`, `package_moves`, `order_warnings` and `design_warnings` each show
+  the first `diagnostics.max_items` entries (12 by default). Each section has
+  an `_omitted` counter, for example `includes_omitted`. Use `log_level: debug`
+  to write all entries. Errors, totals and include usage always use the full data.
 - `encrypted_files` and `encrypted_vlibs` identify [encrypted models](sources-yaml.md#encrypted-models)
   omitted from PySlang and retained in the tool inputs. `blackbox_files` and
   `blackbox_vlibs` identify [leaf models](sources-yaml.md#leaf-models).
@@ -275,7 +276,7 @@ Use these fields to investigate a run.
   ahead of ordinary files.
 - `timescale` shows the PySlang fallback used for this run.
 - `tool_cwd` and `auto_incdirs` record the working directory and discovery setting.
-- `includes` traces each directive in the prepared order, including nested
+- `includes` traces directives in the prepared order, including nested
   includes. Check the source line, expanded name, status (`loaded`, `skipped`
   or `missing`) and resolved path. `incdir_usage` distinguishes direct lookups,
   local or guarded includes, omission checks, uncertain origins and unused

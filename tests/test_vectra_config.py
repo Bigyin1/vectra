@@ -637,6 +637,47 @@ def test_report_keeps_move_warning_even_when_console_is_quiet(tmp_path: Path) ->
     assert "WIDTH" in issue["message"] and "defined later" in issue["hint"]
 
 
+def test_unit_report_bounds_each_section_and_debug_restores_all(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    root = tmp_path / "project"
+    path = write_rtl_recipe(root, Ref("demo.bounds/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [top.sv, a.sv, b.sv], incdirs: [inc]}}\n"
+            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
+            "inc/first.vh": "",
+            "inc/second.vh": "",
+            "top.sv": '`include "first.vh"\n`include "second.vh"\n'
+            "`define A 3\n`define B 7\n"
+            "module top; logic [3:0] a,b; logic [7:0] c; assign a=c; assign b=c; endmodule\n",
+            "a.sv": "package a_pkg; typedef logic [`A:0] a_t; endpackage\n",
+            "b.sv": "package b_pkg; typedef logic [`B:0] b_t; endpackage\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    reports = []
+    for level in ("warning", "debug"):
+        config = VectraConfig.model_validate(
+            {
+                "log_level": level,
+                "diagnostics": {"max_items": 1},
+                "reports": {"single_unit": True, "directory": tmp_path},
+            }
+        )
+        source_list(catalog, recipe, config=config)
+        reports.append(yaml.safe_load((tmp_path / "single-unit.yaml").read_text()))
+    limited, full = reports
+    assert limited["rollup"] == full["rollup"]
+    assert limited["order_errors"] == full["order_errors"]
+    assert len(limited["order_errors"]) >= 2
+    for key in ("includes", "package_moves", "order_warnings", "design_warnings"):
+        assert len(full[key]) > 1, key
+        assert limited[key] == full[key][:1]
+        assert limited[f"{key}_omitted"] == len(full[key]) - 1
+        assert full[f"{key}_omitted"] == 0
+
+
 def test_design_warning_display_is_bounded_but_totals_are_complete(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     path = write_rtl_recipe(tmp_path / "project", Ref("demo.widths/1.0"))

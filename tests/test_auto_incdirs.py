@@ -1,6 +1,8 @@
 """Find header directories across RTL packages and preserve tool lookup order."""
 
+import os
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 import yaml  # type: ignore[import-untyped]
@@ -26,6 +28,68 @@ targets:
   default: {filesets: [rtl], tops: [top]}
   sim: {filesets: [rtl], tops: [top]}
 """
+
+
+def test_header_discovery_shares_tree_scans_but_refreshes_each_call(tmp_path: Path) -> None:
+    root = tmp_path / "ip"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": """\
+filesets:
+  rtl: {add: [.], exclude: [skipped]}
+  other: {add: [rtl, skipped]}
+targets: {default: {filesets: [rtl], tops: [top]}}
+""",
+            "rtl/top.sv": "module top; endmodule\n",
+            "skipped/spare.sv": "module unused; endmodule\n",
+            "skipped/inc/header.svh": "",
+        },
+    )
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    recipe = locked_recipe(catalog, path)
+    with patch("vectra._internal.rtl.manifest.scandir", wraps=os.scandir) as scans:
+        result = source_list(catalog, recipe, config=_AUTO)
+    assert result.files == (root / "rtl/top.sv",)
+    assert result.incdirs == (root / "skipped/inc",)
+    expected = [root, root / "rtl", root / "skipped", root / "skipped/inc"]
+    assert sorted(call.args[0] for call in scans.call_args_list) == sorted(expected)
+    write_files(root, {"new/new.h": ""})
+    assert source_list(catalog, recipe, config=_AUTO).incdirs == (root / "new", *result.incdirs)
+
+
+def test_guard_lookups_reuse_discovered_names_across_report_and_narrow(tmp_path: Path) -> None:
+    root = tmp_path / "ip"
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
+    write_files(
+        root,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [top.sv]}}\n"
+            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
+            "top.sv": '`include "width.svh"\n`include "width.svh"\nmodule top; endmodule\n',
+            "a/width.svh": "`ifndef W\n`define W 1\n`endif\n",
+            "b/width.svh": "",
+            **{f"other/{i}/unused.vh": "" for i in range(20)},
+        },
+    )
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    recipe = locked_recipe(catalog, path)
+    cfg = VectraConfig.model_validate(
+        {
+            "auto_incdirs": True,
+            "narrow": True,
+            "tool_cwd": tmp_path,
+            "reports": {"single_unit": True, "directory": tmp_path},
+        }
+    )
+    with patch.object(Path, "is_file", autospec=True, side_effect=Path.is_file) as probes:
+        inputs = source_list(catalog, recipe, config=cfg)
+    assert inputs.incdirs == (root / "a", root / "b")
+    checks = [call.args[0] for call in probes.call_args_list if call.args[0].name == "width.svh"]
+    assert checks == [tmp_path / "width.svh"]
+    report = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
+    assert len(report["unused_incdirs"]) == 20
 
 
 def test_discovery_scans_the_package_without_compiling_headers(tmp_path: Path) -> None:

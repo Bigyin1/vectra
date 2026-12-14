@@ -68,6 +68,13 @@ does not add compilation inputs. Explicit `incdirs` come first, followed by
 discovered directories in component order and lexical order within each
 component. Repeated paths keep their first position.
 
+Recursive directory entries in `add` and header discovery share directory
+listings during one resolution. A new resolution sees filesystem changes.
+For guarded includes, Vectra reuses the discovered filenames where possible.
+Explicit paths outside the scan and nested include names may still require
+filesystem lookups. Globs expand separately. Debug logs show discovery time
+per component.
+
 By default PySlang searches `tool_cwd` first, then `incdirs`, even when
 discovery is off. Set `tool_cwd` to the existing directory where the flow
 launches the tool. Relative paths start at Vectra's working directory.

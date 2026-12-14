@@ -139,6 +139,9 @@ class SourceList:
     _skipped_omission_roots: frozenset[Path] = field(
         kw_only=True, default_factory=frozenset, repr=False
     )
+    _incdir_index: Mapping[Path, frozenset[str] | None] = field(
+        default_factory=dict, repr=False, compare=False, kw_only=True
+    )
     _model_groups: tuple[_ModelGroup, ...] = field(default=(), repr=False, kw_only=True)
     _protected_inputs: frozenset[Path] = field(default_factory=frozenset, repr=False, kw_only=True)
     _library_owners: tuple[tuple[Path, Ref], ...] = field(default=(), repr=False, compare=False)
@@ -226,6 +229,14 @@ class SourceList:
         if not self._has_skipped_inputs:
             return self.incdirs
         return tuple(path for path in self.incdirs if not self._skipped_by_pyslang(path))
+
+    @cached_property
+    def _resolved_incdirs(self) -> dict[Path, Path]:
+        """Manifest paths are already canonical. Resolve paths from standalone lists once."""
+        return {
+            path: path if path in self._incdir_index else path.resolve()
+            for path in self._analysis_incdirs
+        }
 
     def _matched_blackboxes(self, names: set[str]) -> set[str]:
         return _ModelGroup(self.blackboxes).matches(names)

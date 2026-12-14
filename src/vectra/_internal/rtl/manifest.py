@@ -6,12 +6,12 @@ import logging
 import re
 from collections.abc import Callable, Iterable, Mapping, Set
 from contextlib import suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
 from functools import cached_property
 from glob import escape
 from itertools import chain
-from os import environ, walk
+from os import environ, scandir
 from os.path import abspath
 from pathlib import Path
 from typing import Annotated
@@ -414,35 +414,43 @@ def _source_candidates(
         path = addition.path
         if not _kept(path, excluded if addition.explicit else implicit_exclusions):
             continue
-        recursive = path.is_dir()
-        candidates = sorted(_walk_files(path, implicit_exclusions)) if recursive else (path,)
-        explicit = addition.explicit and not recursive
-        for candidate in candidates:
-            if _hdl_file(candidate, include_headers=not recursive):
-                yield _PathMatch(candidate, explicit=explicit, relative=addition.relative)
+        if path.is_dir():
+            files = sorted(paths.hdl_files(path, implicit_exclusions))
+            yield from (
+                _PathMatch(file, explicit=False, relative=addition.relative) for file in files
+            )
+        elif _hdl_file(path):
+            yield addition
 
 
-def _hdl_file(path: Path, *, include_headers: bool) -> bool:
-    suffix = path.suffix
-    return (suffix.lower() in HDL_SUFFIXES or (include_headers and suffix in HEADER_SUFFIXES)) and (
-        path.is_file()
-    )
+def _hdl_file(path: Path) -> bool:
+    return (
+        path.suffix.lower() in HDL_SUFFIXES or path.suffix in HEADER_SUFFIXES
+    ) and path.is_file()
 
 
-def _walk_files(
-    directory: Path, excluded: Set[Path], *, suffixes: tuple[str, ...] = ()
-) -> Iterable[Path]:
-    if not _kept(directory, excluded):
-        return
-    for name, directories, files in walk(directory):
-        parent = Path(name)
-        directories[:] = [child for child in directories if _kept(parent / child, excluded)]
-        for child in files:
-            if suffixes and not child.endswith(suffixes):
-                continue
-            path = parent / child
-            if _kept(path, excluded):
-                yield path
+@dataclass(frozen=True)
+class _Directory:
+    children: tuple[Path, ...]
+    files: frozenset[str]
+
+
+def _scan(directory: Path) -> _Directory:
+    """Use directory entry metadata without a separate stat for each header."""
+    children = []
+    files = set()
+    try:
+        entries = scandir(directory)
+    except OSError as error:
+        logging.getLogger(__name__).debug("Skipping unavailable directory %s: %s", directory, error)
+        return _Directory((), frozenset())
+    with entries:
+        for entry in entries:
+            if entry.is_dir(follow_symlinks=False):
+                children.append(directory / entry.name)
+            elif entry.is_file():
+                files.add(entry.name)
+    return _Directory(tuple(children), frozenset(files))
 
 
 def _kept(path: Path, excluded: Set[Path]) -> bool:
@@ -465,15 +473,44 @@ class SourcePaths:
 
     root: Path
     variables: Mapping[str, str]
+    # Only this resolution owns the cache. Each walk applies its own exclusions.
+    _directories: dict[Path, _Directory] = field(
+        default_factory=dict, init=False, repr=False, compare=False
+    )
 
     @cached_property
     def ignored(self) -> frozenset[Path]:
         return ignored_paths(self.root)
 
-    def header_directories(self) -> tuple[Path, ...]:
-        """Collect search paths across the checkout without compiling extra files."""
-        headers = _walk_files(self.root, self.ignored, suffixes=INCLUDE_SUFFIXES)
-        return tuple(sorted({path.parent for path in headers if path.is_file()}))
+    def _walk(self, root: Path, excluded: Set[Path]) -> Iterable[tuple[Path, frozenset[str]]]:
+        pending = [root]
+        while pending:
+            parent = pending.pop()
+            if not _kept(parent, excluded):
+                continue
+            if parent not in self._directories:
+                self._directories[parent] = _scan(parent)
+            directory = self._directories[parent]
+            pending.extend(directory.children)
+            yield parent, directory.files
+
+    def hdl_files(self, root: Path, excluded: Set[Path]) -> Iterable[Path]:
+        for parent, files in self._walk(root, excluded):
+            for name in files:
+                if Path(name).suffix.lower() in HDL_SUFFIXES and parent / name not in excluded:
+                    yield parent / name
+
+    def header_directories(self) -> dict[Path, frozenset[str]]:
+        """Index all names in discovered include directories for later tool lookups."""
+        found = {
+            parent: frozenset(name.casefold() for name in files)
+            for parent, files in self._walk(self.root, self.ignored)
+            if any(
+                name.endswith(INCLUDE_SUFFIXES) and parent / name not in self.ignored
+                for name in files
+            )
+        }
+        return dict(sorted(found.items()))
 
     def resolve(
         self,

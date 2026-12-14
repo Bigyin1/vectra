@@ -258,11 +258,19 @@ def _resolve_components(
     return resolved
 
 
-def _discover_incdirs(selections: Mapping[Ref, _SourceSelection]) -> dict[Ref, tuple[Path, ...]]:
+def _discover_incdirs(
+    selections: Mapping[Ref, _SourceSelection],
+) -> dict[Ref, dict[Path, frozenset[str]]]:
     directories = {}
     for ref, selection in selections.items():
+        start = perf_counter()
         local = selection.paths.header_directories()
-        log.debug("Discovered %d header directories under %s", len(local), selection.root)
+        log.debug(
+            "Discovered %d header directories under %s in %.1f ms",
+            len(local),
+            selection.root,
+            (perf_counter() - start) * 1000,
+        )
         directories[ref] = local
     return directories
 
@@ -280,7 +288,7 @@ def _skipped_omission_roots(
 
 
 def _protected_inputs(
-    resolved: Mapping[Ref, SourceList], discovered: Mapping[Ref, tuple[Path, ...]]
+    resolved: Mapping[Ref, SourceList], discovered: Mapping[Ref, Mapping[Path, frozenset[str]]]
 ) -> frozenset[Path]:
     """Leaf models can use headers. Encrypted models can also instantiate local RTL."""
     protected: set[Path] = set()
@@ -317,13 +325,16 @@ def _merge_sources(
     resolved: Mapping[Ref, SourceList],
     macros: tuple[Ref, ...],
     *,
-    discovered: Mapping[Ref, tuple[Path, ...]],
+    discovered: Mapping[Ref, Mapping[Path, frozenset[str]]],
     include_cwd: Path | None,
 ) -> SourceList:
     blocks = resolved.values()
     # Every explicit search path takes priority over discovered directories.
-    incdirs = dict.fromkeys(path for block in blocks for path in block.incdirs)
-    incdirs.update(dict.fromkeys(path for paths in discovered.values() for path in paths))
+    incdirs: dict[Path, frozenset[str] | None] = dict.fromkeys(
+        path for block in blocks for path in block.incdirs
+    )
+    for directories in discovered.values():
+        incdirs.update(directories)
     files = dict.fromkeys(path for block in blocks for path in block.files)
     libraries = dict.fromkeys(path for block in blocks for path in block.vlibs)
     excluded = dict.fromkeys(
@@ -337,6 +348,7 @@ def _merge_sources(
         target=resolved[root].target,
         context=resolved[root].context,
         incdirs=tuple(incdirs),
+        _incdir_index=incdirs,
         _protected_inputs=_protected_inputs(resolved, discovered),
         _model_groups=tuple(group for block in blocks for group in block._model_groups),
         tool_cwd=include_cwd,
