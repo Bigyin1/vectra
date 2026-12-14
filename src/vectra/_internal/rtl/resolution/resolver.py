@@ -16,13 +16,7 @@ from ....api.records import Ref
 from ...dependency_graph import Graph
 from ...log_sections import section
 from ..metadata import read_rtl_metadata
-from ..model import (
-    BuildContext,
-    SourceLayout,
-    SourceList,
-    SourceOrderBlock,
-    TopScope,
-)
+from ..model import BuildContext, SourceLayout, SourceList, SourceOrderBlock, TopScope
 from .component import ComponentSources
 from .targets import select_components
 

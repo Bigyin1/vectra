@@ -7,13 +7,13 @@ from pathlib import Path
 import pytest
 
 from tests.rtl_corpus.projects import resolve
-from vectra.api.single_unit import run_slang, sort_packages
+from vectra.api.slang import run_slang, sort_packages
 
 
 @pytest.fixture(autouse=True)
 def enable_debug(caplog: pytest.LogCaptureFixture) -> None:
     pytest.importorskip("pyslang")
-    caplog.set_level(logging.DEBUG, logger="vectra.api.single_unit")
+    caplog.set_level(logging.DEBUG, logger="vectra.api.slang")
 
 
 def test_repair_explains_diagnostics_and_dependency_edges(
@@ -35,7 +35,7 @@ def test_debug_explains_library_and_model_decisions(
     ordered = sort_packages(resolve(tmp_path, "library"))
     assert not run_slang(ordered).diagnostics
     assert "delay_model from fixture.library/1.0, File Set 'models' (target synth)" in caplog.text
-    assert "Single-unit errors after omission filtering: 0" in caplog.text
+    assert "Slang errors after omission filtering: 0" in caplog.text
     caplog.clear()
     assert not run_slang(replace(ordered, blackboxes=("delay_model",))).diagnostics
     assert "Blackboxed: 1 [delay_model]" in caplog.text

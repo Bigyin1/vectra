@@ -15,7 +15,7 @@ from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
 from vectra.api.rtl import RtlPackage, source_list
 from vectra.api.rtl import testbench_sources as resolve_benches
-from vectra.api.single_unit import run_slang
+from vectra.api.slang import run_slang
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
 

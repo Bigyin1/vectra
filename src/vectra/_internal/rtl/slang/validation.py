@@ -1,4 +1,4 @@
-"""Separate package ordering warnings from explicit single-unit checks."""
+"""Separate package ordering warnings from explicit Slang checks."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from pyslang.syntax import SyntaxKind
 
 from ....api.errors import InvalidPackage
 from ...log_sections import display_errors
-from .compiler import compilation_errors, format_diagnostics
+from .compilation import compilation_errors, format_diagnostics
 from .diagnostics import Group, RtlDiagnostic, SlangReport, compiler_issue
 from .snapshot import order_warnings
 
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from pyslang import Diagnostic, SourceLocation
 
     from ..model import SourceList
-    from .compiler import CompiledInputs, InputLocation
+    from .compilation import CompiledInputs, InputLocation
 
 
 def _input_issue(item: Diagnostic) -> bool:

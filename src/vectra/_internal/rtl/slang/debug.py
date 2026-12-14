@@ -22,9 +22,9 @@ if TYPE_CHECKING:
     from pyslang.syntax import IncludeMetadata
 
     from ..model import OmittedFileset, SourceList
-    from .compiler import CompiledInputs
+    from .compilation import CompiledInputs
 
-log = logging.getLogger("vectra.api.single_unit")
+log = logging.getLogger("vectra.api.slang")
 
 
 def _display(item: object, line: int = 0) -> str:
@@ -196,14 +196,19 @@ def include_events(compiled: CompiledInputs) -> Iterator[dict[str, object]]:
             yield _include_event(manager, origin, include, buffer)
 
 
+def _include_root(manager: SourceManager, buffer: BufferID, name: Path) -> Path | None:
+    path: Path = manager.getFullPath(buffer)
+    # Symlinks and parent traversals can hide the actual lookup directory.
+    size = len(name.parts)
+    return path.parents[size - 1] if path.parts[-size:] == name.parts else None
+
+
 def _include_event(
     manager: SourceManager,
     origin: SourceLocation,
     include: IncludeMetadata,
     buffer: BufferID | None,
 ) -> dict[str, object]:
-    from .compiler import include_root
-
     source = manager.getFullPath(origin.buffer)
     name = Path(include.path)
     event: dict[str, object] = {
@@ -215,7 +220,7 @@ def _include_event(
     if buffer:
         event["status"] = "loaded" if include.buffer.id else "skipped"
         event["resolved"] = str(manager.getFullPath(buffer))
-        if not name.is_absolute() and (root := include_root(manager, buffer, name)):
+        if not name.is_absolute() and (root := _include_root(manager, buffer, name)):
             event["directory"] = str(root)
             event["local"] = not manager.getDisableLocalIncludes() and root == source.parent
     return event

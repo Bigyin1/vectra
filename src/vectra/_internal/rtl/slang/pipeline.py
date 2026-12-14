@@ -1,4 +1,4 @@
-"""Public API for RTL package ordering and validation."""
+"""Share package preparation and the final parse between ordering and checking."""
 
 from __future__ import annotations
 
@@ -6,38 +6,43 @@ import logging
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from .._internal.rtl.model import SourceList, SourceOrderBlock
-from .._internal.rtl.run_report import SlangRun, timed
-from .._internal.rtl.single_unit import debug
-from .._internal.rtl.single_unit.compiler import (
-    CompiledInputs,
-    compile_sources,
-    has_inputs,
-    require_top,
-)
-from .._internal.rtl.single_unit.diagnostics import RtlDiagnostic, SlangReport
-from .._internal.rtl.single_unit.parse_limit import ParseErrorLimit
+from ....api.errors import InvalidPackage
+from ..model import SourceList, SourceOrderBlock
+from . import debug
+from .compilation import CompiledInputs
+from .diagnostics import RtlDiagnostic, SlangReport
+from .driver import compile_sources
+from .parse_limit import ParseErrorLimit
+from .timing import SlangRun, timed
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 
-log = logging.getLogger(__name__)
+log = logging.getLogger("vectra.api.slang")
 
 
-def sort_packages(sources: SourceList) -> SourceList:
-    """Put active SV packages first in each File Set, in dependency order.
+def _require_top(sources: SourceList) -> None:
+    """Prevent Slang from selecting all uninstantiated modules as implicit roots."""
+    if not sources.tops:
+        raise InvalidPackage(
+            f"RTL validation requires a top for target {sources.target!r}. "
+            "Pass TOP to slang or set tops for this target in sources.yaml."
+        )
 
-    A directly constructed SourceList without groups is one sortable group.
-    Unrelated compiler errors do not block sorting.
-    Keep the relative order of non-package files and include directories.
-    """
-    if sources._layout.top_scopes and all(
-        len(group.files) <= 1 for group in sources._layout.groups
-    ):
-        # A prepared list with singleton File Sets already has its active packages and tops.
-        return sources
-    return _prepare_inputs(sources, sort_packages=True)
+
+def _has_inputs(sources: SourceList) -> bool:
+    """Allow empty library components, but require a design file for a selected top."""
+    if sources._has_selected_tops and not sources._analysis_files:
+        if sources.blackbox_files:
+            raise InvalidPackage("PySlang requires a top outside blackbox File Sets")
+        if sources.encrypted_files:
+            raise InvalidPackage("PySlang requires an unencrypted RTL source for the selected top")
+        raise InvalidPackage(
+            f"No RTL inputs for target {sources.target!r}. A top requires HDL sources in add. "
+            "Use vlibs only for instance lookup."
+        )
+    return bool(sources._analysis_files)
 
 
 def _sortable_groups(sources: SourceList) -> dict[Path, int]:
@@ -55,12 +60,8 @@ def _sortable_groups(sources: SourceList) -> dict[Path, int]:
 def _compile(
     sources: SourceList, groups: dict[Path, int], *, announce: bool
 ) -> tuple[SourceList, CompiledInputs, tuple[RtlDiagnostic, ...]]:
-    from .._internal.rtl.single_unit.check import sorting_warnings
-    from .._internal.rtl.single_unit.packages import (
-        active_packages,
-        forward_references,
-        prepare_packages,
-    )
+    from .packages import active_packages, forward_references, prepare_packages
+    from .validation import sorting_warnings
 
     if groups:
         with debug.operation("sort_packages", sources):
@@ -87,10 +88,10 @@ def _compile(
     return sources, compiled, early
 
 
-def _prepare_inputs(sources: SourceList, *, sort_packages: bool) -> SourceList:
-    from .._internal.rtl.single_unit.check import require_tops
+def prepare_inputs(sources: SourceList, *, sort_packages: bool) -> SourceList:
+    from .validation import require_tops
 
-    if not has_inputs(sources):
+    if not _has_inputs(sources):
         return sources
     groups = _sortable_groups(sources) if sort_packages else {}
     try:
@@ -102,22 +103,13 @@ def _prepare_inputs(sources: SourceList, *, sort_packages: bool) -> SourceList:
     return ordered
 
 
-def run_slang(sources: SourceList, *, sort_packages: bool = False) -> SlangReport:
-    """Check a prepared list in its supplied order, without writing files.
-
-    For raw inputs, request package ordering to reuse the final parse for validation.
-    Missing or invalid tops raise InvalidPackage. Design errors are returned as issues.
-    """
-    return _run_slang(sources, sort_packages=sort_packages)
-
-
-def _run_slang(
+def check_sources(
     sources: SourceList, *, sort_packages: bool, trace: SlangRun | None = None
 ) -> SlangReport:
-    from .._internal.rtl.single_unit.check import check_messages, require_tops
+    from .validation import check_messages, require_tops
 
-    require_top(sources)
-    has_inputs(sources)
+    _require_top(sources)
+    _has_inputs(sources)
     groups = _sortable_groups(sources) if sort_packages else {}
     with debug.operation("run_slang", sources):
         try:
@@ -139,6 +131,3 @@ def _run_slang(
                     },
                 }
             return SlangReport(issues, local_only=sources.slang.local_only)
-
-
-__all__ = ["RtlDiagnostic", "SlangReport", "run_slang", "sort_packages"]

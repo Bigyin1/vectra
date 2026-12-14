@@ -18,27 +18,15 @@ from .._internal.log_sections import (
     strip_ansi_colors,
 )
 from .._internal.rtl.resolution.resolver import resolve_sources
-from .._internal.rtl.run_report import slang_run, write_report
 from ..api.catalog import Catalog
-from ..api.config import (
-    CONFIG_FILENAME,
-    LogLevel,
-    VectraConfig,
-    _verbosity,
-)
+from ..api.config import CONFIG_FILENAME, LogLevel, VectraConfig, _verbosity
 from ..api.errors import CatalogError, InvalidPackage
 from ..api.recipes import RtlRecipe
 from ..api.records import Ref
-from ..api.rtl import BuildContext
-from ..api.single_unit import RtlDiagnostic, SlangReport, _run_slang
+from ..api.rtl import BuildContext, SourceList
 from ..api.workspace import Workspace
-from ._check import show_check
-from ._completion import (
-    RtlTarget,
-    RtlTop,
-    _empty_build_context,
-    rtl_top_argument,
-)
+from ._completion import RtlTarget, RtlTop, _empty_build_context, rtl_top_argument
+from ._slang import run_check
 from ._tree import dependency_tree
 
 _CONFIG_KEY = "vectra.config"
@@ -332,42 +320,25 @@ def add_slang_command(
         output: _SlangOutput = None,
     ) -> None:
         """Check the selected RTL and write a Slang diagnostics report."""
-        from .._internal.rtl.single_unit.check import InvalidTop
-
         config = vectra_config(ctx)
         if local_only is not None:
             options = config.slang.model_copy(update={"local_only": local_only})
             config = config.model_copy(update={"slang": options})
 
-        with slang_run() as trace:
-            try:
-                catalog = catalog_factory(ctx)
-                recipe = _rtl_recipe(catalog, path)
-                trace.inputs = resolve_sources(
-                    catalog,
-                    recipe,
-                    top,
-                    target,
-                    context=context_factory(ctx),
-                    exclude_macros=exclude_macros,
-                    config=config,
-                )
-                report = _run_slang(trace.inputs, sort_packages=config.sort_packages, trace=trace)
-            except InvalidTop as error:
-                report = error.report
-            except (CatalogError, OSError, ValueError, TypeError) as error:
-                text = str(error)
-                issue = RtlDiagnostic(
-                    "order_errors", "InputError", strip_ansi_colors(text), rendered=text
-                )
-                report = SlangReport((issue,))
-        show_check(
-            report, single_unit=config.single_unit, verbose=config.log_level == LogLevel.DEBUG
-        )
+        def load_inputs() -> SourceList:
+            catalog = catalog_factory(ctx)
+            return resolve_sources(
+                catalog,
+                _rtl_recipe(catalog, path),
+                top,
+                target,
+                context=context_factory(ctx),
+                exclude_macros=exclude_macros,
+                config=config,
+            )
+
         with _command_errors():
-            write_report((output or config.slang.report).expanduser(), config, trace, report)
-        if report.failed:
-            raise typer.Exit(1)
+            run_check(load_inputs, config, output)
 
 
 def add_tree_command(

@@ -12,10 +12,11 @@ import networkx as nx  # type: ignore[import-untyped]
 
 from ....api.errors import InvalidPackage
 from ...log_sections import source_location
-from ..run_report import timed
 from . import debug
-from .compiler import compile_sources, syntax_members
+from .compilation import syntax_members
 from .diagnostics import RtlDiagnostic
+from .driver import compile_sources
+from .timing import timed
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Iterator
@@ -34,7 +35,7 @@ if TYPE_CHECKING:
     )
 
     from ..model import SourceList
-    from .compiler import CompiledInputs, InputLocation
+    from .compilation import CompiledInputs, InputLocation
 
 
 class _PackageUses:

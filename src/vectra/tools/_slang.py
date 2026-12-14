@@ -3,16 +3,45 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Callable
+from pathlib import Path
 from textwrap import indent
-from typing import TYPE_CHECKING
 
 import typer
 
-from .._internal.log_sections import error_limit, item_limit
-from .._internal.rtl.single_unit.diagnostics import Rollup
+from .._internal.log_sections import error_limit, item_limit, strip_ansi_colors
+from .._internal.rtl.slang.diagnostics import Rollup
+from .._internal.rtl.slang.pipeline import check_sources
+from .._internal.rtl.slang.timing import slang_run
+from ..api.config import LogLevel, VectraConfig
+from ..api.errors import CatalogError
+from ..api.rtl import SourceList
+from ..api.slang import RtlDiagnostic, SlangReport
+from ._slang_report import write_report
 
-if TYPE_CHECKING:
-    from ..api.single_unit import RtlDiagnostic, SlangReport
+
+def run_check(
+    load_inputs: Callable[[], SourceList], config: VectraConfig, output: Path | None
+) -> None:
+    """Capture input errors and Slang diagnostics in the same CLI report."""
+    from .._internal.rtl.slang.validation import InvalidTop
+
+    with slang_run() as trace:
+        try:
+            trace.inputs = load_inputs()
+            report = check_sources(trace.inputs, sort_packages=config.sort_packages, trace=trace)
+        except InvalidTop as error:
+            report = error.report
+        except (CatalogError, OSError, ValueError, TypeError) as error:
+            text = str(error)
+            issue = RtlDiagnostic(
+                "order_errors", "InputError", strip_ansi_colors(text), rendered=text
+            )
+            report = SlangReport((issue,))
+    show_check(report, single_unit=config.single_unit, verbose=config.log_level == LogLevel.DEBUG)
+    write_report((output or config.slang.report).expanduser(), config, trace, report)
+    if report.failed:
+        raise typer.Exit(1)
 
 
 def _groups(issues: list[RtlDiagnostic]) -> list[list[RtlDiagnostic]]:

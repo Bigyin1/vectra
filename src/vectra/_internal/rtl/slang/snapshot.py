@@ -6,7 +6,7 @@ from collections import defaultdict
 from typing import TYPE_CHECKING
 
 from ...log_sections import source_location
-from .compiler import module_definitions, syntax_members, user_packages
+from .compilation import module_definitions, syntax_members, user_packages
 from .diagnostics import RtlDiagnostic
 
 if TYPE_CHECKING:
@@ -14,14 +14,10 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from pyslang import ConstantValue, SourceLocation, SourceManager
-    from pyslang.ast import (
-        Compilation,
-        DefinitionSymbol,
-        PackageSymbol,
-    )
+    from pyslang.ast import Compilation, DefinitionSymbol, PackageSymbol
     from pyslang.syntax import SyntaxNode
 
-    from .compiler import CompiledInputs
+    from .compilation import CompiledInputs
 
 
 def _location(manager: SourceManager, location: SourceLocation) -> tuple[Path, int]:

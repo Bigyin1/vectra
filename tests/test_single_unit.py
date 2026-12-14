@@ -9,12 +9,13 @@ from unittest.mock import patch
 import pytest
 
 from vectra._internal.rtl.model import OmittedFileset, SourceLayout
-from vectra._internal.rtl.single_unit.compiler import compile_sources
-from vectra._internal.rtl.single_unit.snapshot import package_changes
+from vectra._internal.rtl.slang.driver import compile_sources
+from vectra._internal.rtl.slang.snapshot import package_changes
+from vectra.api.config import SlangOptions
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList
-from vectra.api.single_unit import (
+from vectra.api.slang import (
     SlangReport,
     run_slang,
     sort_packages,
@@ -31,6 +32,28 @@ def _write(root: Path, name: str, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text + "\n", encoding="utf-8")
     return path
+
+
+@pytest.mark.parametrize("single_unit", [True, False])
+def test_slang_api_returns_diagnostics_without_writing_cli_report(
+    tmp_path: Path, single_unit: bool
+) -> None:
+    report_path = tmp_path / "reports" / "slang.yaml"
+    top = _write(tmp_path, "top.sv", "module top; import words::*; missing_cell u(); endmodule")
+    package = _write(tmp_path, "words.sv", "package words; endpackage")
+    sources = SourceList(
+        (top, package),
+        "synth",
+        tops=("top",),
+        single_unit=single_unit,
+        slang=SlangOptions(report=report_path),
+    )
+    ordered = sort_packages(sources)
+    assert ordered.files == (package, top)
+    report = run_slang(ordered)
+    assert report.failed
+    assert any(issue.code == "UnknownModule" for issue in report.issues)
+    assert not report_path.parent.exists()
 
 
 def test_encrypted_libraries_skip_both_driver_flags_and_keep_unknown_errors(tmp_path: Path) -> None:

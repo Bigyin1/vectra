@@ -13,10 +13,7 @@ from ....api.records import Record, Ref
 from ...dependency_graph import Graph
 from ...log_sections import section
 from ..metadata import has_rtl_inputs, is_macro_primary
-from ..model import (
-    RtlTarget,
-    TargetOverride,
-)
+from ..model import RtlTarget, TargetOverride
 from ..sources.manifest import SelectedTarget
 from .component import ComponentSources, declared_sources, working_sources
 

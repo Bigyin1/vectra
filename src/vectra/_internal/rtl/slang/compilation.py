@@ -1,4 +1,4 @@
-"""Compile SystemVerilog inputs and collect PySlang diagnostics."""
+"""Inspect compiled RTL, source ownership and missing module diagnostics."""
 
 from __future__ import annotations
 
@@ -6,27 +6,16 @@ import logging
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from shlex import join
 from typing import TYPE_CHECKING
 
-from ....api.errors import InvalidPackage
-from ...log_sections import section, source_location
+from ...log_sections import source_location
 from . import debug
 from .diagnostics import Ownership
-from .parse_limit import check_parse_limit
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
-    from pyslang import (
-        Bag,
-        BufferID,
-        Diagnostic,
-        Diagnostics,
-        SourceBuffer,
-        SourceLocation,
-        SourceManager,
-    )
+    from pyslang import Bag, BufferID, Diagnostic, Diagnostics, SourceLocation, SourceManager
     from pyslang.ast import Compilation, DefinitionSymbol, PackageSymbol
     from pyslang.driver import Driver
     from pyslang.syntax import SyntaxNode, SyntaxTree
@@ -34,78 +23,7 @@ if TYPE_CHECKING:
     from ..model import OmittedFileset, SourceList
 
 
-log = logging.getLogger("vectra.api.single_unit")
-
-
-def _parse_sources(arguments: list[str]) -> Driver:
-    try:
-        from pyslang import VersionInfo
-        from pyslang.driver import CommandLineOptions, Driver
-    except ImportError as error:
-        raise InvalidPackage(
-            "RTL validation requires PySlang. Check your Vectra installation. "
-            f"PySlang import failed: {error}"
-        ) from error
-
-    log.debug("Running PySlang %s with a fresh driver", VersionInfo.getVersionString())
-    options = CommandLineOptions()
-    options.expandEnvVars = False
-    options.ignoreProgramName = True
-    driver = Driver()
-    driver.addStandardArgs()
-    if not driver.parseCommandLine(join(arguments), options) or not driver.processOptions():
-        raise InvalidPackage("PySlang could not configure RTL compilation")
-
-    # Vectra renders selected diagnostics itself, using this driver's severity settings.
-    driver.diagEngine.clearClients()
-    driver.diagEngine.setErrorLimit(0)
-    _load_inputs(driver)
-    return driver
-
-
-def _load_inputs(driver: Driver) -> None:
-    manager = driver.sourceManager
-    includes: dict[BufferID, bool] = {}
-    trace = log.isEnabledFor(logging.DEBUG)
-
-    def entered(buffer: BufferID, returning: bool, skipped: bool) -> None:
-        if not returning and manager.getIncludedFrom(buffer):
-            includes[buffer] = not skipped
-
-    if not driver.parseAllSources(entered if trace else None):
-        details = "\n".join(driver.sourceLoader.errors)
-        raise InvalidPackage(f"PySlang could not load RTL sources:\n{details}")
-    if trace:
-        debug.includes(manager, includes)
-
-
-def _arguments(sources: SourceList, resolved_files: tuple[Path, ...]) -> list[str]:
-    arguments = ["--single-unit"] if sources.single_unit else []
-    arguments.extend(sources.slang._compiler_args())
-    arguments.extend(_include_arguments(sources))
-    for top in sources.tops:
-        arguments.extend(("--top", top))
-    for define in sources.defines:
-        arguments.extend(("-D", define))
-    for library in sources._analysis_vlibs:
-        arguments.extend(("-y" if library.is_dir() else "-v", _driver_path(library.resolve())))
-    arguments.extend(_driver_path(path) for path in resolved_files)
-    return arguments
-
-
-def _include_arguments(sources: SourceList) -> Iterator[str]:
-    if sources.tool_cwd is not None:
-        yield from ("--disable-local-includes", "-I", str(sources.tool_cwd))
-    for directory in sources._resolved_incdirs:
-        yield from ("-I", str(directory))
-
-
-def _driver_path(path: Path) -> str:
-    absolute = str(path)
-    if "*" in absolute or "?" in absolute:
-        # Slang treats literal wildcard characters in its file arguments as glob patterns.
-        raise InvalidPackage(f"PySlang cannot pass this path literally: {absolute}")
-    return absolute
+log = logging.getLogger("vectra.api.slang")
 
 
 def compilation_errors(compiled: CompiledInputs) -> list[Diagnostic]:
@@ -122,7 +40,7 @@ def compilation_errors(compiled: CompiledInputs) -> list[Diagnostic]:
         errors = [item for item in errors if _unknown_module(item) not in allowed]
         if preview:
             debug.unknown_modules(missing, blackboxes, omitted, sources.target)
-    log.debug("Single-unit errors after omission filtering: %d", len(errors))
+    log.debug("Slang errors after omission filtering: %d", len(errors))
     return errors
 
 
@@ -152,13 +70,6 @@ def _unknown_module(item: Diagnostic) -> str | None:
     from pyslang import Diags
 
     return str(item.args[0]) if item.code == Diags.UnknownModule and item.args else None
-
-
-def include_root(manager: SourceManager, buffer: BufferID, name: Path) -> Path | None:
-    path: Path = manager.getFullPath(buffer)
-    # Symlinks and parent traversals can hide the actual lookup directory.
-    size = len(name.parts)
-    return path.parents[size - 1] if path.parts[-size:] == name.parts else None
 
 
 def _omission_manager(driver: Driver, sources: SourceList) -> SourceManager:
@@ -393,130 +304,3 @@ class CompiledInputs:
             manager.getLineNumber(original),
             expansion=_macro_trace(manager, location),
         )
-
-
-def _resolve_files(files: tuple[Path, ...]) -> tuple[Path, ...]:
-    """Resolve each ordinary file's parent only once per compilation."""
-    directories = {parent: parent.resolve() for parent in {path.parent for path in files}}
-    return tuple(
-        path.resolve() if path.is_symlink() else directories[path.parent] / path.name
-        for path in files
-    )
-
-
-def require_top(sources: SourceList) -> None:
-    """Prevent Slang from selecting all uninstantiated modules as implicit roots."""
-    if not sources.tops:
-        raise InvalidPackage(
-            f"RTL validation requires a top for target {sources.target!r}. "
-            "Pass TOP to slang or set tops for this target in sources.yaml."
-        )
-
-
-def has_inputs(sources: SourceList) -> bool:
-    """Allow empty library components, but require a design file for a selected top."""
-    if sources._has_selected_tops and not sources._analysis_files:
-        if sources.blackbox_files:
-            raise InvalidPackage("PySlang requires a top outside blackbox File Sets")
-        if sources.encrypted_files:
-            raise InvalidPackage("PySlang requires an unencrypted RTL source for the selected top")
-        raise InvalidPackage(
-            f"No RTL inputs for target {sources.target!r}. A top requires HDL sources in add. "
-            "Use vlibs only for instance lookup."
-        )
-    return bool(sources._analysis_files)
-
-
-def _fixed_libraries(previous: CompiledInputs) -> bool:
-    """Repeat Slang lookup for -y directories and files shared by add and -v."""
-    libraries = previous.sources._analysis_vlibs
-    if not libraries:
-        return True
-    if any(path.is_dir() for path in libraries):
-        return False
-    units = sum(1 for tree in previous.model.getSyntaxTrees() if tree.isLibraryUnit)
-    return units == len(libraries)
-
-
-def compile_sources(sources: SourceList, previous: CompiledInputs | None = None) -> CompiledInputs:
-    """Compile a list or recheck the same inputs after a package move."""
-    reuse = previous is not None and sources.single_unit and _fixed_libraries(previous)
-    with section(
-        log,
-        "Compile inputs: files=%d reuse buffers=%s vlibs=%d",
-        len(sources._analysis_files),
-        reuse,
-        len(sources._analysis_vlibs),
-    ):
-        if reuse and previous is not None:
-            compiled = _reparse(previous, sources)
-        else:
-            files = _resolve_files(sources._analysis_files)
-            owners = dict(zip(files, sources._analysis_files, strict=True))
-            driver = _parse_sources(_arguments(sources, files))
-            check_parse_limit(driver.syntaxTrees, driver.sourceManager, sources)
-            compiled = CompiledInputs(
-                driver,
-                driver.createCompilation(),
-                owners,
-                driver.sourceManager.getAllBuffers(),
-                sources,
-            )
-        if not sources.slang.local_only and log.isEnabledFor(logging.DEBUG):
-            errors, _ = compiled.split_diagnostics(compiled.model.getParseDiagnostics())
-            if errors:
-                debug.diagnostics(compiled.driver, errors)
-    return compiled
-
-
-def _cached_buffers(previous: CompiledInputs, files: tuple[Path, ...]) -> list[SourceBuffer]:
-    resolved = previous.resolved_files
-    manager = previous.driver.sourceManager
-    # Paths already loaded are canonical cache keys. Only skip canonicalization
-    # for these lookups, never for new headers or for relative includes.
-    manager.setDisableProximatePaths(True)
-    try:
-        return [
-            manager.readSource(str(resolved[path] if path in resolved else path.resolve()))
-            for path in files
-        ]
-    except OSError as error:
-        raise InvalidPackage(f"Cannot read single-unit source: {error}") from error
-    finally:
-        manager.setDisableProximatePaths(False)
-
-
-def _library_buffers(previous: CompiledInputs) -> Iterator[BufferID]:
-    """Retain include events rooted in the reused -v units only."""
-    from pyslang import BufferKind
-
-    manager = previous.driver.sourceManager
-    for buffer in previous.buffers:
-        root = buffer
-        while site := manager.getIncludedFrom(root):
-            root = manager.getFileLoc(site).buffer
-        if manager.getBufferKind(root) == BufferKind.LibraryFile:
-            yield buffer
-
-
-def _reparse(previous: CompiledInputs, sources: SourceList) -> CompiledInputs:
-    """Reuse Slang's file contents but give the new order fresh locations and macro state."""
-    from pyslang.ast import Compilation
-    from pyslang.syntax import SyntaxTree
-
-    libraries = [item for item in previous.model.getSyntaxTrees() if item.isLibraryUnit]
-    driver = previous.driver
-    manager = driver.sourceManager
-    start = len(manager.getAllBuffers())
-    inputs = _cached_buffers(previous, sources._analysis_files)
-    options = driver.createOptionBag()
-    tree = SyntaxTree.fromBuffers(inputs, manager, options)
-    # Explicit -v files are separate units with independent preprocessor state.
-    check_parse_limit((*libraries, tree), manager, sources)
-    model = Compilation(options)
-    for library in libraries:
-        model.addSyntaxTree(library)
-    model.addSyntaxTree(tree)
-    buffers = list(_library_buffers(previous)) if libraries else []
-    buffers.extend(manager.getAllBuffers()[start:])
-    return CompiledInputs(driver, model, previous.owners, buffers, sources)

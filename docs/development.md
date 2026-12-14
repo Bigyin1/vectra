@@ -90,6 +90,27 @@ contents in the Git-ignored `rtl-corpus/` directory. The regular test suite
 excludes the `rtl_corpus` marker. To use checkouts in another directory, set
 `VECTRA_RTL_CORPUS_DIR` to that directory.
 
+## RTL code map
+
+Flow authors use `vectra.api.rtl` to collect a `SourceList` and
+`vectra.api.slang` to sort packages or check a design in either compilation
+mode. The [compilation guide](single-unit.md) shows both calls.
+
+Inside `vectra._internal.rtl`, follow the inputs through these modules.
+
+- `sources` reads one component's manifest, selects File Set cases and expands
+  paths. Shell completion uses this layer without resolving a Conan graph.
+- `resolution` selects dependency targets, runs component hooks and merges
+  sources in dependency order. The shared `model` module holds the tool inputs
+  and the original File Set boundaries.
+- `slang.pipeline` prepares inputs for a tool or checks a design. The driver
+  loads sources and reuses buffers after package moves. Compilation queries
+  supply active declarations, ownership and diagnostics.
+
+The `slang` CLI resolves raw inputs once and checks them with the configured
+package ordering. The CLI writes the YAML report. The Python API returns
+diagnostics in memory.
+
 ## Source schema
 
 Regenerate the editor schema after changing the `sources.yaml` model.
@@ -99,7 +120,7 @@ uv run --frozen python - <<'PY'
 import json
 from pathlib import Path
 
-from vectra._internal.rtl.manifest import SourcesManifest
+from vectra._internal.rtl.sources.manifest import SourcesManifest
 
 schema = json.dumps(SourcesManifest.model_json_schema(), indent=2)
 Path("schemas/sources.schema.json").write_text(schema + "\n", encoding="utf-8")

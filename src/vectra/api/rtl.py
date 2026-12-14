@@ -172,7 +172,7 @@ def _prepared_sources(  # noqa: PLR0913 - Same options for local recipes and rel
     lockfile: Path | None = None,
 ) -> SourceList:
     from .._internal.rtl.resolution.resolver import resolve_sources
-    from .single_unit import _prepare_inputs
+    from .._internal.rtl.slang.pipeline import prepare_inputs
 
     with _source_options(config) as settings:
         sources = resolve_sources(
@@ -185,7 +185,7 @@ def _prepared_sources(  # noqa: PLR0913 - Same options for local recipes and rel
             config=settings,
             lockfile=lockfile,
         )
-        return _prepare_inputs(sources, sort_packages=settings.sort_packages)
+        return prepare_inputs(sources, sort_packages=settings.sort_packages)
 
 
 def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.

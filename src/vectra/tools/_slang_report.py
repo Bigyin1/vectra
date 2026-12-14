@@ -3,11 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
-from contextlib import AbstractContextManager, contextmanager
-from contextvars import ContextVar
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from dataclasses import asdict
 from itertools import islice
 from time import perf_counter
 from typing import TYPE_CHECKING
@@ -15,60 +11,19 @@ from uuid import uuid4
 
 import yaml  # type: ignore[import-untyped]
 
-from ...api.config import LogLevel
-from ...api.errors import CatalogError
-from ..timing import measure
-from .single_unit import debug
-from .single_unit.diagnostics import SlangReport
+from .._internal.rtl.slang import debug
+from .._internal.rtl.slang.diagnostics import SlangReport
+from .._internal.rtl.slang.timing import SlangRun, utc_now
+from ..api.config import LogLevel
+from ..api.errors import CatalogError
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from ...api.config import VectraConfig
-    from .model import SourceList
-    from .single_unit.compiler import CompiledInputs
-
-
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="milliseconds")
-
-
-@dataclass
-class SlangRun:
-    """CLI-only evidence for a single report."""
-
-    compiled: CompiledInputs | None = None
-    inputs: SourceList | None = None
-    output: SourceList | None = None
-    suppressed: dict[str, str] = field(default_factory=dict)
-    started_at: str = field(default_factory=_utc_now)
-    start: float = field(default_factory=perf_counter)
-    timings: dict[str, float] = field(default_factory=dict)
-
+    from .._internal.rtl.model import SourceList
+    from ..api.config import VectraConfig
 
 log = logging.getLogger(__name__)
-_timings: ContextVar[dict[str, float] | None] = ContextVar("rtl_timings", default=None)
-
-
-_PHASES = {
-    "initial_compile": "Parsing RTL with PySlang",
-    "package_order": "Ordering packages",
-    "recompile": "Recompiling reordered inputs",
-    "diagnostics": "Analyzing RTL inputs",
-}
-
-
-def timed(phase: str) -> AbstractContextManager[None]:
-    """Accumulate RTL report timings even for phases with no progress message."""
-    timings = _timings.get()
-    label = _PHASES.get(phase)
-    if timings is None:
-        return measure(label, log)
-
-    def record(elapsed: float) -> None:
-        timings[phase] = timings.get(phase, 0.0) + elapsed
-
-    return measure(label, log, record=record)
 
 
 def _source_groups(inputs: SourceList) -> list[dict[str, object]]:
@@ -151,17 +106,6 @@ def _diagnostic_fields(
     return result
 
 
-@contextmanager
-def slang_run() -> Iterator[SlangRun]:
-    """Collect phase timings only for an explicit CLI invocation."""
-    trace = SlangRun()
-    token = _timings.set(trace.timings)
-    try:
-        yield trace
-    finally:
-        _timings.reset(token)
-
-
 def write_report(path: Path, config: VectraConfig, trace: SlangRun, report: SlangReport) -> None:
     """Write a fresh result for successful and failed checks alike."""
     limit = None if config.log_level == LogLevel.DEBUG else config.diagnostics.max_items
@@ -169,7 +113,7 @@ def write_report(path: Path, config: VectraConfig, trace: SlangRun, report: Slan
         "status": "failed" if report.failed else "passed",
         "run_id": uuid4().hex,
         "started_at": trace.started_at,
-        "generated_at": _utc_now(),
+        "generated_at": utc_now(),
         "elapsed_ms": round((perf_counter() - trace.start) * 1000, 3),
         **_diagnostic_fields(report, warning_limit=limit, pyslang_warnings=config.slang.warnings),
         "auto_incdirs": config.auto_incdirs,

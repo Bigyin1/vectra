@@ -18,7 +18,7 @@ from ...api.records import Ref
 
 if TYPE_CHECKING:
     from ...api.config import SlangOptions
-    from .single_unit.diagnostics import RtlDiagnostic
+    from .slang.diagnostics import RtlDiagnostic
 
 
 class RtlTarget(str, Enum):
@@ -145,7 +145,7 @@ class SourceList:
     ``blackbox_files`` and ``blackbox_vlibs`` skip analysis for leaf models.
     Use ``blackboxes`` for module names
     and case-sensitive glob patterns supplied by the EDA tool.
-    Single-unit resolution records explicit exclusions in ``excluded_files``,
+    RTL resolution records explicit exclusions in ``excluded_files``,
     unselected File Sets, and known black boxes for validation.
     """
 

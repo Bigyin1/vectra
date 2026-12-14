@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from pyslang import Diagnostic
 
     from ..model import SourceList
-    from .compiler import CompiledInputs
+    from .compilation import CompiledInputs
 
 
 Group = Literal["order_errors", "design_errors", "order_warnings", "design_warnings"]

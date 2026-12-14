@@ -7,7 +7,7 @@ import pytest
 
 from tests.rtl_corpus.projects import resolve
 from vectra._internal.rtl.model import SourceOrderBlock
-from vectra.api.single_unit import run_slang, sort_packages
+from vectra.api.slang import run_slang, sort_packages
 
 
 @pytest.fixture(autouse=True)
