@@ -12,6 +12,9 @@ if TYPE_CHECKING:
     from .server import LocalServer
 
 
+__all__ = ["configured_home"]
+
+
 def configured_home(home: Path) -> Path:
     """Prepare an owned cache with a normal default profile and no public remotes."""
     _prepare_home(home)

@@ -160,9 +160,8 @@ def from_conan_reference(value: str) -> Ref:
     return Ref(value.split("%", 1)[0])
 
 
-def binary_recipe(reference: str) -> Ref:
+def binary_recipe(recipe: str, suffix: str) -> Ref:
     """Validate a full binary reference and return the exact owning recipe."""
-    recipe, _, suffix = reference.partition(":")
     package_id, _, revision = suffix.partition("#")
     ref = Ref(recipe)
     if (

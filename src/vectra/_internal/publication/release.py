@@ -8,10 +8,7 @@ from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 from ...api.errors import Conflict, InvalidPackage
-from ...api.records import (
-    Record,
-    Ref,
-)
+from ...api.records import Record, Ref
 from ..conan import registry
 from ..conan.types import NativeGraph
 from ..packages.recipe import StoredRecipe
