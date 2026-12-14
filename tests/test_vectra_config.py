@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 import typer
 import yaml  # type: ignore[import-untyped]
+from rich.text import Text
 from typer.testing import CliRunner
 
 from tests.fixture_git import write_files
@@ -160,7 +161,8 @@ diagnostics: {file_links: false}
     assert "file://" not in result.stderr
     assert result.stderr.count("RTL resolution:") == 1
     assert Path("configured.log").exists() is not override
-    assert Path("explicit.log" if override else "configured.log").read_text() == result.stderr
+    saved = Path("explicit.log" if override else "configured.log").read_text()
+    assert saved == Text.from_ansi(result.stderr).plain
     assert not Path(".vectra/reports").exists()
 
 

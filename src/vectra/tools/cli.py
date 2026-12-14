@@ -11,7 +11,12 @@ from typing import Annotated, TextIO, cast
 import typer
 from rich.console import Console
 
-from .._internal.log_sections import cli_message, diagnostic_settings, log_to_file
+from .._internal.log_sections import (
+    cli_message,
+    diagnostic_settings,
+    log_to_file,
+    strip_ansi_colors,
+)
 from .._internal.rtl.inputs import resolve_sources
 from .._internal.rtl.run_report import slang_run, write_report
 from ..api.catalog import Catalog
@@ -136,7 +141,7 @@ class _DiagnosticLog:
 
     def write(self, text: str) -> int:
         written = self._terminal.write(text)
-        self._log.write(text)
+        self._log.write(strip_ansi_colors(text))
         return written
 
     def flush(self) -> None:
@@ -351,7 +356,11 @@ def add_slang_command(
             except InvalidTop as error:
                 report = error.report
             except (CatalogError, OSError, ValueError, TypeError) as error:
-                report = SlangReport((RtlDiagnostic("order_errors", "InputError", str(error)),))
+                text = str(error)
+                issue = RtlDiagnostic(
+                    "order_errors", "InputError", strip_ansi_colors(text), rendered=text
+                )
+                report = SlangReport((issue,))
         show_check(
             report, single_unit=config.single_unit, verbose=config.log_level == LogLevel.DEBUG
         )

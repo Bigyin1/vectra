@@ -100,6 +100,9 @@ the terminal keeps the usual `path:line:column` format.
 YAML output and native tool diagnostics retain their original format.
 Set `CONAN_LOG_LEVEL=warning` to reduce Conan progress output.
 
+Terminal colors stay in the console. Vectra strips ANSI color codes from log
+files and Slang input errors in YAML.
+
 The log accumulates runs. Find the latest `RTL resolution` or `run_slang` timestamp and
 look under `sort_packages` for the reason behind each move.
 

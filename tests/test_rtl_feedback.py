@@ -7,12 +7,14 @@ import pytest
 import typer
 import yaml  # type: ignore[import-untyped]
 from conan.api.output import ConanOutput  # type: ignore[import-untyped]
+from rich.text import Text
 from typer.testing import CliRunner, Result
 
 from tests.fixture_git import write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
 from vectra._internal.client.output import conan_output
 from vectra.api.catalog import Catalog
+from vectra.api.errors import CatalogError
 from vectra.api.records import Ref
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import (
@@ -111,7 +113,41 @@ def test_conan_url_redaction_in_console_and_log(tmp_path: Path, level: str) -> N
     assert result.exit_code == 0
     assert "Failed https://***@example.test/conan" in result.stderr
     assert "example-secret" not in result.stderr
-    assert log.read_text() == result.stderr
+    assert log.read_text() == Text.from_ansi(result.stderr).plain
+
+
+def test_conan_colors_stay_in_terminal_only(tmp_path: Path) -> None:
+    app = typer.Typer()
+
+    @app.callback()
+    def configure(log: LogFileOption = None) -> None:
+        pass
+
+    def unavailable(_: typer.Context) -> Catalog:
+        with conan_output():
+            ConanOutput(scope="conan").error("Failed to load the graph")
+        raise CatalogError("\x1b[1;31mMissing profile\x1b[0m\nRun conan profile detect")
+
+    add_slang_command(app, catalog_factory=unavailable)
+    recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.feedback/1.0"))
+    log = tmp_path / "vectra.log"
+    report = tmp_path / "slang.yaml"
+    result = CliRunner().invoke(
+        app,
+        ["--log-file", str(log), "slang", "--recipe", str(recipe), "-o", str(report)],
+        env={"CLICOLOR_FORCE": "1"},
+        color=True,
+    )
+    assert result.exit_code == 1
+    assert "\x1b[" in result.stderr.splitlines()[0]
+    assert "Failed to load the graph" in result.stderr
+    saved = log.read_text()
+    assert "\x1b" not in saved
+    assert "conan: ERROR: Failed to load the graph\n" in saved
+    assert "Missing profile" in saved and "Run conan profile detect" in saved
+    data = yaml.safe_load(report.read_text())
+    assert data["order_errors"][0]["message"] == "Missing profile\nRun conan profile detect"
+    assert data["rollup"]["by_cause"][0]["message"] == data["order_errors"][0]["message"]
 
 
 @pytest.mark.parametrize("kind", ["blackbox", "encrypted"])

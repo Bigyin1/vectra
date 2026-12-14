@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -12,6 +13,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from ..api.config import DiagnosticsOptions
 
+_ANSI_COLOR = re.compile(r"\x1b\[[0-9;:]*m")
 _indent = ContextVar("vectra_debug_indent", default="")
 _settings: ContextVar[DiagnosticsOptions | None] = ContextVar("diagnostics", default=None)
 _log_path: ContextVar[Path | None] = ContextVar("log_path", default=None)
@@ -52,9 +54,14 @@ def display_errors(design: tuple[str, ...], order: tuple[str, ...]) -> str:
     return "\n".join(messages)
 
 
+def strip_ansi_colors(text: str) -> str:
+    """Remove terminal styling without changing indentation, line breaks or file links."""
+    return _ANSI_COLOR.sub("", text)
+
+
 class _LogFormatter(logging.Formatter):
     def format(self, record: logging.LogRecord) -> str:
-        return cli_message(super().format(record))
+        return strip_ansi_colors(cli_message(super().format(record)))
 
 
 @contextmanager

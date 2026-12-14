@@ -621,11 +621,14 @@ def test_cli_appends_progress_and_errors_to_the_log_file(
     log.write_text(previous, encoding="utf-8")
     args = ["--conan-home", str(home), "--log-level", "status", "--log-file", str(log)]
     runner = CliRunner()
-    result = runner.invoke(stub_clis["rtl"], [*args, "lock", str(recipe)])
+    result = runner.invoke(
+        stub_clis["rtl"], [*args, "lock", str(recipe)], env={"CLICOLOR_FORCE": "1"}, color=True
+    )
     assert result.exit_code == 0, (result.output, result.exception)
     assert result.stdout == f"{recipe.with_name('conan.lock')}\n"
     assert "Computing dependency graph" in result.stderr
-    assert log.read_text(encoding="utf-8") == previous + result.stderr
+    assert "\x1b[" in result.stderr
+    assert log.read_text(encoding="utf-8") == previous + Text.from_ansi(result.stderr).plain
 
     failed = runner.invoke(
         stub_clis["rtl"],
@@ -635,7 +638,10 @@ def test_cli_appends_progress_and_errors_to_the_log_file(
     assert failed.exit_code == 1, (failed.output, failed.exception)
     assert failed.stdout == ""
     assert "default build profile" in failed.stderr
-    assert log.read_text(encoding="utf-8") == previous + result.stderr + failed.stderr
+    assert (
+        log.read_text(encoding="utf-8")
+        == previous + Text.from_ansi(result.stderr + failed.stderr).plain
+    )
 
 
 @pytest.mark.parametrize("level", ["quiet", "status", "debug"])
