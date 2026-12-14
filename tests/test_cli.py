@@ -112,7 +112,8 @@ def test_flow_timer_reports_stopped_stage_and_preserves_error(
 def test_flow_reports_invalid_vectra_configuration(
     tmp_path: Path, contents: str, message: str
 ) -> None:
-    app = typer.Typer(no_args_is_help=True)
+    # Rich can wrap a long temporary path in the middle of the filename.
+    app = typer.Typer(no_args_is_help=True, rich_markup_mode=None)
 
     @app.callback()
     def configure(_config: ConfigOption = None) -> None:
@@ -128,7 +129,7 @@ def test_flow_reports_invalid_vectra_configuration(
     result = runner.invoke(app, ["--config", str(config), "lint"])
 
     assert result.exit_code == 2, result.output
-    assert config.name in result.stderr
+    assert str(config) in result.stderr
     assert message in result.stderr
 
 
