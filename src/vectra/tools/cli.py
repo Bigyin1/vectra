@@ -344,13 +344,13 @@ def add_slang_command(
                 catalog = catalog_factory(ctx)
                 recipe = _rtl_recipe(catalog, path)
                 trace.inputs = resolve_sources(
-                    recipe._resolve(catalog),
+                    catalog,
+                    recipe,
                     top,
                     target,
-                    context_factory(ctx),
+                    context=context_factory(ctx),
                     exclude_macros=exclude_macros,
                     config=config,
-                    recipe=recipe,
                 )
                 report = _run_slang(trace.inputs, sort_packages=config.sort_packages, trace=trace)
             except InvalidTop as error:

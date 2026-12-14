@@ -6,7 +6,7 @@ from collections.abc import Mapping
 
 from ...api.errors import InvalidPackage
 from ...api.records import ComponentKind, Record
-from ...api.rtl import RtlMetadata
+from .model import RtlMetadata
 from .sources.paths import PACKAGED_SOURCES_MANIFEST
 
 

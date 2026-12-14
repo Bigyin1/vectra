@@ -8,15 +8,15 @@ from collections.abc import Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from ....api._rtl_configuration import RtlTarget
 from ....api.errors import InvalidPackage
 from ....api.records import Record, Ref
-from ....api.rtl import (
-    _TargetOverride,
-)
 from ...dependency_graph import Graph
 from ...log_sections import section
 from ..metadata import has_rtl_inputs, is_macro_primary
+from ..model import (
+    RtlTarget,
+    TargetOverride,
+)
 from ..sources.manifest import SelectedTarget
 from .component import ComponentSources, declared_sources, working_sources
 
@@ -124,7 +124,7 @@ def _requested_sources(
         return selected
     local_target = selected.configuration.name
     overrides = tuple(
-        _TargetOverride(str(record.ref), str(ref), value, target, local_target)
+        TargetOverride(str(record.ref), str(ref), value, target, local_target)
         for ref, value in conflicts
     )
     for item in overrides:

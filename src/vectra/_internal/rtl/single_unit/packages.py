@@ -33,7 +33,7 @@ if TYPE_CHECKING:
         SyntaxNode,
     )
 
-    from ....api.rtl import SourceList
+    from ..model import SourceList
     from .compiler import CompiledInputs, InputLocation
 
 

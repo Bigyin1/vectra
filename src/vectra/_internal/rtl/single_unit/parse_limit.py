@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from pyslang import BufferID, Diagnostic, SourceManager
     from pyslang.syntax import SyntaxTree
 
-    from ....api.rtl import SourceList
+    from ..model import SourceList
 
 _LIMIT = 50
 # Three wrapped lines or one long run. This is a hint, never a decryption attempt.

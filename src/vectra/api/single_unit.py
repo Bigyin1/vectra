@@ -6,6 +6,7 @@ import logging
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+from .._internal.rtl.model import SourceList, SourceOrderBlock
 from .._internal.rtl.run_report import SlangRun, timed
 from .._internal.rtl.single_unit import debug
 from .._internal.rtl.single_unit.compiler import (
@@ -16,7 +17,6 @@ from .._internal.rtl.single_unit.compiler import (
 )
 from .._internal.rtl.single_unit.diagnostics import RtlDiagnostic, SlangReport
 from .._internal.rtl.single_unit.parse_limit import ParseErrorLimit
-from .rtl import SourceList, SourceOrderBlock
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -32,7 +32,9 @@ def sort_packages(sources: SourceList) -> SourceList:
     Unrelated compiler errors do not block sorting.
     Keep the relative order of non-package files and include directories.
     """
-    if sources._top_scopes and all(len(group.files) <= 1 for group in sources._order):
+    if sources._layout.top_scopes and all(
+        len(group.files) <= 1 for group in sources._layout.groups
+    ):
         # A prepared list with singleton File Sets already has its active packages and tops.
         return sources
     return _prepare_inputs(sources, sort_packages=True)
@@ -40,7 +42,7 @@ def sort_packages(sources: SourceList) -> SourceList:
 
 def _sortable_groups(sources: SourceList) -> dict[Path, int]:
     """Map files to their File Set, skipping groups that cannot change."""
-    groups = sources._order or (SourceOrderBlock(sources.files),)
+    groups = sources._layout.groups or (SourceOrderBlock(sources.files),)
     sortable = {}
     for index, group in enumerate(groups):
         if len(group.files) > 1:

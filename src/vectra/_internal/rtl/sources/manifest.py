@@ -14,10 +14,10 @@ import yaml  # type: ignore[import-untyped]
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from typing_extensions import Self
 
-from ....api._rtl_configuration import RtlTarget
 from ....api.errors import InvalidPackage
 from ...log_sections import source_location
 from ...yaml import UniqueKeyLoader
+from ..model import RtlTarget
 from .fileset import FileSet, Name, TopName
 from .paths import ENVIRONMENT_NAME, HDL_SUFFIXES, SOURCES_MANIFEST, SourcePaths, available_matches
 

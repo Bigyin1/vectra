@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from tests.rtl_corpus.projects import resolve
-from vectra.api.rtl import SourceOrderBlock
+from vectra._internal.rtl.model import SourceOrderBlock
 from vectra.api.single_unit import run_slang, sort_packages
 
 
@@ -84,7 +84,7 @@ def test_package_sort_preserves_libraries_and_omissions(tmp_path: Path) -> None:
     manual = inputs
     assert len(manual.vlibs) == 2
     assert sort_packages(manual) == manual
-    selected = sort_packages(replace(manual, _omitted_filesets=()))
+    selected = sort_packages(replace(manual, _layout=replace(manual._layout, omitted_filesets=())))
     assert "delay_model" in run_slang(selected).diagnostics[0]
 
 
@@ -110,14 +110,17 @@ def test_package_sort_respects_component_boundaries(tmp_path: Path) -> None:
         SourceOrderBlock((p1, p2)),
         SourceOrderBlock((top, p0)),
     )
-    mixed = replace(inputs, files=(p1, p2, top, p0), _order=blocks)
+    mixed = replace(inputs, files=(p1, p2, top, p0), _layout=replace(inputs._layout, groups=blocks))
     assert sort_packages(mixed).files == (p2, p1, p0, top)
 
     invalid = replace(
         inputs,
-        _order=(
-            SourceOrderBlock((top, p0)),
-            SourceOrderBlock((p1, p2)),
+        _layout=replace(
+            inputs._layout,
+            groups=(
+                SourceOrderBlock((top, p0)),
+                SourceOrderBlock((p1, p2)),
+            ),
         ),
     )
     # Even an incorrect split must keep both groups in the declared order.
@@ -160,7 +163,7 @@ def test_inactive_package_name_and_class_scope_do_not_constrain_order(tmp_path: 
 
 
 def test_sparse_pipeline_keeps_symlink_paths_and_macro_precedence(tmp_path: Path) -> None:
-    from vectra.api.rtl import SourceOrderBlock
+    from vectra._internal.rtl.model import SourceLayout, SourceOrderBlock
 
     inputs = resolve(tmp_path, "soft-unit", "typed", size=8)
     directory = tmp_path / "links"
@@ -174,7 +177,7 @@ def test_sparse_pipeline_keeps_symlink_paths_and_macro_precedence(tmp_path: Path
         inputs,
         files=links,
         package_files=(alias / "word_pkg.sv",),
-        _order=(SourceOrderBlock(links[:1]), SourceOrderBlock(links[1:])),
+        _layout=SourceLayout(groups=(SourceOrderBlock(links[:1]), SourceOrderBlock(links[1:]))),
     )
     ordered = sort_packages(linked)
     assert ordered.files[0] == alias / "reset.svh"

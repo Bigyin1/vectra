@@ -11,8 +11,8 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 from typing_extensions import Self
 
-from ....api._rtl_configuration import BuildContext
 from ....api.errors import InvalidPackage
+from ..model import BuildContext
 from .paths import SourcePaths, available_matches, filtered_paths, source_candidates
 
 Name = Annotated[str, StringConstraints(min_length=1)]

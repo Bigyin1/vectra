@@ -39,7 +39,9 @@ def test_debug_explains_library_and_model_decisions(
     caplog.clear()
     assert not run_slang(replace(ordered, blackboxes=("delay_model",))).diagnostics
     assert "Blackboxed: 1 [delay_model]" in caplog.text
-    assert run_slang(replace(ordered, _omitted_filesets=())).diagnostics
+    assert run_slang(
+        replace(ordered, _layout=replace(ordered._layout, omitted_filesets=()))
+    ).diagnostics
     assert "Unresolved: 1 [delay_model]" in caplog.text
 
 

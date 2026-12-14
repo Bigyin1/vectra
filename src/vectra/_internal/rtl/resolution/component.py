@@ -10,20 +10,21 @@ from pathlib import Path
 from subprocess import SubprocessError
 from typing import TYPE_CHECKING
 
-from ....api._rtl_configuration import BuildContext
 from ....api.config import CONFIG_FILENAME, _dependency_auto_incdirs
 from ....api.errors import InvalidPackage
 from ....api.recipes import RtlRecipe
 from ....api.records import Record, Ref
-from ....api.rtl import (
-    SourceList,
-    SourceOrderBlock,
-    _OmittedFileset,
-    _TargetOverride,
-)
 from ...dependency_graph import Graph
 from ...log_sections import section, source_location
 from ..metadata import is_macro_primary, is_rtl_model_package, read_rtl_metadata
+from ..model import (
+    BuildContext,
+    OmittedFileset,
+    SourceLayout,
+    SourceList,
+    SourceOrderBlock,
+    TargetOverride,
+)
 from ..sources.fileset import FileInputs, FileSet, resolve_fileset, unselected_inputs
 from ..sources.manifest import SelectedTarget, SourcesManifest
 from ..sources.paths import HDL_SUFFIXES, PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST, SourcePaths
@@ -98,7 +99,7 @@ class ComponentSources:
     models: tuple[Path, ...]
     recipe: RtlRecipe | None
     fixed_top: str | None = None
-    overrides: tuple[_TargetOverride, ...] = ()
+    overrides: tuple[TargetOverride, ...] = ()
     auto_incdirs: bool | None = None
 
     @cached_property
@@ -159,12 +160,14 @@ class ComponentSources:
             blackbox_vlibs=tuple(dict.fromkeys(p for item in leaf for p in item.vlibs)),
             blackboxes=tuple(dict.fromkeys(n for item in inputs.values() for n in item.modules)),
             excluded_files=tuple(path for item in inputs.values() for path in item.excluded_files),
-            _order=tuple(
-                SourceOrderBlock(item.files, ref, self.configuration.name, name, item.add)
-                for name, item in inputs.items()
-                if item.files
+            _layout=SourceLayout(
+                groups=tuple(
+                    SourceOrderBlock(item.files, ref, self.configuration.name, name, item.add)
+                    for name, item in inputs.items()
+                    if item.files
+                ),
+                omitted_filesets=tuple(self._unselected_filesets(paths, ref, options, context)),
             ),
-            _omitted_filesets=tuple(self._unselected_filesets(paths, ref, options, context)),
         )
 
     def _inputs(
@@ -195,12 +198,12 @@ class ComponentSources:
 
     def _unselected_filesets(
         self, paths: SourcePaths, ref: Ref, options: Mapping[str, str], context: BuildContext
-    ) -> Iterable[_OmittedFileset]:
+    ) -> Iterable[OmittedFileset]:
         selected = frozenset(self.configuration.filesets)
         for name, definition in self.manifest.filesets.items():
             if name not in selected and not definition.skip_pyslang:
                 cases = definition.selected(options, context, name, required=False)
-                yield _OmittedFileset(
+                yield OmittedFileset(
                     ref, name, partial(unselected_inputs, paths, definition, cases)
                 )
 

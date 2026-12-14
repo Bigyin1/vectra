@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from pyslang.driver import Driver
     from pyslang.syntax import IncludeMetadata
 
-    from ....api.rtl import SourceList, _OmittedFileset
+    from ..model import OmittedFileset, SourceList
     from .compiler import CompiledInputs
 
 log = logging.getLogger("vectra.api.single_unit")
@@ -98,7 +98,7 @@ def _inputs(sources: SourceList) -> None:
         listing("Explicit exclusions", sources.excluded_files)
         listing(
             "Omitted File Sets",
-            [f"{item.component}/{item.name}" for item in sources._omitted_filesets],
+            [f"{item.component}/{item.name}" for item in sources._layout.omitted_filesets],
         )
         log.debug(
             "Define names=%s blackboxes=%s",
@@ -123,7 +123,7 @@ def diagnostics(driver: Driver, errors: list[Diagnostic]) -> None:
 
 
 def unknown_modules(
-    missing: set[str], blackboxes: set[str], omitted: dict[str, _OmittedFileset], target: str
+    missing: set[str], blackboxes: set[str], omitted: dict[str, OmittedFileset], target: str
 ) -> None:
     with section(log, "Unknown modules: %d", len(missing)):
         log.debug("Blackboxed: %s", preview(sorted(missing & blackboxes)))

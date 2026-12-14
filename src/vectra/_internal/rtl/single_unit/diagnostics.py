@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
     from pyslang import Diagnostic
 
-    from ....api.rtl import SourceList
+    from ..model import SourceList
     from .compiler import CompiledInputs
 
 
@@ -63,10 +63,12 @@ class Ownership:
 
     def __init__(self, sources: SourceList) -> None:
         self.root = next(
-            (scope.component for scope in sources._top_scopes if scope.tops is None), None
+            (scope.component for scope in sources._layout.top_scopes if scope.tops is None), None
         )
-        self.files = {path: block.component for block in sources._order for path in block.files}
-        self.libraries = {path.resolve(): ref for path, ref in sources._library_owners}
+        self.files = {
+            path: block.component for block in sources._layout.groups for path in block.files
+        }
+        self.libraries = {path.resolve(): ref for path, ref in sources._layout.library_owners}
 
     def lookup(self, path: Path) -> tuple[str | None, Origin]:
         ref = self.files.get(path) or self.libraries.get(path) or self.libraries.get(path.parent)

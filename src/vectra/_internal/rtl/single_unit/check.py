@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 
     from pyslang import Diagnostic, SourceLocation
 
-    from ....api.rtl import SourceList
+    from ..model import SourceList
     from .compiler import CompiledInputs, InputLocation
 
 
@@ -175,10 +175,10 @@ def _owns_declaration(local: set[Path], owners: set[Path] | None) -> bool:
 
 def top_errors(compiled: CompiledInputs, *, strict: bool) -> tuple[RtlDiagnostic, ...]:
     """Check active local declarations. Only explicit checks require elaborated roots."""
-    from ....api.rtl import _TopScope
+    from ..model import TopScope
 
     sources = compiled.sources
-    scopes = sources._top_scopes or (_TopScope(None, sources.target, sources.files),)
+    scopes = sources._layout.top_scopes or (TopScope(None, sources.target, sources.files),)
     requested = set(sources.tops)
     for scope in scopes:
         requested.update(scope.tops or ())

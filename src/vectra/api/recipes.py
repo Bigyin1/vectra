@@ -13,9 +13,9 @@ from conan.tools.scm import Git  # type: ignore[import-untyped]
 
 from .._internal.dependency_graph import Graph
 from .._internal.publication import PackageInput, publication_for, publish
+from .._internal.rtl.model import RtlTarget
 from .._internal.rtl.sources.manifest import SourcesManifest
 from .._internal.rtl.sources.paths import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
-from ._rtl_configuration import RtlTarget
 from .config import CONFIG_FILENAME
 from .errors import InvalidPackage
 from .records import JSON, ComponentKind, Record, Ref

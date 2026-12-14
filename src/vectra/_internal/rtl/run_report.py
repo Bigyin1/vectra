@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from ...api.config import VectraConfig
-    from ...api.rtl import SourceList
+    from .model import SourceList
     from .single_unit.compiler import CompiledInputs
 
 
@@ -80,7 +80,7 @@ def _source_groups(inputs: SourceList) -> list[dict[str, object]]:
             "add": list(block.add),
             "files": list(map(str, block.files)),
         }
-        for block in inputs._order
+        for block in inputs._layout.groups
     ]
 
 
@@ -90,8 +90,8 @@ def _details(inputs: SourceList, trace: SlangRun, limit: int | None) -> dict[str
         "tops": list(inputs.tops),
         "incdirs": list(map(str, inputs.incdirs)),
         "vlibs": list(map(str, inputs.vlibs)),
-        "target_overrides": [asdict(item) for item in inputs._target_overrides],
-        "auto_incdirs_overrides": dict(inputs._auto_incdirs_overrides),
+        "target_overrides": [asdict(item) for item in inputs._layout.target_overrides],
+        "auto_incdirs_overrides": dict(inputs._layout.auto_incdirs_overrides),
         "timings_ms": {name: round(ms, 3) for name, ms in trace.timings.items()},
         "context": dict(inputs.context),
         "timescale": inputs.slang.timescale,

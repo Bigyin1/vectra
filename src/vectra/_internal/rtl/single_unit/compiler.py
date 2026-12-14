@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from pyslang.driver import Driver
     from pyslang.syntax import SyntaxNode, SyntaxTree
 
-    from ....api.rtl import SourceList, _OmittedFileset
+    from ..model import OmittedFileset, SourceList
 
 
 log = logging.getLogger("vectra.api.single_unit")
@@ -177,8 +177,8 @@ def _omission_manager(driver: Driver, sources: SourceList) -> SourceManager:
 
 def _omitted_inputs(
     driver: Driver, sources: SourceList, missing: set[str]
-) -> dict[str, _OmittedFileset]:
-    if not missing or not sources._omitted_filesets:
+) -> dict[str, OmittedFileset]:
+    if not missing or not sources._layout.omitted_filesets:
         return {}
 
     manager = _omission_manager(driver, sources)
@@ -196,11 +196,11 @@ def _omitted_inputs(
 
 def _find_omissions(
     sources: SourceList, missing: set[str], manager: SourceManager, options: Bag
-) -> dict[str, _OmittedFileset]:
-    result: dict[str, _OmittedFileset] = {}
+) -> dict[str, OmittedFileset]:
+    result: dict[str, OmittedFileset] = {}
     libraries = set(sources.vlibs)
     seen = {*sources.files, *libraries, *sources.excluded_files}
-    for fileset in sources._omitted_filesets:
+    for fileset in sources._layout.omitted_filesets:
         pending = set(fileset.files) - seen
         candidates = (
             path
@@ -370,7 +370,7 @@ class CompiledInputs:
         return self.sources._matched_blackboxes(self.missing)
 
     @cached_property
-    def omitted(self) -> dict[str, _OmittedFileset]:
+    def omitted(self) -> dict[str, OmittedFileset]:
         return _omitted_inputs(self.driver, self.sources, self.missing - self.blackboxed)
 
     def location(self, location: SourceLocation) -> InputLocation | None:

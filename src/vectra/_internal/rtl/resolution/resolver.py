@@ -12,20 +12,22 @@ from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING
 
-from ....api._rtl_configuration import BuildContext
 from ....api.records import Ref
-from ....api.rtl import (
-    SourceList,
-    SourceOrderBlock,
-    _TopScope,
-)
 from ...dependency_graph import Graph
 from ...log_sections import section
 from ..metadata import read_rtl_metadata
+from ..model import (
+    BuildContext,
+    SourceLayout,
+    SourceList,
+    SourceOrderBlock,
+    TopScope,
+)
 from .component import ComponentSources
 from .targets import select_components
 
 if TYPE_CHECKING:
+    from ....api.catalog import Catalog
     from ....api.config import VectraConfig
     from ....api.recipes import PackageRecipe
 
@@ -33,28 +35,37 @@ log = logging.getLogger(__name__)
 
 
 def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
-    graph: Graph,
+    catalog: Catalog,
+    project: PackageRecipe | Ref,
     top: str | None,
     target: str | None,
-    context: BuildContext,
     *,
+    context: BuildContext,
     exclude_macros: bool,
     config: VectraConfig,
-    recipe: PackageRecipe | None = None,
+    lockfile: Path | None = None,
 ) -> SourceList:
+    """Resolve raw inputs once, before tool preparation or a full Slang check."""
     started = perf_counter()
+    if isinstance(project, Ref):
+        graph = Graph(catalog, project, lockfile=lockfile)
+        recipe = None
+    else:
+        recipe = project
+        graph = recipe._resolve(catalog)
     log.debug("RTL build context for %s: %s", graph.root_ref, dict(context))
     with section(log, "Resolve RTL components for %s", graph.root_ref):
         selections, macros = select_components(
             graph, target, top, recipe=recipe, exclude_macros=exclude_macros
         )
-        include_cwd = config.tool_cwd.resolve() if config.tool_cwd is not None else None
-        if include_cwd is not None:
-            log.debug("Header lookup starts at %s, then searches incdirs", include_cwd)
         blocks = _resolve_components(graph, selections, context)
-        discovered = _discover_incdirs(selections, default=config.auto_incdirs)
         sources = _merge_sources(
-            graph.root_ref, blocks, macros, discovered=discovered, include_cwd=include_cwd
+            graph.root_ref,
+            blocks,
+            macros,
+            config=config,
+            selections=selections,
+            macro_names=_macro_blackboxes(graph, macros) if exclude_macros else (),
         )
     log.info(
         "Collected RTL inputs (files=%d, include directories=%d, Verilog libraries=%d) in %.1f ms",
@@ -65,29 +76,7 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     )
     if sources.tops:
         log.info("Selected RTL tops: %s", ", ".join(sources.tops))
-    blackboxes = sources.blackboxes
-    if exclude_macros:
-        blackboxes = tuple(dict.fromkeys((*blackboxes, *_macro_blackboxes(graph, macros))))
-    return replace(
-        sources,
-        blackboxes=blackboxes,
-        _auto_incdirs_overrides={
-            str(ref): selection.auto_incdirs
-            for ref, selection in selections.items()
-            if selection.auto_incdirs is not None and selection.auto_incdirs != config.auto_incdirs
-        },
-        _omission_guards=tuple(
-            partial(item.manifest.skipped_omission_roots, item.paths, item.configuration.filesets)
-            for item in selections.values()
-            if sources._omitted_filesets
-            and any(f.skip_pyslang for f in item.manifest.filesets.values())
-        ),
-        slang=config.slang,
-        single_unit=config.single_unit,
-        _target_overrides=tuple(
-            item for selection in selections.values() for item in selection.overrides
-        ),
-    )
+    return sources
 
 
 def _resolve_components(
@@ -150,15 +139,21 @@ def _dependency_tops(block: SourceList) -> tuple[str, ...]:
     return tuple(name for name in block.tops if name not in hidden)
 
 
-def _merge_sources(
+def _merge_sources(  # noqa: PLR0913 - Component inputs, macro references and tool settings.
     root: Ref,
     resolved: Mapping[Ref, SourceList],
     macros: tuple[Ref, ...],
     *,
-    discovered: Iterable[Path],
-    include_cwd: Path | None,
+    selections: Mapping[Ref, ComponentSources],
+    config: VectraConfig,
+    macro_names: tuple[str, ...],
 ) -> SourceList:
     blocks = resolved.values()
+    discovered = _discover_incdirs(selections, default=config.auto_incdirs)
+    include_cwd = config.tool_cwd.resolve() if config.tool_cwd is not None else None
+    if include_cwd is not None:
+        log.debug("Header lookup starts at %s, then searches incdirs", include_cwd)
+    blackboxes = (name for block in blocks for name in block.blackboxes)
     # Every explicit search path takes priority over discovered directories.
     explicit = (path for block in blocks for path in block.incdirs)
     files = dict.fromkeys(path for block in blocks for path in block.files)
@@ -184,15 +179,43 @@ def _merge_sources(
         encrypted_vlibs=tuple(dict.fromkeys(p for block in blocks for p in block.encrypted_vlibs)),
         blackbox_files=tuple(dict.fromkeys(p for block in blocks for p in block.blackbox_files)),
         blackbox_vlibs=tuple(dict.fromkeys(p for block in blocks for p in block.blackbox_vlibs)),
-        blackboxes=tuple(dict.fromkeys(name for block in blocks for name in block.blackboxes)),
+        blackboxes=tuple(dict.fromkeys(chain(blackboxes, macro_names))),
         excluded_files=tuple(excluded),
-        _omitted_filesets=tuple(item for block in blocks for item in block._omitted_filesets),
-        _order=_merge_source_order(blocks),
-        _library_owners=tuple(
+        single_unit=config.single_unit,
+        slang=config.slang,
+        _layout=_source_layout(root, resolved, selections, config),
+    )
+
+
+def _source_layout(
+    root: Ref,
+    resolved: Mapping[Ref, SourceList],
+    selections: Mapping[Ref, ComponentSources],
+    config: VectraConfig,
+) -> SourceLayout:
+    blocks = resolved.values()
+    omitted = tuple(item for block in blocks for item in block._layout.omitted_filesets)
+    return SourceLayout(
+        groups=_merge_source_order(blocks),
+        omitted_filesets=omitted,
+        omission_guards=tuple(
+            partial(item.manifest.skipped_omission_roots, item.paths, item.configuration.filesets)
+            for item in selections.values()
+            if omitted and any(f.skip_pyslang for f in item.manifest.filesets.values())
+        ),
+        auto_incdirs_overrides={
+            str(ref): selection.auto_incdirs
+            for ref, selection in selections.items()
+            if selection.auto_incdirs is not None and selection.auto_incdirs != config.auto_incdirs
+        },
+        target_overrides=tuple(
+            item for selection in selections.values() for item in selection.overrides
+        ),
+        library_owners=tuple(
             (path, ref) for ref, block in resolved.items() for path in block.vlibs
         ),
-        _top_scopes=tuple(
-            _TopScope(
+        top_scopes=tuple(
+            TopScope(
                 ref, block.target, block.files, None if ref == root else _dependency_tops(block)
             )
             for ref, block in resolved.items()
@@ -205,7 +228,7 @@ def _merge_source_order(sources: Iterable[SourceList]) -> tuple[SourceOrderBlock
     seen: set[Path] = set()
     order = []
     for component in sources:
-        for block in component._order:
+        for block in component._layout.groups:
             files = tuple(path for path in block.files if path not in seen)
             if files:
                 order.append(block if files == block.files else replace(block, files=files))
