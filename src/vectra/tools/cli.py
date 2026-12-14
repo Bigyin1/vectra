@@ -14,6 +14,7 @@ from ..api.errors import InvalidPackage
 from ..api.recipes import RtlRecipe
 from ..api.rtl import BuildContext, SourceList
 from ._completion import RtlTarget, RtlTop, _empty_build_context, rtl_top_argument
+from ._init import RtlInitContext, initialize_project
 from ._options import (
     ConfigOption,
     LogFileOption,
@@ -37,8 +38,17 @@ _SlangOutput = Annotated[
 ]
 
 
-def add_init_rtl_project_command(app: typer.Typer, *, name: str = "init") -> None:
-    """Register a project initializer on an RTL flow without requiring a Conan profile."""
+def add_init_rtl_project_command(
+    app: typer.Typer,
+    *,
+    name: str = "init",
+    post_init: Callable[[RtlInitContext], None] | None = None,
+) -> None:
+    """Register RTL initialization without requiring a Conan profile.
+
+    Run post_init after the standard files are ready, including on repeat runs.
+    Use created_files to customize new templates without overwriting user edits.
+    """
 
     @app.command(name)
     def init_rtl_project(
@@ -52,11 +62,10 @@ def add_init_rtl_project_command(app: typer.Typer, *, name: str = "init") -> Non
         ] = Path("."),
     ) -> None:
         """Create an RTL recipe, source manifest and project settings."""
-        from ._init import initialize_project
-
         with command_errors():
-            for message in initialize_project(project_dir.resolve(), package, version):
-                typer.echo(message)
+            project = initialize_project(project_dir.resolve(), package, version)
+            if post_init is not None:
+                post_init(project)
             typer.echo(
                 "Next, review the files and run the flow's lock command in the project directory."
             )
@@ -155,6 +164,7 @@ __all__ = [
     "LogFileOption",
     "LogLevelOption",
     "RecipeOption",
+    "RtlInitContext",
     "RtlTarget",
     "RtlTop",
     "add_init_rtl_project_command",
