@@ -98,6 +98,7 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
         _skipped_omission_roots=_skipped_omission_roots(sources, selections),
         timescale=config.timescale,
         single_unit=config.single_unit,
+        pyslang_warnings=config.diagnostics.pyslang_warnings,
         _target_overrides=tuple(
             item for selection in selections.values() for item in selection.overrides
         ),

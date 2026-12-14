@@ -131,6 +131,12 @@ must precede a file that imports `defs::*` or uses `defs::word_t`, even when
 PySlang accepts the reverse order. The command shows both locations and
 groups file-order and input problems separately from design diagnostics.
 
+Vectra passes `-Wnone` to PySlang by default. Slang can still create raw
+diagnostics internally. Vectra skips formatting compiler warnings and
+keeps its own package ordering advice. Set `diagnostics.pyslang_warnings: true`
+in `vectra.yaml` or pass `pyslang_warnings=True` to `SourceList` to include
+compiler warnings.
+
 In Python, `report = validate_single_unit(inputs)` checks the supplied order.
 Missing or invalid roots raise `InvalidPackage` before design diagnostics.
 Use `report.issues` for typed diagnostics and `report.rollup` for counts.

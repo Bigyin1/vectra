@@ -518,7 +518,11 @@ def test_report_distinguishes_order_and_design_problems(tmp_path: Path) -> None:
             "words.sv": "package words; endpackage\n",
         },
     )
-    report = validate_single_unit(SourceList(tuple(files.values()), "sim", tops=("top",)))
+    inputs = SourceList(tuple(files.values()), "sim", tops=("top",))
+    quiet = validate_single_unit(inputs)
+    report = validate_single_unit(replace(inputs, pyslang_warnings=True))
+    assert not quiet.design_warnings
+    assert quiet.diagnostics == report.diagnostics
     assert "before its declaration" in report.order_errors[0]
     assert "undeclared identifier 'bad'" in report.design_errors[0]
     assert any("truncates" in item for item in report.design_warnings)

@@ -262,6 +262,7 @@ def _diagnostic_fields(
     errors: tuple[str, ...] = (),
     *,
     warning_limit: int | None = None,
+    pyslang_warnings: bool = False,
 ) -> dict[str, object]:
     from .single_unit.reduction import SingleUnitReport
 
@@ -277,7 +278,8 @@ def _diagnostic_fields(
     }
     for group in ("order_errors", "design_errors"):
         result[group] = [i.record() for i in report.issues if i.group == group]
-    for group in ("order_warnings", "design_warnings"):
+    groups = ("order_warnings", "design_warnings") if pyslang_warnings else ("order_warnings",)
+    for group in groups:
         warnings = [i for i in report.issues if i.group == group]
         result[group] = [i.record() for i in warnings[:warning_limit]]
         result[f"{group}_omitted"] = _omitted_count(len(warnings), warning_limit)
@@ -369,6 +371,7 @@ def report_run(
                         trace.report,
                         run.errors,
                         warning_limit=limit,
+                        pyslang_warnings=inputs.pyslang_warnings,
                     ),
                     "target": inputs.target,
                     **target_overrides(inputs),
@@ -377,6 +380,7 @@ def report_run(
                     "auto_incdirs_overrides": dict(inputs._auto_incdirs_overrides),
                     "options": {
                         "single_unit": inputs.single_unit,
+                        "pyslang_warnings": inputs.pyslang_warnings,
                         "ordering": config.ordering.value,
                         "narrow": config.narrow,
                     },

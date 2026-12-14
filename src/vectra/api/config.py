@@ -38,10 +38,11 @@ _LOG_LEVELS = {
 
 
 class DiagnosticsOptions(BaseModel):
-    """Display limits leave the underlying compiler diagnostics intact."""
+    """Configure PySlang warnings and display limits."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    pyslang_warnings: bool = Field(default=False, strict=True)
     max_items: int = Field(default=12, gt=0, strict=True)
     max_errors: int | None = Field(default=None, gt=0, strict=True)
     file_links: bool | None = None
