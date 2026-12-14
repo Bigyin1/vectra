@@ -8,7 +8,7 @@ from rich.text import Text
 from rich.tree import Tree
 
 if TYPE_CHECKING:
-    from .._internal.dependency_graph import Graph
+    from .._internal.packages.graph import Graph
     from ..api.records import Record, Ref
 
 

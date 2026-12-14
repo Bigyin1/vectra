@@ -12,7 +12,7 @@ from ...api.errors import CatalogError, Conflict
 from .output import conan_detail, conan_output
 
 if TYPE_CHECKING:
-    from ..recipe import Repository
+    from ..packages.repository import Repository
     from .commands import ConanCommands
     from .types import NativePackage, NativeReference, WorkspaceEntry
 

@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Mapping
 from copy import copy
-from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import TypeAlias
 
 from frozendict import deepfreeze, frozendict
 
+from .._internal.packages.references import Ref
 from .errors import InvalidPackage
 
 JSON: TypeAlias = (
@@ -31,135 +31,6 @@ class ComponentKind(str, Enum):
     def is_macro(self) -> bool:
         """Whether the component supplies a fixed physical implementation."""
         return self in (ComponentKind.HARD_MACRO, ComponentKind.COMPILED_MEMORY)
-
-
-@dataclass(frozen=True)
-class Ref:
-    """An exact Conan recipe reference with Vectra component and stage coordinates."""
-
-    reference: str
-
-    def __post_init__(self) -> None:
-        from .._internal.references import validate_reference
-
-        try:
-            validate_reference(self.reference)
-        except (ValueError, InvalidPackage) as error:
-            raise InvalidPackage(
-                f"Expected namespace.component[.team.type]/version[#revision], "
-                f"got {self.reference!r}"
-            ) from error
-
-    @property
-    def package_name(self) -> str:
-        return self.reference.partition("/")[0]
-
-    @property
-    def namespace(self) -> str:
-        return self.package_name.split(".", 1)[0]
-
-    @property
-    def component(self) -> str:
-        return self.package_name.split(".", 2)[1]
-
-    @property
-    def team(self) -> str | None:
-        stage = self.package_name.split(".")[2:]
-        return stage[0] if stage else None
-
-    @property
-    def type(self) -> str | None:
-        stage = self.package_name.split(".")[2:]
-        return stage[1] if stage else None
-
-    @property
-    def version(self) -> str:
-        return self.reference.partition("#")[0].partition("/")[2]
-
-    @property
-    def revision(self) -> str | None:
-        return self.reference.partition("#")[2] or None
-
-    @classmethod
-    def from_fields(  # noqa: PLR0913, PLR0917 - One argument per coordinate.
-        cls,
-        namespace: str,
-        component: str,
-        team: str | None = None,
-        type: str | None = None,
-        version: str | None = None,
-        *,
-        revision: str | None = None,
-    ) -> Ref:
-        """Construct from separate coordinates using the same canonical text parser."""
-
-        if version is None:
-            raise InvalidPackage("A reference requires a version")
-        if (team is None) != (type is None):
-            raise InvalidPackage("Specify both team and type or omit both")
-        name = f"{namespace}.{component}"
-        if team is not None:
-            name = f"{name}.{team}.{type}"
-        reference = f"{name}/{version}"
-        if revision is not None:
-            reference = f"{reference}#{revision}"
-        ref = cls(reference)
-        if ref._identity != (namespace, component, team, type, version, revision):
-            raise InvalidPackage("Reference separators must not occur within coordinate fields")
-        return ref
-
-    @property
-    def _identity(self) -> tuple[str, str, str | None, str | None, str, str | None]:
-        return (
-            self.namespace,
-            self.component,
-            self.team,
-            self.type,
-            self.version,
-            self.revision,
-        )
-
-    def __repr__(self) -> str:
-        return f"Ref({str(self)!r})"
-
-    def __str__(self) -> str:
-        return self.reference
-
-    def __lt__(self, other: Ref) -> bool:
-        if not isinstance(other, Ref):
-            return NotImplemented
-        return (
-            self.namespace,
-            self.component,
-            self.team or "",
-            self.type or "",
-            self.version,
-            self.revision or "",
-        ) < (
-            other.namespace,
-            other.component,
-            other.team or "",
-            other.type or "",
-            other.version,
-            other.revision or "",
-        )
-
-    def to_dict(self) -> dict[str, str]:
-        """Serialize package coordinates."""
-        coordinates = {
-            "namespace": self.namespace,
-            "component": self.component,
-            "version": self.version,
-        }
-        if self.team is not None and self.type is not None:
-            coordinates.update(team=self.team, type=self.type)
-        if self.revision is not None:
-            coordinates["revision"] = self.revision
-        return coordinates
-
-    def without_revision(self) -> Ref:
-        """Return logical coordinates without a recipe revision."""
-        return Ref(self.reference.partition("#")[0])
 
 
 def _validate_lineage(

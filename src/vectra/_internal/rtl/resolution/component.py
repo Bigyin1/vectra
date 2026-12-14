@@ -14,8 +14,8 @@ from ....api.config import CONFIG_FILENAME, _dependency_auto_incdirs
 from ....api.errors import InvalidPackage
 from ....api.recipes import RtlRecipe
 from ....api.records import Record, Ref
-from ...dependency_graph import Graph
 from ...log_sections import section, source_location
+from ...packages.graph import Graph
 from ..metadata import is_macro_primary, is_rtl_model_package, read_rtl_metadata
 from ..model import (
     BuildContext,

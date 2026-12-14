@@ -14,7 +14,7 @@ from conan.tools.scm import Git  # type: ignore[import-untyped]
 from requests import PreparedRequest, Response, Session
 
 from vectra._internal.conan.client import ConanClient
-from vectra._internal.recipe import StoredRecipe
+from vectra._internal.packages.recipe import StoredRecipe
 
 
 @dataclass

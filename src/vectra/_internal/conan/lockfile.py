@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING
 
 from conan.api.model import RecipeReference  # type: ignore[import-untyped]
@@ -80,3 +83,15 @@ def check_lock_editables(conan: NativeAPI) -> None:
             f"Cannot create a release lockfile while Conan editable packages are active: {names}. "
             "Use the existing lockfile or run 'lock' without active editable packages."
         )
+
+
+@contextmanager
+def install_lockfile(graph: NativeGraph, existing: Path | None) -> Iterator[Path]:
+    """Reuse the project lock or pin a standalone lookup for this install only."""
+    if existing is not None:
+        yield existing
+        return
+    with TemporaryDirectory(prefix="vectra-lock-") as directory:
+        path = Path(directory) / "conan.lock"
+        save_lockfile(graph, path)
+        yield path

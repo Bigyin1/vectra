@@ -19,8 +19,8 @@ from tests.fixture_publication import create_lockfile, export_recipe, publish, r
 from tests.graph_helpers import Graph
 from tests.helpers import graph_json, local_record, resolve_published
 from tests.native_recipes import LocalRecipe
+from vectra._internal.packages.recipe import StoredRecipe
 from vectra._internal.publication import PackageInput
-from vectra._internal.recipe import StoredRecipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import (
     CatalogError,

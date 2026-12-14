@@ -14,7 +14,7 @@ from tests.fixture_publication import create_lockfile, export_recipe, publish, r
 from tests.graph_helpers import Graph
 from tests.helpers import local_record, resolve_published
 from tests.native_recipes import LocalRecipe
-from vectra._internal.references import (
+from vectra._internal.packages.references import (
     from_conan_reference,
 )
 from vectra.api.catalog import Catalog

@@ -10,8 +10,8 @@ from typing import TYPE_CHECKING
 
 from ....api.errors import InvalidPackage
 from ....api.records import Record, Ref
-from ...dependency_graph import Graph
 from ...log_sections import section
+from ...packages.graph import Graph
 from ..metadata import has_rtl_inputs, is_macro_primary
 from ..model import RtlTarget, TargetOverride
 from ..sources.manifest import SelectedTarget

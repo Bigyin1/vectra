@@ -10,8 +10,8 @@ import yaml  # type: ignore[import-untyped]
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish
 from tests.native_recipes import LocalRecipe
+from vectra._internal.packages.recipe import StoredRecipe
 from vectra._internal.publication import PackageInput
-from vectra._internal.recipe import StoredRecipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Record, Ref

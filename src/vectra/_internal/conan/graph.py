@@ -63,7 +63,7 @@ class ResolvedConanGraph:
         )
 
     def package(self, ref: Ref) -> NativePackage:
-        package = self._packages[str(ref.without_revision())]
+        package = self._packages[ref._logical]
         if ref.revision is not None and package.ref.repr_notime() != str(ref):
             raise InvalidPackage(f"Conan selected a different revision for {ref}")
         return package

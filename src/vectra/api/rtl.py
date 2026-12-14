@@ -75,7 +75,7 @@ class RtlPackage:
         Use a downstream stage's lockfile to keep resolution consistent with its
         upstream inputs. Only the matching packages' files are retrieved.
         """
-        from .._internal.dependency_graph import Graph
+        from .._internal.packages.graph import Graph
 
         graph = Graph(catalog, self.ref, lockfile=lockfile)
         return tuple(
@@ -119,7 +119,7 @@ class RtlPackage:
         Macros are identified from metadata. The flow selects their physical
         results separately using the macro references and its stage coordinates.
         """
-        from .._internal.dependency_graph import Graph
+        from .._internal.packages.graph import Graph
         from .._internal.rtl.resolution.targets import macro_dependencies
 
         graph = Graph(catalog, self.ref, lockfile=lockfile)

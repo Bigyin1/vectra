@@ -23,7 +23,7 @@ from ..api.records import (
 )
 from .conan import registry
 from .conan.types import NativeGraph
-from .recipe import StoredRecipe, _validate_packaged_name
+from .packages.recipe import StoredRecipe, _validate_packaged_name
 
 if TYPE_CHECKING:
     from ..api.catalog import Catalog

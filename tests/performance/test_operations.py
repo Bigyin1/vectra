@@ -15,8 +15,8 @@ from requests.sessions import Session
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish
 from tests.performance.support import Registry, Shape, check_files
+from vectra._internal.packages.recipe import StoredRecipe
 from vectra._internal.publication import PackageInput
-from vectra._internal.recipe import StoredRecipe
 
 pytestmark = [pytest.mark.performance, pytest.mark.conan_remote]
 

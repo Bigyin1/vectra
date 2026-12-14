@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 
-from vectra._internal.references import from_conan_reference
+from vectra._internal.packages.references import from_conan_reference
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
 

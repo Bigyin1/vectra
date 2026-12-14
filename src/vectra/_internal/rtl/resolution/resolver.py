@@ -13,8 +13,8 @@ from time import perf_counter
 from typing import TYPE_CHECKING
 
 from ....api.records import Ref
-from ...dependency_graph import Graph
 from ...log_sections import section
+from ...packages.graph import Graph
 from ..metadata import read_rtl_metadata
 from ..model import BuildContext, SourceLayout, SourceList, SourceOrderBlock, TopScope
 from .component import ComponentSources

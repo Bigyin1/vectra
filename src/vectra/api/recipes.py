@@ -12,7 +12,7 @@ from conan.tools.files import update_conandata  # type: ignore[import-untyped]
 from conan.tools.scm import Git  # type: ignore[import-untyped]
 
 from .._internal.conan.lockfile import validate_release_lockfile
-from .._internal.dependency_graph import Graph
+from .._internal.packages.graph import Graph
 from .._internal.publication import PackageInput, publication_for, publish
 from .._internal.rtl.model import RtlTarget
 from .._internal.rtl.sources.manifest import SourcesManifest
