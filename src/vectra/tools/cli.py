@@ -17,7 +17,7 @@ from .._internal.log_sections import (
     log_to_file,
     strip_ansi_colors,
 )
-from .._internal.rtl.inputs import resolve_sources
+from .._internal.rtl.resolution.resolver import resolve_sources
 from .._internal.rtl.run_report import slang_run, write_report
 from ..api.catalog import Catalog
 from ..api.config import (

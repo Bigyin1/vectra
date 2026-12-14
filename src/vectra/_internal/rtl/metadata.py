@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from ...api.errors import InvalidPackage
 from ...api.records import ComponentKind, Record
 from ...api.rtl import RtlMetadata
-from .manifest import PACKAGED_SOURCES_MANIFEST
+from .sources.paths import PACKAGED_SOURCES_MANIFEST
 
 
 def read_rtl_metadata(payload: object) -> RtlMetadata | None:
@@ -35,3 +35,8 @@ def is_rtl_model_package(record: Record) -> bool:
         and (record.is_editable or not record.has_source)
         and PACKAGED_SOURCES_MANIFEST in record.file_names
     )
+
+
+def is_macro_primary(record: Record) -> bool:
+    kind = record.component_kind
+    return kind is not None and kind.is_macro and record.primary_ref == record.ref

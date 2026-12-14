@@ -325,7 +325,7 @@ class RtlPackage:
     ) -> SourceList:
         """Resolve this release's source list, optionally using the consumer's lockfile."""
         from .._internal.dependency_graph import Graph
-        from .._internal.rtl.inputs import resolve_sources
+        from .._internal.rtl.resolution.resolver import resolve_sources
         from .single_unit import _prepare_inputs
 
         with _source_options(config) as settings:
@@ -353,7 +353,7 @@ class RtlPackage:
         results separately using the macro references and its stage coordinates.
         """
         from .._internal.dependency_graph import Graph
-        from .._internal.rtl.inputs import macro_dependencies
+        from .._internal.rtl.resolution.targets import macro_dependencies
 
         graph = Graph(catalog, self.ref, lockfile=lockfile)
         libraries = tuple(
@@ -389,7 +389,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     Pass ``config`` to apply the flow's logging and RTL options.
     """
     from .._internal.dependency_graph import Graph
-    from .._internal.rtl.inputs import resolve_sources
+    from .._internal.rtl.resolution.resolver import resolve_sources
     from .single_unit import _prepare_inputs
 
     with _source_options(config) as settings:

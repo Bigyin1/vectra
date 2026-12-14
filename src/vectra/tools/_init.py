@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from string import Template
 
-from .._internal.rtl.manifest import SOURCES_MANIFEST
+from .._internal.rtl.sources.paths import SOURCES_MANIFEST
 from ..api.config import CONFIG_FILENAME
 from ..api.records import Ref
 

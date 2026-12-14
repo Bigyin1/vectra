@@ -12,7 +12,7 @@ import pytest
 from tests.fixture_git import git_repository, git_upstream, write_files
 from tests.helpers import MANUAL_ORDER, locked_recipe, rtl_recipe, write_rtl_recipe
 from tests.sandbox import Sandbox
-from vectra._internal.rtl.manifest import SourcesManifest
+from vectra._internal.rtl.sources.manifest import SourcesManifest
 from vectra.api import rtl
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
