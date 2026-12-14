@@ -95,7 +95,7 @@ Here Vectra selects `fpga` for `demo.stdlib` even if `demo.cpu` requests
 still requests `fpga` downstream. The usual direct overrides apply there.
 
 Vectra warns about differing requests and records them in the
-[resolution reports](cli.md#resolution-reports), even when both names would
+[Slang report](cli.md#slang-report), even when both names would
 resolve to the same local `default`. This difference alone does not establish
 a design incompatibility. Unknown packages and unknown selected custom targets
 still fail. An override cannot restore excluded macros or change Conan options
@@ -151,7 +151,7 @@ searches that entire directory.
 
 Use `blackbox: true` for self-contained models such as a large collection of
 SRAMs. The EDA tool still gets every selected file and library. PySlang skips
-the model bodies during ordering, checking and narrowing.
+the model bodies during ordering and validation.
 
 ```yaml
 filesets:
@@ -167,7 +167,7 @@ targets:
 
 For both `blackbox` and `encrypted`, `modules` accepts exact names and
 case-sensitive shell globs. Vectra matches full module names reported missing
-by PySlang. It never infers names from paths. Use narrow patterns, since
+by PySlang. It never infers names from paths. Use specific patterns, since
 a broad pattern can hide typos anywhere in the design. Leaving `modules`
 empty keeps unknown-module errors visible. A File Set contributes its names
 only if at least one source or library remains after selection and exclusions.
@@ -177,12 +177,8 @@ entry. The root top still needs readable RTL. PySlang cannot check ports,
 parameters or internals of skipped modules. Keep their files out of textual
 includes and ordinary library search paths.
 
-With `narrow: true`, Vectra can remove a whole leaf File Set when none of
-its declared modules are needed. List **every** module the set provides.
-One matching name retains all its files and libraries. Use separate File Sets
-for independently removable memory families. Omit `modules` to always keep a set.
-Vectra keeps the component's include directories and can still narrow ordinary
-RTL. Choose one flag per File Set. Use `blackbox` only for self-contained models.
+Use separate File Sets and select them by target to choose which models
+to pass to the tool. A File Set can be either a black box or encrypted.
 
 ### Encrypted models
 
@@ -212,10 +208,6 @@ including encrypted files from readable code, since an explicit
 `` `include `` can bypass input filtering.
 
 The [module name and glob rules](#leaf-models) also apply to encrypted models.
-
-[Narrowing](single-unit.md#narrow-a-list) retains all inputs of the component
-that supplies encrypted models. Disable narrowing if those models reference
-other components whose inputs might otherwise be removed.
 
 ## Conan options and build context
 
@@ -312,7 +304,7 @@ sources = source_list(catalog, recipe, target="verif", context=context)
 ```
 
 The stub flow exposes `eda_vendor` as a group option. Run
-`vectra-stub-rtl --eda-vendor cadence compile-inputs -t verif` to print the
+`vectra-stub-rtl --eda-vendor cadence slang -t verif` to check the design and record the
 selected inputs and the context the flow supplied. See the
 [CLI reference](cli.md#register-the-commands-in-a-flow) to add options to a flow.
 `testbench_sources(catalog, recipe)` defaults to `sim` and
@@ -350,7 +342,7 @@ publishes one logical design top across the resolved `synth`, `fpga`, and
 `verif` settings. Local simulation tops can be different. Libraries can omit
 tops. A positional top replaces the target's suggestions for that run.
 Vectra checks active module and program declarations after preprocessing
-and package ordering, including with `ordering: none`. Each selected top
+and package ordering, including with `sort_packages: false`. Each selected top
 must belong to the component that selected it. An included or macro-generated
 declaration counts toward the input that introduced it. Source generation
 allows the tool to supply required parameters. The separate

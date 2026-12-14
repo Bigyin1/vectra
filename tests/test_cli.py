@@ -33,9 +33,8 @@ from vectra.tools.cli import (
     RecipeOption,
     RtlTarget,
     RtlTop,
-    add_check_single_unit_command,
-    add_compile_inputs_command,
     add_lock_command,
+    add_slang_command,
     add_tree_command,
     create_workspace_app,
     rtl_top_argument,
@@ -94,12 +93,11 @@ def test_flow_timer_reports_stopped_stage_and_preserves_error(
 @pytest.mark.parametrize(
     ("contents", "message"),
     [
-        ("single_unit: {ordering: packages}\n", "single_unit"),
-        ("ordering: full\n", "ordering"),
-        ("narrow: maybe\n", "narrow"),
+        ("single_unit: {sort_packages: true}\n", "single_unit"),
+        ("sort_packages: packages\n", "sort_packages"),
         ("diagnostics: {max_errors: 0}\n", "max_errors"),
         ("diagnostics: {max_items: false}\n", "max_items"),
-        ("reports: {unknown: true}\n", "unknown"),
+        ("slang: {unknown: true}\n", "unknown"),
         ("log_level: debug\nlog_level: status\n", "duplicate key"),
         ("diagnostics: {unknown: true}\n", "unknown"),
         ("single_unit: 1\n", "single_unit"),
@@ -254,31 +252,18 @@ targets:
     ) -> None:
         typer.echo(f"{definition}: {mode}, {top}")
 
-    add_compile_inputs_command(
-        app, catalog_factory=lambda _: catalog, context_factory=build_context
-    )
-    add_check_single_unit_command(
-        app, catalog_factory=lambda _: catalog, context_factory=build_context
-    )
+    add_slang_command(app, catalog_factory=lambda _: catalog, context_factory=build_context)
     args = ("--recipe", str(recipe), "--target", "custom")
-    check = ("--model", "gate", "check-single-unit", *args)
+    check = ("--model", "gate", "slang", "-o", str(tmp_path / "slang.yaml"), *args)
     assert _complete(app, (*check, "tb_")) == ["tb_gate"]
     assert runner.invoke(app, (*check, "tb_gate")).exit_code == 0
     assert _complete(app, ("--model", "")) == ["behavioral", "gate"]
     assert _complete(app, ("run", *args, "tb_")) == [default_top]
     assert _complete(app, ("--model", "gate", "run", *args, "tb_")) == ["tb_gate"]
 
-    invocation = ("--model", "gate", "compile-inputs", *args)
-    assert _complete(app, (*invocation, "tb_")) == ["tb_gate"]
-    report = runner.invoke(app, invocation)
-    assert report.exit_code == 0, (report.stdout, report.exception)
-    inputs = yaml.safe_load(report.stdout)
-    assert inputs["tops"] == ["tb_gate"]
-    assert inputs["context"] == {"simulation_model": "gate"}
 
-
-@pytest.mark.parametrize("ordering", ["packages", "none"])
-def test_rtl_commands_agree_on_top_selection(tmp_path: Path, ordering: str) -> None:
+@pytest.mark.parametrize("enabled", [True, False])
+def test_rtl_commands_agree_on_top_selection(tmp_path: Path, enabled: bool) -> None:
     project = tmp_path / "project"
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = write_rtl_recipe(project, Ref("ip.top/1.0"))
@@ -305,53 +290,45 @@ targets:
     )
     locked_recipe(catalog, recipe)
     config = project / "vectra.yaml"
-    config.write_text(
-        f"ordering: {ordering}\nreports: {{directory: {tmp_path}, single_unit: true}}\n"
-    )
+    config.write_text(f"sort_packages: {enabled}\nslang: {{report: {tmp_path}/slang.yaml}}\n")
     app = typer.Typer()
 
     @app.callback()
     def configure(settings: ConfigOption = None) -> None:
         pass
 
-    add_compile_inputs_command(app, catalog_factory=lambda _: catalog)
-    add_check_single_unit_command(app, catalog_factory=lambda _: catalog)
+    add_slang_command(app, catalog_factory=lambda _: catalog)
 
     def invoke(command: str, *args: str) -> Result:
         return runner.invoke(
             app, ["--config", str(config), command, "--recipe", str(recipe), *args]
         )
 
-    library = invoke("compile-inputs")
-    assert library.exit_code == 0
-    assert yaml.safe_load(library.stdout)["tops"] == []
-    assert yaml.safe_load((tmp_path / "single-unit.yaml").read_text())["rollup"]["errors"] == 0
-    no_top = invoke("check-single-unit")
+    no_top = invoke("slang")
     assert no_top.exit_code == 1
     assert "requires a top" in no_top.stderr and "sources.yaml" in no_top.stderr
     assert "bad default width" not in no_top.stderr
 
-    for command in ("compile-inputs", "check-single-unit"):
-        for args, name in [
-            (["typo"], "typo"),
-            (["gated"], "gated"),
-            (["model"], "model"),
-            (["-t", "broken"], "typo"),
-            (["-t", "sim"], "tb_wrong"),
-        ]:
-            result = invoke(command, *args)
-            assert result.exit_code == 1 and not result.stdout
-            assert f"No RTL declarations for '{name}'" in result.stderr
-            assert "bad default width" not in result.stderr
-            assert "Design errors" not in result.stderr
-        for args in (
-            ["top"],
-            ["-t", "enabled"],
-            ["-t", "broken", "top"],
-            ["-t", "sim", "actual_tb"],
-        ):
-            result = invoke(command, *args)
-            assert result.exit_code == 0, (result.output, result.exception)
+    for args, name in [
+        (["typo"], "typo"),
+        (["gated"], "gated"),
+        (["model"], "model"),
+        (["-t", "broken"], "typo"),
+        (["-t", "sim"], "tb_wrong"),
+    ]:
+        result = invoke("slang", *args)
+        assert result.exit_code == 1 and not result.stdout
+        assert f"No RTL declarations for '{name}'" in result.stderr
+        assert "bad default width" not in result.stderr
+        assert "Design errors" not in result.stderr
+    for args in (
+        ["top"],
+        ["-t", "enabled"],
+        ["-t", "broken", "top"],
+        ["-t", "sim", "actual_tb"],
+    ):
+        result = invoke("slang", *args)
+        assert result.exit_code == 0, (result.output, result.exception)
 
 
 @pytest.mark.parametrize(
@@ -391,16 +368,23 @@ def test_flow_can_register_a_standalone_single_unit_check(
     )
     locked_recipe(catalog, recipe)
     app = typer.Typer(callback=lambda: None)
-    add_check_single_unit_command(app, catalog_factory=lambda _: catalog)
+    add_slang_command(app, catalog_factory=lambda _: catalog)
     result = runner.invoke(
-        app, ["check-single-unit", "top", "--recipe", str(recipe), "-t", "default"]
+        app,
+        [
+            "slang",
+            "top",
+            "--recipe",
+            str(recipe),
+            "-t",
+            "default",
+            "-o",
+            str(tmp_path / "slang.yaml"),
+        ],
     )
     if valid and not excluded:
         assert result.exit_code == 0, (result.stderr, result.exception)
-        assert "Single-unit compilation passed" in result.stdout
-        assert f"Unused source: {project / 'unused.sv'}" in result.stdout
-        assert f"Unused include directory: {project / 'headers'}" in result.stdout
-        assert "omitted.sv" not in result.stdout
+        assert result.stdout.strip() == "Single-unit compilation passed"
     else:
         assert result.exit_code == 1, (result.stderr, result.exception)
         diagnostic = "unknown module 'intentionally_omitted'" if excluded else "WIDTH"
@@ -416,8 +400,7 @@ def test_flow_can_register_a_standalone_single_unit_check(
 def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> None:
     app = typer.Typer()
     app.add_typer(create_workspace_app(catalog_factory=unavailable_catalog), name="workspace")
-    add_compile_inputs_command(app, catalog_factory=lambda _: unavailable_catalog())
-    add_check_single_unit_command(app, catalog_factory=lambda _: unavailable_catalog())
+    add_slang_command(app, catalog_factory=lambda _: unavailable_catalog())
     add_lock_command(app, catalog_factory=lambda _: unavailable_catalog())
     add_tree_command(app, catalog_factory=lambda _: unavailable_catalog())
 
@@ -436,21 +419,18 @@ def test_help_and_invalid_arguments_do_not_initialize_conan(tmp_path: Path) -> N
     assert "Error: Unavailable test catalog" in result.stderr
     assert "Traceback" not in result.output
 
-    assert runner.invoke(app, ["compile-inputs", "--help"]).exit_code == 0
-    assert runner.invoke(app, ["check-single-unit", "--help"]).exit_code == 0
-    assert runner.invoke(app, ["compile-inputs", "--check-single-unit"]).exit_code == 2
+    assert runner.invoke(app, ["slang", "--help"]).exit_code == 0
     assert runner.invoke(app, ["lock", "--help"]).exit_code == 0
     assert runner.invoke(app, ["tree", "--help"]).exit_code == 0
     assert runner.invoke(app, ["lock", str(tmp_path / "missing.py")]).exit_code == 2
-    assert (
-        runner.invoke(app, ["compile-inputs", "--recipe", str(tmp_path / "missing.py")]).exit_code
-        == 2
-    )
+    assert runner.invoke(app, ["slang", "--recipe", str(tmp_path / "missing.py")]).exit_code == 2
     recipe = tmp_path / "conanfile.py"
     recipe.touch()
-    report = runner.invoke(app, ["compile-inputs", "--recipe", str(recipe)])
+    report = runner.invoke(
+        app, ["slang", "--recipe", str(recipe), "-o", str(tmp_path / "slang.yaml")]
+    )
     assert report.exit_code == 1
-    assert "Error: Unavailable test catalog" in report.stderr
+    assert "Unavailable test catalog" in report.stderr
     assert report.stdout == ""
 
 
@@ -733,8 +713,10 @@ def _unit_check(tmp_path: Path, inputs: dict[str, str], *groups: list[str]) -> R
     write_files(root, {"sources.yaml": manifest, **inputs})
     locked_recipe(catalog, recipe)
     app = typer.Typer(callback=lambda: None)
-    add_check_single_unit_command(app, catalog_factory=lambda _: catalog)
-    return runner.invoke(app, ["check-single-unit", "--recipe", str(recipe)])
+    add_slang_command(app, catalog_factory=lambda _: catalog)
+    return runner.invoke(
+        app, ["slang", "--recipe", str(recipe), "-o", str(tmp_path / "slang.yaml")]
+    )
 
 
 @pytest.mark.parametrize("use", ["import words::*;", "words::word_t f;"])
@@ -906,7 +888,7 @@ def test_custom_bench_patterns_match_cli_and_completion(
             "tb/tb_a.sv": "module tb_a; endmodule\n",
             "tb/Bus_Test.sv": "module Bus_Test; endmodule\n",
             "tb/check01.v": "module check01; endmodule\n",
-            "custom.yaml": "ordering: none\n",
+            "custom.yaml": "sort_packages: false\n",
         },
     )
     locked_recipe(catalog, recipe)
@@ -916,14 +898,17 @@ def test_custom_bench_patterns_match_cli_and_completion(
     def configure(settings: ConfigOption = None) -> None:
         pass
 
-    add_compile_inputs_command(app, catalog_factory=lambda _: catalog)
-    command = ("compile-inputs", "-t", "sim")
+    add_slang_command(app, catalog_factory=lambda _: catalog)
+    command = ("slang", "-t", "sim")
     for args, expected in (
         (command, ["Bus_Test", "check01"]),
         (("--config", "custom.yaml", *command), ["Bus_Test", "check01"]),
-        (("compile-inputs", "-t", "fixed"), ["tb_a"]),
+        (("slang", "-t", "fixed"), ["tb_a"]),
     ):
         result = runner.invoke(app, args)
         assert result.exit_code == 0, result.output
-        assert sorted(yaml.safe_load(result.stdout)["tops"]) == expected
+        assert (
+            sorted(yaml.safe_load(Path(".vectra/reports/slang.yaml").read_text())["tops"])
+            == expected
+        )
         assert _complete(app, (*args, "")) == expected

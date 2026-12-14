@@ -8,7 +8,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-import yaml  # type: ignore[import-untyped]
 
 from tests.fixture_git import git_repository, git_upstream, write_files
 from tests.helpers import MANUAL_ORDER, locked_recipe, rtl_recipe, write_rtl_recipe
@@ -20,7 +19,7 @@ from vectra.api.config import VectraConfig
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
-from vectra.api.single_unit import validate_single_unit
+from vectra.api.single_unit import run_slang
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -206,7 +205,7 @@ targets:
         assert inputs.excluded_files == (model,)
 
     with caplog.at_level(logging.DEBUG, logger="vectra"):
-        report = validate_single_unit(inputs)
+        report = run_slang(inputs)
 
     expected = ("misspelled",) if accepted else ("memory_model", "misspelled")
     assert len(report.diagnostics) == len(expected)
@@ -286,7 +285,7 @@ targets:
         inputs = rtl.source_list(catalog, recipe)
     monkeypatch.delenv("VECTRA_MODELS")
     with patch.object(SyntaxTree, "fromFile", wraps=SyntaxTree.fromFile) as parse:
-        assert not validate_single_unit(inputs).diagnostics
+        assert not run_slang(inputs).diagnostics
     assert [call.args[0] for call in parse.call_args_list] == [str(root / "memory/a.sv")]
 
 
@@ -405,7 +404,7 @@ def test_sorting_in_a_workspace_keeps_each_dependency_together(
     workspace.add(library)
     monkeypatch.chdir(workspace.path.parent)
     recipe = locked_recipe(catalog, path)
-    config = VectraConfig.model_validate({"ordering": "packages", "narrow": True})
+    config = VectraConfig(sort_packages=True)
     result = rtl.source_list(catalog, recipe, "top", config=config)
     assert result.files == (
         library / "words.sv",
@@ -458,8 +457,8 @@ targets:
     )
     recipe = locked_recipe(catalog, path)
     with patch.object(SyntaxTree, "fromFile", wraps=SyntaxTree.fromFile) as reader:
-        inputs = rtl.source_list(catalog, recipe, config=VectraConfig(narrow=True))
-        report = validate_single_unit(inputs)
+        inputs = rtl.source_list(catalog, recipe)
+        report = run_slang(inputs)
     assert {Path(call.args[0]) for call in reader.call_args_list} == {
         root / "stub.sv",
         root / "public.v",
@@ -528,18 +527,28 @@ targets: {default: {filesets: [rtl], tops: [top]}}
         catalog,
         locked_recipe(catalog, path),
         context=rtl.BuildContext(eda_vendor="cadence"),
-        config=VectraConfig.model_validate({"narrow": True, "auto_incdirs": True}),
+        config=VectraConfig.model_validate({"auto_incdirs": True}),
     )
-    assert inputs.files == (tech / "helper.sv", tech / "secure.v", root / "top.sv")
-    assert inputs.vlibs == tuple(tech / p for p in ("open.v", "encrypted", "helpers"))
+    assert inputs.files == (
+        tech / "helper.sv",
+        tech / "secure.v",
+        root / "top.sv",
+        root / "unused.sv",
+    )
+    assert inputs.vlibs == (
+        tech / "open.v",
+        tech / "encrypted",
+        tech / "helpers",
+        root / "unused.v",
+    )
     assert inputs.encrypted_files == (tech / "secure.v",)
     assert inputs.encrypted_vlibs == (tech / "encrypted",)
-    assert inputs.incdirs == (tech / "explicit", tech / "discovered")
+    assert inputs.incdirs == (tech / "explicit", tech / "discovered", root / "unused")
     assert inputs.blackboxes == ("secure", "memory")
-    assert not validate_single_unit(inputs).diagnostics
+    assert not run_slang(inputs).diagnostics
 
 
-def test_narrowing_never_loads_encrypted_models_without_module_names(
+def test_sorting_never_loads_encrypted_models_without_module_names(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from pyslang.driver import Driver
@@ -601,11 +610,14 @@ targets: {default: {filesets: [rtl], tops: [top]}}
         patch("pyslang.driver.Driver", track_driver),
         patch.object(Path, "open", autospec=True, side_effect=Path.open) as opened,
     ):
-        inputs = rtl.source_list(
-            catalog, recipe, config=VectraConfig(narrow=True, auto_incdirs=True)
-        )
-        report = validate_single_unit(inputs)
-    assert inputs.files == (tech / "secure.v", root / "types.sv", root / "top.sv")
+        inputs = rtl.source_list(catalog, recipe, config=VectraConfig(auto_incdirs=True))
+        report = run_slang(inputs)
+    assert inputs.files == (
+        tech / "secure.v",
+        root / "types.sv",
+        root / "top.sv",
+        root / "unused.sv",
+    )
     assert inputs.encrypted_files == (tech / "secure.v",)
     assert inputs.vlibs == inputs.encrypted_vlibs == (tech / "bundle.v", tech / "encrypted")
     assert inputs.blackboxes == ()
@@ -1538,10 +1550,10 @@ targets: {default: {filesets: [rtl], tops: [top]}}
     inputs = rtl.source_list(catalog, locked_recipe(catalog, path))
     assert not inputs.encrypted_files
     assert not inputs.blackboxes
-    assert [issue.code for issue in validate_single_unit(inputs).issues] == ["UnknownModule"]
+    assert [issue.code for issue in run_slang(inputs).issues] == ["UnknownModule"]
 
 
-def test_leaf_models_skip_compilation_and_keep_ordinary_rtl_eligible_for_narrowing(
+def test_leaf_models_skip_compilation_and_keep_ordinary_rtl(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from pyslang.driver import Driver
@@ -1599,9 +1611,14 @@ targets: {default: {filesets: [rtl, ram], tops: [ram_1]}}
         return driver
 
     with patch("pyslang.driver.Driver", track_driver):
-        inputs = rtl.source_list(catalog, recipe, config=VectraConfig(narrow=True))
-        assert not validate_single_unit(inputs).diagnostics
-    assert inputs.files == (memory / "models/one.sv", root / "pkg.sv", root / "top.sv")
+        inputs = rtl.source_list(catalog, recipe)
+        assert not run_slang(inputs).diagnostics
+    assert inputs.files == (
+        memory / "unused.sv",
+        memory / "models/one.sv",
+        root / "pkg.sv",
+        root / "top.sv",
+    )
     assert inputs.blackbox_files == (memory / "models/one.sv",)
     assert inputs.blackbox_vlibs == inputs.vlibs == (memory / "lib.v", memory / "cells")
     assert inputs.incdirs == (memory / "include",)
@@ -1615,9 +1632,7 @@ targets: {default: {filesets: [rtl, ram], tops: [ram_1]}}
 
 
 @pytest.mark.parametrize("single_unit", [True, False])
-def test_blackbox_narrowing_selects_whole_filesets_per_top(
-    tmp_path: Path, *, single_unit: bool
-) -> None:
+def test_blackbox_filesets_are_preserved_for_each_top(tmp_path: Path, *, single_unit: bool) -> None:
     from pyslang.driver import Driver
 
     catalog = Catalog(configured_home(tmp_path / "conan"))
@@ -1644,22 +1659,25 @@ targets: {default: {filesets: [rtl, a, b, unknown]}}
         },
     )
     recipe = locked_recipe(catalog, path)
-    config = VectraConfig(narrow=True, single_unit=single_unit)
+    config = VectraConfig(single_unit=single_unit)
     with patch("pyslang.driver.Driver", side_effect=Driver) as driver:
         one = rtl.source_list(catalog, recipe, "one", config=config)
         two = rtl.source_list(catalog, recipe, "two", config=config)
     assert driver.call_count == 2
-    assert one.blackbox_files == (root / "a.v", root / "b.v", root / "unknown.v")
-    assert one.blackboxes == ("sram_*", "extra")
-    assert one.vlibs == one.blackbox_vlibs == (root / "lib.v", root / "cells")
-    assert two.files == (root / "top.sv", root / "rom.v", root / "unknown.v")
-    assert two.blackbox_files == two.files[1:]
-    assert two.blackboxes == ("rom",)
-    assert not two.vlibs and not two.blackbox_vlibs
-    assert not validate_single_unit(two).diagnostics
+    assert (
+        one.files
+        == two.files
+        == tuple(root / name for name in ("top.sv", "a.v", "b.v", "rom.v", "unknown.v"))
+    )
+    assert one.blackbox_files == two.blackbox_files == one.files[1:]
+    assert one.blackboxes == two.blackboxes == ("sram_*", "extra", "rom")
+    assert one.vlibs == two.vlibs == (root / "lib.v", root / "cells")
+    assert one.blackbox_vlibs == two.blackbox_vlibs == one.vlibs
+    assert not run_slang(one).diagnostics
+    assert not run_slang(two).diagnostics
 
 
-def test_blackbox_narrowing_keeps_models_in_encrypted_components(tmp_path: Path) -> None:
+def test_blackbox_and_encrypted_models_can_coexist(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "ip"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
@@ -1678,9 +1696,7 @@ targets: {default: {filesets: [rtl, secure, private], tops: [top]}}
             "local.v": "invalid",
         },
     )
-    inputs = rtl.source_list(
-        catalog, locked_recipe(catalog, path), config=VectraConfig(narrow=True)
-    )
+    inputs = rtl.source_list(catalog, locked_recipe(catalog, path))
     assert inputs.blackboxes == ("hidden*", "local_ram")
     assert inputs.encrypted_files == (root / "protected.v",)
     assert inputs.blackbox_files == (root / "local.v",)
@@ -1706,7 +1722,7 @@ targets: {default: {filesets: [rtl, cells, dropped], tops: [top]}}
     )
     inputs = rtl.source_list(catalog, locked_recipe(catalog, path))
     assert not inputs.blackboxes
-    assert [issue.code for issue in validate_single_unit(inputs).issues] == ["UnknownModule"]
+    assert [issue.code for issue in run_slang(inputs).issues] == ["UnknownModule"]
 
 
 def test_cannot_mark_one_fileset_both_encrypted_and_blackbox(tmp_path: Path) -> None:
@@ -2033,32 +2049,11 @@ def test_explicit_root_target_overrides_shared_requests(
         "targets: {synth: {dependency_targets: {ip.leaf: custom}}}\n"
     )
     (root / "sources.yaml").write_text("targets: {synth: {dependency_targets: {ip.leaf: fpga}}}\n")
-    reports = root / "reports"
-    config = VectraConfig.model_validate(
-        {
-            "reports": {
-                "directory": reports,
-                "single_unit": True,
-                "compile_inputs": True,
-                "dependency_tree": True,
-            }
-        }
-    )
-    inputs = rtl.source_list(catalog, locked_recipe(catalog, path), target="synth", config=config)
+    inputs = rtl.source_list(catalog, locked_recipe(catalog, path), target="synth")
     assert inputs.files == (root.parent / "leaf/board.sv",)
     assert "selects RTL target 'fpga' for ip.leaf/1.0" in caplog.text
-    for name in ("compile-inputs", "dependency-tree", "single-unit"):
-        data = yaml.safe_load((reports / f"{name}.yaml").read_text())
-        assert sorted(data["target_overrides"], key=lambda item: item["requested_by"]) == [
-            {
-                "component": "ip.leaf/1.0",
-                "requested_by": parent,
-                "requested": target,
-                "root_target": "fpga",
-                "selected": "fpga",
-            }
-            for parent, target in (("ip.left/1.0", "custom"), ("ip.right/1.0", "synth"))
-        ]
+    assert "ip.left/1.0 requested 'custom'" in caplog.text
+    assert "ip.right/1.0 requested 'synth'" in caplog.text
 
 
 def test_root_override_is_scoped_to_selected_target_and_preserves_fallback(
@@ -2248,10 +2243,7 @@ def test_rejects_conflicting_options_in_a_conan_diamond(
         rtl.source_list(catalog, recipe, target="synth")
 
 
-@pytest.mark.parametrize("narrow", [False, True])
-def test_generation_accepts_top_parameters_supplied_by_the_tool(
-    tmp_path: Path, *, narrow: bool
-) -> None:
+def test_generation_accepts_top_parameters_supplied_by_the_tool(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "ip"
     path = write_rtl_recipe(root, Ref("ip.fifo/1.0"))
@@ -2264,21 +2256,15 @@ def test_generation_accepts_top_parameters_supplied_by_the_tool(
             "unused.sv": "module unused; endmodule\n",
         },
     )
-    config = VectraConfig.model_validate({"narrow": narrow})
+    config = VectraConfig()
     inputs = rtl.source_list(catalog, locked_recipe(catalog, path), config=config)
     assert inputs.tops == ("fifo",)
     assert len(inputs.files) == 2
     with pytest.raises(InvalidPackage, match=r"Cannot elaborate RTL top 'fifo'.*parameters"):
-        validate_single_unit(inputs)
+        run_slang(inputs)
 
 
-@pytest.mark.parametrize(
-    "reports",
-    [(), ("compile_inputs",), ("dependency_tree",), ("compile_inputs", "dependency_tree")],
-)
-def test_macro_benches_share_preprocessing_and_ordering(
-    tmp_path: Path, reports: tuple[str, ...]
-) -> None:
+def test_macro_benches_share_preprocessing_and_ordering(tmp_path: Path) -> None:
     from pyslang.driver import Driver
 
     catalog = Catalog(configured_home(tmp_path / "conan"))
@@ -2295,25 +2281,14 @@ def test_macro_benches_share_preprocessing_and_ordering(
     )
     recipe = locked_recipe(catalog, path)
     assert isinstance(recipe, RtlRecipe)
-    config = VectraConfig.model_validate(
-        {"reports": {"directory": tmp_path, **dict.fromkeys(reports, True)}}
-    )
     with patch("pyslang.driver.Driver", wraps=Driver) as driver:
-        benches = rtl.testbench_sources(catalog, recipe, config=config)
+        benches = rtl.testbench_sources(catalog, recipe)
     assert driver.call_count == 1
     assert tuple(benches) == ("one", "two")
     for top, inputs in benches.items():
         assert inputs.tops == (top,)
         assert inputs.files == (root / "lib.sv", root / "bench.sv")
-        assert not validate_single_unit(inputs).diagnostics
-        directory = tmp_path / f"tb-{top}"
-        if "compile_inputs" in reports:
-            snapshot = yaml.safe_load((directory / "compile-inputs.yaml").read_text())
-            assert snapshot["tops"] == [top]
-            assert snapshot["files"] == list(map(str, inputs.files))
-        if "dependency_tree" in reports:
-            tree = yaml.safe_load((directory / "dependency-tree.yaml").read_text())
-            assert tree["root"] == "ip.benches/1.0"
+        assert not run_slang(inputs).diagnostics
 
 
 def test_active_tops_belong_to_their_own_workspace_components(
@@ -2345,9 +2320,9 @@ def test_active_tops_belong_to_their_own_workspace_components(
     monkeypatch.chdir(workspace.path.parent)
     recipe = locked_recipe(catalog, path)
     inputs = rtl.source_list(catalog, recipe, "main")
-    assert not validate_single_unit(inputs).diagnostics
+    assert not run_slang(inputs).diagnostics
     with pytest.raises(InvalidPackage, match=r"No RTL declarations for 'helper'.*ip\.top"):
-        validate_single_unit(replace(inputs, tops=("helper",)))
+        run_slang(replace(inputs, tops=("helper",)))
     (root / "sources.yaml").write_text(
         manifest.replace("top.sv", f"top.sv, {dependency / 'lib.sv'}")
     )

@@ -151,3 +151,39 @@ class Rollup:
                 for (severity, code, message), count in self.causes.most_common()
             ],
         }
+
+
+@dataclass(frozen=True)
+class SlangReport:
+    """Diagnostics shared by the Python API, CLI and YAML."""
+
+    issues: tuple[RtlDiagnostic, ...] = ()
+
+    @property
+    def rollup(self) -> dict[str, object]:
+        """Aggregate the complete set of diagnostics independently of console limits."""
+        return Rollup(self.issues).record()
+
+    def _render(self, group: Group) -> tuple[str, ...]:
+        return tuple(i.rendered or i.message for i in self.issues if i.group == group)
+
+    @property
+    def order_errors(self) -> tuple[str, ...]:
+        return self._render("order_errors")
+
+    @property
+    def order_warnings(self) -> tuple[str, ...]:
+        return self._render("order_warnings")
+
+    @property
+    def design_errors(self) -> tuple[str, ...]:
+        return self._render("design_errors")
+
+    @property
+    def design_warnings(self) -> tuple[str, ...]:
+        return self._render("design_warnings")
+
+    @property
+    def diagnostics(self) -> tuple[str, ...]:
+        """All blocking errors, with order and input errors first."""
+        return self.order_errors + self.design_errors

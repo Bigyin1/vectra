@@ -8,10 +8,11 @@ import pytest
 
 from tests.fixture_git import write_files
 from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
+from vectra._internal.rtl.single_unit.compiler import CompiledInputs
 from vectra.api.catalog import Catalog
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, source_list
-from vectra.api.single_unit import narrow_single_unit, sort_packages, validate_single_unit
+from vectra.api.single_unit import run_slang, sort_packages
 from vectra.testing.configuration import configured_home
 
 
@@ -54,7 +55,7 @@ def test_order_puts_package_before_active_import(tmp_path: Path) -> None:
 
     assert tuple(path.name for path in ordered.files) == ("z_config_pkg.sv", "a_top.sv")
     assert tuple(path.name for path in ordered.package_files) == ("z_config_pkg.sv",)
-    assert not validate_single_unit(ordered).diagnostics
+    assert not run_slang(ordered).diagnostics
 
 
 def test_explicit_package_sorts_with_glob_without_duplication(tmp_path: Path) -> None:
@@ -69,7 +70,7 @@ def test_explicit_package_sorts_with_glob_without_duplication(tmp_path: Path) ->
     )
     ordered = sort_packages(sources)
     assert tuple(path.name for path in ordered.files) == ("z_base.sv", "words.sv", "a_top.sv")
-    assert not validate_single_unit(ordered).diagnostics
+    assert not run_slang(ordered).diagnostics
 
 
 def test_order_ignores_package_import_in_inactive_branch(tmp_path: Path) -> None:
@@ -101,7 +102,7 @@ def test_order_reports_active_syntax_change_after_package_reorder(
             "z_config.sv": "`define FEATURE\npackage config_pkg; endpackage\n",
         },
     )
-    report = validate_single_unit(sources)
+    report = run_slang(sources)
     assert "before its declaration" in report.order_errors[0]
     assert not report.design_errors
 
@@ -109,12 +110,16 @@ def test_order_reports_active_syntax_change_after_package_reorder(
     assert "changes active syntax" in caplog.text
 
 
+def _loaded(compiled: CompiledInputs) -> set[Path]:
+    manager = compiled.driver.sourceManager
+    return {manager.getFullPath(buffer) for buffer in compiled.buffers}
+
+
 def test_order_reuses_explicit_library_units_and_their_headers(tmp_path: Path) -> None:
     from pyslang.driver import Driver
 
     from vectra._internal.rtl.single_unit.compiler import compile_sources
     from vectra._internal.rtl.single_unit.debug import include_events
-    from vectra._internal.rtl.single_unit.snapshot import capture_single_unit
 
     files = write_files(
         tmp_path,
@@ -143,9 +148,9 @@ def test_order_reuses_explicit_library_units_and_their_headers(tmp_path: Path) -
     fresh = compile_sources(ordered)
     assert not cached.raw_errors
     assert not fresh.raw_errors
-    assert capture_single_unit(cached) == capture_single_unit(fresh)
+    assert _loaded(cached) == _loaded(fresh)
     assert list(include_events(cached)) == list(include_events(fresh))
-    assert sort_packages(inputs, narrow=True).vlibs == (files["lib.v"],)
+    assert ordered.vlibs == inputs.vlibs
 
 
 @pytest.mark.parametrize("with_explicit", [False, True])
@@ -155,7 +160,6 @@ def test_order_repeats_directory_lookup_with_fresh_driver(
     from pyslang.driver import Driver
 
     from vectra._internal.rtl.single_unit.compiler import compile_sources
-    from vectra._internal.rtl.single_unit.snapshot import capture_single_unit
 
     files = write_files(
         tmp_path,
@@ -185,17 +189,17 @@ def test_order_repeats_directory_lookup_with_fresh_driver(
         vlibs=libraries,
     )
     original = compile_sources(inputs)
-    assert files["cells/old.v"] in capture_single_unit(original).loaded
+    assert files["cells/old.v"] in _loaded(original)
     with patch("pyslang.driver.Driver", wraps=Driver) as driver:
         ordered = sort_packages(inputs)
     assert driver.call_count == 2
     assert ordered.files[0] == files["pkg.sv"]
     reparsed = compile_sources(ordered, original)
     assert not reparsed.raw_errors
-    snapshot = capture_single_unit(reparsed)
-    assert files["cells/old.v"] not in snapshot.loaded
-    assert files["cells/child.v"] in snapshot.loaded
-    assert files["cells/always_used.v"] in snapshot.loaded
+    loaded = _loaded(reparsed)
+    assert files["cells/old.v"] not in loaded
+    assert files["cells/child.v"] in loaded
+    assert files["cells/always_used.v"] in loaded
 
 
 def test_directory_reparse_preserves_errors_and_non_utf8_comments(tmp_path: Path) -> None:
@@ -214,12 +218,12 @@ def test_directory_reparse_preserves_errors_and_non_utf8_comments(tmp_path: Path
         tops=("top",),
         vlibs=(tmp_path / "cells",),
     )
-    ordered = sort_packages(inputs, narrow=True)
-    assert ordered.files == (files["pkg.sv"], files["top.sv"])
-    assert "unknown module 'missing'" in validate_single_unit(ordered).diagnostics[0]
+    ordered = sort_packages(inputs)
+    assert ordered.files == (files["pkg.sv"], files["top.sv"], files["spare.sv"])
+    assert "unknown module 'missing'" in run_slang(ordered).diagnostics[0]
 
 
-def test_order_keeps_independent_files_and_composes_with_narrowing(tmp_path: Path) -> None:
+def test_order_keeps_independent_files(tmp_path: Path) -> None:
     files = write_files(
         tmp_path,
         {
@@ -233,11 +237,7 @@ def test_order_keeps_independent_files_and_composes_with_narrowing(tmp_path: Pat
     ordered = sort_packages(sources)
 
     assert ordered == sources
-    assert not validate_single_unit(ordered).diagnostics
-    narrowed = narrow_single_unit(ordered)
-    assert narrowed.files == (files["top.sv"], files["cell_model.sv"])
-    assert narrowed.tops == sources.tops
-    assert narrowed.defines == sources.defines
+    assert not run_slang(ordered).diagnostics
 
 
 @pytest.mark.parametrize("add", [("rtl",), ("rtl/*.sv",)])
@@ -253,11 +253,11 @@ def test_headers_require_explicit_inputs(tmp_path: Path, add: tuple[str, ...]) -
     assert not inputs.incdirs
     ordered = sort_packages(inputs)
     assert ordered.files == inputs.files
-    assert "WIDTH" in validate_single_unit(ordered).diagnostics[0]
+    assert "WIDTH" in run_slang(ordered).diagnostics[0]
     assert [path.name for path in inputs.files] == ["top.sv"]
 
 
-def test_sort_and_narrow_preserve_non_package_order(tmp_path: Path) -> None:
+def test_sort_preserves_non_package_order(tmp_path: Path) -> None:
     inputs = _project_sources(
         tmp_path,
         ("defines.svh", "leaf.sv", "rtl/*.sv*", "spare.sv"),
@@ -277,8 +277,6 @@ def test_sort_and_narrow_preserve_non_package_order(tmp_path: Path) -> None:
         "top.sv",
         "spare.sv",
     ]
-    assert sort_packages(inputs, narrow=True) == narrow_single_unit(ordered)
-    assert narrow_single_unit(ordered).files == ordered.files[:-1]
 
 
 def test_timescales_do_not_block_an_unchanged_glob(tmp_path: Path) -> None:
@@ -310,7 +308,7 @@ def test_standalone_header_in_same_fileset_follows_packages(
     )
     ordered = sort_packages(inputs)
     assert [p.name for p in ordered.files] == ["words.sv", header, "top.sv"]
-    assert not validate_single_unit(ordered).diagnostics
+    assert not run_slang(ordered).diagnostics
 
 
 @pytest.mark.parametrize("first", ["core", "core/*.sv", "core/*"])
@@ -338,7 +336,7 @@ def test_sort_across_entries_preserves_an_earlier_macro_fileset(tmp_path: Path, 
         "logic/a.sv",
         "top.sv",
     ]
-    assert not validate_single_unit(ordered).diagnostics
+    assert not run_slang(ordered).diagnostics
     assert sort_packages(ordered) == ordered
 
 
@@ -362,7 +360,7 @@ def test_package_moves_across_entries_in_one_fileset(tmp_path: Path, add: tuple[
     assert [path.name for path in inputs.files] == ["top.sv", "words.sv"]
     ordered = sort_packages(inputs)
     assert ordered.files == inputs.files[::-1]
-    assert not validate_single_unit(ordered).diagnostics
+    assert not run_slang(ordered).diagnostics
 
 
 def test_fileset_boundary_preserves_a_forward_reference(tmp_path: Path) -> None:
@@ -378,4 +376,4 @@ def test_fileset_boundary_preserves_a_forward_reference(tmp_path: Path) -> None:
     with patch("pyslang.driver.Driver") as driver:
         assert sort_packages(inputs).files == inputs.files
         driver.assert_not_called()
-    assert "before its declaration" in validate_single_unit(inputs).order_errors[0]
+    assert "before its declaration" in run_slang(inputs).order_errors[0]

@@ -1,4 +1,4 @@
-"""Bounded human-readable presentation for check-single-unit."""
+"""Bounded human-readable presentation for slang."""
 
 from __future__ import annotations
 
@@ -8,11 +8,11 @@ from typing import TYPE_CHECKING
 
 import typer
 
-from .._internal.log_sections import error_limit, item_limit, source_location
+from .._internal.log_sections import error_limit, item_limit
 from .._internal.rtl.single_unit.diagnostics import Rollup
 
 if TYPE_CHECKING:
-    from ..api.single_unit import RtlDiagnostic, SingleUnitReport
+    from ..api.single_unit import RtlDiagnostic, SlangReport
 
 
 def _groups(issues: list[RtlDiagnostic]) -> list[list[RtlDiagnostic]]:
@@ -39,7 +39,7 @@ def _show_groups(groups: list[list[RtlDiagnostic]], *, verbose: bool) -> None:
             typer.echo(indent(item.rendered or item.message, "      "), err=True)
 
 
-def _details(report: SingleUnitReport, *, verbose: bool) -> None:
+def _details(report: SlangReport, *, verbose: bool) -> None:
     errors = error_limit()
     for group, title in (
         ("order_errors", "File order and input errors"),
@@ -64,8 +64,8 @@ def _details(report: SingleUnitReport, *, verbose: bool) -> None:
             typer.echo(f"  ... (+{omitted} more {items[0].severity} {noun})", err=True)
 
 
-def _repeated_errors(rollup: Rollup, report: SingleUnitReport) -> None:
-    if report.unused_skipped_reason == "parse_error_limit":
+def _repeated_errors(rollup: Rollup, report: SlangReport) -> None:
+    if any(i.code == "ParseErrorLimit" for i in report.issues):
         return
     repeated = [
         (code, message, count)
@@ -78,7 +78,7 @@ def _repeated_errors(rollup: Rollup, report: SingleUnitReport) -> None:
             typer.echo(f"    {count} x {code}  {message}", err=True)
 
 
-def _summary(report: SingleUnitReport) -> None:
+def _summary(report: SlangReport) -> None:
     rollup = Rollup(report.issues)
     typer.echo(f"Summary  errors={rollup.total.errors}  warnings={rollup.total.warnings}", err=True)
     for origin, counts in rollup.origins.items():
@@ -95,25 +95,13 @@ def _summary(report: SingleUnitReport) -> None:
         if len(rows) > item_limit():
             typer.echo(f"    ... (+{len(rows) - item_limit()} more components)", err=True)
     _repeated_errors(rollup, report)
-    if report.unused_skipped_reason:
-        typer.echo(
-            f"  Unused analysis skipped ({report.unused_skipped_reason.replace('_', ' ')})",
-            err=True,
-        )
 
 
-def show_check(report: SingleUnitReport, *, single_unit: bool, verbose: bool) -> None:
+def show_check(report: SlangReport, *, single_unit: bool, verbose: bool) -> None:
     mode = "Single-unit" if single_unit else "Multi-unit"
     if report.diagnostics:
         typer.echo(f"Error: {mode} compilation failed", err=True)
     _details(report, verbose=verbose)
     if not report.diagnostics:
         typer.echo(f"{mode} compilation passed")
-        for label, paths in (
-            ("source", report.unused_files),
-            ("Verilog library", report.unused_vlibs),
-            ("include directory", report.unused_incdirs),
-        ):
-            for path in paths:
-                typer.echo(f"Unused {label}: {source_location(path)}")
     _summary(report)

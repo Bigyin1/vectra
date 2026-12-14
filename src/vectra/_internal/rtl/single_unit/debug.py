@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING
 
 from ....api.errors import InvalidPackage
 from ...log_sections import error_limit, item_limit, section, source_location
-from ..run_report import decisions
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterator
@@ -111,7 +110,7 @@ def _inputs(sources: SourceList) -> None:
 def diagnostics(driver: Driver, errors: list[Diagnostic]) -> None:
     """Show diagnostic locations before filtering missing modules."""
     manager = driver.sourceManager
-    with section(log, "PySlang errors before omission filtering: %d", len(errors)):
+    with section(log, "PySlang errors: %d", len(errors)):
         for error in errors[: error_limit() or item_limit()]:
             where = "<no location>"
             if error.location and manager.getLineNumber(error.location):
@@ -151,7 +150,9 @@ def includes(manager: SourceManager, events: dict[BufferID, bool]) -> None:
             )
 
 
-def _moves(before: tuple[Path, ...], ordered: SourceList) -> Iterator[tuple[Path, int, int, str]]:
+def moves(before: tuple[Path, ...], ordered: SourceList) -> Iterator[tuple[Path, int, int, str]]:
+    if before == ordered.files:
+        return
     positions = {path: i for i, path in enumerate(before, 1)}
     packages = set(ordered.package_files)
     previous = [path for path in before if path in packages]
@@ -165,26 +166,17 @@ def _moves(before: tuple[Path, ...], ordered: SourceList) -> Iterator[tuple[Path
 
 
 def package_moves(before: tuple[Path, ...], ordered: SourceList) -> None:
-    """Compare global positions before narrowing removes any inputs."""
-    trace = decisions.get()
-    if trace is not None:
-        trace.packages_before = len(ordered.package_files)
-    logging_moves = log.isEnabledFor(logging.DEBUG)
-    if trace is None and not log.isEnabledFor(logging.INFO):
+    """Compare global positions before and after package ordering."""
+    if not log.isEnabledFor(logging.INFO):
         return
-    moves = [] if before == ordered.files else list(_moves(before, ordered))
-    log.info("Package files=%d, moved=%d", len(ordered.package_files), len(moves))
-    if trace is not None:
-        trace.package_moves = [
-            {"file": str(path), "from": old, "to": new, "reason": reason}
-            for path, old, new, reason in moves
-        ]
-    if logging_moves and moves:
+    changes = list(moves(before, ordered))
+    log.info("Package files=%d, moved=%d", len(ordered.package_files), len(changes))
+    if log.isEnabledFor(logging.DEBUG) and changes:
         listing(
             "Package moves",
             [
                 f"{source_location(path)} #{old} -> #{new} ({reason})"
-                for path, old, new, reason in moves
+                for path, old, new, reason in changes
             ],
         )
 

@@ -22,7 +22,7 @@ from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, source_list
-from vectra.api.single_unit import narrow_single_unit, sort_packages, validate_single_unit
+from vectra.api.single_unit import run_slang, sort_packages
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
@@ -122,7 +122,7 @@ def test_pulp_axi_rtl_corpus(
     # Without the bench, implicit AXI roots lack their concrete parameter types.
     design = source_list(reader, recipe, target="synth")
     with pytest.raises(InvalidPackage, match="requires a top"):
-        validate_single_unit(design)
+        run_slang(design)
     files = tuple(file.name for file in design.files)
     assert len(files) == 139
     assert files.index("cf_math_pkg.sv") < files.index("fifo_v3.sv") < files.index("axi_pkg.sv")
@@ -169,17 +169,14 @@ def test_veer_eh1_single_unit_rtl_corpus(rtl_corpus: Path, verilator: str, tmp_p
 
     assert inputs.files[0] == config / "common_defines.vh"
     assert project / "design/include/veer_types.sv" in inputs.package_files
-    for settings in (
-        VectraConfig.model_validate({"ordering": "none"}),
-        VectraConfig.model_validate({"ordering": "packages"}),
-    ):
+    for settings in (MANUAL_ORDER, VectraConfig()):
         assert source_list(catalog, recipe, target="sim", config=settings) == inputs
 
-    narrowed = narrow_single_unit(sort_packages(inputs))
+    ordered = sort_packages(inputs)
     assert spare in inputs.files
-    assert spare not in narrowed.files
-    assert narrowed.files[0] == config / "common_defines.vh"
-    _elaborate(verilator, narrowed, project)
+    assert spare in ordered.files
+    assert ordered.files[0] == config / "common_defines.vh"
+    _elaborate(verilator, ordered, project)
 
 
 @dataclass(frozen=True)
@@ -339,7 +336,7 @@ def test_cheshire_rtl_corpus(
 
     # Slang rejects a forward reference in dmi_jtag. The target tool accepts it.
     inputs = source_list(reader, recipe, target="synth")
-    diagnostics = "\n".join(validate_single_unit(inputs).diagnostics)
+    diagnostics = "\n".join(run_slang(inputs).diagnostics)
     assert "dtmcs_q" in diagnostics
     assert "unknown module 'instr_tracer'" not in diagnostics
     files = tuple(path.name for path in inputs.files)

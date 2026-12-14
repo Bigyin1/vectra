@@ -11,7 +11,7 @@ from pytest_benchmark.fixture import BenchmarkFixture
 
 from tests.rtl_corpus.projects import resolve
 from vectra.api.rtl import SourceList
-from vectra.api.single_unit import sort_packages, validate_single_unit
+from vectra.api.single_unit import run_slang, sort_packages
 
 pytestmark = pytest.mark.performance
 
@@ -72,7 +72,7 @@ def _measure(
     )
     ordered: SourceList = benchmark.pedantic(sort_packages, args=(inputs,), rounds=5)
     assert ordered == expected
-    assert not validate_single_unit(ordered).diagnostics
+    assert not run_slang(ordered).diagnostics
     return ordered
 
 
@@ -158,7 +158,7 @@ def test_sparse_macro_pipeline(
         assert ordered == inputs
 
 
-def test_narrow_reuses_the_sorted_compilation(tmp_path: Path) -> None:
+def test_order_compiles_once_and_reparses_only_after_moves(tmp_path: Path) -> None:
     from pyslang.driver import Driver
     from pyslang.syntax import SyntaxTree
 
@@ -168,10 +168,10 @@ def test_narrow_reuses_the_sorted_compilation(tmp_path: Path) -> None:
             patch("pyslang.driver.Driver", wraps=Driver) as driver,
             patch.object(SyntaxTree, "fromBuffers", wraps=SyntaxTree.fromBuffers) as reparse,
         ):
-            ordered = sort_packages(sources, narrow=True)
+            ordered = sort_packages(sources)
         assert driver.call_count == 1
         assert reparse.call_count == int(sources.files != ordered.files)
-        assert not validate_single_unit(ordered).diagnostics
+        assert not run_slang(ordered).diagnostics
 
 
 def test_only_validation_opens_omitted_models_for_a_ready_list(tmp_path: Path) -> None:
@@ -181,6 +181,6 @@ def test_only_validation_opens_omitted_models_for_a_ready_list(tmp_path: Path) -
     with patch.object(SyntaxTree, "fromFile", wraps=SyntaxTree.fromFile) as parse:
         assert sort_packages(ready) == ready
         parse.assert_not_called()
-        assert not validate_single_unit(ready).diagnostics
+        assert not run_slang(ready).diagnostics
     models = [Path(call.args[0]).name for call in parse.call_args_list]
     assert models.count("delay_model.sv") == 1

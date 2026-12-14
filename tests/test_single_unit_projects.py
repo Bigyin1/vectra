@@ -7,7 +7,7 @@ import pytest
 
 from tests.rtl_corpus.projects import resolve
 from vectra.api.rtl import SourceOrderBlock
-from vectra.api.single_unit import narrow_single_unit, sort_packages, validate_single_unit
+from vectra.api.single_unit import run_slang, sort_packages
 
 
 @pytest.fixture(autouse=True)
@@ -15,24 +15,15 @@ def require_pyslang() -> None:
     pytest.importorskip("pyslang")
 
 
-def _models(paths: tuple[Path, ...]) -> set[str]:
-    return {path.stem for path in paths if path.parent.name in {"lanes", "spares"}}
-
-
-def _expected_lanes(kind: str) -> set[str]:
-    return {f"{kind}_lane_{bank}_{lane}" for bank in range(4) for lane in range(12)}
-
-
-@pytest.mark.parametrize(("target", "selected"), [("synth", "base"), ("fast", "fast")])
-def test_order_and_narrow_fabric(tmp_path: Path, target: str, selected: str) -> None:
+@pytest.mark.parametrize("target", ["synth", "fast"])
+def test_order_preserves_fabric_inputs(tmp_path: Path, target: str) -> None:
     sources = resolve(tmp_path, "fabric", target)
     assert len(sources.files) == 119
     assert sources.files[0].name == "a_fabric_top.sv"
     assert tuple(path.name for path in sources.package_files) == ("y_words.sv", "z_config.sv")
 
     ordered = sort_packages(sources)
-    report = validate_single_unit(ordered)
-    narrowed = narrow_single_unit(ordered)
+    report = run_slang(ordered)
 
     assert tuple(path.name for path in ordered.files[:3]) == (
         "z_config.sv",
@@ -40,11 +31,7 @@ def test_order_and_narrow_fabric(tmp_path: Path, target: str, selected: str) -> 
         "a_fabric_top.sv",
     )
     assert report.diagnostics == ()
-    assert _models(report.unused_files) == _models(sources.files) - _expected_lanes(selected)
-    assert len(narrowed.files) == 55
-    assert _models(narrowed.files) == _expected_lanes(selected)
-    assert narrowed.package_files == ordered.package_files
-    assert not validate_single_unit(narrowed).diagnostics
+    assert set(ordered.files) == set(sources.files)
 
 
 @pytest.mark.parametrize("target", ["synth", "sim", "filtered"])
@@ -52,7 +39,7 @@ def test_order_preserves_library_priority_and_model_selection(tmp_path: Path, ta
     inputs = resolve(tmp_path, "library", target)
     if target == "filtered":
         ordered = sort_packages(inputs)
-        assert "unknown module 'delay_model'" in validate_single_unit(ordered).diagnostics[0]
+        assert "unknown module 'delay_model'" in run_slang(ordered).diagnostics[0]
         return
 
     ordered = sort_packages(inputs)
@@ -60,22 +47,20 @@ def test_order_preserves_library_priority_and_model_selection(tmp_path: Path, ta
     assert inputs.vlibs[0] not in ordered.incdirs
     assert tuple(path.name for path in ordered.files[:2]) == ("width.sv", "top.sv")
     assert sort_packages(ordered) == ordered
-    narrowed = narrow_single_unit(ordered)
-    assert [path.name for path in narrowed.vlibs] == ["cells"]
-    assert ("delay_model.sv" in {path.name for path in narrowed.files}) == (target == "sim")
-    assert not validate_single_unit(narrowed).diagnostics
+    assert ("delay_model.sv" in {path.name for path in ordered.files}) == (target == "sim")
+    assert not run_slang(ordered).diagnostics
 
 
 @pytest.mark.parametrize("name", ["scoped-port", "shared-header"])
 def test_explicit_order_compiles(tmp_path: Path, name: str) -> None:
     inputs = resolve(tmp_path, name, "explicit")
     assert sort_packages(inputs) == inputs
-    assert not validate_single_unit(inputs).diagnostics
+    assert not run_slang(inputs).diagnostics
 
 
 def test_shared_guarded_header_has_one_definition(tmp_path: Path) -> None:
     inputs = resolve(tmp_path, "shared-header")
-    assert not validate_single_unit(inputs).diagnostics
+    assert not run_slang(inputs).diagnostics
     assert sort_packages(inputs) == inputs
 
 
@@ -100,14 +85,14 @@ def test_package_sort_preserves_libraries_and_omissions(tmp_path: Path) -> None:
     assert len(manual.vlibs) == 2
     assert sort_packages(manual) == manual
     selected = sort_packages(replace(manual, _omitted_filesets=()))
-    assert "delay_model" in validate_single_unit(selected).diagnostics[0]
+    assert "delay_model" in run_slang(selected).diagnostics[0]
 
 
 def test_package_sort_does_not_repair_a_missing_macro(tmp_path: Path) -> None:
     inputs = resolve(tmp_path, "library")
     inputs = replace(inputs, files=tuple(reversed(inputs.files)))
     ordered = sort_packages(inputs)
-    assert any("WIDTH" in item for item in validate_single_unit(ordered).diagnostics)
+    assert any("WIDTH" in item for item in run_slang(ordered).diagnostics)
 
 
 def test_sort_returns_the_package_order_despite_a_missing_macro(tmp_path: Path) -> None:
@@ -115,7 +100,7 @@ def test_sort_returns_the_package_order_despite_a_missing_macro(tmp_path: Path) 
     top, imports, package, child = inputs.files
     ordered = sort_packages(inputs)
     assert ordered.files == (top, package, imports, child)
-    assert "SIZE" in validate_single_unit(ordered).diagnostics[0]
+    assert "SIZE" in run_slang(ordered).diagnostics[0]
 
 
 def test_package_sort_respects_component_boundaries(tmp_path: Path) -> None:
@@ -148,14 +133,14 @@ def test_selected_testbench_header_supplies_macro(tmp_path: Path) -> None:
 def test_unavailable_testbench_header_cannot_supply_macro(tmp_path: Path, target: str) -> None:
     inputs = resolve(tmp_path, "selection", target)
     ordered = sort_packages(inputs)
-    assert any("BUS_WIDTH" in item for item in validate_single_unit(ordered).diagnostics)
+    assert any("BUS_WIDTH" in item for item in run_slang(ordered).diagnostics)
 
 
 @pytest.mark.parametrize("target", ["local", "unit"])
 def test_visible_import_allows_unqualified_port_type(tmp_path: Path, target: str) -> None:
     inputs = resolve(tmp_path, "scoped-port", target)
     assert sort_packages(inputs) == inputs
-    assert not validate_single_unit(inputs).diagnostics
+    assert not run_slang(inputs).diagnostics
 
 
 @pytest.mark.parametrize("target", ["bare", "other"])
@@ -164,17 +149,14 @@ def test_single_unit_does_not_import_package_members_implicitly(
 ) -> None:
     inputs = resolve(tmp_path, "scoped-port", target)
     ordered = sort_packages(inputs)
-    assert any(
-        "undeclared identifier 'word_t'" in item
-        for item in validate_single_unit(ordered).diagnostics
-    )
+    assert any("undeclared identifier 'word_t'" in item for item in run_slang(ordered).diagnostics)
 
 
 def test_inactive_package_name_and_class_scope_do_not_constrain_order(tmp_path: Path) -> None:
     inputs = resolve(tmp_path, "scoped-port", "inactive")
     ordered = sort_packages(inputs)
     assert [p.name for p in ordered.files] == ["types_pkg.sv", "inactive.sv"]
-    assert not validate_single_unit(ordered).diagnostics
+    assert not run_slang(ordered).diagnostics
 
 
 def test_sparse_pipeline_keeps_symlink_paths_and_macro_precedence(tmp_path: Path) -> None:
@@ -198,16 +180,15 @@ def test_sparse_pipeline_keeps_symlink_paths_and_macro_precedence(tmp_path: Path
     assert ordered.files[0] == alias / "reset.svh"
     assert set(ordered.files) == set(links)
     assert ordered.files.index(alias / "word_pkg.sv") < ordered.files.index(alias / "typed_top.sv")
-    assert not validate_single_unit(ordered).diagnostics
+    assert not run_slang(ordered).diagnostics
 
 
 @pytest.mark.parametrize("target", ["conflict", "unused"])
-def test_validation_reports_active_duplicate_definitions_after_narrowing(
+def test_validation_reports_active_duplicate_definitions_after_sorting(
     tmp_path: Path, target: str
 ) -> None:
     inputs = resolve(tmp_path, "duplicate-definitions", target)
-    report = validate_single_unit(inputs)
-    assert report.unused_files == report.unused_vlibs == ()
+    report = run_slang(inputs)
     assert len(report.diagnostics) == 2
     for name in ("types_pkg", "leaf"):
         diagnostic = next(
@@ -216,14 +197,21 @@ def test_validation_reports_active_duplicate_definitions_after_narrowing(
         assert "error:" in diagnostic
         assert "first.sv:" in diagnostic
         assert "second.sv:" in diagnostic
-    for operation in (sort_packages, narrow_single_unit):
-        assert validate_single_unit(operation(inputs)).diagnostics == report.diagnostics
+    assert run_slang(sort_packages(inputs)).diagnostics == report.diagnostics
+
+
+def test_cell_bank_preserves_both_libraries(tmp_path: Path) -> None:
+    inputs = resolve(tmp_path, "cell-bank", "synth")
+    ordered = sort_packages(inputs)
+    assert len(ordered.files) == 65
+    assert ordered.files == inputs.files
+    assert not run_slang(ordered).diagnostics
 
 
 def test_inactive_duplicate_definitions_are_ignored(tmp_path: Path) -> None:
     inputs = resolve(tmp_path, "duplicate-definitions")
-    assert not validate_single_unit(inputs).diagnostics
+    assert not run_slang(inputs).diagnostics
     ordered = sort_packages(inputs)
     assert ordered.files == inputs.files
     assert ordered.package_files == inputs.files[:1]
-    assert not validate_single_unit(narrow_single_unit(ordered)).diagnostics
+    assert not run_slang(ordered).diagnostics

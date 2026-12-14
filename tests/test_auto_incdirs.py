@@ -5,7 +5,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-import yaml  # type: ignore[import-untyped]
 
 from tests.fixture_git import git_repository, git_upstream, write_files
 from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
@@ -16,7 +15,7 @@ from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
 from vectra.api.rtl import RtlPackage, source_list
 from vectra.api.rtl import testbench_sources as resolve_benches
-from vectra.api.single_unit import narrow_single_unit, validate_single_unit
+from vectra.api.single_unit import run_slang
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
 
@@ -59,7 +58,7 @@ targets: {default: {filesets: [rtl], tops: [top]}}
     assert source_list(catalog, recipe, config=_AUTO).incdirs == (root / "new", *result.incdirs)
 
 
-def test_guard_lookups_reuse_discovered_names_across_report_and_narrow(tmp_path: Path) -> None:
+def test_guarded_includes_keep_all_discovered_directories(tmp_path: Path) -> None:
     root = tmp_path / "ip"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
     write_files(
@@ -78,18 +77,14 @@ def test_guard_lookups_reuse_discovered_names_across_report_and_narrow(tmp_path:
     cfg = VectraConfig.model_validate(
         {
             "auto_incdirs": True,
-            "narrow": True,
             "tool_cwd": tmp_path,
-            "reports": {"single_unit": True, "directory": tmp_path},
         }
     )
     with patch.object(Path, "is_file", autospec=True, side_effect=Path.is_file) as probes:
         inputs = source_list(catalog, recipe, config=cfg)
-    assert inputs.incdirs == (root / "a", root / "b")
+    assert inputs.incdirs == (root / "a", root / "b", *sorted((root / "other").iterdir()))
     checks = [call.args[0] for call in probes.call_args_list if call.args[0].name == "width.svh"]
-    assert checks == [tmp_path / "width.svh"]
-    report = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
-    assert len(report["unused_incdirs"]) == 20
+    assert not checks
 
 
 def test_discovery_scans_the_package_without_compiling_headers(tmp_path: Path) -> None:
@@ -116,23 +111,18 @@ def test_discovery_scans_the_package_without_compiling_headers(tmp_path: Path) -
     manual = source_list(catalog, recipe)
     assert manual.incdirs == (root / "manual",)
     config_path = root / "vectra.yaml"
-    config_path.write_text("auto_incdirs: true\nordering: none\n")
+    config_path.write_text("auto_incdirs: true\nsort_packages: false\n")
     inputs = source_list(catalog, recipe, config=VectraConfig.load(config_path))
     assert inputs.files == manual.files == (root / "rtl/top.sv",)
     assert inputs.incdirs == tuple(
         root / name for name in ("manual", "board/nested", "config", "misc", "types")
     )
-    assert not validate_single_unit(inputs).diagnostics
+    assert not run_slang(inputs).diagnostics
     assert resolve_benches(catalog, recipe, config=_AUTO)["top"].incdirs == inputs.incdirs
-    assert narrow_single_unit(inputs).incdirs == (
-        root / "board/nested",
-        root / "config",
-        root / "types",
-    )
 
 
 @pytest.mark.parametrize("use_cwd", [False, True])
-def test_auto_search_order_survives_narrowing(
+def test_auto_search_prefers_tool_workdir_then_explicit_paths(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, use_cwd: bool
 ) -> None:
     work = tmp_path / "run"
@@ -157,21 +147,15 @@ def test_auto_search_order_survives_narrowing(
     config = VectraConfig.model_validate(
         {
             "auto_incdirs": True,
-            "narrow": True,
-            "reports": {"single_unit": True, "directory": work},
         }
     )
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
     inputs = source_list(catalog, recipe, config=config)
-    expected = work if use_cwd else root / "manual"
-    report = yaml.safe_load((work / "single-unit.yaml").read_text())
-    assert report["tool_cwd"] == str(work)
-    assert report["includes"][0]["resolved"] == str(expected / "pick.svh")
-    assert report["includes"][0]["local"] is False
-    assert inputs.incdirs == (() if use_cwd else (expected,))
+    assert inputs.tool_cwd == work
+    assert inputs.incdirs == (root / "manual", root / "aaa", root / "rtl")
     monkeypatch.chdir(root)
-    assert not validate_single_unit(inputs).diagnostics
+    assert not run_slang(inputs).diagnostics
 
 
 def test_tool_workdir_controls_nested_includes_and_top_discovery(tmp_path: Path) -> None:
@@ -190,13 +174,13 @@ def test_tool_workdir_controls_nested_includes_and_top_discovery(tmp_path: Path)
     work = tmp_path / "simulation"
     write_files(work, {"choose.h": '`include "body.vh"\n'})
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    config = VectraConfig(tool_cwd=work, narrow=True)
+    config = VectraConfig(tool_cwd=work)
     inputs = source_list(catalog, locked_recipe(catalog, path), config=config)
     assert inputs.incdirs == (root / "manual",)
-    assert not validate_single_unit(inputs).diagnostics
+    assert not run_slang(inputs).diagnostics
 
 
-def test_narrow_retains_source_directory_for_a_local_header(tmp_path: Path) -> None:
+def test_discovery_retains_source_directory_for_a_local_header(tmp_path: Path) -> None:
     root = tmp_path / "ip"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
     write_files(
@@ -213,9 +197,9 @@ def test_narrow_retains_source_directory_for_a_local_header(tmp_path: Path) -> N
     with pytest.raises(InvalidPackage, match="No RTL declarations"):
         source_list(catalog, recipe)
     native = source_list(catalog, recipe, config=VectraConfig(tool_cwd=None))
-    assert not validate_single_unit(native).diagnostics
+    assert not run_slang(native).diagnostics
     inputs = source_list(catalog, recipe, config=_AUTO)
-    assert narrow_single_unit(inputs).incdirs == (root / "rtl",)
+    assert inputs.incdirs == (root / "manual", root / "rtl")
 
 
 def test_discovery_in_workspace_keeps_all_explicit_paths_first(
@@ -250,8 +234,7 @@ def test_discovery_in_workspace_keeps_all_explicit_paths_first(
     monkeypatch.chdir(workspace.path.parent)
     inputs = source_list(catalog, locked_recipe(catalog, path), config=_AUTO)
     assert inputs.incdirs == (root / "manual", dep / "bits", root / "aux")
-    assert not validate_single_unit(inputs).diagnostics
-    assert narrow_single_unit(inputs).incdirs == inputs.incdirs[:2]
+    assert not run_slang(inputs).diagnostics
 
 
 @pytest.mark.parametrize("enabled", [False, True])
@@ -277,15 +260,13 @@ def test_dependency_can_override_discovery_without_affecting_children(
                 "extra/other.svh": "",
             },
         )
-    write_files(leaf, {"vectra.yaml": "ordering: none\n"})
+    write_files(leaf, {"vectra.yaml": "sort_packages: false\n"})
     write_files(dep, {"vectra.yaml": f"auto_incdirs: {enabled}\ntool_cwd: /does/not/exist\n"})
     workspace.add(leaf)
     workspace.add(dep)
     monkeypatch.chdir(workspace.path.parent)
     recipe = locked_recipe(catalog, root / "conanfile.py")
-    config = VectraConfig.model_validate(
-        {"auto_incdirs": not enabled, "reports": {"single_unit": True, "directory": tmp_path}}
-    )
+    config = VectraConfig.model_validate({"auto_incdirs": not enabled})
     with patch("vectra._internal.rtl.manifest.scandir", wraps=os.scandir) as scans:
         result = source_list(catalog, recipe, "top", config=config)
     expected = [dep] if enabled else [leaf, root]
@@ -298,9 +279,6 @@ def test_dependency_can_override_discovery_without_affecting_children(
     assert {call.args[0] for call in scans.call_args_list} == {
         directory for p in expected for directory in (p, p / "manual", p / "extra")
     }
-    report = yaml.safe_load((tmp_path / "single-unit.yaml").read_text())
-    assert report["auto_incdirs"] is not enabled
-    assert report["auto_incdirs_overrides"] == {"ip.dep/1.0": enabled}
     (dep / "vectra.yaml").write_text("auto_incdirs: invalid\n")
     with pytest.raises(InvalidPackage, match=r"dep/vectra\.yaml(?s:.*)auto_incdirs"):
         source_list(catalog, recipe, "top", config=config)
@@ -322,5 +300,4 @@ def test_discovery_from_a_published_checkout(catalog: Catalog, tmp_path: Path) -
     record = locked_recipe(catalog, root / "conanfile.py", commit=True).publish(catalog)
     inputs = RtlPackage(catalog.info(record.ref)).sources(catalog, config=_AUTO)
     assert inputs.incdirs[-1] == inputs.files[0].parent.parent / "platform"
-    assert not validate_single_unit(inputs).diagnostics
-    assert narrow_single_unit(inputs).incdirs == inputs.incdirs[-1:]
+    assert not run_slang(inputs).diagnostics

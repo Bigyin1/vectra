@@ -516,17 +516,16 @@ class SourcePaths:
                 if Path(name).suffix.lower() in HDL_SUFFIXES and parent / name not in self.ignored:
                     yield parent / name
 
-    def header_directories(self) -> dict[Path, frozenset[str]]:
-        """Index all names in discovered include directories for later tool lookups."""
-        found = {
-            parent: frozenset(name.casefold() for name in files)
+    def header_directories(self) -> list[Path]:
+        """Find directories with at least one visible header."""
+        return sorted(
+            parent
             for parent, files in self._walk(self.root)
             if any(
                 name.endswith(INCLUDE_SUFFIXES) and parent / name not in self.ignored
                 for name in files
             )
-        }
-        return dict(sorted(found.items()))
+        )
 
     def exclusions(
         self, selected: Iterable[FileSelection], *, optional: bool = False

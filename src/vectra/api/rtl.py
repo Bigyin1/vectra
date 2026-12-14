@@ -13,18 +13,16 @@ from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING
 
-from ._rtl_configuration import DEFAULT_TIMESCALE, BuildContext, RtlTarget
+from ._rtl_configuration import BuildContext, RtlTarget
 from .errors import InvalidPackage
 from .records import ComponentKind, Record, Ref
 
 _DEFAULT_CONTEXT = BuildContext()
 
 if TYPE_CHECKING:
-    from .._internal.dependency_graph import Graph
-    from .._internal.rtl.run_report import ReportBatch
     from .._internal.rtl.single_unit.diagnostics import RtlDiagnostic
     from .catalog import Catalog
-    from .config import VectraConfig
+    from .config import SlangOptions, VectraConfig
     from .recipes import PackageRecipe, RtlRecipe
 
 
@@ -37,36 +35,6 @@ class SourceOrderBlock:
     target: str = ""
     fileset: str = ""
     add: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class _ModelGroup:
-    """One leaf File Set, or names supplied independently of the removable models."""
-
-    modules: tuple[str, ...]
-    files: tuple[Path, ...] = ()
-    vlibs: tuple[Path, ...] = ()
-
-    def must_keep(self, names: set[str], protected: frozenset[Path]) -> bool:
-        if not self.modules or not (self.files or self.vlibs):
-            return True
-        if not protected.isdisjoint(self.files) or not protected.isdisjoint(self.vlibs):
-            return True
-        if not names.isdisjoint(self.modules):
-            return True
-        return any(fnmatchcase(name, pattern) for pattern in self.patterns for name in names)
-
-    @cached_property
-    def patterns(self) -> tuple[str, ...]:
-        return tuple(p for p in self.modules if any(c in p for c in "*?["))
-
-    def matches(self, names: set[str]) -> set[str]:
-        matched = names.intersection(self.modules)
-        if self.patterns:
-            for name in names - matched:
-                if any(fnmatchcase(name, pattern) for pattern in self.patterns):
-                    matched.add(name)
-        return matched
 
 
 @dataclass(frozen=True)
@@ -103,6 +71,12 @@ class _TopScope:
     tops: tuple[str, ...] | None = None
 
 
+def _default_slang() -> SlangOptions:
+    from .config import SlangOptions
+
+    return SlangOptions()
+
+
 @dataclass(frozen=True)
 class SourceList:
     """HDL paths and compiler options prepared for an EDA tool.
@@ -112,15 +86,14 @@ class SourceList:
     and orders them by their package dependencies.
     ``incdirs`` contains declared paths followed by optional discovered paths.
     ``tool_cwd`` is searched before ``incdirs``. Set it to ``None`` for local lookup.
-    ``timescale`` supplies PySlang's default for elements without a time scale.
-    ``pyslang_warnings`` opts into compiler warnings during validation.
+    ``slang`` holds the PySlang settings used for sorting and validation.
     ``single_unit`` selects one shared compilation unit or one per input file.
     The tool elaborates the requested ``tops``.
     ``package_files`` identifies the inputs that declare SystemVerilog packages.
     ``vlibs`` lists library files and directories for module lookup in tool order.
     ``encrypted_files`` and ``encrypted_vlibs`` stay in the tool inputs and skip analysis.
-    ``blackbox_files`` and ``blackbox_vlibs`` skip analysis for leaf models while permitting
-    narrowing of ordinary RTL in the same component. Use ``blackboxes`` for module names
+    ``blackbox_files`` and ``blackbox_vlibs`` skip analysis for leaf models.
+    Use ``blackboxes`` for module names
     and case-sensitive glob patterns supplied by the EDA tool.
     Single-unit resolution records explicit exclusions in ``excluded_files``,
     unselected File Sets, and known black boxes for validation.
@@ -142,9 +115,8 @@ class SourceList:
     blackbox_files: tuple[Path, ...] = field(default=(), kw_only=True)
     blackbox_vlibs: tuple[Path, ...] = field(default=(), kw_only=True)
     single_unit: bool = field(default=True, kw_only=True)
-    pyslang_warnings: bool = field(default=False, kw_only=True)
+    slang: SlangOptions = field(default_factory=_default_slang, kw_only=True)
     tool_cwd: Path | None = field(default_factory=Path.cwd, kw_only=True)
-    timescale: str | None = field(default=DEFAULT_TIMESCALE, kw_only=True)
     _target_overrides: tuple[_TargetOverride, ...] = field(
         default=(), repr=False, compare=False, kw_only=True
     )
@@ -157,13 +129,8 @@ class SourceList:
     _auto_incdirs_overrides: Mapping[str, bool] = field(
         default_factory=dict, repr=False, compare=False, kw_only=True
     )
-    _incdir_index: Mapping[Path, frozenset[str] | None] = field(
-        default_factory=dict, repr=False, compare=False, kw_only=True
-    )
-    _model_groups: tuple[_ModelGroup, ...] = field(default=(), repr=False, kw_only=True)
-    _protected_inputs: frozenset[Path] = field(default_factory=frozenset, repr=False, kw_only=True)
+    _canonical_incdirs: bool = field(default=False, repr=False, compare=False, kw_only=True)
     _library_owners: tuple[tuple[Path, Ref], ...] = field(default=(), repr=False, compare=False)
-    _bench_tops: tuple[str, ...] = field(default=(), repr=False, compare=False, kw_only=True)
     _top_scopes: tuple[_TopScope, ...] = field(default=(), repr=False, compare=False)
     _order_warnings: tuple[RtlDiagnostic, ...] = field(default=(), repr=False, compare=False)
     _order: tuple[SourceOrderBlock, ...] = field(default=(), repr=False, compare=False)
@@ -253,15 +220,20 @@ class SourceList:
         return tuple(path for path in self.incdirs if not self._skipped_by_pyslang(path))
 
     @cached_property
-    def _resolved_incdirs(self) -> dict[Path, Path]:
-        """Manifest paths are already canonical. Resolve paths from standalone lists once."""
-        return {
-            path: path if path in self._incdir_index else path.resolve()
-            for path in self._analysis_incdirs
-        }
+    def _resolved_incdirs(self) -> tuple[Path, ...]:
+        """Resolve standalone paths once. Manifest paths are already canonical."""
+        if self._canonical_incdirs:
+            return self._analysis_incdirs
+        return tuple(path.resolve() for path in self._analysis_incdirs)
 
     def _matched_blackboxes(self, names: set[str]) -> set[str]:
-        return _ModelGroup(self.blackboxes).matches(names)
+        matched = names.intersection(self.blackboxes)
+        patterns = [p for p in self.blackboxes if any(c in p for c in "*?[")]
+        if patterns:
+            matched.update(
+                name for name in names - matched if any(fnmatchcase(name, p) for p in patterns)
+            )
+        return matched
 
     @property
     def _has_selected_tops(self) -> bool:
@@ -354,20 +326,19 @@ class RtlPackage:
         """Resolve this release's source list, optionally using the consumer's lockfile."""
         from .._internal.dependency_graph import Graph
         from .._internal.rtl.inputs import resolve_sources
-        from .._internal.rtl.run_report import report_resolution_errors
+        from .single_unit import _prepare_inputs
 
         with _source_options(config) as settings:
-            with report_resolution_errors(settings) as batch:
-                graph = Graph(catalog, self.ref, lockfile=lockfile)
-                sources = resolve_sources(
-                    graph,
-                    module,
-                    target,
-                    context,
-                    exclude_macros=exclude_macros,
-                    config=settings,
-                )
-            return _prepare_sources(sources, settings, graph, batch)
+            graph = Graph(catalog, self.ref, lockfile=lockfile)
+            sources = resolve_sources(
+                graph,
+                module,
+                target,
+                context,
+                exclude_macros=exclude_macros,
+                config=settings,
+            )
+            return _prepare_inputs(sources, sort_packages=settings.sort_packages)
 
     def physical_dependencies(
         self,
@@ -413,30 +384,27 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     With ``exclude_macros``, macro branches contribute their exact references.
     Shared inputs reachable along another branch still contribute files.
     Published hard macros and compiled memories retain their fixed logical top.
-    By default, sort packages within each File Set. Use validate_single_unit for diagnostics.
-    Set ``ordering`` to ``none`` in the root config to keep the declared order.
+    By default, sort packages within each File Set. Use run_slang for diagnostics.
+    Set ``sort_packages`` to ``false`` in the root config to keep the declared order.
     Pass ``config`` to apply the flow's logging and RTL options.
     """
     from .._internal.dependency_graph import Graph
     from .._internal.rtl.inputs import resolve_sources
-    from .._internal.rtl.run_report import report_resolution_errors
+    from .single_unit import _prepare_inputs
 
     with _source_options(config) as settings:
-        with report_resolution_errors(settings) as batch:
-            recipe = None if isinstance(project, Ref) else project
-            graph = (
-                Graph(catalog, project) if isinstance(project, Ref) else project._resolve(catalog)
-            )
-            sources = resolve_sources(
-                graph,
-                top,
-                target,
-                context,
-                exclude_macros=exclude_macros,
-                config=settings,
-                recipe=recipe,
-            )
-        return _prepare_sources(sources, settings, graph, batch)
+        recipe = None if isinstance(project, Ref) else project
+        graph = Graph(catalog, project) if isinstance(project, Ref) else project._resolve(catalog)
+        sources = resolve_sources(
+            graph,
+            top,
+            target,
+            context,
+            exclude_macros=exclude_macros,
+            config=settings,
+            recipe=recipe,
+        )
+        return _prepare_inputs(sources, sort_packages=settings.sort_packages)
 
 
 def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
@@ -454,78 +422,12 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
     conventionally named local testbench files if the list is omitted. An explicit
     ``None`` target raises ``InvalidPackage``. Use the same root config as for ``source_list``.
     """
-    from .._internal.rtl.inputs import resolve_sources
-    from .._internal.rtl.run_report import report_resolution_errors
-
-    with _source_options(config) as settings:
-        with report_resolution_errors(settings) as batch:
-            if target is None:
-                raise InvalidPackage("Testbench target cannot be None. Omit target to use 'sim'.")
-            graph = project._resolve(catalog)
-            inputs = resolve_sources(
-                graph,
-                module,
-                target,
-                context,
-                recipe=project,
-                exclude_macros=False,
-                config=settings,
-            )
-            if not inputs.tops:
-                raise InvalidPackage(f"Select a testbench top for {graph.root_ref}")
-        common = _shared_bench_inputs(inputs, settings, graph, batch)
-        if common is not None and batch is None:
-            return {name: replace(common, tops=(name,)) for name in inputs.tops}
-        return _prepare_benches(
-            common or inputs, settings, graph, batch, prepared=common is not None
-        )
-
-
-def _shared_bench_inputs(
-    inputs: SourceList, settings: VectraConfig, graph: Graph, batch: ReportBatch | None
-) -> SourceList | None:
-    """Only checks, narrowing and single-unit diagnostics need per-top elaboration."""
-    from .._internal.rtl.single_unit.reduction import check_report
-
-    if settings.narrow or settings.reports.single_unit or check_report.get():
-        return None
-    if batch is None:
-        return _prepare_sources(inputs, settings, graph, None)
-    if len(inputs.tops) == 1:
-        return None
-    try:
-        return _prepare_sources(inputs, settings, graph, None)
-    except InvalidPackage:
-        # Retry individually to attribute the error and replace stale sibling reports.
-        return None
-
-
-def _prepare_benches(
-    inputs: SourceList,
-    settings: VectraConfig,
-    graph: Graph,
-    batch: ReportBatch | None,
-    *,
-    prepared: bool,
-) -> dict[str, SourceList]:
-    from .._internal.rtl.run_report import mark_skipped
-
-    benches = {}
-    try:
-        for index, name in enumerate(inputs.tops, 1):
-            if len(inputs.tops) > 1:
-                logging.getLogger(__name__).info(
-                    "Preparing testbench %d/%d: %s", index, len(inputs.tops), name
-                )
-            local = replace(inputs, tops=(name,), _bench_tops=inputs.tops)
-            result = _prepare_sources(local, settings, graph, batch, prepared=prepared)
-            benches[name] = replace(result, _bench_tops=())
-    except Exception:
-        if batch:
-            failed, *remaining = inputs.tops[len(benches) :]
-            mark_skipped(batch, settings.reports, tuple(remaining), failed)
-        raise
-    return benches
+    if target is None:
+        raise InvalidPackage("Testbench target cannot be None. Omit target to use 'sim'.")
+    inputs = source_list(catalog, project, module, target=target, context=context, config=config)
+    if not inputs.tops:
+        raise InvalidPackage(f"Select a testbench top for {project._package_ref}")
+    return {name: replace(inputs, tops=(name,)) for name in inputs.tops}
 
 
 @contextmanager
@@ -537,14 +439,12 @@ def _source_options(config: VectraConfig | None) -> Iterator[VectraConfig]:
         log = logging.getLogger(__name__)
         if log.isEnabledFor(logging.DEBUG):
             log.debug(
-                "RTL resolution: %s single_unit=%s ordering=%s narrow=%s "
-                "auto_incdirs=%s timescale=%s",
+                "RTL resolution: %s single_unit=%s sort_packages=%s auto_incdirs=%s timescale=%s",
                 datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
                 settings.single_unit,
-                settings.ordering.value,
-                settings.narrow,
+                settings.sort_packages,
                 settings.auto_incdirs,
-                settings.timescale,
+                settings.slang.timescale,
             )
         start = perf_counter()
         try:
@@ -553,31 +453,6 @@ def _source_options(config: VectraConfig | None) -> Iterator[VectraConfig]:
             log.info("RTL resolution stopped after %.1f ms", (perf_counter() - start) * 1000)
             raise
         log.info("RTL inputs prepared in %.1f ms", (perf_counter() - start) * 1000)
-
-
-def _prepare_sources(
-    sources: SourceList,
-    config: VectraConfig,
-    graph: Graph,
-    batch: ReportBatch | None,
-    *,
-    prepared: bool = False,
-) -> SourceList:
-    from .single_unit import _prepare_inputs
-
-    if batch is None:
-        return _prepare_inputs(sources, ordering=config.ordering, narrow=config.narrow)
-
-    from .._internal.rtl.run_report import report_run
-
-    bench = sources.tops[0] if len(sources._bench_tops) > 1 else None
-    with report_run(config, graph, sources, batch, bench=bench) as run:
-        run.output = (
-            sources
-            if prepared
-            else _prepare_inputs(sources, ordering=config.ordering, narrow=config.narrow)
-        )
-        return run.output
 
 
 __all__ = [

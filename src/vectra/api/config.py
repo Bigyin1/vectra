@@ -13,8 +13,6 @@ from pydantic import BaseModel, ConfigDict, DirectoryPath, Field, field_validato
 from typing_extensions import Self
 
 from .._internal.yaml import UniqueKeyLoader
-from ._rtl_configuration import DEFAULT_TIMESCALE
-from ._rtl_configuration import Ordering as Ordering
 from .errors import InvalidPackage
 
 CONFIG_FILENAME = "vectra.yaml"
@@ -38,30 +36,56 @@ _LOG_LEVELS = {
 
 
 class DiagnosticsOptions(BaseModel):
-    """Configure PySlang warnings and display limits."""
+    """Configure diagnostic display limits."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    pyslang_warnings: bool = Field(default=False, strict=True)
     max_items: int = Field(default=12, gt=0, strict=True)
     max_errors: int | None = Field(default=None, gt=0, strict=True)
     file_links: bool | None = None
 
 
-class ReportOptions(BaseModel):
-    """Optional snapshots of one RTL resolution."""
+class SlangOptions(BaseModel):
+    """PySlang compiler settings and the default destination of the CLI report."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    directory: Path = Path(".vectra/reports")
-    compile_inputs: bool = False
-    dependency_tree: bool = False
-    single_unit: bool = False
+    timescale: str | None = "1ns/1ps"
+    warnings: bool = Field(default=False, strict=True)
+    args: tuple[str, ...] = ()
+    report: Path = Path(".vectra/reports/slang.yaml")
 
-    @property
-    def enabled(self) -> bool:
-        """Whether to capture any reports for this invocation."""
-        return self.single_unit or self.compile_inputs or self.dependency_tree
+    @field_validator("args")
+    @classmethod
+    def _compiler_options(cls, args: tuple[str, ...]) -> tuple[str, ...]:
+        """Keep compiler options separate from Vectra's input selection."""
+        options = (
+            "--allow-",
+            "--relax-",
+            "--max-",
+            "--ignore-",
+            "--disallow-",
+            "--compat=",
+            "--std=",
+            "-G",
+        )
+        for arg in args:
+            if not arg.startswith(options) or arg == "-G":
+                raise ValueError(
+                    f"Unsupported Slang option {arg!r}. Use one compiler flag per item."
+                )
+        return args
+
+    @field_validator("timescale")
+    @classmethod
+    def _validate_timescale(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        from pyslang import TimeScale
+
+        if TimeScale.fromString(value) is None:
+            raise ValueError("Expected a valid time unit and precision such as 1ns/1ps, or null")
+        return value
 
 
 def _read_yaml(path: Path) -> dict[str, object]:
@@ -96,25 +120,12 @@ class VectraConfig(BaseModel):
 
     auto_incdirs: bool = False
     tool_cwd: DirectoryPath | None = Path(".")
-    timescale: str | None = DEFAULT_TIMESCALE
     log_level: LogLevel | None = None
     log_file: Path | None = None
+    slang: SlangOptions = Field(default_factory=SlangOptions)
     diagnostics: DiagnosticsOptions = Field(default_factory=DiagnosticsOptions)
-    reports: ReportOptions = Field(default_factory=ReportOptions)
     single_unit: bool = Field(default=True, strict=True)
-    ordering: Ordering = Ordering.PACKAGES
-    narrow: bool = Field(default=False, strict=True)
-
-    @field_validator("timescale")
-    @classmethod
-    def _validate_timescale(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        from pyslang import TimeScale
-
-        if TimeScale.fromString(value) is None:
-            raise ValueError("Expected a valid time unit and precision such as 1ns/1ps, or null")
-        return value
+    sort_packages: bool = Field(default=True, strict=True)
 
     @classmethod
     def load(cls, path: Path) -> Self:

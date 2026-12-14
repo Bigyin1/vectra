@@ -1,21 +1,22 @@
 # RTL compilation modes, ordering and validation
 
-The root [`vectra.yaml`](cli.md#vectra-configuration) controls compilation,
-ordering and narrowing for the entire graph. The three settings are
-independent. Their defaults are
+The root [`vectra.yaml`](cli.md#vectra-configuration) controls compilation
+and package ordering for the whole graph. The defaults are
 
 ```yaml
 single_unit: true
-ordering: packages
-narrow: false
+sort_packages: true
 ```
+
+Vectra keeps all selected sources, include directories and Verilog libraries.
+Use File Sets, target selection and `exclude` to control the input set.
 
 With `single_unit: true`, a macro or compilation-unit import can affect
 later files. With `false`, PySlang parses each input in its own compilation
 unit. Include headers where needed and import packages in each consumer.
 Target `defines` apply to every unit.
 
-Both modes support package ordering and narrowing. The flow should use
+Both modes support package ordering. The flow should use
 `SourceList.single_unit` to select the same mode in its EDA tool.
 
 ## Sort packages only
@@ -28,7 +29,7 @@ Both modes support package ordering and narrowing. The flow should use
   In single-unit mode, put compiled headers that define macros for packages
   in an earlier File Set.
   Vectra never moves a file across a File Set or component boundary.
-- **Use `ordering: none` for manual order.** A later call to
+- **Use `sort_packages: false` for manual order.** A later call to
   `sort_packages(inputs)` still respects those boundaries.
 
 A package dependency cycle within a File Set stops sorting. Vectra makes
@@ -46,25 +47,23 @@ can change which cells the preprocessor selects.
 In Python, pass the root configuration explicitly when you need the original order.
 
 ```python
-from vectra.api.config import Ordering, VectraConfig
+from vectra.api.config import VectraConfig
 from vectra.api.rtl import source_list
-from vectra.api.single_unit import sort_packages, validate_single_unit
+from vectra.api.single_unit import sort_packages, run_slang
 
-manual = VectraConfig(ordering=Ordering.NONE)
+manual = VectraConfig(sort_packages=False)
 inputs = source_list(catalog, recipe, config=manual)
 ordered = sort_packages(inputs)
-report = validate_single_unit(ordered)
+report = run_slang(ordered)
 ```
 
 ## Include search
 
-To discover directories and then remove unused ones, set these options in
-the root `vectra.yaml`. Both `auto_incdirs` and `narrow` default to `false`.
+Enable directory discovery in the root `vectra.yaml` when needed.
 
 ```yaml
 auto_incdirs: true
 tool_cwd: .
-narrow: true
 ```
 
 Each dependency can set `auto_incdirs` in its own `vectra.yaml`. For example,
@@ -85,9 +84,7 @@ component. Repeated paths keep their first position.
 
 Recursive directory entries in `add` and header discovery share directory
 listings during one resolution. A new resolution sees filesystem changes.
-For guarded includes, Vectra reuses the discovered filenames where possible.
-Explicit paths outside the scan and nested include names may still require
-filesystem lookups. Globs expand separately. Debug logs show discovery time
+Globs expand separately. Debug logs show discovery time
 per component.
 
 By default PySlang searches `tool_cwd` first, then `incdirs`, even when
@@ -99,32 +96,31 @@ the including file first instead.
 
 ## Time scale
 
-The top-level `timescale` in `vectra.yaml` defaults to `1ns/1ps`. Vectra
-passes it to PySlang during package sorting, validation and narrowing.
+The setting `slang.timescale` in `vectra.yaml` defaults to `1ns/1ps`. Vectra
+passes it to PySlang during package sorting and validation.
 Explicit RTL time scales take precedence. Invalid directives still produce
-diagnostics. Use `timescale: null` to restore PySlang's strict check for
+diagnostics. Set `slang.timescale` to `null` to restore PySlang's strict check for
 mixed designs where only some elements have a time scale.
 
-A flow can read `SourceList.timescale` to match its simulator settings.
+A flow can read `SourceList.slang.timescale` to match its simulator settings.
 Vectra leaves external simulator arguments to the flow.
 
 ## Validate a list
 
-Run [`check-single-unit`](cli.md#check-rtl-inputs) for a strict
-check before narrowing. Both this command and `validate_single_unit(inputs)`
-require at least one selected top. Pass a name such as `check-single-unit soc`
+Run [`slang`](cli.md#check-rtl-inputs) for a strict
+check and a [YAML report](cli.md#slang-report). Both this command and `run_slang(inputs)`
+require at least one selected top. Pass a name such as `slang soc`
 if the target provides none. Libraries without tops still support source
 generation and package sorting. Source generation only requires an active
 declaration for each requested top. Strict checks also elaborate the
 selected roots with parameter defaults. If a tool must supply a parameter
-value, use `compile-inputs` and pass the value to that tool. Narrowing
-keeps the original inputs when PySlang cannot elaborate a selected root.
+value, pass the corresponding `-G` override in `slang.args`.
 
 If PySlang finds 50 or more syntax errors in one file, Vectra stops before
 elaboration and reports the first location and error count for each affected
 file. This limit applies after parsing. Preprocessor and design diagnostics
 do not count toward it. The check fails. Ordinary tool runs warn and keep
-the original list without sorting, top validation or narrowing.
+the original list without sorting or top validation.
 
 Base64-like text near the first error suggests an encrypted model. Verify the
 file format and move encrypted inputs to a [separate File Set](sources-yaml.md#encrypted-models)
@@ -138,64 +134,20 @@ groups file-order and input problems separately from design diagnostics.
 
 Vectra passes `-Wnone` to PySlang by default. Slang can still create raw
 diagnostics internally. Vectra skips formatting compiler warnings and
-keeps its own package ordering advice. Set `diagnostics.pyslang_warnings: true`
-in `vectra.yaml` or pass `pyslang_warnings=True` to `SourceList` to include
-compiler warnings.
+keeps its own package ordering advice. Set `slang.warnings: true`
+in `vectra.yaml` to include compiler warnings. For a manually constructed
+`SourceList`, pass `slang=SlangOptions(warnings=True)` from `vectra.api.config`.
 
-In Python, `report = validate_single_unit(inputs)` checks the supplied order.
+In Python, `report = run_slang(inputs)` checks the supplied order.
+For raw input lists, `run_slang(inputs, sort_packages=True)` sorts packages
+and checks the result in one call.
 Missing or invalid roots raise `InvalidPackage` before design diagnostics.
 Use `report.issues` for typed diagnostics and `report.rollup` for counts.
 For example, `issue.code`, `issue.component` and `issue.origin` are available
 without parsing compiler output. The four error and warning properties still
 return rendered text. `report.diagnostics` combines both error groups.
-Check `report.unused_skipped_reason` before using `report.unused_files`,
-`report.unused_vlibs` and `report.unused_incdirs`. See the
-[report fields](cli.md#resolution-reports) for the corresponding YAML.
+The API returns a `SlangReport` in memory. Only the CLI writes YAML.
 
 A missing module is allowed if it is a known black box or belongs to an
 unselected File Set. Explicitly excluding a required module with `exclude`
 still causes an error.
-
-## Narrow a list
-
-Set `narrow: true` at the root to try removing unused
-module files, `vlibs` and `incdirs` for the selected tops. Vectra keeps the
-files containing a preprocessed `bind` directive, its target definition and
-the bound module or checker, even when the target has no instances.
-It also preserves implementations declared by `extern module` and files
-containing user-defined primitives.
-
-[Leaf models](sources-yaml.md#leaf-models) marked `blackbox: true` are pruned
-per File Set. Vectra compares `modules` with unresolved instances, active
-definitions and names required by `bind` or `extern`. A match, an empty list,
-a protected input or outstanding compiler errors keep the models. Shared
-paths needed by another retained set stay in the list. Vectra preserves
-include directories of components with leaf models. A standalone `SourceList`
-treats its leaf models as one group and retains all include directories.
-Removing skipped models alone needs no second PySlang compilation.
-
-If a selected component has [encrypted models](sources-yaml.md#encrypted-models),
-Vectra retains all its selected files, library paths and include directories,
-including discovered ones. Other components remain eligible for narrowing.
-A manually constructed `SourceList` with encrypted inputs lacks component
-boundaries, so Vectra skips unused-input analysis and narrowing for that list.
-
-Vectra tracks active includes, including nested headers and headers used by
-libraries or omission checks. For implicit local lookups or includes skipped under a guard,
-Vectra keeps all matching directories. Retained directories keep their
-search order. A header listed in
-`add` remains a compilation input even if its directory leaves `incdirs`.
-
-Vectra first tries removing all candidates together. If that fails, it
-tries the following groups in order.
-
-1. Unused source files. If rejected, try a smaller independent subset
-   that preserves files tied to errors and potential `-y` library lookups.
-2. Unused Verilog libraries.
-3. Unused include directories.
-
-Each trial keeps earlier accepted removals and compares the result with
-the original design and raw diagnostics. For example, a rejected library
-removal still allows unused sources and include directories to be dropped.
-Vectra skips empty groups and duplicate combinations, so there are at most
-five trial compilations. See [attempt history](cli.md#resolution-reports).
