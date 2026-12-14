@@ -16,6 +16,7 @@ dependencies = [
  "typing-extensions>=4.12,<5",
  "pyslang-py310==12.2.0",
  "networkx>=3.4.2,<4",
+ "pathspec>=1.1,<2",
 ]
 
 [project.optional-dependencies]
