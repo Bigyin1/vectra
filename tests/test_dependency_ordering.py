@@ -286,6 +286,80 @@ def test_check_rolls_up_local_and_inherited_causes(
     assert result.stderr.rindex("Summary") > result.stderr.index("Design errors")
 
 
+@pytest.mark.parametrize("local_errors", [True, False])
+def test_local_diagnostics_keep_dependency_failure_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, local_errors: bool
+) -> None:
+    write_files(
+        tmp_path / "library",
+        {
+            "sources.yaml": "filesets: {rtl: {add: [leaf.sv], incdirs: [.]}}\n"
+            "targets: {default: {filesets: [rtl]}}\n",
+            "leaf.sv": 'module leaf;\n`include "parts.svh"\nendmodule\n',
+            "parts.svh": "dep_missing a(); dep_missing b();\n"
+            "logic [7:0] wide; wire [3:0] dep_short = wide;\n",
+        },
+    )
+    catalog = _workspace(tmp_path, monkeypatch)
+    path = write_rtl_recipe(tmp_path / "root", Ref("ip.top/1.0"), _LIB)
+    local = "root_missing c();" if local_errors else ""
+    write_files(
+        path.parent,
+        {
+            "sources.yaml": _FILES,
+            "top.sv": "module top; leaf i();\nlogic [7:0] wide; wire [3:0] root_short = wide;\n"
+            f"{local}\nendmodule\n",
+        },
+    )
+    recipe = locked_recipe(catalog, path)
+    cfg = tmp_path / "vectra.yaml"
+    cfg.write_text("log_level: debug\nslang: {local_only: true, warnings: true}\n")
+    api = run_slang(source_list(catalog, recipe, "top", config=VectraConfig.load(cfg)))
+    assert api.failed and len(api.issues) == 4 + local_errors
+    assert {i.component for i in api.visible_issues} == {"ip.top/1.0"}
+    output = tmp_path / "report.yaml"
+    args = ["--config", str(cfg), "slang", "top", "--recipe", str(path), "-o", str(output)]
+    result = CliRunner().invoke(_cli(catalog), args)
+    assert result.exit_code == 1, result.output
+    assert "Hidden dependency diagnostics  errors=2  warnings=1" in result.stderr
+    assert "dep_missing" not in result.stderr and "dep_short" not in result.stderr
+    assert "root_short" in result.stderr
+    report = yaml.safe_load(output.read_text())
+    assert report["status"] == "failed"
+    assert report["rollup"] == api.rollup
+    assert report["rollup"]["by_origin"]["inherited"] == {"errors": 2, "warnings": 1}
+    assert [row["component"] for row in report["rollup"]["by_component"]] == ["ip.top/1.0"]
+    assert "dep_missing" not in output.read_text()
+    assert len(report["order_errors"]) == int(local_errors)
+    assert [i["origin"] for i in report["design_warnings"]] == ["local"]
+
+    result = CliRunner().invoke(_cli(catalog), [*args, "--all-packages"])
+    assert result.exit_code == 1 and "dep_missing" in result.stderr
+    assert len(yaml.safe_load(output.read_text())["design_warnings"]) == 2
+
+
+def test_local_flag_hides_only_inherited_warnings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = _workspace(tmp_path, monkeypatch)
+    path = write_rtl_recipe(tmp_path / "root", Ref("ip.top/1.0"), _LIB)
+    leaf = "module leaf; logic [7:0] wide; wire [3:0] short_value = wide; endmodule\n"
+    write_files(tmp_path / "library", {"sources.yaml": _FILES, "leaf.sv": leaf})
+    write_files(path.parent, {"sources.yaml": _FILES, "top.sv": _TOP})
+    locked_recipe(catalog, path)
+    cfg = tmp_path / "vectra.yaml"
+    cfg.write_text("slang: {warnings: true}\n")
+    output = tmp_path / "report.yaml"
+    args = ["--config", str(cfg), "slang", "top", "--recipe", str(path), "-o", str(output)]
+    result = CliRunner().invoke(_cli(catalog), [*args, "--local-only"])
+    assert result.exit_code == 0, result.output
+    assert "Hidden dependency diagnostics  errors=0  warnings=1" in result.stderr
+    report = yaml.safe_load(output.read_text())
+    assert report["options"]["local_only"] is True
+    assert report["design_warnings"] == []
+    assert report["rollup"]["by_cause"] == []
+
+
 def test_workspace_dependencies_use_their_own_testbench_patterns(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

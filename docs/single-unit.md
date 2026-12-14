@@ -148,6 +148,9 @@ For example, `issue.code`, `issue.component` and `issue.origin` are available
 without parsing compiler output. The four error and warning properties still
 return rendered text. `report.diagnostics` combines both error groups.
 The API returns a `SlangReport` in memory. Only the CLI writes YAML.
+With `SlangOptions(local_only=True)`, use `report.visible_issues` to display
+diagnostics for the root package and global failures. `report.issues`,
+`report.diagnostics` and `report.failed` still cover the whole compilation.
 
 A missing module is allowed if it is a known black box or belongs to an
 unselected File Set. Explicitly excluding a required module with `exclude`

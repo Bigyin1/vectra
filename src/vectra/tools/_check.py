@@ -47,7 +47,7 @@ def _details(report: SlangReport, *, verbose: bool) -> None:
         ("order_warnings", "File order and input warnings"),
         ("design_warnings", "Design warnings"),
     ):
-        items = [i for i in report.issues if i.group == group]
+        items = [i for i in report.visible_issues if i.group == group]
         if group == "design_warnings" and not verbose and items:
             typer.echo(f"{title} ({len(items)}). Use debug logging for details.", err=True)
             continue
@@ -65,7 +65,7 @@ def _details(report: SlangReport, *, verbose: bool) -> None:
 
 
 def _repeated_errors(rollup: Rollup, report: SlangReport) -> None:
-    if any(i.code == "ParseErrorLimit" for i in report.issues):
+    if any(i.code == "ParseErrorLimit" for i in report.visible_issues):
         return
     repeated = [
         (code, message, count)
@@ -83,6 +83,13 @@ def _summary(report: SlangReport) -> None:
     typer.echo(f"Summary  errors={rollup.total.errors}  warnings={rollup.total.warnings}", err=True)
     for origin, counts in rollup.origins.items():
         if counts.errors + counts.warnings == 0:
+            continue
+        if report.local_only and origin == "inherited":
+            typer.echo(
+                f"  Hidden dependency diagnostics  errors={counts.errors}  "
+                f"warnings={counts.warnings}  (use --all-packages to show)",
+                err=True,
+            )
             continue
         typer.echo(f"  {origin}  errors={counts.errors}  warnings={counts.warnings}", err=True)
         rows = [(ref, c) for (ref, key), c in rollup.components.items() if key == origin]

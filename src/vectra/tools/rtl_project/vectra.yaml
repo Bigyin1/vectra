@@ -16,6 +16,7 @@ sort_packages: true
 slang:
   timescale: 1ns/1ps  # null requires explicit time scales in mixed designs
   warnings: false
+  local_only: false  # Hide dependency diagnostics. Their errors still fail the check.
   compat_vcs: false  # Use Slang’s VCS compatibility mode.
   args: []  # e.g. ["--allow-use-before-declare"]
   report: .vectra/reports/slang.yaml

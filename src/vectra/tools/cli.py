@@ -317,11 +317,22 @@ def add_slang_command(
         path: RecipeOption = Path("conanfile.py"),
         target: RtlTarget = None,
         exclude_macros: _ExcludeMacros = False,
+        local_only: Annotated[
+            bool | None,
+            typer.Option(
+                "--local-only/--all-packages",
+                help="Hide diagnostics from dependencies. All errors still count.",
+            ),
+        ] = None,
         output: _SlangOutput = None,
     ) -> None:
         """Check the selected RTL and write a Slang diagnostics report."""
-        config = vectra_config(ctx)
         from .._internal.rtl.single_unit.check import InvalidTop
+
+        config = vectra_config(ctx)
+        if local_only is not None:
+            options = config.slang.model_copy(update={"local_only": local_only})
+            config = config.model_copy(update={"slang": options})
 
         with slang_run() as trace:
             try:

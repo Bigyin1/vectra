@@ -228,10 +228,16 @@ def parse_messages(compiled: CompiledInputs) -> Iterator[RtlDiagnostic]:
 class InvalidTop(InvalidPackage):
     def __init__(self, report: SlangReport) -> None:
         self.report = report
-        super().__init__(display_errors((), report.order_errors))
+        messages = tuple(
+            i.rendered or i.message for i in report.visible_issues if i.group == "order_errors"
+        )
+        super().__init__(
+            display_errors((), messages)
+            or "Invalid dependency top. Check all packages for details."
+        )
 
 
 def require_tops(sources: SourceList, compiled: CompiledInputs, *, strict: bool) -> None:
     if errors := top_errors(compiled, strict=strict):
         issues = errors + sources._order_warnings + tuple(parse_messages(compiled))
-        raise InvalidTop(SlangReport(issues))
+        raise InvalidTop(SlangReport(issues, local_only=sources.slang.local_only))

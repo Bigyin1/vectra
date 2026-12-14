@@ -67,10 +67,13 @@ def _compile(
             warnings = tuple(sorting_warnings(original, compiled, early))
             if warnings:
                 sources = replace(sources, _order_warnings=warnings)
-            if announce and (warnings or early) and log.isEnabledFor(logging.WARNING):
+            visible = SlangReport(
+                warnings + early, local_only=sources.slang.local_only
+            ).visible_issues
+            if announce and visible and log.isEnabledFor(logging.WARNING):
                 log.warning(
                     "File order warning: %s",
-                    "\n".join(i.rendered or i.message for i in warnings + early),
+                    "\n".join(i.rendered or i.message for i in visible),
                 )
     else:
         with timed("initial_compile"):
@@ -118,7 +121,7 @@ def _run_slang(
         try:
             ordered, compiled, early = _compile(sources, groups, announce=False)
         except ParseErrorLimit as error:
-            return SlangReport(error.issues)
+            return error.report
         if trace is not None:
             trace.output = ordered
             trace.compiled = compiled
@@ -133,7 +136,7 @@ def _run_slang(
                         for name, f in sorted(compiled.omitted.items())
                     },
                 }
-            return SlangReport(issues)
+            return SlangReport(issues, local_only=sources.slang.local_only)
 
 
 __all__ = ["RtlDiagnostic", "SlangReport", "run_slang", "sort_packages"]

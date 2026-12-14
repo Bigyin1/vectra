@@ -141,10 +141,10 @@ def _diagnostic_fields(
 ) -> dict[str, object]:
     result: dict[str, object] = {"rollup": report.rollup}
     for group in ("order_errors", "design_errors"):
-        result[group] = [i.record() for i in report.issues if i.group == group]
+        result[group] = [i.record() for i in report.visible_issues if i.group == group]
     groups = ("order_warnings", "design_warnings") if pyslang_warnings else ("order_warnings",)
     for group in groups:
-        warnings = [i for i in report.issues if i.group == group]
+        warnings = [i for i in report.visible_issues if i.group == group]
         shown = warnings[:warning_limit]
         result[group] = [i.record() for i in shown]
         result[f"{group}_omitted"] = len(warnings) - len(shown)

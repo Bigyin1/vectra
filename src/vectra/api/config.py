@@ -53,6 +53,7 @@ class SlangOptions(BaseModel):
     timescale: str | None = "1ns/1ps"
     compat_vcs: bool = Field(default=False, strict=True)
     warnings: bool = Field(default=False, strict=True)
+    local_only: bool = Field(default=False, strict=True)
     args: tuple[str, ...] = ()
     report: Path = Path(".vectra/reports/slang.yaml")
 

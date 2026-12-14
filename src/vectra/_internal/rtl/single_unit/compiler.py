@@ -111,7 +111,8 @@ def _driver_path(path: Path) -> str:
 def compilation_errors(compiled: CompiledInputs) -> list[Diagnostic]:
     sources = compiled.sources
     errors, _ = compiled.diagnostics
-    if log.isEnabledFor(logging.DEBUG):
+    preview = not sources.slang.local_only and log.isEnabledFor(logging.DEBUG)
+    if preview:
         debug.diagnostics(compiled.driver, errors)
     missing = compiled.missing
     if missing:
@@ -119,7 +120,7 @@ def compilation_errors(compiled: CompiledInputs) -> list[Diagnostic]:
         omitted = compiled.omitted
         allowed = blackboxes | omitted.keys()
         errors = [item for item in errors if _unknown_module(item) not in allowed]
-        if log.isEnabledFor(logging.DEBUG):
+        if preview:
             debug.unknown_modules(missing, blackboxes, omitted, sources.target)
     log.debug("Single-unit errors after omission filtering: %d", len(errors))
     return errors
@@ -461,7 +462,7 @@ def compile_sources(sources: SourceList, previous: CompiledInputs | None = None)
                 driver.sourceManager.getAllBuffers(),
                 sources,
             )
-        if log.isEnabledFor(logging.DEBUG):
+        if not sources.slang.local_only and log.isEnabledFor(logging.DEBUG):
             errors, _ = compiled.split_diagnostics(compiled.model.getParseDiagnostics())
             if errors:
                 debug.diagnostics(compiled.driver, errors)

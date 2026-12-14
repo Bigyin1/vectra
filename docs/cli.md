@@ -132,6 +132,7 @@ sort_packages: true
 slang:
   timescale: 1ns/1ps
   warnings: false
+  local_only: false
   compat_vcs: false
   args: []
   report: .vectra/reports/slang.yaml
@@ -198,7 +199,7 @@ and tops in `sources.yaml` so all tools use the same inputs.
 |---|---|---|
 | `lock [RECIPE]` | Optional positional recipe path. `--update` checks the remote for newer revisions. | Creates or refreshes `conan.lock` next to the recipe. Without `--update`, Conan uses locally cached revisions when available. |
 | `tree` | `--recipe FILE` | Shows the Conan dependencies resolved using the recipe's lockfile. `(*)` marks a subtree shown earlier. `(editable)` marks a workspace dependency. |
-| `slang [TOP]` | `--recipe FILE`, `--target NAME` / `-t NAME`, `--output FILE` / `-o FILE`, `--exclude-macros` | Checks RTL and writes a YAML report. |
+| `slang [TOP]` | `--recipe FILE`, `--target NAME` / `-t NAME`, `--output FILE` / `-o FILE`, `--exclude-macros`, `--local-only` / `--all-packages` | Checks RTL and writes a YAML report. |
 
 All three commands default to `./conanfile.py`. Create and commit `conan.lock`
 before adding editable dependencies. `lock` requires a profile and rejects
@@ -210,6 +211,7 @@ without downloading binaries or checking out Git sources.
 
 ```sh
 vectra-stub-rtl slang soc --recipe conanfile.py -t synth
+vectra-stub-rtl slang --local-only -t sim
 vectra-stub-rtl --eda-vendor cadence slang -t verif -o build/verif.yaml
 ```
 
@@ -218,6 +220,17 @@ positional `TOP` overrides the target's tops. The check needs at least one
 top from the CLI, the target or [testbench discovery](sources-yaml.md).
 It sorts packages according to `sort_packages` and checks the final compilation
 in the configured mode. See [validation rules](single-unit.md#validate-a-list).
+
+Set `slang.local_only: true` in `vectra.yaml` or pass `--local-only` to hide
+dependency errors and warnings in the console and YAML, even at debug level.
+The recipe selected by `--recipe` is local. Editable dependencies count as
+dependencies. Headers belong to the primary file that includes them.
+Global diagnostics without an owner stay visible. Use `--all-packages` to
+override the setting for one run. Compiler warnings still require `slang.warnings: true`.
+
+The full design is checked. Dependency errors still fail the command.
+The summary and `rollup.by_origin.inherited` count hidden diagnostics.
+Component and cause breakdowns cover only visible diagnostics.
 
 Progress, diagnostics and the summary go to stderr. A successful compilation
 prints a confirmation on stdout. The exit code is 1 on input, compilation or
@@ -242,7 +255,7 @@ directory. A failed resolution also writes a failed result when possible.
   `target_overrides` records dependency target conflicts resolved by the root.
 - `diagnostics.max_items` bounds the two warning lists, package moves and
   includes. Each list has a matching `_omitted` count. Debug mode includes
-  all entries. The report always retains all error groups.
+  all visible entries. Display limits never truncate visible error groups.
 
 Use `--help` for command usage. The stub CLIs offer Typer's
 `--install-completion` and `--show-completion` at the root.

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from ....api.errors import InvalidPackage
 from ...log_sections import source_location
-from .diagnostics import Ownership, RtlDiagnostic
+from .diagnostics import Ownership, RtlDiagnostic, SlangReport
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -27,9 +27,9 @@ _BASE64 = re.compile(r"(?m)^[ \t]*(?:[A-Za-z0-9+/]{256}|(?:[A-Za-z0-9+/]{48,128}
 class ParseErrorLimit(InvalidPackage):
     """Keep one small diagnostic per file without printing vendor payloads."""
 
-    def __init__(self, issues: tuple[RtlDiagnostic, ...]) -> None:
-        self.issues = issues
-        examples = "\n".join(i.rendered for i in issues if i.occurrences >= _LIMIT)
+    def __init__(self, report: SlangReport) -> None:
+        self.report = report
+        examples = "\n".join(i.rendered for i in report.visible_issues if i.occurrences >= _LIMIT)
         super().__init__(f"PySlang reached {_LIMIT} parse errors in one file.\n{examples}")
 
 
@@ -96,7 +96,7 @@ def check_parse_limit(
     issues = tuple(
         _summary(manager, owners, first[path], count) for path, count in counts.most_common()
     )
-    raise ParseErrorLimit(issues)
+    raise ParseErrorLimit(SlangReport(issues, local_only=sources.slang.local_only))
 
 
 def _count_errors(
