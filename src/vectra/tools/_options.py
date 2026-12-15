@@ -81,12 +81,12 @@ def _load_vectra_config(ctx: typer.Context, path: Path | None) -> Path | None:
         config = VectraConfig.load(selected)
     except InvalidPackage as error:
         raise typer.BadParameter(str(error), param_hint="--config") from error
-    if _LOG_FILE_KEY not in ctx.meta and config.log_file is not None:
-        _set_log_file(ctx, config.log_file)
+    if _LOG_FILE_KEY not in ctx.meta and config.logging.file is not None:
+        _set_log_file(ctx, config.logging.file)
     ctx.with_resource(diagnostic_settings(config.diagnostics))
     ctx.meta[_CONFIG_KEY] = config
     if _LOG_LEVEL_KEY not in ctx.meta:
-        ctx.with_resource(_vectra_log_level(config.log_level or LogLevel.WARNING))
+        ctx.with_resource(_vectra_log_level(config.logging.level or LogLevel.WARNING))
     return path
 
 
@@ -104,12 +104,13 @@ ConfigOption = Annotated[
 def vectra_config(ctx: typer.Context) -> VectraConfig:
     """Get the flow's configuration, including its explicit log level."""
     config = cast(VectraConfig, ctx.meta.get(_CONFIG_KEY, _DEFAULT_CONFIG))
-    return config.model_copy(
+    options = config.logging.model_copy(
         update={
-            "log_level": ctx.meta.get(_LOG_LEVEL_KEY, config.log_level),
-            "log_file": ctx.meta.get(_LOG_FILE_KEY, config.log_file),
+            "level": ctx.meta.get(_LOG_LEVEL_KEY, config.logging.level),
+            "file": ctx.meta.get(_LOG_FILE_KEY, config.logging.file),
         }
     )
+    return config.model_copy(update={"logging": options})
 
 
 class _DiagnosticLog:

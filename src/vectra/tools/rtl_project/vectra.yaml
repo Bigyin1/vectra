@@ -1,19 +1,21 @@
 # Shared defaults for this project. The CLI can override logging per run.
-log_level: warning
-# log_file: vectra.log
+logging:
+  level: warning
+  # file: vectra.log
 
-# Discover directories containing .h, .vh or .svh files. Defaults to false.
-# As a dependency, inherit the root setting unless explicitly set here.
-# auto_incdirs: false
-# Search the tool working directory before incdirs. Use null for local lookup.
-tool_cwd: .
-# Compile all files in one unit. Set false for a separate unit per file.
-single_unit: true
-# Sort SV packages within each File Set. Set false to keep the declared order.
-sort_packages: true
+rtl:
+  # Discover directories containing .h, .vh or .svh files. Defaults to false.
+  # As a dependency, inherit the root setting unless explicitly set here.
+  # auto_incdirs: false
+  # Compile all files in one unit. Set false for a separate unit per file.
+  single_unit: true
+  # Sort SV packages within each File Set. Set false to keep the declared order.
+  sort_packages: true
 
 # PySlang settings. Only the slang command writes a report.
 slang:
+  # Search the tool working directory before incdirs. Use null for local lookup.
+  tool_cwd: .
   timescale: 1ns/1ps  # null requires explicit time scales in mixed designs
   warnings: false
   local_only: false  # Hide dependency diagnostics. Their errors still fail the check.

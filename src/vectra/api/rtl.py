@@ -152,7 +152,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     Shared inputs reachable along another branch still contribute files.
     Published hard macros and compiled memories retain their fixed logical top.
     By default, sort packages within each File Set. Use run_slang for diagnostics.
-    Set ``sort_packages`` to ``false`` in the root config to keep the declared order.
+    Set ``rtl.sort_packages`` to ``false`` in the root config to keep the declared order.
     Pass ``config`` to apply the flow's logging and RTL options.
     """
     return _prepared_sources(
@@ -185,7 +185,7 @@ def _prepared_sources(  # noqa: PLR0913 - Same options for local recipes and rel
             config=settings,
             lockfile=lockfile,
         )
-        return prepare_inputs(sources, sort_packages=settings.sort_packages)
+        return prepare_inputs(sources, sort_packages=settings.rtl.sort_packages)
 
 
 def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
@@ -222,9 +222,9 @@ def _source_options(config: VectraConfig | None) -> Iterator[VectraConfig]:
             log.debug(
                 "RTL resolution: %s single_unit=%s sort_packages=%s auto_incdirs=%s timescale=%s",
                 datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
-                settings.single_unit,
-                settings.sort_packages,
-                settings.auto_incdirs,
+                settings.rtl.single_unit,
+                settings.rtl.sort_packages,
+                settings.rtl.auto_incdirs,
                 settings.slang.timescale,
             )
         start = perf_counter()

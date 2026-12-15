@@ -93,8 +93,8 @@ def test_flow_timer_reports_stopped_stage_and_preserves_error(
 @pytest.mark.parametrize(
     ("contents", "message"),
     [
-        ("single_unit: {sort_packages: true}\n", "single_unit"),
-        ("sort_packages: packages\n", "sort_packages"),
+        ("rtl: {single_unit: {sort_packages: true}}\n", "single_unit"),
+        ("rtl: {sort_packages: packages}\n", "sort_packages"),
         ("ordering: none\n", "ordering"),
         ("narrow: true\n", "narrow"),
         ("reports: {}\n", "reports"),
@@ -103,9 +103,13 @@ def test_flow_timer_reports_stopped_stage_and_preserves_error(
         ("diagnostics: {max_items: false}\n", "max_items"),
         ("slang: {unknown: true}\n", "unknown"),
         ("slang: {local_only: 'false'}\n", "local_only"),
-        ("log_level: debug\nlog_level: status\n", "duplicate key"),
+        ("logging:\n  level: debug\n  level: status\n", "duplicate key"),
         ("diagnostics: {unknown: true}\n", "unknown"),
-        ("single_unit: 1\n", "single_unit"),
+        ("rtl: {single_unit: 1}\n", "single_unit"),
+        ("rtl: {unknown: true}\n", "rtl.unknown"),
+        ("logging: {unknown: true}\n", "logging.unknown"),
+        ("logging: {level: verbose}\n", "logging.level"),
+        ("sort_packages: true\n", "rtl.sort_packages"),
         ("my_flow: {}\nmy_flow: {}\n", "duplicate key"),
     ],
 )
@@ -296,7 +300,9 @@ targets:
     )
     locked_recipe(catalog, recipe)
     config = project / "vectra.yaml"
-    config.write_text(f"sort_packages: {enabled}\nslang: {{report: {tmp_path}/slang.yaml}}\n")
+    config.write_text(
+        f"rtl:\n  sort_packages: {enabled}\nslang: {{report: {tmp_path}/slang.yaml}}\n"
+    )
     app = typer.Typer()
 
     @app.callback()
@@ -894,7 +900,7 @@ def test_custom_bench_patterns_match_cli_and_completion(
             "tb/tb_a.sv": "module tb_a; endmodule\n",
             "tb/Bus_Test.sv": "module Bus_Test; endmodule\n",
             "tb/check01.v": "module check01; endmodule\n",
-            "custom.yaml": "sort_packages: false\n",
+            "custom.yaml": "rtl:\n  sort_packages: false\n",
         },
     )
     locked_recipe(catalog, recipe)

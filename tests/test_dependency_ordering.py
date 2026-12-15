@@ -11,7 +11,7 @@ from tests.fixture_git import git_repository, git_upstream, write_files
 from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
 from vectra.api.catalog import Catalog
-from vectra.api.config import VectraConfig
+from vectra.api.config import RtlOptions, VectraConfig
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
 from vectra.api.rtl import source_list
@@ -47,7 +47,7 @@ def test_root_controls_package_order_for_all_components(
         library,
         {
             "sources.yaml": _FILES,
-            "vectra.yaml": "sort_packages: true\n",
+            "vectra.yaml": "rtl:\n  sort_packages: true\n",
             "leaf.sv": _LEAF,
             "width.sv": _WIDTHS,
         },
@@ -57,7 +57,7 @@ def test_root_controls_package_order_for_all_components(
     path = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
     recipe = locked_recipe(catalog, path)
-    config = VectraConfig(sort_packages=enabled)
+    config = VectraConfig(rtl=RtlOptions(sort_packages=enabled))
     sorted_files = (library / "width.sv", library / "leaf.sv", root / "top.sv")
     expected = (
         sorted_files if enabled else (library / "leaf.sv", library / "width.sv", root / "top.sv")
@@ -81,7 +81,7 @@ def test_root_packages_ignores_dependency_configuration(
         library,
         {
             "sources.yaml": _FILES,
-            "vectra.yaml": f"sort_packages: {local_mode}\n",
+            "vectra.yaml": f"rtl:\n  sort_packages: {local_mode}\n",
             "leaf.sv": "module leaf; import words::*; word_t value; endmodule\n",
             "words.sv": "package words; typedef logic word_t; endpackage\n",
         },
@@ -109,7 +109,7 @@ def test_manual_root_preserves_every_transitive_group(
             "sources.yaml": _FILES,
             "leaf.sv": _LEAF,
             "width.sv": _WIDTHS,
-            "vectra.yaml": "log_file: ignored.log\n",
+            "vectra.yaml": "logging:\n  file: ignored.log\n",
         },
     )
     middle = tmp_path / "middle"
@@ -118,7 +118,7 @@ def test_manual_root_preserves_every_transitive_group(
         middle,
         {
             "sources.yaml": _FILES,
-            "vectra.yaml": "sort_packages: true\n",
+            "vectra.yaml": "rtl:\n  sort_packages: true\n",
             "middle.sv": "module middle; import words::*; leaf dut();\n"
             "`ifdef FEATURE\nlogic flag;\n`endif\nendmodule\n",
             "option.sv": "`define FEATURE\n",
@@ -132,7 +132,7 @@ def test_manual_root_preserves_every_transitive_group(
     root = tmp_path / "root"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires_packages = ("ip.middle/1.0",)\n')
     write_files(root, {"sources.yaml": _FILES, "top.sv": "module top; middle u(); endmodule\n"})
-    config = VectraConfig(sort_packages=False)
+    config = VectraConfig(rtl=RtlOptions(sort_packages=False))
     result = source_list(catalog, locked_recipe(catalog, path), "top", config=config)
     assert result.files == (
         library / "leaf.sv",
@@ -163,7 +163,7 @@ def test_root_controls_published_dependency_ordering(
         )
     )
     path = write_rtl_recipe(library, Ref("ip.library/1.0"), fields)
-    write_files(library, {"vectra.yaml": "sort_packages: true\nauto_incdirs: true\n"})
+    write_files(library, {"vectra.yaml": "rtl:\n  sort_packages: true\n  auto_incdirs: true\n"})
     write_files(
         library if checkout else library / "rtl",
         {"sources.yaml": _FILES, "leaf.sv": _LEAF, "width.sv": _WIDTHS, "inc/dep.vh": ""},
@@ -176,7 +176,7 @@ def test_root_controls_published_dependency_ordering(
     root = tmp_path / "root"
     consumer = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
-    config = VectraConfig(sort_packages=False)
+    config = VectraConfig(rtl=RtlOptions(sort_packages=False))
     result = source_list(reader, locked_recipe(reader, consumer), "top", config=config)
     assert result.incdirs == (result.files[0].parent / "inc",)
     assert [item.name for item in result.files] == ["leaf.sv", "width.sv", "top.sv"]
@@ -202,7 +202,7 @@ def test_check_uses_the_generated_dependency_order(
         tmp_path / "library",
         {
             "sources.yaml": _FILES,
-            "vectra.yaml": "sort_packages: true\n",
+            "vectra.yaml": "rtl:\n  sort_packages: true\n",
             "leaf.sv": _LEAF,
             "width.sv": _WIDTHS,
         },
@@ -212,7 +212,7 @@ def test_check_uses_the_generated_dependency_order(
     path = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
     cfg = tmp_path / "vectra.yaml"
-    cfg.write_text(f"sort_packages: {enabled}\nslang: {{report: {tmp_path}/slang.yaml}}\n")
+    cfg.write_text(f"rtl:\n  sort_packages: {enabled}\nslang: {{report: {tmp_path}/slang.yaml}}\n")
     inputs = source_list(
         catalog, locked_recipe(catalog, path), "top", config=VectraConfig.load(cfg)
     )
@@ -313,7 +313,7 @@ def test_local_diagnostics_keep_dependency_failure_status(
     )
     recipe = locked_recipe(catalog, path)
     cfg = tmp_path / "vectra.yaml"
-    cfg.write_text("log_level: debug\nslang: {local_only: true, warnings: true}\n")
+    cfg.write_text("logging:\n  level: debug\nslang: {local_only: true, warnings: true}\n")
     api = run_slang(source_list(catalog, recipe, "top", config=VectraConfig.load(cfg)))
     assert api.failed and len(api.issues) == 4 + local_errors
     assert {i.component for i in api.visible_issues} == {"ip.top/1.0"}
@@ -408,7 +408,7 @@ def test_progress_does_not_resolve_workspace_twice(
     app = _cli(catalog)
     outputs = set()
     for level in ("warning", "status", "debug"):
-        cfg.write_text(f"log_level: {level}\nslang: {{report: {tmp_path}/slang.yaml}}\n")
+        cfg.write_text(f"logging:\n  level: {level}\nslang: {{report: {tmp_path}/slang.yaml}}\n")
         with trace_operations() as trace:
             result = CliRunner().invoke(app, args, env={"CONAN_LOG_LEVEL": "quiet"})
         assert result.exit_code == 0, result.stderr

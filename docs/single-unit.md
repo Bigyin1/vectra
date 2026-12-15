@@ -4,15 +4,16 @@ The root [`vectra.yaml`](cli.md#vectra-configuration) controls compilation
 and package ordering for the whole graph. The defaults are
 
 ```yaml
-single_unit: true
-sort_packages: true
+rtl:
+  single_unit: true
+  sort_packages: true
 ```
 
 Vectra keeps all selected sources, include directories and Verilog libraries.
 Use File Sets, target selection and `exclude` to control the input set.
 
-With `single_unit: true`, a macro or compilation-unit import can affect
-later files. With `false`, PySlang parses each input in its own compilation
+With `rtl.single_unit` enabled, a macro or compilation-unit import can affect
+later files. When disabled, PySlang parses each input in its own compilation
 unit. Include headers where needed and import packages in each consumer.
 Target `defines` apply to every unit.
 
@@ -29,7 +30,7 @@ Both modes support package ordering. The flow should use
   In single-unit mode, put compiled headers that define macros for packages
   in an earlier File Set.
   Vectra never moves a file across a File Set or component boundary.
-- **Use `sort_packages: false` for manual order.** A later call to
+- **Disable `rtl.sort_packages` for manual order.** A later call to
   `sort_packages(inputs)` still respects those boundaries.
 
 A package dependency cycle within a File Set stops sorting. Vectra makes
@@ -47,11 +48,11 @@ can change which cells the preprocessor selects.
 In Python, pass the root configuration explicitly when you need the original order.
 
 ```python
-from vectra.api.config import VectraConfig
+from vectra.api.config import RtlOptions, VectraConfig
 from vectra.api.rtl import source_list
 from vectra.api.slang import sort_packages, run_slang
 
-manual = VectraConfig(sort_packages=False)
+manual = VectraConfig(rtl=RtlOptions(sort_packages=False))
 inputs = source_list(catalog, recipe, config=manual)
 ordered = sort_packages(inputs)
 report = run_slang(ordered)
@@ -62,11 +63,13 @@ report = run_slang(ordered)
 Enable directory discovery in the root `vectra.yaml` when needed.
 
 ```yaml
-auto_incdirs: true
-tool_cwd: .
+rtl:
+  auto_incdirs: true
+slang:
+  tool_cwd: .
 ```
 
-Each dependency can set `auto_incdirs` in its own `vectra.yaml`. For example,
+Each dependency can set `rtl.auto_incdirs` in its own `vectra.yaml`. For example,
 set it to `false` in a large memory package to skip its header scan while the
 root uses `true`. A dependency can also opt in when the root uses `false`.
 Omitting the field or file inherits the run's root setting, even for
@@ -87,11 +90,11 @@ listings during one resolution. A new resolution sees filesystem changes.
 Globs expand separately. Debug logs show discovery time
 per component.
 
-By default PySlang searches `tool_cwd` first, then `incdirs`, even when
-discovery is off. Set `tool_cwd` to the existing directory where the flow
+By default PySlang searches `slang.tool_cwd` first, then `incdirs`, even when
+discovery is off. Set `slang.tool_cwd` to the existing directory where the flow
 launches the tool. Relative paths start at Vectra's working directory.
 Vectra records the resolved directory in the source list and leaves the
-process working directory unchanged. Set `tool_cwd: null` to search beside
+process working directory unchanged. Set `slang.tool_cwd` to `null` to search beside
 the including file first instead.
 
 ## Time scale

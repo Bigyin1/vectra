@@ -65,7 +65,7 @@ def test_unwritable_report_preserves_the_check_result(tmp_path: Path, *, valid: 
     reports = tmp_path / "reports"
     (reports / "slang.yaml").mkdir(parents=True)
     rtl = "module top; endmodule\n" if valid else "module top; missing u(); endmodule\n"
-    result = _invoke(tmp_path, rtl, settings="log_level: quiet\n")
+    result = _invoke(tmp_path, rtl, settings="logging:\n  level: quiet\n")
     assert result.exit_code == 1
     assert "Cannot write Slang report" in result.stderr and "slang.yaml" in result.stderr
     assert ("compilation failed" in result.stderr) is not valid
@@ -230,7 +230,7 @@ def test_encrypted_fileset_visible_in_tool_inputs_and_check_report(tmp_path: Pat
                 "vlibs": ["bundle.v"],
             },
         },
-        settings="log_level: status\n",
+        settings="logging:\n  level: status\n",
     )
     assert result.exit_code == 0, result.stderr
     assert " encrypted files=1, libraries=1" in result.stderr
@@ -248,7 +248,7 @@ def test_base64_library_reports_one_limit_without_printing_data(tmp_path: Path) 
         tmp_path,
         "module top; vendor u(); endmodule\n",
         filesets={"rtl": {"add": ["top.sv"], "vlibs": ["vendor.v"]}},
-        settings="log_level: debug\n",
+        settings="logging:\n  level: debug\n",
     )
     assert result.exit_code == 1, result.stderr
     assert "vendor.v" in result.stderr

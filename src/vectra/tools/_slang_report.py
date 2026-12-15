@@ -108,7 +108,7 @@ def _diagnostic_fields(
 
 def write_report(path: Path, config: VectraConfig, trace: SlangRun, report: SlangReport) -> None:
     """Write a fresh result for successful and failed checks alike."""
-    limit = None if config.log_level == LogLevel.DEBUG else config.diagnostics.max_items
+    limit = None if config.logging.level == LogLevel.DEBUG else config.diagnostics.max_items
     data = {
         "status": "failed" if report.failed else "passed",
         "run_id": uuid4().hex,
@@ -116,11 +116,11 @@ def write_report(path: Path, config: VectraConfig, trace: SlangRun, report: Slan
         "generated_at": utc_now(),
         "elapsed_ms": round((perf_counter() - trace.start) * 1000, 3),
         **_diagnostic_fields(report, warning_limit=limit, pyslang_warnings=config.slang.warnings),
-        "auto_incdirs": config.auto_incdirs,
+        "auto_incdirs": config.rtl.auto_incdirs,
         "options": {
-            "single_unit": config.single_unit,
-            "sort_packages": config.sort_packages,
-            **config.slang.model_dump(mode="json", exclude={"report", "timescale"}),
+            "single_unit": config.rtl.single_unit,
+            "sort_packages": config.rtl.sort_packages,
+            **config.slang.model_dump(mode="json", exclude={"report", "timescale", "tool_cwd"}),
         },
     }
     if trace.inputs is not None:
