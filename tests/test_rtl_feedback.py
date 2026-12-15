@@ -12,7 +12,7 @@ from typer.testing import CliRunner, Result
 
 from tests.fixture_git import write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
-from vectra._internal.client.output import conan_output
+from vectra._internal.conan.output import conan_output
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.records import Ref

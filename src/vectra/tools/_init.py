@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from string import Template
 
-from .._internal.rtl.manifest import SOURCES_MANIFEST
+import typer
+
+from .._internal.rtl.sources.paths import SOURCES_MANIFEST
 from ..api.config import CONFIG_FILENAME
 from ..api.records import Ref
 
@@ -22,6 +24,20 @@ _IGNORED = (
     ".vectra/reports/",
     "vectra.log",
 )
+
+
+@dataclass(frozen=True)
+class RtlInitContext:
+    """Requested coordinates and absolute paths from one RTL project initialization.
+
+    Existing recipes are never loaded. Only files created by Vectra during this
+    invocation appear in created_files.
+    """
+
+    project_dir: Path
+    package: str
+    version: str
+    created_files: frozenset[Path]
 
 
 def _gitignore_additions(text: str) -> str:
@@ -44,27 +60,39 @@ def _recipe(package: str, version: str) -> str:
     return template.substitute(name=ref.package_name, version=ref.version)
 
 
-def initialize_project(root: Path, package: str | None, version: str) -> Iterator[str]:
-    """Create missing project files and append local ignore rules."""
-    ignore = root / ".gitignore"
-    if ignore.is_symlink():
-        raise ValueError(f"Cannot update a symbolic link: {ignore}")
-    existing = ignore.read_bytes().decode("utf-8") if ignore.exists() else ""
+def _create_templates(root: Path, package: str, version: str) -> set[Path]:
+    created: set[Path] = set()
     for filename in ("conanfile.py", SOURCES_MANIFEST, CONFIG_FILENAME):
         path = root / filename
         if path.exists():
-            yield f"Kept {path}"
+            typer.echo(f"Kept {path}")
             continue
         if filename == "conanfile.py":
-            content = _recipe(package or f"local.{root.name.lower()}", version)
+            content = _recipe(package, version)
         else:
             content = (_TEMPLATES / filename).read_text(encoding="utf-8")
         root.mkdir(parents=True, exist_ok=True)
         with path.open("x", encoding="utf-8") as stream:
             stream.write(content)
-        yield f"Created {path}"
+        created.add(path)
+        typer.echo(f"Created {path}")
+    return created
+
+
+def initialize_project(root: Path, package: str | None, version: str) -> RtlInitContext:
+    """Create missing project files and append local ignore rules."""
+    ignore = root / ".gitignore"
+    if ignore.is_symlink():
+        raise ValueError(f"Cannot update a symbolic link: {ignore}")
+    new_ignore = not ignore.exists()
+    existing = "" if new_ignore else ignore.read_bytes().decode("utf-8")
+    package = package or f"local.{root.name.lower()}"
+    created = _create_templates(root, package, version)
     addition = _gitignore_additions(existing)
     if addition:
         with ignore.open("ab") as stream:
             stream.write(addition.encode("utf-8"))
-        yield f"Updated {ignore}"
+        if new_ignore:
+            created.add(ignore)
+        typer.echo(f"Updated {ignore}")
+    return RtlInitContext(root, package, version, frozenset(created))

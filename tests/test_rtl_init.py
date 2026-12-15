@@ -6,7 +6,7 @@ import pytest
 from typer import Typer
 from typer.testing import CliRunner
 
-from vectra.tools.cli import add_init_rtl_project_command, add_lock_command
+from vectra.tools.cli import RtlInitContext, add_init_rtl_project_command, add_lock_command
 
 
 @pytest.fixture
@@ -55,3 +55,75 @@ def test_init_rtl_project_refuses_linked_ignore(app: Typer, tmp_path: Path) -> N
     assert result.exit_code == 1
     assert "symbolic link" in result.stderr
     assert not outside.exists()
+
+
+def test_flow_customizes_new_files_and_preserves_edits(tmp_path: Path) -> None:
+    calls: list[RtlInitContext] = []
+
+    def customize(project: RtlInitContext) -> None:
+        calls.append(project)
+        root = project.project_dir
+        assert "conanws.yml" in (root / ".gitignore").read_text()
+        (root / "scripts").mkdir(exist_ok=True)
+        config = root / "vectra.yaml"
+        if config in project.created_files:
+            with config.open("a") as stream:
+                stream.write("flow: demo\n")
+
+    cli = Typer()
+    add_init_rtl_project_command(cli, name="new-ip", post_init=customize)
+    add_lock_command(cli)
+    runner = CliRunner()
+    root = (tmp_path / "My_IP").resolve()
+    args = ["new-ip", "--project-dir", str(root)]
+    result = runner.invoke(cli, [*args, "demo.ip", "--version", "1.2.0"])
+    assert result.exit_code == 0, result.output
+    assert (root / "scripts").is_dir()
+    config = root / "vectra.yaml"
+    assert config.read_text().endswith("flow: demo\n")
+    files = frozenset(
+        root / name for name in ("conanfile.py", "sources.yaml", "vectra.yaml", ".gitignore")
+    )
+    assert calls == [RtlInitContext(root, "demo.ip", "1.2.0", files)]
+
+    config.write_text("flow: custom\n")
+    (root / "sources.yaml").unlink()
+    again = runner.invoke(cli, args)
+    assert again.exit_code == 0, again.output
+    assert config.read_text() == "flow: custom\n"
+    assert len(calls) == 2
+    assert calls[1] == RtlInitContext(
+        root, "local.my_ip", "0.1.0", frozenset({root / "sources.yaml"})
+    )
+
+
+def test_flow_can_extend_an_already_initialized_project(tmp_path: Path) -> None:
+    cli = Typer()
+    calls: list[RtlInitContext] = []
+    add_init_rtl_project_command(cli, post_init=calls.append)
+    add_lock_command(cli)
+    runner = CliRunner()
+    args = ["init", "demo.cpu", "--project-dir", str(tmp_path)]
+    assert runner.invoke(cli, args).exit_code == 0
+    assert runner.invoke(cli, args).exit_code == 0
+    assert len(calls) == 2
+    assert not calls[1].created_files
+
+
+def test_flow_hook_runs_only_after_success_and_can_fail(tmp_path: Path) -> None:
+    def fail(project: RtlInitContext) -> None:
+        raise ValueError(f"Missing flow settings for {project.package}")
+
+    cli = Typer()
+    add_init_rtl_project_command(cli, post_init=fail)
+    add_lock_command(cli)
+    runner = CliRunner()
+    args = ["init", "--project-dir", str(tmp_path)]
+    invalid = runner.invoke(cli, [*args, "bad"])
+    assert invalid.exit_code == 1
+    assert "Missing flow settings" not in invalid.stderr
+    result = runner.invoke(cli, [*args, "demo.cpu"])
+    assert result.exit_code == 1
+    assert "Missing flow settings for demo.cpu" in result.stderr
+    assert "Next, review" not in result.output
+    assert (tmp_path / "conanfile.py").is_file()

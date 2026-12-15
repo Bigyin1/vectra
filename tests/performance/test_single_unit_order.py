@@ -11,7 +11,7 @@ from pytest_benchmark.fixture import BenchmarkFixture
 
 from tests.rtl_corpus.projects import resolve
 from vectra.api.rtl import SourceList
-from vectra.api.single_unit import run_slang, sort_packages
+from vectra.api.slang import run_slang, sort_packages
 
 pytestmark = pytest.mark.performance
 

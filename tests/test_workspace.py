@@ -43,7 +43,9 @@ def test_open_reuses_repository_recipe_and_preserves_work(
     assert "vectra_local" not in text and "vectra_revision" not in text
     (source / "cpu.sv").write_text("local edits")
     stamp = (source / "conanfile.py").stat().st_mtime_ns
-    with patch.object(catalog._client, "open_sources", side_effect=AssertionError("Clone")):
+    with patch(
+        "vectra._internal.conan.workspace.open_sources", side_effect=AssertionError("Clone")
+    ):
         assert workspace.open(rtl.ref) == source
     assert (source / "cpu.sv").read_text() == "local edits"
     assert (source / "conanfile.py").stat().st_mtime_ns == stamp

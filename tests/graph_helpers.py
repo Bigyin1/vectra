@@ -6,8 +6,9 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from vectra._internal.dependency_graph import Graph as ResolvedGraph
-from vectra._internal.graph import ResolvedConanGraph
+from vectra._internal.conan import lockfile as locks
+from vectra._internal.conan.graph import ResolvedConanGraph
+from vectra._internal.packages.graph import Graph as ResolvedGraph
 from vectra._internal.publication import PackageInput
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
@@ -66,5 +67,5 @@ class Graph(ResolvedGraph):
 
     def create_lockfile(self, path: str | Path) -> Path:
         output = Path(path).expanduser().resolve()
-        self._client.save_lockfile(self._native.native, output)
+        locks.save_lockfile(self._native.native, output)
         return output

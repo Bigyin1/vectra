@@ -296,6 +296,7 @@ from vectra.tools.cli import (
     ConfigOption,
     LogFileOption,
     LogLevelOption,
+    RtlInitContext,
     add_slang_command,
     add_init_rtl_project_command,
     add_lock_command,
@@ -330,12 +331,32 @@ def build_context(ctx: typer.Context) -> BuildContext:
     return BuildContext(simulation_mode=mode.value)
 
 
-add_init_rtl_project_command(app)  # Or pass name="init-rtl-project".
+def setup_flow(project: RtlInitContext) -> None:
+    (project.project_dir / "scripts").mkdir(exist_ok=True)
+    config = project.project_dir / "vectra.yaml"
+    if config in project.created_files:
+        with config.open("a", encoding="utf-8") as stream:
+            stream.write("\nflow: demo\n")
+
+
+add_init_rtl_project_command(app, post_init=setup_flow)
 add_lock_command(app)
 add_tree_command(app)
 add_slang_command(app, context_factory=build_context)
 app.add_typer(create_workspace_app(), name="workspace")
 ```
+
+Pass `post_init` to extend `init` or omit it for the standard setup.
+You can also rename the command with `name="init-rtl-project"`. The callback
+runs once after Vectra prepares the templates and `.gitignore`, even when
+rerunning the command creates no files. Make repeated calls safe.
+`project_dir` and the paths in `created_files` are absolute. The latter
+contains only files Vectra created on that run. `package` and `version` reflect
+the CLI arguments and defaults. Vectra does not read an existing recipe.
+
+Raise `ValueError` to report a setup problem. The command exits with an error
+and leaves files already written in place so the user can fix the problem
+and rerun `init`.
 
 The recipe commands use the catalog factory in `ctx.obj` by default. You can
 supply `catalog_factory=` to each registration helper to use your own setup.

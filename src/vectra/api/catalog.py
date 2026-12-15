@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .._internal.client import ConanClient
-from .._internal.package import StoredPackage
-from .._internal.references import REVISION
+from .._internal.conan.client import ConanClient
+from .._internal.packages.lookup import StoredPackage
+from .._internal.packages.references import binary_recipe
 from .errors import InvalidPackage
 from .recipes import PackageRecipe
 from .records import Record, Ref
@@ -33,16 +33,7 @@ class Catalog:
         recipe, _, suffix = ref.partition(":")
         if not suffix:
             return self._package(Ref(ref)).get()
-        package_id, _, revision = suffix.partition("#")
-        recipe_ref = Ref(recipe)
-        if (
-            recipe_ref.revision is None
-            or not REVISION.fullmatch(package_id)
-            or not REVISION.fullmatch(revision)
-            or revision == "latest"
-        ):
-            raise InvalidPackage("Expected name/version#RREV:package_id#PREV")
-        stored = self._package(recipe_ref).recipe()
+        stored = self._package(binary_recipe(recipe, suffix)).recipe()
         return stored.artifact(self._client.download_binary(ref), ref)
 
     def get_with_sources(self, ref: Ref) -> Record:

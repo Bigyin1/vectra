@@ -1,6 +1,5 @@
 # Development and verification
 
-The Conan 2.35 adapter lives in `src/vectra/_internal`.
 [Flow design](flow-design.md) · [Experimental stub flow](stub-flow.md)
 
 ## Local checks
@@ -90,6 +89,52 @@ contents in the Git-ignored `rtl-corpus/` directory. The regular test suite
 excludes the `rtl_corpus` marker. To use checkouts in another directory, set
 `VECTRA_RTL_CORPUS_DIR` to that directory.
 
+## Core code map
+
+Flow code imports `Catalog`, `Workspace`, records and recipes from the
+corresponding `vectra.api` modules. Keep importing `PackageRecipe` and
+`RtlRecipe` from `vectra.api.recipes` in checked-in Conan recipes.
+
+Follow a request through these packages under `src/vectra`.
+
+- `_internal/conan` runs Conan 2.35 commands, captures diagnostics and
+  handles native graph data, locks, registry queries and workspaces.
+- `_internal/packages` maps that graph to Vectra records. A lookup can
+  return metadata alone, fetch files or locate a recipe inside a Git checkout.
+  Graph lookups use the version as part of the key and check any requested
+  revision against Conan's selection.
+- `api/recipes` implements Conan hooks for ordinary and RTL packages.
+  `_internal/publication` pins inputs, checks the upstream release and
+  snapshots declared artifacts for export and upload.
+- `tools/cli.py` exposes the reusable Typer commands. Shared options and
+  logging live in `tools/_options.py`, workspace commands in
+  `tools/_workspace.py`. Library callers can omit the CLI extra.
+- `testing/server.py` owns the temporary registry process.
+  `testing/configuration.py` prepares isolated client homes and profiles.
+  The stub flow exercises these APIs as an external consumer.
+
+
+## RTL code map
+
+Flow authors use `vectra.api.rtl` to collect a `SourceList` and
+`vectra.api.slang` to sort packages or check a design in either compilation
+mode. The [compilation guide](single-unit.md) shows both calls.
+
+Inside `vectra._internal.rtl`, follow the inputs through these modules.
+
+- `sources` reads one component's manifest, selects File Set cases and expands
+  paths. Shell completion uses this layer without resolving a Conan graph.
+- `resolution` selects dependency targets, runs component hooks and merges
+  sources in dependency order. The shared `model` module holds the tool inputs
+  and the original File Set boundaries.
+- `slang.pipeline` prepares inputs for a tool or checks a design. The driver
+  loads sources and reuses buffers after package moves. Compilation queries
+  supply active declarations, ownership and diagnostics.
+
+The `slang` CLI resolves raw inputs once and checks them with the configured
+package ordering. The CLI writes the YAML report. The Python API returns
+diagnostics in memory.
+
 ## Source schema
 
 Regenerate the editor schema after changing the `sources.yaml` model.
@@ -99,7 +144,7 @@ uv run --frozen python - <<'PY'
 import json
 from pathlib import Path
 
-from vectra._internal.rtl.manifest import SourcesManifest
+from vectra._internal.rtl.sources.manifest import SourcesManifest
 
 schema = json.dumps(SourcesManifest.model_json_schema(), indent=2)
 Path("schemas/sources.schema.json").write_text(schema + "\n", encoding="utf-8")

@@ -14,7 +14,7 @@ from tests.fixture_publication import create_lockfile, export_recipe, publish, r
 from tests.graph_helpers import Graph
 from tests.helpers import local_record, resolve_published
 from tests.native_recipes import LocalRecipe
-from vectra._internal.references import (
+from vectra._internal.packages.references import (
     from_conan_reference,
 )
 from vectra.api.catalog import Catalog
@@ -253,7 +253,7 @@ def test_upload_failure_is_reported_for_the_single_package(
 def test_command_os_error_is_not_not_found(
     conan_catalog: Catalog, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from vectra._internal.client import commands
+    from vectra._internal.conan import commands
 
     def fail(*_args: object, **_kwargs: object) -> object:
         raise OSError("API initialization failed")
@@ -301,7 +301,7 @@ def test_native_api_failure_is_a_catalog_error(
 ) -> None:
     from conan.errors import ConanException  # type: ignore[import-untyped]
 
-    from vectra._internal.client import commands
+    from vectra._internal.conan import commands
 
     root = record()
     root = publish(conan_catalog, FIXTURE_RECIPE, local_record(root))

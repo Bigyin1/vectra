@@ -13,7 +13,7 @@ from tests.rtl_corpus.projects import materialize, resolve
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
 from vectra.api.rtl import SourceList, source_list
-from vectra.api.single_unit import run_slang, sort_packages
+from vectra.api.slang import run_slang, sort_packages
 from vectra.testing.configuration import configured_home
 
 pytestmark = pytest.mark.rtl_corpus

@@ -8,11 +8,11 @@ import pytest
 
 from tests.fixture_git import write_files
 from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
-from vectra._internal.rtl.single_unit.compiler import CompiledInputs
+from vectra._internal.rtl.slang.compilation import CompiledInputs
 from vectra.api.catalog import Catalog
 from vectra.api.records import Ref
 from vectra.api.rtl import SourceList, source_list
-from vectra.api.single_unit import run_slang, sort_packages
+from vectra.api.slang import run_slang, sort_packages
 from vectra.testing.configuration import configured_home
 
 
@@ -118,8 +118,8 @@ def _loaded(compiled: CompiledInputs) -> set[Path]:
 def test_order_reuses_explicit_library_units_and_their_headers(tmp_path: Path) -> None:
     from pyslang.driver import Driver
 
-    from vectra._internal.rtl.single_unit.compiler import compile_sources
-    from vectra._internal.rtl.single_unit.debug import include_events
+    from vectra._internal.rtl.slang.debug import include_events
+    from vectra._internal.rtl.slang.driver import compile_sources
 
     files = write_files(
         tmp_path,
@@ -159,7 +159,7 @@ def test_order_repeats_directory_lookup_with_fresh_driver(
 ) -> None:
     from pyslang.driver import Driver
 
-    from vectra._internal.rtl.single_unit.compiler import compile_sources
+    from vectra._internal.rtl.slang.driver import compile_sources
 
     files = write_files(
         tmp_path,

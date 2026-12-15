@@ -4,11 +4,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import cast
 
-from vectra._internal.dependency_graph import _graph_recipes
-from vectra._internal.graph import ResolvedConanGraph
-from vectra._internal.publication import PackageInput, Publication, _prepare, publishing
-from vectra._internal.publication import publish as publish_recipe
-from vectra._internal.recipe import StoredRecipe
+from vectra._internal.conan import lockfile as locks
+from vectra._internal.conan import registry
+from vectra._internal.conan.graph import ResolvedConanGraph
+from vectra._internal.packages.graph import _graph_recipes
+from vectra._internal.packages.recipe import StoredRecipe
+from vectra._internal.publication.inputs import PackageInput, Publication, _prepare, publishing
+from vectra._internal.publication.release import publish as publish_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Record, Ref
@@ -18,11 +20,11 @@ def create_lockfile(catalog: Catalog, directory: Path) -> None:
     """Prepare native fixture locks, including graphs with unpublished editables."""
     client = catalog._client
     graph = client.graph(directory / "conanfile.py", update=client.remote is not None)
-    client.save_lockfile(graph, directory / "conan.lock")
+    locks.save_lockfile(graph, directory / "conan.lock")
 
 
 def export_recipe(catalog: Catalog, directory: Path) -> str:
-    from vectra._internal.types import NativeReference
+    from vectra._internal.conan.types import NativeReference
 
     result = cast(
         dict[str, NativeReference], catalog._client.run("export", str(directory), "--no-remote")
@@ -57,7 +59,7 @@ def publish(  # noqa: PLR0913 - explicit test fixture inputs
                 )
                 _graph_recipes(ResolvedConanGraph(graph))
                 lockfile = output / "conan.lock"
-                catalog._client.save_lockfile(graph, lockfile)
+                locks.save_lockfile(graph, lockfile)
         if not seed:
             return publish_recipe(
                 catalog, recipe_file, record, dependencies=dependencies, lockfile=lockfile
@@ -77,4 +79,4 @@ def publish(  # noqa: PLR0913 - explicit test fixture inputs
 
 
 def registry_refs(catalog: Catalog, pattern: str = "*/*#*") -> tuple[Ref, ...]:
-    return tuple(sorted(Ref(ref) for ref in catalog._client.list_packages(pattern)))
+    return tuple(sorted(Ref(ref) for ref in registry.list_packages(catalog._client, pattern)))

@@ -8,12 +8,14 @@ from unittest.mock import patch
 
 import pytest
 
-from vectra._internal.rtl.single_unit.compiler import compile_sources
-from vectra._internal.rtl.single_unit.snapshot import package_changes
+from vectra._internal.rtl.model import OmittedFileset, SourceLayout
+from vectra._internal.rtl.slang.driver import compile_sources
+from vectra._internal.rtl.slang.snapshot import package_changes
+from vectra.api.config import SlangOptions
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
-from vectra.api.rtl import SourceList, _OmittedFileset
-from vectra.api.single_unit import (
+from vectra.api.rtl import SourceList
+from vectra.api.slang import (
     SlangReport,
     run_slang,
     sort_packages,
@@ -30,6 +32,28 @@ def _write(root: Path, name: str, text: str) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text + "\n", encoding="utf-8")
     return path
+
+
+@pytest.mark.parametrize("single_unit", [True, False])
+def test_slang_api_returns_diagnostics_without_writing_cli_report(
+    tmp_path: Path, single_unit: bool
+) -> None:
+    report_path = tmp_path / "reports" / "slang.yaml"
+    top = _write(tmp_path, "top.sv", "module top; import words::*; missing_cell u(); endmodule")
+    package = _write(tmp_path, "words.sv", "package words; endpackage")
+    sources = SourceList(
+        (top, package),
+        "synth",
+        tops=("top",),
+        single_unit=single_unit,
+        slang=SlangOptions(report=report_path),
+    )
+    ordered = sort_packages(sources)
+    assert ordered.files == (package, top)
+    report = run_slang(ordered)
+    assert report.failed
+    assert any(issue.code == "UnknownModule" for issue in report.issues)
+    assert not report_path.parent.exists()
 
 
 def test_encrypted_libraries_skip_both_driver_flags_and_keep_unknown_errors(tmp_path: Path) -> None:
@@ -70,7 +94,9 @@ def test_blackbox_glob_avoids_omission_scan_and_preserves_headers(tmp_path: Path
         blackbox_files=(ram,),
         blackboxes=("ram_*",),
         incdirs=(header.parent,),
-        _omitted_filesets=(_OmittedFileset(Ref("ip.top/1.0"), "models", (spare,)),),
+        _layout=SourceLayout(
+            omitted_filesets=(OmittedFileset(Ref("ip.top/1.0"), "models", (spare,)),)
+        ),
     )
     with patch.object(SyntaxTree, "fromFile", wraps=SyntaxTree.fromFile) as reader:
         assert run_slang(sources) == SlangReport()
@@ -95,7 +121,9 @@ def test_encrypted_tree_is_skipped_during_library_and_omission_lookups(tmp_path:
         vlibs=(library, model, cell.parent),
         encrypted_vlibs=(library,),
         excluded_files=(excluded,),
-        _omitted_filesets=(_OmittedFileset(Ref("ip.top/1.0"), "models", (ordinary, model, cell)),),
+        _layout=SourceLayout(
+            omitted_filesets=(OmittedFileset(Ref("ip.top/1.0"), "models", (ordinary, model, cell)),)
+        ),
     )
     with patch.object(SyntaxTree, "fromFile", wraps=SyntaxTree.fromFile) as reader:
         result = run_slang(sources)
@@ -187,7 +215,9 @@ def test_single_unit_ignores_only_known_intentionally_omitted_module_names(
             incdirs=(definition.parent,),
             tops=("top",),
             blackboxes=("abstract_macro",),
-            _omitted_filesets=(_OmittedFileset(Ref("ip.top/1.0"), "models", (excluded, decoy)),),
+            _layout=SourceLayout(
+                omitted_filesets=(OmittedFileset(Ref("ip.top/1.0"), "models", (excluded, decoy)),)
+            ),
         )
     )
     if typo:
@@ -210,7 +240,9 @@ def test_single_unit_unselected_fileset_cannot_hide_active_input_errors(
         tops=("top",),
         vlibs=(omitted.parent,) if active_library else (),
         excluded_files=() if active_library else (explicitly_excluded,),
-        _omitted_filesets=(_OmittedFileset(Ref("ip.top/1.0"), "models", (omitted,)),),
+        _layout=SourceLayout(
+            omitted_filesets=(OmittedFileset(Ref("ip.top/1.0"), "models", (omitted,)),)
+        ),
     )
 
     (error,) = run_slang(sources).diagnostics

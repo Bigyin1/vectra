@@ -15,7 +15,7 @@ from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
 from vectra.api.rtl import RtlPackage, source_list
 from vectra.api.rtl import testbench_sources as resolve_benches
-from vectra.api.single_unit import run_slang
+from vectra.api.slang import run_slang
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
 
@@ -48,7 +48,7 @@ targets: {default: {filesets: [rtl], tops: [top]}}
     )
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
-    with patch("vectra._internal.rtl.manifest.scandir", wraps=os.scandir) as scans:
+    with patch("vectra._internal.rtl.sources.paths.scandir", wraps=os.scandir) as scans:
         result = source_list(catalog, recipe, config=_AUTO)
     assert result.files == (root / "rtl/top.sv",)
     assert result.incdirs == (root / "skipped/inc",)
@@ -267,7 +267,7 @@ def test_dependency_can_override_discovery_without_affecting_children(
     monkeypatch.chdir(workspace.path.parent)
     recipe = locked_recipe(catalog, root / "conanfile.py")
     config = VectraConfig.model_validate({"auto_incdirs": not enabled})
-    with patch("vectra._internal.rtl.manifest.scandir", wraps=os.scandir) as scans:
+    with patch("vectra._internal.rtl.sources.paths.scandir", wraps=os.scandir) as scans:
         result = source_list(catalog, recipe, "top", config=config)
     expected = [dep] if enabled else [leaf, root]
     assert result.incdirs == (

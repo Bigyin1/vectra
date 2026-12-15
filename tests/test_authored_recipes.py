@@ -155,7 +155,10 @@ class Design(PackageRecipe):
     assert second.ref != first.ref
 
     with (
-        patch.object(catalog._client, "save_lockfile", side_effect=AssertionError("Lock write")),
+        patch(
+            "vectra._internal.conan.lockfile.save_lockfile",
+            side_effect=AssertionError("Lock write"),
+        ),
         patch.object(
             catalog._client, "export_package", wraps=catalog._client.export_package
         ) as export,

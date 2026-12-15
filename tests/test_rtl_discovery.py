@@ -8,7 +8,8 @@ from unittest.mock import patch
 import pytest
 
 from tests.fixture_git import git_repository, write_files
-from vectra._internal.rtl.manifest import FileSet, SourcePaths, resolve_fileset, unselected_inputs
+from vectra._internal.rtl.sources.fileset import FileSet, resolve_fileset, unselected_inputs
+from vectra._internal.rtl.sources.paths import SourcePaths
 from vectra.api.errors import InvalidPackage
 
 
@@ -55,7 +56,7 @@ def test_explicit_ignored_file_only_yields_to_manifest_exclusions(tmp_path: Path
     root = git_repository(tmp_path / "checkout", {".gitignore": "generated/\n"})
     path = write_files(root, {"generated/top.sv": ""})["generated/top.sv"]
     paths = SourcePaths(root, {})
-    with patch("vectra._internal.rtl.gitignore.run") as git:
+    with patch("vectra._internal.rtl.sources.gitignore.run") as git:
         sources = resolve_fileset(paths, FileSet(add=["generated/top.sv"]), ())
         assert sources.files == (path,)
         excluded = resolve_fileset(
@@ -99,7 +100,7 @@ def test_overlapping_globs_resolve_each_candidate_once(tmp_path: Path) -> None:
 
 
 def test_skipped_model_guard_reuses_selected_glob(tmp_path: Path) -> None:
-    from vectra._internal.rtl.manifest import SourcesManifest
+    from vectra._internal.rtl.sources.manifest import SourcesManifest
 
     write_files(tmp_path, {"models/a.v": "", "models/b.v": ""})
     models = FileSet(blackbox=True, add=["models/*.v"], exclude=["models/b.v"])

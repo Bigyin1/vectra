@@ -3,252 +3,24 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from datetime import datetime, timezone
-from fnmatch import fnmatchcase
-from functools import cached_property
 from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING
 
-from ._rtl_configuration import BuildContext, RtlTarget
+from .._internal.rtl.model import BuildContext, RtlMetadata, RtlTarget, SourceList
 from .errors import InvalidPackage
 from .records import ComponentKind, Record, Ref
 
 _DEFAULT_CONTEXT = BuildContext()
 
 if TYPE_CHECKING:
-    from .._internal.rtl.single_unit.diagnostics import RtlDiagnostic
     from .catalog import Catalog
-    from .config import SlangOptions, VectraConfig
+    from .config import VectraConfig
     from .recipes import PackageRecipe, RtlRecipe
-
-
-@dataclass(frozen=True)
-class SourceOrderBlock:
-    """One selected File Set with its inputs in original expansion order."""
-
-    files: tuple[Path, ...]
-    component: Ref | None = None
-    target: str = ""
-    fileset: str = ""
-    add: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class _TargetOverride:
-    component: str
-    requested_by: str
-    requested: str
-    root_target: str
-    selected: str
-
-
-@dataclass(frozen=True)
-class _OmittedFileset:
-    """Available inputs of a File Set absent from the selected target."""
-
-    component: Ref
-    name: str
-    _inputs: tuple[Path, ...] | Callable[[], tuple[Path, ...]]
-
-    @cached_property
-    def files(self) -> tuple[Path, ...]:
-        """Expand only if a missing module needs explaining, once per source list."""
-        return self._inputs() if callable(self._inputs) else self._inputs
-
-
-@dataclass(frozen=True)
-class _TopScope:
-    """Inputs owned by one component before shared files are deduplicated."""
-
-    component: Ref | None
-    target: str
-    files: tuple[Path, ...]
-    # The root uses the current selection, which can change for each testbench.
-    tops: tuple[str, ...] | None = None
-
-
-def _default_slang() -> SlangOptions:
-    from .config import SlangOptions
-
-    return SlangOptions()
-
-
-@dataclass(frozen=True)
-class SourceList:
-    """HDL paths and compiler options prepared for an EDA tool.
-
-    ``files`` lists each dependency's sources before its consumers' sources.
-    By default Vectra puts active package files first within each File Set
-    and orders them by their package dependencies.
-    ``incdirs`` contains declared paths followed by optional discovered paths.
-    ``tool_cwd`` is searched before ``incdirs``. Set it to ``None`` for local lookup.
-    ``slang`` holds the PySlang settings used for sorting and validation.
-    ``single_unit`` selects one shared compilation unit or one per input file.
-    The tool elaborates the requested ``tops``.
-    ``package_files`` identifies the inputs that declare SystemVerilog packages.
-    ``vlibs`` lists library files and directories for module lookup in tool order.
-    ``encrypted_files`` and ``encrypted_vlibs`` stay in the tool inputs and skip analysis.
-    ``blackbox_files`` and ``blackbox_vlibs`` skip analysis for leaf models.
-    Use ``blackboxes`` for module names
-    and case-sensitive glob patterns supplied by the EDA tool.
-    Single-unit resolution records explicit exclusions in ``excluded_files``,
-    unselected File Sets, and known black boxes for validation.
-    """
-
-    files: tuple[Path, ...]
-    target: str
-    context: BuildContext = _DEFAULT_CONTEXT
-    incdirs: tuple[Path, ...] = ()
-    defines: tuple[str, ...] = ()
-    macros: tuple[Ref, ...] = ()
-    tops: tuple[str, ...] = ()
-    package_files: tuple[Path, ...] = ()
-    vlibs: tuple[Path, ...] = ()
-    excluded_files: tuple[Path, ...] = ()
-    blackboxes: tuple[str, ...] = ()
-    encrypted_files: tuple[Path, ...] = field(default=(), kw_only=True)
-    encrypted_vlibs: tuple[Path, ...] = field(default=(), kw_only=True)
-    blackbox_files: tuple[Path, ...] = field(default=(), kw_only=True)
-    blackbox_vlibs: tuple[Path, ...] = field(default=(), kw_only=True)
-    single_unit: bool = field(default=True, kw_only=True)
-    slang: SlangOptions = field(default_factory=_default_slang, kw_only=True)
-    tool_cwd: Path | None = field(default_factory=Path.cwd, kw_only=True)
-    _target_overrides: tuple[_TargetOverride, ...] = field(
-        default=(), repr=False, compare=False, kw_only=True
-    )
-    _omission_guards: tuple[Callable[[], Iterable[Path]], ...] = field(
-        default=(), repr=False, compare=False, kw_only=True
-    )
-    _skipped_omission_roots: frozenset[Path] = field(
-        kw_only=True, default_factory=frozenset, repr=False
-    )
-    _auto_incdirs_overrides: Mapping[str, bool] = field(
-        default_factory=dict, repr=False, compare=False, kw_only=True
-    )
-    _canonical_incdirs: bool = field(default=False, repr=False, compare=False, kw_only=True)
-    _library_owners: tuple[tuple[Path, Ref], ...] = field(default=(), repr=False, compare=False)
-    _top_scopes: tuple[_TopScope, ...] = field(default=(), repr=False, compare=False)
-    _order_warnings: tuple[RtlDiagnostic, ...] = field(default=(), repr=False, compare=False)
-    _order: tuple[SourceOrderBlock, ...] = field(default=(), repr=False, compare=False)
-    _omitted_filesets: tuple[_OmittedFileset, ...] = field(default=(), repr=False, compare=False)
-
-    def __post_init__(self) -> None:
-        if not self._has_skipped_inputs:
-            return
-        if extra := set(self._skipped_files).difference(self.files):
-            raise InvalidPackage(f"Skipped file is missing from files: {min(extra)}")
-        if extra := set(self._skipped_vlibs).difference(self.vlibs):
-            raise InvalidPackage(f"Skipped library is missing from vlibs: {min(extra)}")
-        if conflict := next(filter(self._skipped_by_pyslang, self._analysis_files), None):
-            raise InvalidPackage(f"Skipped library also selected by ordinary add: {conflict}")
-        self._check_library_overlap()
-
-    def _check_library_overlap(self) -> None:
-        visible = set(self._analysis_vlibs)
-        for path in (*self._skipped_files, *self._skipped_vlibs):
-            if path.parent in visible and path.is_file():
-                raise InvalidPackage(
-                    f"Skipped file {path} is visible via library directory {path.parent}. "
-                    "Separate the library directories or list the other files individually."
-                )
-
-    @property
-    def _has_encrypted_inputs(self) -> bool:
-        return bool(self.encrypted_files or self.encrypted_vlibs)
-
-    @property
-    def _has_blackbox_inputs(self) -> bool:
-        return bool(self.blackbox_files or self.blackbox_vlibs)
-
-    @property
-    def _has_skipped_inputs(self) -> bool:
-        return self._has_encrypted_inputs or self._has_blackbox_inputs
-
-    @cached_property
-    def _skipped_files(self) -> tuple[Path, ...]:
-        return self.encrypted_files + self.blackbox_files
-
-    @cached_property
-    def _skipped_vlibs(self) -> tuple[Path, ...]:
-        return self.encrypted_vlibs + self.blackbox_vlibs
-
-    @cached_property
-    def _skipped_roots(self) -> frozenset[tuple[str, ...]]:
-        return frozenset(
-            path.absolute().parts for path in (*self._skipped_files, *self._skipped_vlibs)
-        )
-
-    def _skipped_by_pyslang(self, path: Path) -> bool:
-        """Check resolved input paths without opening or walking a vendor library."""
-        if not self._has_skipped_inputs:
-            return False
-        parts = path.absolute().parts
-        roots = self._skipped_roots
-        return any(parts[:size] in roots for size in range(len(parts), 0, -1))
-
-    @cached_property
-    def _omission_roots(self) -> frozenset[Path]:
-        return self._skipped_omission_roots.union(*(guard() for guard in self._omission_guards))
-
-    def _can_inspect_omission(self, path: Path) -> bool:
-        roots = self._omission_roots
-        if roots and (path in roots or not roots.isdisjoint(path.parents)):
-            return False
-        return not self._skipped_by_pyslang(path)
-
-    @cached_property
-    def _analysis_files(self) -> tuple[Path, ...]:
-        if not self._skipped_files:
-            return self.files
-        hidden = set(self._skipped_files)
-        return tuple(path for path in self.files if path not in hidden)
-
-    @cached_property
-    def _analysis_vlibs(self) -> tuple[Path, ...]:
-        if not self._has_skipped_inputs:
-            return self.vlibs
-        return tuple(path for path in self.vlibs if not self._skipped_by_pyslang(path))
-
-    @cached_property
-    def _analysis_incdirs(self) -> tuple[Path, ...]:
-        if not self._has_skipped_inputs:
-            return self.incdirs
-        return tuple(path for path in self.incdirs if not self._skipped_by_pyslang(path))
-
-    @cached_property
-    def _resolved_incdirs(self) -> tuple[Path, ...]:
-        """Resolve standalone paths once. Manifest paths are already canonical."""
-        if self._canonical_incdirs:
-            return self._analysis_incdirs
-        return tuple(path.resolve() for path in self._analysis_incdirs)
-
-    def _matched_blackboxes(self, names: set[str]) -> set[str]:
-        matched = names.intersection(self.blackboxes)
-        patterns = [p for p in self.blackboxes if any(c in p for c in "*?[")]
-        if patterns:
-            matched.update(
-                name for name in names - matched if any(fnmatchcase(name, p) for p in patterns)
-            )
-        return matched
-
-    @property
-    def _has_selected_tops(self) -> bool:
-        return bool(self.tops or any(scope.tops for scope in self._top_scopes))
-
-
-@dataclass(frozen=True)
-class RtlMetadata:
-    """Fixed logical design top of a released hard macro or compiled memory."""
-
-    top: str | None = None
-
-    def __post_init__(self) -> None:
-        if self.top is not None and (not isinstance(self.top, str) or not self.top.strip()):
-            raise InvalidPackage("RTL top must be a non-empty string")
 
 
 class RtlPackage:
@@ -303,7 +75,7 @@ class RtlPackage:
         Use a downstream stage's lockfile to keep resolution consistent with its
         upstream inputs. Only the matching packages' files are retrieved.
         """
-        from .._internal.dependency_graph import Graph
+        from .._internal.packages.graph import Graph
 
         graph = Graph(catalog, self.ref, lockfile=lockfile)
         return tuple(
@@ -324,21 +96,16 @@ class RtlPackage:
         config: VectraConfig | None = None,
     ) -> SourceList:
         """Resolve this release's source list, optionally using the consumer's lockfile."""
-        from .._internal.dependency_graph import Graph
-        from .._internal.rtl.inputs import resolve_sources
-        from .single_unit import _prepare_inputs
-
-        with _source_options(config) as settings:
-            graph = Graph(catalog, self.ref, lockfile=lockfile)
-            sources = resolve_sources(
-                graph,
-                module,
-                target,
-                context,
-                exclude_macros=exclude_macros,
-                config=settings,
-            )
-            return _prepare_inputs(sources, sort_packages=settings.sort_packages)
+        return _prepared_sources(
+            catalog,
+            self.ref,
+            module,
+            target,
+            context=context,
+            exclude_macros=exclude_macros,
+            config=config,
+            lockfile=lockfile,
+        )
 
     def physical_dependencies(
         self,
@@ -352,8 +119,8 @@ class RtlPackage:
         Macros are identified from metadata. The flow selects their physical
         results separately using the macro references and its stage coordinates.
         """
-        from .._internal.dependency_graph import Graph
-        from .._internal.rtl.inputs import macro_dependencies
+        from .._internal.packages.graph import Graph
+        from .._internal.rtl.resolution.targets import macro_dependencies
 
         graph = Graph(catalog, self.ref, lockfile=lockfile)
         libraries = tuple(
@@ -388,23 +155,37 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     Set ``sort_packages`` to ``false`` in the root config to keep the declared order.
     Pass ``config`` to apply the flow's logging and RTL options.
     """
-    from .._internal.dependency_graph import Graph
-    from .._internal.rtl.inputs import resolve_sources
-    from .single_unit import _prepare_inputs
+    return _prepared_sources(
+        catalog, project, top, target, context=context, exclude_macros=exclude_macros, config=config
+    )
+
+
+def _prepared_sources(  # noqa: PLR0913 - Same options for local recipes and releases.
+    catalog: Catalog,
+    project: PackageRecipe | Ref,
+    top: str | None,
+    target: str | None,
+    *,
+    context: BuildContext,
+    exclude_macros: bool,
+    config: VectraConfig | None,
+    lockfile: Path | None = None,
+) -> SourceList:
+    from .._internal.rtl.resolution.resolver import resolve_sources
+    from .._internal.rtl.slang.pipeline import prepare_inputs
 
     with _source_options(config) as settings:
-        recipe = None if isinstance(project, Ref) else project
-        graph = Graph(catalog, project) if isinstance(project, Ref) else project._resolve(catalog)
         sources = resolve_sources(
-            graph,
+            catalog,
+            project,
             top,
             target,
-            context,
+            context=context,
             exclude_macros=exclude_macros,
             config=settings,
-            recipe=recipe,
+            lockfile=lockfile,
         )
-        return _prepare_inputs(sources, sort_packages=settings.sort_packages)
+        return prepare_inputs(sources, sort_packages=settings.sort_packages)
 
 
 def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.

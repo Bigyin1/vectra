@@ -12,14 +12,14 @@ import pytest
 from tests.fixture_git import git_repository, git_upstream, write_files
 from tests.helpers import MANUAL_ORDER, locked_recipe, rtl_recipe, write_rtl_recipe
 from tests.sandbox import Sandbox
-from vectra._internal.rtl.manifest import SourcesManifest
+from vectra._internal.rtl.sources.manifest import SourcesManifest
 from vectra.api import rtl
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
-from vectra.api.single_unit import run_slang
+from vectra.api.slang import run_slang
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -108,7 +108,7 @@ def test_single_unit_preserves_order_and_tracks_omitted_sources(
     )
     assert design.package_files == design.files[:2]
     assert design.excluded_files == (recipe.lockfile.parent / "rtl/model.sv",)
-    omissions = {item.name: item.files for item in design._omitted_filesets}
+    omissions = {item.name: item.files for item in design._layout.omitted_filesets}
     assert tuple(path.name for path in omissions["testbench"]) == ("tb_a.sv", "tb_b.sv")
     assert tuple(path.name for path in omissions["sim-rtl"]) == (
         "first_pkg.sv",
@@ -199,7 +199,7 @@ targets:
     model = root / "models/memory.sv"
     if accepted:
         assert not inputs.excluded_files
-        (omission,) = inputs._omitted_filesets
+        (omission,) = inputs._layout.omitted_filesets
         assert (omission.name, omission.files) == ("memory-models", (model,))
     else:
         assert inputs.excluded_files == (model,)
@@ -246,7 +246,7 @@ targets:
 
     assert inputs.files == (root / "rtl/top.sv",)
     assert not inputs.excluded_files
-    (omission,) = inputs._omitted_filesets
+    (omission,) = inputs._layout.omitted_filesets
     assert (omission.name, omission.files) == ("models", (root / "models/memory.sv",))
     with pytest.raises(InvalidPackage, match="VECTRA_TEST_OMITTED_LIBRARY"):
         rtl.source_list(catalog, recipe, target="sim", config=MANUAL_ORDER)
@@ -322,11 +322,11 @@ targets:
     recipe = locked_recipe(catalog, path)
     context = rtl.BuildContext(model="gate")
     inputs = rtl.source_list(catalog, recipe, context=context, config=MANUAL_ORDER)
-    assert [tuple(p.name for p in block.files) for block in inputs._order] == [
+    assert [tuple(p.name for p in block.files) for block in inputs._layout.groups] == [
         ("a.svh", "b.svh", "extra.sv", "top.sv", "words.sv"),
     ]
     ordered = rtl.source_list(catalog, recipe, context=context)
-    assert ordered._order == inputs._order
+    assert ordered._layout.groups == inputs._layout.groups
     assert ordered.files == (root / "words.sv", *inputs.files[:-1])
 
 
@@ -367,7 +367,7 @@ def test_single_unit_keeps_first_component_ownership_after_deduplication(
     monkeypatch.chdir(workspace.path.parent)
     inputs = rtl.source_list(catalog, locked_recipe(catalog, path), config=MANUAL_ORDER)
     assert inputs.files == (shared, library / "library.sv", root / "top.sv")
-    assert [block.files for block in inputs._order] == [
+    assert [block.files for block in inputs._layout.groups] == [
         (shared, library / "library.sv"),
         (root / "top.sv",),
     ]

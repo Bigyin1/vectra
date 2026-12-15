@@ -7,12 +7,13 @@ import pytest
 
 from tests.fixture_git import write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
+from vectra._internal.rtl.model import SourceLayout, SourceOrderBlock
 from vectra.api.catalog import Catalog
 from vectra.api.config import SlangOptions, VectraConfig
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
-from vectra.api.rtl import SourceList, SourceOrderBlock, source_list
-from vectra.api.single_unit import run_slang, sort_packages
+from vectra.api.rtl import SourceList, source_list
+from vectra.api.slang import run_slang, sort_packages
 from vectra.testing.configuration import configured_home
 
 
@@ -281,7 +282,7 @@ def test_moving_a_time_literal_across_timescales_warns(
         files,
         "synth",
         tops=("top",),
-        _order=(SourceOrderBlock(files[:1]), SourceOrderBlock(files[1:])),
+        _layout=SourceLayout(groups=(SourceOrderBlock(files[:1]), SourceOrderBlock(files[1:]))),
     )
     # Both orders compile, but the effective DELAY changes from 1000 to 1.
     manual = replace(inputs, files=(files[0], files[2], files[1]))
@@ -310,7 +311,7 @@ def test_included_directive_changes_package_settings(
         "synth",
         tops=("top",),
         incdirs=(tmp_path,),
-        _order=(SourceOrderBlock(files),),
+        _layout=SourceLayout(groups=(SourceOrderBlock(files),)),
     )
     assert sort_packages(inputs).files[0].name == "words.sv"
     assert "changed compiler settings for package words" in caplog.text
@@ -331,7 +332,7 @@ def test_directive_before_the_region_does_not_prevent_local_sorting(tmp_path: Pa
         files,
         "synth",
         tops=("top",),
-        _order=(SourceOrderBlock(files[:1]), SourceOrderBlock(files[1:])),
+        _layout=SourceLayout(groups=(SourceOrderBlock(files[:1]), SourceOrderBlock(files[1:]))),
     )
     result = sort_packages(inputs)
     assert result.files == (files[0], files[2], files[1])
@@ -354,7 +355,9 @@ def test_sort_keeps_late_macros_in_place(tmp_path: Path, declaration: str) -> No
         },
     )
     files = tuple(paths.values())
-    inputs = SourceList(files, "synth", tops=("top",), _order=(SourceOrderBlock(files),))
+    inputs = SourceList(
+        files, "synth", tops=("top",), _layout=SourceLayout(groups=(SourceOrderBlock(files),))
+    )
     ordered = sort_packages(inputs)
     assert ordered.files == inputs.files
     assert run_slang(ordered).diagnostics
@@ -442,9 +445,11 @@ def test_generation_warns_about_imports_across_fixed_groups_only(
         files,
         "synth",
         tops=("top",),
-        _order=(
-            SourceOrderBlock(files[:1]),
-            SourceOrderBlock(files[1:]),
+        _layout=SourceLayout(
+            groups=(
+                SourceOrderBlock(files[:1]),
+                SourceOrderBlock(files[1:]),
+            )
         ),
     )
     assert sort_packages(inputs).files == files

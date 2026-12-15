@@ -15,7 +15,7 @@ from vectra.api.config import VectraConfig
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
 from vectra.api.rtl import source_list
-from vectra.api.single_unit import run_slang, sort_packages
+from vectra.api.slang import run_slang, sort_packages
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
