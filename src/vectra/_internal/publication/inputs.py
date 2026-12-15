@@ -130,7 +130,7 @@ def _prepare(record: PackageInput) -> PackageInput:
     if source is not None:
         source = _local_path(source)
         if not source.is_dir():
-            raise InvalidPackage("Git source path must be a repository directory")
+            raise InvalidPackage(f"Git source path must be a repository directory: {source}")
     return replace(record, source=source, files={**record.files, **files})
 
 
@@ -138,4 +138,4 @@ def _local_path(path: Path) -> Path:
     try:
         return path.expanduser().resolve(strict=True)
     except (OSError, ValueError) as exc:
-        raise InvalidPackage(f"Publication input does not exist: {path}") from exc
+        raise InvalidPackage(f"Cannot resolve publication input {path}: {exc}") from exc

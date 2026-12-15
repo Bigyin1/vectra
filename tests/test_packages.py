@@ -155,8 +155,11 @@ def test_invalid_artifact_inputs_do_not_publish(
         files = {"a": tmp_path}
     elif problem == "overlap":
         files["a/b"] = artifact
-    with pytest.raises(InvalidPackage):
+    with pytest.raises(InvalidPackage) as caught:
         record = publish(packages, FIXTURE_RECIPE, local_record(record, files=files))
+    if problem == "missing":
+        assert str(files["a"]) in str(caught.value)
+        assert str(caught.value.__cause__) in str(caught.value)
     assert not registry_refs(packages)
 
 
@@ -284,6 +287,8 @@ def test_conan_reports_missing_scm_coordinates_when_sources_are_requested(
     assert catalog.get(record.ref) == record
     with pytest.raises(CatalogError, match="Could not retrieve package contents") as error:
         catalog.get_with_sources(record.ref)
+    assert str(record.ref) in str(error.value)
+    assert "KeyError: 'url'" in str(error.value)
     assert error.value.__cause__ is not None
 
 

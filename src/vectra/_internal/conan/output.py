@@ -12,12 +12,13 @@ from typing import cast
 
 from conan.api.output import LEVEL_ERROR, ConanOutput  # type: ignore[import-untyped]
 
+from ..log_sections import redact_url_credentials
+
 _LEVEL = ContextVar("vectra_conan_log_level", default="warning")
 _OUTPUT_LOCK = RLock()
 _DOTTED_NAME_WARNING = re.compile(
     r"Name containing special chars is discouraged '[\w.-]*\.[\w.-]*'"
 )
-_URL_USERINFO = re.compile(r"(?<=://)[^/\s@]+@")
 
 
 @contextmanager
@@ -39,7 +40,7 @@ def conan_output() -> Iterator[str]:
         owner = get_ident()
 
         def error(output: ConanOutput, msg: str, error_type: str | None = None) -> ConanOutput:
-            msg = _URL_USERINFO.sub("***@", str(msg))
+            msg = redact_url_credentials(str(msg))
             if output._conan_output_level > LEVEL_ERROR:
                 # Conan also uses quiet to suppress subprocess output. Override only this message.
                 report = copy(output)
@@ -60,7 +61,7 @@ def conan_output() -> Iterator[str]:
                 return output
             return cast(
                 "ConanOutput | None",
-                original_warning(output, _URL_USERINFO.sub("***@", str(msg)), warn_tag),
+                original_warning(output, redact_url_credentials(str(msg)), warn_tag),
             )
 
         try:
@@ -73,8 +74,3 @@ def conan_output() -> Iterator[str]:
             ConanOutput.error = original_error
             ConanOutput.warning = original_warning
             ConanOutput.set_output_level(original_level)
-
-
-def conan_detail(error: Exception) -> str:
-    """Retain Conan's diagnostic without any URL user-info credentials."""
-    return _URL_USERINFO.sub("***@", str(error).strip())

@@ -13,7 +13,8 @@ from conan.api.subapi.lockfile import LockfileAPI  # type: ignore[import-untyped
 from conan.errors import ConanException  # type: ignore[import-untyped]
 
 from ...api.errors import CatalogError, InvalidPackage
-from .output import conan_detail, conan_output
+from ..log_sections import error_detail
+from .output import conan_output
 from .types import NativeAPI, NativeGraph
 
 if TYPE_CHECKING:
@@ -54,7 +55,7 @@ def validate_release_lockfile(path: Path) -> None:
         with conan_output():
             unpinned = _unpinned_references(path)
     except (ConanException, OSError) as error:
-        raise InvalidPackage(f"Invalid release lockfile {path}: {conan_detail(error)}") from error
+        raise InvalidPackage(f"Invalid release lockfile {path}: {error_detail(error)}") from error
     if unpinned:
         refs = ", ".join(sorted(unpinned))
         raise InvalidPackage(
@@ -71,7 +72,7 @@ def save_lockfile(graph: NativeGraph, output: Path) -> None:
             LockfileAPI.save_lockfile(lockfile, str(output))
     except (ConanException, OSError) as error:
         raise CatalogError(
-            f"Could not save dependency lockfile {output}: {conan_detail(error)}"
+            f"Could not save dependency lockfile {output}: {error_detail(error)}"
         ) from error
 
 

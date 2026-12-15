@@ -8,11 +8,13 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
+from subprocess import CalledProcessError, TimeoutExpired
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from ..api.config import DiagnosticsOptions
 
+_URL_USERINFO = re.compile(r"(?<=://)[^/\s@]+@")
 _ANSI_COLOR = re.compile(r"\x1b\[[0-9;:]*m")
 _indent = ContextVar("vectra_debug_indent", default="")
 _settings: ContextVar[DiagnosticsOptions | None] = ContextVar("diagnostics", default=None)
@@ -52,6 +54,26 @@ def display_errors(design: tuple[str, ...], order: tuple[str, ...]) -> str:
     if omitted:
         messages.append(f"... (+{omitted} more errors)")
     return "\n".join(messages)
+
+
+def redact_url_credentials(text: str) -> str:
+    """Hide URL user information in diagnostics and captured subprocess output."""
+    return _URL_USERINFO.sub("***@", text)
+
+
+def error_detail(error: Exception) -> str:
+    """Keep useful diagnostics even when an SDK or subprocess omits the message."""
+    message = str(error).strip()
+    if not message or (message == "None" and error.args == (None,)):
+        message = type(error).__name__
+        if error.__cause__ is not None:
+            message = f"{message}: {error.__cause__}"
+    if isinstance(error, (CalledProcessError, TimeoutExpired)) and error.stderr:
+        stderr = error.stderr
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode(errors="replace")
+        message = f"{message}\n{stderr.strip()}"
+    return redact_url_credentials(message)
 
 
 def strip_ansi_colors(text: str) -> str:

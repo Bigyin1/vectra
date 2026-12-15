@@ -74,3 +74,78 @@ def test_credential_in_error_url_does_not_reach_the_display_message(tmp_path: Pa
         catalog._client.run("graph")
     assert "example-secret" not in str(caught.value)
     assert caught.value.__cause__ is native
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (AssertionError(), "AssertionError"),
+        (ConanException("Connection lost"), "Connection lost"),
+        (NotFoundException("Unavailable"), "Unavailable"),
+    ],
+)
+def test_install_reports_unattributed_requests_without_guessing(
+    tmp_path: Path, failure: Exception, reason: str
+) -> None:
+    catalog = Catalog(configured_home(tmp_path / "home"))
+    refs = ("demo.cpu/1.0#abcd", "demo.bus/2.0#def0")
+    with (
+        patch.object(catalog._client, "_execute", side_effect=failure),
+        pytest.raises(CatalogError) as caught,
+    ):
+        catalog._client.install(refs, {"demo.other/1.0": False})
+    message = str(caught.value)
+    assert reason in message
+    assert f"Requested packages: {', '.join(refs)}" in message
+    assert "demo.other" not in message
+    assert caught.value.__cause__ is failure
+
+
+def test_install_identifies_a_single_request_and_redacts_credentials(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "home"))
+    failure = ConanException("Cannot connect to https://user:example-secret@example.test/conan")
+    ref = "demo.cpu/1.0#abcd"
+    with (
+        patch.object(catalog._client, "_execute", side_effect=failure),
+        pytest.raises(CatalogError) as caught,
+    ):
+        catalog._client.install((ref,), {ref: True})
+    assert f"Requested packages: {ref}" in str(caught.value)
+    assert "https://***@example.test/conan" in str(caught.value)
+    assert "example-secret" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ("graph", "info", "--requires", "demo.cpu/1.0#abcd"),
+        ("download", "demo.cpu/1.0#abcd"),
+        ("upload", "demo.cpu/1.0#abcd"),
+        ("cache", "path", "demo.cpu/1.0#abcd"),
+        ("export-pkg", "/project/conanfile.py"),
+        ("lock", "create", "/project/conanfile.py"),
+        ("workspace", "add", "/project"),
+    ],
+)
+def test_empty_command_errors_keep_operation_context(
+    tmp_path: Path, arguments: tuple[str, ...]
+) -> None:
+    catalog = Catalog(configured_home(tmp_path / "home"))
+    with (
+        patch.object(catalog._client, "_execute", side_effect=AssertionError()),
+        pytest.raises(CatalogError) as caught,
+    ):
+        catalog._client.run(*arguments)
+    assert arguments[-1] in str(caught.value)
+    assert "AssertionError" in str(caught.value)
+
+
+def test_empty_native_error_exposes_its_cause(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "home"))
+    failure = ConanException()
+    failure.__cause__ = OSError("Remote unavailable")
+    with (
+        patch.object(catalog._client, "_execute", side_effect=failure),
+        pytest.raises(CatalogError, match="Remote unavailable"),
+    ):
+        catalog._client.run("install", "--requires", "demo.cpu/1.0")

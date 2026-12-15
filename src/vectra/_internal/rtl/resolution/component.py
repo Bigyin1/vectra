@@ -14,7 +14,7 @@ from ....api.config import CONFIG_FILENAME, _dependency_auto_incdirs
 from ....api.errors import InvalidPackage
 from ....api.recipes import RtlRecipe
 from ....api.records import Record, Ref
-from ...log_sections import section, source_location
+from ...log_sections import error_detail, section, source_location
 from ...packages.graph import Graph
 from ..metadata import is_macro_primary, is_rtl_model_package, read_rtl_metadata
 from ..model import (
@@ -118,7 +118,8 @@ class ComponentSources:
             values = self.recipe.source_variables_hook(self.root)
         except (OSError, ValueError, SubprocessError) as error:
             raise InvalidPackage(
-                f"Could not prepare source variables for {self.root}: {error}"
+                f"Could not prepare source variables for {self.recipe._package_ref} "
+                f"in {self.root}: {error_detail(error)}"
             ) from error
         if not isinstance(values, Mapping) or any(
             not isinstance(key, str) or not isinstance(value, str) for key, value in values.items()

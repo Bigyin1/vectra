@@ -5,6 +5,7 @@ import logging
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
+from subprocess import CalledProcessError
 from unittest.mock import patch
 
 import pytest
@@ -71,6 +72,35 @@ def project(tmp_path: Path) -> tuple[Catalog, RtlRecipe]:
     recipe = locked_recipe(catalog, path)
     assert isinstance(recipe, RtlRecipe)
     return catalog, recipe
+
+
+@pytest.mark.parametrize(
+    "stderr", ["tool not loaded", b"tool not loaded https://user:example-secret@example.test/"]
+)
+def test_failed_source_hook_keeps_stderr_and_component(
+    project: tuple[Catalog, RtlRecipe], stderr: str | bytes
+) -> None:
+    catalog, recipe = project
+    error = CalledProcessError(1, ["module", "load", "tool"], stderr=stderr)
+    with (
+        patch.object(recipe, "source_variables_hook", side_effect=error),
+        pytest.raises(InvalidPackage) as caught,
+    ):
+        rtl.source_list(catalog, recipe, target="synth")
+    assert "ip.top/1.0" in str(caught.value)
+    assert "tool not loaded" in str(caught.value)
+    assert "example-secret" not in str(caught.value)
+    assert caught.value.__cause__ is error
+
+
+def test_unreadable_source_directory_warns_at_default_level(
+    project: tuple[Catalog, RtlRecipe], caplog: pytest.LogCaptureFixture
+) -> None:
+    catalog, recipe = project
+    with patch("vectra._internal.rtl.sources.paths.scandir", side_effect=PermissionError("denied")):
+        rtl.source_list(catalog, recipe, target="synth")
+    assert str(recipe.lockfile.parent / "rtl") in caplog.text
+    assert "denied" in caplog.text
 
 
 def test_common_sources_include_the_full_candidate_set(project: tuple[Catalog, RtlRecipe]) -> None:
