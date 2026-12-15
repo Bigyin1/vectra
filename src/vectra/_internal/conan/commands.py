@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from contextlib import ExitStack
 from functools import cache
+from itertools import pairwise
 from pathlib import Path
 from typing import cast
 
@@ -80,7 +81,7 @@ class ConanCommands:
             raise self._command_error(arguments, exc) from exc
 
     def _command_error(self, arguments: tuple[str, ...], error: Exception) -> CatalogError:
-        message = conan_detail(error)
+        message = _command_detail(arguments, error)
         native_missing = isinstance(error, _MISSING_REFERENCE) or (
             isinstance(error, GraphMissingError)
             and isinstance(error.__cause__ or error.__context__, _MISSING_REFERENCE)
@@ -110,9 +111,7 @@ class ConanCommands:
             "cache": "locate cached package data",
             "workspace": "update the workspace",
         }.get(arguments[0], f"run Conan {arguments[0]}")
-        return CatalogError(
-            f"Could not {operation}: {message}" if message else f"Could not {operation}"
-        )
+        return CatalogError(f"Could not {operation}: {message}")
 
     @property
     def _core_config(self) -> tuple[str, str]:
@@ -185,6 +184,17 @@ class ConanCommands:
             names = ", ".join(remote.name for remote in remotes)
             raise CatalogError(f"Multiple enabled registry remotes ({names}); specify remote=...")
         return remotes[0].name if remotes else None
+
+
+def _command_detail(arguments: tuple[str, ...], error: Exception) -> str:
+    """Identify an unattributed install by its requested refs, never the whole graph."""
+    message = conan_detail(error) or type(error).__name__
+    if arguments[0] != "install":
+        return message
+    requested = [value for flag, value in pairwise(arguments) if flag == "--requires"]
+    if not requested or any(ref in message for ref in requested):
+        return message
+    return f"{message}\nRequested packages: {', '.join(requested)}"
 
 
 def _check_command_result(result: Mapping[str, object]) -> None:

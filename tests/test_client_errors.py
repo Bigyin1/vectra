@@ -74,3 +74,42 @@ def test_credential_in_error_url_does_not_reach_the_display_message(tmp_path: Pa
         catalog._client.run("graph")
     assert "example-secret" not in str(caught.value)
     assert caught.value.__cause__ is native
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (AssertionError(), "AssertionError"),
+        (ConanException("Connection lost"), "Connection lost"),
+        (NotFoundException("Unavailable"), "Unavailable"),
+    ],
+)
+def test_install_reports_unattributed_requests_without_guessing(
+    tmp_path: Path, failure: Exception, reason: str
+) -> None:
+    catalog = Catalog(configured_home(tmp_path / "home"))
+    refs = ("demo.cpu/1.0#abcd", "demo.bus/2.0#def0")
+    with (
+        patch.object(catalog._client, "_execute", side_effect=failure),
+        pytest.raises(CatalogError) as caught,
+    ):
+        catalog._client.install(refs, {"demo.other/1.0": False})
+    message = str(caught.value)
+    assert reason in message
+    assert f"Requested packages: {', '.join(refs)}" in message
+    assert "demo.other" not in message
+    assert caught.value.__cause__ is failure
+
+
+def test_install_identifies_a_single_request_and_redacts_credentials(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "home"))
+    failure = ConanException("Cannot connect to https://user:example-secret@example.test/conan")
+    ref = "demo.cpu/1.0#abcd"
+    with (
+        patch.object(catalog._client, "_execute", side_effect=failure),
+        pytest.raises(CatalogError) as caught,
+    ):
+        catalog._client.install((ref,), {ref: True})
+    assert f"Requested packages: {ref}" in str(caught.value)
+    assert "https://***@example.test/conan" in str(caught.value)
+    assert "example-secret" not in str(caught.value)

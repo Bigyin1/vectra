@@ -373,6 +373,39 @@ def test_rtl_lock_and_lint_use_the_configured_profiles(
     assert {path.name: path.read_bytes() for path in profiles.iterdir()} == before
 
 
+def test_rtl_cli_names_the_failed_checkout_in_a_batch(
+    stub_clis: dict[str, Typer], catalog: Catalog, tmp_path: Path
+) -> None:
+    def dependency(name: str) -> Record:
+        root = git_repository(tmp_path / name, {"cell.sv": "module cell_impl; endmodule"})
+        return publish(catalog, FIXTURE_RECIPE, PackageInput(Ref(f"{name}/1.0"), source=root))
+
+    dependency("demo.good")
+    broken = dependency("demo.broken")
+    recipe = write_rtl_recipe(
+        tmp_path / "consumer",
+        Ref("demo.top/1.0"),
+        '    requires_packages = ("demo.good/1.0", "demo.broken/1.0")\n',
+    )
+    write_files(
+        recipe.parent,
+        {"sources.yaml": "filesets: {rtl: {add: [top.sv]}}\n", "top.sv": "module top; endmodule"},
+    )
+    locked_recipe(catalog, recipe)
+    (tmp_path / "demo.broken").rename(tmp_path / "unavailable")
+    with trace_operations() as trace:
+        result = CliRunner().invoke(
+            stub_clis["rtl"],
+            ["--conan-home", str(catalog._client.home), "lint", "--recipe", str(recipe)],
+        )
+    assert result.exit_code == 1, (result.output, result.exception)
+    assert trace.installs == 1
+    assert "Could not retrieve package contents" in result.stderr
+    assert f"Git checkout failed for {broken.ref}" in result.stderr
+    assert "demo.good" not in result.stderr
+    assert "Requested packages:" not in result.stderr
+
+
 def test_rtl_lint_reports_a_broken_profile_include_even_in_quiet_mode(
     stub_clis: dict[str, Typer], tmp_path: Path
 ) -> None:

@@ -284,6 +284,8 @@ def test_conan_reports_missing_scm_coordinates_when_sources_are_requested(
     assert catalog.get(record.ref) == record
     with pytest.raises(CatalogError, match="Could not retrieve package contents") as error:
         catalog.get_with_sources(record.ref)
+    assert str(record.ref) in str(error.value)
+    assert "KeyError: 'url'" in str(error.value)
     assert error.value.__cause__ is not None
 
 
