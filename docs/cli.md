@@ -118,32 +118,48 @@ Commit `vectra.yaml` alongside `conanfile.py` to share the project's defaults.
 [ordering policy](single-unit.md#sort-packages-only) applies to every dependency.
 Each component declares its own File Sets in `sources.yaml`. Dependencies
 can override [header discovery](single-unit.md#include-search) for their own
-files using `auto_incdirs` in `vectra.yaml` alongside `conanfile.py`.
+files using `rtl.auto_incdirs` in `vectra.yaml` alongside `conanfile.py`.
 
-This example enables automatic include discovery and configures Slang.
+This example enables file logging and header discovery and limits errors to 100 groups.
 
 ```yaml
-log_level: warning
-diagnostics:
-  max_items: 12
-  max_errors: 100
-  file_links: true
-auto_incdirs: true
-tool_cwd: .
-single_unit: true
-sort_packages: true
+logging:
+  level: warning
+  file: vectra.log
+
+rtl:
+  auto_incdirs: true
+  single_unit: true
+  sort_packages: true
+
 slang:
+  tool_cwd: .
   timescale: 1ns/1ps
   warnings: false
   local_only: false
   compat_vcs: false
   args: []
   report: .vectra/reports/slang.yaml
+
+diagnostics:
+  max_items: 12
+  max_errors: 100
+  file_links: true
 ```
+
+Every section is optional. By default, Vectra logs to the console, uses
+explicit include directories and shows all error groups.
+The Python API uses the same structure, for example `config.logging.level`,
+`config.rtl.sort_packages` and `config.slang.tool_cwd`.
+
+When updating an existing project, move `log_level` and `log_file` to
+`logging.level` and `logging.file`. Group `single_unit`, `sort_packages` and
+`auto_incdirs` under `rtl` and move `tool_cwd` under `slang`. Vectra rejects
+the old keys and lists the required moves. The CLI flags stay the same.
 
 The same configuration works with any flow that passes `vectra_config(ctx)`
 to the RTL API. The flow chooses its command names, target and build context,
-including the EDA vendor. The CLI mirrors stderr to `log_file`. When using
+including the EDA vendor. The CLI mirrors stderr to `logging.file`. When using
 the Python API directly, the file receives Vectra log records during RTL
 resolution. Both append to the file. The parent directory must exist.
 
@@ -157,7 +173,7 @@ my_flow:
 
 Read these fields through `config.model_extra` after `VectraConfig.load(path)`
 or `vectra_config(ctx)`. The flow validates its own settings. Vectra still
-rejects unknown fields inside `diagnostics` and `slang`.
+rejects unknown fields inside `logging`, `rtl`, `diagnostics` and `slang`.
 A misspelled top-level key is treated as a flow setting.
 
 PySlang warnings are off by default, including at the `debug` log level.
@@ -175,14 +191,14 @@ By default intermediate previews use `max_items` and the final error list
 is unlimited. Both limits must be positive integers. The API retains the full `run_slang` report.
 Set `file_links` to `true` or `false` to override automatic link formatting.
 
-The root `single_unit` and `sort_packages` options apply to the whole graph.
-See [RTL compilation](single-unit.md) for header discovery, `tool_cwd` and
+The root `rtl.single_unit` and `rtl.sort_packages` options apply to the whole graph.
+See [RTL compilation](single-unit.md) for header discovery, `slang.tool_cwd` and
 the default [time scale](single-unit.md#time-scale).
 
 Set `slang.compat_vcs: true` to pass `--compat=vcs` to PySlang during
 package sorting, top validation and the `slang` check. The default is `false`.
 This changes some language rules and gives explicit include paths priority
-when local lookup is enabled (`tool_cwd: null`). Vectra still checks the order
+when `slang.tool_cwd` is null. Vectra still checks the order
 of package declarations. The flow chooses the actual simulator.
 The CLI and API use the severity assigned by the configured Slang driver.
 Disabling warnings leaves diagnostics promoted to errors visible.
@@ -221,7 +237,7 @@ vectra-stub-rtl --eda-vendor cadence slang -t verif -o build/verif.yaml
 `slang` selects the `default` target unless you pass `-t`. The optional
 positional `TOP` overrides the target's tops. The check needs at least one
 top from the CLI, the target or [testbench discovery](sources-yaml.md).
-It sorts packages according to `sort_packages` and checks the final compilation
+It sorts packages according to `rtl.sort_packages` and checks the final compilation
 in the configured mode. See [validation rules](single-unit.md#validate-a-list).
 
 Set `slang.local_only: true` in `vectra.yaml` or pass `--local-only` to hide

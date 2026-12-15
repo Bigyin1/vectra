@@ -1275,8 +1275,8 @@ def test_rtl_flow_applies_vectra_configuration(
         {
             "vectra.yaml": yaml.safe_dump(
                 {
-                    "log_level": "debug",
-                    "sort_packages": enabled,
+                    "logging": {"level": "debug"},
+                    "rtl": {"sort_packages": enabled},
                 }
             ),
             "sources.yaml": yaml.safe_dump(
@@ -1329,7 +1329,7 @@ def test_flow_leaves_compiler_diagnostics_to_the_tool(
     recipe = materialize("unit-import", tmp_path / "project")
     locked_recipe(Catalog(home), recipe)
     config = tmp_path / "settings.yaml"
-    config.write_text("sort_packages: false\n", encoding="utf-8")
+    config.write_text("rtl:\n  sort_packages: false\n", encoding="utf-8")
     args = [
         "--conan-home",
         str(home),
@@ -1384,7 +1384,7 @@ def test_explicit_report_compiles_an_ordered_list_once(
     monkeypatch.chdir(project)
     write_files(
         project,
-        {"vectra.yaml": f"log_level: debug\nsort_packages: {enabled}\n"},
+        {"vectra.yaml": f"logging:\n  level: debug\nrtl:\n  sort_packages: {enabled}\n"},
     )
     args = ["--conan-home", str(home), "slang", "-t", "explicit"]
 
@@ -1394,7 +1394,9 @@ def test_explicit_report_compiles_an_ordered_list_once(
     assert "Single-unit compilation passed" in result.stdout
     assert result.stderr.count("Running PySlang") == 1
 
-    (project / "vectra.yaml").write_text(f"single_unit: false\nsort_packages: {enabled}\n")
+    (project / "vectra.yaml").write_text(
+        f"rtl:\n  single_unit: false\n  sort_packages: {enabled}\n"
+    )
     checked = CliRunner().invoke(stub_clis["rtl"], args)
     assert checked.exit_code == 0, checked.output
     assert "Multi-unit compilation passed" in checked.stdout
@@ -1413,7 +1415,7 @@ def test_foldable_debug_log_preserves_failure_and_resets_indentation(
     recipe = materialize("macro-cycle", tmp_path / "project")
     locked_recipe(Catalog(home), recipe)
     config = tmp_path / "vectra.yaml"
-    config.write_text("sort_packages: true\n", encoding="utf-8")
+    config.write_text("rtl:\n  sort_packages: true\n", encoding="utf-8")
     log = tmp_path / "vectra.log"
     args = [
         "--conan-home",
@@ -1467,7 +1469,9 @@ def test_log_file_links_escape_rtl_paths_and_stay_out_of_yaml(
     locked_recipe(Catalog(home), recipe)
     monkeypatch.chdir(recipe.parent)
     monkeypatch.setenv("CONAN_LOG_LEVEL", "quiet")
-    Path("vectra.yaml").write_text("log_level: debug\nsort_packages: true\n", encoding="utf-8")
+    Path("vectra.yaml").write_text(
+        "logging:\n  level: debug\nrtl:\n  sort_packages: true\n", encoding="utf-8"
+    )
     args = ["--conan-home", str(home), "slang", "-t", "prepared"]
     runner = CliRunner()
     saved = runner.invoke(stub_clis["rtl"], ["--log-file", "vectra.log", *args])

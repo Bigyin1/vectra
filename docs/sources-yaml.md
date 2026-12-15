@@ -137,7 +137,7 @@ from the process environment or the recipe's `source_variables_hook`.
 Declare `incdirs` on selected File Sets or their matching cases. By default
 these are the only include directories Vectra passes to the tool. To also
 search the whole tree of each selected RTL package, enable
-[`auto_incdirs`](single-unit.md#include-search) in `vectra.yaml`.
+[`rtl.auto_incdirs`](single-unit.md#include-search) in `vectra.yaml`.
 For an include such as `"bus/defs.svh"`, declare the parent of `bus` in
 `incdirs` if it contains no headers of its own.
 
@@ -342,7 +342,7 @@ publishes one logical design top across the resolved `synth`, `fpga`, and
 `verif` settings. Local simulation tops can be different. Libraries can omit
 tops. A positional top replaces the target's suggestions for that run.
 Vectra checks active module and program declarations after preprocessing
-and package ordering, including with `sort_packages: false`. Each selected top
+and package ordering, including when `rtl.sort_packages` is disabled. Each selected top
 must belong to the component that selected it. An included or macro-generated
 declaration counts toward the input that introduced it. Source generation
 allows the tool to supply required parameters. The separate

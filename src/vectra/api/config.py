@@ -35,6 +35,25 @@ _LOG_LEVELS = {
 }
 
 
+class LoggingOptions(BaseModel):
+    """Logging defaults for the flow, Vectra and Conan."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    level: LogLevel | None = None
+    file: Path | None = None
+
+
+class RtlOptions(BaseModel):
+    """RTL input selection and compilation settings."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    auto_incdirs: bool = False
+    single_unit: bool = Field(default=True, strict=True)
+    sort_packages: bool = Field(default=True, strict=True)
+
+
 class DiagnosticsOptions(BaseModel):
     """Configure diagnostic display limits."""
 
@@ -50,6 +69,7 @@ class SlangOptions(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    tool_cwd: DirectoryPath | None = Path(".")
     timescale: str | None = "1ns/1ps"
     compat_vcs: bool = Field(default=False, strict=True)
     warnings: bool = Field(default=False, strict=True)
@@ -110,15 +130,41 @@ def _read_yaml(path: Path) -> dict[str, object]:
     return data
 
 
+_MOVED_SETTINGS = {
+    "log_level": "logging.level",
+    "log_file": "logging.file",
+    "auto_incdirs": "rtl.auto_incdirs",
+    "single_unit": "rtl.single_unit",
+    "sort_packages": "rtl.sort_packages",
+    "tool_cwd": "slang.tool_cwd",
+    "timescale": "slang.timescale",
+}
+
+
+def _reject_flat_settings(data: dict[str, object]) -> None:
+    moves = [f"{old} -> {new}" for old, new in _MOVED_SETTINGS.items() if old in data]
+    if moves:
+        raise ValueError(f"Move these Vectra settings into their sections: {', '.join(moves)}")
+
+
+def _include_override(data: dict[str, object]) -> bool | None:
+    if "auto_incdirs" in data:
+        _reject_flat_settings(data)
+    rtl = data.get("rtl", {})
+    if not isinstance(rtl, dict):
+        raise ValueError("Expected a mapping for rtl")
+    if "auto_incdirs" not in rtl:
+        return None
+    return RtlOptions.model_validate({"auto_incdirs": rtl["auto_incdirs"]}).auto_incdirs
+
+
 def _dependency_auto_incdirs(path: Path | None) -> bool | None:
     """Read only the package-local switch. Other settings belong to its own flow."""
     if path is None:
         return None
     try:
         data = _read_yaml(path)
-        if "auto_incdirs" not in data:
-            return None
-        return VectraConfig.model_validate({"auto_incdirs": data["auto_incdirs"]}).auto_incdirs
+        return _include_override(data)
     except FileNotFoundError:
         return None
     except (OSError, ValueError, yaml.YAMLError) as error:
@@ -130,20 +176,16 @@ class VectraConfig(BaseModel):
 
     model_config = ConfigDict(extra="allow", frozen=True)
 
-    auto_incdirs: bool = False
-    tool_cwd: DirectoryPath | None = Path(".")
-    log_level: LogLevel | None = None
-    log_file: Path | None = None
+    logging: LoggingOptions = Field(default_factory=LoggingOptions)
+    rtl: RtlOptions = Field(default_factory=RtlOptions)
     slang: SlangOptions = Field(default_factory=SlangOptions)
     diagnostics: DiagnosticsOptions = Field(default_factory=DiagnosticsOptions)
-    single_unit: bool = Field(default=True, strict=True)
-    sort_packages: bool = Field(default=True, strict=True)
 
     @model_validator(mode="after")
     def _validate_flow_fields(self) -> Self:
-        unsupported = {"ordering", "narrow", "timescale", "reports"}.intersection(
-            self.model_extra or {}
-        )
+        extra = self.model_extra or {}
+        _reject_flat_settings(extra)
+        unsupported = {"ordering", "narrow", "reports"}.intersection(extra)
         if unsupported:
             raise ValueError(f"Unsupported Vectra settings: {', '.join(sorted(unsupported))}")
         return self
@@ -161,10 +203,10 @@ class VectraConfig(BaseModel):
         from .._internal.log_sections import diagnostic_settings, log_to_file
 
         with ExitStack() as stack:
-            if self.log_level is not None:
-                stack.enter_context(_verbosity(self.log_level))
-            if self.log_file is not None:
-                stack.enter_context(log_to_file(self.log_file))
+            if self.logging.level is not None:
+                stack.enter_context(_verbosity(self.logging.level))
+            if self.logging.file is not None:
+                stack.enter_context(log_to_file(self.logging.file))
             stack.enter_context(diagnostic_settings(self.diagnostics))
             yield
 

@@ -12,11 +12,11 @@ from tests.fixture_publication import create_lockfile
 from tests.graph_helpers import Graph
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
-from vectra.api.config import VectraConfig
+from vectra.api.config import RtlOptions, VectraConfig
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import JSON, Record, Ref
 
-MANUAL_ORDER = VectraConfig(sort_packages=False)
+MANUAL_ORDER = VectraConfig(rtl=RtlOptions(sort_packages=False))
 
 
 class ProjectTypeId(str, Enum):

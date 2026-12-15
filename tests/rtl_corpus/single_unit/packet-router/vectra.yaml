@@ -1,1 +1,2 @@
-sort_packages: true
+rtl:
+  sort_packages: true

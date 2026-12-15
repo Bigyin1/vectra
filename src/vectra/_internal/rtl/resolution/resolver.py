@@ -143,8 +143,8 @@ def _merge_sources(  # noqa: PLR0913 - Component inputs, macro references and to
     macro_names: tuple[str, ...],
 ) -> SourceList:
     blocks = resolved.values()
-    discovered = _discover_incdirs(selections, default=config.auto_incdirs)
-    include_cwd = config.tool_cwd.resolve() if config.tool_cwd is not None else None
+    discovered = _discover_incdirs(selections, default=config.rtl.auto_incdirs)
+    include_cwd = config.slang.tool_cwd.resolve() if config.slang.tool_cwd is not None else None
     if include_cwd is not None:
         log.debug("Header lookup starts at %s, then searches incdirs", include_cwd)
     blackboxes = (name for block in blocks for name in block.blackboxes)
@@ -175,7 +175,7 @@ def _merge_sources(  # noqa: PLR0913 - Component inputs, macro references and to
         blackbox_vlibs=tuple(dict.fromkeys(p for block in blocks for p in block.blackbox_vlibs)),
         blackboxes=tuple(dict.fromkeys(chain(blackboxes, macro_names))),
         excluded_files=tuple(excluded),
-        single_unit=config.single_unit,
+        single_unit=config.rtl.single_unit,
         slang=config.slang,
         _layout=_source_layout(root, resolved, selections, config),
     )
@@ -200,7 +200,8 @@ def _source_layout(
         auto_incdirs_overrides={
             str(ref): selection.auto_incdirs
             for ref, selection in selections.items()
-            if selection.auto_incdirs is not None and selection.auto_incdirs != config.auto_incdirs
+            if selection.auto_incdirs is not None
+            and selection.auto_incdirs != config.rtl.auto_incdirs
         },
         target_overrides=tuple(
             item for selection in selections.values() for item in selection.overrides

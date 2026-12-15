@@ -29,7 +29,9 @@ def run_check(
     with slang_run() as trace:
         try:
             trace.inputs = load_inputs()
-            report = check_sources(trace.inputs, sort_packages=config.sort_packages, trace=trace)
+            report = check_sources(
+                trace.inputs, sort_packages=config.rtl.sort_packages, trace=trace
+            )
         except InvalidTop as error:
             report = error.report
         except (CatalogError, OSError, ValueError, TypeError) as error:
@@ -38,7 +40,9 @@ def run_check(
                 "order_errors", "InputError", strip_ansi_colors(text), rendered=text
             )
             report = SlangReport((issue,))
-    show_check(report, single_unit=config.single_unit, verbose=config.log_level == LogLevel.DEBUG)
+    show_check(
+        report, single_unit=config.rtl.single_unit, verbose=config.logging.level == LogLevel.DEBUG
+    )
     write_report((output or config.slang.report).expanduser(), config, trace, report)
     if report.failed:
         raise typer.Exit(1)

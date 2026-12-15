@@ -15,7 +15,7 @@ from tests.sandbox import Sandbox
 from vectra._internal.rtl.sources.manifest import SourcesManifest
 from vectra.api import rtl
 from vectra.api.catalog import Catalog
-from vectra.api.config import VectraConfig
+from vectra.api.config import RtlOptions, VectraConfig
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
@@ -404,7 +404,7 @@ def test_sorting_in_a_workspace_keeps_each_dependency_together(
     workspace.add(library)
     monkeypatch.chdir(workspace.path.parent)
     recipe = locked_recipe(catalog, path)
-    config = VectraConfig(sort_packages=True)
+    config = VectraConfig(rtl=RtlOptions(sort_packages=True))
     result = rtl.source_list(catalog, recipe, "top", config=config)
     assert result.files == (
         library / "words.sv",
@@ -527,7 +527,7 @@ targets: {default: {filesets: [rtl], tops: [top]}}
         catalog,
         locked_recipe(catalog, path),
         context=rtl.BuildContext(eda_vendor="cadence"),
-        config=VectraConfig.model_validate({"auto_incdirs": True}),
+        config=VectraConfig(rtl=RtlOptions(auto_incdirs=True)),
     )
     assert inputs.files == (
         tech / "helper.sv",
@@ -610,7 +610,9 @@ targets: {default: {filesets: [rtl], tops: [top]}}
         patch("pyslang.driver.Driver", track_driver),
         patch.object(Path, "open", autospec=True, side_effect=Path.open) as opened,
     ):
-        inputs = rtl.source_list(catalog, recipe, config=VectraConfig(auto_incdirs=True))
+        inputs = rtl.source_list(
+            catalog, recipe, config=VectraConfig(rtl=RtlOptions(auto_incdirs=True))
+        )
         report = run_slang(inputs)
     assert inputs.files == (
         tech / "secure.v",
@@ -1659,7 +1661,7 @@ targets: {default: {filesets: [rtl, a, b, unknown]}}
         },
     )
     recipe = locked_recipe(catalog, path)
-    config = VectraConfig(single_unit=single_unit)
+    config = VectraConfig(rtl=RtlOptions(single_unit=single_unit))
     with patch("pyslang.driver.Driver", side_effect=Driver) as driver:
         one = rtl.source_list(catalog, recipe, "one", config=config)
         two = rtl.source_list(catalog, recipe, "two", config=config)
