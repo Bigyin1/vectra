@@ -113,7 +113,9 @@ def _scan(directory: Path) -> _Directory:
     try:
         entries = scandir(directory)
     except OSError as error:
-        logging.getLogger(__name__).debug("Skipping unavailable directory %s: %s", directory, error)
+        logging.getLogger(__name__).warning(
+            "Skipping unavailable directory %s: %s", directory, error
+        )
         return _Directory((), frozenset())
     with entries:
         for entry in entries:

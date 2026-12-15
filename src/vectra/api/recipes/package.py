@@ -12,7 +12,7 @@ from conan.tools.files import update_conandata  # type: ignore[import-untyped]
 from conan.tools.scm import Git  # type: ignore[import-untyped]
 
 from ..._internal.conan.lockfile import validate_release_lockfile
-from ..._internal.conan.output import conan_detail
+from ..._internal.log_sections import error_detail
 from ..._internal.packages.graph import Graph
 from ..._internal.publication.dependencies import pin_dependencies
 from ..._internal.publication.inputs import PackageInput, publication_for, require_publication
@@ -226,7 +226,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             Git(self, "source").checkout_from_conandata_coordinates()
         except Exception as error:
             # Conan can drop the recipe name for hooks inherited outside conanfile.py.
-            detail = conan_detail(error)
+            detail = error_detail(error)
             if not isinstance(error, ConanException):
                 detail = f"{type(error).__name__}: {detail}"
             raise ConanException(

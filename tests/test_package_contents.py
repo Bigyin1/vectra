@@ -154,8 +154,10 @@ def test_missing_package_file_is_not_reported_as_installed(
     )
     record.files["file"].unlink()
     assert catalog.info(record.ref).file_names == ("file",)
-    with pytest.raises(InvalidPackage, match="missing a declared file"):
+    with pytest.raises(InvalidPackage, match="missing a declared file") as caught:
         catalog.get(record.ref)
+    assert str(record.ref) in str(caught.value)
+    assert str(record.files["file"]) in str(caught.value)
 
 
 @pytest.mark.parametrize(

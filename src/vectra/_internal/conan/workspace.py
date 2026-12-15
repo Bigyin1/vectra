@@ -9,7 +9,8 @@ from conan.errors import ConanException  # type: ignore[import-untyped]
 from conan.tools.scm import Git  # type: ignore[import-untyped]
 
 from ...api.errors import CatalogError, Conflict
-from .output import conan_detail, conan_output
+from ..log_sections import error_detail
+from .output import conan_output
 
 if TYPE_CHECKING:
     from ..packages.repository import Repository
@@ -33,7 +34,7 @@ def editable(client: ConanCommands, reference: str) -> NativePackage | None:
             (entry["conanfile"] for ref, entry in packages.items() if str(ref) == logical), None
         )
     except (ConanException, OSError) as error:
-        raise CatalogError(f"Could not inspect working packages: {conan_detail(error)}") from error
+        raise CatalogError(f"Could not inspect working packages: {error_detail(error)}") from error
 
 
 def open_sources(client: ConanCommands, reference: str, destination: Path) -> None:
@@ -52,7 +53,7 @@ def open_sources(client: ConanCommands, reference: str, destination: Path) -> No
             )
     except (ConanException, OSError) as error:
         raise CatalogError(
-            f"Could not obtain repository sources for {reference}: {conan_detail(error)}"
+            f"Could not obtain repository sources for {reference}: {error_detail(error)}"
         ) from error
 
 
@@ -70,7 +71,7 @@ def check_checkout(
             return
     except (CatalogError, ConanException, OSError) as exc:
         raise CatalogError(
-            f"Could not obtain repository sources in {directory}: {conan_detail(exc)}"
+            f"Could not obtain repository sources in {directory}: {error_detail(exc)}"
         ) from exc
     raise Conflict(
         f"Could not obtain repository sources: Git remote or commit differs in {directory}"
@@ -81,5 +82,5 @@ def workspace_members(client: ConanCommands, directory: Path) -> dict[str, Path]
     try:
         packages = _workspace_packages(client, directory)
     except (ConanException, OSError) as error:
-        raise CatalogError(f"Could not read the workspace: {conan_detail(error)}") from error
+        raise CatalogError(f"Could not read the workspace: {error_detail(error)}") from error
     return {ref.repr_notime(): Path(entry["path"]).parent for ref, entry in packages.items()}

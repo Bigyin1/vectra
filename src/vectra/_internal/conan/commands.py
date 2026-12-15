@@ -25,8 +25,9 @@ from conan.internal.graph.graph_error import (  # type: ignore[import-untyped]
 )
 
 from ...api.errors import CatalogError, Conflict, InvalidPackage, NotFound
+from ..log_sections import error_detail
 from .lockfile import check_lock_editables
-from .output import conan_detail, conan_output
+from .output import conan_output
 from .types import NativeAPI, NativeGraph, NativePackage, NativeProfiles
 
 _MISSING_REFERENCE = (ConanReferenceDoesNotExistInDB, NotFoundException)
@@ -44,7 +45,7 @@ class ConanCommands:
         except (ConanException, OSError, ValueError) as error:
             requested = f" at {home}" if home is not None else ""
             raise CatalogError(
-                f"Could not initialize the Conan client home{requested}: {conan_detail(error)}"
+                f"Could not initialize the Conan client home{requested}: {error_detail(error)}"
             ) from error
         self.remote = self._configured_remote(api, remote)
         self.timeout = timeout
@@ -59,7 +60,7 @@ class ConanCommands:
             return Path(storage).expanduser().resolve()
         except (ConanException, OSError) as error:
             raise CatalogError(
-                f"Could not locate package storage: {conan_detail(error)}"
+                f"Could not locate package storage: {error_detail(error)}"
             ) from error
 
     @property
@@ -71,9 +72,9 @@ class ConanCommands:
         try:
             return self._execute(arguments, workspace=workspace)
         except GraphConflictError as exc:
-            raise Conflict(f"Dependency requirements conflict: {conan_detail(exc)}") from exc
+            raise Conflict(f"Dependency requirements conflict: {error_detail(exc)}") from exc
         except GraphLoopError as exc:
-            raise InvalidPackage(f"Dependency graph contains a cycle: {conan_detail(exc)}") from exc
+            raise InvalidPackage(f"Dependency graph contains a cycle: {error_detail(exc)}") from exc
         except CatalogError:
             raise
         except Exception as exc:
@@ -81,7 +82,7 @@ class ConanCommands:
             raise self._command_error(arguments, exc) from exc
 
     def _command_error(self, arguments: tuple[str, ...], error: Exception) -> CatalogError:
-        message = _command_detail(arguments, error)
+        message = error_detail(error)
         native_missing = isinstance(error, _MISSING_REFERENCE) or (
             isinstance(error, GraphMissingError)
             and isinstance(error.__cause__ or error.__context__, _MISSING_REFERENCE)
@@ -91,6 +92,7 @@ class ConanCommands:
             and message.startswith(("Recipe revision '", "Package ID '", "Package revision '"))
             and message.endswith("' not found")
         )
+        message = _command_detail(arguments, message)
         if native_missing or download_missing:
             return NotFound(f"A required package is unavailable: {message}")
         if message.startswith("Lockfile doesn't exist:"):
@@ -162,7 +164,7 @@ class ConanCommands:
                 return cast(NativePackage, api.local.inspect(str(path), remotes=[], lockfile=None))
         except (ConanException, OSError) as exc:
             raise CatalogError(
-                f"Could not inspect Conan recipe {path}: {conan_detail(exc)}"
+                f"Could not inspect Conan recipe {path}: {error_detail(exc)}"
             ) from exc
 
     def require_remote(self) -> str:
@@ -178,7 +180,7 @@ class ConanCommands:
                 remotes = api.remotes.list()
         except (ConanException, OSError) as exc:
             raise CatalogError(
-                f"Could not read registry configuration in {self.home}: {conan_detail(exc)}"
+                f"Could not read registry configuration in {self.home}: {error_detail(exc)}"
             ) from exc
         if len(remotes) > 1:
             names = ", ".join(remote.name for remote in remotes)
@@ -186,15 +188,20 @@ class ConanCommands:
         return remotes[0].name if remotes else None
 
 
-def _command_detail(arguments: tuple[str, ...], error: Exception) -> str:
-    """Identify an unattributed install by its requested refs, never the whole graph."""
-    message = conan_detail(error) or type(error).__name__
-    if arguments[0] != "install":
-        return message
-    requested = [value for flag, value in pairwise(arguments) if flag == "--requires"]
-    if not requested or any(ref in message for ref in requested):
-        return message
-    return f"{message}\nRequested packages: {', '.join(requested)}"
+def _command_detail(arguments: tuple[str, ...], message: str) -> str:
+    """Add the requested refs or recipe without dumping the full command line."""
+    match arguments:
+        case ("download" | "upload", ref, *_) | ("cache", "path", ref, *_):
+            return message if ref in message else f"{message}\nPackage: {ref}"
+        case ("export-pkg", path, *_) | ("lock", "create", path, *_):
+            return message if path in message else f"{message}\nRecipe: {path}"
+        case ("workspace", _, path, *_):
+            return message if path in message else f"{message}\nWorkspace input: {path}"
+        case ("graph" | "install", *_):
+            refs = [value for flag, value in pairwise(arguments) if flag == "--requires"]
+            if refs and not any(ref in message for ref in refs):
+                return f"{message}\nRequested packages: {', '.join(refs)}"
+    return message
 
 
 def _check_command_result(result: Mapping[str, object]) -> None:

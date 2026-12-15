@@ -114,7 +114,7 @@ class StoredRecipe:
         """Read paths from the native package, keeping editable paths outside the cache."""
         if self.is_editable:
             if package.recipe_folder is None:
-                raise CatalogError("Working package directory is unavailable")
+                raise CatalogError(f"Working package directory is unavailable for {self.reference}")
             directory = Path(package.recipe_folder)
             working_source = (
                 Path(package.folders.source_folder)
@@ -136,7 +136,7 @@ class StoredRecipe:
         source = None
         if with_sources:
             if package.folders.source_folder is None:
-                raise CatalogError("Package source directory is unavailable")
+                raise CatalogError(f"Package source directory is unavailable for {self.reference}")
             source = Path(package.folders.source_folder) / "source"
         binary = package.pref.repr_notime() if self.record._packaged_names else None
         return self.record._with_contents(source=source, files=files, binary_ref=binary)
@@ -145,7 +145,7 @@ class StoredRecipe:
         if not self.record._packaged_names:
             return {}
         if package.package_folder is None:
-            raise CatalogError("Package files are unavailable")
+            raise CatalogError(f"Package files are unavailable for {self.reference}")
         return self._files_in(Path(package.package_folder))
 
     def artifact(self, package_folder: Path, binary_ref: str) -> Record:
@@ -156,8 +156,11 @@ class StoredRecipe:
     def _files_in(self, package_folder: Path) -> dict[str, Path]:
         folder = package_folder / "artifacts"
         files = {name: folder / name for name in self.record._packaged_names}
-        if any(not path.is_file() for path in files.values()):
-            raise InvalidPackage("Installed package is missing a declared file")
+        for path in files.values():
+            if not path.is_file():
+                raise InvalidPackage(
+                    f"Installed package {self.reference} is missing a declared file: {path}"
+                )
         return files
 
     def _read_data(self) -> object:

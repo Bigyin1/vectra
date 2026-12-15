@@ -155,8 +155,11 @@ def test_invalid_artifact_inputs_do_not_publish(
         files = {"a": tmp_path}
     elif problem == "overlap":
         files["a/b"] = artifact
-    with pytest.raises(InvalidPackage):
+    with pytest.raises(InvalidPackage) as caught:
         record = publish(packages, FIXTURE_RECIPE, local_record(record, files=files))
+    if problem == "missing":
+        assert str(files["a"]) in str(caught.value)
+        assert str(caught.value.__cause__) in str(caught.value)
     assert not registry_refs(packages)
 
 

@@ -7,6 +7,7 @@ from pathlib import Path
 from subprocess import CalledProcessError, run
 
 from ....api.errors import InvalidPackage
+from ...log_sections import error_detail
 
 
 def ignored_paths(root: Path) -> frozenset[Path]:
@@ -29,10 +30,9 @@ def ignored_paths(root: Path) -> frozenset[Path]:
             capture_output=True,
             check=True,
         )
-    except CalledProcessError as error:
-        reason = fsdecode(error.stderr).strip()
-        raise InvalidPackage(f"Cannot read Git ignore rules in {root}: {reason}") from error
-    except OSError as error:
-        raise InvalidPackage(f"Cannot read Git ignore rules in {root}: {error}") from error
+    except (CalledProcessError, OSError) as error:
+        raise InvalidPackage(
+            f"Cannot read Git ignore rules in {root}: {error_detail(error)}"
+        ) from error
     paths = (checkout / fsdecode(path) for path in result.stdout.split(b"\0") if path)
     return frozenset(path for path in paths if path.is_relative_to(root))

@@ -12,7 +12,8 @@ from conan.internal.errors import (  # type: ignore[import-untyped]
 )
 
 from ...api.errors import CatalogError
-from .output import conan_detail, conan_output
+from ..log_sections import error_detail
+from .output import conan_output
 
 if TYPE_CHECKING:
     from .commands import ConanCommands
@@ -37,5 +38,5 @@ def list_packages(client: ConanCommands, pattern: str) -> dict[str, tuple[str, .
         return {}
     except (ConanException, OSError) as exc:
         raise CatalogError(
-            f"Could not list Conan packages matching {pattern}: {conan_detail(exc)}"
+            f"Could not list Conan packages matching {pattern}: {error_detail(exc)}"
         ) from exc
