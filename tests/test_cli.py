@@ -197,6 +197,31 @@ def _complete(app: typer.Typer, arguments: tuple[str, ...]) -> list[str]:
     return completed.stdout.split()
 
 
+def test_only_declared_targets_are_suggested(tmp_path: Path) -> None:
+    app = typer.Typer(callback=lambda: None)
+    add_slang_command(app)
+    recipe = tmp_path / "conanfile.py"
+    recipe.touch()
+    (tmp_path / "sources.yaml").write_text(
+        "targets: {sim-fast: {}, default: {tops: [design]}, synth: {}}\n"
+    )
+    args = ("slang", "--recipe", str(recipe))
+    assert _complete(app, (*args, "--target", "")) == ["default", "sim-fast", "synth"]
+    assert _complete(app, (*args, "-t", "s")) == ["sim-fast", "synth"]
+    assert _complete(app, (*args, "-t", "verif", "des")) == ["design"]
+
+
+@pytest.mark.parametrize("manifest", [None, "filesets: {}", "targets: ["])
+def test_target_completion_without_declared_targets(tmp_path: Path, manifest: str | None) -> None:
+    app = typer.Typer(callback=lambda: None)
+    add_slang_command(app)
+    recipe = tmp_path / "conanfile.py"
+    recipe.touch()
+    if manifest is not None:
+        (tmp_path / "sources.yaml").write_text(manifest)
+    assert _complete(app, ("slang", "--recipe", str(recipe), "-t", "")) == []
+
+
 class _SimulationModel(str, Enum):
     BEHAVIORAL = "behavioral"
     GATE = "gate"

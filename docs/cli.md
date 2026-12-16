@@ -261,7 +261,10 @@ directory. A failed resolution also writes a failed result when possible.
   all visible entries. Display limits never truncate visible error groups.
 
 Use `--help` for command usage. The stub CLIs offer Typer's
-`--install-completion` and `--show-completion` at the root.
+`--install-completion` and `--show-completion` at the root. Completion for
+`--target` (`-t`) suggests only the targets declared in the selected recipe's
+`sources.yaml`. You can still type an undeclared standard target to use the
+[default target rules](sources-yaml.md).
 
 ## Workspace commands
 

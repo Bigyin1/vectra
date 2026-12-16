@@ -14,7 +14,6 @@ from .._internal.rtl.sources.manifest import SourcesManifest
 from .._internal.rtl.sources.paths import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST, SourcePaths
 from ..api.errors import InvalidPackage
 from ..api.rtl import BuildContext
-from ..api.rtl import RtlTarget as TargetName
 
 
 def _option_value(ctx: typer.Context, flag: str) -> object:
@@ -43,8 +42,10 @@ def _matching_names(names: Iterable[str], incomplete: str) -> list[str]:
 
 def _complete_target(ctx: typer.Context, incomplete: str) -> list[str]:
     loaded = _manifest_for_completion(ctx)
-    names = map(str, TargetName) if loaded is None else loaded[1].target_names
-    return _matching_names(names, incomplete)
+    if loaded is None:
+        return []
+    _, manifest = loaded
+    return _matching_names(manifest.targets, incomplete)
 
 
 def _manifest_tops(
