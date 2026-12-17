@@ -17,7 +17,7 @@ from ..errors import Conflict, InvalidPackage
 
 if TYPE_CHECKING:
     from ..catalog import Catalog
-    from ..records import JSON, Record
+    from ..records import Record
 
 
 def stage_ref(binary: str) -> Ref:
@@ -50,14 +50,17 @@ class StagePins(BaseModel):
         if not root.revision:
             raise ValueError(f"Expected an exact primary reference: {root}")
         for name, binary in self.stages.items():
-            ref = stage_ref(binary)
-            if not name or ref.package_name == root.package_name:
-                raise ValueError(f"Invalid stage {name} for {root}: {binary}")
+            self._validate_stage(root, name, binary)
         return self
+
+    @staticmethod
+    def _validate_stage(root: Ref, name: str, binary: str) -> None:
+        if not name or stage_ref(binary).package_name == root.package_name:
+            raise ValueError(f"Invalid stage {name} for {root}: {binary}")
 
     def with_stage(self, name: str, binary: str) -> Self:
         """Extend a published history without replacing an earlier selection."""
-        stage_ref(binary)
+        self._validate_stage(Ref(self.primary), name, binary)
         return self.model_copy(update={"stages": merge_pins(self.stages, {name: binary})})
 
     def check_versions(self, constraints: Mapping[str, str], *, partial: bool = True) -> None:
@@ -141,27 +144,3 @@ class StageLock(BaseModel):
             temporary.replace(path)
         finally:
             temporary.unlink(missing_ok=True)
-
-
-def stage_metadata(
-    lineage: StagePins | None,
-    selections: Mapping[str, StagePins],
-    constraints: Mapping[str, Mapping[str, str]],
-    lock: StageLock | None,
-    *,
-    primary: bool = False,
-) -> dict[str, JSON]:
-    data: dict[str, JSON] = {}
-    if primary:
-        data["primary"] = True
-    if lineage:
-        data["lineage"] = lineage.model_dump(mode="json")
-    if selections:
-        data["selected_stages"] = {
-            name: p.model_dump(mode="json") for name, p in selections.items()
-        }
-    if constraints:
-        data["stage_constraints"] = {name: dict(versions) for name, versions in constraints.items()}
-    if lock is not None:
-        data["stage_lock"] = lock.model_dump(mode="json")
-    return data

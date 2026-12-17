@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from copy import copy
 from enum import Enum
 from pathlib import Path
@@ -11,6 +11,12 @@ from typing import TYPE_CHECKING, TypeAlias
 
 from frozendict import deepfreeze, frozendict
 
+from .._internal.packages.metadata import (
+    component_metadata,
+    stage_metadata,
+    validate_external_files,
+    validate_lineage,
+)
 from .._internal.packages.references import Ref
 from .errors import InvalidPackage
 
@@ -34,52 +40,6 @@ class ComponentKind(str, Enum):
     def is_macro(self) -> bool:
         """Whether the component supplies a fixed physical implementation."""
         return self in (ComponentKind.HARD_MACRO, ComponentKind.COMPILED_MEMORY)
-
-
-def _validate_lineage(
-    ref: Ref,
-    primary_ref: Ref | None,
-    *,
-    stage: str | None,
-    component: str | None,
-    primary: bool,
-) -> None:
-    if primary_ref is not None:
-        if not isinstance(primary_ref, Ref) or primary_ref.revision is None:
-            raise InvalidPackage("A result requires an exact primary package reference")
-        if component != primary_ref.package_name:
-            raise InvalidPackage(f"{ref} belongs to {component}, got upstream {primary_ref}")
-    if stage is not None or component is not None:
-        _validate_stage(ref, stage, component, primary=primary)
-
-
-def _validate_stage(ref: Ref, stage: str | None, component: str | None, *, primary: bool) -> None:
-    if primary or not isinstance(stage, str) or not stage or not isinstance(component, str):
-        raise InvalidPackage(f"Expected a stage and its owning component for {ref}")
-    if Ref.from_fields(component, ref.version).package_name == ref.package_name:
-        raise InvalidPackage(f"Stage {stage} cannot reuse its primary name {component}")
-
-
-def _component_metadata(
-    kind: ComponentKind | None, component: str | None, stage: str | None
-) -> dict[str, JSON]:
-    result: dict[str, JSON] = {}
-    if kind is not None:
-        result["component_kind"] = kind.value
-    if stage is not None:
-        result.update(stage=stage, component=component)
-    return result
-
-
-def _validate_external_files(files: Mapping[str, Path], embedded: Iterable[str]) -> None:
-    if files.keys() & embedded:
-        raise InvalidPackage("An artifact name cannot be both packaged and external")
-    for name, path in files.items():
-        artifact = Path(name)
-        if artifact.is_absolute() or not artifact.parts or ".." in artifact.parts:
-            raise InvalidPackage(f"Invalid external artifact name: {name!r}")
-        if not isinstance(path, Path) or not path.is_absolute():
-            raise InvalidPackage(f"External artifact {name!r} requires an absolute path")
 
 
 class Record:
@@ -106,7 +66,7 @@ class Record:
     ) -> None:
         if component_kind is not None and not isinstance(component_kind, ComponentKind):
             raise InvalidPackage("Expected a ComponentKind")
-        _validate_lineage(ref, primary_ref, primary=primary, stage=stage, component=component)
+        validate_lineage(ref, primary_ref, primary=primary, stage=stage, component=component)
         self._stage = stage
         self._component = component
         self._component_kind = component_kind
@@ -122,7 +82,7 @@ class Record:
         self._payload: JSON = deepfreeze(json.loads(json.dumps(payload, allow_nan=False)))
         self._packaged_names = tuple(sorted(file_names))
         self._external_files: Mapping[str, Path] = frozendict(_external_files or {})
-        _validate_external_files(self._external_files, self._packaged_names)
+        validate_external_files(self._external_files, self._packaged_names)
         self._file_names = tuple(sorted((*self._packaged_names, *self._external_files)))
         self._has_source = has_source
         self._files: Mapping[str, Path] | None = None
@@ -272,10 +232,9 @@ class Record:
             "file_names": self.file_names,
             "has_source": self.has_source,
         }
-        result.update(_component_metadata(self.component_kind, self.component, self.stage))
+        result.update(component_metadata(self.component_kind, self.component, self.stage))
         if self.primary_ref is not None:
             result["primary_ref"] = self.primary_ref.to_dict()
-        from .stages.lock import stage_metadata
 
         result.update(
             stage_metadata(

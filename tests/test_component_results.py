@@ -868,3 +868,15 @@ def test_unfinished_branch_does_not_replace_pinned_inputs(env: Sandbox) -> None:
     assert refreshed.components["demo.design"].stages["synth"] == second.binary_ref
     assert refreshed.components["demo.design"].stages["route"]
     assert StageLock.load(path) == initial
+
+
+def test_extending_stage_history_keeps_primary_and_binary_pins() -> None:
+    initial = StagePins(primary="cpu/1.0#aaa", package_id="abcdef", stages={})
+    binary = "cpu-synth/2.0#bbb:1234#ccc"
+    selected = initial.with_stage("synth", binary)
+    assert not initial.stages
+    assert selected.stages == {"synth": binary}
+    with pytest.raises(Conflict, match="synth"):
+        selected.with_stage("synth", "cpu-synth/2.0#bbb:1234#ddd")
+    with pytest.raises(ValueError, match="Invalid stage"):
+        selected.with_stage("rtl", "cpu/1.0#aaa:1234#ccc")

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, TypeVar
 
 from ..._internal.packages.graph import Graph
 from ..._internal.rtl.metadata import has_rtl_inputs
-from ..._internal.rtl.resolution.targets import macro_dependencies
+from ..._internal.rtl.resolution.targets import rtl_dependencies
 from ..config import VectraConfig
 from ..errors import InvalidPackage
 from ..recipes import ComponentRecipe, RtlRecipe
@@ -55,7 +55,8 @@ class RecipeContext:
         if isinstance(self.primary, RtlRecipe) or (
             isinstance(self.primary, Ref) and has_rtl_inputs(graph.record)
         ):
-            refs = {**dict.fromkeys(macro_dependencies(graph)), **refs}
+            _, macros = rtl_dependencies(graph, exclude_macros=True)
+            refs = dict.fromkeys((*macros, *refs))
         result = {}
         for ref in refs:
             recipe = graph.loaded_recipe(ref)

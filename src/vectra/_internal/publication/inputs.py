@@ -12,15 +12,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from ...api.errors import Conflict, InvalidPackage
-from ...api.records import (
-    JSON,
-    Ref,
-    _component_metadata,
-    _validate_external_files,
-    _validate_lineage,
-)
+from ...api.records import JSON, Ref
 from ...api.stages import StageLock, StagePins
-from ...api.stages.lock import stage_metadata
+from ..packages.metadata import (
+    component_metadata,
+    stage_metadata,
+    validate_external_files,
+    validate_lineage,
+)
 from ..packages.recipe import _validate_packaged_name
 
 if TYPE_CHECKING:
@@ -56,8 +55,8 @@ class PackageInput:
             raise InvalidPackage("External artifact names refer to undeclared files")
         packaged = self._packaged_files
         external = {name: self.files[name] for name in self.external_names}
-        _validate_external_files(external, packaged)
-        _validate_lineage(
+        validate_external_files(external, packaged)
+        validate_lineage(
             self.ref,
             self.primary_ref,
             primary=self.primary,
@@ -65,7 +64,7 @@ class PackageInput:
             component=self.component,
         )
         value: dict[str, JSON] = {"payload": self.payload}
-        value.update(_component_metadata(self.component_kind, self.component, self.stage))
+        value.update(component_metadata(self.component_kind, self.component, self.stage))
         if self.upstream:
             value["upstream"] = {key: str(ref) for key, ref in self.upstream.items()}
         if self.primary_ref is not None:

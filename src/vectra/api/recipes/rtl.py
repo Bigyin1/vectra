@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from ..._internal.publication.inputs import PackageInput
 from ..._internal.rtl.model import RtlTarget
@@ -14,9 +13,6 @@ from ..config import CONFIG_FILENAME
 from ..errors import InvalidPackage
 from ..records import JSON, ComponentKind
 from .component import ComponentRecipe
-
-if TYPE_CHECKING:
-    pass
 
 
 class RtlRecipe(ComponentRecipe):
