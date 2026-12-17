@@ -1,0 +1,32 @@
+# Vectra documentation
+
+[Repository overview](../README.md)
+
+## Essentials
+
+- [How a flow works](flow-design.md) — choose a recipe and decide where to declare dependencies.
+- [Follow an SoC through the flow](stub-flow.md) — trace CPU, SRAM and technology views from simulation to routing.
+- [Everyday commands](cli.md) — lock dependencies, inspect the graph and use local checkouts.
+- [Project settings](configuration.md) — configure `vectra.yaml` and logging.
+
+## RTL
+
+[Run a first RTL check](rtl/README.md) in a local project or use the Python API directly.
+
+| Task | Guide |
+| --- | --- |
+| Select files, tops and dependency targets | [`sources.yaml`](rtl/sources-yaml.md) |
+| Select variants or handle encrypted and black box models | [Conditional inputs and models](rtl/variants.md) |
+| Control package order, compilation units and include search | [Compilation](rtl/compilation.md) |
+| Validate a design or investigate a failed check | [Slang and its report](rtl/slang.md) |
+
+## Advanced flow development
+
+[Build a flow](advanced/README.md) with reusable [CLI commands](advanced/cli.md),
+[stage recipes](advanced/stages.md) and [implementation selection](advanced/selection.md).
+See [physical inputs](advanced/physical-inputs.md) or [run the SoC example](advanced/stub-run.md).
+
+## Project internals
+
+- [Architecture and decisions](plan.md)
+- [Development, testing and code map](development.md)

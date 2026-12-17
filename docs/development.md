@@ -1,6 +1,6 @@
 # Development and verification
 
-[Flow design](flow-design.md) · [Experimental stub flow](stub-flow.md)
+[Documentation](README.md) · [Flow development](advanced/README.md) · [Experimental stub flow](stub-flow.md)
 
 ## Local checks
 
@@ -103,12 +103,14 @@ Follow a request through these packages under `src/vectra`.
   return metadata alone, fetch files or locate a recipe inside a Git checkout.
   Graph lookups use the version as part of the key and check any requested
   revision against Conan's selection.
-- `api/recipes` implements Conan hooks for ordinary and RTL packages.
+- `api/recipes` defines package, primary, RTL and stage recipe types.
   `_internal/publication` pins inputs, checks the upstream release and
   snapshots declared artifacts for export and upload.
-- `tools/cli.py` exposes the reusable Typer commands. Shared options and
-  logging live in `tools/_options.py`, workspace commands in
-  `tools/_workspace.py`. Library callers can omit the CLI extra.
+- `api/runtime` provides tool contexts, typed outputs and stage execution.
+  `api/stages` selects compatible results and manages stage snapshots.
+- `tools/cli.py` exports the reusable Typer commands. `tools/common` holds
+  shared options and context managers. `tools/conan` handles locks, trees
+  and workspaces. `tools/rtl` handles initialization, completion and checks.
 - `testing/server.py` owns the temporary registry process.
   `testing/configuration.py` prepares isolated client homes and profiles.
   The stub flow exercises these APIs as an external consumer.
@@ -118,7 +120,7 @@ Follow a request through these packages under `src/vectra`.
 
 Flow authors use `vectra.api.rtl` to collect a `SourceList` and
 `vectra.api.slang` to sort packages or check a design in either compilation
-mode. The [compilation guide](single-unit.md) shows both calls.
+mode. See [package sorting](rtl/compilation.md) and [validation](rtl/slang.md#python-api).
 
 Inside `vectra._internal.rtl`, follow the inputs through these modules.
 

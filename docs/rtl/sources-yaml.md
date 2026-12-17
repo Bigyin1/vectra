@@ -1,10 +1,16 @@
-# RTL source lists
+# `sources.yaml` reference
 
-Vectra builds an ordered list of HDL inputs for a selected use of an RTL
-component. Conan resolves the exact component revisions and their options.
-File Sets in `sources.yaml` select the sources from those components.
+[RTL quickstart](README.md) · [JSON schema](../../schemas/sources.schema.json)
+
+Use one `sources.yaml` per RTL component. Put it beside the Git-backed
+recipe or under `rtl/` for packaged models. Conan resolves component
+versions and options. The manifest selects which files each component
+contributes to a tool invocation.
 
 ## Targets and File Sets
+
+A **File Set** groups related inputs, such as models or testbenches.
+A **target** chooses an ordered list of File Sets for one use of the component.
 
 Declare each target's File Sets, defines, and tops directly. A target with
 no `filesets` contributes no local HDL inputs. Shared files can be listed
@@ -33,6 +39,8 @@ Omitting the target selects `default`. If a standard target is missing,
 Vectra uses the component's complete `default` definition. If there is no
 `default` definition either, the component contributes no local inputs
 from the manifest. An unknown custom target is an error.
+
+## Testbench discovery
 
 When the target omits `tops`, Vectra discovers testbenches in the `testbench`
 File Set and other File Sets with `discover_tops: true`. By default, it
@@ -95,7 +103,7 @@ Here Vectra selects `fpga` for `stdlib` even if `demo-cpu` requests
 still requests `fpga` downstream. The usual direct overrides apply there.
 
 Vectra warns about differing requests and records them in the
-[Slang report](cli.md#slang-report), even when both names would
+[Slang report](slang.md#slang-report), even when both names would
 resolve to the same local `default`. This difference alone does not establish
 a design incompatibility. Unknown packages and unknown selected custom targets
 still fail. An override cannot restore excluded macros or change Conan options
@@ -103,7 +111,7 @@ or versions.
 
 ## Source paths
 
-Sources and search paths can be overridden independently of the layout.
+Each File Set can supply compilation inputs, include directories and libraries.
 
 ```yaml
 filesets:
@@ -132,12 +140,12 @@ manifest root, `rtl/*.sv` matches files directly under `rtl`, and
 Use `add` globs that match an input path. Relative paths are based on the
 manifest directory.
 Absolute paths, including shared storage, and
-`${NAME}` substitutions are supported. Substitutions can come
-from the process environment or the recipe's `source_variables_hook`.
+`${NAME}` substitutions are supported. A recipe's `source_variables_hook(root)` can return a dictionary of
+values that override environment variables for that component.
 Declare `incdirs` on selected File Sets or their matching cases. By default
 these are the only include directories Vectra passes to the tool. To also
 search the whole tree of each selected RTL package, enable
-[`auto_incdirs`](single-unit.md#include-search) in `vectra.yaml`.
+[`auto_incdirs`](compilation.md#include-search) in `vectra.yaml`.
 For an include such as `"bus/defs.svh"`, declare the parent of `bus` in
 `incdirs` if it contains no headers of its own.
 
@@ -147,168 +155,8 @@ from matching cases. To exclude specific library files, list files or a glob
 such as `vendor/*.v`. When a directory is passed as one entry, the EDA tool
 searches that entire directory.
 
-### Leaf models
-
-Use `blackbox: true` for self-contained models such as a large collection of
-SRAMs. The EDA tool still gets every selected file and library. PySlang skips
-the model bodies during ordering and validation.
-
-```yaml
-filesets:
-  rtl: {add: [rtl]}
-  memories:
-    blackbox: true
-    add: ["mem/*.sv"]
-    vlibs: [rom.v, banks]
-    modules: ["SRAM_*", "ROM_?", "BANK_[0-3]", fixed_ram]
-targets:
-  sim: {filesets: [rtl, memories], tops: [soc]}
-```
-
-For both `blackbox` and `encrypted`, `modules` accepts exact names and
-case-sensitive shell globs. Vectra matches full module names reported missing
-by PySlang. It never infers names from paths. Use specific patterns, since
-a broad pattern can hide typos anywhere in the design. Leaving `modules`
-empty keeps unknown-module errors visible. A File Set contributes its names
-only if at least one source or library remains after selection and exclusions.
-
-A dependency may supply its own declared top through a matching `modules`
-entry. The root top still needs readable RTL. PySlang cannot check ports,
-parameters or internals of skipped modules. Keep their files out of textual
-includes and ordinary library search paths.
-
-Use separate File Sets and select them by target to choose which models
-to pass to the tool. A File Set can be either a black box or encrypted.
-
-### Encrypted models
-
-Put encrypted sources and libraries in their own File Set. The flag applies
-to all selected `add` and `vlibs` paths, including those from `select` cases.
-
-```yaml
-filesets:
-  rtl:
-    add: [top.sv]
-  cells:
-    encrypted: true
-    add: [vendor/secure.sv]
-    vlibs: [vendor/bundle.v, vendor/models]
-    modules: [secure_cell]  # optional
-targets:
-  default: {filesets: [rtl, cells], tops: [top]}
-```
-
-The tool receives the original sources, library files (`-v`) and library
-directories (`-y`). Vectra expands paths without parsing encrypted models
-and omits them from PySlang. When looking up missing modules, Vectra also
-skips encrypted paths removed by `exclude` or declared in unselected File Sets.
-
-Keep the top in readable RTL. Avoid textually
-including encrypted files from readable code, since an explicit
-`` `include `` can bypass input filtering.
-
-The [module name and glob rules](#leaf-models) also apply to encrypted models.
-
-## Conan options and build context
-
-A configurable CPU can declare an option on its Conan recipe.
-
-```python
-options = {"variant": ["small", "performance"]}
-default_options = {"variant": "performance"}
-```
-
-```yaml
-filesets:
-  rtl:
-    add: [rtl/common]
-    select:
-      - conan_option: variant
-        cases:
-          small: {add: [rtl/small]}
-          performance: {add: [rtl/performance]}
-
-targets:
-  default: {filesets: [rtl]}
-```
-
-For example a technology library can declare a `tracks` Conan option so the graph uses
-one track count consistently. Conan distinguishes the configurations by
-package ID. The same recipe and source tree can serve both configurations,
-including for a library whose HDL lives in Git or on shared storage. File
-Set selectors can also use options supplied by the flow.
-
-```yaml
-filesets:
-  models:
-    add: [models/common]
-    select:
-      - conan_option: tracks
-        cases:
-          "3": {add: [models/3t]}
-          "4": {add: [models/4t]}
-      - context: eda_vendor
-        cases:
-          default: {add: [models/generic]}
-          cadence: {add: [models/cadence]}
-          synopsys: {add: [models/synopsys]}
-      - context: simulation_mode
-        cases:
-          default: {}
-          gate: {add: [models/timing]}
-
-targets:
-  verif: {filesets: [models]}
-```
-
-Each group selects one Conan option or context field and requires a matching
-case. Vectra applies the chosen cases in the order of the groups in `select`.
-Within one File Set, put all cases for the same option or context field in one
-group. Reuse an identical selector list across File Sets with a YAML anchor.
-
-```yaml
-filesets:
-  rtl:
-    add: [rtl]
-    select: &vendor_models
-      - context: eda_vendor
-        cases:
-          default: {}
-          cadence: {vlibs: [models/cadence]}
-  testbench:
-    add: [tb]
-    select: *vendor_models
-
-targets:
-  synth: {filesets: [rtl]}
-  sim: {filesets: [rtl, testbench]}
-```
-
-Use an empty case `{}` when a value needs no changes. Quote values such as
-`"4"` to match their string representation in Conan.
-
-The flow defines context option names, allowed values, and any CLI defaults.
-Every selected File Set in the graph receives the same context. If the flow
-omits an option, a selector uses its `default` case when declared or reports
-the missing option. A supplied value must match a case in each selected File
-Set that uses the option. Context selection leaves Conan package IDs unchanged.
-
-Keep the Conan profile or the recipe defaults that select component options
-with the flow configuration. The Conan lockfile pins recipe revisions.
-
-```python
-from vectra.api.rtl import BuildContext, source_list
-
-context = BuildContext(eda_vendor="cadence", simulation_mode="gate")
-sources = source_list(catalog, recipe, target="verif", context=context)
-```
-
-The stub flow exposes `eda_vendor` as a group option. Run
-`vectra-stub-rtl --eda-vendor cadence slang -t verif` to check the design and record the
-selected inputs and the context the flow supplied. See the
-[CLI reference](cli.md#register-the-commands-in-a-flow) to add options to a flow.
-`testbench_sources(catalog, recipe)` defaults to `sim` and
-returns one entry per local bench top.
+See [conditional inputs and models](variants.md) for `select`, `blackbox`
+and `encrypted` examples.
 
 ## Compilation order and tops
 
@@ -325,7 +173,7 @@ targets:
   default: {filesets: [prelude, rtl]}
 ```
 
-Here `defines.svh` compiles first. Vectra then [sorts all package files](single-unit.md#sort-packages-only)
+Here `defines.svh` compiles first. Vectra then [sorts all package files](compilation.md#sort-packages-only)
 in `rtl` together, including packages from both the directory and the glob.
 They compile before `aliases.svh` and the remaining RTL sources. To compile
 a package in a header, add the header or a matching glob to `add`. Headers
@@ -337,6 +185,8 @@ their relative order. Each path appears once in the first File Set that
 selects it. Distinct paths can share a filename. The root project sets the
 ordering policy for all dependencies.
 
+### Design tops
+
 Declare design tops in `targets.<mode>.tops`. A hard macro or compiled memory
 publishes one logical design top across the resolved `synth`, `fpga`, and
 `verif` settings. Local simulation tops can be different. Libraries can omit
@@ -346,7 +196,7 @@ and package ordering, including with `sort_packages: false`. Each selected top
 must belong to the component that selected it. An included or macro-generated
 declaration counts toward the input that introduced it. Source generation
 allows the tool to supply required parameters. The separate
-[validation step](single-unit.md#validate-a-list) needs parameter defaults.
+[validation step](slang.md#validation-rules) needs parameter defaults.
 
 Use `vlibs` for instance lookup. To use a readable library model as a top, list
 the file explicitly in `add` and select the name in `tops`. Vectra never

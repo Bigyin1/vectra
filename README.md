@@ -1,26 +1,15 @@
 # Vectra
 
-Vectra is a Python library for building hardware flows. It resolves stage inputs
-at the required revisions, assembles RTL source lists for EDA tools, and
-publishes stage outputs for downstream teams.
+Vectra is a Python library for building hardware flows on Conan. It connects
+IP, memory and technology releases to the tools that consume them across
+repositories and teams. A flow defines its own stages, invokes the EDA tools
+and publishes versioned results for downstream users.
 
-The RTL package sets the component version and points to a Git commit.
-A version of a soft IP or hard macro can have multiple RTL recipe revisions.
-Each flow defines its own downstream stages and teams. Multiple independently
-versioned results can share the same RTL revision and configuration. Use
-[stage selection](docs/flow-design.md#selecting-stage-results) to
-choose a compatible branch and freeze it in the primary project's `vectra.lock`.
-Each recipe keeps its own `conan.lock`.
-The primary's full Conan name identifies the component. A flow can name
-its packages freely. For example, the stub flow publishes `demo-cpu` and
-`demo-cpu-route` and records their relationship in the package metadata.
-See [recipe examples](docs/flow-design.md#one-component-across-repositories).
+## One SoC, several views of each component
 
-Declare shared dependencies in the component's primary package. Downstream
-stages inherit them through `upstream` and declare their own inputs in their
-recipes. Technology libraries and compiled memory configurations have their own
-primary packages. Their RTL models and physical views can be packaged or
-stored on NFS.
+Consider an SoC built from a CPU hard macro, soft IP, SRAM and a technology
+library. The SoC declares those dependencies once. Simulation uses RTL models.
+Physical lint needs Liberty and LEF for the macros. Routing also needs GDS.
 
 ```mermaid
 ---
@@ -32,46 +21,27 @@ config:
     lineHops: arc
 ---
 flowchart LR
-    soft["Soft IP"]
-    memory["Compiled SRAM"]
-    tech["Technology library"]
-    scripts["Private Tcl scripts"]
-
-    subgraph component["Example component · 1.0"]
-        rtl["Primary RTL package"] --> dft["DFT-ready RTL"]
-        dft --> netlist["Netlist"] --> physical["Backend result · GDS"]
-        rtl -.-> netlist
+    subgraph cpu["CPU hard macro"]
+        rtl["Primary RTL"] --> synth["Synthesis"] --> route["Route"]
     end
-
-    soft --> rtl
-    memory --> rtl
-    tech --> rtl
-    scripts --> netlist
+    soft["Soft IP"] --> soc["SoC primary"]
+    rtl --> soc
+    mem["SRAM"] --> soc
+    tech["Technology library"] --> soc
+    soc --> sim["SoC simulation"]
+    soc --> be["SoC implementation"]
+    route -.->|Liberty, LEF, GDS| be
+    mem -.->|Liberty, LEF, GDS| be
 ```
 
-## Build your own flow
+The CPU's physical views come from a Route result built for the selected CPU
+revision and configuration. The SRAM supplies its views directly. Vectra
+checks that the inputs agree. The SoC can lock the selected CPU implementation
+while the CPU team continues publishing new results.
 
-1. Define the RTL component in `conanfile.py`. List RTL paths in
-   `sources.yaml` and declare tops and defines for the targets that need them.
-2. [Define each stage](docs/flow-design.md#implementing-a-stage) with a typed recipe and a `StageContext` implementation.
-   Pin every input in `upstream` and add private dependencies such as shared Tcl scripts.
-3. Resolve inputs with Vectra in your Python CLI and pass them to the tools.
-   By default, Vectra uses PySlang to sort packages within each File Set.
-   Run [`slang`](docs/single-unit.md#validate-a-list)
-   separately to require a clean PySlang compilation.
-   For physical linting from the RTL CLI, use the same component graph to
-   collect RTL source files alongside Liberty and LEF views.
-4. Publish completed stage outputs from CI. Downstream teams retrieve them
-   using their declared dependencies and the checked-in `conan.lock`.
+## Start here
 
-Use Python 3.10 or later, uv, and a configured Conan 2.35 profile.
-Run `uv sync --frozen` to install Vectra and its dependencies, including
-[PySlang](docs/development.md#local-checks). Configure a Conan remote for publishing.
-
-- [Project plan and architecture](docs/plan.md)
-- [Organizing a flow with Vectra](docs/flow-design.md)
-- [RTL source lists](docs/sources-yaml.md)
-- [RTL compilation modes, ordering and validation](docs/single-unit.md)
-- [Vectra CLI commands and options](docs/cli.md)
-- [Experimental stub flow with diagrams](docs/stub-flow.md)
-- [Vectra development and verification](docs/development.md)
+- [How a flow works](docs/flow-design.md) explains components, stages and locks.
+- [Explore the example SoC](docs/stub-flow.md) or [build your own flow](docs/advanced/README.md).
+- [Try the RTL workflow](docs/rtl/README.md) independently, from `sources.yaml` to a Slang check.
+- [Browse the documentation](docs/README.md) for configuration, CLI and contributor guides.
