@@ -63,6 +63,26 @@ both calls and how to reuse those packages in local tools.
 
 ## Choose a recipe
 
+In this class diagram the hollow triangle points to the base class.
+`ComponentRecipe` and `StageRecipe` are siblings. An RTL primary specializes
+`ComponentRecipe`.
+
+```mermaid
+classDiagram
+    direction TB
+    PackageRecipe <|-- ComponentRecipe
+    PackageRecipe <|-- StageRecipe
+    ComponentRecipe <|-- RtlRecipe
+    PackageRecipe : requires_packages
+    PackageRecipe : publish()
+    ComponentRecipe : stage_constraints
+    ComponentRecipe : stage_recipes()
+    RtlRecipe : source_variables_hook()
+    StageRecipe : inputs
+    StageRecipe : upstream
+    StageRecipe : result
+```
+
 | Recipe base | Use |
 | --- | --- |
 | `PackageRecipe` | Standalone resources such as shared Tcl scripts |
@@ -76,7 +96,8 @@ contain several recipes, each in its own directory.
 
 A primary can hold any kind of component data. A Git-backed `RtlRecipe`
 records the source commit. An [RTL-only project](rtl/README.md) needs just
-that recipe.
+that recipe. See the [class diagrams](advanced/object-model.md) for
+how a flow extends these bases and connects them to tools and results.
 
 ## What to check in
 

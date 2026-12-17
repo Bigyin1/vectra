@@ -39,6 +39,9 @@ flowchart LR
 | [Conan adapter](../src/vectra/_internal/conan/) | Uses Conan for graph resolution, lockfiles, recipes, binaries, editable workspaces, and registry operations. |
 | [Test support](../src/vectra/testing/) | Starts a disposable Conan registry and creates independent clients. |
 
+The [class diagrams](advanced/object-model.md) show how the flow extends
+the Vectra API and how its objects work together.
+
 ## Decisions
 
 | # | Decision | Rationale |

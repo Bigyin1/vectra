@@ -9,6 +9,9 @@ another tool or team needs a versioned result.
 
 ## Public API
 
+Follow the [class diagrams](object-model.md) from a project recipe to the tool
+that runs it and the package a downstream stage reads.
+
 | Module | Responsibility |
 | --- | --- |
 | `vectra.api.catalog` | Load a recipe or retrieve a published package by reference. |
