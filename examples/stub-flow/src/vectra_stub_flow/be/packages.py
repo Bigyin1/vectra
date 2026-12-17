@@ -9,7 +9,8 @@ from vectra.api.records import ComponentKind, Ref
 from vectra.api.rtl import MacroInput
 from vectra.api.stages import StagePins
 
-from ..packages import CompiledMemoryPackage, OutputKind, Stage, ToolPackage
+from ..hard_macro import Stage
+from ..packages import CompiledMemoryPackage, OutputKind, ToolPackage
 
 
 class BackendOutput(OutputKind):

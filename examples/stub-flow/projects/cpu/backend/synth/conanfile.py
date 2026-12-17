@@ -1,7 +1,6 @@
-from vectra_stub_flow.packages import Stage
-from vectra_stub_flow.recipes import SynthesisRecipe
+from vectra_stub_flow import HardMacro
 
 
-class Recipe(SynthesisRecipe):
+class Recipe(HardMacro.SynthesisRecipe):
     component = "demo-cpu"
-    upstream = {Stage.DFT_RTL: "1.0"}
+    upstream = {HardMacro.Stage.DFT_RTL: "1.0"}

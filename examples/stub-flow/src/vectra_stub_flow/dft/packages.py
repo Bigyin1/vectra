@@ -2,7 +2,8 @@
 
 from pathlib import Path
 
-from ..packages import OutputKind, Stage, ToolPackage
+from ..hard_macro import Stage
+from ..packages import OutputKind, ToolPackage
 
 
 class DftOutput(OutputKind):

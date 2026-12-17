@@ -143,11 +143,17 @@ def test_stub_flow_selects_top_only_as_an_argument(
 
 
 @pytest.mark.usefixtures("stub_clis")
-def test_stage_recipe_declares_enum_inputs(tmp_path: Path) -> None:
-    stages = import_module("vectra_stub_flow.packages").Stage
+def test_hard_macro_recipes_share_stage_identifiers(tmp_path: Path) -> None:
+    hard_macro = import_module("vectra_stub_flow").HardMacro
+    stages = hard_macro.Stage
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    recipe = catalog.read_recipe(_EXAMPLE / "projects/soc/backend/route/conanfile.py")
+    soc = _EXAMPLE / "projects/soc"
+    primary = catalog.read_recipe(soc / "rtl/conanfile.py")
+    assert isinstance(primary, hard_macro.PrimaryRecipe)
+    assert primary.component_kind is ComponentKind.HARD_MACRO
 
+    recipe = catalog.read_recipe(soc / "backend/route/conanfile.py")
+    assert isinstance(recipe, hard_macro.RouteRecipe)
     assert recipe.stage is stages.ROUTE
     synth, scan_tcl = recipe.upstream
     assert synth is stages.SYNTH
@@ -1101,6 +1107,23 @@ class Recipe(TechnologyLibraryRecipe):
     assert library.lef != collateral / "abstract.lef"
 
 
+def test_route_requires_explicit_synthesis_input(
+    stub_clis: dict[str, Typer], tmp_path: Path
+) -> None:
+    home = configured_home(tmp_path / "conan")
+    recipe = tmp_path / "conanfile.py"
+    recipe.write_text("""from vectra_stub_flow import HardMacro
+
+class Recipe(HardMacro.RouteRecipe):
+    component = "demo-cpu"
+    version = "3.2"
+    upstream = {HardMacro.Stage.SCAN_TCL: "1.2"}
+""")
+    result = CliRunner().invoke(stub_clis["be"], ["--conan-home", str(home), "route", str(recipe)])
+    assert result.exit_code == 1
+    assert "requires upstream stages ('synth', 'scan-tcl')" in result.stderr
+
+
 def test_stage_command_validates_the_recipe_stage(
     stub_clis: dict[str, Typer], tmp_path: Path
 ) -> None:
@@ -1150,7 +1173,7 @@ def test_typed_package_rejects_another_stage_or_missing_artifact(
 
 @pytest.mark.usefixtures("stub_clis")
 def test_scan_tcl_stage_runs_with_typed_netlist_input(tmp_path: Path) -> None:
-    stage_name = import_module("vectra_stub_flow.packages").Stage
+    stage_name = import_module("vectra_stub_flow").HardMacro.Stage
     backend = import_module("vectra_stub_flow.be.packages")
     dft = import_module("vectra_stub_flow.dft.packages")
     stage = import_module("vectra_stub_flow.dft.stages").ScanTclStage
@@ -1644,9 +1667,8 @@ def _exercise_alternative_branch(apps: dict[str, Typer], sandbox: Sandbox, home:
     route = sandbox.projects / "soc/backend/route/conanfile.py"
     assert "demo-cpu-route/1.0#" in str(_call(apps["be"], home, "lint", route)["macros"])
     recipe.write_text(
-        "from vectra_stub_flow.packages import Stage\n"
-        + recipe.read_text()
-        + '    stage_constraints = {"demo-cpu": {Stage.DFT_RTL: "1.0"}}\n'
+        recipe.read_text()
+        + '    stage_constraints = {"demo-cpu": {HardMacro.Stage.DFT_RTL: "1.0"}}\n'
     )
     assert runner.invoke(rtl, [*args, *lock]).exit_code == 1
     assert runner.invoke(rtl, [*args, *lock, "--refresh"]).exit_code == 0
@@ -1657,7 +1679,9 @@ def _exercise_alternative_branch(apps: dict[str, Typer], sandbox: Sandbox, home:
 def _check_pending_route(app: Typer, recipe: Path, home: Path) -> None:
     from vectra.api.stages import StageLock
 
-    recipe.write_text(recipe.read_text().replace('Stage.DFT_RTL: "1.0"', 'Stage.ROUTE: "9.0"'))
+    recipe.write_text(
+        recipe.read_text().replace('HardMacro.Stage.DFT_RTL: "1.0"', 'HardMacro.Stage.ROUTE: "9.0"')
+    )
     path = recipe.with_name("vectra.lock")
     args = ["--conan-home", str(home)]
     option = ["--recipe", str(recipe)]

@@ -12,23 +12,14 @@ from vectra.api.records import ComponentKind, Record, Ref
 from vectra.api.rtl import RtlPackage
 from vectra.api.stages import StagePins
 
+from .hard_macro import Stage
+
 if TYPE_CHECKING:
     from vectra.api.catalog import Catalog
 
 
 class OutputKind(str, Enum):
     """Base enum for the logical file roles defined by each team."""
-
-
-class Stage(str, Enum):
-    """Logical stages, independent of Conan names and artifact roles."""
-
-    RTL = "rtl"
-    DFT_RTL = "dft-rtl"
-    SYNTH = "synth"
-    SCAN_TCL = "scan-tcl"
-    ROUTE = "route"
-    DFT_SIM = "dft-sim"
 
 
 class ToolPackage:

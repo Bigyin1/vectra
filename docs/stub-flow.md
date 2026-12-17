@@ -9,8 +9,14 @@ exact upstream references.
 
 ## A component's package chain
 
-The nodes show stage commands and their published results. Physical
-implementation consumes both the synthesis netlist and the scan Tcl script.
+The CPU and SoC recipes import `HardMacro` from `vectra_stub_flow`.
+Their [RTL recipes](../examples/stub-flow/projects/cpu/rtl/conanfile.py)
+inherit from `HardMacro.PrimaryRecipe`. Each downstream recipe uses the
+same namespace for its base class and its `HardMacro.Stage` input keys.
+
+The nodes show stage commands and their published results. The
+[Route recipe](../examples/stub-flow/projects/cpu/backend/route-alt/conanfile.py)
+specifies both the synthesis netlist version and the scan Tcl version.
 DFT simulation uses the routed netlist and the ATPG simulation data from the
 backend result.
 
@@ -126,11 +132,10 @@ flowchart LR
 
 From the SoC RTL checkout, run `vectra-stub-rtl stages demo-cpu` to see the
 branches. Without constraints the flow selects Route 3.2. To use the first
-branch, import `Stage` from `vectra_stub_flow.packages` and add the
-following attribute to the SoC RTL recipe.
+branch, add this attribute to the SoC RTL recipe.
 
 ```python
-    stage_constraints = {"demo-cpu": {Stage.DFT_RTL: "1.0"}}
+    stage_constraints = {"demo-cpu": {HardMacro.Stage.DFT_RTL: "1.0"}}
 ```
 
 ```sh

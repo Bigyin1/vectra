@@ -19,7 +19,8 @@ from vectra.api.records import JSON, Record, Ref
 from vectra.api.rtl import RtlPackage
 from vectra.api.stages import StagePins
 
-from .packages import OutputKind, Stage, ToolPackage
+from .hard_macro import Stage
+from .packages import OutputKind, ToolPackage
 
 InputPackage: TypeAlias = RtlPackage | ToolPackage
 PackageT = TypeVar("PackageT", bound=InputPackage)

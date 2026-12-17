@@ -7,7 +7,7 @@ import json
 import typer
 
 from .._cli import Publish, RecipePath, execute_stage, recipe_command, team_app
-from ..packages import Stage
+from ..hard_macro import Stage
 from ..runtime import lint_stage
 from .stages import RouteStage, SynthesisStage
 

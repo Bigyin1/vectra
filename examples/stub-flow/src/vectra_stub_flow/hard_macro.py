@@ -1,12 +1,33 @@
-"""The stub flow binds Vectra recipes to its own stage identifiers."""
+"""Primary and downstream Conan recipes for a hard macro."""
+
+from enum import Enum
 
 from vectra.api.recipes import RtlRecipe, StageRecipe
 from vectra.api.records import ComponentKind
 
-from .packages import Stage
+__all__ = [
+    "DftInsertionRecipe",
+    "DftSimulationRecipe",
+    "PrimaryRecipe",
+    "RouteRecipe",
+    "ScanTclRecipe",
+    "Stage",
+    "SynthesisRecipe",
+]
 
 
-class HardMacroRecipe(RtlRecipe):
+class Stage(str, Enum):
+    """Logical stages, independent of Conan names and artifact roles."""
+
+    RTL = "rtl"
+    DFT_RTL = "dft-rtl"
+    SYNTH = "synth"
+    SCAN_TCL = "scan-tcl"
+    ROUTE = "route"
+    DFT_SIM = "dft-sim"
+
+
+class PrimaryRecipe(RtlRecipe):
     component_kind = ComponentKind.HARD_MACRO
 
 

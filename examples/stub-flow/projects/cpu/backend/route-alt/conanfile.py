@@ -1,11 +1,10 @@
-from vectra_stub_flow.packages import Stage
-from vectra_stub_flow.recipes import RouteRecipe
+from vectra_stub_flow import HardMacro
 
 
-class Recipe(RouteRecipe):
+class Recipe(HardMacro.RouteRecipe):
     component = "demo-cpu"
     version = "3.2"
     upstream = {
-        Stage.SYNTH: "2.1",
-        Stage.SCAN_TCL: "1.2",
+        HardMacro.Stage.SYNTH: "2.1",
+        HardMacro.Stage.SCAN_TCL: "1.2",
     }

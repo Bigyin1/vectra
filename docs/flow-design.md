@@ -15,24 +15,28 @@ as part of the name. The flow defines its own stage keys and package names.
 | `RtlRecipe` | A primary with `sources.yaml` and RTL inputs, soft IP by default |
 | `StageRecipe` | A result of a specific stage of one component |
 
-For example, the [stub flow](../examples/stub-flow/src/vectra_stub_flow/recipes.py)
-defines `HardMacroRecipe` by setting `component_kind = ComponentKind.HARD_MACRO`
-on an `RtlRecipe` subclass. Hard macros and compiled memories declare one
-logical top across synthesis, FPGA and verification targets in `sources.yaml`.
+The stub flow groups its [hard macro recipes](../examples/stub-flow/src/vectra_stub_flow/hard_macro.py)
+and stage identifiers under `HardMacro`. Its primary recipe extends
+`RtlRecipe` and sets `component_kind = ComponentKind.HARD_MACRO`.
+Hard macros and compiled memories declare one logical top across synthesis,
+FPGA and verification targets in `sources.yaml`.
 
 The flow sets `stage` on each stage class and `primary_stage` on their shared
-base. The default primary key is `"primary"`. The stub uses `Stage.RTL`.
-The project supplies the component and the input versions in `conanfile.py`.
+base. The default primary key is `"primary"`. The stub uses `HardMacro.Stage.RTL`.
+In `conanfile.py`, declare the version of every input that the stage consumes.
+Route needs both versions even though Scan Tcl already depends on Synth.
 
 ```python
-from vectra_stub_flow.packages import Stage
-from vectra_stub_flow.recipes import RouteRecipe
+from vectra_stub_flow import HardMacro
 
 
-class Recipe(RouteRecipe):
+class Recipe(HardMacro.RouteRecipe):
     component = "demo-cpu"
     version = "3.2"
-    upstream = {Stage.SYNTH: "2.1", Stage.SCAN_TCL: "1.2"}
+    upstream = {
+        HardMacro.Stage.SYNTH: "2.1",
+        HardMacro.Stage.SCAN_TCL: "1.2",
+    }
     requires_packages = ("backend-scripts/1.0",)
 ```
 
@@ -66,14 +70,14 @@ For example, the SoC can require a particular CPU DFT result while leaving
 synthesis and routing open.
 
 ```python
-from vectra_stub_flow.recipes import HardMacroRecipe
+from vectra_stub_flow import HardMacro
 
 
-class SoC(HardMacroRecipe):
+class SoC(HardMacro.PrimaryRecipe):
     name = "demo-soc"
     version = "1.0"
     requires_packages = ("demo-cpu/1.0", "sram-256x32/1.0", "techlib/1.0")
-    stage_constraints = {"demo-cpu": {"dft-rtl": "1.1"}}
+    stage_constraints = {"demo-cpu": {HardMacro.Stage.DFT_RTL: "1.1"}}
 ```
 
 The flow supplies the stage definitions. The same names must appear in
@@ -82,17 +86,22 @@ derives the graph from its stage classes.
 
 ```python
 from vectra.api.stages import MultiStageComponent, StagePlan
-from vectra_stub_flow.recipes import ToolRecipe
+from vectra_stub_flow import HardMacro
 
 inputs = soc_recipe.stage_inputs(catalog)
 cpu = next(ref for ref in inputs if ref.package_name == "demo-cpu")
+stages = (
+    HardMacro.DftInsertionRecipe,
+    HardMacro.SynthesisRecipe,
+    HardMacro.ScanTclRecipe,
+    HardMacro.RouteRecipe,
+)
 component = MultiStageComponent(
     primary=cpu,
     package_id=inputs[cpu],
-    final_stage="route",
+    final_stage=HardMacro.Stage.ROUTE.value,
     packages={
-        stage: ToolRecipe.package_name(cpu.package_name, stage)
-        for stage in ("dft-rtl", "synth", "scan-tcl", "route")
+        recipe.stage.value: recipe.package_name(cpu.package_name, recipe.stage) for recipe in stages
     },
     graph={
         "synth": ("dft-rtl",),
