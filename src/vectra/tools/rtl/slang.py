@@ -1,30 +1,34 @@
 """Bounded human-readable presentation for slang."""
 
-from __future__ import annotations
-
 from collections import defaultdict
 from collections.abc import Callable
 from pathlib import Path
 from textwrap import indent
+from typing import Annotated
 
 import typer
 
-from .._internal.log_sections import error_limit, item_limit, strip_ansi_colors
-from .._internal.rtl.slang.diagnostics import Rollup
-from .._internal.rtl.slang.pipeline import check_sources
-from .._internal.rtl.slang.timing import slang_run
-from ..api.config import LogLevel, VectraConfig
-from ..api.errors import CatalogError
-from ..api.rtl import SourceList
-from ..api.slang import RtlDiagnostic, SlangReport
-from ._slang_report import write_report
+from ..._internal.log_sections import error_limit, item_limit, strip_ansi_colors
+from ..._internal.rtl.resolution.resolver import resolve_sources
+from ..._internal.rtl.slang.diagnostics import Rollup
+from ..._internal.rtl.slang.pipeline import check_sources
+from ..._internal.rtl.slang.timing import slang_run
+from ...api.catalog import Catalog
+from ...api.config import LogLevel, VectraConfig
+from ...api.errors import CatalogError
+from ...api.rtl import BuildContext, SourceList
+from ...api.slang import RtlDiagnostic, SlangReport
+from ..common.context import catalog_for_context, command_errors, read_rtl_recipe
+from ..common.options import RecipeOption, vectra_config
+from .completion import RtlTarget, _empty_build_context, rtl_top_argument
+from .report import write_report
 
 
 def run_check(
     load_inputs: Callable[[], SourceList], config: VectraConfig, output: Path | None
 ) -> None:
     """Capture input errors and Slang diagnostics in the same CLI report."""
-    from .._internal.rtl.slang.validation import InvalidTop
+    from ..._internal.rtl.slang.validation import InvalidTop
 
     with slang_run() as trace:
         try:
@@ -141,3 +145,59 @@ def show_check(report: SlangReport, *, single_unit: bool, verbose: bool) -> None
     if not report.failed:
         typer.echo(f"{mode} compilation passed")
     _summary(report)
+
+
+_ExcludeMacros = Annotated[
+    bool, typer.Option("--exclude-macros", help="Leave out hard macro RTL models.")
+]
+_SlangOutput = Annotated[
+    Path | None,
+    typer.Option("--output", "-o", dir_okay=False, writable=True, help="Write YAML to this file."),
+]
+
+
+def add_slang_command(
+    app: typer.Typer,
+    *,
+    catalog_factory: Callable[[typer.Context], Catalog] = catalog_for_context,
+    context_factory: Callable[[typer.Context], BuildContext] = _empty_build_context,
+) -> None:
+    """Register a full Slang check and YAML report on a flow CLI."""
+
+    @app.command()
+    def slang(  # noqa: PLR0913 - Each option maps to a CLI parameter.
+        ctx: typer.Context,
+        top: Annotated[str | None, rtl_top_argument(context_factory)] = None,
+        *,
+        path: RecipeOption = Path("conanfile.py"),
+        target: RtlTarget = None,
+        exclude_macros: _ExcludeMacros = False,
+        local_only: Annotated[
+            bool | None,
+            typer.Option(
+                "--local-only/--all-packages",
+                help="Hide diagnostics from dependencies. All errors still count.",
+            ),
+        ] = None,
+        output: _SlangOutput = None,
+    ) -> None:
+        """Check the selected RTL and write a Slang diagnostics report."""
+        config = vectra_config(ctx)
+        if local_only is not None:
+            options = config.slang.model_copy(update={"local_only": local_only})
+            config = config.model_copy(update={"slang": options})
+
+        def load_inputs() -> SourceList:
+            catalog = catalog_factory(ctx)
+            return resolve_sources(
+                catalog,
+                read_rtl_recipe(catalog, path),
+                top,
+                target,
+                context=context_factory(ctx),
+                exclude_macros=exclude_macros,
+                config=config,
+            )
+
+        with command_errors():
+            run_check(load_inputs, config, output)

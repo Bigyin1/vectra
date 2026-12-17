@@ -11,17 +11,17 @@ from uuid import uuid4
 
 import yaml  # type: ignore[import-untyped]
 
-from .._internal.rtl.slang import debug
-from .._internal.rtl.slang.diagnostics import SlangReport
-from .._internal.rtl.slang.timing import SlangRun, utc_now
-from ..api.config import LogLevel
-from ..api.errors import CatalogError
+from ..._internal.rtl.slang import debug
+from ..._internal.rtl.slang.diagnostics import SlangReport
+from ..._internal.rtl.slang.timing import SlangRun, utc_now
+from ...api.config import LogLevel
+from ...api.errors import CatalogError
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from .._internal.rtl.model import SourceList
-    from ..api.config import VectraConfig
+    from ..._internal.rtl.model import SourceList
+    from ...api.config import VectraConfig
 
 log = logging.getLogger(__name__)
 

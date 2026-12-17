@@ -7,10 +7,11 @@ from typing import Annotated
 
 import typer
 
-from ..api.catalog import Catalog
-from ..api.records import Ref
-from ..api.workspace import Workspace
-from ._options import LogFileOption, LogLevelOption, catalog_for_context, command_errors
+from ...api.catalog import Catalog
+from ...api.records import Ref
+from ...api.workspace import Workspace
+from ..common.context import catalog_for_context, command_errors
+from ..common.options import LogFileOption, LogLevelOption
 
 ProjectDir = Annotated[Path, typer.Option(help="Project containing conanws.yml.")]
 SourceDirectory = Annotated[

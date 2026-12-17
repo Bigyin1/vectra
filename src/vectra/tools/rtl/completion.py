@@ -9,12 +9,12 @@ from typing import Annotated, cast
 import typer
 from typer.models import ArgumentInfo
 
-from .._internal.rtl.sources.fileset import resolve_fileset
-from .._internal.rtl.sources.manifest import SourcesManifest
-from .._internal.rtl.sources.paths import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST, SourcePaths
-from ..api.errors import InvalidPackage
-from ..api.rtl import BuildContext
-from ..api.rtl import RtlTarget as TargetName
+from ..._internal.rtl.sources.fileset import resolve_fileset
+from ..._internal.rtl.sources.manifest import SourcesManifest
+from ..._internal.rtl.sources.paths import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST, SourcePaths
+from ...api.errors import InvalidPackage
+from ...api.rtl import BuildContext
+from ...api.rtl import RtlTarget as TargetName
 
 
 def _option_value(ctx: typer.Context, flag: str) -> object:

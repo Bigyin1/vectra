@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING
 
+import typer
+from rich.console import Console
 from rich.text import Text
 from rich.tree import Tree
 
+from ...api.catalog import Catalog
+from ..common.context import catalog_for_context, command_errors
+from ..common.options import RecipeOption
+
 if TYPE_CHECKING:
-    from .._internal.packages.graph import Graph
-    from ..api.records import Record, Ref
+    from ..._internal.packages.graph import Graph
+    from ...api.records import Record, Ref
 
 
 def _package_label(graph: Graph, ref: Ref, *, style: str = "") -> Text:
@@ -42,3 +50,17 @@ def dependency_tree(graph: Graph) -> Tree:
 
     add_children(root, graph.dependencies())
     return root
+
+
+def add_tree_command(
+    app: typer.Typer, *, catalog_factory: Callable[[typer.Context], Catalog] = catalog_for_context
+) -> None:
+    """Register ``tree`` to show the recipe's resolved Conan dependencies."""
+
+    @app.command()
+    def tree(ctx: typer.Context, *, path: RecipeOption = Path("conanfile.py")) -> None:
+        """Show the dependency tree. (*) marks a subtree shown above."""
+        with command_errors():
+            catalog = catalog_factory(ctx)
+            graph = catalog.read_recipe(path)._resolve(catalog)
+            Console().print(dependency_tree(graph), soft_wrap=True)

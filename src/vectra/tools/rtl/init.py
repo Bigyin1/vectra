@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from string import Template
+from typing import Annotated
 
 import typer
 
-from .._internal.rtl.sources.paths import SOURCES_MANIFEST
-from ..api.config import CONFIG_FILENAME
-from ..api.records import Ref
+from ..._internal.rtl.sources.paths import SOURCES_MANIFEST
+from ...api.config import CONFIG_FILENAME
+from ...api.records import Ref
+from ..common.context import command_errors
 
-_TEMPLATES = Path(__file__).with_name("rtl_project")
+_TEMPLATES = Path(__file__).with_name("templates")
 _IGNORED = (
     "conanws.yml",
     "conanws.py",
@@ -92,3 +95,36 @@ def initialize_project(root: Path, package: str | None, version: str) -> RtlInit
             created.add(ignore)
         typer.echo(f"Updated {ignore}")
     return RtlInitContext(root, package, version, frozenset(created))
+
+
+def add_init_rtl_project_command(
+    app: typer.Typer,
+    *,
+    name: str = "init",
+    post_init: Callable[[RtlInitContext], None] | None = None,
+) -> None:
+    """Register RTL initialization without requiring a Conan profile.
+
+    Run post_init after the standard files are ready, including on repeat runs.
+    Use created_files to customize new templates without overwriting user edits.
+    """
+
+    @app.command(name)
+    def init_rtl_project(
+        package: Annotated[
+            str | None, typer.Argument(help="Conan package name (default local-<directory>).")
+        ] = None,
+        *,
+        version: Annotated[str, typer.Option(help="Initial Conan version.")] = "0.1.0",
+        project_dir: Annotated[
+            Path, typer.Option(file_okay=False, help="RTL project directory.")
+        ] = Path("."),
+    ) -> None:
+        """Create an RTL recipe, source manifest and project settings."""
+        with command_errors():
+            project = initialize_project(project_dir.resolve(), package, version)
+            if post_init is not None:
+                post_init(project)
+            typer.echo(
+                "Next, review the files and run the flow's lock command in the project directory."
+            )

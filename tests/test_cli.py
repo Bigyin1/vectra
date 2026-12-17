@@ -25,6 +25,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.records import Record, Ref
 from vectra.api.rtl import BuildContext
+from vectra.api.stages import StageLock, StagePlan
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import (
@@ -36,6 +37,7 @@ from vectra.tools.cli import (
     RtlTop,
     add_lock_command,
     add_slang_command,
+    add_stage_commands,
     add_tree_command,
     create_workspace_app,
     rtl_top_argument,
@@ -936,3 +938,20 @@ def test_custom_bench_patterns_match_cli_and_completion(
             == expected
         )
         assert _complete(app, (*args, "")) == expected
+
+
+def test_flow_supplies_stage_plan_without_an_rtl_recipe(catalog: Catalog, tmp_path: Path) -> None:
+    app = typer.Typer()
+    recipe = tmp_path / "conanfile.py"
+    recipe.touch()
+    output = tmp_path / "vectra.lock"
+
+    def plan(_ctx: typer.Context, selected: Catalog, path: Path) -> StagePlan:
+        assert selected is catalog
+        assert path == recipe
+        return StagePlan({}, output)
+
+    add_stage_commands(app, plan_factory=plan, catalog_factory=lambda _: catalog)
+    result = runner.invoke(app, ["stage-lock", "--recipe", str(recipe)])
+    assert result.exit_code == 0, result.output
+    assert StageLock.load(output).components == {}

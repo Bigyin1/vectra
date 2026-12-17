@@ -9,11 +9,13 @@ from rich.console import Console
 from rich.text import Text
 from rich.tree import Tree
 
-from .._internal.packages.selection import StageResolver
-from ..api.catalog import Catalog
-from ..api.errors import InvalidPackage
-from ..api.stages import StagePlan
-from ._options import RecipeOption, catalog_for_context, command_errors
+from ..._internal.packages.selection import StageResolver
+from ...api.catalog import Catalog
+from ...api.errors import InvalidPackage
+from ...api.runtime import RtlContext
+from ...api.stages import StagePlan
+from ..common.context import catalog_for_context, command_errors, read_rtl_recipe
+from ..common.options import RecipeOption
 
 
 def _tree(catalog: Catalog, plan: StagePlan, component: str, *, verbose: bool) -> Tree:
@@ -51,13 +53,17 @@ def _branches(
             nodes[binary] = parent.add(Text(label + mark))
 
 
+def _rtl_plan(_ctx: typer.Context, catalog: Catalog, path: Path) -> StagePlan:
+    return RtlContext(catalog, read_rtl_recipe(catalog, path)).stage_plan
+
+
 def add_stage_commands(
     app: typer.Typer,
     *,
-    plan_factory: Callable[[typer.Context, Catalog, Path], StagePlan],
+    plan_factory: Callable[[typer.Context, Catalog, Path], StagePlan] = _rtl_plan,
     catalog_factory: Callable[[typer.Context], Catalog] = catalog_for_context,
 ) -> None:
-    """Register stage-lock and stages using the flow's own component mapping."""
+    """Register stage-lock and stages for an RTL primary or a custom stage plan."""
 
     @app.command()
     def stage_lock(

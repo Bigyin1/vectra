@@ -2,22 +2,21 @@
 
 import logging
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager, redirect_stderr
 from pathlib import Path
 from typing import Annotated, TextIO, cast
 
 import typer
 
-from .._internal.log_sections import (
+from ..._internal.log_sections import (
     cli_message,
     diagnostic_settings,
     log_to_file,
     strip_ansi_colors,
 )
-from ..api.catalog import Catalog
-from ..api.config import CONFIG_FILENAME, LogLevel, VectraConfig, _verbosity
-from ..api.errors import CatalogError, InvalidPackage
+from ...api.config import CONFIG_FILENAME, LogLevel, VectraConfig, _verbosity
+from ...api.errors import InvalidPackage
 
 _CONFIG_KEY = "vectra.config"
 _LOG_FILE_KEY = "vectra.cli_log_file"
@@ -159,17 +158,3 @@ LogFileOption = Annotated[
 RecipeOption = Annotated[
     Path, typer.Option("--recipe", exists=True, dir_okay=False, readable=True, help="Recipe file.")
 ]
-
-
-@contextmanager
-def command_errors() -> Iterator[None]:
-    try:
-        yield
-    except (CatalogError, OSError, ValueError, TypeError) as error:
-        typer.echo(f"Error: {error}", err=True)
-        raise typer.Exit(1) from error
-
-
-def catalog_for_context(ctx: typer.Context) -> Catalog:
-    factory = Catalog if ctx.obj is None else cast(Callable[[], Catalog], ctx.obj)
-    return factory()
