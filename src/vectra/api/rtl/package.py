@@ -12,8 +12,10 @@ from ..records import ComponentKind, Record, Ref
 from .sources import _DEFAULT_CONTEXT, _prepared_sources
 
 if TYPE_CHECKING:
+    from ..._internal.packages.graph import Graph
     from ..catalog import Catalog
     from ..config import VectraConfig
+    from ..recipes import ComponentRecipe
 
 
 class RtlPackage:
@@ -30,6 +32,21 @@ class RtlPackage:
             raise InvalidPackage(f"{record.ref} is not an RTL source package")
         self._record = record
         self._metadata = read_rtl_metadata(record.payload)
+
+    @classmethod
+    def _matches(cls, recipe: ComponentRecipe) -> bool:
+        from ..recipes import RtlRecipe
+
+        return isinstance(recipe, RtlRecipe) and (
+            cls is RtlPackage or getattr(cls, "kind", None) == recipe.component_kind
+        )
+
+    @classmethod
+    def _records(cls, graph: Graph, refs: tuple[Ref, ...]) -> tuple[Record, ...]:
+        """Batch Git checkouts for RTL requests. Model views only need artifacts."""
+        if cls is RtlPackage:
+            return graph.get_with_sources(refs)
+        return tuple(graph.artifact(ref) for ref in refs)
 
     @property
     def component_kind(self) -> ComponentKind | None:

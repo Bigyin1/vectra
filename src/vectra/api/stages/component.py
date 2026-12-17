@@ -84,8 +84,8 @@ class MultiStageComponent:
         inputs = {}
         packages = {}
         for key, stage in names.items():
-            if not stage.inputs or stage.primary_stage != primary or stage.result.stage != key:
-                raise InvalidPackage(f"Inconsistent primary or result for {key} of {ref}")
+            if not stage.inputs or stage.primary_stage != primary:
+                raise InvalidPackage(f"Inconsistent primary or missing inputs for {key} of {ref}")
             groups = stage.input_types()
             inputs[key] = tuple(tuple(group) for group in groups)
             packages[key] = stage.package_name(ref.package_name, key)

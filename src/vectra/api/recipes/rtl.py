@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ..._internal.publication.inputs import PackageInput
 from ..._internal.rtl.model import RtlTarget
@@ -11,8 +12,11 @@ from ..._internal.rtl.sources.manifest import SourcesManifest
 from ..._internal.rtl.sources.paths import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
 from ..config import CONFIG_FILENAME
 from ..errors import InvalidPackage
-from ..records import JSON, ComponentKind
+from ..records import JSON, ComponentKind, Ref
 from .component import ComponentRecipe
+
+if TYPE_CHECKING:
+    from ..._internal.packages.graph import Graph
 
 
 class RtlRecipe(ComponentRecipe):
@@ -20,6 +24,14 @@ class RtlRecipe(ComponentRecipe):
 
     track_sources = True
     component_kind = ComponentKind.SOFT_IP
+
+    @staticmethod
+    def _component_refs(graph: Graph) -> tuple[Ref, ...]:
+        """Include macros reached through soft IP, stopping at each macro boundary."""
+        from ..._internal.rtl.resolution.targets import rtl_dependencies
+
+        _, macros = rtl_dependencies(graph, exclude_macros=True)
+        return tuple(dict.fromkeys((*macros, *ComponentRecipe._component_refs(graph))))
 
     def source_variables_hook(self, _root: Path) -> Mapping[str, str]:
         """Provide path variable overrides for this component's source manifest.

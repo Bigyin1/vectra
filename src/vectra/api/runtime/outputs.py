@@ -5,12 +5,15 @@ from __future__ import annotations
 from collections.abc import Mapping
 from enum import Enum
 from pathlib import Path
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 from ..errors import InvalidPackage
 from ..records import Record, Ref
 from ..stages import StagePins
 from ..stages.component import stage_key
+
+if TYPE_CHECKING:
+    from ..recipes import ComponentRecipe
 
 
 class OutputKind(str, Enum):
@@ -37,6 +40,10 @@ class StagePackage:
         if not isinstance(outputs, Mapping):
             raise InvalidPackage(f"{record.ref} has invalid output metadata")
         self._outputs = outputs
+
+    @classmethod
+    def _matches(cls, recipe: ComponentRecipe) -> bool:
+        return any(stage.result is cls for stage in recipe.stage_recipes())
 
     @property
     def selected_stages(self) -> Mapping[str, StagePins]:

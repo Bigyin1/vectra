@@ -6,7 +6,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 from typing import TYPE_CHECKING
 
-from ..errors import InvalidPackage
+from ..._internal.conan.lockfile import validate_release_lockfile
+from ..errors import Conflict, InvalidPackage
 from ..recipes import PackageRecipe
 from ..records import Record
 from ..stages.component import stage_key
@@ -25,9 +26,11 @@ def run_stage(
     publish: bool = False,
 ) -> dict[OutputKind, Path] | Record:
     """Keep local results under .build or explicitly publish the validated result."""
-    context = stage.from_recipe(catalog, recipe)
     if publish:
-        return _publish_stage(recipe, context)
+        validate_release_lockfile(recipe.lockfile)
+        lock = recipe.lockfile.read_bytes()
+        return _publish_stage(recipe, stage.from_recipe(catalog, recipe), lock)
+    context = stage.from_recipe(catalog, recipe)
     build_root = recipe.lockfile.parent / ".build"
     build_root.mkdir(parents=True, exist_ok=True)
     directory = Path(mkdtemp(prefix=f"{stage_key(stage.recipe.stage)}-", dir=build_root))
@@ -49,7 +52,7 @@ def _stage_outputs(
     return roles, files, external_names
 
 
-def _publish_stage(recipe: PackageRecipe, context: StageContext) -> Record:
+def _publish_stage(recipe: PackageRecipe, context: StageContext, lock: bytes) -> Record:
     requirements = tuple(
         package.ref for package in (*context.upstream.values(), *context.stage_dependencies)
     )
@@ -61,11 +64,9 @@ def _publish_stage(recipe: PackageRecipe, context: StageContext) -> Record:
             raise InvalidPackage(
                 "External outputs must be stored outside the stage's temporary directory"
             )
-        return recipe.publish(
-            context.catalog,
-            files=files,
-            payload={"outputs": roles},
-            external_names=external_names,
-            dependencies=requirements,
-            selected_stages=context.selected_stages,
-        )
+        if not recipe.lockfile.is_file() or recipe.lockfile.read_bytes() != lock:
+            raise Conflict(f"{recipe.lockfile} changed during the stage. Run the stage again.")
+        record = recipe._publication_input({"outputs": roles})
+        record.selected_stages = context.selected_stages
+        recipe._set_publication_files(record, files, external_names)
+        return recipe._publish(context.catalog, record, context._stage_graph, requirements)

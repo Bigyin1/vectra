@@ -29,30 +29,25 @@ class ToolRecipe(StageRecipe):
 
 
 class DftInsertionRecipe(ToolRecipe):
-    stage = Stage.DFT_RTL
     inputs = (PrimaryRecipe,)
     result = DftRtlPackage
 
 
 class SynthesisRecipe(ToolRecipe):
-    stage = Stage.SYNTH
     inputs = (one_of(PrimaryRecipe, DftInsertionRecipe),)
     result = NetlistPackage
 
 
 class ScanTclRecipe(ToolRecipe):
-    stage = Stage.SCAN_TCL
     inputs = (SynthesisRecipe,)
     result = ScanTclPackage
 
 
 class RouteRecipe(ToolRecipe):
-    stage = Stage.ROUTE
     inputs = (SynthesisRecipe, ScanTclRecipe)
     result = BackendResultPackage
 
 
 class DftSimulationRecipe(ToolRecipe):
-    stage = Stage.DFT_SIM
     inputs = (RouteRecipe,)
     result = DftSimulationPackage

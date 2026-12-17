@@ -70,13 +70,14 @@ class PackageRecipe(ConanHooks):
 
     def dependency_packages(self, catalog: Catalog) -> dict[Ref, Record]:
         """Resolve the locked graph and fetch artifacts only for direct inputs."""
-        refs = self._references
-        if not refs:
+        if not self._references:
             return {}
-        graph = self._resolve(catalog)
+        return self._dependency_packages(self._resolve(catalog))
+
+    def _dependency_packages(self, graph: Graph) -> dict[Ref, Record]:
         if self.upstream_refs:
             check_history(self.upstream_refs, graph)
-        return {ref: graph.artifact(ref) for ref in refs}
+        return {ref: graph.artifact(ref) for ref in self._references}
 
     @property
     def lockfile(self) -> Path:
@@ -105,12 +106,20 @@ class PackageRecipe(ConanHooks):
             external_names = self.external_names if files is None else frozenset()
         self._set_publication_files(record, files, external_names)
         validate_release_lockfile(self.lockfile)
-        declared = self._references
-        graph = self._resolve(catalog) if declared else None
+        graph = self._resolve(catalog) if self._references else None
+        return self._publish(catalog, record, graph, dependencies)
+
+    def _publish(
+        self,
+        catalog: Catalog,
+        record: PackageInput,
+        graph: Graph | None,
+        dependencies: tuple[Ref, ...] | None,
+    ) -> Record:
         record, requirements = pin_dependencies(
             record,
             graph,
-            declared,
+            self._references,
             dependencies=dependencies,
             stage_lockfile=self.lockfile.with_name("vectra.lock"),
         )

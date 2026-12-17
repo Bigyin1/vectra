@@ -29,7 +29,7 @@ class Manifest(StagePackage):
 
 
 class PrimaryRecipe(RtlRecipe):
-    final_stage = "manifest"
+    final_stage = Manifest.stage
 
     @classmethod
     def stage_recipes(cls):
@@ -37,7 +37,6 @@ class PrimaryRecipe(RtlRecipe):
 
 
 class ManifestRecipe(StageRecipe):
-    stage = "manifest"
     inputs = (PrimaryRecipe,)
     result = Manifest
 
@@ -74,6 +73,10 @@ implementation to the flow's CLI.
   A consumer reads `Manifest(record).file(Files.SOURCES)`. Roles in
   `external_outputs` must point to absolute paths outside the temporary directory.
 
+The local and publication paths each resolve the stage's Conan graph once.
+If `conan.lock` changes while the tool runs, Vectra stops publication.
+Run the stage again with the new lock.
+
 ## Connect stages in a project
 
 The stub flow groups its [hard macro recipes](../../examples/stub-flow/src/vectra_stub_flow/hard_macro/recipes.py)
@@ -82,8 +85,9 @@ and stage identifiers under `HardMacro`. Its primary recipe extends
 Hard macros and compiled memories declare one logical top across synthesis,
 FPGA and verification targets in `sources.yaml`.
 
-The flow sets `stage` on each stage recipe and `primary_stage` on their shared
-base. The default primary key is `"primary"`. The stub uses `HardMacro.Stage.RTL`.
+Each typed recipe takes its stage key from `result.stage`. Declare it once on
+the package wrapper. Set `primary_stage` on the shared recipe base. The
+default primary key is `"primary"`. The stub uses `HardMacro.Stage.RTL`.
 In `conanfile.py`, declare the version of every input that the stage consumes.
 Route needs both versions even though Scan Tcl already depends on Synth.
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, TypeAlias, TypeVar
@@ -44,10 +44,13 @@ class StageContext(RecipeContext, ABC):
     upstream: Mapping[str, InputPackage]
     stage_dependencies: tuple[Record, ...]
     lockfile: Path
+    _stage_graph: Graph | None = field(default=None, kw_only=True, repr=False, compare=False)
 
     @cached_property
     def _graph(self) -> Graph:
-        return Graph(self.catalog, self.primary_ref, lockfile=self.lockfile)
+        if self._stage_graph is None:
+            return Graph(self.catalog, self.primary_ref, lockfile=self.lockfile)
+        return self._stage_graph.for_component(self.primary_ref)
 
     @property
     def primary_ref(self) -> Ref:
@@ -61,7 +64,8 @@ class StageContext(RecipeContext, ABC):
         if not isinstance(recipe, cls.recipe) or actual != expected:
             raise InvalidPackage(f"Expected stage {expected!r}, got {actual!r}")
         parents = cls.recipe.bind_inputs(recipe.upstream_refs)
-        dependencies = recipe.dependency_packages(catalog)
+        graph = recipe._resolve(catalog)
+        dependencies = recipe._dependency_packages(graph)
         upstream = {
             name: _wrap(parent, dependencies[recipe.upstream_refs[name]])
             for name, parent in parents.items()
@@ -73,7 +77,7 @@ class StageContext(RecipeContext, ABC):
         if len(roots) != 1:
             raise InvalidPackage("Stage inputs must share one primary release")
         private = tuple(dependencies[Ref(value)] for value in recipe.requires_packages)
-        return cls(catalog, roots.pop(), upstream, private, recipe.lockfile)
+        return cls(catalog, roots.pop(), upstream, private, recipe.lockfile, _stage_graph=graph)
 
     def upstream_package(self, package_type: type[PackageT]) -> PackageT:
         """Get the input matching a declared parent type."""

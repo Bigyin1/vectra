@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from functools import cached_property
+from copy import copy
 from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING
@@ -115,6 +115,18 @@ class Graph:
         ):
             raise InvalidPackage("Working package sources point into package storage")
 
+    def for_component(self, ref: Ref) -> Graph:
+        """Scope lookups to a primary and its Conan inputs, sharing the run's fetched files."""
+        root = self.resolve_ref(ref)
+        dependencies = self._package(root).dependencies.host.topological_sort
+        refs = [from_conan_reference(item.ref.repr_notime()) for item in dependencies.values()]
+        view = copy(self)
+        view.root_ref = root
+        view._working = False
+        view._recipes = {key: self._recipes[key] for key in (*refs, root)}
+        view._resolved_refs = {key._logical: key for key in view._recipes}
+        return view
+
     def _validate_stage_graph(self) -> None:
         if any(recipe.record.stage for recipe in self._recipes.values()):
             self._validate_stages()
@@ -158,7 +170,7 @@ class Graph:
     def record(self) -> Record:
         return self.info(self.root_ref)
 
-    @cached_property
+    @property
     def records(self) -> tuple[Record, ...]:
         return tuple(self._recipes[ref].record for ref in sorted(self._recipes))
 
@@ -214,7 +226,7 @@ class Graph:
     def get_with_sources(self, refs: tuple[Ref, ...] | None = None) -> tuple[Record, ...]:
         return self._fetch(self.topological_refs if refs is None else refs, with_sources=True)
 
-    @cached_property
+    @property
     def topological_refs(self) -> tuple[Ref, ...]:
         """Keep Conan's dependency order for fetchable packages."""
         return tuple(self._recipes)
@@ -222,12 +234,14 @@ class Graph:
     def artifact(self, ref: Ref | None = None) -> Record:
         selected = self.root_ref if ref is None else self.resolve_ref(ref)
         recipe = self._recipes[selected]
-        if selected in self._fetched:
-            return self._fetched[selected]
-        if not recipe.record._packaged_names:
-            return recipe.record._with_contents()
-        binary = self._native.binary_reference(selected)
-        return recipe.artifact(self._client.download_binary(binary), binary)
+        if selected not in self._fetched:
+            if recipe.record._packaged_names:
+                binary = self._native.binary_reference(selected)
+                record = recipe.artifact(self._client.download_binary(binary), binary)
+            else:
+                record = recipe.record._with_contents()
+            self._fetched[selected] = record
+        return self._fetched[selected]
 
     def _fetch(self, refs: tuple[Ref, ...], *, with_sources: bool) -> tuple[Record, ...]:
         selected = tuple(dict.fromkeys(self.resolve_ref(ref) for ref in refs))

@@ -11,6 +11,7 @@ from ..records import JSON, ComponentKind, Ref
 from .package import PackageRecipe
 
 if TYPE_CHECKING:
+    from ..._internal.packages.graph import Graph
     from ..catalog import Catalog
     from .stage import StageRecipe
 
@@ -26,6 +27,11 @@ class ComponentRecipe(PackageRecipe):
     def stage_recipes(cls) -> tuple[type[StageRecipe], ...]:
         """Return the recipe types available for this component, including side stages."""
         return ()
+
+    @staticmethod
+    def _component_refs(graph: Graph) -> tuple[Ref, ...]:
+        """Components visible to tools working on this primary."""
+        return tuple(record.ref for record in graph.dependencies() if record.is_primary)
 
     def _publication_input(self, payload: JSON = None) -> PackageInput:
         record = super()._publication_input(payload)

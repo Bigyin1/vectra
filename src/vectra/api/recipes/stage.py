@@ -40,6 +40,13 @@ class StageRecipe(PackageRecipe):
     primary_stage: ClassVar[str] = "primary"
     upstream: ClassVar[Mapping[str, str]] = {}
 
+    def __init_subclass__(cls) -> None:
+        super().__init_subclass__()
+        if hasattr(cls, "result"):
+            if "stage" in vars(cls):
+                raise InvalidPackage("Declare stage on the result package only")
+            cls.stage = cls.result.stage
+
     @classmethod
     def input_types(cls) -> tuple[dict[str, type[ComponentRecipe | StageRecipe]], ...]:
         """Map each required input slot to its permitted recipe types."""
