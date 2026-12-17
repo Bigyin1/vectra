@@ -3,58 +3,28 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import TYPE_CHECKING, TypeVar
 
-from .._internal.packages.graph import Graph
-from .._internal.rtl.metadata import has_rtl_inputs
-from .._internal.rtl.resolution.targets import macro_dependencies
-from .config import VectraConfig
-from .errors import InvalidPackage
+from ..._internal.packages.graph import Graph
+from ..._internal.rtl.metadata import has_rtl_inputs
+from ..._internal.rtl.resolution.targets import macro_dependencies
+from ..config import VectraConfig
+from ..errors import InvalidPackage
+from ..recipes import ComponentRecipe, RtlRecipe
+from ..records import Record, Ref
+from ..rtl import BuildContext, RtlPackage, RtlTarget, SourceList
+from ..rtl.sources import _prepared_sources
+from ..stages import MultiStageComponent, StagePins, StagePlan
+from ..stages.component import stage_key
 from .outputs import StagePackage
-from .recipes import ComponentRecipe, RtlRecipe
-from .records import Record, Ref
-from .rtl import BuildContext, RtlPackage, RtlTarget, SourceList, _prepared_sources, _testbenches
-from .stages import MultiStageComponent, StagePins, StagePlan, stage_key
 
 if TYPE_CHECKING:
-    from .catalog import Catalog
+    from ..catalog import Catalog
 
 
 PackageT = TypeVar("PackageT", bound=RtlPackage | StagePackage)
-
-
-def _component(
-    recipe: type[ComponentRecipe], ref: Ref, package_id: str, constraints: Mapping[str, str]
-) -> MultiStageComponent:
-    stages = recipe.stage_recipes()
-    if not stages:
-        raise InvalidPackage(f"Missing stage recipes for {ref}")
-    names = {stage_key(item.stage): item for item in stages}
-    primary = stage_key(stages[0].primary_stage)
-    if len(names) != len(stages) or primary in names:
-        raise InvalidPackage(f"Duplicate stage for {ref}")
-    inputs = {}
-    packages = {}
-    graph = {}
-    for key, stage in names.items():
-        if not stage.inputs or stage.primary_stage != primary or stage.result.stage != key:
-            raise InvalidPackage(f"Inconsistent primary or result for {key} of {ref}")
-        groups = stage.input_types()
-        inputs[key] = tuple(tuple(group) for group in groups)
-        graph[key] = tuple(name for group in groups for name in group if name != primary)
-        packages[key] = stage.package_name(ref.package_name, key)
-    return MultiStageComponent(
-        ref,
-        package_id,
-        stage_key(recipe.final_stage),
-        packages,
-        constraints,
-        graph=graph,
-        inputs=inputs,
-        primary_stage=primary,
-    )
 
 
 @dataclass(frozen=True)
@@ -99,7 +69,7 @@ class RecipeContext:
         owner = self._graph.record if isinstance(self.primary, Ref) else self.primary
         constraints = owner.stage_constraints
         components = {
-            ref.package_name: _component(
+            ref.package_name: MultiStageComponent.from_recipe(
                 type(recipe),
                 ref,
                 self._graph.package_id(ref),
@@ -194,7 +164,10 @@ class RtlContext(RecipeContext):
         """Select one or all local testbenches."""
         if target is None:
             raise InvalidPackage("Testbench target cannot be None. Omit target to use 'sim'.")
-        return _testbenches(self.primary, self.sources(module, target=target))
+        inputs = self.sources(module, target=target)
+        if not inputs.tops:
+            raise InvalidPackage(f"Select a testbench top for {self.primary._package_ref}")
+        return {name: replace(inputs, tops=(name,)) for name in inputs.tops}
 
     def publish(self) -> Record:
         """Publish the primary without running tools."""

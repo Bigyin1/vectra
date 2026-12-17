@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 from ...api.errors import InvalidPackage
 from ...api.records import Ref
-from ...api.stages import stage_key
+from ...api.stages.component import stage_key
 
 if TYPE_CHECKING:
     from ...api.recipes import StageRecipe

@@ -19,7 +19,8 @@ from ...api.records import (
     _validate_external_files,
     _validate_lineage,
 )
-from ...api.stages import StageLock, StagePins, stage_metadata
+from ...api.stages import StageLock, StagePins
+from ...api.stages.lock import stage_metadata
 from ..packages.recipe import _validate_packaged_name
 
 if TYPE_CHECKING:

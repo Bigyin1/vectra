@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import cached_property
 from itertools import groupby
 from typing import TYPE_CHECKING
@@ -14,14 +14,9 @@ from conan.tools.scm import Version  # type: ignore[import-untyped]
 
 from ...api.errors import Conflict, InvalidPackage, NotFound
 from ...api.records import Ref
-from ...api.stages import (
-    LockedStages,
-    MultiStageComponent,
-    StagePins,
-    merge_pins,
-    stage_ref,
-    validate_inputs,
-)
+from ...api.stages import LockedStages, MultiStageComponent, StagePins
+from ...api.stages.component import validate_inputs
+from ...api.stages.lock import stage_ref
 from ..conan.registry import list_packages, require_binary
 from .lookup import StoredPackage
 
@@ -54,6 +49,7 @@ class StageResolver:
         self.root = StagePins(
             primary=str(request.primary), package_id=request.package_id, stages={}
         )
+        self.history = _StageHistory(request, self.root)
         self._cache: dict[Ref, StagePins] = {}
 
     def _read(self, name: str, ref: Ref, *, pinned: str | None = None) -> StagePins:
@@ -72,59 +68,13 @@ class StageResolver:
             )
         if record.stage != name:
             raise InvalidPackage(f"{ref} is not a {name} result")
-        self._check_history(name, history, recipe.data["vectra"])
+        self.history.validate(name, history, recipe.data["vectra"])
         with _unique_release():
             binary = pinned or package.binary(recipe)
-        result = history.model_copy(update={"stages": merge_pins(history.stages, {name: binary})})
+        result = history.with_stage(name, binary)
         self._cache[ref] = result
         self._cache[record.ref] = result
         return result
-
-    def _check_inputs(self, name: str, history: StagePins, metadata: object) -> set[str]:
-        """Check direct edges, including redundant direct inputs such as Route -> Synth."""
-        upstream = metadata.get("upstream") if isinstance(metadata, dict) else None
-        if not isinstance(upstream, dict):
-            raise InvalidPackage(f"Missing upstream metadata for {name}")
-        validate_inputs(name, self.request.inputs[name], upstream.keys())
-        for key, raw in upstream.items():
-            ref = Ref(raw)
-            if key == self.request.primary_stage:
-                actual = self.request.primary
-            elif key in history.stages:
-                actual = stage_ref(history.stages[key])
-            else:
-                raise InvalidPackage(f"Missing {key} in published history for {name}")
-            if ref not in (actual, actual.without_revision()):
-                raise InvalidPackage(f"Published {name} expects {ref}, got {actual}")
-
-        return set(upstream) - {self.request.primary_stage}
-
-    def _expected(self, name: str, history: StagePins, metadata: object) -> set[str]:
-        """Expand only the alternative branches used in this exact history."""
-        if not self.request.inputs:
-            return self.request.ancestors[name]
-        needed = self._check_inputs(name, history, metadata)
-        for stage in reversed(self.request.ancestors):
-            if stage not in needed:
-                continue
-            for group in self.request.inputs[stage]:
-                present = history.stages.keys() & set(group)
-                if not present and self.request.primary_stage not in group:
-                    raise InvalidPackage(f"Missing input for {stage}: expected one of {group}")
-                needed.update(present)
-        return needed
-
-    def _check_history(self, name: str, history: StagePins, metadata: object) -> None:
-        self.root.merge(history)
-        expected = self._expected(name, history, metadata)
-        if history.stages.keys() != expected:
-            raise InvalidPackage(
-                f"Published inputs for {name} disagree with the flow graph: "
-                f"expected {sorted(expected)}, got {sorted(history.stages)}"
-            )
-        for key, binary in history.stages.items():
-            if stage_ref(binary).package_name != self.request.packages.get(key):
-                raise InvalidPackage(f"Unexpected package for {key}: {binary}")
 
     def _merge_constraint(self, name: str, ref: Ref, pins: StagePins) -> StagePins:
         candidate = self._read(name, ref)
@@ -160,13 +110,7 @@ class StageResolver:
         return lock
 
     def _validate_constraints(self, lock: StagePins, *, partial: bool) -> None:
-        for name, version in self.request.constraints.items():
-            if partial and name not in lock.stages:
-                continue
-            if name not in lock.stages or stage_ref(lock.stages[name]).version != version:
-                raise Conflict(
-                    f"Locked selection for {self.request.primary} conflicts with {name}/{version}"
-                )
+        lock.check_versions(self.request.constraints, partial=partial)
         if not partial and self.stage not in lock.stages:
             raise Conflict(f"Missing locked stage {self.stage} for {self.request.primary}")
 
@@ -272,3 +216,57 @@ class StageResolver:
             pins = view._latest(pins) or pins
         self._validate_constraints(pins, partial=True)
         return pins
+
+
+@dataclass(frozen=True)
+class _StageHistory:
+    """Check a published history against a flow without querying Conan."""
+
+    request: MultiStageComponent
+    root: StagePins
+
+    def _check_inputs(self, name: str, history: StagePins, metadata: object) -> set[str]:
+        """Check direct edges, including redundant direct inputs such as Route -> Synth."""
+        upstream = metadata.get("upstream") if isinstance(metadata, dict) else None
+        if not isinstance(upstream, dict):
+            raise InvalidPackage(f"Missing upstream metadata for {name}")
+        validate_inputs(name, self.request.inputs[name], upstream.keys())
+        for key, raw in upstream.items():
+            ref = Ref(raw)
+            if key == self.request.primary_stage:
+                actual = self.request.primary
+            elif key in history.stages:
+                actual = stage_ref(history.stages[key])
+            else:
+                raise InvalidPackage(f"Missing {key} in published history for {name}")
+            if ref not in (actual, actual.without_revision()):
+                raise InvalidPackage(f"Published {name} expects {ref}, got {actual}")
+
+        return set(upstream) - {self.request.primary_stage}
+
+    def _expected(self, name: str, history: StagePins, metadata: object) -> set[str]:
+        """Expand only the alternative branches used in this exact history."""
+        if not self.request.inputs:
+            return self.request.ancestors[name]
+        needed = self._check_inputs(name, history, metadata)
+        for stage in reversed(self.request.ancestors):
+            if stage not in needed:
+                continue
+            for group in self.request.inputs[stage]:
+                present = history.stages.keys() & set(group)
+                if not present and self.request.primary_stage not in group:
+                    raise InvalidPackage(f"Missing input for {stage}: expected one of {group}")
+                needed.update(present)
+        return needed
+
+    def validate(self, name: str, history: StagePins, metadata: object) -> None:
+        self.root.merge(history)
+        expected = self._expected(name, history, metadata)
+        if history.stages.keys() != expected:
+            raise InvalidPackage(
+                f"Published inputs for {name} disagree with the flow graph: "
+                f"expected {sorted(expected)}, got {sorted(history.stages)}"
+            )
+        for key, binary in history.stages.items():
+            if stage_ref(binary).package_name != self.request.packages.get(key):
+                raise InvalidPackage(f"Unexpected package for {key}: {binary}")

@@ -275,7 +275,7 @@ class Record:
         result.update(_component_metadata(self.component_kind, self.component, self.stage))
         if self.primary_ref is not None:
             result["primary_ref"] = self.primary_ref.to_dict()
-        from .stages import stage_metadata
+        from .stages.lock import stage_metadata
 
         result.update(
             stage_metadata(

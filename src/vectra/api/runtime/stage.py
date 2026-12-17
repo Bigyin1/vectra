@@ -8,25 +8,25 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
-from tempfile import TemporaryDirectory, mkdtemp
 from typing import TYPE_CHECKING, ClassVar, TypeAlias, TypeVar
 
 from typing_extensions import Self
 
-from .. import timed
-from .._internal.packages.graph import Graph
-from .context import RecipeContext, RtlContext
-from .errors import InvalidPackage
+from ... import timed
+from ..._internal.packages.graph import Graph
+from ..errors import InvalidPackage
+from ..recipes import PackageRecipe, RtlRecipe, StageRecipe
+from ..records import JSON, Record, Ref
+from ..rtl import BuildContext, RtlPackage, SourceList
+from ..rtl.sources import _prepared_sources
+from ..stages import StagePins
+from ..stages.component import stage_key
+from ..stages.lock import merge_pins
+from .context import RecipeContext
 from .outputs import OutputKind, StagePackage
-from .recipes import PackageRecipe, RtlRecipe, StageRecipe
-from .records import JSON, Record, Ref
-from .rtl import BuildContext, RtlPackage, SourceList, _prepared_sources
-from .stages import StagePins, merge_pins, stage_key, validate_inputs
 
 if TYPE_CHECKING:
-    from .catalog import Catalog
-
-__all__ = ["OutputKind", "RecipeContext", "RtlContext", "StageContext", "StagePackage", "run_stage"]
+    from ..catalog import Catalog
 
 log = logging.getLogger(__name__)
 
@@ -60,16 +60,7 @@ class StageContext(RecipeContext, ABC):
         actual = stage_key(recipe.stage) if isinstance(recipe, StageRecipe) else None
         if not isinstance(recipe, cls.recipe) or actual != expected:
             raise InvalidPackage(f"Expected stage {expected!r}, got {actual!r}")
-        groups = cls.recipe.input_types()
-        validate_inputs(
-            expected, tuple(tuple(group) for group in groups), recipe.upstream_refs.keys()
-        )
-        parents = {
-            key: parent
-            for group in groups
-            for key, parent in group.items()
-            if key in recipe.upstream_refs
-        }
+        parents = cls.recipe.bind_inputs(recipe.upstream_refs)
         dependencies = recipe.dependency_packages(catalog)
         upstream = {
             name: _wrap(parent, dependencies[recipe.upstream_refs[name]])
@@ -157,57 +148,3 @@ def _wrap(parent: type[PackageRecipe], record: Record) -> InputPackage:
     if issubclass(parent, RtlRecipe):
         return RtlPackage(record)
     return record
-
-
-def run_stage(
-    catalog: Catalog,
-    recipe: PackageRecipe,
-    stage: type[StageContext],
-    *,
-    publish: bool = False,
-) -> dict[OutputKind, Path] | Record:
-    """Keep local results under .build or explicitly publish the validated result."""
-    context = stage.from_recipe(catalog, recipe)
-    if publish:
-        return _publish_stage(recipe, context)
-    build_root = recipe.lockfile.parent / ".build"
-    build_root.mkdir(parents=True, exist_ok=True)
-    directory = Path(mkdtemp(prefix=f"{stage_key(stage.recipe.stage)}-", dir=build_root))
-    return context.execute(directory)
-
-
-def _stage_outputs(
-    outputs: dict[OutputKind, Path], package_type: type[StagePackage]
-) -> tuple[dict[str, str], dict[str, Path], frozenset[str]]:
-    qualify = len({path.name for path in outputs.values()}) != len(outputs)
-    roles = {
-        kind.value: f"{kind.value}/{path.name}" if qualify else path.name
-        for kind, path in outputs.items()
-    }
-    files = {roles[kind.value]: path for kind, path in outputs.items()}
-    external_names = frozenset(
-        roles[kind.value] for kind in package_type.external_outputs if kind in outputs
-    )
-    return roles, files, external_names
-
-
-def _publish_stage(recipe: PackageRecipe, context: StageContext) -> Record:
-    requirements = tuple(
-        package.ref for package in (*context.upstream.values(), *context.stage_dependencies)
-    )
-    with TemporaryDirectory(prefix="vectra-stage-") as temporary:
-        directory = Path(temporary)
-        outputs = context.execute(directory)
-        roles, files, external_names = _stage_outputs(outputs, context.recipe.result)
-        if any(files[name].is_relative_to(directory) for name in external_names):
-            raise InvalidPackage(
-                "External outputs must be stored outside the stage's temporary directory"
-            )
-        return recipe.publish(
-            context.catalog,
-            files=files,
-            payload={"outputs": roles},
-            external_names=external_names,
-            dependencies=requirements,
-            selected_stages=context.selected_stages,
-        )

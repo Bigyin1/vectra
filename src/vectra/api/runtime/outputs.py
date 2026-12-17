@@ -7,9 +7,10 @@ from enum import Enum
 from pathlib import Path
 from typing import ClassVar
 
-from .errors import InvalidPackage
-from .records import Record, Ref
-from .stages import StagePins, stage_key
+from ..errors import InvalidPackage
+from ..records import Record, Ref
+from ..stages import StagePins
+from ..stages.component import stage_key
 
 
 class OutputKind(str, Enum):

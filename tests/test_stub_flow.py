@@ -1242,24 +1242,15 @@ def test_stage_accepts_unmounted_external_output_by_absolute_path(
 
 @pytest.mark.conan_remote
 @pytest.mark.usefixtures("stub_clis")
-def test_stage_outputs_bind_file_roles_to_paths_and_keep_nfs_links(
-    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_backend_package_reads_file_roles_and_nfs_links(catalog: Catalog, tmp_path: Path) -> None:
     backend = import_module("vectra_stub_flow.be.packages")
-    runtime = import_module("vectra.api.runtime")
-    monkeypatch.setattr(
-        backend.BackendResultPackage,
-        "external_outputs",
-        frozenset({backend.BackendOutput.GDS}),
-    )
     atpg_data = tmp_path / "tool" / "result.data"
     atpg_data.parent.mkdir()
     atpg_data.write_bytes(b"simulation setup")
     nfs = tmp_path / "nfs" / "result.data"
-    roles, files, external = runtime._stage_outputs(
-        {backend.BackendOutput.GDS: nfs, backend.BackendOutput.ATPG_SIMULATION_DATA: atpg_data},
-        backend.BackendResultPackage,
-    )
+    roles = {"gds": "gds/result.data", "atpg-simulation-data": "atpg-simulation-data/result.data"}
+    files = {roles["gds"]: nfs, roles["atpg-simulation-data"]: atpg_data}
+    external = frozenset({roles["gds"]})
     local = PackageInput(
         Ref("demo-cpu-route/1.0"),
         {"outputs": roles},

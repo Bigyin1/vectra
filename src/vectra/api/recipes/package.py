@@ -3,24 +3,21 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
 from ..._internal.conan.lockfile import validate_release_lockfile
 from ..._internal.packages.graph import Graph
-from ..._internal.publication.declarations import stage_references
 from ..._internal.publication.dependencies import check_history, pin_dependencies
 from ..._internal.publication.hooks import ConanHooks
 from ..._internal.publication.inputs import PackageInput
 from ..._internal.publication.release import publish
 from ..errors import InvalidPackage
-from ..records import JSON, ComponentKind, Record, Ref
-from ..stages import StagePins, stage_key, validate_inputs
+from ..records import JSON, Record, Ref
+from ..stages import StagePins
 
 if TYPE_CHECKING:
     from ..catalog import Catalog
-    from ..runtime import StagePackage
 
 
 class PackageRecipe(ConanHooks):
@@ -34,6 +31,9 @@ class PackageRecipe(ConanHooks):
     upstream_refs: Mapping[str, Ref] = {}
 
     def _prepare_recipe(self) -> None:
+        from .component import ComponentRecipe
+        from .stage import StageRecipe
+
         if not isinstance(self, StageRecipe) and getattr(self, "upstream", None):
             raise InvalidPackage("Only a StageRecipe can declare upstream")
         if not isinstance(self, ComponentRecipe) and getattr(self, "stage_constraints", None):
@@ -139,97 +139,3 @@ class PackageRecipe(ConanHooks):
             lockfile=self.lockfile,
             recipe_file=Path(self.recipe_folder) / "conanfile.py",
         )
-
-
-class ComponentRecipe(PackageRecipe):
-    """Primary component that owns the optional lock of its dependencies' stages."""
-
-    component_kind: ClassVar[ComponentKind | None] = None
-    stage_constraints: ClassVar[Mapping[str, Mapping[str, str]]] = {}
-    final_stage: ClassVar[str] = ""
-
-    @classmethod
-    def stage_recipes(cls) -> tuple[type[StageRecipe], ...]:
-        """Return the recipe types available for this component, including side stages."""
-        return ()
-
-    def _publication_input(self, payload: JSON = None) -> PackageInput:
-        record = super()._publication_input(payload)
-        record.primary = True
-        record.component_kind = self.component_kind
-        record.stage_constraints = self.stage_constraints
-        return record
-
-    @property
-    def stage_lockfile(self) -> Path:
-        return Path(self.recipe_folder) / "vectra.lock"
-
-    def stage_inputs(self, catalog: Catalog) -> dict[Ref, str]:
-        """Primary dependencies and package IDs, without fetching artifacts."""
-        graph = self._resolve(catalog)
-        return {
-            item.ref: graph.package_id(item.ref)
-            for item in graph.records
-            if item.is_primary and item.ref != graph.root_ref
-        }
-
-
-@dataclass(frozen=True)
-class _Alternatives:
-    recipes: tuple[type[ComponentRecipe | StageRecipe], ...]
-
-
-def one_of(*recipes: type[ComponentRecipe | StageRecipe]) -> _Alternatives:
-    """Require exactly one of these upstream recipes."""
-    if not recipes or len(recipes) == 1:
-        raise InvalidPackage("one_of requires at least two input recipes")
-    return _Alternatives(recipes)
-
-
-class StageRecipe(PackageRecipe):
-    """A flow binds a stage key and naming rule. Projects supply input versions."""
-
-    inputs: ClassVar[tuple[type[ComponentRecipe | StageRecipe] | _Alternatives, ...]] = ()
-    result: ClassVar[type[StagePackage]]
-    component: ClassVar[str] = ""
-    stage: ClassVar[str] = ""
-    primary_stage: ClassVar[str] = "primary"
-    upstream: ClassVar[Mapping[str, str]] = {}
-
-    @classmethod
-    def input_types(cls) -> tuple[dict[str, type[ComponentRecipe | StageRecipe]], ...]:
-        """Map each required input slot to its permitted recipe types."""
-        groups = []
-        seen: set[str] = set()
-        for item in cls.inputs:
-            choices = item.recipes if isinstance(item, _Alternatives) else (item,)
-            group = {}
-            for recipe in choices:
-                name = stage_key(
-                    recipe.stage if issubclass(recipe, StageRecipe) else cls.primary_stage
-                )
-                if not name or name in seen:
-                    raise InvalidPackage(f"Duplicate or empty input {name!r} for {cls.stage}")
-                seen.add(name)
-                group[name] = recipe
-            groups.append(group)
-        return tuple(groups)
-
-    @staticmethod
-    def package_name(component: str, stage: str) -> str:
-        """Override once per flow and use the same rule for result selection."""
-        return component + "-" + stage
-
-    def _prepare_recipe(self) -> None:
-        super()._prepare_recipe()
-        if self.inputs:
-            groups = tuple(tuple(group) for group in self.input_types())
-            validate_inputs(stage_key(self.stage), groups, self.upstream.keys())
-        self.name, self.version, self.upstream_refs = stage_references(self)
-
-    def _publication_input(self, payload: JSON = None) -> PackageInput:
-        record = super()._publication_input(payload)
-        record.component = self.component
-        record.stage = self.stage
-        record.upstream = self.upstream_refs
-        return record

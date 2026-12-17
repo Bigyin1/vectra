@@ -93,7 +93,9 @@ class Recipe(ReportRecipe):
     assert report.primary_ref == release.ref
     assert report.file(ReportFile.ARCHIVE) == tmp_path / "nfs/result.txt"
     assert report.file(ReportFile.SUMMARY).read_text() == "DRAFT"
-    assert set(report.files) == {"summary/result.txt", "archive/result.txt"}
+    assert report.files["summary/result.txt"] == report.file(ReportFile.SUMMARY)
+    assert report.files["archive/result.txt"] == report.file(ReportFile.ARCHIVE)
+    assert len(report.files) == 2
 
 
 def test_stage_rejects_duplicate_inputs() -> None:
@@ -136,10 +138,10 @@ def test_flow_extension_keeps_the_same_final_result() -> None:
         def stage_recipes(cls) -> tuple[type[StageRecipe], ...]:
             return (*super().stage_recipes(), ReviewRecipe)
 
-    from vectra.api.context import _component
     from vectra.api.records import Ref
+    from vectra.api.stages import MultiStageComponent
 
-    request = _component(Extended, Ref("docs/1.0#abc"), "123", {})
+    request = MultiStageComponent.from_recipe(Extended, Ref("docs/1.0#abc"), "123", {})
     assert request.graph == {"report": (), "review": ("report",)}
     assert request.targets == ("report",)
     assert request.ancestors["review"] == {"report"}

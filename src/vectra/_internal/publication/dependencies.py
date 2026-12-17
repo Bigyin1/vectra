@@ -8,7 +8,8 @@ from pathlib import Path
 
 from ...api.errors import Conflict, InvalidPackage
 from ...api.records import Record, Ref
-from ...api.stages import StageLock, StagePins, merge_pins, stage_ref
+from ...api.stages import StageLock, StagePins
+from ...api.stages.lock import merge_pins
 from ..packages.graph import Graph
 from .inputs import PackageInput
 
@@ -86,13 +87,7 @@ def _check_inherited(owner: Record, selections: Mapping[str, StagePins]) -> None
             locked = owner.stage_lock.components.get(name)
             if locked is None or locked.pins().merge(selected) != locked.pins():
                 raise Conflict(f"Stage selection for {name} conflicts with the primary vectra.lock")
-        _check_versions(name, selected, owner.stage_constraints.get(name, {}))
-
-
-def _check_versions(name: str, selected: StagePins, constraints: Mapping[str, str]) -> None:
-    for stage, version in constraints.items():
-        if stage in selected.stages and stage_ref(selected.stages[stage]).version != version:
-            raise Conflict(f"Selection for {name} conflicts with {stage}/{version}")
+        selected.check_versions(owner.stage_constraints.get(name, {}))
 
 
 def _primary_names(graph: Graph | None) -> set[str]:
@@ -114,7 +109,7 @@ def _check_primary(record: PackageInput, graph: Graph | None) -> None:
     for name, constraints in record.stage_constraints.items():
         if name not in components or constraints.keys() - components[name].stages.keys():
             raise Conflict(f"Missing selection for {name} in vectra.lock")
-        _check_versions(name, components[name].pins(), constraints)
+        components[name].pins().check_versions(constraints)
 
 
 def _check_components(graph: Graph | None, selections: Mapping[str, StagePins]) -> None:
@@ -135,11 +130,7 @@ def _history(parent: Record, name: str, graph: Graph) -> StagePins:
         raise InvalidPackage(f"Expected upstream {name}, got {parent.ref}")
     if parent.lineage is None:
         raise InvalidPackage(f"Missing stage lineage for {parent.ref}")
-    binary = graph.binary_ref(parent.ref)
-    stage_ref(binary)
-    return parent.lineage.model_copy(
-        update={"stages": merge_pins(parent.lineage.stages, {name: binary})}
-    )
+    return parent.lineage.with_stage(name, graph.binary_ref(parent.ref))
 
 
 def _locked_inputs(graph: Graph, references: tuple[Ref, ...]) -> tuple[Record, ...]:
