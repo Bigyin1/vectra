@@ -179,6 +179,15 @@ class StageResolver:
                 return matches[0]
         return None
 
+    def refresh(self, previous: LockedStages) -> LockedStages:
+        """Keep the primary configuration and require a completed replacement."""
+        self.root.merge(previous.pins())
+        selected = self.freeze(None, update=False)
+        if selected.stages[self.stage] is None:
+            name = self.request.primary.package_name
+            raise InvalidPackage(f"No compatible {self.stage} for {name}. Lock unchanged")
+        return selected
+
     def freeze(self, locked: LockedStages | None, *, update: bool) -> LockedStages:
         pins = self.root
         if locked is not None:
@@ -211,7 +220,7 @@ class StageResolver:
             view = (
                 self
                 if name == self.stage
-                else StageResolver(self.catalog, replace(self.request, final_stage=name))
+                else self.catalog._stage_resolver(replace(self.request, final_stage=name))
             )
             pins = view._latest(pins) or pins
         self._validate_constraints(pins, partial=True)

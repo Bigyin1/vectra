@@ -1,7 +1,6 @@
 """Flow-configured branch inspection and explicit lock creation."""
 
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 
 import typer
@@ -9,11 +8,10 @@ from rich.console import Console
 from rich.text import Text
 from rich.tree import Tree
 
-from ..._internal.packages.selection import StageResolver
 from ...api.catalog import Catalog
 from ...api.errors import InvalidPackage
 from ...api.runtime import RtlContext
-from ...api.stages import StagePlan
+from ...api.stages import MultiStageComponent, StagePlan
 from ..common.context import catalog_for_context, command_errors, read_rtl_recipe
 from ..common.options import RecipeOption
 
@@ -22,10 +20,9 @@ def _tree(catalog: Catalog, plan: StagePlan, component: str, *, verbose: bool) -
     request = plan.components.get(component)
     if request is None:
         raise InvalidPackage(f"Unknown component {component}")
-    resolver = StageResolver(catalog, request)
-    lock = resolver.freeze(plan.locked().get(component), update=False)
+    lock = catalog._stage_resolver(request).freeze(plan.locked().get(component), update=False)
     tree = Tree(Text(str(request.primary)))
-    _branches(tree, resolver, lock.pins().stages, verbose=verbose)
+    _branches(tree, catalog, request, lock.pins().stages, verbose=verbose)
     for name, binary in lock.stages.items():
         if binary is None:
             tree.add(Text(f"{name} (unavailable in snapshot)"))
@@ -33,14 +30,16 @@ def _tree(catalog: Catalog, plan: StagePlan, component: str, *, verbose: bool) -
 
 
 def _branches(
-    tree: Tree, resolver: StageResolver, selected: dict[str, str], *, verbose: bool
+    tree: Tree,
+    catalog: Catalog,
+    request: MultiStageComponent,
+    selected: dict[str, str],
+    *,
+    verbose: bool,
 ) -> None:
-    request = resolver.request
     nodes: dict[str, Tree] = {}
     for stage in request.ancestors:
-        query = replace(request, final_stage=stage, constraints={})
-        view = StageResolver(resolver.catalog, query)
-        for ref, pins, reason in view.candidates():
+        for ref, pins, reason in catalog._stage_candidates(request, stage):
             if pins is None and verbose:
                 tree.add(Text(f"{ref}: {reason}"))
             if pins is None:

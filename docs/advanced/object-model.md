@@ -37,8 +37,9 @@ declares which inputs Route accepts. The project selects their versions.
 ## Tool contexts
 
 [`RecipeContext`](../../src/vectra/api/runtime/context.py) provides access to
-other components through `dependencies()`. `RtlContext` prepares RTL tool
-inputs. [`StageContext`](../../src/vectra/api/runtime/stage.py) also resolves
+other components through `dependencies()`.
+[`RtlContext`](../../src/vectra/api/runtime/rtl.py) prepares RTL tool inputs.
+[`StageContext`](../../src/vectra/api/runtime/stage.py) also resolves
 earlier stages of the current component and validates tool outputs.
 
 ```mermaid
@@ -60,6 +61,10 @@ classDiagram
     StubStage : physical
     StubStage : tcl_scripts
 ```
+
+`StageContext` uses the primary's part of the stage graph for `dependencies()`.
+A stage's private packages are available separately in `stage_dependencies`.
+An RTL primary also exposes macro dependencies reached through soft IP.
 
 The stub flow adds shared tool inputs in [`StubStage`](../../examples/stub-flow/src/vectra_stub_flow/common/stage.py).
 Each concrete stage implements `run()`. A flow can also extend `StageContext`
@@ -93,7 +98,7 @@ CPU Route. The stage can read `package.gds` from either wrapper.
 
 The [Route implementation](../../examples/stub-flow/src/vectra_stub_flow/be/stages.py)
 sets `RouteStage.recipe` to `RouteRecipe`. That recipe names two required input
-types and one result type.
+types and one result type. `BackendResultPackage.stage` supplies the stage key.
 
 ```mermaid
 classDiagram
@@ -121,6 +126,8 @@ classDiagram
     direction TB
     RecipeContext --> StagePlan : stage_plan
     StagePlan --> MultiStageComponent : components
+    StagePlan ..> Catalog : selects through
+    Catalog ..> StageResolver : creates per request
     StagePlan ..> StagePins : resolve_component()
     StagePlan ..> StageLock : freeze()
     StageLock --> LockedStages : components

@@ -249,7 +249,11 @@ def _publish_route(
             _check_local_stage(apps[team], home, command, recipe)
         if component == "soc" and command == "route":
             _check_incomplete_result(apps[team], home, recipe)
-        result = _call(apps[team], home, command, recipe, *flags)
+        with trace_operations() as trace:
+            result = _call(apps[team], home, command, recipe, *flags)
+        if flags:
+            graphs = [cmd for cmd in trace.commands if cmd[:2] == ("graph", "info")]
+            assert len(graphs) == 1, graphs
         coordinates = result["ref"]
         assert isinstance(coordinates, dict)
         ref = Ref.from_fields(**coordinates)
@@ -266,11 +270,9 @@ def _check_local_stage(app: Typer, home: Path, command: str, recipe: Path) -> No
     with trace_operations() as trace:
         result = _call(app, home, command, recipe)
     graph_resolutions = [args for args in trace.commands if args[:2] == ("graph", "info")]
+    assert len(graph_resolutions) == 1
     if command in ("synth", "route"):
-        assert len(graph_resolutions) == 2  # The stage's own inputs and its primary RTL.
         assert trace.source_clones == 0
-    elif command in ("scan-tcl", "dft-sim"):
-        assert len(graph_resolutions) == 1  # Only the stage's own inputs.
     assert result["stage"] == command
     outputs = result["outputs"]
     assert isinstance(outputs, dict) and outputs
@@ -1706,6 +1708,8 @@ def _check_pending_route(app: Typer, recipe: Path, home: Path) -> None:
     assert snapshot.components["demo-cpu"].stages["synth"] is not None
     tree = runner.invoke(app, [*args, "stages", "demo-cpu", *option])
     assert tree.exit_code == 0 and "route (unavailable in snapshot)" in tree.stdout
+    # Alternative routes remain visible even when the requested version is missing.
+    assert "route/3.2" in tree.stdout and "route/3.2 ✓" not in tree.stdout
     lint = [*args, "lint", "soc", *option]
     assert runner.invoke(app, lint).exit_code == 0
     blocked = runner.invoke(app, [*lint, "--physical"])

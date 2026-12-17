@@ -64,19 +64,13 @@ class StagePlan:
 
     def _refresh_component(self, catalog: Catalog, name: str) -> StageLock:
         """Replace one branch using the newest completed handoff for the same primary."""
-        from ..._internal.packages.selection import StageResolver
-
         if self.path is None or not self.path.exists():
             raise InvalidPackage("A component refresh requires an existing primary vectra.lock")
         if name not in self.components:
             raise InvalidPackage(f"Unknown component {name}")
         components = self.locked()
-        request = self.components[name]
-        resolver = StageResolver(catalog, request)
-        resolver.root.merge(components[name].pins())
-        selected = resolver.freeze(None, update=False)
-        if selected.stages[request.final_stage] is None:
-            raise InvalidPackage(f"No compatible {request.final_stage} for {name}. Lock unchanged")
+        resolver = catalog._stage_resolver(self.components[name])
+        selected = resolver.refresh(components[name])
         return StageLock(components={**components, name: selected})
 
     def freeze(
@@ -88,8 +82,6 @@ class StagePlan:
         component: str | None = None,
     ) -> StageLock:
         """Create, validate, fill gaps or explicitly reselect all components."""
-        from ..._internal.packages.selection import StageResolver
-
         if self.path is None:
             raise InvalidPackage("Only a primary recipe can create vectra.lock")
         if update and refresh:
@@ -101,7 +93,7 @@ class StagePlan:
         locked = {} if refresh else self.locked()
         return StageLock(
             components={
-                name: StageResolver(catalog, request).freeze(locked.get(name), update=update)
+                name: catalog._stage_resolver(request).freeze(locked.get(name), update=update)
                 for name, request in self.components.items()
             }
         )
