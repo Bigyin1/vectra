@@ -2,6 +2,16 @@
 
 [Project plan](plan.md) · [Experimental stub flow](stub-flow.md)
 
+## Where to start
+
+| Module | Responsibility |
+| --- | --- |
+| `vectra.api.recipes` | Declare primary packages, direct inputs and alternative stages with `one_of`. |
+| `vectra.api.runtime` | Access typed dependencies, run tools and validate outputs. |
+| `vectra.api.stages` | Select a compatible implementation and freeze its history. |
+| `vectra.api.rtl` and `vectra.api.slang` | Prepare RTL inputs and run explicit compilation checks. |
+| `vectra.tools.cli` | Register [reusable Typer commands](cli.md#register-the-commands-in-a-flow). |
+
 ## One component across repositories
 
 The full Conan name of a primary package identifies its component. Names such
@@ -15,7 +25,7 @@ as part of the name. The flow defines its own stage keys and package names.
 | `RtlRecipe` | A primary with `sources.yaml` and RTL inputs, soft IP by default |
 | `StageRecipe` | A result of a specific stage of one component |
 
-The stub flow groups its [hard macro recipes](../examples/stub-flow/src/vectra_stub_flow/hard_macro.py)
+The stub flow groups its [hard macro recipes](../examples/stub-flow/src/vectra_stub_flow/hard_macro/recipes.py)
 and stage identifiers under `HardMacro`. Its primary recipe extends
 `RtlRecipe` and sets `component_kind = ComponentKind.HARD_MACRO`.
 Hard macros and compiled memories declare one logical top across synthesis,
@@ -60,7 +70,8 @@ of files produced by local tools.
 
 ## Implementing a stage
 
-Use `vectra.api.runtime` to define a tool's input types and output roles.
+Declare input types on the recipe. Use `vectra.api.runtime` to define output
+roles and implement the tool.
 For example, this stage writes a list of the RTL files used for synthesis.
 
 ```python
@@ -106,7 +117,7 @@ class ManifestStage(StageContext):
 The project inherits `ManifestRecipe` and supplies `component` and
 `upstream = {"primary": "1.0"}`. Each entry in `inputs` is required. Use
 `one_of` to let a project choose exactly one input for a slot. The
-[stub flow](../examples/stub-flow/src/vectra_stub_flow/hard_macro.py) uses
+[stub flow](../examples/stub-flow/src/vectra_stub_flow/hard_macro/recipes.py) uses
 `inputs = (one_of(PrimaryRecipe, DftInsertionRecipe),)` for synthesis and
 `inputs = (SynthesisRecipe, ScanTclRecipe)` for Route.
 
@@ -132,6 +143,12 @@ dependency's primary recipe. Vectra uses those types from the Conan graph
 to derive the stage names, input alternatives and package coordinates.
 A verification stage that consumes the final result does not participate
 in its selection.
+
+For example, `context.stage_plan.components["demo-cpu"].graph` shows the
+possible direct inputs of each CPU stage.
+The selected history contains only the alternatives actually consumed.
+A flow that builds a graph outside its recipes can supply direct edges to
+`MultiStageComponent(graph=...)` and pass the resulting `StagePlan` to the CLI.
 
 Only the consuming primary declares version constraints in its `conanfile.py`.
 For example, the SoC can require a particular CPU DFT result while leaving
@@ -247,16 +264,15 @@ Functional simulation can import a hard macro or compiled memory's behavioral
 RTL model. For physical lint, the flow can exclude macro RTL branches and
 retrieve the corresponding Liberty and LEF views. Shared RTL still contributes
 files when reachable through another branch. Physical implementation can
-retrieve the same macros' GDS views. Use `RtlPackage.physical_dependencies()`
-to identify macro releases from Conan metadata and fetch the direct technology
-libraries together. Its first return value maps each primary reference to
-a `MacroInput` carrying the component kind and the resolved Conan package ID.
-Physical lint can read the same mapping from `SourceList.macro_inputs` when
-it requests `exclude_macros=True`.
+retrieve the same macros' GDS views. Use `context.dependencies(TechnologyLibrary)`
+for direct technology libraries. With `exclude_macros=True`,
+`SourceList.macro_inputs` maps each visible macro reference to its component
+kind and resolved Conan package ID.
 
 Each published hard macro uses its recorded logical top
-with the files selected for the requested mode. Lint uses the `default`
-target and accepts a top as a positional argument.
+with the files selected for the requested mode. The stub lint command requests
+`lint`, falls back to `default` when needed, and accepts a top as a positional
+argument.
 
 ```mermaid
 ---

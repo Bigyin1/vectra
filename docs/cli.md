@@ -212,9 +212,10 @@ without downloading binaries or checking out Git sources.
 
 ### Stage selection
 
-Register `add_stage_commands(app, plan_factory=...)` in a flow that selects
-downstream results. The factory receives the Typer context, catalog and recipe
-path and returns a `StagePlan`. [Example factory](../examples/stub-flow/src/vectra_stub_flow/selection.py).
+Register `add_stage_commands(app)` to use the RTL primary's stage plan.
+For a different component type or a custom selection policy, pass
+`plan_factory=` with a function that takes the Typer context, catalog and
+recipe path and returns a `StagePlan`.
 
 | Command | Behavior |
 | --- | --- |
@@ -326,6 +327,7 @@ from vectra.tools.cli import (
     LogLevelOption,
     RtlInitContext,
     add_slang_command,
+    add_stage_commands,
     add_init_rtl_project_command,
     add_lock_command,
     add_tree_command,
@@ -370,6 +372,7 @@ def setup_flow(project: RtlInitContext) -> None:
 add_init_rtl_project_command(app, post_init=setup_flow)
 add_lock_command(app)
 add_tree_command(app)
+add_stage_commands(app)
 add_slang_command(app, context_factory=build_context)
 app.add_typer(create_workspace_app(), name="workspace")
 ```
@@ -403,6 +406,30 @@ completion, or use `RtlTop` for the empty context.
 Use `RecipeOption` and `RtlTarget` from `vectra.tools.cli` to share these
 options in your commands. Create flow loggers with `vectra.get_logger(__name__)`
 to use the same CLI log level. The flow defines tool calls such as `lint` and `simulate`.
+
+### Use the same context in a custom command
+
+Use `rtl_command` to share catalog selection, configuration and error handling
+with built-in commands. The example uses the `build_context` function above.
+
+```python
+from vectra.tools.cli import RecipeOption, RtlTarget, rtl_command
+
+
+@app.command()
+def files(
+    ctx: typer.Context,
+    path: RecipeOption = Path("conanfile.py"),
+    target: RtlTarget = None,
+) -> None:
+    with rtl_command(ctx, path, build_context=build_context(ctx)) as rtl:
+        for file in rtl.sources(target=target).files:
+            typer.echo(file)
+```
+
+For a general recipe, `with recipe_command(ctx, path) as (catalog, recipe)`
+loads the recipe without resolving its dependencies. Both context managers
+use the catalog factory in `ctx.obj` and print command errors to stderr.
 
 ### Time a flow stage
 

@@ -100,10 +100,16 @@ flowchart LR
     memory -.->|Physical views| soc_be
 ```
 
-Every downstream stage inherits directly from
-[`StageContext`](flow-design.md#implementing-a-stage) in `vectra.api.runtime`.
+The RTL CLI passes an `RtlContext` to [RtlChecks](../examples/stub-flow/src/vectra_stub_flow/rtl/checks.py)
+for lint and simulation. BE and DFT keep explicit Typer commands and use
+[StageCommand](../examples/stub-flow/src/vectra_stub_flow/common/cli.py) to
+inspect inputs or run a stage. Each tool extends
+[StubStage](../examples/stub-flow/src/vectra_stub_flow/common/stage.py), which
+adds Tcl scripts, physical inputs and JSON receipts to Vectra's
+[`StageContext`](flow-design.md#implementing-a-stage).
+
 [Synthesis and routing](../examples/stub-flow/src/vectra_stub_flow/be/stages.py)
-each resolve [PhysicalInputs](../examples/stub-flow/src/vectra_stub_flow/physical.py)
+each resolve [PhysicalInputs](../examples/stub-flow/src/vectra_stub_flow/components/physical.py)
 once using the exact RTL revision selected by `upstream`. Both pass Liberty
 and LEF files from macros and technology libraries to their tools. Only Route
 passes GDS files. Each recipe declares the shared Tcl package as a private
