@@ -14,11 +14,12 @@ from conan.tools.scm import Git  # type: ignore[import-untyped]
 from ..._internal.conan.lockfile import validate_release_lockfile
 from ..._internal.log_sections import error_detail
 from ..._internal.packages.graph import Graph
-from ..._internal.publication.dependencies import pin_dependencies
+from ..._internal.publication.dependencies import pin_dependencies, upstream_history
 from ..._internal.publication.inputs import PackageInput, publication_for, require_publication
 from ..._internal.publication.release import publish
 from ..errors import InvalidPackage
 from ..records import JSON, ComponentKind, Record, Ref
+from ..stages import StagePins
 
 if TYPE_CHECKING:
     from ..catalog import Catalog
@@ -50,7 +51,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
     conan_data: dict[str, object] | None
 
     def set_version(self) -> None:
-        """Conan hook for sharing the upstream release version."""
+        """Default to the first upstream version when no stage version is supplied."""
         if self.version is None and self.upstream:
             self.version = self._upstream_refs[0].version
 
@@ -93,12 +94,21 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         )
         return (*self._upstream_refs, *additional)
 
+    def _validate_inputs(self, graph: Graph) -> None:
+        parents = {
+            name: graph.info(ref)
+            for name, ref in zip(self.upstream, self._upstream_refs, strict=True)
+        }
+        if any(parent.lineage for parent in parents.values()):
+            upstream_history(PackageInput(self._package_ref), parents, graph)
+
     def dependency_packages(self, catalog: Catalog) -> dict[Ref, Record]:
         """Resolve the locked graph and fetch artifacts only for direct inputs."""
         refs = self._references
         if not refs:
             return {}
         graph = self._resolve(catalog)
+        self._validate_inputs(graph)
         return {ref: graph.artifact(ref) for ref in refs}
 
     @property
@@ -106,7 +116,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         """The checked-in Conan lockfile alongside the recipe."""
         return Path(self.recipe_folder) / "conan.lock"
 
-    def publish(
+    def publish(  # noqa: PLR0913 - Separate named publication inputs.
         self,
         catalog: Catalog,
         *,
@@ -114,6 +124,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         payload: JSON = None,
         external_names: frozenset[str] = frozenset(),
         dependencies: tuple[Ref, ...] | None = None,
+        macro_selections: Mapping[str, StagePins] | None = None,
     ) -> Record:
         """Publish the declared files or the supplied outputs with their resolved inputs.
 
@@ -126,8 +137,9 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         validate_release_lockfile(self.lockfile)
         declared = self._references
         graph = self._resolve(catalog) if declared else None
+        record.macro_selections = macro_selections or {}
         record, requirements = pin_dependencies(
-            record, graph, declared, dependencies=dependencies, upstream_count=len(self.upstream)
+            record, graph, declared, dependencies=dependencies, upstream=tuple(self.upstream)
         )
         return publish(
             catalog,

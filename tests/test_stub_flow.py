@@ -890,7 +890,10 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
         "vlibs": [],
         "defines": ["SOC_SYN"],
     }
-    layouts = backend.macro_layouts(reader, sources.macros)
+    from vectra.api.stages import StageLock
+
+    branch = StageLock(components=dict(reader.info(soc["synth"]).macro_selections))
+    layouts = backend.macro_layouts(reader, sources.macros, branch)
     assert tuple(layout.ref for layout in layouts) == (cpu["route"], *sources.macros[1:])
     route = json.loads(backend.BackendResultPackage(reader.get(soc["route"])).gds.read_text())
     assert route["tool_inputs"]["macro_gds"] == [f"{name}.gds" for name in ("cpu", *_SRAM_NAMES)]
@@ -1009,6 +1012,7 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
         assert "demo.cpu.be.result" not in lockfile.read_text()
     _check_route_outputs(reader, cpu)
     _check_route_outputs(reader, soc)
+    _exercise_alternative_branch(stub_clis, sandbox, tools_home)
 
 
 @pytest.mark.conan_remote
@@ -1568,3 +1572,66 @@ def test_generation_logs_package_moves_before_running_tools(
     if level != "quiet":
         assert "`WIDTH is defined later" in result.stderr
         assert "cfg.sv#L1" in result.stderr
+
+
+def _publish_alternative(apps: dict[str, Typer], projects: Path, home: Path) -> None:
+    for team, command, folder in (
+        ("dft", "dft-rtl", "dft/dft-rtl-alt"),
+        ("be", "synth", "backend/synth-alt"),
+        ("dft", "scan-tcl", "dft/scan-tcl-alt"),
+        ("be", "route", "backend/route-alt"),
+    ):
+        recipe = projects / "cpu" / folder / "conanfile.py"
+        _commit_stage_lock(apps[team], home, recipe, team)
+        _call(apps[team], home, command, recipe, "--publish")
+
+
+def _exercise_alternative_branch(apps: dict[str, Typer], sandbox: Sandbox, home: Path) -> None:
+    from vectra.api.stages import StageLock
+
+    root = sandbox.root
+    recipe = sandbox.projects / "soc/rtl/conanfile.py"
+    config = root / "vectra.yaml"
+    config.write_text("{}")
+    args = ["--conan-home", str(home), "--config", str(config)]
+    lock = ["stage-lock", "--recipe", str(recipe)]
+    runner = CliRunner()
+    rtl = apps["rtl"]
+    with trace_operations() as trace:
+        result = runner.invoke(rtl, [*args, *lock])
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert trace.package_downloads == 0
+    path = root / "vectra.lock"
+    initial = StageLock.load(path)
+    assert initial.components["demo.cpu"].stages["route"].startswith("demo.cpu.be.result/1.0#")
+    _publish_alternative(apps, sandbox.projects, home)
+    result = runner.invoke(rtl, [*args, "stages", "demo.cpu", "--recipe", str(recipe)])
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert "route/1.0 ✓" in result.stdout and "route/3.2" in result.stdout
+    assert runner.invoke(rtl, [*args, *lock]).exit_code == 0
+    assert StageLock.load(path) == initial
+    result = runner.invoke(rtl, [*args, *lock, "--update"])
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert (
+        StageLock.load(path)
+        .components["demo.cpu"]
+        .stages["route"]
+        .startswith("demo.cpu.be.result/3.2#")
+    )
+    _check_inherited_choice(apps["be"], home, sandbox.projects, args)
+    config.write_text('stage_selection: {demo.cpu: {dft-rtl: "1.0"}}')
+    assert runner.invoke(rtl, [*args, *lock]).exit_code == 1
+    assert runner.invoke(rtl, [*args, *lock, "--update"]).exit_code == 0
+    assert StageLock.load(path) == initial
+
+
+def _check_inherited_choice(app: Typer, home: Path, projects: Path, args: list[str]) -> None:
+    runner = CliRunner()
+    route = projects / "soc/backend/route/conanfile.py"
+    stage = import_module("vectra_stub_flow.be.stages").RouteStage
+    with patch.object(stage, "run") as run:
+        blocked = runner.invoke(app, [*args, "route", str(route)])
+        run.assert_not_called()
+    assert blocked.exit_code == 1 and "Incompatible selections" in blocked.stderr, blocked.output
+    inherited = _call(app, home, "lint", route)
+    assert "demo.cpu.be.result/1.0#" in str(inherited["macros"])

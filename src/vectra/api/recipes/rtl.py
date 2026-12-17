@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from ..._internal.publication.inputs import PackageInput
 from ..._internal.rtl.model import RtlTarget
@@ -15,6 +15,10 @@ from ..errors import InvalidPackage
 from ..records import JSON, ComponentKind
 from .package import PackageRecipe
 
+if TYPE_CHECKING:
+    from ..catalog import Catalog
+    from ..records import Ref
+
 
 class RtlRecipe(PackageRecipe):
     """Publish a Git-backed RTL project with optional typed RTL metadata."""
@@ -22,6 +26,13 @@ class RtlRecipe(PackageRecipe):
     stage = "rtl"
     track_sources = True
     component_kind = ComponentKind.SOFT_IP
+
+    def macro_inputs(self, catalog: Catalog) -> dict[Ref, str]:
+        """Resolve the primary revision and package ID of each visible macro."""
+        from ..._internal.rtl.resolution.targets import macro_dependencies
+
+        graph = self._resolve(catalog)
+        return {ref: graph.package_id(ref) for ref in macro_dependencies(graph)}
 
     def source_variables_hook(self, _root: Path) -> Mapping[str, str]:
         """Provide path variable overrides for this component's source manifest.

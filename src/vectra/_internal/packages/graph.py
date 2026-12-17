@@ -127,6 +127,12 @@ class Graph:
             return self._native.native.root.conanfile
         return self._native.package(self.resolve_ref(ref))
 
+    def package_id(self, ref: Ref) -> str:
+        return self._package(ref).pref.package_id
+
+    def binary_ref(self, ref: Ref) -> str:
+        return self._native.binary_reference(self.resolve_ref(ref))
+
     def options(self, ref: Ref) -> dict[str, str]:
         """Read the selected configuration for the project or a dependency."""
         return resolved_options(self._package(ref))

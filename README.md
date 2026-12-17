@@ -6,9 +6,10 @@ publishes stage outputs for downstream teams.
 
 The RTL package sets the component version and points to a Git commit.
 A version of a soft IP or hard macro can have multiple RTL recipe revisions.
-DFT and backend teams can work in separate repositories and publish one result
-per stage and component version. Each result records the exact RTL revision
-it used. Conan fetches packages and resolves dependencies from lockfiles.
+Each flow defines its own downstream stages and teams. Multiple independently
+versioned results can share the same RTL revision and configuration. Use
+[stage selection](docs/flow-design.md#selecting-a-macro-implementation) to
+choose a compatible branch and freeze it in `vectra.lock`. Conan fetches packages and resolves dependencies from lockfiles.
 Your flow defines the stages, runs the EDA tools, and selects the
 artifacts to pass downstream.
 

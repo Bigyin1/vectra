@@ -1,6 +1,8 @@
 """Resolve a component's published results from its exact primary revision."""
 
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -16,6 +18,7 @@ from vectra._internal.publication import PackageInput
 from vectra.api.errors import Conflict, InvalidPackage, NotFound
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import ComponentKind, Ref
+from vectra.api.stages import StageLock, StagePins, StagePlan, StageRequest
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 
@@ -47,6 +50,7 @@ def _stage_recipe(
         "from vectra.api.recipes import PackageRecipe\n\n"
         "class Stage(PackageRecipe):\n"
         f"    name = {ref.package_name!r}\n"
+        f"    version = {ref.version!r}\n"
         f"    upstream = {upstream_refs!r}\n"
         f"    requires_packages = {dependencies!r}\n"
         "    artifacts = {'stage.txt': 'stage.txt'}\n"
@@ -177,6 +181,19 @@ def test_upstream_stages_share_one_primary_despite_other_component_dependencies(
 
     assert result.ref == route.ref
     assert result.primary_ref == main.ref
+    assert result.lineage
+    assert set(result.lineage.stages) == {"synth", "scan"}
+    incompatible = _stage_recipe(
+        env, "alternate", Ref("demo.cpu.be.netlist/1.1"), upstream={"rtl": main.ref}
+    ).publish(env.catalog)
+    with pytest.raises(Conflict, match="synth"):
+        result.lineage.merge(
+            StagePins(
+                primary=str(main.ref),
+                package_id=result.lineage.package_id,
+                stages={"synth": str(incompatible.binary_ref)},
+            )
+        )
     assert result.component_kind is ComponentKind.HARD_MACRO
     assert consumer.info(main.ref).primary_ref == main.ref
     with pytest.raises(NotFound):
@@ -255,6 +272,12 @@ def test_reader_rejects_ambiguous_results_already_in_registry(env: Sandbox) -> N
         reader.get_result(main.ref, _NETLIST)
     assert trace.package_downloads == 0
     assert reader.get_result(main.ref, first.ref).files["stage.txt"].read_text() == "synth"
+    assert first.lineage
+    request = StageRequest(
+        main.ref, first.lineage.package_id, "synth", {"synth": _NETLIST.package_name}
+    )
+    with pytest.raises(InvalidPackage, match="Multiple published recipe revisions"):
+        reader.resolve_stages(request)
 
 
 @pytest.mark.parametrize("mix_inputs", [False, True])
@@ -369,6 +392,7 @@ def test_external_result_verifies_binary_identity_without_fetching_archive(env: 
         result = env.new_catalog().get_result(primary.ref, result_ref)
     assert result.files == {"gds": layout}
     assert result.binary_ref is not None
+    assert env.catalog.get(result.binary_ref).files == result.files
     assert trace.package_downloads == 0
 
 
@@ -384,3 +408,145 @@ def test_direct_lookup_rejects_multiple_binaries_for_one_recipe(env: Sandbox) ->
     assert first.binary_ref != second.binary_ref
     with pytest.raises(Conflict, match="Multiple published binaries"):
         env.new_catalog().get_result(primary.ref, _NETLIST)
+
+
+def test_flow_specific_stages_and_immutable_history(env: Sandbox) -> None:
+    rtl = env.publish(PackageInput(_CPU, component_kind=ComponentKind.HARD_MACRO))
+    prep = Ref("demo.cpu.verification.instrument/2.0")
+    first = _stage_recipe(env, "prep", prep, upstream={"rtl": rtl.ref}).publish(env.catalog)
+    assert first.lineage is not None
+    request = StageRequest(
+        rtl.ref,
+        first.lineage.package_id,
+        "prove",
+        {"instrument": prep.package_name, "prove": "demo.cpu.formal.proof"},
+    )
+    for version in ("1.9", "1.10"):
+        proof = Ref(f"demo.cpu.formal.proof/{version}")
+        _stage_recipe(env, version, proof, upstream={"instrument": first.ref}).publish(env.catalog)
+    reader = env.new_catalog()
+    with trace_operations() as search:
+        pins = reader.resolve_stages(request)
+    assert pins.stages["prove"].startswith("demo.cpu.formal.proof/1.10#")
+    assert search.package_downloads == 0 and search.recipe_downloads == 1
+    assert pins.result(reader, "instrument").ref == first.ref
+    _check_pins(env, request, pins)
+    newer = _stage_recipe(
+        env, "prep2", Ref("demo.cpu.verification.instrument/2.1"), upstream={"rtl": rtl.ref}
+    ).publish(env.catalog)
+    assert reader.resolve_stages(request) == pins
+    with pytest.raises(NotFound, match="No compatible"):
+        reader.resolve_stages(replace(request, constraints={"instrument": newer.ref.version}))
+    with pytest.raises(Conflict, match="instrument"):
+        reader.resolve_stages(replace(request, constraints={"instrument": "2.1", "prove": "1.10"}))
+
+
+def _check_pins(env: Sandbox, request: StageRequest, pins: StagePins) -> None:
+    reader = env.new_catalog()
+    plan = StagePlan({"demo.cpu": request}, env.root / "vectra.lock")
+    StageLock(components={"demo.cpu": pins}).save(plan.path)
+    with trace_operations() as trace:
+        result = plan.resolve(reader)
+    assert trace.package_downloads == 0 and trace.source_clones == 0
+    assert trace.recipe_downloads == 1
+    assert result.components["demo.cpu"] == pins
+    broken = {**pins.stages, "instrument": pins.stages["instrument"].rsplit("#", 1)[0] + "#bad"}
+    with pytest.raises(NotFound, match="Missing published binary"):
+        reader.resolve_stages(request, lock=pins.model_copy(update={"stages": broken}))
+    assert pins.result(reader, "prove").files["stage.txt"].read_text() == "1.10"
+    with pytest.raises(Conflict, match="primary configurations"):
+        reader.resolve_stages(replace(request, package_id="abcdef"), lock=pins)
+    with pytest.raises(NotFound, match="No compatible"):
+        reader.resolve_stages(replace(request, package_id="abcdef"))
+    with pytest.raises(Conflict, match="Incomplete"):
+        reader.resolve_stages(
+            request, lock=pins.model_copy(update={"stages": {"prove": pins.stages["prove"]}})
+        )
+    with pytest.raises(Conflict, match="Macro set differs"):
+        replace(plan, requests={}).resolve(reader)
+    with pytest.raises(InvalidPackage, match="Unknown stages"):
+        replace(request, requested="oops")
+    with pytest.raises(InvalidPackage, match="Missing stage"):
+        pins.result(reader, "oops")
+    old = reader.resolve_stages(
+        replace(request, requested="instrument", constraints={"prove": "1.9"})
+    )
+    assert old.stages["prove"].startswith("demo.cpu.formal.proof/1.9#")
+
+
+@pytest.mark.parametrize("text", ["{}", "version: 9", "version: 1\ncomponents: {}\ncomponents: {}"])
+def test_corrupt_lock_is_not_ignored(tmp_path: Path, text: str) -> None:
+    path = tmp_path / "vectra.lock"
+    path.write_text(text)
+    with pytest.raises(InvalidPackage, match="Invalid stage lock"):
+        StageLock.load(path)
+
+
+def test_matching_versions_require_explicit_selection(env: Sandbox) -> None:
+    rtl = env.publish(PackageInput(_CPU, component_kind=ComponentKind.HARD_MACRO))
+    releases = []
+    for version in ("1.0", "1.0.0"):
+        ref = Ref(f"demo.cpu.be.netlist/{version}")
+        stage = _stage_recipe(env, version, ref, upstream={"rtl": rtl.ref}).publish(env.catalog)
+        releases.append(stage.ref.without_revision())
+    assert stage.lineage
+    request = StageRequest(
+        rtl.ref, stage.lineage.package_id, "netlist", {"netlist": ref.package_name}
+    )
+    # conan_server deduplicates equivalent versions during wildcard search.
+    # Supply both published references as a registry with distinct spellings would.
+    with (
+        patch("vectra._internal.packages.selection.StageResolver.versions", releases),
+        pytest.raises(Conflict, match="Specify an exact version"),
+    ):
+        env.catalog.resolve_stages(request)
+    pins = env.catalog.resolve_stages(replace(request, constraints={"netlist": "1.0.0"}))
+    assert pins.stages["netlist"].startswith(f"{ref}#")
+
+
+def test_option_specific_histories(env: Sandbox) -> None:
+    root = env.root / "configurable"
+    root.mkdir(parents=True)
+    path = root / "conanfile.py"
+    path.write_text("""from vectra.api.recipes import PackageRecipe
+from vectra.api.records import ComponentKind
+
+class CPU(PackageRecipe):
+    component_kind=ComponentKind.HARD_MACRO
+    name="demo.cpu"
+    version="1.0"
+    options={"width":["32","64"]}
+    default_options={"width":"32"}
+""")
+    recipe = locked_recipe(env.catalog, path)
+    profile = env.catalog._client.home / "profiles/default"
+    default = profile.read_text()
+    requests = []
+    for width in ("32", "64"):
+        profile.write_text(default + f"\n[options]\ndemo.cpu/*:width={width}\n")
+        rtl = recipe.publish(env.catalog)
+        result = Ref(f"demo.cpu.impl.output/1.{width}")
+        record = _stage_recipe(env, width, result, upstream={"rtl": rtl.ref}).publish(env.catalog)
+        assert record.lineage
+        requests.append(
+            StageRequest(rtl.ref, record.lineage.package_id, "impl", {"impl": result.package_name})
+        )
+    assert requests[0].primary == requests[1].primary
+    assert requests[0].package_id != requests[1].package_id
+    for request, width in zip(requests, ("32", "64"), strict=True):
+        selection = env.new_catalog().resolve_stages(request)
+        assert selection.stages["impl"].startswith(f"demo.cpu.impl.output/1.{width}#")
+
+
+def test_publish_rejects_mismatched_child_configuration(env: Sandbox) -> None:
+    cpu = env.publish(PackageInput(_CPU, component_kind=ComponentKind.HARD_MACRO))
+    soc = env.publish(
+        PackageInput(Ref("demo.soc/1.0"), component_kind=ComponentKind.HARD_MACRO),
+        dependencies=(cpu.ref,),
+    )
+    synth = _stage_recipe(
+        env, "soc-synth", Ref("demo.soc.be.netlist/1.0"), upstream={"rtl": soc.ref}
+    )
+    wrong = StagePins(primary=str(cpu.ref), package_id="abcdef", stages={})
+    with pytest.raises(InvalidPackage, match=r"demo\.cpu disagrees with the Conan graph"):
+        synth.publish(env.catalog, macro_selections={"demo.cpu": wrong})

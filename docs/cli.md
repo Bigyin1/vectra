@@ -210,6 +210,24 @@ active editables. `tree` and `slang` use the existing lockfile and respect
 active editables. `tree` shows resolved options such as `demo.cells/1.0 [tracks=9]`
 without downloading binaries or checking out Git sources.
 
+### Macro branches
+
+Register `add_stage_commands(app, plan_factory=...)` in a flow that selects
+downstream results. The factory receives the Typer context, catalog and recipe
+path and returns a `StagePlan`. [Example factory](../examples/stub-flow/src/vectra_stub_flow/selection.py).
+
+| Command | Behavior |
+| --- | --- |
+| `stages COMPONENT [--verbose]` | Show published histories, mark selected results and optionally include binary references and rejection reasons. |
+| `stage-lock` | Create or validate `vectra.lock` for all selected child macros. |
+| `stage-lock --update` | Recompute the choices and replace the file after successful resolution. |
+
+Both commands take `--recipe FILE`. The lock lives beside `--config FILE`
+or in the working directory by default. Normal runs leave the file untouched.
+Missing results, changed RTL configurations and incompatible constraints
+invalidate a lock. Review the [branch selection rules](flow-design.md#selecting-a-macro-implementation)
+before refreshing. The regular `lock` command manages `conan.lock` independently.
+
 ### Check RTL inputs
 
 ```sh

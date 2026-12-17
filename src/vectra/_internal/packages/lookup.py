@@ -70,6 +70,13 @@ class StoredPackage:
                 f"{self.ref} does not belong to {primary_ref} "
                 f"(published primary: {recipe.record.primary_ref})"
             )
+        binary = self.binary(recipe)
+        if not recipe.record._packaged_names:
+            return recipe.record._with_contents(binary_ref=binary)
+        return recipe.artifact(self._client.download_binary(binary), binary)
+
+    def binary(self, recipe: StoredRecipe) -> str:
+        """Select a published binary without retrieving the archive."""
         package_id = "*"
         if recipe.data.get("configurable"):
             graph = ResolvedConanGraph(self._client.graph(requires=(recipe.reference,)))
@@ -80,7 +87,4 @@ class StoredPackage:
             raise NotFound(f"No published binary for {self.ref}")
         if len(binaries) != 1:
             raise Conflict(f"Multiple published binaries for {self.ref}")
-        (binary,) = binaries
-        if not recipe.record._packaged_names:
-            return recipe.record._with_contents(binary_ref=binary)
-        return recipe.artifact(self._client.download_binary(binary), binary)
+        return binaries[0]

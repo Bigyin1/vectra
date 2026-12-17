@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -18,6 +18,7 @@ from ...api.records import (
     _validate_external_files,
     _validate_lineage,
 )
+from ...api.stages import StagePins, stage_metadata
 from ..packages.recipe import _validate_packaged_name
 
 if TYPE_CHECKING:
@@ -35,6 +36,8 @@ class PackageInput:
     external_names: frozenset[str] = frozenset()
     component_kind: ComponentKind | None = None
     primary_ref: Ref | None = None
+    lineage: StagePins | None = None
+    macro_selections: Mapping[str, StagePins] = field(default_factory=dict)
 
     @property
     def _packaged_files(self) -> dict[str, Path]:
@@ -52,6 +55,7 @@ class PackageInput:
             value["component_kind"] = self.component_kind.value
         if self.primary_ref is not None:
             value["primary_ref"] = str(self.primary_ref)
+        value.update(stage_metadata(self.lineage, self.macro_selections))
         if packaged:
             value["files"] = tuple(sorted(packaged))
         if external:

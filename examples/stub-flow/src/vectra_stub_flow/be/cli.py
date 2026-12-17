@@ -6,7 +6,7 @@ import json
 
 import typer
 
-from .._cli import Publish, RecipePath, execute_stage, recipe_command, team_app
+from .._cli import Publish, RecipePath, execute_stage, recipe_command, settings, team_app
 from ..packages import StageName
 from ..runtime import lint_stage
 from .stages import RouteStage, SynthesisStage
@@ -30,5 +30,5 @@ def route(ctx: typer.Context, path: RecipePath, *, publish: Publish = False) -> 
 def lint(ctx: typer.Context, path: RecipePath) -> None:
     """Check the inputs of a backend stage."""
     with recipe_command(ctx, path) as (catalog, recipe):
-        metadata = lint_stage(catalog, recipe, SynthesisStage, RouteStage)
+        metadata = lint_stage(catalog, recipe, SynthesisStage, RouteStage, settings=settings(ctx))
         typer.echo(json.dumps(metadata))

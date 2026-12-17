@@ -4,7 +4,8 @@ from pathlib import Path
 from typing import TypeAlias
 
 from vectra.api.catalog import Catalog
-from vectra.api.records import ComponentKind, Ref
+from vectra.api.records import Ref
+from vectra.api.stages import StageLock
 
 from ..packages import CompiledMemoryPackage, OutputKind, StageName, ToolPackage
 
@@ -66,15 +67,15 @@ class BackendResultPackage(ToolPackage):
 MacroLayout: TypeAlias = BackendResultPackage | CompiledMemoryPackage
 
 
-def macro_layouts(catalog: Catalog, macros: tuple[Ref, ...]) -> tuple[MacroLayout, ...]:
-    """Get each macro's physical package using this flow's stage coordinates."""
+def macro_layouts(
+    catalog: Catalog, macros: tuple[Ref, ...], lock: StageLock
+) -> tuple[MacroLayout, ...]:
+    """Collect layouts from the chosen branch or directly from compiled memories."""
     layouts: list[MacroLayout] = []
     for primary in macros:
-        if catalog.info(primary).component_kind is ComponentKind.COMPILED_MEMORY:
+        if primary.team is not None:
             layouts.append(CompiledMemoryPackage(catalog.get_result(primary, primary)))
         else:
-            result = StageName.ROUTE.ref(
-                primary.namespace, primary.component, version=primary.version
-            )
-            layouts.append(BackendResultPackage(catalog.get_result(primary, result)))
+            selection = lock.components[primary.package_name]
+            layouts.append(BackendResultPackage(selection.result(catalog, StageName.ROUTE)))
     return tuple(layouts)

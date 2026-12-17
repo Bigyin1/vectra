@@ -155,6 +155,7 @@ class SourceList:
     incdirs: tuple[Path, ...] = ()
     defines: tuple[str, ...] = ()
     macros: tuple[Ref, ...] = ()
+    macro_package_ids: Mapping[Ref, str] = field(default_factory=frozendict, kw_only=True)
     tops: tuple[str, ...] = ()
     package_files: tuple[Path, ...] = ()
     vlibs: tuple[Path, ...] = ()

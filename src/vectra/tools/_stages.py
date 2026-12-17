@@ -1,0 +1,90 @@
+"""Flow-configured branch inspection and explicit lock creation."""
+
+from collections.abc import Callable
+from dataclasses import replace
+from pathlib import Path
+
+import typer
+from rich.console import Console
+from rich.text import Text
+from rich.tree import Tree
+
+from .._internal.packages.selection import StageResolver
+from ..api.catalog import Catalog
+from ..api.errors import InvalidPackage, NotFound
+from ..api.stages import StagePlan
+from ._options import RecipeOption, catalog_for_context, command_errors
+
+
+def _tree(catalog: Catalog, plan: StagePlan, component: str, *, verbose: bool) -> Tree:
+    request = plan.requests.get(component)
+    if request is None:
+        raise InvalidPackage(f"Unknown hard macro {component}")
+    resolver = StageResolver(catalog, request)
+    lock = plan.pins().get(component)
+    tree = Tree(Text(str(request.primary)))
+    try:
+        selected = resolver.resolve(lock).stages
+    except NotFound:
+        if lock is not None:
+            raise
+        selected = {}
+    _branches(tree, resolver, selected, verbose=verbose)
+    if not selected:
+        tree.add(Text(f"No compatible {request.requested}"))
+    return tree
+
+
+def _branches(
+    tree: Tree, resolver: StageResolver, selected: dict[str, str], *, verbose: bool
+) -> None:
+    request = resolver.request
+    nodes: dict[str, Tree] = {}
+    for stage in request.packages:
+        query = replace(request, requested=stage, constraints={})
+        view = resolver if stage == resolver.stage else StageResolver(resolver.catalog, query)
+        for ref, pins, reason in view.candidates():
+            if pins is None and verbose:
+                tree.add(Text(f"{ref}: {reason}"))
+            if pins is None:
+                continue
+            parents = (pins.stages.get(key, "") for key in reversed(tuple(request.packages)))
+            parent = next((nodes[key] for key in parents if key in nodes), tree)
+            binary = pins.stages[stage]
+            label = binary if verbose else f"{stage}/{ref.version}"
+            mark = " ✓" if selected.get(stage) == binary else ""
+            nodes[binary] = parent.add(Text(label + mark))
+
+
+def add_stage_commands(
+    app: typer.Typer,
+    *,
+    plan_factory: Callable[[typer.Context, Catalog, Path], StagePlan],
+    catalog_factory: Callable[[typer.Context], Catalog] = catalog_for_context,
+) -> None:
+    """Register stage-lock and stages using the flow's own component mapping."""
+
+    @app.command()
+    def stage_lock(
+        ctx: typer.Context, *, path: RecipeOption = Path("conanfile.py"), update: bool = False
+    ) -> None:
+        """Freeze macro results. Use --update to refresh an existing selection."""
+        with command_errors():
+            catalog = catalog_factory(ctx)
+            plan = plan_factory(ctx, catalog, path)
+            plan.resolve(catalog, update=update).save(plan.path)
+            typer.echo(plan.path)
+
+    @app.command()
+    def stages(
+        ctx: typer.Context,
+        component: str,
+        *,
+        path: RecipeOption = Path("conanfile.py"),
+        verbose: bool = False,
+    ) -> None:
+        """Inspect published stage histories and the selected branch."""
+        with command_errors():
+            catalog = catalog_factory(ctx)
+            plan = plan_factory(ctx, catalog, path)
+            Console().print(_tree(catalog, plan, component, verbose=verbose), soft_wrap=True)

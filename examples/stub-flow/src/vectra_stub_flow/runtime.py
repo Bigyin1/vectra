@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
@@ -13,10 +13,12 @@ from typing import ClassVar, TypeAlias, TypeVar
 
 from vectra import get_logger, timed
 from vectra.api.catalog import Catalog
+from vectra.api.config import VectraConfig
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import JSON, Record, Ref
 from vectra.api.rtl import RtlPackage
+from vectra.api.stages import StagePins
 
 from .packages import OutputKind, StageName, ToolPackage
 
@@ -36,6 +38,12 @@ def _package_stage(package_type: type[PackageT]) -> StageName:
 
 
 @dataclass(frozen=True)
+class StageSettings:
+    config: VectraConfig = field(default_factory=VectraConfig)
+    path: Path = Path("vectra.lock")
+
+
+@dataclass(frozen=True)
 class StageContext(ABC):
     """Declare one stage and hold its resolved inputs during execution."""
 
@@ -47,6 +55,11 @@ class StageContext(ABC):
     upstream: Mapping[StageName, InputPackage]
     stage_dependencies: tuple[Record, ...]
     lockfile: Path
+    settings: StageSettings = field(default_factory=StageSettings, kw_only=True)
+
+    @property
+    def macro_selections(self) -> Mapping[str, StagePins]:
+        return {}
 
     def upstream_package(self, package_type: type[PackageT]) -> PackageT:
         """Return the upstream package as the requested typed wrapper."""
@@ -126,7 +139,9 @@ class StageContext(ABC):
 StageT = TypeVar("StageT", bound=StageContext)
 
 
-def _stage_context(catalog: Catalog, recipe: PackageRecipe, stage: type[StageT]) -> StageT:
+def _stage_context(
+    catalog: Catalog, recipe: PackageRecipe, stage: type[StageT], settings: StageSettings
+) -> StageT:
     parents = {_package_stage(parent): parent for parent in stage.parents}
     if recipe.upstream.keys() != parents.keys():
         expected = tuple(name.value for name in parents)
@@ -146,7 +161,7 @@ def _stage_context(catalog: Catalog, recipe: PackageRecipe, stage: type[StageT])
     if len(roots) != 1:
         raise InvalidPackage("Stage inputs come from different RTL releases")
     own_inputs = tuple(dependencies[Ref(value)] for value in recipe.requires_packages)
-    return stage(catalog, roots.pop(), packages, own_inputs, recipe.lockfile)
+    return stage(catalog, roots.pop(), packages, own_inputs, recipe.lockfile, settings=settings)
 
 
 def input_summary(ref: Ref, file_names: Iterable[str]) -> dict[str, JSON]:
@@ -165,13 +180,16 @@ def run_stage(
     stage: type[StageContext],
     *,
     publish: bool = False,
+    settings: StageSettings | None = None,
 ) -> dict[str, JSON]:
     """Run a stage and keep its files locally, or publish its result on request."""
     expected = stage.result.stage.value
     actual = _recipe_stage(recipe)
     if actual != expected:
         raise InvalidPackage(f"Expected stage {expected!r}, got {actual!r}")
-    context = _stage_context(catalog, recipe, stage)
+    context = _stage_context(catalog, recipe, stage, settings or StageSettings())
+    for name, pins in context.macro_selections.items():
+        log.info("Resolved physical inputs for %s: %s", name, pins.stages)
     if publish:
         return _publish_stage(recipe, context).to_dict()
 
@@ -218,15 +236,19 @@ def _publish_stage(recipe: PackageRecipe, context: StageContext) -> Record:
             payload={"outputs": roles},
             external_names=external_names,
             dependencies=requirements,
+            macro_selections=context.macro_selections,
         )
 
 
 def lint_stage(
-    catalog: Catalog, recipe: PackageRecipe, *stages: type[StageContext]
+    catalog: Catalog,
+    recipe: PackageRecipe,
+    *stages: type[StageContext],
+    settings: StageSettings | None = None,
 ) -> dict[str, JSON]:
     """Describe inputs of the recipe if its stage is supported by the caller."""
     name = _recipe_stage(recipe)
     for stage in stages:
         if name == stage.result.stage.value:
-            return _stage_context(catalog, recipe, stage)._metadata
+            return _stage_context(catalog, recipe, stage, settings or StageSettings())._metadata
     raise InvalidPackage(f"Stage {name!r} is not available in this CLI")

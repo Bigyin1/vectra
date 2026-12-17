@@ -113,8 +113,8 @@ class RtlPackage:
         *,
         lockfile: Path | None = None,
         include_technology: bool = True,
-    ) -> tuple[tuple[Ref, ...], tuple[Record, ...]]:
-        """Resolve macro references and optionally fetch direct technology libraries.
+    ) -> tuple[dict[Ref, str], tuple[Record, ...]]:
+        """Map macro references to Conan package IDs and optionally fetch technology libraries.
 
         Macros are identified from metadata. The flow selects their physical
         results separately using the macro references and its stage coordinates.
@@ -128,7 +128,7 @@ class RtlPackage:
             for record in graph.dependencies()
             if include_technology and record.component_kind is ComponentKind.TECHLIB
         )
-        return macro_dependencies(graph), libraries
+        return {ref: graph.package_id(ref) for ref in macro_dependencies(graph)}, libraries
 
 
 def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.

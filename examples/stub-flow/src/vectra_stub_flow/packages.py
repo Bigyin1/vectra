@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, ClassVar, TypeVar
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import ComponentKind, Record, Ref
 from vectra.api.rtl import RtlPackage
+from vectra.api.stages import StagePins
 
 if TYPE_CHECKING:
     from vectra.api.catalog import Catalog
@@ -82,6 +83,10 @@ class ToolPackage:
         if not isinstance(outputs, Mapping):
             raise InvalidPackage(f"{record.ref} has invalid output metadata")
         self._outputs = outputs
+
+    @property
+    def macro_selections(self) -> Mapping[str, StagePins]:
+        return self._record.macro_selections
 
     @property
     def ref(self) -> Ref:

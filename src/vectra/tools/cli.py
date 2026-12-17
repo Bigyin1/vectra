@@ -22,9 +22,11 @@ from ._options import (
     RecipeOption,
     catalog_for_context,
     command_errors,
+    stage_lock_path,
     vectra_config,
 )
 from ._slang import run_check
+from ._stages import add_stage_commands
 from ._tree import dependency_tree
 from ._workspace import create_workspace_app
 
@@ -170,8 +172,10 @@ __all__ = [
     "add_init_rtl_project_command",
     "add_lock_command",
     "add_slang_command",
+    "add_stage_commands",
     "add_tree_command",
     "create_workspace_app",
     "rtl_top_argument",
+    "stage_lock_path",
     "vectra_config",
 ]

@@ -70,7 +70,11 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     )
     if sources.tops:
         log.info("Selected RTL tops: %s", ", ".join(sources.tops))
-    return sources
+    return (
+        replace(sources, macro_package_ids={ref: graph.package_id(ref) for ref in macros})
+        if exclude_macros
+        else sources
+    )
 
 
 def _resolve_components(

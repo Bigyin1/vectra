@@ -15,14 +15,17 @@ from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.recipes import PackageRecipe
 from vectra.tools.cli import (
+    ConfigOption,
     LogFileOption,
     LogLevelOption,
     add_lock_command,
     add_tree_command,
     create_workspace_app,
+    stage_lock_path,
+    vectra_config,
 )
 
-from .runtime import StageContext, run_stage
+from .runtime import StageContext, StageSettings, run_stage
 
 RecipePath = Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)]
 Publish = Annotated[bool, typer.Option("--publish", help="Publish the resulting Conan package.")]
@@ -35,6 +38,7 @@ def configure_team(
     remote: str | None = None,
     _log_level: LogLevelOption = None,
     _log_file: LogFileOption = None,
+    _config: ConfigOption = None,
 ) -> None:
     """Keep the catalog lazy so help and completion can run without Conan."""
     ctx.obj = partial(Catalog, conan_home, remote=remote)
@@ -64,9 +68,15 @@ def recipe_command(ctx: typer.Context, path: Path) -> Iterator[tuple[Catalog, Pa
         yield catalog, catalog.read_recipe(path)
 
 
+def settings(ctx: typer.Context) -> StageSettings:
+    return StageSettings(vectra_config(ctx), stage_lock_path(ctx))
+
+
 def execute_stage(
     ctx: typer.Context, path: Path, stage: type[StageContext], *, publish: bool
 ) -> None:
     """Run a tool stage using the command's selected recipe and Conan home."""
     with recipe_command(ctx, path) as (catalog, recipe):
-        typer.echo(json.dumps(run_stage(catalog, recipe, stage, publish=publish)))
+        typer.echo(
+            json.dumps(run_stage(catalog, recipe, stage, publish=publish, settings=settings(ctx)))
+        )

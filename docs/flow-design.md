@@ -2,7 +2,7 @@
 
 [Project plan](plan.md) · [Experimental stub flow](stub-flow.md)
 
-## One component release across repositories
+## One component across repositories
 
 Start with an `RtlRecipe` in the primary component's `conanfile.py`. Set
 `component_kind` there. In `sources.yaml`, declare `tops` within the targets
@@ -14,9 +14,64 @@ stage results the tool consumes in `upstream`.
 
 A version of a soft IP or hard macro can have several RTL recipe revisions.
 Version-only catalog lookups of these RTL packages select Conan's latest
-revision. Existing lockfiles retain their exact revisions. DFT and backend
-publish one result per stage and component version, with the exact RTL
-revision recorded as its primary package, including through intermediate stages.
+revision. Existing lockfiles retain their exact revisions. A stage can set
+its own `version` or inherit the first upstream version. A different result
+requires a new version of that stage. Every stage records the primary RTL
+revision, its Conan package ID and the exact binary references of all earlier
+stages. Private dependencies stay in the Conan graph.
+
+## Selecting a macro implementation
+
+The consumer already depends on the RTL package. To select a physical result
+for it, a flow supplies the desired stage and its own mapping from stage keys
+to Conan package names. RTL is the starting point. The flow defines the teams,
+the number of stages and which inputs each stage uses. Use consistent stage keys
+in `upstream`, the producer's `stage` field and the mapping.
+
+```python
+from vectra.api.stages import StageRequest
+
+# The SoC recipe and its conan.lock select the CPU revision and options.
+inputs = soc_recipe.macro_inputs(catalog)
+cpu = next(ref for ref in inputs if ref.package_name == "demo.cpu")
+request = StageRequest(
+    primary=cpu,
+    package_id=inputs[cpu],
+    requested="route",
+    packages={
+        "dft-rtl": "demo.cpu.dft.output",
+        "synth": "demo.cpu.be.netlist",
+        "scan-tcl": "demo.cpu.dft.scan",
+        "route": "demo.cpu.be.result",
+    },
+    constraints={"dft-rtl": "1.1"},
+)
+pins = catalog.resolve_stages(request)
+layout = pins.result(catalog, "route")
+```
+
+An explicit result also selects its predecessors. Multiple constraints must
+agree on every shared predecessor. For example, a scan script and a netlist
+must refer to the same synthesis result. To detect incompatible inputs early,
+call `recipe.dependency_packages(catalog)` before launching the tool.
+
+Without a lock, Vectra looks for the highest compatible version of the
+**requested stage** using Conan version order. A newer unfinished branch
+does not displace a ready result. An explicit constraint on the unfinished
+branch makes the request fail. Registry searches read recipe metadata and
+binary references. Fetching a result downloads just its own packaged files.
+When the registry returns two equivalent version spellings, Vectra requires
+an exact choice. Some registries collapse equivalent spellings in search.
+Use consistent version numbering, for example `1.0.0` throughout a project.
+
+`StagePlan` groups requests by component and reads `vectra.lock`. Pass the
+resulting `StageLock.components` to `recipe.publish(..., macro_selections=...)`
+when a stage consumes physical views. Later stages inherit the choices
+from published inputs. An incompatible local selection fails before tool
+execution. Existing downstream packages without lineage need to be published
+under new stage versions for this resolver.
+
+[Try the two CPU implementations](stub-flow.md#two-cpu-implementations).
 
 ## Shared dependencies and stage inputs
 
@@ -40,8 +95,7 @@ Use `Catalog.get_result(primary_ref, result_ref)` to read a stage result with
 its lineage verified. Pass the exact primary recipe reference and the
 coordinates of the stage package. An RTL revision published later under the
 same version cannot use an earlier revision's DFT or backend results.
-Release a new component version to publish a replacement for an already released
-downstream stage. Compiled memory can supply its physical
+Release a new stage version to replace a published result. Compiled memory can supply its physical
 views from its own primary package. Use `conan list` to browse the registry.
 
 ## Tool inputs from the same component graph

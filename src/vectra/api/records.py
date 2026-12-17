@@ -7,12 +7,15 @@ from collections.abc import Iterable, Mapping
 from copy import copy
 from enum import Enum
 from pathlib import Path
-from typing import TypeAlias
+from typing import TYPE_CHECKING, TypeAlias
 
 from frozendict import deepfreeze, frozendict
 
 from .._internal.packages.references import Ref
 from .errors import InvalidPackage
+
+if TYPE_CHECKING:
+    from .stages import StagePins
 
 JSON: TypeAlias = (
     bool | int | float | str | Mapping[str, "JSON"] | list["JSON"] | tuple["JSON", ...] | None
@@ -47,8 +50,7 @@ def _validate_lineage(
     if (
         ref.type is None
         or ref.package_name == primary_ref.package_name
-        or (ref.namespace, ref.component, ref.version)
-        != (primary_ref.namespace, primary_ref.component, primary_ref.version)
+        or (ref.namespace, ref.component) != (primary_ref.namespace, primary_ref.component)
     ):
         raise InvalidPackage(
             f"Result {ref} requires distinct typed coordinates within primary release {primary_ref}"
@@ -78,12 +80,16 @@ class Record:
         has_source: bool = False,
         component_kind: ComponentKind | None = None,
         primary_ref: Ref | None = None,
+        lineage: StagePins | None = None,
+        macro_selections: Mapping[str, StagePins] | None = None,
         _external_files: Mapping[str, Path] | None = None,
         _is_editable: bool = False,
     ) -> None:
         _validate_lineage(ref, component_kind, primary_ref)
         self._component_kind = component_kind
         self._primary_ref = primary_ref
+        self._lineage = lineage
+        self._macro_selections = frozendict(macro_selections or {})
         self._ref = ref
         self._payload: JSON = deepfreeze(json.loads(json.dumps(payload, allow_nan=False)))
         self._packaged_names = tuple(sorted(file_names))
@@ -95,6 +101,16 @@ class Record:
         self._source: Path | None = None
         self._binary_ref: str | None = None
         self._is_editable = _is_editable
+
+    @property
+    def lineage(self) -> StagePins | None:
+        """Exact primary configuration and earlier results used by this stage."""
+        return self._lineage
+
+    @property
+    def macro_selections(self) -> Mapping[str, StagePins]:
+        """Child implementations frozen by this stage and its parents."""
+        return self._macro_selections
 
     @property
     def ref(self) -> Ref:
@@ -152,7 +168,11 @@ class Record:
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Record):
             return NotImplemented
-        return self._identity() == other._identity()
+        return (self._identity(), self.lineage, self.macro_selections) == (
+            other._identity(),
+            other.lineage,
+            other.macro_selections,
+        )
 
     __hash__ = None  # type: ignore[assignment]
 
@@ -208,6 +228,9 @@ class Record:
             result["component_kind"] = self.component_kind.value
         if self.primary_ref is not None:
             result["primary_ref"] = self.primary_ref.to_dict()
+        from .stages import stage_metadata
+
+        result.update(stage_metadata(self.lineage, self.macro_selections))
         if self._files is not None:
             result["files"] = {name: str(path) for name, path in self._files.items()}
             result["is_editable"] = self.is_editable

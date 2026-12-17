@@ -5,11 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 
 from .._internal.conan.client import ConanClient
+from .._internal.conan.registry import require_binary
 from .._internal.packages.lookup import StoredPackage
 from .._internal.packages.references import binary_recipe
+from .._internal.packages.selection import StageResolver
 from .errors import InvalidPackage
 from .recipes import PackageRecipe
 from .records import Record, Ref
+from .stages import StagePins, StageRequest
 
 
 class Catalog:
@@ -34,7 +37,14 @@ class Catalog:
         if not suffix:
             return self._package(Ref(ref)).get()
         stored = self._package(binary_recipe(recipe, suffix)).recipe()
+        if not stored.record._packaged_names:
+            require_binary(self._client, ref)
+            return stored.record._with_contents(binary_ref=ref)
         return stored.artifact(self._client.download_binary(ref), ref)
+
+    def resolve_stages(self, request: StageRequest, *, lock: StagePins | None = None) -> StagePins:
+        """Choose the newest compatible history, or validate an exact selection."""
+        return StageResolver(self, request).resolve(lock)
 
     def get_with_sources(self, ref: Ref) -> Record:
         """Get package files and the Git checkout when the recipe declares one."""

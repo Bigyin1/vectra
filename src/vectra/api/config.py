@@ -130,6 +130,7 @@ class VectraConfig(BaseModel):
 
     model_config = ConfigDict(extra="allow", frozen=True)
 
+    stage_selection: dict[str, dict[str, str]] = Field(default_factory=dict)
     auto_incdirs: bool = False
     tool_cwd: DirectoryPath | None = Path(".")
     log_level: LogLevel | None = None

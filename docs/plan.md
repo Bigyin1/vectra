@@ -61,15 +61,18 @@ flowchart LR
 The primary package defines the component kind and version. For a Git-backed
 IP block, it captures the RTL commit. A technology library or each compiled
 memory configuration can have its own primary package with models and physical
-views. A released hard macro fixes its RTL top and target to match its physical
-implementation.
+views. A released hard macro fixes its logical RTL top.
 
-Downstream recipes declare earlier results in `upstream` and inherit the
-release version. For example, `acme.counter.be.netlist/1.0` records the exact
+Downstream recipes declare earlier results in `upstream` and can set independent
+versions. For example, `acme.counter.be.netlist/2.1` records the exact
 recipe revision of its primary package, `acme.counter/1.0`. Shared requirements
 such as a technology library come from the primary package. A stage can also
 declare requirements of its own, such as Tcl scripts used during synthesis.
 [Example package chain](stub-flow.md#a-components-package-chain)
+
+A consumer can [select and lock a compatible branch](flow-design.md#selecting-a-macro-implementation)
+of a child macro. The first stage to consume its physical views passes the
+selection to all subsequent stages.
 
 ## 3. Decisions
 

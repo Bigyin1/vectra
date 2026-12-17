@@ -97,11 +97,54 @@ revision selected by `upstream`. Both use Liberty and LEF. Routing also uses
 GDS. Each backend recipe declares the shared Tcl package as its own input.
 
 Dashed arrows show physical views retrieved by the backend using exact component releases. The CPU
-backend result is selected by the exact revision of the CPU primary package.
+backend result must match the revision and configuration of the CPU RTL.
 For SRAM, `result` selects the memory package itself. The RTL CLI runs
 physical lint. The end-to-end test puts the files in Conan packages, and flows
 can access files on shared storage through the same `Record.files` interface.
 [Publishing artifacts on shared storage](flow-design.md#publishing-and-local-development)
+
+## Two CPU implementations
+
+The example has two branches from the same CPU RTL. Publish the recipes in
+each row from left to right, creating and committing the `conan.lock` beside
+each recipe first. Use the same CLI stage names for the `-alt` directories.
+
+| Branch | DFT insertion | Synthesis | Scan Tcl | Route |
+| --- | --- | --- | --- | --- |
+| Original | `dft/dft-rtl` 1.0 | `backend/synth` 1.0 | `dft/scan-tcl` 1.0 | `backend/route` 1.0 |
+| Alternative | `dft/dft-rtl-alt` 1.1 | `backend/synth-alt` 2.1 | `dft/scan-tcl-alt` 1.2 | `backend/route-alt` 3.2 |
+
+```mermaid
+flowchart LR
+    cpu["CPU RTL 1.0"] --> a["DFT 1.0"] --> b["Synth 1.0"]
+    b --> c["Scan 1.0"] --> d["Route 1.0"]
+    b --> d
+    cpu --> e["DFT 1.1"] --> f["Synth 2.1"]
+    f --> g["Scan 1.2"] --> h["Route 3.2"]
+    f --> h
+```
+
+From the SoC RTL checkout, run `vectra-stub-rtl stages demo.cpu` to see the
+branches. Without constraints the flow selects Route 3.2. To use the first
+branch add the following to the consumer's `vectra.yaml`.
+
+```yaml
+stage_selection:
+  demo.cpu:
+    dft-rtl: "1.0"
+```
+
+```sh
+vectra-stub-rtl stage-lock
+vectra-stub-rtl lint soc --physical
+vectra-stub-be --config "$PWD/vectra.yaml" synth ../backend/synth/conanfile.py
+```
+
+Commit `vectra.lock` alongside `vectra.yaml` for repeatable integration.
+After editing the selection run `vectra-stub-rtl stage-lock --update`.
+A published SoC netlist freezes the chosen CPU even when the file is absent.
+To switch CPU implementations after synthesis, publish a new SoC netlist and
+update its consumers. Ordinary RTL simulation and lint skip branch selection.
 
 ## Technology and SRAM recipes
 
@@ -214,7 +257,7 @@ backend stages of SoC, publish the shared Tcl package with
 
 | CLI | Commands |
 |---|---|
-| `vectra-stub-rtl` | `lock`, `tree`, `publish`, `lint`, `simulate`, `slang` |
+| `vectra-stub-rtl` | `lock`, `tree`, `stages`, `stage-lock`, `publish`, `lint`, `simulate`, `slang` |
 | `vectra-stub-dft` | `lock`, `tree`, `dft-rtl`, `scan-tcl`, `dft-sim`, `lint` |
 | `vectra-stub-be` | `lock`, `tree`, `synth`, `route`, `lint` |
 | `vectra-stub-workspace` | `open`, `add`, `list`, `remove`, `init` |

@@ -24,11 +24,14 @@ from vectra.tools.cli import (
     RtlTarget,
     add_init_rtl_project_command,
     add_slang_command,
+    add_stage_commands,
     rtl_top_argument,
+    stage_lock_path,
     vectra_config,
 )
 
 from .._cli import RecipePath, configure_team, recipe_command, team_app
+from ..selection import rtl_plan
 from . import checks, stage
 from .context import RtlContext
 
@@ -70,6 +73,7 @@ app = team_app(
     callback=_configure_rtl,
 )
 add_init_rtl_project_command(app)
+add_stage_commands(app, plan_factory=rtl_plan)
 add_slang_command(app, context_factory=_build_context)
 
 
@@ -122,4 +126,6 @@ def _rtl_context(ctx: typer.Context, path: Path) -> Iterator[RtlContext]:
     with recipe_command(ctx, path) as (catalog, recipe):
         if not isinstance(recipe, RtlRecipe):
             raise InvalidPackage(f"{path} must inherit from RtlRecipe")
-        yield RtlContext(catalog, recipe, _build_context(ctx), vectra_config(ctx))
+        yield RtlContext(
+            catalog, recipe, _build_context(ctx), vectra_config(ctx), stage_lock_path(ctx)
+        )
