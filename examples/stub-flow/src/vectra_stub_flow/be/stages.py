@@ -5,27 +5,21 @@ from pathlib import Path
 
 from vectra.api.records import JSON
 from vectra.api.rtl import RtlTarget
-from vectra.api.runtime import OutputKind, StageContext
+from vectra.api.runtime import OutputKind
 
+from ..common.stage import StubStage
 from ..dft.packages import DftRtlPackage, ScanTclPackage
 from ..hard_macro import RouteRecipe, Stage, SynthesisRecipe
-from ..physical import PhysicalInputs
-from ..runtime import tcl_scripts, write_stub_outputs
 from .packages import BackendOutput, NetlistPackage
 
 
-class SynthesisStage(StageContext):
+class SynthesisStage(StubStage):
     """Synthesize original or DFT-ready RTL into a netlist."""
 
     recipe = SynthesisRecipe
 
-    @cached_property
-    def physical_inputs(self) -> PhysicalInputs:
-        return PhysicalInputs.resolve(self)
-
     def input_metadata(self) -> dict[str, JSON]:
-        physical = self.physical_inputs
-        return physical.summary(physical.liberty, physical.lef)
+        return self.physical.summary(self.physical.liberty, self.physical.lef)
 
     @cached_property
     def rtl(self) -> Path | tuple[Path, ...]:
@@ -37,29 +31,22 @@ class SynthesisStage(StageContext):
         outputs: dict[OutputKind, Path] = {
             BackendOutput.NETLIST: directory / "synthesis" / "netlist.v"
         }
-        physical = self.physical_inputs
-        return write_stub_outputs(
-            self,
+        return self.write_outputs(
             outputs,
             rtl=self.rtl,
-            liberty=physical.liberty,
-            lef=physical.lef,
-            backend_scripts=tcl_scripts(self),
+            liberty=self.physical.liberty,
+            lef=self.physical.lef,
+            backend_scripts=self.tcl_scripts,
         )
 
 
-class RouteStage(StageContext):
+class RouteStage(StubStage):
     """Produce layout and a routed netlist from synthesis and scan Tcl."""
 
     recipe = RouteRecipe
 
-    @cached_property
-    def physical_inputs(self) -> PhysicalInputs:
-        return PhysicalInputs.resolve(self)
-
     def input_metadata(self) -> dict[str, JSON]:
-        physical = self.physical_inputs
-        return physical.summary(physical.liberty, physical.lef, physical.gds)
+        return self.physical.summary(self.physical.liberty, self.physical.lef, self.physical.gds)
 
     @property
     def netlist(self) -> Path:
@@ -78,14 +65,12 @@ class RouteStage(StageContext):
             BackendOutput.ROUTED_NETLIST: directory / "routed.v",
             BackendOutput.ATPG_SIMULATION_DATA: directory / "atpg-sim-input.json",
         }
-        physical = self.physical_inputs
-        return write_stub_outputs(
-            self,
+        return self.write_outputs(
             outputs,
             netlist=self.netlist,
             scan_tcl=self.scan_tcl,
-            liberty=physical.liberty,
-            lef=physical.lef,
-            gds=physical.gds,
-            backend_scripts=tcl_scripts(self),
+            liberty=self.physical.liberty,
+            lef=self.physical.lef,
+            gds=self.physical.gds,
+            backend_scripts=self.tcl_scripts,
         )

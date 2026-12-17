@@ -924,7 +924,7 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
     branch = reader.info(soc["synth"]).selected_stages
     assert reader.info(soc["route"]).selected_stages == branch
     context = RecipeContext(reader, soc["rtl"])
-    layouts = import_module("vectra_stub_flow.physical").macro_layouts(context)
+    layouts = import_module("vectra_stub_flow.components.physical").PhysicalInputs(context).macros
     assert context.selected_stages == branch
     assert context.dependencies(backend.NetlistPackage)[0].ref == cpu["synth"]
     assert tuple(layout.ref for layout in layouts) == (cpu["route"], *sources.macros[1:])
@@ -1268,7 +1268,9 @@ def test_backend_package_reads_file_roles_and_nfs_links(catalog: Catalog, tmp_pa
     assert package.atpg_simulation_data.read_bytes() == b"simulation setup"
     assert package.files["gds/result.data"] == package.gds
     assert package.files["atpg-simulation-data/result.data"] == package.atpg_simulation_data
-    summary = import_module("vectra_stub_flow.packages").input_summary(package.ref, package.files)
+    summary = import_module("vectra_stub_flow.common.reports").input_summary(
+        package.ref, package.files
+    )
     assert summary["files"] == tuple(sorted(package.files))
 
 

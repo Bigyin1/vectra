@@ -5,8 +5,8 @@ from typing import TypeAlias
 
 from vectra.api.runtime import OutputKind, StagePackage
 
-from ..packages import CompiledMemoryPackage
-from ..stages import Stage
+from ..components.packages import CompiledMemoryPackage
+from ..hard_macro.stages import Stage
 
 
 class BackendOutput(OutputKind):

@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import json
-
 import typer
 
-from .._cli import Publish, RecipePath, execute_stage, recipe_command, team_app
+from ..common.cli import Publish, RecipePath, StageCommand, team_app
 from ..hard_macro import Stage
-from ..runtime import lint_stage
 from .stages import RouteStage, SynthesisStage
 
 app = team_app("Run synthesis and physical implementation.")
@@ -17,18 +14,16 @@ app = team_app("Run synthesis and physical implementation.")
 @app.command(Stage.SYNTH.value)
 def synth(ctx: typer.Context, path: RecipePath, *, publish: Publish = False) -> None:
     """Run synth."""
-    execute_stage(ctx, path, SynthesisStage, publish=publish)
+    StageCommand(ctx, path).run(SynthesisStage, publish=publish)
 
 
 @app.command(Stage.ROUTE.value)
 def route(ctx: typer.Context, path: RecipePath, *, publish: Publish = False) -> None:
     """Run route."""
-    execute_stage(ctx, path, RouteStage, publish=publish)
+    StageCommand(ctx, path).run(RouteStage, publish=publish)
 
 
 @app.command()
 def lint(ctx: typer.Context, path: RecipePath) -> None:
     """Check the inputs of a backend stage."""
-    with recipe_command(ctx, path) as (catalog, recipe):
-        metadata = lint_stage(catalog, recipe, SynthesisStage, RouteStage)
-        typer.echo(json.dumps(metadata))
+    StageCommand(ctx, path).lint(SynthesisStage, RouteStage)

@@ -2,39 +2,48 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import JSON
 from vectra.api.rtl import SourceList
 from vectra.api.runtime import RtlContext
 
-from ..physical import macro_layouts
+from ..components.physical import PhysicalInputs
 
 
-def lint(
-    context: RtlContext,
-    *,
-    module: str | None,
-    physical: bool,
-    target: str | None,
-) -> dict[str, JSON]:
-    """Report source files and optional macro abstracts for the lint stub."""
-    sources = context.sources(module, target=target, exclude_macros=physical)
-    report = _source_report(sources)
-    layouts = macro_layouts(context) if physical else ()
-    return {
-        "check": "lint",
-        **report,
-        "macro_files": [path.name for layout in layouts for path in (layout.liberty, layout.lef)],
-    }
+@dataclass(frozen=True)
+class RtlChecks:
+    """Run developer tools against a shared RTL context."""
 
+    context: RtlContext
 
-def simulate(context: RtlContext, *, module: str | None, target: str) -> dict[str, JSON]:
-    """Report the compilation inputs for each selected testbench invocation."""
-    benches = context.testbench_sources(module, target=target)
-    return {
-        "check": "simulate",
-        "testbenches": {name: _source_report(sources) for name, sources in benches.items()},
-    }
+    def lint(
+        self,
+        *,
+        module: str | None,
+        physical: bool,
+        target: str | None,
+    ) -> dict[str, JSON]:
+        """Report source files and optional macro abstracts for the lint stub."""
+        sources = self.context.sources(module, target=target, exclude_macros=physical)
+        report = _source_report(sources)
+        layouts = PhysicalInputs(self.context).macros if physical else ()
+        return {
+            "check": "lint",
+            **report,
+            "macro_files": [
+                path.name for layout in layouts for path in (layout.liberty, layout.lef)
+            ],
+        }
+
+    def simulate(self, *, module: str | None, target: str) -> dict[str, JSON]:
+        """Report the compilation inputs for each selected testbench invocation."""
+        benches = self.context.testbench_sources(module, target=target)
+        return {
+            "check": "simulate",
+            "testbenches": {name: _source_report(sources) for name, sources in benches.items()},
+        }
 
 
 def _source_report(sources: SourceList) -> dict[str, JSON]:

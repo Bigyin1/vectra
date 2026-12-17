@@ -3,38 +3,30 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from pathlib import Path
+from functools import cached_property
 
 from vectra.api.records import JSON
-from vectra.api.runtime import RecipeContext, StageContext, StagePackage
+from vectra.api.runtime import RecipeContext, StagePackage
 
-from .be.packages import BackendResultPackage, MacroLayout
-from .packages import CompiledMemoryPackage, TechnologyLibrary, input_summary
-
-
-def macro_layouts(context: RecipeContext) -> tuple[MacroLayout, ...]:
-    return context.dependencies(BackendResultPackage, CompiledMemoryPackage)
-
-
-@dataclass(frozen=True)
-class PhysicalFiles:
-    """One view across the selected macros and technology libraries."""
-
-    macros: tuple[Path, ...]
-    libraries: tuple[Path, ...]
+from ..be.packages import BackendResultPackage, MacroLayout
+from ..common.reports import input_summary
+from .packages import CompiledMemoryPackage, PhysicalFiles, TechnologyLibrary
 
 
 @dataclass(frozen=True)
 class PhysicalInputs:
     """The physical packages selected for one stage invocation."""
 
-    macros: tuple[MacroLayout, ...]
-    libraries: tuple[TechnologyLibrary, ...]
+    context: RecipeContext
 
-    @classmethod
-    def resolve(cls, context: StageContext) -> PhysicalInputs:
-        """Keep implementation choices inherited from all upstream stages."""
-        return cls(macro_layouts(context), context.dependencies(TechnologyLibrary))
+    @cached_property
+    def macros(self) -> tuple[MacroLayout, ...]:
+        """Lint can request only these layouts without loading the technology views."""
+        return self.context.dependencies(BackendResultPackage, CompiledMemoryPackage)
+
+    @cached_property
+    def libraries(self) -> tuple[TechnologyLibrary, ...]:
+        return self.context.dependencies(TechnologyLibrary)
 
     @property
     def liberty(self) -> PhysicalFiles:
