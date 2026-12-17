@@ -4,7 +4,7 @@ from pathlib import Path
 
 from vectra.api.runtime import OutputKind, StagePackage
 
-from ..hard_macro import Stage
+from ..stages import Stage
 
 
 class DftOutput(OutputKind):

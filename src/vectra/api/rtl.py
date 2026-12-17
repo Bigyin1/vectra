@@ -18,6 +18,7 @@ from .records import ComponentKind, Record, Ref
 _DEFAULT_CONTEXT = BuildContext()
 
 if TYPE_CHECKING:
+    from .._internal.packages.graph import Graph
     from .catalog import Catalog
     from .config import VectraConfig
     from .recipes import PackageRecipe, RtlRecipe
@@ -170,6 +171,7 @@ def _prepared_sources(  # noqa: PLR0913 - Same options for local recipes and rel
     exclude_macros: bool,
     config: VectraConfig | None,
     lockfile: Path | None = None,
+    graph: Graph | None = None,
 ) -> SourceList:
     from .._internal.rtl.resolution.resolver import resolve_sources
     from .._internal.rtl.slang.pipeline import prepare_inputs
@@ -184,6 +186,7 @@ def _prepared_sources(  # noqa: PLR0913 - Same options for local recipes and rel
             exclude_macros=exclude_macros,
             config=settings,
             lockfile=lockfile,
+            graph=graph,
         )
         return prepare_inputs(sources, sort_packages=settings.sort_packages)
 
@@ -206,6 +209,10 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
     if target is None:
         raise InvalidPackage("Testbench target cannot be None. Omit target to use 'sim'.")
     inputs = source_list(catalog, project, module, target=target, context=context, config=config)
+    return _testbenches(project, inputs)
+
+
+def _testbenches(project: RtlRecipe, inputs: SourceList) -> dict[str, SourceList]:
     if not inputs.tops:
         raise InvalidPackage(f"Select a testbench top for {project._package_ref}")
     return {name: replace(inputs, tops=(name,)) for name in inputs.tops}

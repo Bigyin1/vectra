@@ -5,8 +5,9 @@ from __future__ import annotations
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import JSON
 from vectra.api.rtl import SourceList
+from vectra.api.runtime import RtlContext
 
-from .context import RtlContext
+from ..physical import macro_layouts
 
 
 def lint(
@@ -19,7 +20,7 @@ def lint(
     """Report source files and optional macro abstracts for the lint stub."""
     sources = context.sources(module, target=target, exclude_macros=physical)
     report = _source_report(sources)
-    layouts = context.macro_layouts(sources) if physical else ()
+    layouts = macro_layouts(context) if physical else ()
     return {
         "check": "lint",
         **report,

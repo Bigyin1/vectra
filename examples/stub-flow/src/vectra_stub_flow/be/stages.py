@@ -1,39 +1,36 @@
 """Stub stages for synthesis and physical implementation."""
 
-from collections.abc import Mapping
 from functools import cached_property
 from pathlib import Path
 
 from vectra.api.records import JSON
+from vectra.api.rtl import RtlTarget
 from vectra.api.runtime import OutputKind, StageContext
-from vectra.api.stages import StagePins
 
 from ..dft.packages import DftRtlPackage, ScanTclPackage
+from ..hard_macro import RouteRecipe, Stage, SynthesisRecipe
 from ..physical import PhysicalInputs
 from ..runtime import tcl_scripts, write_stub_outputs
-from .packages import BackendOutput, BackendResultPackage, NetlistPackage
+from .packages import BackendOutput, NetlistPackage
 
 
 class SynthesisStage(StageContext):
-    """Synthesize DFT-ready RTL into a netlist."""
+    """Synthesize original or DFT-ready RTL into a netlist."""
 
-    parents = (DftRtlPackage,)
-    result = NetlistPackage
+    recipe = SynthesisRecipe
 
     @cached_property
     def physical_inputs(self) -> PhysicalInputs:
         return PhysicalInputs.resolve(self)
 
-    @property
-    def selected_stages(self) -> Mapping[str, StagePins]:
-        return self.physical_inputs.selected_stages
-
     def input_metadata(self) -> dict[str, JSON]:
         physical = self.physical_inputs
         return physical.summary(physical.liberty, physical.lef)
 
-    @property
-    def rtl(self) -> Path:
+    @cached_property
+    def rtl(self) -> Path | tuple[Path, ...]:
+        if Stage.RTL in self.upstream:
+            return self.primary_sources(target=RtlTarget.SYNTH, exclude_macros=True).files
         return self.upstream_package(DftRtlPackage).rtl
 
     def run(self, directory: Path) -> dict[OutputKind, Path]:
@@ -54,16 +51,11 @@ class SynthesisStage(StageContext):
 class RouteStage(StageContext):
     """Produce layout and a routed netlist from synthesis and scan Tcl."""
 
-    parents = (NetlistPackage, ScanTclPackage)
-    result = BackendResultPackage
+    recipe = RouteRecipe
 
     @cached_property
     def physical_inputs(self) -> PhysicalInputs:
         return PhysicalInputs.resolve(self)
-
-    @property
-    def selected_stages(self) -> Mapping[str, StagePins]:
-        return self.physical_inputs.selected_stages
 
     def input_metadata(self) -> dict[str, JSON]:
         physical = self.physical_inputs

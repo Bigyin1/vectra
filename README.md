@@ -40,6 +40,7 @@ flowchart LR
     subgraph component["Example component · 1.0"]
         rtl["Primary RTL package"] --> dft["DFT-ready RTL"]
         dft --> netlist["Netlist"] --> physical["Backend result · GDS"]
+        rtl -.-> netlist
     end
 
     soft --> rtl
@@ -52,7 +53,7 @@ flowchart LR
 
 1. Define the RTL component in `conanfile.py`. List RTL paths in
    `sources.yaml` and declare tops and defines for the targets that need them.
-2. [Define each stage](docs/flow-design.md#implementing-a-stage) with `StageContext`.
+2. [Define each stage](docs/flow-design.md#implementing-a-stage) with a typed recipe and a `StageContext` implementation.
    Pin every input in `upstream` and add private dependencies such as shared Tcl scripts.
 3. Resolve inputs with Vectra in your Python CLI and pass them to the tools.
    By default, Vectra uses PySlang to sort packages within each File Set.

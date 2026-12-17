@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
@@ -15,15 +16,17 @@ from ..._internal.publication.inputs import PackageInput
 from ..._internal.publication.release import publish
 from ..errors import InvalidPackage
 from ..records import JSON, ComponentKind, Record, Ref
-from ..stages import StagePins
+from ..stages import StagePins, stage_key, validate_inputs
 
 if TYPE_CHECKING:
     from ..catalog import Catalog
+    from ..runtime import StagePackage
 
 
 class PackageRecipe(ConanHooks):
     """Standalone resources and common operations for all Vectra recipes."""
 
+    external_names: ClassVar[frozenset[str]] = frozenset()
     requires_packages: ClassVar[tuple[str, ...]] = ()
     artifacts: ClassVar[Mapping[str, str]] = {}
     payload: ClassVar[JSON] = None
@@ -59,6 +62,7 @@ class PackageRecipe(ConanHooks):
             self._package_payload(payload),
             source=Path(self.recipe_folder) if self.track_sources else None,
             files=self._declared_files(),
+            external_names=self.external_names,
         )
 
     def _artifact_paths(self) -> Mapping[str, str]:
@@ -85,7 +89,7 @@ class PackageRecipe(ConanHooks):
         *,
         files: Mapping[str, Path] | None = None,
         payload: JSON = None,
-        external_names: frozenset[str] = frozenset(),
+        external_names: frozenset[str] | None = None,
         dependencies: tuple[Ref, ...] | None = None,
         selected_stages: Mapping[str, StagePins] | None = None,
     ) -> Record:
@@ -97,6 +101,8 @@ class PackageRecipe(ConanHooks):
         """
         record = self._publication_input(payload)
         record.selected_stages = selected_stages or {}
+        if external_names is None:
+            external_names = self.external_names if files is None else frozenset()
         self._set_publication_files(record, files, external_names)
         validate_release_lockfile(self.lockfile)
         declared = self._references
@@ -140,6 +146,12 @@ class ComponentRecipe(PackageRecipe):
 
     component_kind: ClassVar[ComponentKind | None] = None
     stage_constraints: ClassVar[Mapping[str, Mapping[str, str]]] = {}
+    final_stage: ClassVar[str] = ""
+
+    @classmethod
+    def stage_recipes(cls) -> tuple[type[StageRecipe], ...]:
+        """Return the recipe types available for this component, including side stages."""
+        return ()
 
     def _publication_input(self, payload: JSON = None) -> PackageInput:
         record = super()._publication_input(payload)
@@ -162,13 +174,46 @@ class ComponentRecipe(PackageRecipe):
         }
 
 
+@dataclass(frozen=True)
+class _Alternatives:
+    recipes: tuple[type[ComponentRecipe | StageRecipe], ...]
+
+
+def one_of(*recipes: type[ComponentRecipe | StageRecipe]) -> _Alternatives:
+    """Require exactly one of these upstream recipes."""
+    if not recipes or len(recipes) == 1:
+        raise InvalidPackage("one_of requires at least two input recipes")
+    return _Alternatives(recipes)
+
+
 class StageRecipe(PackageRecipe):
     """A flow binds a stage key and naming rule. Projects supply input versions."""
 
+    inputs: ClassVar[tuple[type[ComponentRecipe | StageRecipe] | _Alternatives, ...]] = ()
+    result: ClassVar[type[StagePackage]]
     component: ClassVar[str] = ""
     stage: ClassVar[str] = ""
     primary_stage: ClassVar[str] = "primary"
     upstream: ClassVar[Mapping[str, str]] = {}
+
+    @classmethod
+    def input_types(cls) -> tuple[dict[str, type[ComponentRecipe | StageRecipe]], ...]:
+        """Map each required input slot to its permitted recipe types."""
+        groups = []
+        seen: set[str] = set()
+        for item in cls.inputs:
+            choices = item.recipes if isinstance(item, _Alternatives) else (item,)
+            group = {}
+            for recipe in choices:
+                name = stage_key(
+                    recipe.stage if issubclass(recipe, StageRecipe) else cls.primary_stage
+                )
+                if not name or name in seen:
+                    raise InvalidPackage(f"Duplicate or empty input {name!r} for {cls.stage}")
+                seen.add(name)
+                group[name] = recipe
+            groups.append(group)
+        return tuple(groups)
 
     @staticmethod
     def package_name(component: str, stage: str) -> str:
@@ -177,6 +222,9 @@ class StageRecipe(PackageRecipe):
 
     def _prepare_recipe(self) -> None:
         super()._prepare_recipe()
+        if self.inputs:
+            groups = tuple(tuple(group) for group in self.input_types())
+            validate_inputs(stage_key(self.stage), groups, self.upstream.keys())
         self.name, self.version, self.upstream_refs = stage_references(self)
 
     def _publication_input(self, payload: JSON = None) -> PackageInput:

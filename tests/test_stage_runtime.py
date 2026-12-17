@@ -7,8 +7,9 @@ import pytest
 from tests.helpers import locked_recipe
 from tests.sandbox import Sandbox
 from vectra.api.errors import InvalidPackage
-from vectra.api.records import Record, Ref
-from vectra.api.runtime import OutputKind, StageContext, StagePackage, run_stage, stage_graph
+from vectra.api.recipes import ComponentRecipe, StageRecipe, one_of
+from vectra.api.records import Record
+from vectra.api.runtime import OutputKind, RecipeContext, StageContext, StagePackage, run_stage
 from vectra.testing import LocalServer
 
 
@@ -23,9 +24,23 @@ class Report(StagePackage):
     external_outputs = frozenset({ReportFile.ARCHIVE})
 
 
-class ReportStage(StageContext):
+class Document(ComponentRecipe):
+    final_stage = "report"
+
+    @classmethod
+    def stage_recipes(cls) -> tuple[type[StageRecipe], ...]:
+        return (ReportRecipe,)
+
+
+class ReportRecipe(StageRecipe):
+    stage = "report"
+    primary_stage = "source"
     result = Report
-    parents = (Record,)
+    inputs = (Document,)
+
+
+class ReportStage(StageContext):
+    recipe = ReportRecipe
 
     def run(self, directory: Path) -> dict[OutputKind, Path]:
         source = self.upstream_package(Record).files["input.txt"]
@@ -40,16 +55,22 @@ class ReportStage(StageContext):
 @pytest.mark.conan_remote
 def test_custom_stage_without_rtl(conan_server: LocalServer, tmp_path: Path) -> None:
     env = Sandbox(conan_server, tmp_path / "registry")
-    primary = env.package(Ref("docs/1.0"), files={"input.txt": "draft"})
-    primary.primary = True
-    release = env.publish(primary)
-    path = tmp_path / "conanfile.py"
-    path.write_text("""from vectra.api.recipes import StageRecipe
+    primary = tmp_path / "source/conanfile.py"
+    primary.parent.mkdir()
+    (primary.parent / "input.txt").write_text("draft")
+    primary.write_text("""from tests.test_stage_runtime import Document
 
-class Recipe(StageRecipe):
+class Recipe(Document):
+    name = "docs"
+    version = "1.0"
+    artifacts = {"input.txt": "input.txt"}
+""")
+    release = locked_recipe(env.catalog, primary).publish(env.catalog)
+    path = tmp_path / "conanfile.py"
+    path.write_text("""from tests.test_stage_runtime import ReportRecipe
+
+class Recipe(ReportRecipe):
     component = "docs"
-    stage = "report"
-    primary_stage = "source"
     upstream = {"source": "1.0"}
 """)
     recipe = locked_recipe(env.catalog, path)
@@ -67,14 +88,60 @@ class Recipe(StageRecipe):
 
     published = run_stage(env.catalog, recipe, ReportStage, publish=True)
     assert isinstance(published, Record)
-    report = Report(env.new_catalog().get(published.ref))
+    report = _read_dependency(env)
+    assert report.ref == published.ref
     assert report.primary_ref == release.ref
     assert report.file(ReportFile.ARCHIVE) == tmp_path / "nfs/result.txt"
     assert report.file(ReportFile.SUMMARY).read_text() == "DRAFT"
     assert set(report.files) == {"summary/result.txt", "archive/result.txt"}
 
 
-def test_stage_graph_rejects_duplicate_producers() -> None:
-    assert stage_graph(ReportStage) == {"report": ()}
-    with pytest.raises(InvalidPackage, match="Duplicate stage 'report'"):
-        stage_graph(ReportStage, ReportStage)
+def test_stage_rejects_duplicate_inputs() -> None:
+    class Broken(StageRecipe):
+        inputs = (ComponentRecipe, ComponentRecipe)
+
+    with pytest.raises(InvalidPackage, match="Duplicate"):
+        Broken.input_types()
+
+
+def _read_dependency(env: Sandbox) -> Report:
+    path = env.root / "board/conanfile.py"
+    path.parent.mkdir()
+    path.write_text("""from vectra.api.recipes import ComponentRecipe
+
+class Board(ComponentRecipe):
+    name = "board"
+    version = "1.0"
+    requires_packages = ("docs/1.0",)
+""")
+    catalog = env.new_catalog()
+    recipe = locked_recipe(catalog, path)
+    assert isinstance(recipe, ComponentRecipe)
+    (report,) = RecipeContext(catalog, recipe).dependencies(Report)
+    return report
+
+
+def test_flow_extension_keeps_the_same_final_result() -> None:
+    class Review(Report):
+        stage = "review"
+
+    class ReviewRecipe(StageRecipe):
+        stage = "review"
+        primary_stage = "source"
+        inputs = (ReportRecipe,)
+        result = Review
+
+    class Extended(Document):
+        @classmethod
+        def stage_recipes(cls) -> tuple[type[StageRecipe], ...]:
+            return (*super().stage_recipes(), ReviewRecipe)
+
+    from vectra.api.context import _component
+    from vectra.api.records import Ref
+
+    request = _component(Extended, Ref("docs/1.0#abc"), "123", {})
+    assert request.graph == {"report": (), "review": ("report",)}
+    assert request.targets == ("report",)
+    assert request.ancestors["review"] == {"report"}
+    with pytest.raises(InvalidPackage, match="at least two"):
+        one_of(ReportRecipe)

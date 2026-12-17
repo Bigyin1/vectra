@@ -222,7 +222,7 @@ class Graph:
     def artifact(self, ref: Ref | None = None) -> Record:
         selected = self.root_ref if ref is None else self.resolve_ref(ref)
         recipe = self._recipes[selected]
-        if recipe.is_editable:
+        if selected in self._fetched:
             return self._fetched[selected]
         if not recipe.record._packaged_names:
             return recipe.record._with_contents()

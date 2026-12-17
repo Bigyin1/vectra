@@ -42,7 +42,7 @@ def write_stub_outputs(
             inputs[name] = value.name
         else:
             inputs[name] = [item.name if isinstance(item, Path) else item for item in value]
-    receipt = {"stage": context.result.stage, "tool_inputs": inputs}
+    receipt = {"stage": context.recipe.stage, "tool_inputs": inputs}
     for path in outputs.values():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
@@ -62,7 +62,7 @@ def lint_stage(
     if isinstance(name, Stage):
         name = name.value
     for stage in stages:
-        if stage.result.stage == name:
+        if stage.recipe.stage == name:
             context = stage.from_recipe(catalog, recipe)
             return {
                 "stage": name,

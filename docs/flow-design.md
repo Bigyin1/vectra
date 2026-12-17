@@ -21,7 +21,7 @@ and stage identifiers under `HardMacro`. Its primary recipe extends
 Hard macros and compiled memories declare one logical top across synthesis,
 FPGA and verification targets in `sources.yaml`.
 
-The flow sets `stage` on each stage class and `primary_stage` on their shared
+The flow sets `stage` on each stage recipe and `primary_stage` on their shared
 base. The default primary key is `"primary"`. The stub uses `HardMacro.Stage.RTL`.
 In `conanfile.py`, declare the version of every input that the stage consumes.
 Route needs both versions even though Scan Tcl already depends on Synth.
@@ -42,8 +42,7 @@ class Recipe(HardMacro.RouteRecipe):
 
 The recipe above publishes `demo-cpu-route/3.2`. Override the static method
 `package_name(component, stage)` on the flow's common stage base to change
-the default `<component>-<stage>` convention. Use that same function to
-build the package mapping for selection. Primary inputs use the component
+the default `<component>-<stage>` convention. Vectra applies this rule to both upstream references and stage selection. Primary inputs use the component
 name directly. All stage names must resolve to distinct packages.
 
 When all upstream versions match, a stage may omit `version` to inherit that
@@ -67,8 +66,8 @@ For example, this stage writes a list of the RTL files used for synthesis.
 ```python
 from pathlib import Path
 
-from vectra.api.rtl import RtlPackage
-from vectra.api.runtime import OutputKind, StageContext, StagePackage, run_stage
+from vectra.api.recipes import RtlRecipe, StageRecipe
+from vectra.api.runtime import OutputKind, StageContext, StagePackage
 
 
 class Files(OutputKind):
@@ -80,22 +79,43 @@ class Manifest(StagePackage):
     required_outputs = frozenset({Files.SOURCES})
 
 
-class ManifestStage(StageContext):
-    parents = (RtlPackage,)
+class PrimaryRecipe(RtlRecipe):
+    final_stage = "manifest"
+
+    @classmethod
+    def stage_recipes(cls):
+        return (ManifestRecipe,)
+
+
+class ManifestRecipe(StageRecipe):
+    stage = "manifest"
+    inputs = (PrimaryRecipe,)
     result = Manifest
 
+
+class ManifestStage(StageContext):
+    recipe = ManifestRecipe
+
     def run(self, directory: Path) -> dict[OutputKind, Path]:
-        rtl = self.upstream_package(RtlPackage)
-        sources = rtl.sources(self.catalog, target="synth", lockfile=self.lockfile)
+        sources = self.primary_sources(target="synth")
         path = directory / "sources.txt"
         path.write_text("\n".join(map(str, sources.files)), encoding="utf-8")
         return {Files.SOURCES: path}
 ```
 
-The stage recipe declares `stage = "manifest"` and pins its primary input in
-`upstream`. Use `Record` as the parent type for a generic primary, or another
-`StagePackage` subclass to consume an earlier result. Access private
-requirements through `self.stage_dependencies`.
+The project inherits `ManifestRecipe` and supplies `component` and
+`upstream = {"primary": "1.0"}`. Each entry in `inputs` is required. Use
+`one_of` to let a project choose exactly one input for a slot. The
+[stub flow](../examples/stub-flow/src/vectra_stub_flow/hard_macro.py) uses
+`inputs = (one_of(PrimaryRecipe, DftInsertionRecipe),)` for synthesis and
+`inputs = (SynthesisRecipe, ScanTclRecipe)` for Route.
+
+Use `self.upstream_package(NetlistPackage)` for a typed predecessor,
+`self.upstream_package(Record)` for a generic primary, and
+`self.stage_dependencies` for private packages. An implementation can be
+replaced by another class with the same `recipe`. To add a stage, define
+its recipe and result, include it in `stage_recipes()`, then connect the
+implementation to the flow's CLI.
 
 - `ManifestStage.from_recipe(catalog, recipe)` resolves inputs without running
   the tool. Call `context.execute(directory)` to run and validate in a chosen directory.
@@ -107,9 +127,11 @@ requirements through `self.stage_dependencies`.
 
 ## Selecting stage results
 
-A flow defines a `MultiStageComponent` for each dependency whose results it
-needs. Its graph maps stage keys to their immediate inputs. Stages without
-other inputs consume the primary package directly.
+Declare `final_stage` and return the available recipe types from the
+dependency's primary recipe. Vectra uses those types from the Conan graph
+to derive the stage names, input alternatives and package coordinates.
+A verification stage that consumes the final result does not participate
+in its selection.
 
 Only the consuming primary declares version constraints in its `conanfile.py`.
 For example, the SoC can require a particular CPU DFT result while leaving
@@ -126,32 +148,28 @@ class SoC(HardMacro.PrimaryRecipe):
     stage_constraints = {"demo-cpu": {HardMacro.Stage.DFT_RTL: "1.1"}}
 ```
 
-The flow supplies the stage definitions. The same names must appear in
-`upstream` and the producers' `stage` fields. The [stub flow](../examples/stub-flow/src/vectra_stub_flow/selection.py)
-derives the graph from its stage classes.
+Tools ask for the packages they use. For example, an RTL CLI can run a
+physical lint against the implementation of each visible macro.
 
 ```python
-from vectra.api.runtime import stage_graph
-from vectra.api.stages import MultiStageComponent, StagePlan
-from vectra_stub_flow import HardMacro
-from vectra_stub_flow.be.stages import RouteStage, SynthesisStage
-from vectra_stub_flow.dft.stages import DftInsertionStage, ScanTclStage
+from vectra.api.runtime import RtlContext
+from vectra_stub_flow.be.packages import BackendResultPackage
+from vectra_stub_flow.packages import CompiledMemoryPackage
 
-inputs = soc_recipe.stage_inputs(catalog)
-cpu = next(ref for ref in inputs if ref.package_name == "demo-cpu")
-graph = stage_graph(DftInsertionStage, SynthesisStage, ScanTclStage, RouteStage)
-component = MultiStageComponent(
-    primary=cpu,
-    package_id=inputs[cpu],
-    final_stage=HardMacro.Stage.ROUTE.value,
-    packages={key: HardMacro.RouteRecipe.package_name(cpu.package_name, key) for key in graph},
-    graph=graph,
-    constraints=soc_recipe.stage_constraints.get(cpu.package_name, {}),
-)
-plan = StagePlan({cpu.package_name: component}, soc_recipe.stage_lockfile)
-selected = plan.resolve(catalog)
-layout = selected[cpu.package_name].result(catalog, "route")
+context = RtlContext(catalog, soc_recipe)
+sources = context.sources("soc", target="lint", exclude_macros=True)
+layouts = context.dependencies(BackendResultPackage, CompiledMemoryPackage)
+liberty = [package.liberty for package in layouts]
+lef = [package.lef for package in layouts]
 ```
+
+`RecipeContext.dependencies()` is available in both `RtlContext` and
+`StageContext`. It returns matching packages in component order and reuses
+the graph and requested results for the current invocation. Calling
+`context.dependencies(NetlistPackage)` fetches the synthesis result from
+the same branch. A request for a stage bypassed by that branch fails.
+Ordinary RTL simulation can call `context.testbench_sources()` without
+looking up any downstream results.
 
 Without a lock Vectra selects the newest compatible **final result** in
 Conan version order. A newer unfinished branch cannot displace a ready
@@ -162,7 +180,7 @@ spellings such as `1.0` and `1.0.0` in searches.
 
 ### Partial snapshots
 
-`plan.freeze(catalog).save(soc_recipe.stage_lockfile)` records the final stage,
+`context.stage_plan.freeze(catalog).save(soc_recipe.stage_lockfile)` records the final stage,
 explicit selections and their ancestors. For a partially published CPU the
 `stages` mapping in `vectra.lock` might look like this, with abbreviated refs.
 
@@ -174,30 +192,24 @@ stages:
   route: null
 ```
 
-A null entry records that no compatible result was available. Unrelated
-branches are omitted. For example, a verification stage that consumes Route
-can appear in `stages` without being required by Route. A flow can explicitly
-request that stage when it needs the verification result. Only operations requiring the missing result must wait.
-Use `component.result(catalog, "synth", lock=snapshot.components["demo-cpu"])`
-to fetch an available intermediate result from a loaded `StageLock`.
+A null entry records a pending result. Until synthesis is published, the
+lock leaves the choice of RTL or DFT-RTL open unless the primary explicitly
+pins DFT. A synthesis result built directly from RTL adds no DFT entry.
+`stage-lock --update` fills gaps while preserving previous selections.
 
 ### Across repositories
 
-Publishing the primary embeds its constraints and optional snapshot in recipe
-metadata. Downstream reads `catalog.info(primary_ref)` for the exact primary
-revision. Build the components with that record's `stage_constraints` and use
-`StagePlan(components, snapshot=record.stage_lock, inherited=inherited)`.
-`StageContext.inherited_stages` merges the selections of all direct upstream
-packages. Use these pins when resolving the plan. Override `selected_stages`
-to return the choices consumed by the tool. `run_stage` passes them to publication.
-This preserves the choices even if the primary had no snapshot.
+Publishing embeds the primary's constraints and snapshot. Downstream
+contexts merge the exact choices inherited through all direct inputs.
+`run_stage` records results requested during execution when publishing,
+including selections made without a primary snapshot.
 
 Changing a local lock has no effect on a published primary. Publish a new
 primary revision and update the consuming Conan locks to propagate changes.
 See
 [CLI commands](cli.md#stage-selection) for updating a snapshot.
 
-[Try the two CPU implementations](stub-flow.md#two-cpu-implementations).
+[Try the CPU implementations](stub-flow.md#cpu-implementations).
 
 ## Shared dependencies and stage inputs
 

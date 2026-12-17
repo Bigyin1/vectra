@@ -76,4 +76,4 @@ def execute_stage(
             typer.echo(json.dumps(result.to_dict()))
         else:
             outputs = {key.value: str(path) for key, path in result.items()}
-            typer.echo(json.dumps({"stage": stage.result.stage, "outputs": outputs}))
+            typer.echo(json.dumps({"stage": stage.recipe.stage, "outputs": outputs}))

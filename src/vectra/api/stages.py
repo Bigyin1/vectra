@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import KeysView, Mapping
 from dataclasses import dataclass, field, replace
+from enum import Enum
 from functools import cached_property
 from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
@@ -21,6 +22,22 @@ from .errors import Conflict, InvalidPackage
 if TYPE_CHECKING:
     from .catalog import Catalog
     from .records import JSON, Record
+
+
+InputGroups = tuple[tuple[str, ...], ...]
+
+
+def stage_key(name: str) -> str:
+    """Use a string enum's value also on Python 3.10."""
+    return str(name.value) if isinstance(name, Enum) else name
+
+
+def validate_inputs(stage: str, groups: InputGroups, actual: KeysView[str]) -> None:
+    if len(actual) != len(groups) or any(len(actual & set(group)) != 1 for group in groups):
+        expected = tuple(" or ".join(group) for group in groups)
+        raise InvalidPackage(
+            f"Stage {stage!r} requires upstream stages {expected}, got {tuple(actual)}"
+        )
 
 
 def stage_ref(binary: str) -> Ref:
@@ -49,6 +66,8 @@ class MultiStageComponent:
     packages: Mapping[str, str]
     constraints: Mapping[str, str] = field(default_factory=dict)
     graph: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    inputs: Mapping[str, InputGroups] = field(default_factory=dict)
+    primary_stage: str = "primary"
 
     @cached_property
     def ancestors(self) -> dict[str, set[str]]:
@@ -70,9 +89,26 @@ class MultiStageComponent:
     @property
     def targets(self) -> tuple[str, ...]:
         """Only stages needed for the final result and explicit constraints."""
-        required = {self.final_stage, *self.constraints}
-        needed = required.union(*(self.ancestors[name] for name in required))
+        return self.snapshot_names()
+
+    def snapshot_names(self, pins: StagePins | None = None) -> tuple[str, ...]:
+        """Only published stages can select an alternative predecessor."""
+        needed = {self.final_stage, *self.constraints}
+        for stage in reversed(self.ancestors):
+            if stage in needed:
+                needed.update(self._predecessors(stage, pins))
         return tuple(stage for stage in self.ancestors if stage in needed)
+
+    def _predecessors(self, stage: str, pins: StagePins | None) -> tuple[str, ...]:
+        if stage not in self.inputs:
+            return self.graph.get(stage, ())
+        selected = pins.stages if pins is not None and stage in pins.stages else {}
+        return tuple(
+            name
+            for group in self.inputs[stage]
+            for name in group
+            if len(group) == 1 or name in selected
+        )
 
     def __post_init__(self) -> None:
         if not self.primary.revision:
@@ -84,9 +120,12 @@ class MultiStageComponent:
         self, catalog: Catalog, stage: str | None = None, *, lock: LockedStages | None = None
     ) -> Record:
         """Fetch the final result or a specific intermediate stage."""
-        target = self if stage is None else replace(self, final_stage=stage)
+        # A partial snapshot can already pin an intermediate before the final release.
+        target = self
+        if stage is not None and lock is not None and lock.stages.get(self.final_stage) is None:
+            target = replace(self, final_stage=stage)
         pins = catalog.resolve_stages(target, lock=lock)
-        return pins.result(catalog, target.final_stage)
+        return pins.result(catalog, self.final_stage if stage is None else stage_key(stage))
 
     def _check_packages(self) -> None:
         if len(set(self.packages.values())) != len(self.packages):
@@ -253,15 +292,21 @@ class StagePlan:
     def resolve(self, catalog: Catalog) -> dict[str, StagePins]:
         """Require only the result requested by the consuming operation."""
         locked = self.locked(exact=False)
-        results = {}
-        for name, request in self.components.items():
-            inherited = self.inherited.get(name)
-            if name in locked and inherited is not None:
-                fixed = locked[name].pins()
-                if fixed != fixed.merge(inherited):
-                    raise Conflict(f"Upstream uses results outside vectra.lock for {name}")
-            results[name] = catalog.resolve_stages(request, lock=locked.get(name) or inherited)
-        return results
+        return {
+            name: self._resolve_one(catalog, name, locked.get(name)) for name in self.components
+        }
+
+    def resolve_component(self, catalog: Catalog, name: str) -> StagePins:
+        """Resolve only the component requested by a tool."""
+        return self._resolve_one(catalog, name, self.locked(exact=False).get(name))
+
+    def _resolve_one(self, catalog: Catalog, name: str, locked: LockedStages | None) -> StagePins:
+        inherited = self.inherited.get(name)
+        if locked is not None and inherited is not None:
+            fixed = locked.pins()
+            if fixed != fixed.merge(inherited):
+                raise Conflict(f"Upstream uses results outside vectra.lock for {name}")
+        return catalog.resolve_stages(self.components[name], lock=locked or inherited)
 
     def _refresh_component(self, catalog: Catalog, name: str) -> StageLock:
         """Replace one branch using the newest completed handoff for the same primary."""

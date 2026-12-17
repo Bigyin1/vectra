@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
 from vectra.api.records import JSON
-from vectra.api.rtl import RtlPackage
-from vectra.api.runtime import StageContext, StagePackage
-from vectra.api.stages import StagePins
+from vectra.api.runtime import RecipeContext, StageContext, StagePackage
 
-from .be.packages import MacroLayout, macro_layouts
-from .packages import TechnologyLibrary, input_summary
-from .selection import macro_plan
+from .be.packages import BackendResultPackage, MacroLayout
+from .packages import CompiledMemoryPackage, TechnologyLibrary, input_summary
+
+
+def macro_layouts(context: RecipeContext) -> tuple[MacroLayout, ...]:
+    return context.dependencies(BackendResultPackage, CompiledMemoryPackage)
 
 
 @dataclass(frozen=True)
@@ -28,24 +28,13 @@ class PhysicalFiles:
 class PhysicalInputs:
     """The physical packages selected for one stage invocation."""
 
-    selected_stages: Mapping[str, StagePins]
     macros: tuple[MacroLayout, ...]
     libraries: tuple[TechnologyLibrary, ...]
 
     @classmethod
     def resolve(cls, context: StageContext) -> PhysicalInputs:
         """Keep implementation choices inherited from all upstream stages."""
-        catalog = context.catalog
-        owner = catalog.info(context.primary_ref)
-        macros, libraries = RtlPackage(owner).physical_dependencies(
-            catalog, lockfile=context.lockfile
-        )
-        selected = macro_plan(macros, owner, context.inherited_stages).resolve(catalog)
-        return cls(
-            selected,
-            macro_layouts(catalog, macros, selected),
-            tuple(map(TechnologyLibrary, libraries)),
-        )
+        return cls(macro_layouts(context), context.dependencies(TechnologyLibrary))
 
     @property
     def liberty(self) -> PhysicalFiles:

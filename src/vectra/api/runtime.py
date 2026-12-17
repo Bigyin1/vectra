@@ -6,7 +6,7 @@ import logging
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from dataclasses import dataclass
-from enum import Enum
+from functools import cached_property
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 from typing import TYPE_CHECKING, ClassVar, TypeAlias, TypeVar
@@ -14,70 +14,21 @@ from typing import TYPE_CHECKING, ClassVar, TypeAlias, TypeVar
 from typing_extensions import Self
 
 from .. import timed
+from .._internal.packages.graph import Graph
+from .context import RecipeContext, RtlContext
 from .errors import InvalidPackage
-from .recipes import PackageRecipe, StageRecipe
+from .outputs import OutputKind, StagePackage
+from .recipes import PackageRecipe, RtlRecipe, StageRecipe
 from .records import JSON, Record, Ref
-from .rtl import RtlPackage
-from .stages import StagePins, merge_pins
+from .rtl import BuildContext, RtlPackage, SourceList, _prepared_sources
+from .stages import StagePins, merge_pins, stage_key, validate_inputs
 
 if TYPE_CHECKING:
     from .catalog import Catalog
 
-__all__ = ["OutputKind", "StageContext", "StagePackage", "run_stage", "stage_graph"]
+__all__ = ["OutputKind", "RecipeContext", "RtlContext", "StageContext", "StagePackage", "run_stage"]
 
 log = logging.getLogger(__name__)
-
-
-def _key(name: str) -> str:
-    """Use the declared value of string enums, including on Python 3.10."""
-    return str(name.value) if isinstance(name, Enum) else name
-
-
-class OutputKind(str, Enum):
-    """Base enum for the logical file roles defined by a flow."""
-
-
-class StagePackage:
-    """A tool stage result with typed access to its published files."""
-
-    stage: ClassVar[str]
-    required_outputs: ClassVar[frozenset[OutputKind]]
-    external_outputs: ClassVar[frozenset[OutputKind]] = frozenset()
-
-    def __init__(self, record: Record) -> None:
-        payload = record.payload
-        if not isinstance(payload, Mapping) or record.stage != _key(self.stage):
-            raise InvalidPackage(f"{record.ref} is not a result of stage {_key(self.stage)!r}")
-        primary = record.primary_ref
-        if primary is None:
-            raise InvalidPackage(f"{record.ref} is missing the primary reference")
-        self._record = record
-        self.primary_ref = primary
-        outputs = payload.get("outputs", {})
-        if not isinstance(outputs, Mapping):
-            raise InvalidPackage(f"{record.ref} has invalid output metadata")
-        self._outputs = outputs
-
-    @property
-    def selected_stages(self) -> Mapping[str, StagePins]:
-        return self._record.selected_stages
-
-    @property
-    def ref(self) -> Ref:
-        return self._record.ref
-
-    @property
-    def files(self) -> Mapping[str, Path]:
-        return self._record.files
-
-    def file(self, kind: OutputKind) -> Path:
-        """Return the packaged or external path for an output role."""
-        name = self._outputs.get(kind.value)
-        if isinstance(name, str):
-            path = self.files.get(name)
-            if path is not None:
-                return path
-        raise InvalidPackage(f"Package {self.ref} does not provide {kind.value}")
 
 
 InputPackage: TypeAlias = Record | RtlPackage | StagePackage
@@ -85,31 +36,40 @@ PackageT = TypeVar("PackageT", bound=InputPackage)
 
 
 @dataclass(frozen=True)
-class StageContext(ABC):
-    """Implement run() and declare the result package and the types of its inputs."""
+class StageContext(RecipeContext, ABC):
+    """Run a tool using the input and result types declared by its recipe."""
 
-    result: ClassVar[type[StagePackage]]
-    parents: ClassVar[tuple[type[InputPackage], ...]]
-
-    catalog: Catalog
-    primary_ref: Ref
+    recipe: ClassVar[type[StageRecipe]]
+    primary: Ref
     upstream: Mapping[str, InputPackage]
     stage_dependencies: tuple[Record, ...]
     lockfile: Path
 
+    @cached_property
+    def _graph(self) -> Graph:
+        return Graph(self.catalog, self.primary_ref, lockfile=self.lockfile)
+
+    @property
+    def primary_ref(self) -> Ref:
+        return self.primary
+
     @classmethod
     def from_recipe(cls, catalog: Catalog, recipe: PackageRecipe) -> Self:
         """Resolve the declared upstream and private dependencies once, without running a tool."""
-        expected = _key(cls.result.stage)
-        actual = _key(recipe.stage) if isinstance(recipe, StageRecipe) else None
-        if not isinstance(recipe, StageRecipe) or actual != expected:
+        expected = stage_key(cls.recipe.stage)
+        actual = stage_key(recipe.stage) if isinstance(recipe, StageRecipe) else None
+        if not isinstance(recipe, cls.recipe) or actual != expected:
             raise InvalidPackage(f"Expected stage {expected!r}, got {actual!r}")
+        groups = cls.recipe.input_types()
+        validate_inputs(
+            expected, tuple(tuple(group) for group in groups), recipe.upstream_refs.keys()
+        )
         parents = {
-            _key(parent.stage if issubclass(parent, StagePackage) else recipe.primary_stage): parent
-            for parent in cls.parents
+            key: parent
+            for group in groups
+            for key, parent in group.items()
+            if key in recipe.upstream_refs
         }
-        if len(parents) != len(cls.parents) or recipe.upstream_refs.keys() != parents.keys():
-            raise InvalidPackage(f"Stage {expected!r} requires upstream stages {tuple(parents)}")
         dependencies = recipe.dependency_packages(catalog)
         upstream = {
             name: _wrap(parent, dependencies[recipe.upstream_refs[name]])
@@ -142,10 +102,19 @@ class StageContext(ABC):
                 inherited = merge_pins(inherited, package.selected_stages)
         return inherited
 
-    @property
-    def selected_stages(self) -> Mapping[str, StagePins]:
-        """Override to publish the component implementations used by this stage."""
-        return {}
+    def primary_sources(self, *, target: str, exclude_macros: bool = False) -> SourceList:
+        """Read a direct RTL input using the same graph as its physical dependencies."""
+        rtl = self.upstream_package(RtlPackage)
+        return _prepared_sources(
+            self.catalog,
+            rtl.ref,
+            None,
+            target,
+            context=BuildContext(),
+            config=None,
+            exclude_macros=exclude_macros,
+            graph=self._graph,
+        )
 
     def input_metadata(self) -> dict[str, JSON]:
         """Optional flow-specific information for inspecting inputs without running the stage."""
@@ -157,7 +126,7 @@ class StageContext(ABC):
 
     def execute(self, directory: Path) -> dict[OutputKind, Path]:
         """Run in the supplied directory and validate the declared outputs."""
-        label = f"Running {_key(self.result.stage)} for primary {self.primary_ref}"
+        label = f"Running {stage_key(self.recipe.stage)} for primary {self.primary_ref}"
         with timed(label, logger=log):
             log.debug("Stage output directory: %s", directory)
             outputs = self.run(directory)
@@ -165,38 +134,29 @@ class StageContext(ABC):
         return outputs
 
     def _validate_outputs(self, outputs: Mapping[OutputKind, Path]) -> None:
-        missing = self.result.required_outputs.difference(outputs)
+        missing = self.recipe.result.required_outputs.difference(outputs)
         if missing:
             names = ", ".join(sorted(role.value for role in missing))
-            raise InvalidPackage(f"Stage {_key(self.result.stage)!r} is missing outputs: {names}")
+            raise InvalidPackage(
+                f"Stage {stage_key(self.recipe.stage)!r} is missing outputs: {names}"
+            )
         for role, path in outputs.items():
-            if role in self.result.external_outputs:
+            if role in self.recipe.result.external_outputs:
                 if not path.is_absolute():
                     raise InvalidPackage(
                         f"External output {role.value!r} requires an absolute path"
                     )
             elif not path.expanduser().is_file():
                 raise InvalidPackage(f"Output {role.value!r} is not a regular file: {path}")
-        log.info("Validated %d outputs from %s", len(outputs), _key(self.result.stage))
+        log.info("Validated %d outputs from %s", len(outputs), stage_key(self.recipe.stage))
 
 
-def _wrap(parent: type[InputPackage], record: Record) -> InputPackage:
-    if issubclass(parent, (StagePackage, RtlPackage)):
-        return parent(record)
+def _wrap(parent: type[PackageRecipe], record: Record) -> InputPackage:
+    if issubclass(parent, StageRecipe):
+        return parent.result(record)
+    if issubclass(parent, RtlRecipe):
+        return RtlPackage(record)
     return record
-
-
-def stage_graph(*stages: type[StageContext]) -> dict[str, tuple[str, ...]]:
-    """Build the MultiStageComponent graph from the same types used for execution."""
-    graph = {}
-    for stage in stages:
-        key = _key(stage.result.stage)
-        if key in graph:
-            raise InvalidPackage(f"Duplicate stage {key!r}")
-        graph[key] = tuple(
-            _key(parent.stage) for parent in stage.parents if issubclass(parent, StagePackage)
-        )
-    return graph
 
 
 def run_stage(
@@ -208,14 +168,11 @@ def run_stage(
 ) -> dict[OutputKind, Path] | Record:
     """Keep local results under .build or explicitly publish the validated result."""
     context = stage.from_recipe(catalog, recipe)
-    selected = context.selected_stages
-    for name, pins in selected.items():
-        log.info("Resolved stage inputs for %s: %s", name, pins.stages)
     if publish:
-        return _publish_stage(recipe, context, selected)
+        return _publish_stage(recipe, context)
     build_root = recipe.lockfile.parent / ".build"
     build_root.mkdir(parents=True, exist_ok=True)
-    directory = Path(mkdtemp(prefix=f"{_key(stage.result.stage)}-", dir=build_root))
+    directory = Path(mkdtemp(prefix=f"{stage_key(stage.recipe.stage)}-", dir=build_root))
     return context.execute(directory)
 
 
@@ -234,16 +191,14 @@ def _stage_outputs(
     return roles, files, external_names
 
 
-def _publish_stage(
-    recipe: PackageRecipe, context: StageContext, selected: Mapping[str, StagePins]
-) -> Record:
+def _publish_stage(recipe: PackageRecipe, context: StageContext) -> Record:
     requirements = tuple(
         package.ref for package in (*context.upstream.values(), *context.stage_dependencies)
     )
     with TemporaryDirectory(prefix="vectra-stage-") as temporary:
         directory = Path(temporary)
         outputs = context.execute(directory)
-        roles, files, external_names = _stage_outputs(outputs, context.result)
+        roles, files, external_names = _stage_outputs(outputs, context.recipe.result)
         if any(files[name].is_relative_to(directory) for name in external_names):
             raise InvalidPackage(
                 "External outputs must be stored outside the stage's temporary directory"
@@ -254,5 +209,5 @@ def _publish_stage(
             payload={"outputs": roles},
             external_names=external_names,
             dependencies=requirements,
-            selected_stages=selected,
+            selected_stages=context.selected_stages,
         )

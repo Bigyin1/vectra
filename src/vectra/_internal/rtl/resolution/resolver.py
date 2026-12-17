@@ -38,15 +38,16 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     exclude_macros: bool,
     config: VectraConfig,
     lockfile: Path | None = None,
+    graph: Graph | None = None,
 ) -> SourceList:
     """Resolve raw inputs once, before tool preparation or a full Slang check."""
     started = perf_counter()
     if isinstance(project, Ref):
-        graph = Graph(catalog, project, lockfile=lockfile)
+        graph = graph or Graph(catalog, project, lockfile=lockfile)
         recipe = None
     else:
         recipe = project
-        graph = recipe._resolve(catalog)
+        graph = graph or recipe._resolve(catalog)
     log.debug("RTL build context for %s: %s", graph.root_ref, dict(context))
     with section(log, "Resolve RTL components for %s", graph.root_ref):
         selections, macros = select_components(

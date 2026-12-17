@@ -18,7 +18,8 @@ The nodes show stage commands and their published results. The
 [Route recipe](../examples/stub-flow/projects/cpu/backend/route-alt/conanfile.py)
 specifies both the synthesis netlist version and the scan Tcl version.
 DFT simulation uses the routed netlist and the ATPG simulation data from the
-backend result.
+backend result. The dotted path skips DFT insertion. Each synthesis
+recipe selects exactly one path.
 
 ```mermaid
 ---
@@ -38,6 +39,7 @@ flowchart TD
     sim["DFT · dft-sim<br/>vectors.json"]
 
     rtl --> dft_rtl --> synth --> scan --> route --> sim
+    rtl -.-> synth
     synth --> route
 
     classDef rtlStage fill:#dbeafe,stroke:#2563eb,color:#172554
@@ -115,16 +117,17 @@ physical lint. The end-to-end test puts the files in Conan packages, and flows
 can access files on shared storage through the same `Record.files` interface.
 [Publishing artifacts on shared storage](flow-design.md#publishing-and-local-development)
 
-## Two CPU implementations
+## CPU implementations
 
-The example has two branches from the same CPU RTL. Publish the recipes in
+The example has three branches from the same CPU RTL. Publish the recipes in
 each row from left to right, creating and committing the `conan.lock` beside
-each recipe first. Use the same CLI stage names for the `-alt` directories.
+each recipe first. Use the same CLI stage names for the `-alt` and `-rtl` directories.
 
 | Branch | DFT insertion | Synthesis | Scan Tcl | Route |
 | --- | --- | --- | --- | --- |
 | Original | `dft/dft-rtl` 1.0 | `backend/synth` 1.0 | `dft/scan-tcl` 1.0 | `backend/route` 1.0 |
 | Alternative | `dft/dft-rtl-alt` 1.1 | `backend/synth-alt` 2.1 | `dft/scan-tcl-alt` 1.2 | `backend/route-alt` 3.2 |
+| Direct RTL | — | `backend/synth-rtl` 4.0 | `dft/scan-tcl-rtl` 4.0 | `backend/route-rtl` 4.0 |
 
 ```mermaid
 flowchart LR
@@ -134,10 +137,14 @@ flowchart LR
     cpu --> e["DFT 1.1"] --> f["Synth 2.1"]
     f --> g["Scan 1.2"] --> h["Route 3.2"]
     f --> h
+    cpu --> i["Synth 4.0"] --> j["Scan 4.0"] --> k["Route 4.0"]
+    i --> k
 ```
 
 From the SoC RTL checkout, run `vectra-stub-rtl stages demo-cpu` to see the
-branches. Without constraints the flow selects Route 3.2. To use the first
+branches. With all three published and no lock or constraints, the flow
+selects Route 4.0. Its [synthesis recipe](../examples/stub-flow/projects/cpu/backend/synth-rtl/conanfile.py)
+takes the primary RTL directly and collects its synthesis sources. To use the first
 branch, add this attribute to the SoC RTL recipe.
 
 ```python
@@ -192,23 +199,23 @@ properties for packaged and external views. [Technology recipe](../examples/stub
 
 ## Using technology and SRAM packages in a stage
 
-The stub-flow wrappers provide access to RTL models and physical views. Here,
-`rtl` is the `RtlPackage` for the exact release selected through the stage's
-`upstream` inputs.
+Both RTL checks and downstream tools use the same context API. Inside
+a stage, `context` is the stage instance. Vectra finds the exact primary
+through its upstream inputs.
 
 ```python
 from vectra_stub_flow.packages import CompiledMemoryPackage, TechnologyLibrary
 
-libraries = TechnologyLibrary.for_rtl(catalog, rtl, lockfile=recipe.lockfile)
-memories = CompiledMemoryPackage.for_rtl(catalog, rtl, lockfile=recipe.lockfile)
+libraries = context.dependencies(TechnologyLibrary)
+memories = context.dependencies(CompiledMemoryPackage)
 
 for library in libraries:
     liberty, lef, gds = library.liberty, library.lef, library.gds
-    models = library.sources(catalog, "demo_inverter", target="verif")
+    models = library.sources(context.catalog, "demo_inverter", target="verif")
 ```
 
 Memory packages provide the same properties.
-`memory.sources(catalog, target="verif")` returns the verification inputs for
+`memory.sources(context.catalog, target="verif")` returns the verification inputs for
 the logical top recorded at publication.
 
 ## Running the example

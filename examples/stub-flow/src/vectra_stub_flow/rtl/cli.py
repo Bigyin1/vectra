@@ -16,6 +16,7 @@ from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
 from vectra.api.rtl import BuildContext
 from vectra.api.rtl import RtlTarget as TargetName
+from vectra.api.runtime import RtlContext
 from vectra.tools.cli import (
     ConfigOption,
     LogFileOption,
@@ -31,8 +32,7 @@ from vectra.tools.cli import (
 
 from .._cli import RecipePath, configure_team, recipe_command, team_app
 from ..selection import rtl_plan
-from . import checks, stage
-from .context import RtlContext
+from . import checks
 
 _ROOT_RECIPE = Path("conanfile.py")
 
@@ -80,7 +80,7 @@ add_slang_command(app, context_factory=_build_context)
 def publish(ctx: typer.Context, path: RecipePath = _ROOT_RECIPE) -> None:
     """Publish the RTL, technology library or compiled memory recipe."""
     with _rtl_context(ctx, path) as context, timed("Publishing component package"):
-        result = stage.publish(context)
+        result = context.publish()
         typer.echo(json.dumps(result.to_dict()))
 
 

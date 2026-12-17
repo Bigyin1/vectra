@@ -548,6 +548,7 @@ def test_flow_specific_stages_and_immutable_history(env: Sandbox) -> None:
         env, "prep2", Ref("demo.cpu.verification.instrument/2.1"), upstream={"rtl": rtl.ref}
     ).publish(env.catalog)
     assert reader.resolve_stages(request) == pins
+    assert request.result(reader, "instrument").ref == first.ref
     with pytest.raises(NotFound, match="No compatible"):
         reader.resolve_stages(replace(request, constraints={"instrument": newer.ref.version}))
     with pytest.raises(Conflict, match="instrument"):
