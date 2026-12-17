@@ -5,11 +5,12 @@ IP, memory and technology releases to the tools that consume them across
 repositories and teams. A flow defines its own stages, invokes the EDA tools
 and publishes versioned results for downstream users.
 
-## One SoC, several views of each component
+## How one hard macro uses another
 
 Consider an SoC built from a CPU hard macro, soft IP, SRAM and a technology
-library. The SoC declares those dependencies once. Simulation uses RTL models.
-Physical lint needs Liberty and LEF for the macros. Routing also needs GDS.
+library. The SoC declares the CPU once. Simulation uses its RTL. SoC synthesis
+reads Liberty and LEF from the CPU's Route result. SoC routing also uses the
+CPU's GDS from that same result.
 
 ```mermaid
 ---
@@ -29,14 +30,14 @@ flowchart LR
     mem["SRAM"] --> soc
     tech["Technology library"] --> soc
     soc --> sim["SoC simulation"]
-    soc --> be["SoC implementation"]
-    route -.->|Liberty, LEF, GDS| be
-    mem -.->|Liberty, LEF, GDS| be
+    soc --> be["SoC synthesis"] --> layout["SoC routing"]
+    route -.->|Liberty and LEF| be
+    route -.->|GDS| layout
 ```
 
-The CPU's physical views come from a Route result built for the selected CPU
-revision and configuration. The SRAM supplies its views directly. Vectra
-checks that the inputs agree. The SoC can lock the selected CPU implementation
+A stage can [request results from another component](docs/advanced/component-inputs.md)
+by package type. Vectra checks that they belong to the selected revision,
+configuration and implementation. The SoC can lock that implementation
 while the CPU team continues publishing new results.
 
 ## Start here

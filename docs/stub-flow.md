@@ -36,8 +36,8 @@ flowchart LR
     tech["Technology library<br/>RTL, Liberty, LEF, GDS"]
     memory["SRAM 256×32 and 512×64<br/>Two primary packages"]
     soc_rtl["SoC<br/>Primary RTL package"]
-    soc_be["SoC<br/>synth / route"]
-    lint["SoC RTL<br/>lint --physical"]
+    soc_synth["SoC synthesis"]
+    soc_route["SoC routing"]
     scripts["Shared Tcl scripts"]
 
     stdlib --> cpu_rtl
@@ -48,17 +48,18 @@ flowchart LR
     tech -->|Exact revision| memory
     tech -->|Shared dependency| soc_rtl
     memory -->|RTL models| soc_rtl
-    soc_rtl -->|Through upstream| soc_be
-    soc_rtl --> lint
-    scripts -->|Stage dependency| soc_be
-    cpu_be -.->|Liberty and LEF| lint
-    memory -.->|Liberty and LEF| lint
-    cpu_be -.->|Physical views| soc_be
-    memory -.->|Physical views| soc_be
+    soc_rtl -->|Through DFT| soc_synth
+    soc_synth -->|Netlist| soc_route
+    scripts --> soc_synth
+    scripts --> soc_route
+    cpu_be -.->|Liberty and LEF| soc_synth
+    memory -.->|Liberty and LEF| soc_synth
+    cpu_be -.->|Liberty, LEF, GDS| soc_route
+    memory -.->|Liberty, LEF, GDS| soc_route
 ```
 
 Solid arrows show shared dependencies and stage inputs. Dotted arrows show
-the physical views requested by lint and backend tools. The CPU supplies
+the physical views requested by the SoC stages. The CPU supplies
 those views through Route. SRAM supplies them directly. Each memory pins
 the technology revision used to compile it.
 
@@ -152,7 +153,7 @@ stage_constraints = {"demo-cpu": {HardMacro.Stage.DFT_RTL: "1.0"}}
 
 ```sh
 vectra-stub-rtl stage-lock
-vectra-stub-rtl lint soc --physical
+vectra-stub-rtl stages demo-cpu --verbose
 ```
 
 Commit `vectra.lock` alongside the primary recipe and publish it. The backend
@@ -187,5 +188,5 @@ passes GDS files. The SoC backend recipes declare shared Tcl scripts as a privat
 dependency. The DFT stages use their upstream results without resolving
 physical views.
 
-See [technology and SRAM recipes](advanced/physical-inputs.md#technology-and-sram-recipes)
+See [technology and SRAM recipes](advanced/component-inputs.md#technology-and-sram-recipes)
 for packaging and shared storage, or [run the example](advanced/stub-run.md).

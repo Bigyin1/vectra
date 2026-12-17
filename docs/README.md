@@ -24,7 +24,7 @@
 
 [Build a flow](advanced/README.md) with reusable [CLI commands](advanced/cli.md),
 [stage recipes](advanced/stages.md) and [implementation selection](advanced/selection.md).
-See [physical inputs](advanced/physical-inputs.md) or [run the SoC example](advanced/stub-run.md).
+See [how stages use other components](advanced/component-inputs.md) or [run the SoC example](advanced/stub-run.md).
 
 ## Project internals
 

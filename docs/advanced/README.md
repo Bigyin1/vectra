@@ -23,6 +23,6 @@ another tool or team needs a versioned result.
 1. [Build a CLI](cli.md) to share configuration and Conan access across commands.
 2. [Implement a stage](stages.md) to turn typed inputs into named output files.
 3. [Select stage results](selection.md) when a dependency offers more than one implementation.
-4. [Use physical views](physical-inputs.md) when a tool needs Liberty, LEF or GDS alongside RTL.
+4. [Use another component’s results](component-inputs.md) in a stage or local tool.
 
 The [stub flow](../stub-flow.md) demonstrates all four with local tool stubs.

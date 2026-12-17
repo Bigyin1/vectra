@@ -1,70 +1,57 @@
-# Using physical views in an RTL tool
+# Using another component’s results
 
-[Flow development](README.md) · [Selecting results](selection.md)
+[Flow development](README.md) · [SoC example](../stub-flow.md#soc-dependencies) · [Selecting results](selection.md)
 
-Functional simulation can import a hard macro or compiled memory's behavioral
-RTL model. For physical lint, the flow can exclude macro RTL branches and
-retrieve the corresponding Liberty and LEF views. Shared RTL still contributes
-files when reachable through another branch. Physical implementation can
-retrieve the same macros' GDS views. Use `context.dependencies(TechnologyLibrary)`
-for direct technology libraries. With `exclude_macros=True`,
-`SourceList.macro_inputs` maps each visible macro reference to its component
-kind and resolved Conan package ID.
+A stage can consume both earlier results of its own component and artifacts
+from other components. For example, the SoC and CPU are both hard macros.
+SoC Route needs the SoC synthesis netlist and the CPU layout.
 
-Each published hard macro uses its recorded logical top
-with the files selected for the requested mode. The stub lint command requests
-`lint`, falls back to `default` when needed, and accepts a top as a positional
-argument.
+## Choose the input by its origin
 
-```mermaid
----
-config:
-  layout: elk
-  flowchart:
-    curve: linear
-  elk:
-    lineHops: arc
----
-flowchart LR
-    rtl["Locked RTL release"]
-    soft["Soft IP RTL"]
-    model["Macro RTL model"]
-    abstract["Macro Liberty and LEF"]
-    sim["Functional simulation"]
-    lint["Physical lint"]
-
-    rtl --> sim
-    rtl --> lint
-    soft --> sim
-    soft --> lint
-    model --> sim
-    abstract --> lint
-```
-
-## Resolve the inputs for physical lint
-
-Given a `Catalog` and the SoC primary recipe, the stub flow can request
-physical views from the [selected branch](selection.md).
+Inside the SoC routing stage, `context` is the `StageContext` instance.
+The SoC recipe declares the CPU primary once. The stage asks for the
+package types it needs and reads the relevant files through their properties.
 
 ```python
-from vectra.api.runtime import RtlContext
-from vectra_stub_flow.be.packages import BackendResultPackage
+from vectra_stub_flow.be.packages import BackendResultPackage, NetlistPackage
 from vectra_stub_flow.packages import CompiledMemoryPackage
 
-context = RtlContext(catalog, soc_recipe)
-sources = context.sources("soc", target="lint", exclude_macros=True)
+soc_netlist = context.upstream_package(NetlistPackage).netlist
 layouts = context.dependencies(BackendResultPackage, CompiledMemoryPackage)
 liberty = [package.liberty for package in layouts]
 lef = [package.lef for package in layouts]
+gds = [package.gds for package in layouts]
 ```
 
-`RecipeContext.dependencies()` is available in both `RtlContext` and
-`StageContext`. It returns matching packages in component order and reuses
-the graph and requested results for the current invocation. Calling
-`context.dependencies(NetlistPackage)` fetches the synthesis result from
-the same branch. A request for a stage bypassed by that branch fails.
-Ordinary RTL simulation can call `context.testbench_sources()` without
-looking up any downstream results.
+- `upstream_package` reads a direct predecessor named in the current
+  recipe's `upstream`. Here it returns the SoC's own synthesis result.
+- `dependencies` returns matching packages in component order. Here it
+  returns the CPU Route result and the two SRAM primaries. All three expose
+  the same layout properties. The CPU result also exposes `routed_netlist`
+  and `atpg_simulation_data`.
+
+The [stub stages](../../examples/stub-flow/src/vectra_stub_flow/be/stages.py)
+share these lookups through [`PhysicalInputs`](../../examples/stub-flow/src/vectra_stub_flow/components/physical.py).
+Synthesis uses Liberty and LEF. Routing adds GDS. Technology views come
+from `context.dependencies(TechnologyLibrary)`.
+
+## Read an intermediate result
+
+A tool can also request `context.dependencies(NetlistPackage)` to read
+the CPU synthesis result. Vectra follows the history of the selected CPU
+Route result. If Route 3.2 used Synth 2.1, the tool gets Synth 2.1 even
+when a newer synthesis exists. A request for a stage bypassed by that
+implementation fails. See [CPU implementations](../stub-flow.md#cpu-implementations).
+
+## Reuse the inputs in a local tool
+
+`RtlContext` provides the same `dependencies` method. For example,
+[physical lint](stub-run.md#check-soc-inputs) can use
+`context.sources("soc", target="lint", exclude_macros=True)` and the
+Liberty and LEF paths above. Shared RTL remains available through other
+dependency paths. `SourceList.macro_inputs` records each excluded macro's
+kind and Conan package ID. Ordinary simulation can use the RTL models
+without selecting downstream results.
 
 ## Technology and SRAM recipes
 

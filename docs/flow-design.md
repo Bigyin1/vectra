@@ -38,8 +38,8 @@ Each tool asks for the views it needs from the same graph.
 | SoC operation | CPU hard macro | Compiled SRAM | Technology library |
 | --- | --- | --- | --- |
 | Simulation | CPU RTL | Memory model | Cell models |
-| Physical lint | Liberty and LEF from CPU Route | Liberty and LEF | Cell models in the RTL list |
-| Routing | Physical views from CPU Route, including GDS | Physical views including GDS | Physical views including GDS |
+| Synthesis | Liberty and LEF from CPU Route | Liberty and LEF | Liberty and LEF |
+| Routing | Same CPU Route result, including GDS | Liberty, LEF and GDS | Liberty, LEF and GDS |
 
 The CPU can have multiple Route results for one RTL release. Vectra
 [selects a compatible implementation](advanced/selection.md) and checks its
@@ -56,8 +56,10 @@ for that memory. Soft IP contributes RTL directly.
 - **Private inputs** such as scripts used by the backend go in that stage's
   `requires_packages`.
 
-A local tool can use the same inputs without publishing a result. For
-example, the RTL team can [lint against physical views](advanced/physical-inputs.md).
+SoC Route reads its own netlist through `upstream_package(NetlistPackage)`.
+It gets the CPU layout through `dependencies(BackendResultPackage)`.
+See [how stages use other components](advanced/component-inputs.md) for
+both calls and how to reuse those packages in local tools.
 
 ## Choose a recipe
 
