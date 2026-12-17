@@ -26,7 +26,7 @@ targets:
     defines: [SIMULATION]
     tops: [soc_trace_tb]
     dependency_targets:
-      demo.irq-router: trace-model
+      irq-router: trace-model
 ```
 
 Omitting the target selects `default`. If a standard target is missing,
@@ -68,7 +68,7 @@ mode from the table. For example, a dependency without `verif` uses its
 local `default` settings while still requesting `verif` from its dependencies.
 Use `dependency_targets` to override the table by Conan package name.
 In the example, `sim-trace` requests
-`trace-model` from `demo.irq-router` and `default` from other dependencies.
+`trace-model` from `irq-router` and `default` from other dependencies.
 Run `simulate -t sim-trace` to select this configuration. The short flag
 `-t` is an alias for `--target`.
 
@@ -78,7 +78,7 @@ An explicit entry in the root's selected `dependency_targets` takes priority
 on every path to that package. The root can name direct or transitive RTL
 dependencies. Other components request targets for their direct dependencies.
 Without an explicit root entry, conflicting requests still fail. For example,
-writing `demo.stdlib: default` explicitly selects `default` for all consumers.
+writing `stdlib: default` explicitly selects `default` for all consumers.
 Omitting the entry leaves the usual conflict check in place.
 
 ```yaml
@@ -86,12 +86,12 @@ targets:
   synth:
     filesets: [rtl]
     dependency_targets:
-      demo.cpu: synth
-      demo.stdlib: fpga
+      demo-cpu: synth
+      stdlib: fpga
 ```
 
-Here Vectra selects `fpga` for `demo.stdlib` even if `demo.cpu` requests
-`synth`. If `demo.stdlib` lacks `fpga`, it uses its local `default` and
+Here Vectra selects `fpga` for `stdlib` even if `demo-cpu` requests
+`synth`. If `stdlib` lacks `fpga`, it uses its local `default` and
 still requests `fpga` downstream. The usual direct overrides apply there.
 
 Vectra warns about differing requests and records them in the

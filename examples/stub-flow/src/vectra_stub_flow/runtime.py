@@ -14,26 +14,20 @@ from typing import ClassVar, TypeAlias, TypeVar
 from vectra import get_logger, timed
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
-from vectra.api.recipes import PackageRecipe
+from vectra.api.recipes import PackageRecipe, StageRecipe
 from vectra.api.records import JSON, Record, Ref
 from vectra.api.rtl import RtlPackage
 from vectra.api.stages import StagePins
 
-from .packages import OutputKind, StageName, ToolPackage
+from .packages import OutputKind, Stage, ToolPackage
 
 InputPackage: TypeAlias = RtlPackage | ToolPackage
 PackageT = TypeVar("PackageT", bound=InputPackage)
 log = get_logger(__name__)
 
 
-class StageRecipe(PackageRecipe):
-    """Publish a stage result with the coordinates of its checked-in recipe."""
-
-    track_sources = True
-
-
-def _package_stage(package_type: type[PackageT]) -> StageName:
-    return package_type.stage if issubclass(package_type, ToolPackage) else StageName.RTL
+def _package_stage(package_type: type[PackageT]) -> Stage:
+    return package_type.stage if issubclass(package_type, ToolPackage) else Stage.RTL
 
 
 @dataclass(frozen=True)
@@ -45,12 +39,12 @@ class StageContext(ABC):
 
     _catalog: Catalog
     rtl_ref: Ref
-    upstream: Mapping[StageName, InputPackage]
+    upstream: Mapping[Stage, InputPackage]
     stage_dependencies: tuple[Record, ...]
     lockfile: Path
 
     @property
-    def stage_selections(self) -> Mapping[str, StagePins]:
+    def selected_stages(self) -> Mapping[str, StagePins]:
         return {}
 
     def upstream_package(self, package_type: type[PackageT]) -> PackageT:
@@ -133,17 +127,15 @@ StageT = TypeVar("StageT", bound=StageContext)
 
 def _stage_context(catalog: Catalog, recipe: PackageRecipe, stage: type[StageT]) -> StageT:
     parents = {_package_stage(parent): parent for parent in stage.parents}
-    if recipe.upstream.keys() != parents.keys():
+    if recipe.upstream_refs.keys() != parents.keys():
         expected = tuple(name.value for name in parents)
         raise InvalidPackage(
             f"Stage {stage.result.stage.value!r} requires upstream stages {expected}"
         )
     dependencies = recipe.dependency_packages(catalog)
-    packages: dict[StageName, InputPackage] = {}
+    packages: dict[Stage, InputPackage] = {}
     for name, parent in parents.items():
-        value = recipe.upstream[name]
-        ref = value if isinstance(value, Ref) else Ref(value)
-        packages[name] = parent(dependencies[ref])
+        packages[name] = parent(dependencies[recipe.upstream_refs[name]])
     roots = {
         package.ref if isinstance(package, RtlPackage) else package.rtl_ref
         for package in packages.values()
@@ -160,8 +152,10 @@ def input_summary(ref: Ref, file_names: Iterable[str]) -> dict[str, JSON]:
 
 
 def _recipe_stage(recipe: PackageRecipe) -> str | None:
+    if not isinstance(recipe, StageRecipe):
+        return None
     stage = recipe.stage
-    return stage.value if isinstance(stage, StageName) else stage
+    return stage.value if isinstance(stage, Stage) else stage
 
 
 def run_stage(
@@ -177,7 +171,7 @@ def run_stage(
     if actual != expected:
         raise InvalidPackage(f"Expected stage {expected!r}, got {actual!r}")
     context = _stage_context(catalog, recipe, stage)
-    for name, pins in context.stage_selections.items():
+    for name, pins in context.selected_stages.items():
         log.info("Resolved physical inputs for %s: %s", name, pins.stages)
     if publish:
         return _publish_stage(recipe, context).to_dict()
@@ -225,7 +219,7 @@ def _publish_stage(recipe: PackageRecipe, context: StageContext) -> Record:
             payload={"outputs": roles},
             external_names=external_names,
             dependencies=requirements,
-            stage_selections=context.stage_selections,
+            selected_stages=context.selected_stages,
         )
 
 

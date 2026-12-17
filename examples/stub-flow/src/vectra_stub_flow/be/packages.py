@@ -9,7 +9,7 @@ from vectra.api.records import ComponentKind, Ref
 from vectra.api.rtl import MacroInput
 from vectra.api.stages import StagePins
 
-from ..packages import CompiledMemoryPackage, OutputKind, StageName, ToolPackage
+from ..packages import CompiledMemoryPackage, OutputKind, Stage, ToolPackage
 
 
 class BackendOutput(OutputKind):
@@ -24,7 +24,7 @@ class BackendOutput(OutputKind):
 
 
 class NetlistPackage(ToolPackage):
-    stage = StageName.SYNTH
+    stage = Stage.SYNTH
     required_outputs = frozenset({BackendOutput.NETLIST})
 
     @property
@@ -33,7 +33,7 @@ class NetlistPackage(ToolPackage):
 
 
 class BackendResultPackage(ToolPackage):
-    stage = StageName.ROUTE
+    stage = Stage.ROUTE
     required_outputs = frozenset(
         {
             BackendOutput.GDS,
@@ -79,5 +79,5 @@ def macro_layouts(
             layouts.append(CompiledMemoryPackage(catalog.get_result(primary, primary)))
         else:
             selection = lock[primary.package_name]
-            layouts.append(BackendResultPackage(selection.result(catalog, StageName.ROUTE)))
+            layouts.append(BackendResultPackage(selection.result(catalog, Stage.ROUTE)))
     return tuple(layouts)

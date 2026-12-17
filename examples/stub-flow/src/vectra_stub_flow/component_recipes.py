@@ -7,7 +7,7 @@ from typing import ClassVar
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
-from vectra.api.records import ComponentKind, Ref
+from vectra.api.records import ComponentKind
 
 
 class PhysicalView(str, Enum):
@@ -41,7 +41,7 @@ class PhysicalComponentRecipe(RtlRecipe):
         if cls.name is None or cls.version is None:
             return
 
-        component = Ref(f"{cls.name}/{cls.version}").component
+        component = cls.name
         names = {view: f"{component}.{view.value}" for view in PhysicalView}
         views = cls.views or PhysicalViews(
             names[PhysicalView.LIBERTY], names[PhysicalView.LEF], names[PhysicalView.GDS]

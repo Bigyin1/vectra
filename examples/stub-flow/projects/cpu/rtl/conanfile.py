@@ -1,12 +1,7 @@
-from vectra_stub_flow.packages import StageName
-
-from vectra.api.recipes import RtlRecipe
-from vectra.api.records import ComponentKind
+from vectra_stub_flow.recipes import HardMacroRecipe
 
 
-class Recipe(RtlRecipe):
-    name = "demo.cpu"
+class Recipe(HardMacroRecipe):
+    name = "demo-cpu"
     version = "1.0"
-    stage = StageName.RTL
-    component_kind = ComponentKind.HARD_MACRO
-    requires_packages = ("demo.stdlib/1.0",)
+    requires_packages = ("stdlib/1.0",)

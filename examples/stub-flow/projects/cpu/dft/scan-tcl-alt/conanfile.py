@@ -1,9 +1,8 @@
-from vectra_stub_flow.packages import StageName
-from vectra_stub_flow.runtime import StageRecipe
+from vectra_stub_flow.packages import Stage
+from vectra_stub_flow.recipes import ScanTclRecipe
 
 
-class Recipe(StageRecipe):
-    name = "demo.cpu.dft.scan"
+class Recipe(ScanTclRecipe):
+    component = "demo-cpu"
     version = "1.2"
-    stage = StageName.SCAN_TCL
-    upstream = {StageName.SYNTH: StageName.SYNTH.ref("demo", "cpu", version="2.1")}
+    upstream = {Stage.SYNTH: "2.1"}

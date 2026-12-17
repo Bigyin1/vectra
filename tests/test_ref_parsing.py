@@ -17,6 +17,14 @@ from vectra.api.records import Ref
     [
         "soc.cpu.rtl.default/1.0",
         "soc.cpu_core.be.lib-lef/2.0#abc123",
+        "soc.cpu.rtl/1.0",
+        "soc.cpu.alu.be.lib-lef/1.0",
+        "soc.cpu..be.lib-lef/1.0",
+        "soc.cpu.alu.be.lib-lef.extra/1.0",
+        "soc.cpu.be.lib-lef..corner.tt/1.0",
+        "fifo/1.0",
+        "common-fifo/1.0",
+        "tech+models/1.0",
         "shared.stdlib/1.0",
         "pdk.techlib-n5/2.0#abc123",
     ],
@@ -33,49 +41,32 @@ def test_parse_round_trip_without_conan_calls(value: str) -> None:
     "value",
     [
         "",
-        "soc.cpu.rtl/1.0",
-        "soc.cpu.alu.be.lib-lef/1.0",
         "shared.stdlib/[>=1.0 <2.0]",
         "soc.cpu.rtl.default/1.0#",
         "soc.cpu.rtl.default/1.0#latest",
         "soc.cpu.rtl.default/1.0#*",
         "soc.cpu.rtl.default/1.0#abc%123",
-        "soc.cpu..be.lib-lef/1.0",
-        "soc.cpu.alu.be.lib-lef.extra/1.0",
-        "soc.cpu.be.lib-lef..corner.tt/1.0",
         "soc.cpu.rtl.default/1.0@user/channel",
     ],
 )
 def test_parse_rejects_noncanonical_or_floating_revisions(value: str) -> None:
-    with pytest.raises(InvalidPackage, match="Expected namespace"):
+    with pytest.raises(InvalidPackage, match="Expected name/version"):
         Ref(value)
 
 
 @pytest.mark.parametrize(
     "fields",
     [
-        {"component": "cpu.alu"},
-        {"namespace": "soc.cpu"},
-        {"team": "rtl.default"},
-        {"type": "default.extra"},
+        {"name": "foo/bar"},
+        {"name": "soc#cpu"},
         {"version": "1.0#abc123"},
+        {"revision": "rev#1"},
     ],
 )
 def test_from_fields_does_not_reinterpret_embedded_separators(fields: dict[str, str]) -> None:
-    coordinates = {
-        "namespace": "soc",
-        "component": "cpu",
-        "team": "rtl",
-        "type": "default",
-        "version": "1.0",
-    }
+    coordinates = {"name": "soc.cpu.rtl.default", "version": "1.0"}
     with pytest.raises(InvalidPackage):
         Ref.from_fields(**(coordinates | fields))
-
-
-def test_from_fields_requires_an_exact_version() -> None:
-    with pytest.raises(InvalidPackage, match="requires a version"):
-        Ref.from_fields("soc", "cpu")
 
 
 def test_reference_remains_immutable_and_hashable() -> None:

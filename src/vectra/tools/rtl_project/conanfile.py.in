@@ -8,6 +8,6 @@ class Recipe(RtlRecipe):
 
     # Use exact versions. Run the flow's lock command after editing this list.
     # requires_packages = (
-    #     "demo.stdlib/1.0",
-    #     "demo.memory/2.0",
+    #     "stdlib/1.0",
+    #     "sram-256x32/2.0",
     # )

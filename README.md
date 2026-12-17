@@ -11,8 +11,10 @@ versioned results can share the same RTL revision and configuration. Use
 [stage selection](docs/flow-design.md#selecting-stage-results) to
 choose a compatible branch and freeze it in the primary project's `vectra.lock`.
 Each recipe keeps its own `conan.lock`.
-Your flow defines the stages, runs the EDA tools, and selects the
-artifacts to pass downstream.
+The primary's full Conan name identifies the component. A flow can name
+its packages freely. For example, the stub flow publishes `demo-cpu` and
+`demo-cpu-route` and records their relationship in the package metadata.
+See [recipe examples](docs/flow-design.md#one-component-across-repositories).
 
 Declare shared dependencies in the component's primary package. Downstream
 stages inherit them through `upstream` and declare their own inputs in their

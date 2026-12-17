@@ -33,7 +33,7 @@ def release(
     name: str, version: str = "v1", *, manifest: Mapping[str, JSON] | None = None
 ) -> Record:
     return Record(
-        Ref.from_fields("demo-ip", name, "release", "default", version),
+        Ref.from_fields(f"demo-ip.{name}.release.default", version),
         {
             "resources": [
                 {
@@ -52,7 +52,7 @@ def release(
 
 def run(name: str, *, type_id: str = RunTypeId.SYNTHESIS) -> Record:
     return Record(
-        Ref.from_fields("flow", name, "run", "default", "1.0"),
+        Ref.from_fields(f"flow.{name}.run.default", "1.0"),
         {"type_id": type_id, "purpose": "synthesis", "details": {"array": [3, 1, 2]}},
     )
 

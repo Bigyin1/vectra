@@ -8,15 +8,15 @@ flow's own CLI. The examples below use the executable names from the
 ## Initialize an RTL project
 
 ```sh
-vectra-stub-rtl init demo.counter --project-dir counter
+vectra-stub-rtl init demo-counter --project-dir counter
 cd counter
 # Add counter.sv and review the recipe and targets.
 vectra-stub-rtl lock
 vectra-stub-rtl slang counter
 ```
 
-`init [PACKAGE]` defaults to the current directory, `local.<directory>`
-in lowercase and version `0.1.0`. Pass a `namespace.component` name or set
+`init [PACKAGE]` defaults to the current directory, `local-<directory>`
+in lowercase and version `0.1.0`. Pass a Conan package name or set
 `--version` to choose different coordinates. The command creates a soft IP
 recipe in `conanfile.py`, a [source manifest](sources-yaml.md) in `sources.yaml`
 and project defaults in `vectra.yaml`. The starter includes all Verilog and
@@ -222,9 +222,9 @@ path and returns a `StagePlan`. [Example factory](../examples/stub-flow/src/vect
 | `stage-lock` | Create a snapshot of the primary's dependencies or validate the existing one. |
 | `stage-lock --update` | Fill compatible `null` entries while preserving all existing pins. |
 | `stage-lock --refresh` | Recompute all selections under the current primary constraints. |
-| `stage-lock --refresh --component demo.cpu` | Select the newest compatible final result and its history for one component. |
+| `stage-lock --refresh --component demo-cpu` | Select the newest compatible final result and its history for one component. |
 
-Use `stage-lock --update` to complete a branch and `stage-lock --refresh --component demo.cpu`
+Use `stage-lock --update` to complete a branch and `stage-lock --refresh --component demo-cpu`
 to move to a newer completed implementation. If the newer result requires
 different intermediate versions, only a refresh can change them.
 

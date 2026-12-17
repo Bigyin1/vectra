@@ -4,51 +4,76 @@
 
 ## One component across repositories
 
-Start with an `RtlRecipe` in the primary component's `conanfile.py`. Set
-`component_kind` there. In `sources.yaml`, declare `tops` within the targets
-that need them. Hard macros and compiled memories declare one logical top
-across synthesis, FPGA, and verification. In each downstream recipe, put the
-stage results the tool consumes in `upstream`.
-[Primary RTL recipe](../examples/stub-flow/projects/soc/rtl/conanfile.py) ·
-[Synthesis recipe](../examples/stub-flow/projects/soc/backend/synth/conanfile.py)
+The full Conan name of a primary package identifies its component. Names such
+as `fifo`, `demo-cpu` and `acme.ip.cpu` are valid. Vectra treats punctuation
+as part of the name. The flow defines its own stage keys and package names.
 
-Across components, always use the two-part primary name
-`namespace.component` with its version. For example, SoC declares
-`demo.cpu/1.0`, `demo.sram-256x32/1.0` and `demo.techlib/1.0`.
-The flow selects the CPU's physical result separately. Memory and technology
-library artifacts can come directly from their primary packages.
+| Recipe base | Use |
+| --- | --- |
+| `PackageRecipe` | Standalone resources such as shared Tcl scripts |
+| `ComponentRecipe` | A primary package that owns dependency constraints and an optional `vectra.lock` |
+| `RtlRecipe` | A primary with `sources.yaml` and RTL inputs, soft IP by default |
+| `StageRecipe` | A result of a specific stage of one component |
 
-Within one component, `upstream` can reference a stage by its four-part name
-`namespace.component.team.type`, such as `demo.soc.be.netlist/1.0`.
-A different namespace always identifies a different component, even when
-the component names match.
+For example, the [stub flow](../examples/stub-flow/src/vectra_stub_flow/recipes.py)
+defines `HardMacroRecipe` by setting `component_kind = ComponentKind.HARD_MACRO`
+on an `RtlRecipe` subclass. Hard macros and compiled memories declare one
+logical top across synthesis, FPGA and verification targets in `sources.yaml`.
 
-A primary package can have several recipe revisions for one version.
-Version-only catalog lookups of primary packages select Conan's latest
-revision. Existing lockfiles retain their exact revisions. A stage can set
-its own `version` or inherit the first upstream version. A different result
-requires a new version of that stage. Every stage records the primary
-revision, its Conan package ID and the exact binary references of all earlier
-stages. Private dependencies stay in the Conan graph.
+The flow sets `stage` on each stage class and `primary_stage` on their shared
+base. The default primary key is `"primary"`. The stub uses `Stage.RTL`.
+The project supplies the component and the input versions in `conanfile.py`.
+
+```python
+from vectra_stub_flow.packages import Stage
+from vectra_stub_flow.recipes import RouteRecipe
+
+
+class Recipe(RouteRecipe):
+    component = "demo-cpu"
+    version = "3.2"
+    upstream = {Stage.SYNTH: "2.1", Stage.SCAN_TCL: "1.2"}
+    requires_packages = ("backend-scripts/1.0",)
+```
+
+The recipe above publishes `demo-cpu-route/3.2`. Override the static method
+`package_name(component, stage)` on the flow's common stage base to change
+the default `<component>-<stage>` convention. Use that same function to
+build the package mapping for selection. Primary inputs use the component
+name directly. All stage names must resolve to distinct packages.
+
+When all upstream versions match, a stage may omit `version` to inherit that
+version. Different input versions require an explicit result version. An input
+can also pin its recipe revision as `"2.1#abc123"`. The resolved input references
+are available in `recipe.upstream_refs`.
+
+Other components enter through their primary packages in `requires_packages`.
+During graph resolution, Vectra checks ownership and stage identities before
+downloading artifacts. For Route, the direct Synth and the Synth used by Scan
+Tcl must agree. Published results record the exact primary revision, its
+Conan package ID and the binary references of earlier stages. In a workspace,
+Vectra checks the declared input relationships. It cannot verify the freshness
+of files produced by local tools.
 
 ## Selecting stage results
 
 A flow defines a `MultiStageComponent` for each dependency whose results it
 needs. Its graph maps stage keys to their immediate inputs. Stages without
-other inputs consume the primary package directly. For a component without
-RTL or a predefined `ComponentKind`, set `primary = True` on a `PackageRecipe`.
-Typed components are already primary packages.
+other inputs consume the primary package directly.
 
 Only the consuming primary declares version constraints in its `conanfile.py`.
 For example, the SoC can require a particular CPU DFT result while leaving
 synthesis and routing open.
 
 ```python
-class SoC(RtlRecipe):
-    name = "demo.soc"
+from vectra_stub_flow.recipes import HardMacroRecipe
+
+
+class SoC(HardMacroRecipe):
+    name = "demo-soc"
     version = "1.0"
-    requires_packages = ("demo.cpu/1.0",)
-    stage_selection = {"demo.cpu": {"dft-rtl": "1.1"}}
+    requires_packages = ("demo-cpu/1.0", "sram-256x32/1.0", "techlib/1.0")
+    stage_constraints = {"demo-cpu": {"dft-rtl": "1.1"}}
 ```
 
 The flow supplies the stage definitions. The same names must appear in
@@ -57,25 +82,24 @@ derives the graph from its stage classes.
 
 ```python
 from vectra.api.stages import MultiStageComponent, StagePlan
+from vectra_stub_flow.recipes import ToolRecipe
 
 inputs = soc_recipe.stage_inputs(catalog)
-cpu = next(ref for ref in inputs if ref.package_name == "demo.cpu")
+cpu = next(ref for ref in inputs if ref.package_name == "demo-cpu")
 component = MultiStageComponent(
     primary=cpu,
     package_id=inputs[cpu],
     final_stage="route",
     packages={
-        "dft-rtl": "demo.cpu.dft.output",
-        "synth": "demo.cpu.be.netlist",
-        "scan-tcl": "demo.cpu.dft.scan",
-        "route": "demo.cpu.be.result",
+        stage: ToolRecipe.package_name(cpu.package_name, stage)
+        for stage in ("dft-rtl", "synth", "scan-tcl", "route")
     },
     graph={
         "synth": ("dft-rtl",),
         "scan-tcl": ("synth",),
         "route": ("synth", "scan-tcl"),
     },
-    constraints=soc_recipe.stage_selection.get(cpu.package_name, {}),
+    constraints=soc_recipe.stage_constraints.get(cpu.package_name, {}),
 )
 plan = StagePlan({cpu.package_name: component}, soc_recipe.stage_lockfile)
 selected = plan.resolve(catalog)
@@ -97,8 +121,8 @@ explicit selections and their ancestors. For a partially published CPU the
 
 ```yaml
 stages:
-  dft-rtl: demo.cpu.dft.output/1.1#abc:123#def
-  synth: demo.cpu.be.netlist/2.1#abc:123#def
+  dft-rtl: demo-cpu-dft-rtl/1.1#abc:123#def
+  synth: demo-cpu-synth/2.1#abc:123#def
   scan-tcl: null
   route: null
 ```
@@ -107,22 +131,22 @@ A null entry records that no compatible result was available. Unrelated
 branches are omitted. For example, a verification stage that consumes Route
 can appear in `stages` without being required by Route. A flow can explicitly
 request that stage when it needs the verification result. Only operations requiring the missing result must wait.
-Use `component.result(catalog, "synth", lock=snapshot.components["demo.cpu"])`
+Use `component.result(catalog, "synth", lock=snapshot.components["demo-cpu"])`
 to fetch an available intermediate result from a loaded `StageLock`.
 
 ### Across repositories
 
 Publishing the primary embeds its constraints and optional snapshot in recipe
 metadata. Downstream reads `catalog.info(primary_ref)` for the exact primary
-revision. Build the components with that record's `stage_selection` and use
+revision. Build the components with that record's `stage_constraints` and use
 `StagePlan(components, snapshot=record.stage_lock, inherited=inherited)`.
-Merge the `stage_selections` from direct upstream records with `merge_pins`.
-Pass the resolved selections to `recipe.publish(..., stage_selections=selected)`.
+Merge the `selected_stages` from direct upstream records with `merge_pins`.
+Pass the resolved selections to `recipe.publish(..., selected_stages=selected)`.
 This preserves the choices even if the primary had no snapshot.
 
 Changing a local lock has no effect on a published primary. Publish a new
 primary revision and update the consuming Conan locks to propagate changes.
-Existing stage packages without lineage need new stage versions. See
+See
 [CLI commands](cli.md#stage-selection) for updating a snapshot.
 
 [Try the two CPU implementations](stub-flow.md#two-cpu-implementations).

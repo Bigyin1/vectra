@@ -35,26 +35,25 @@ class Design(RtlRecipe):
 
 
 @pytest.mark.parametrize(
-    ("name", "fields"),
+    ("upstream", "error"),
     [
-        ("demo.soc", '    requires_packages = ("demo.cpu.be.result/1.0",)'),
-        ("demo.soc.be.netlist", '    requires_packages = ("other.soc.be.result/1.0",)'),
-        ("demo.soc.be.netlist", '    upstream = {"rtl": "demo.cpu.dft.rtl/1.0"}'),
-        ("demo.sram.mem.result", "    primary = True"),
+        ({"synth": "1.0", "scan": "2.0"}, "Set version explicitly"),
+        ({"route": "1.0"}, "Duplicate or invalid stage"),
+        ({}, "upstream inputs"),
     ],
 )
-def test_recipe_rejects_stage_coordinates_for_primary_inputs(
-    catalog: Catalog, tmp_path: Path, name: str, fields: str
+def test_stage_declaration_errors(
+    catalog: Catalog, tmp_path: Path, upstream: dict[str, str], error: str
 ) -> None:
     path = tmp_path / "conanfile.py"
     path.write_text(
-        "from vectra.api.recipes import PackageRecipe\n\n"
-        "class Recipe(PackageRecipe):\n"
-        f"    name = {name!r}\n"
-        "    version = '1.0'\n"
-        f"{fields}\n"
+        "from vectra.api.recipes import StageRecipe\n\n"
+        "class Recipe(StageRecipe):\n"
+        "    component = 'cpu'\n"
+        "    stage = 'route'\n"
+        f"    upstream = {upstream!r}\n"
     )
-    with pytest.raises(CatalogError, match="two-part primary name"):
+    with pytest.raises(CatalogError, match=error):
         catalog.read_recipe(path)
 
 
@@ -126,7 +125,6 @@ def test_authored_package_can_declare_local_artifacts(catalog: Catalog, tmp_path
         "class Netlist(PackageRecipe):\n"
         "    name = 'demo.design.be.netlist'\n"
         "    version = '1.2'\n"
-        "    stage = 'synth'\n"
         "    artifacts = {'generated/netlist.v': 'build/netlist.v'}\n"
         "    payload = {'tool': 'example'}\n"
     )
@@ -135,7 +133,7 @@ def test_authored_package_can_declare_local_artifacts(catalog: Catalog, tmp_path
     output.write_text("module design; endmodule\n")
 
     published = locked_recipe(catalog, path).publish(catalog)
-    assert published.payload == {"stage": "synth", "tool": "example"}
+    assert published.payload == {"tool": "example"}
     assert not published.has_source
     packaged = catalog.get(published.ref)
     assert packaged.files["generated/netlist.v"].read_bytes() == output.read_bytes()
@@ -204,17 +202,17 @@ def test_stage_inputs_fetch_only_direct_artifacts_from_a_cold_cache(
 ) -> None:
     env = Sandbox(conan_server, tmp_path / "stage-inputs")
     library = env.publish(env.package(Ref("demo.techlib/1.0"), files={"cells.gds": "layout"}))
-    netlist = env.publish(
-        env.package(Ref("demo.soc.be.netlist/1.0"), files={"soc.v": "netlist"}),
-        dependencies=(library.ref,),
-    )
+    design = env.package(Ref("demo.soc.be.netlist/1.0"), files={"soc.v": "netlist"})
+    design.primary = True
+    netlist = env.publish(design, dependencies=(library.ref,))
     scripts = env.publish(env.package(Ref("demo.scripts/1.0"), files={"scan.tcl": "script"}))
     path = tmp_path / "conanfile.py"
-    path.write_text("""from vectra.api.recipes import PackageRecipe
+    path.write_text("""from vectra.api.recipes import StageRecipe
 
-class Scan(PackageRecipe):
-    name = "demo.soc.dft.scan"
-    upstream = {"synth": "demo.soc.be.netlist/1.0"}
+class Scan(StageRecipe):
+    component = "demo.soc.be.netlist"
+    stage = "scan"
+    upstream = {"primary": "1.0"}
     requires_packages = ("demo.scripts/1.0",)
 """)
     create_lockfile(env.catalog, path.parent)

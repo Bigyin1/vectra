@@ -45,7 +45,7 @@ class RouteStage(BackendStage):
         return self.upstream_package(ScanTclPackage).scan_tcl
 
     def run(self, directory: Path) -> dict[OutputKind, Path]:
-        component = self.rtl_ref.component
+        component = self.rtl_ref.package_name
         outputs: dict[OutputKind, Path] = {
             BackendOutput.GDS: directory / f"{component}.gds",
             BackendOutput.LIBERTY: directory / f"{component}.lib",

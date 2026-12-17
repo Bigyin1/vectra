@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from ..._internal.publication.inputs import PackageInput
 from ..._internal.rtl.model import MacroInput, RtlTarget
@@ -13,17 +13,16 @@ from ..._internal.rtl.sources.paths import PACKAGED_SOURCES_MANIFEST, SOURCES_MA
 from ..config import CONFIG_FILENAME
 from ..errors import InvalidPackage
 from ..records import JSON, ComponentKind
-from .package import PackageRecipe
+from .package import ComponentRecipe
 
 if TYPE_CHECKING:
     from ..catalog import Catalog
     from ..records import Ref
 
 
-class RtlRecipe(PackageRecipe):
+class RtlRecipe(ComponentRecipe):
     """Publish a Git-backed RTL project with optional typed RTL metadata."""
 
-    stage = "rtl"
     track_sources = True
     component_kind = ComponentKind.SOFT_IP
 
@@ -86,7 +85,9 @@ class RtlRecipe(PackageRecipe):
         kind = self.component_kind
         if kind is None or not kind.is_macro:
             return data
-        return {**cast(Mapping[str, JSON], data), "rtl": {"top": self._release_top()}}
+        if data is not None and not isinstance(data, Mapping):
+            raise InvalidPackage("A macro recipe requires an object payload")
+        return {**(data or {}), "rtl": {"top": self._release_top()}}
 
     def _release_top(self) -> str:
         sources = self._release_sources()

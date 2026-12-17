@@ -32,7 +32,7 @@ def test_publish_dependencies_and_stored_files(packages: Catalog, tmp_path: Path
     rtl = publish(
         packages,
         FIXTURE_RECIPE,
-        local_record(Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))),
+        local_record(Record(Ref.from_fields("soc.cpu.rtl.default", "1.0"))),
     )
     artifact = tmp_path / "cpu.lib"
     artifact.write_bytes(b"library(cpu) {}\n\x00")
@@ -41,7 +41,7 @@ def test_publish_dependencies_and_stored_files(packages: Catalog, tmp_path: Path
         FIXTURE_RECIPE,
         local_record(
             Record(
-                Ref.from_fields("soc", "cpu", "be", "lib-lef", "4.0"),
+                Ref.from_fields("soc.cpu.be.lib-lef", "4.0"),
                 {"corner": "tt"},
             ),
             files={"timing/cpu.lib": artifact},
@@ -68,7 +68,7 @@ def test_local_source_is_captured_once_outside_payload(packages: Catalog, checko
         FIXTURE_RECIPE,
         local_record(
             Record(
-                Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"),
+                Ref.from_fields("soc.cpu.rtl.default", "1.0"),
                 {"tool": "synthesis"},
             ),
             source=checkout,
@@ -92,7 +92,7 @@ def test_local_source_is_captured_once_outside_payload(packages: Catalog, checko
 
 def test_pinned_source_round_trip_uses_conan_scm(checkout: Path, *, catalog: Catalog) -> None:
     catalog = Catalog(catalog._client.home)
-    description = Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))
+    description = Record(Ref.from_fields("soc.cpu.rtl.default", "1.0"))
     record = publish(catalog, FIXTURE_RECIPE, local_record(description, source=checkout))
     folder = catalog._package(record.ref).recipe().directory
     assert "exports_sources" not in (folder / "conanfile.py").read_text()
@@ -116,7 +116,7 @@ def test_dirty_source_fails_before_publication(checkout: Path, *, catalog: Catal
             catalog,
             FIXTURE_RECIPE,
             local_record(
-                Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0")),
+                Record(Ref.from_fields("soc.cpu.rtl.default", "1.0")),
                 source=checkout,
             ),
         )
@@ -134,7 +134,7 @@ def test_copy_cannot_escape_package_directory(packages: Catalog, tmp_path: Path,
             packages,
             FIXTURE_RECIPE,
             local_record(
-                Record(Ref.from_fields("soc", "cpu", "be", "lib-lef", "4.0")),
+                Record(Ref.from_fields("soc.cpu.be.lib-lef", "4.0")),
                 files={name: artifact},
             ),
         )
@@ -147,7 +147,7 @@ def test_invalid_artifact_inputs_do_not_publish(
 ) -> None:
     artifact = tmp_path / "input.txt"
     artifact.write_text("input")
-    record = Record(Ref.from_fields("soc", "cpu", "be", "lib-lef", "4.0"))
+    record = Record(Ref.from_fields("soc.cpu.be.lib-lef", "4.0"))
     files = {"a": artifact}
     if problem == "missing":
         files = {"a": tmp_path / "missing"}
@@ -168,7 +168,7 @@ def test_invalid_source_inputs_do_not_publish(
     packages: Catalog, tmp_path: Path, problem: str
 ) -> None:
     source_path = tmp_path / "checkout"
-    record = Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))
+    record = Record(Ref.from_fields("soc.cpu.rtl.default", "1.0"))
     if problem == "file":
         source_path.write_text("not a checkout")
     with pytest.raises(InvalidPackage):
@@ -177,7 +177,7 @@ def test_invalid_source_inputs_do_not_publish(
 
 
 def test_missing_content_and_record(packages: Catalog) -> None:
-    record = Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))
+    record = Record(Ref.from_fields("soc.cpu.rtl.default", "1.0"))
     with pytest.raises(NotFound):
         packages.get(record.ref)
     record = publish(packages, FIXTURE_RECIPE, local_record(record))
@@ -191,7 +191,7 @@ def test_source_is_not_in_binary_and_requires_git_on_first_retrieval(
         packages,
         FIXTURE_RECIPE,
         local_record(
-            Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0")),
+            Record(Ref.from_fields("soc.cpu.rtl.default", "1.0")),
             source=checkout,
         ),
     )
@@ -215,12 +215,12 @@ def test_recipe_declares_requires_and_conandata_tracks_scm(
     dependency = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref.from_fields("soc", "leaf", "rtl", "default", "1.0")),
+        PackageInput(Ref.from_fields("soc.leaf.rtl.default", "1.0")),
     )
     parent = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"), source=checkout),
+        PackageInput(Ref.from_fields("soc.cpu.rtl.default", "1.0"), source=checkout),
         dependencies=(dependency.ref,),
     )
     recipe = catalog._package(parent.ref).recipe()
@@ -239,7 +239,7 @@ def test_recipe_declares_requires_and_conandata_tracks_scm(
 
 
 def test_native_conandata_requirements_can_be_inspected(catalog: Catalog, tmp_path: Path) -> None:
-    record = PackageInput(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))
+    record = PackageInput(Ref.from_fields("soc.cpu.rtl.default", "1.0"))
     LocalRecipe(record).write(tmp_path)
     (tmp_path / "conanfile.py").write_text(
         "from conan import ConanFile\nclass Package(ConanFile):\n"
@@ -263,7 +263,7 @@ def test_native_conandata_requirements_can_be_inspected(catalog: Catalog, tmp_pa
 def test_absent_or_empty_scm_does_not_request_sources(
     tmp_path: Path, scm: dict[str, object] | None
 ) -> None:
-    record = PackageInput(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))
+    record = PackageInput(Ref.from_fields("soc.cpu.rtl.default", "1.0"))
     LocalRecipe(record).write(tmp_path)
     (tmp_path / "conandata.yml").write_text(
         yaml.safe_dump({"scm": scm, "vectra": record._metadata()})
@@ -277,7 +277,7 @@ def test_conan_reports_missing_scm_coordinates_when_sources_are_requested(
     record = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"), source=checkout),
+        PackageInput(Ref.from_fields("soc.cpu.rtl.default", "1.0"), source=checkout),
     )
     folder = catalog._package(record.ref).recipe().directory
     data_path = folder / "conandata.yml"
@@ -293,7 +293,7 @@ def test_conan_reports_missing_scm_coordinates_when_sources_are_requested(
 
 
 def test_conan_reports_invalid_requires_during_resolution(catalog: Catalog, tmp_path: Path) -> None:
-    record = PackageInput(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))
+    record = PackageInput(Ref.from_fields("soc.cpu.rtl.default", "1.0"))
     LocalRecipe(record, ("not-a-reference",)).write(tmp_path)
     assert StoredRecipe(tmp_path, reference=str(record.ref)).record.ref == record.ref
     with pytest.raises(CatalogError, match="not-a-reference is not a valid recipe reference"):
@@ -305,7 +305,7 @@ def test_exported_recipe_omits_publisher_paths_and_has_stable_revision(
 ) -> None:
     relocated = tmp_path / "publisher's rtl checkout"
     shutil.copytree(checkout, relocated)
-    ref = Ref.from_fields("soc", "cpu", "rtl", "default", "1.0")
+    ref = Ref.from_fields("soc.cpu.rtl.default", "1.0")
     first = tmp_path / "first-recipe"
     second = tmp_path / "second-recipe"
     LocalRecipe(PackageInput(ref, source=checkout)).write(first)

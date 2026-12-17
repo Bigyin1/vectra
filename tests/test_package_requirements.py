@@ -16,21 +16,13 @@ from vectra.testing import LocalServer
 
 
 def test_short_name_has_no_representation_fields() -> None:
-    ref = Ref.from_fields("shared", "std_lib", version="2.0", revision="abc123")
-    coordinates = {
-        "namespace": "shared",
-        "component": "std_lib",
-        "version": "2.0",
-        "revision": "abc123",
-    }
+    ref = Ref.from_fields("shared.std_lib", version="2.0", revision="abc123")
+    coordinates = {"name": "shared.std_lib", "version": "2.0", "revision": "abc123"}
     assert str(ref) == "shared.std_lib/2.0#abc123"
-    assert ref.team is None and ref.type is None
     assert ref.to_dict() == coordinates
     assert Ref.from_fields(**coordinates) == ref
     assert Record(ref).to_dict()["ref"] == coordinates
     assert "ref" not in PackageInput(ref)._metadata()
-    with pytest.raises(InvalidPackage, match="both team and type"):
-        Ref.from_fields("shared", "std_lib", team="rtl", version="2.0")
 
 
 @pytest.mark.conan_remote

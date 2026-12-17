@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from functools import cached_property
@@ -63,7 +63,7 @@ class StageResolver:
             raise Conflict(
                 f"{ref} belongs to {record.primary_ref}, expected {self.request.primary}"
             )
-        if isinstance(record.payload, Mapping) and record.payload.get("stage", name) != name:
+        if record.stage != name:
             raise InvalidPackage(f"{ref} is not a {name} result")
         self._check_history(name, history)
         with _unique_release():

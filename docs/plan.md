@@ -64,8 +64,8 @@ memory configuration can have its own primary package with models and physical
 views. A released hard macro fixes its logical RTL top.
 
 Downstream recipes declare earlier results in `upstream` and can set independent
-versions. For example, `acme.counter.be.netlist/2.1` records the exact
-recipe revision of its primary package, `acme.counter/1.0`. Shared requirements
+versions. For example, `acme-counter-synth/2.1` records the exact
+recipe revision of its primary package, `acme-counter/1.0`. Shared requirements
 such as a technology library come from the primary package. A stage can also
 declare requirements of its own, such as Tcl scripts used during synthesis.
 [Example package chain](stub-flow.md#a-components-package-chain)

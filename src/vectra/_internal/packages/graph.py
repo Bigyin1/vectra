@@ -37,6 +37,13 @@ def _graph_recipes(graph: ResolvedConanGraph) -> dict[Ref, StoredRecipe]:
     return recipes
 
 
+def _check_upstream(ref: Ref, owner: str | None, key: str, child: Record) -> None:
+    if child.is_primary and child.ref.package_name == owner:
+        return
+    if child.component != owner or child.stage != key:
+        raise InvalidPackage(f"{ref} expected {key} of {owner}, got {child.ref}")
+
+
 class Graph:
     """One Conan resolution and the artifacts fetched from it."""
 
@@ -97,6 +104,7 @@ class Graph:
             for ref, recipe in self._recipes.items()
             if recipe.is_editable
         }
+        self._validate_stage_graph()
         if not self._fetched:
             return
 
@@ -106,6 +114,45 @@ class Graph:
             for record in self._fetched.values()
         ):
             raise InvalidPackage("Working package sources point into package storage")
+
+    def _validate_stage_graph(self) -> None:
+        if any(recipe.record.stage for recipe in self._recipes.values()):
+            self._validate_stages()
+        if self._working:
+            self._validate_edges(self.root_ref)
+
+    def _validate_stages(self) -> None:
+        # Conan unifies by package name. A custom naming rule might provide
+        # two different packages for the same logical stage.
+        stages: dict[tuple[str | None, str], Ref] = {}
+        for record in self.records:
+            if record.stage is not None:
+                key = (record.component, record.stage)
+                previous = stages.setdefault(key, record.ref)
+                if previous != record.ref:
+                    raise Conflict(
+                        f"Conflicting {record.stage} inputs for {record.component}: "
+                        f"{previous} and {record.ref}"
+                    )
+            self._validate_edges(record.ref)
+
+    def _validate_edges(self, ref: Ref) -> None:
+        """Check roles on the resolved graph, including editable stage recipes."""
+        data = (self._package(ref).conan_data or {}).get("vectra")
+        if not isinstance(data, dict):
+            return
+        inputs = {Ref(value)._logical: key for key, value in data.get("upstream", {}).items()}
+        for child in self.dependencies(ref):
+            key = inputs.pop(child.ref._logical, None)
+            if key is not None:
+                _check_upstream(ref, data.get("component"), key, child)
+            elif child.stage is not None:
+                raise InvalidPackage(
+                    f"{ref} cannot require stage {child.ref} directly. "
+                    f"Use the primary {child.component} or declare a same-component upstream."
+                )
+        if inputs:
+            raise InvalidPackage(f"{ref} is missing upstream packages: {sorted(inputs)}")
 
     @property
     def record(self) -> Record:

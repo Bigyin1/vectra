@@ -98,7 +98,7 @@ GDS. Each backend recipe declares the shared Tcl package as its own input.
 
 Dashed arrows show physical views retrieved by the backend using exact component releases. The CPU
 backend result must match the revision and configuration of the CPU RTL.
-For SRAM, `result` selects the memory package itself. The RTL CLI runs
+SRAM supplies its physical views directly. The RTL CLI runs
 physical lint. The end-to-end test puts the files in Conan packages, and flows
 can access files on shared storage through the same `Record.files` interface.
 [Publishing artifacts on shared storage](flow-design.md#publishing-and-local-development)
@@ -124,12 +124,13 @@ flowchart LR
     f --> h
 ```
 
-From the SoC RTL checkout, run `vectra-stub-rtl stages demo.cpu` to see the
+From the SoC RTL checkout, run `vectra-stub-rtl stages demo-cpu` to see the
 branches. Without constraints the flow selects Route 3.2. To use the first
-branch, set this class attribute on the SoC RTL primary in `conanfile.py`.
+branch, import `Stage` from `vectra_stub_flow.packages` and add the
+following attribute to the SoC RTL recipe.
 
 ```python
-    stage_selection = {"demo.cpu": {StageName.DFT_RTL: "1.0"}}
+    stage_constraints = {"demo-cpu": {Stage.DFT_RTL: "1.0"}}
 ```
 
 ```sh
@@ -145,7 +146,7 @@ The flow derives the CPU branch from the inputs of Route. DFT simulation
 runs after Route and is outside this selection. If Route has not been
 published, the snapshot contains `route: null`. Use `stage-lock --update`
 when it becomes available. To switch branches, adjust the primary constraints
-and run `stage-lock --refresh --component demo.cpu`. Republish the SoC primary
+and run `stage-lock --refresh --component demo-cpu`. Republish the SoC primary
 and update the upstream Conan locks before publishing new SoC stage results.
 
 ## Technology and SRAM recipes
@@ -164,10 +165,10 @@ from vectra_stub_flow.component_recipes import CompiledMemoryRecipe
 
 
 class Recipe(CompiledMemoryRecipe):
-    name = "demo.sram-256x32"
+    name = "sram-256x32"
     version = "1.0"
     rtl_models = ("sram_256x32.sv",)
-    requires_packages = ("demo.techlib/1.0",)
+    requires_packages = ("techlib/1.0",)
 ```
 
 By default, the physical files are named `<component>.lib`, `<component>.lef`,
@@ -281,7 +282,7 @@ regular files. For shared-storage outputs, the CLI checks the absolute path
 without opening the file, so a worker can run this check without the mount.
 
 With the Conan home configured,
-`vectra-stub-workspace open demo.soc.be.netlist/1.0` opens the backend
+`vectra-stub-workspace open demo-soc-synth/1.0` opens the backend
 checkout and registers `synth/`. DFT and backend publication record the exact
 Git commit and recipe directory. Publish from a committed revision that
 consumers can retrieve from Git.

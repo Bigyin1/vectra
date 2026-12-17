@@ -23,7 +23,7 @@ def test_files_are_available_on_fetch_and_source_is_optional(
     artifact = tmp_path / "cpu.lib"
     artifact.write_text("library(cpu) {}")
     local = PackageInput(
-        Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"),
+        Ref.from_fields("soc.cpu.rtl.default", "1.0"),
         payload={"lef": str(tmp_path / "mounted/cpu.lef")},
         source=checkout,
         files={"timing.lib": artifact},
@@ -53,7 +53,7 @@ def test_payload_only_record_does_not_install_a_binary(
         catalog,
         FIXTURE_RECIPE,
         PackageInput(
-            Ref.from_fields("soc", "cpu", "be", "lib-lef", "4.0"),
+            Ref.from_fields("soc.cpu.be.lib-lef", "4.0"),
             payload={"paths": paths},
         ),
     )
@@ -75,7 +75,7 @@ def test_payload_only_record_does_not_install_a_binary(
 
 def test_local_metadata_uses_names_and_record_decodes_package_paths(tmp_path: Path) -> None:
     local = PackageInput(
-        Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"),
+        Ref.from_fields("soc.cpu.rtl.default", "1.0"),
         payload={"lef": str(tmp_path / "nfs/cpu.lef")},
         source=tmp_path / "working-tree",
         files={"timing/cpu.lib": tmp_path / "output.lib"},
@@ -96,19 +96,15 @@ def test_published_coordinates_come_from_conan(tmp_path: Path) -> None:
     LocalRecipe(record).write(tmp_path)
 
     stored = StoredRecipe(tmp_path, reference=str(ref)).record
-    assert stored.ref.team == "be"
     assert stored.ref.to_dict() == {
-        "namespace": "soc",
-        "component": "cpu",
-        "team": "be",
-        "type": "lib-lef",
+        "name": "soc.cpu.be.lib-lef",
         "version": "1.0",
     }
 
 
 @pytest.mark.parametrize("field", ["source", "source_path", "scm"])
 def test_package_source_metadata_belongs_to_conan(tmp_path: Path, field: str) -> None:
-    local = PackageInput(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))
+    local = PackageInput(Ref.from_fields("soc.cpu.rtl.default", "1.0"))
     LocalRecipe(local).write(tmp_path)
     path = tmp_path / "conandata.yml"
     data = yaml.safe_load(path.read_text())

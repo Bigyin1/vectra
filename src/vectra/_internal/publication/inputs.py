@@ -15,6 +15,7 @@ from ...api.errors import Conflict, InvalidPackage
 from ...api.records import (
     JSON,
     Ref,
+    _component_metadata,
     _validate_external_files,
     _validate_lineage,
 )
@@ -37,10 +38,13 @@ class PackageInput:
     component_kind: ComponentKind | None = None
     primary_ref: Ref | None = None
     primary: bool = False
-    stage_selection: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    component: str | None = None
+    stage: str | None = None
+    upstream: Mapping[str, Ref] = field(default_factory=dict)
+    stage_constraints: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     stage_lock: StageLock | None = None
     lineage: StagePins | None = None
-    stage_selections: Mapping[str, StagePins] = field(default_factory=dict)
+    selected_stages: Mapping[str, StagePins] = field(default_factory=dict)
 
     @property
     def _packaged_files(self) -> dict[str, Path]:
@@ -52,17 +56,24 @@ class PackageInput:
         packaged = self._packaged_files
         external = {name: self.files[name] for name in self.external_names}
         _validate_external_files(external, packaged)
-        _validate_lineage(self.ref, self.component_kind, self.primary_ref, primary=self.primary)
+        _validate_lineage(
+            self.ref,
+            self.primary_ref,
+            primary=self.primary,
+            stage=self.stage,
+            component=self.component,
+        )
         value: dict[str, JSON] = {"payload": self.payload}
-        if self.component_kind is not None:
-            value["component_kind"] = self.component_kind.value
+        value.update(_component_metadata(self.component_kind, self.component, self.stage))
+        if self.upstream:
+            value["upstream"] = {key: str(ref) for key, ref in self.upstream.items()}
         if self.primary_ref is not None:
             value["primary_ref"] = str(self.primary_ref)
         value.update(
             stage_metadata(
                 self.lineage,
-                self.stage_selections,
-                self.stage_selection,
+                self.selected_stages,
+                self.stage_constraints,
                 self.stage_lock,
                 primary=self.primary,
             )

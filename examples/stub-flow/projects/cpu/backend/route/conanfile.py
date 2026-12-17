@@ -1,11 +1,10 @@
-from vectra_stub_flow.packages import StageName
-from vectra_stub_flow.runtime import StageRecipe
+from vectra_stub_flow.packages import Stage
+from vectra_stub_flow.recipes import RouteRecipe
 
 
-class Recipe(StageRecipe):
-    name = "demo.cpu.be.result"
-    stage = StageName.ROUTE
+class Recipe(RouteRecipe):
+    component = "demo-cpu"
     upstream = {
-        StageName.SYNTH: StageName.SYNTH.ref("demo", "cpu", version="1.0"),
-        StageName.SCAN_TCL: StageName.SCAN_TCL.ref("demo", "cpu", version="1.0"),
+        Stage.SYNTH: "1.0",
+        Stage.SCAN_TCL: "1.0",
     }

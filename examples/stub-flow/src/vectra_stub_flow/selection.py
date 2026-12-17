@@ -12,7 +12,8 @@ from vectra.api.records import ComponentKind, Record, Ref
 from vectra.api.rtl import MacroInput
 from vectra.api.stages import MultiStageComponent, StagePins, StagePlan
 
-from .packages import StageName, ToolPackage
+from .packages import Stage, ToolPackage
+from .recipes import ToolRecipe
 
 
 def _stage_graph() -> dict[str, tuple[str, ...]]:
@@ -39,22 +40,20 @@ def macro_plan(
         if item.kind is ComponentKind.COMPILED_MEMORY:
             continue  # Compiled memories already carry their own layout.
         packages = {
-            stage.value: stage.ref(
-                primary.namespace, primary.component, version=primary.version
-            ).package_name
-            for stage in StageName
-            if stage != StageName.RTL
+            stage.value: ToolRecipe.package_name(primary.package_name, stage)
+            for stage in Stage
+            if stage != Stage.RTL
         }
         name = primary.package_name
         components[name] = MultiStageComponent(
             primary,
             item.package_id,
-            StageName.ROUTE.value,
+            Stage.ROUTE.value,
             packages,
-            owner.stage_selection.get(name, {}),
+            owner.stage_constraints.get(name, {}),
             graph=_stage_graph(),
         )
-    unknown = owner.stage_selection.keys() - components.keys()
+    unknown = owner.stage_constraints.keys() - components.keys()
     if unknown:
         raise InvalidPackage(f"Unknown macro selections: {sorted(unknown)}")
     if isinstance(owner, RtlRecipe):

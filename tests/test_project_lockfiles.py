@@ -24,13 +24,13 @@ def test_project_lock_pins_publication_and_installation(
     dependency = publish(
         catalog,
         FIXTURE_RECIPE,
-        local_record(Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))),
+        local_record(Record(Ref.from_fields("soc.cpu.rtl.default", "1.0"))),
     )
     artifact = tmp_path / "cpu.lib"
     artifact.write_text("library(cpu) {}")
     project = Graph(
         catalog,
-        PackageInput(Ref.from_fields("soc", "cpu", "be", "lib-lef", "4.0")),
+        PackageInput(Ref.from_fields("soc.cpu.be.lib-lef", "4.0")),
         dependencies=(dependency.ref,),
     )
     lockfile = project.create_lockfile(tmp_path / "project/conan.lock")
@@ -66,12 +66,12 @@ def test_conan_validates_the_supplied_project_lockfile(
     rtl = publish(
         catalog,
         FIXTURE_RECIPE,
-        local_record(Record(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0"))),
+        local_record(Record(Ref.from_fields("soc.cpu.rtl.default", "1.0"))),
     )
     macro = publish(
         catalog,
         FIXTURE_RECIPE,
-        local_record(Record(Ref.from_fields("soc", "cpu", "be", "lib-lef", "4.0"))),
+        local_record(Record(Ref.from_fields("soc.cpu.be.lib-lef", "4.0"))),
         dependencies=(rtl.ref,),
     )
     project = Graph(catalog, local_record(macro), dependencies=(rtl.ref,))
@@ -96,13 +96,13 @@ def test_conan_validates_the_supplied_project_lockfile(
 
 def test_empty_project_lockfile(tmp_path: Path, *, catalog: Catalog) -> None:
     catalog = Catalog(catalog._client.home)
-    root = Record(Ref.from_fields("soc", "root", "rtl", "default", "1.0"))
+    root = Record(Ref.from_fields("soc.root.rtl.default", "1.0"))
     project = Graph(catalog, local_record(root))
     lockfile = project.create_lockfile(tmp_path / "empty/conan.lock")
     empty_lock = lockfile.read_bytes()
     root = publish(catalog, FIXTURE_RECIPE, local_record(root), lockfile=lockfile)
     assert project.root_ref == root.ref.without_revision() and project.records == ()
-    consumer = Record(Ref.from_fields("soc", "consumer", "rtl", "default", "1.0"))
+    consumer = Record(Ref.from_fields("soc.consumer.rtl.default", "1.0"))
     Graph(catalog, local_record(consumer), dependencies=(root.ref,)).create_lockfile(lockfile)
     project.create_lockfile(lockfile)
     assert lockfile.read_bytes() == empty_lock

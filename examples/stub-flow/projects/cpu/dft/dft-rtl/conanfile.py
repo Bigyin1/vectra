@@ -1,8 +1,7 @@
-from vectra_stub_flow.packages import StageName
-from vectra_stub_flow.runtime import StageRecipe
+from vectra_stub_flow.packages import Stage
+from vectra_stub_flow.recipes import DftInsertionRecipe
 
 
-class Recipe(StageRecipe):
-    name = "demo.cpu.dft.output"
-    stage = StageName.DFT_RTL
-    upstream = {StageName.RTL: StageName.RTL.ref("demo", "cpu", version="1.0")}
+class Recipe(DftInsertionRecipe):
+    component = "demo-cpu"
+    upstream = {Stage.RTL: "1.0"}

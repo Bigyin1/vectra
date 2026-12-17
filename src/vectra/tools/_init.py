@@ -51,11 +51,7 @@ def _gitignore_additions(text: str) -> str:
 
 
 def _recipe(package: str, version: str) -> str:
-    ref = Ref(f"{package}/{version}")
-    if ref.team or ref.revision:
-        raise ValueError(
-            "Expected an RTL component name namespace.component and a version without a revision"
-        )
+    ref = Ref.from_fields(package, version)
     template = Template((_TEMPLATES / "conanfile.py.in").read_text(encoding="utf-8"))
     return template.substitute(name=ref.package_name, version=ref.version)
 
@@ -86,7 +82,7 @@ def initialize_project(root: Path, package: str | None, version: str) -> RtlInit
         raise ValueError(f"Cannot update a symbolic link: {ignore}")
     new_ignore = not ignore.exists()
     existing = "" if new_ignore else ignore.read_bytes().decode("utf-8")
-    package = package or f"local.{root.name.lower()}"
+    package = package or f"local-{root.name.lower()}"
     created = _create_templates(root, package, version)
     addition = _gitignore_additions(existing)
     if addition:

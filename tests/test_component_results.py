@@ -15,8 +15,8 @@ from tests.native_recipes import LocalRecipe
 from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
 from vectra._internal.publication import PackageInput
-from vectra.api.errors import Conflict, InvalidPackage, NotFound
-from vectra.api.recipes import PackageRecipe
+from vectra.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
+from vectra.api.recipes import ComponentRecipe, StageRecipe
 from vectra.api.records import ComponentKind, Ref
 from vectra.api.stages import MultiStageComponent, StageLock, StagePins, StagePlan
 from vectra.api.workspace import Workspace
@@ -40,22 +40,54 @@ def _stage_recipe(
     *,
     upstream: dict[str, Ref],
     requires: tuple[Ref, ...] = (),
-) -> PackageRecipe:
+) -> StageRecipe:
     recipe = env.root / directory / "conanfile.py"
     recipe.parent.mkdir(parents=True)
     (recipe.parent / "stage.txt").write_text(directory)
-    upstream_refs = {name: str(parent) for name, parent in upstream.items()}
+    # This flow uses an explicit lookup instead of a package naming convention.
+    roles = {
+        "demo.cpu.be.netlist": ("demo.cpu", "synth"),
+        "alternate-build": ("demo.cpu", "synth"),
+        "demo.cpu.be.result": ("demo.cpu", "route"),
+        "demo.cpu.dft.insert": ("demo.cpu", "dft"),
+        "demo.cpu.dft.scan": ("demo.cpu", "scan"),
+        "demo.cpu.verification.instrument": ("demo.cpu", "instrument"),
+        "demo.cpu.formal.proof": ("demo.cpu", "prove"),
+        "demo.cpu.impl.output": ("demo.cpu", "impl"),
+        "demo.soc.be.netlist": ("demo.soc", "synth"),
+        "demo.library.lib.generate": ("demo.library", "generate"),
+        "demo.library.qa.result": ("demo.library", "qualify"),
+        "demo.board.test.report": ("demo.board", "report"),
+        "demo.left.be.output": ("demo.left", "final"),
+        "demo.right.be.output": ("demo.right", "final"),
+        "demo.design.impl.netlist": ("demo.design", "synth"),
+        "demo.design.impl.layout": ("demo.design", "route"),
+    }
+    owner, stage = roles[ref.package_name]
+    packages = {key: parent.package_name for key, parent in upstream.items()}
+    packages[stage] = ref.package_name
+    versions = {key: str(parent).partition("/")[2] for key, parent in upstream.items()}
+    primary = next(
+        (key for key, parent in upstream.items() if parent.package_name == owner), "primary"
+    )
     dependencies = tuple(map(str, requires))
     recipe.write_text(
-        "from vectra.api.recipes import PackageRecipe\n\n"
-        "class Stage(PackageRecipe):\n"
-        f"    name = {ref.package_name!r}\n"
+        "from vectra.api.recipes import StageRecipe\n\n"
+        "class Stage(StageRecipe):\n"
+        f"    component = {owner!r}\n"
+        f"    stage = {stage!r}\n"
+        f"    primary_stage = {primary!r}\n"
         f"    version = {ref.version!r}\n"
-        f"    upstream = {upstream_refs!r}\n"
+        f"    upstream = {versions!r}\n"
         f"    requires_packages = {dependencies!r}\n"
         "    artifacts = {'stage.txt': 'stage.txt'}\n"
+        "    @staticmethod\n"
+        "    def package_name(component, stage):\n"
+        f"        return {packages!r}[stage]\n"
     )
-    return locked_recipe(env.catalog, recipe)
+    result = locked_recipe(env.catalog, recipe)
+    assert isinstance(result, StageRecipe)
+    return result
 
 
 def test_primary_serves_its_own_result_with_only_its_archive_downloaded(env: Sandbox) -> None:
@@ -200,6 +232,78 @@ def test_upstream_stages_share_one_primary_despite_other_component_dependencies(
         consumer.get_result(library.ref, Ref("demo.techlib.be.result/1.0"))
 
 
+@pytest.mark.parametrize("editable", [False, True])
+def test_route_rejects_scan_from_another_synthesis(
+    env: Sandbox, monkeypatch: pytest.MonkeyPatch, *, editable: bool
+) -> None:
+    primary = env.publish(PackageInput(_CPU, primary=True))
+    original = _stage_recipe(env, "synth", _NETLIST, upstream={"rtl": primary.ref})
+    original.publish(env.catalog)
+    scan_ref = Ref("demo.cpu.dft.scan/1.0")
+    scan = _stage_recipe(env, "scan", scan_ref, upstream={"synth": _NETLIST})
+    scan.publish(env.catalog)
+    # Different physical names intentionally avoid Conan's same-name version check.
+    alternate = Ref("alternate-build/2.0")
+    other = _stage_recipe(env, "other", alternate, upstream={"rtl": primary.ref})
+    other.publish(env.catalog)
+    route = _stage_recipe(
+        env, "route", Ref("demo.cpu.be.result/3.2"), upstream={"scan": scan_ref, "synth": alternate}
+    )
+    if editable:
+        workspace = Workspace(env.catalog, env.root / "project/conanws.yml")
+        for stage in (original, other, scan):
+            workspace.add(stage.lockfile.parent)
+        monkeypatch.chdir(workspace.path.parent)
+    with trace_operations() as trace, pytest.raises(Conflict, match="Conflicting synth") as failure:
+        route.dependency_packages(env.catalog)
+    assert trace.package_downloads == 0
+    assert str(alternate) in str(failure.value) and str(_NETLIST) in str(failure.value)
+    if not editable:
+        with pytest.raises(Conflict, match="Conflicting synth"):
+            route.publish(env.catalog)
+
+
+@pytest.mark.parametrize("editable", [False, True])
+def test_cross_component_stage_requires_primary(
+    env: Sandbox, monkeypatch: pytest.MonkeyPatch, *, editable: bool
+) -> None:
+    primary = env.publish(PackageInput(_CPU, primary=True))
+    synth = _stage_recipe(env, "synth", Ref("alternate-build/2.0"), upstream={"rtl": primary.ref})
+    synth.publish(env.catalog)
+    path = write_rtl_recipe(
+        env.root / "consumer",
+        Ref("consumer/1.0"),
+        '    requires_packages = ("alternate-build/2.0",)\n',
+    )
+    consumer = locked_recipe(env.catalog, path)
+    if editable:
+        workspace = Workspace(env.catalog, env.root / "project/conanws.yml")
+        workspace.add(synth.lockfile.parent)
+        monkeypatch.chdir(workspace.path.parent)
+    with (
+        trace_operations() as trace,
+        pytest.raises(InvalidPackage, match=r"Use the primary demo\.cpu"),
+    ):
+        consumer.dependency_packages(env.catalog)
+    assert trace.package_downloads == 0
+
+
+def test_route_rejects_different_versions_of_the_same_synth(env: Sandbox) -> None:
+    primary = env.publish(PackageInput(_CPU, primary=True))
+    for version in ("1.0", "2.0"):
+        ref = Ref.from_fields(_NETLIST.package_name, version)
+        _stage_recipe(env, version, ref, upstream={"rtl": primary.ref}).publish(env.catalog)
+    scan = _stage_recipe(
+        env, "scan", Ref("demo.cpu.dft.scan/1.0"), upstream={"synth": _NETLIST}
+    ).publish(env.catalog)
+    # Conan may already reject this while creating the lock.
+    with pytest.raises(CatalogError, match=r"demo\.cpu\.be\.netlist"):
+        route = _stage_recipe(
+            env, "route", Ref("demo.cpu.be.result/3.2"), upstream={"synth": ref, "scan": scan.ref}
+        )
+        route.dependency_packages(env.catalog)
+
+
 def test_ordinary_dependency_is_not_component_lineage(env: Sandbox) -> None:
     main = env.publish(PackageInput(_CPU, component_kind=ComponentKind.HARD_MACRO))
     unrelated = env.publish(PackageInput(_NETLIST), dependencies=(main.ref,))
@@ -261,6 +365,8 @@ def test_reader_rejects_ambiguous_results_already_in_registry(env: Sandbox) -> N
     duplicate = env.package(_NETLIST, files={"stage.txt": "duplicate"})
     duplicate.component_kind = ComponentKind.HARD_MACRO
     duplicate.primary_ref = main.ref
+    duplicate.component = main.ref.package_name
+    duplicate.stage = "synth"
     second = publish(env.catalog, FIXTURE_RECIPE, duplicate, dependencies=(main.ref,), seed=True)
     assert first.ref != second.ref
 
@@ -369,6 +475,8 @@ def test_result_recipe_requires_a_published_binary(env: Sandbox) -> None:
     path = env.root / "recipe-only"
     result = env.package(_NETLIST, files={"stage.txt": "netlist"})
     result.primary_ref = primary.ref
+    result.component = primary.ref.package_name
+    result.stage = "synth"
     result.component_kind = primary.component_kind
     LocalRecipe(result, (str(primary.ref),)).write(path)
     env.catalog._client.upload(export_recipe(env.catalog, path))
@@ -386,6 +494,8 @@ def test_external_result_verifies_binary_identity_without_fetching_archive(env: 
         external_names=frozenset({"gds"}),
         component_kind=ComponentKind.HARD_MACRO,
         primary_ref=primary.ref,
+        component=primary.ref.package_name,
+        stage="route",
     )
     env.publish(local_result, dependencies=(primary.ref,))
     with trace_operations() as trace:
@@ -400,6 +510,8 @@ def test_direct_lookup_rejects_multiple_binaries_for_one_recipe(env: Sandbox) ->
     primary = env.publish(PackageInput(_CPU, component_kind=ComponentKind.HARD_MACRO))
     result = env.package(_NETLIST, files={"netlist": "first"})
     result.primary_ref = primary.ref
+    result.component = primary.ref.package_name
+    result.stage = "synth"
     result.component_kind = primary.component_kind
     first = env.publish(result, dependencies=(primary.ref,))
     result.files["netlist"].write_text("another binary")
@@ -506,7 +618,7 @@ def test_matching_versions_require_explicit_selection(env: Sandbox) -> None:
         releases.append(stage.ref.without_revision())
     assert stage.lineage
     request = MultiStageComponent(
-        rtl.ref, stage.lineage.package_id, "netlist", {"netlist": ref.package_name}
+        rtl.ref, stage.lineage.package_id, "synth", {"synth": ref.package_name}
     )
     # conan_server deduplicates equivalent versions during wildcard search.
     # Supply both published references as a registry with distinct spellings would.
@@ -515,18 +627,18 @@ def test_matching_versions_require_explicit_selection(env: Sandbox) -> None:
         pytest.raises(Conflict, match="Specify an exact version"),
     ):
         env.catalog.resolve_stages(request)
-    pins = env.catalog.resolve_stages(replace(request, constraints={"netlist": "1.0.0"}))
-    assert pins.stages["netlist"].startswith(f"{ref}#")
+    pins = env.catalog.resolve_stages(replace(request, constraints={"synth": "1.0.0"}))
+    assert pins.stages["synth"].startswith(f"{ref}#")
 
 
 def test_option_specific_histories(env: Sandbox) -> None:
     root = env.root / "configurable"
     root.mkdir(parents=True)
     path = root / "conanfile.py"
-    path.write_text("""from vectra.api.recipes import PackageRecipe
+    path.write_text("""from vectra.api.recipes import ComponentRecipe, StageRecipe
 from vectra.api.records import ComponentKind
 
-class CPU(PackageRecipe):
+class CPU(ComponentRecipe):
     component_kind=ComponentKind.HARD_MACRO
     name="demo.cpu"
     version="1.0"
@@ -566,20 +678,21 @@ def test_publish_rejects_mismatched_child_configuration(env: Sandbox) -> None:
     )
     wrong = StagePins(primary=str(cpu.ref), package_id="abcdef", stages={})
     with pytest.raises(InvalidPackage, match=r"demo\.cpu disagrees with the Conan graph"):
-        synth.publish(env.catalog, stage_selections={"demo.cpu": wrong})
+        synth.publish(env.catalog, selected_stages={"demo.cpu": wrong})
 
 
-def _generic_recipe(env: Sandbox, name: str, body: str = "") -> PackageRecipe:
+def _generic_recipe(env: Sandbox, name: str, body: str = "") -> ComponentRecipe:
     path = env.root / name / "conanfile.py"
     path.parent.mkdir(parents=True)
     path.write_text(
-        "from vectra.api.recipes import PackageRecipe\n"
-        "class Primary(PackageRecipe):\n"
+        "from vectra.api.recipes import ComponentRecipe\n"
+        "class Primary(ComponentRecipe):\n"
         f"    name = 'demo.{name}'\n"
-        "    version = '1.0'\n"
-        "    primary = True\n" + body
+        "    version = '1.0'\n" + body
     )
-    return locked_recipe(env.catalog, path)
+    primary = locked_recipe(env.catalog, path)
+    assert isinstance(primary, ComponentRecipe)
+    return primary
 
 
 def test_partial_primary_lock_survives_publication(env: Sandbox) -> None:
@@ -589,7 +702,7 @@ def test_partial_primary_lock_survives_publication(env: Sandbox) -> None:
         env,
         "board",
         "    requires_packages = ('demo.library/1.0',)\n"
-        "    stage_selection = {'demo.library': {'generate': '1.0'}}\n",
+        "    stage_constraints = {'demo.library': {'generate': '1.0'}}\n",
     )
     with trace_operations() as trace:
         inputs = owner.stage_inputs(env.catalog)
@@ -603,7 +716,7 @@ def test_partial_primary_lock_survives_publication(env: Sandbox) -> None:
             "qualify": "demo.library.qa.result",
             "optional": "demo.library.qa.sim",
         },
-        owner.stage_selection["demo.library"],
+        owner.stage_constraints["demo.library"],
         graph={"qualify": ("generate",), "optional": ("qualify",)},
     )
     plan = StagePlan({"demo.library": component}, owner.stage_lockfile)
@@ -624,14 +737,14 @@ def test_partial_primary_lock_survives_publication(env: Sandbox) -> None:
 
 
 def _check_pending(
-    env: Sandbox, plan: StagePlan, owner: PackageRecipe, component: MultiStageComponent
+    env: Sandbox, plan: StagePlan, owner: ComponentRecipe, component: MultiStageComponent
 ) -> None:
     published = owner.publish(env.catalog)
     reader = env.new_catalog()
     with trace_operations() as trace:
         record = reader.info(published.ref)
     assert trace.package_downloads == 0 and trace.source_clones == 0
-    assert record.stage_selection == owner.stage_selection
+    assert record.stage_constraints == owner.stage_constraints
     assert record.stage_lock == StageLock.load(owner.stage_lockfile)
     downstream = StagePlan({"demo.library": component}, snapshot=record.stage_lock)
     with pytest.raises(InvalidPackage, match="cannot override"):
@@ -650,7 +763,7 @@ def _check_pending(
         plan.freeze(reader, refresh=True, component="demo.other")
 
 
-def _check_completion(env: Sandbox, owner: PackageRecipe, plan: StagePlan, ref: Ref) -> None:
+def _check_completion(env: Sandbox, owner: ComponentRecipe, plan: StagePlan, ref: Ref) -> None:
     old = owner.publish(env.catalog)
     final = _stage_recipe(
         env, "qualify", Ref("demo.library.qa.result/3.0"), upstream={"generate": ref}
@@ -675,13 +788,14 @@ def _check_completion(env: Sandbox, owner: PackageRecipe, plan: StagePlan, ref: 
     stage = _stage_recipe(
         env, "board-stage", Ref("demo.board.test.report/2.0"), upstream={"board": new.ref}
     )
-    result = stage.publish(env.catalog, stage_selections=pins)
-    assert result.stage_selections == pins
-    with (
-        patch.object(type(stage), "stage_selection", {"demo.library": {"generate": "1.1"}}),
-        pytest.raises(InvalidPackage, match="Only a primary"),
-    ):
-        stage.publish(env.catalog)
+    assert stage.publish(env.catalog, selected_stages=pins).selected_stages == pins
+    with pytest.raises(CatalogError, match="Only a ComponentRecipe"):
+        stage_file = stage.lockfile.with_name("conanfile.py")
+        stage_file.write_text(
+            stage_file.read_text()
+            + "\n    stage_constraints = {'demo.library': {'generate': '1.1'}}\n"
+        )
+        env.catalog.read_recipe(stage_file)
 
 
 def test_targeted_refresh_preserves_other_components_and_fixed_inputs(env: Sandbox) -> None:
@@ -701,7 +815,7 @@ def test_targeted_refresh_preserves_other_components_and_fixed_inputs(env: Sandb
         for package in (left, right):
             _stage_recipe(
                 env,
-                package.ref.component + version,
+                package.ref.package_name + version,
                 Ref(f"{package.ref.package_name}.be.output/{version}"),
                 upstream={"source": package.ref},
             ).publish(env.catalog)

@@ -1,9 +1,8 @@
-from vectra_stub_flow.packages import StageName
-from vectra_stub_flow.runtime import StageRecipe
+from vectra_stub_flow.packages import Stage
+from vectra_stub_flow.recipes import SynthesisRecipe
 
 
-class Recipe(StageRecipe):
-    name = "demo.cpu.be.netlist"
+class Recipe(SynthesisRecipe):
+    component = "demo-cpu"
     version = "2.1"
-    stage = StageName.SYNTH
-    upstream = {StageName.DFT_RTL: StageName.DFT_RTL.ref("demo", "cpu", version="1.1")}
+    upstream = {Stage.DFT_RTL: "1.1"}

@@ -29,8 +29,8 @@ targets:
   #   tops: [counter]
   #   defines: [SYNTHESIS]
   #   dependency_targets:
-  #     demo.stdlib: default
-  #     demo.cells: fpga
+  #     stdlib: default
+  #     techlib: fpga
 
   # Enable the testbench File Set above before using sim.
   # Omit tops to discover names using testbench_patterns.

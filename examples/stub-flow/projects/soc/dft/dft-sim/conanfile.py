@@ -1,8 +1,7 @@
-from vectra_stub_flow.packages import StageName
-from vectra_stub_flow.runtime import StageRecipe
+from vectra_stub_flow.packages import Stage
+from vectra_stub_flow.recipes import DftSimulationRecipe
 
 
-class Recipe(StageRecipe):
-    name = "demo.soc.dft.vectors"
-    stage = StageName.DFT_SIM
-    upstream = {StageName.ROUTE: StageName.ROUTE.ref("demo", "soc", version="1.0")}
+class Recipe(DftSimulationRecipe):
+    component = "demo-soc"
+    upstream = {Stage.ROUTE: "1.0"}

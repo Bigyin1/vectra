@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from ..packages import OutputKind, StageName, ToolPackage
+from ..packages import OutputKind, Stage, ToolPackage
 
 
 class DftOutput(OutputKind):
@@ -14,7 +14,7 @@ class DftOutput(OutputKind):
 
 
 class DftRtlPackage(ToolPackage):
-    stage = StageName.DFT_RTL
+    stage = Stage.DFT_RTL
     required_outputs = frozenset({DftOutput.DFT_RTL})
 
     @property
@@ -23,7 +23,7 @@ class DftRtlPackage(ToolPackage):
 
 
 class ScanTclPackage(ToolPackage):
-    stage = StageName.SCAN_TCL
+    stage = Stage.SCAN_TCL
     required_outputs = frozenset({DftOutput.SCAN_TCL})
 
     @property
@@ -32,7 +32,7 @@ class ScanTclPackage(ToolPackage):
 
 
 class DftSimulationPackage(ToolPackage):
-    stage = StageName.DFT_SIM
+    stage = Stage.DFT_SIM
     required_outputs = frozenset({DftOutput.VECTORS})
 
     @property

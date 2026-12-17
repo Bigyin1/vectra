@@ -19,15 +19,15 @@ def test_metadata_access_reads_the_captured_diamond_without_io(catalog: Catalog)
     leaf = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref.from_fields("soc", "leaf", "rtl", "default", "1.0")),
+        PackageInput(Ref.from_fields("soc.leaf.rtl.default", "1.0")),
     )
     parent = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref.from_fields("soc", "parent", "rtl", "default", "1.0")),
+        PackageInput(Ref.from_fields("soc.parent.rtl.default", "1.0")),
         dependencies=(leaf.ref,),
     )
-    local = PackageInput(Ref.from_fields("soc", "top", "rtl", "default", "1.0"), {"root": True})
+    local = PackageInput(Ref.from_fields("soc.top.rtl.default", "1.0"), {"root": True})
     graph = Graph(catalog, local, dependencies=(parent.ref, leaf.ref))
     newer = publish(
         catalog,
@@ -47,7 +47,7 @@ def test_metadata_access_reads_the_captured_diamond_without_io(catalog: Catalog)
             with pytest.raises(InvalidPackage, match="Revision"):
                 operation(newer.ref)
             with pytest.raises(InvalidPackage, match="Unknown reference"):
-                operation(Ref.from_fields("soc", "absent", "rtl", "default", "1.0"))
+                operation(Ref.from_fields("soc.absent.rtl.default", "1.0"))
         assert graph.root_ref == local.ref
         with pytest.raises(InvalidPackage, match="Unknown reference"):
             graph.info(local.ref)

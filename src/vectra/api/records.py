@@ -37,25 +37,38 @@ class ComponentKind(str, Enum):
 
 
 def _validate_lineage(
-    ref: Ref, component_kind: ComponentKind | None, primary_ref: Ref | None, *, primary: bool
+    ref: Ref,
+    primary_ref: Ref | None,
+    *,
+    stage: str | None,
+    component: str | None,
+    primary: bool,
 ) -> None:
-    if component_kind is not None and not isinstance(component_kind, ComponentKind):
-        raise InvalidPackage("Expected a ComponentKind")
-    if primary_ref is None:
-        if primary or component_kind is not None:
-            ref.require_primary_name()
-        return
-    if not isinstance(primary_ref, Ref) or primary_ref.revision is None:
-        raise InvalidPackage("A result requires an exact primary package reference")
-    primary_ref.require_primary_name()
-    if (
-        ref.type is None
-        or ref.package_name == primary_ref.package_name
-        or ref.component_name != primary_ref.component_name
-    ):
-        raise InvalidPackage(
-            f"Result {ref} requires distinct typed coordinates within primary release {primary_ref}"
-        )
+    if primary_ref is not None:
+        if not isinstance(primary_ref, Ref) or primary_ref.revision is None:
+            raise InvalidPackage("A result requires an exact primary package reference")
+        if component != primary_ref.package_name:
+            raise InvalidPackage(f"{ref} belongs to {component}, got upstream {primary_ref}")
+    if stage is not None or component is not None:
+        _validate_stage(ref, stage, component, primary=primary)
+
+
+def _validate_stage(ref: Ref, stage: str | None, component: str | None, *, primary: bool) -> None:
+    if primary or not isinstance(stage, str) or not stage or not isinstance(component, str):
+        raise InvalidPackage(f"Expected a stage and its owning component for {ref}")
+    if Ref.from_fields(component, ref.version).package_name == ref.package_name:
+        raise InvalidPackage(f"Stage {stage} cannot reuse its primary name {component}")
+
+
+def _component_metadata(
+    kind: ComponentKind | None, component: str | None, stage: str | None
+) -> dict[str, JSON]:
+    result: dict[str, JSON] = {}
+    if kind is not None:
+        result["component_kind"] = kind.value
+    if stage is not None:
+        result.update(stage=stage, component=component)
+    return result
 
 
 def _validate_external_files(files: Mapping[str, Path], embedded: Iterable[str]) -> None:
@@ -82,23 +95,29 @@ class Record:
         component_kind: ComponentKind | None = None,
         primary_ref: Ref | None = None,
         primary: bool = False,
-        stage_selection: Mapping[str, Mapping[str, str]] | None = None,
+        stage: str | None = None,
+        component: str | None = None,
+        stage_constraints: Mapping[str, Mapping[str, str]] | None = None,
         stage_lock: StageLock | None = None,
         lineage: StagePins | None = None,
-        stage_selections: Mapping[str, StagePins] | None = None,
+        selected_stages: Mapping[str, StagePins] | None = None,
         _external_files: Mapping[str, Path] | None = None,
         _is_editable: bool = False,
     ) -> None:
-        _validate_lineage(ref, component_kind, primary_ref, primary=primary)
+        if component_kind is not None and not isinstance(component_kind, ComponentKind):
+            raise InvalidPackage("Expected a ComponentKind")
+        _validate_lineage(ref, primary_ref, primary=primary, stage=stage, component=component)
+        self._stage = stage
+        self._component = component
         self._component_kind = component_kind
         self._primary_ref = primary_ref
-        self._primary = primary or (component_kind is not None and primary_ref is None)
-        self.stage_selection = frozendict(
-            {name: frozendict(stages) for name, stages in (stage_selection or {}).items()}
+        self._primary = primary or (component_kind is not None and stage is None)
+        self.stage_constraints = frozendict(
+            {name: frozendict(stages) for name, stages in (stage_constraints or {}).items()}
         )
         self.stage_lock = stage_lock
         self._lineage = lineage
-        self._stage_selections = frozendict(stage_selections or {})
+        self._selected_stages = frozendict(selected_stages or {})
         self._ref = ref
         self._payload: JSON = deepfreeze(json.loads(json.dumps(payload, allow_nan=False)))
         self._packaged_names = tuple(sorted(file_names))
@@ -112,14 +131,24 @@ class Record:
         self._is_editable = _is_editable
 
     @property
+    def stage(self) -> str | None:
+        """Flow-defined result key. Primary and resource packages have no stage."""
+        return self._stage
+
+    @property
+    def component(self) -> str | None:
+        """Owning primary name, also available on editable results."""
+        return self.ref.package_name if self.is_primary else self._component
+
+    @property
     def lineage(self) -> StagePins | None:
         """Exact primary configuration and earlier results used by this stage."""
         return self._lineage
 
     @property
-    def stage_selections(self) -> Mapping[str, StagePins]:
+    def selected_stages(self) -> Mapping[str, StagePins]:
         """Child implementations frozen by this stage and its parents."""
-        return self._stage_selections
+        return self._selected_stages
 
     @property
     def ref(self) -> Ref:
@@ -177,15 +206,19 @@ class Record:
             return NotImplemented
         return (
             self._identity(),
+            self.stage,
+            self.component,
             self.lineage,
-            self.stage_selections,
-            self.stage_selection,
+            self.selected_stages,
+            self.stage_constraints,
             self.stage_lock,
         ) == (
             other._identity(),
+            other.stage,
+            other.component,
             other.lineage,
-            other.stage_selections,
-            other.stage_selection,
+            other.selected_stages,
+            other.stage_constraints,
             other.stage_lock,
         )
 
@@ -239,15 +272,14 @@ class Record:
             "file_names": self.file_names,
             "has_source": self.has_source,
         }
-        if self.component_kind is not None:
-            result["component_kind"] = self.component_kind.value
+        result.update(_component_metadata(self.component_kind, self.component, self.stage))
         if self.primary_ref is not None:
             result["primary_ref"] = self.primary_ref.to_dict()
         from .stages import stage_metadata
 
         result.update(
             stage_metadata(
-                self.lineage, self.stage_selections, self.stage_selection, self.stage_lock
+                self.lineage, self.selected_stages, self.stage_constraints, self.stage_lock
             )
         )
         if self._files is not None:

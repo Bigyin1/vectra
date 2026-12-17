@@ -54,7 +54,7 @@ def add_init_rtl_project_command(
     @app.command(name)
     def init_rtl_project(
         package: Annotated[
-            str | None, typer.Argument(help="namespace.component (default local.<directory>).")
+            str | None, typer.Argument(help="Conan package name (default local-<directory>).")
         ] = None,
         *,
         version: Annotated[str, typer.Option(help="Initial Conan version.")] = "0.1.0",

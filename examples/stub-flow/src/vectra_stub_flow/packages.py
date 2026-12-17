@@ -16,63 +16,31 @@ if TYPE_CHECKING:
     from vectra.api.catalog import Catalog
 
 
-class Team(str, Enum):
-    RTL = "rtl"
-    DFT = "dft"
-    BE = "be"
-
-
-class ArtifactType(str, Enum):
-    DFT_RTL = "output"
-    NETLIST = "netlist"
-    SCAN_TCL = "scan"
-    BACKEND_RESULT = "result"
-    VECTORS = "vectors"
-
-
 class OutputKind(str, Enum):
     """Base enum for the logical file roles defined by each team."""
 
 
-class StageName(str, Enum):
-    """Stage identifiers with the corresponding Conan package coordinates."""
+class Stage(str, Enum):
+    """Logical stages, independent of Conan names and artifact roles."""
 
-    RTL = ("rtl", Team.RTL, None)
-    DFT_RTL = ("dft-rtl", Team.DFT, ArtifactType.DFT_RTL)
-    SYNTH = ("synth", Team.BE, ArtifactType.NETLIST)
-    SCAN_TCL = ("scan-tcl", Team.DFT, ArtifactType.SCAN_TCL)
-    ROUTE = ("route", Team.BE, ArtifactType.BACKEND_RESULT)
-    DFT_SIM = ("dft-sim", Team.DFT, ArtifactType.VECTORS)
-
-    team: Team
-    artifact_type: ArtifactType | None
-
-    def __new__(cls, name: str, team: Team, artifact_type: ArtifactType | None) -> StageName:
-        member = str.__new__(cls, name)
-        member._value_ = name
-        member.team = team
-        member.artifact_type = artifact_type
-        return member
-
-    def ref(self, namespace: str, component: str, *, version: str) -> Ref:
-        """Reference this stage's package for the specified component release."""
-        if self.artifact_type is None:
-            return Ref.from_fields(namespace, component, version=version)
-        return Ref.from_fields(
-            namespace, component, self.team.value, self.artifact_type.value, version
-        )
+    RTL = "rtl"
+    DFT_RTL = "dft-rtl"
+    SYNTH = "synth"
+    SCAN_TCL = "scan-tcl"
+    ROUTE = "route"
+    DFT_SIM = "dft-sim"
 
 
 class ToolPackage:
     """A tool stage result with typed access to its published files."""
 
-    stage: ClassVar[StageName]
+    stage: ClassVar[Stage]
     required_outputs: ClassVar[frozenset[OutputKind]]
     external_outputs: ClassVar[frozenset[OutputKind]] = frozenset()
 
     def __init__(self, record: Record) -> None:
         payload = record.payload
-        if not isinstance(payload, Mapping) or payload.get("stage") != self.stage.value:
+        if not isinstance(payload, Mapping) or record.stage != self.stage.value:
             raise InvalidPackage(f"{record.ref} is not a result of stage {self.stage.value!r}")
         primary = record.primary_ref
         if primary is None:
@@ -85,8 +53,8 @@ class ToolPackage:
         self._outputs = outputs
 
     @property
-    def stage_selections(self) -> Mapping[str, StagePins]:
-        return self._record.stage_selections
+    def selected_stages(self) -> Mapping[str, StagePins]:
+        return self._record.selected_stages
 
     @property
     def ref(self) -> Ref:
@@ -139,7 +107,7 @@ class _PhysicalPackage(RtlPackage):
         return self._view("gds")
 
     def _view(self, extension: str) -> Path:
-        name = f"{self.ref.component}.{extension}"
+        name = f"{self.ref.package_name}.{extension}"
         try:
             return self.files[name]
         except KeyError as error:

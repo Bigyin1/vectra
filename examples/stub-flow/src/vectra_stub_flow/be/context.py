@@ -26,7 +26,9 @@ class BackendStage(StageContext):
         _, macros, _ = self._physical
         return {
             "macros": {
-                f"{macro.ref.namespace}.{macro.ref.component}": input_summary(
+                (
+                    macro.rtl_ref if isinstance(macro, ToolPackage) else macro.ref
+                ).package_name: input_summary(
                     macro.ref, (path.name for path in self._views(macro).values())
                 )
                 for macro in macros
@@ -53,7 +55,7 @@ class BackendStage(StageContext):
         inherited: dict[str, StagePins] = {}
         for parent in self.upstream.values():
             if isinstance(parent, ToolPackage):
-                inherited = merge_pins(inherited, parent.stage_selections)
+                inherited = merge_pins(inherited, parent.selected_stages)
         plan = macro_plan(macros, owner, inherited)
         lock = plan.resolve(self._catalog)
         return (
@@ -63,7 +65,7 @@ class BackendStage(StageContext):
         )
 
     @property
-    def stage_selections(self) -> Mapping[str, StagePins]:
+    def selected_stages(self) -> Mapping[str, StagePins]:
         return self._physical[0]
 
     def _views(self, package: MacroLayout | TechnologyLibrary) -> dict[str, Path]:
