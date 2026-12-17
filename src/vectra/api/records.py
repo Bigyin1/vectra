@@ -15,7 +15,7 @@ from .._internal.packages.references import Ref
 from .errors import InvalidPackage
 
 if TYPE_CHECKING:
-    from .stages import StagePins
+    from .stages import StageLock, StagePins
 
 JSON: TypeAlias = (
     bool | int | float | str | Mapping[str, "JSON"] | list["JSON"] | tuple["JSON", ...] | None
@@ -43,8 +43,6 @@ def _validate_lineage(
         raise InvalidPackage("Expected a ComponentKind")
     if primary_ref is None:
         return
-    if component_kind is None:
-        raise InvalidPackage("A result requires a component kind")
     if not isinstance(primary_ref, Ref) or primary_ref.revision is None:
         raise InvalidPackage("A result requires an exact primary package reference")
     if (
@@ -80,16 +78,24 @@ class Record:
         has_source: bool = False,
         component_kind: ComponentKind | None = None,
         primary_ref: Ref | None = None,
+        primary: bool = False,
+        stage_selection: Mapping[str, Mapping[str, str]] | None = None,
+        stage_lock: StageLock | None = None,
         lineage: StagePins | None = None,
-        macro_selections: Mapping[str, StagePins] | None = None,
+        stage_selections: Mapping[str, StagePins] | None = None,
         _external_files: Mapping[str, Path] | None = None,
         _is_editable: bool = False,
     ) -> None:
         _validate_lineage(ref, component_kind, primary_ref)
         self._component_kind = component_kind
         self._primary_ref = primary_ref
+        self._primary = primary or (component_kind is not None and primary_ref is None)
+        self.stage_selection = frozendict(
+            {name: frozendict(stages) for name, stages in (stage_selection or {}).items()}
+        )
+        self.stage_lock = stage_lock
         self._lineage = lineage
-        self._macro_selections = frozendict(macro_selections or {})
+        self._stage_selections = frozendict(stage_selections or {})
         self._ref = ref
         self._payload: JSON = deepfreeze(json.loads(json.dumps(payload, allow_nan=False)))
         self._packaged_names = tuple(sorted(file_names))
@@ -108,9 +114,9 @@ class Record:
         return self._lineage
 
     @property
-    def macro_selections(self) -> Mapping[str, StagePins]:
+    def stage_selections(self) -> Mapping[str, StagePins]:
         """Child implementations frozen by this stage and its parents."""
-        return self._macro_selections
+        return self._stage_selections
 
     @property
     def ref(self) -> Ref:
@@ -130,14 +136,12 @@ class Record:
         """Primary package reference, with an exact revision for a published result."""
         if self._primary_ref is not None:
             return self._primary_ref
-        return self.ref if self.component_kind is not None else None
+        return self.ref if self._primary else None
 
     @property
-    def _is_rtl_primary(self) -> bool:
-        return self.primary_ref == self.ref and self.component_kind in (
-            ComponentKind.SOFT_IP,
-            ComponentKind.HARD_MACRO,
-        )
+    def is_primary(self) -> bool:
+        """Only primary packages may publish a new revision of a component version."""
+        return self.primary_ref == self.ref
 
     @property
     def file_names(self) -> tuple[str, ...]:
@@ -168,10 +172,18 @@ class Record:
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Record):
             return NotImplemented
-        return (self._identity(), self.lineage, self.macro_selections) == (
+        return (
+            self._identity(),
+            self.lineage,
+            self.stage_selections,
+            self.stage_selection,
+            self.stage_lock,
+        ) == (
             other._identity(),
             other.lineage,
-            other.macro_selections,
+            other.stage_selections,
+            other.stage_selection,
+            other.stage_lock,
         )
 
     __hash__ = None  # type: ignore[assignment]
@@ -230,7 +242,11 @@ class Record:
             result["primary_ref"] = self.primary_ref.to_dict()
         from .stages import stage_metadata
 
-        result.update(stage_metadata(self.lineage, self.macro_selections))
+        result.update(
+            stage_metadata(
+                self.lineage, self.stage_selections, self.stage_selection, self.stage_lock
+            )
+        )
         if self._files is not None:
             result["files"] = {name: str(path) for name, path in self._files.items()}
             result["is_editable"] = self.is_editable

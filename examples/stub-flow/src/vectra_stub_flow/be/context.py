@@ -9,7 +9,7 @@ from typing import ClassVar
 
 from vectra.api.records import JSON
 from vectra.api.rtl import RtlPackage
-from vectra.api.stages import StageLock, StagePins, merge_pins
+from vectra.api.stages import StagePins, merge_pins
 
 from ..packages import TechnologyLibrary, ToolPackage
 from ..runtime import StageContext, input_summary
@@ -44,14 +44,17 @@ class BackendStage(StageContext):
         )
 
     @cached_property
-    def _physical(self) -> tuple[StageLock, tuple[MacroLayout, ...], tuple[TechnologyLibrary, ...]]:
-        rtl = RtlPackage(self._catalog.info(self.rtl_ref))
+    def _physical(
+        self,
+    ) -> tuple[Mapping[str, StagePins], tuple[MacroLayout, ...], tuple[TechnologyLibrary, ...]]:
+        owner = self._catalog.info(self.rtl_ref)
+        rtl = RtlPackage(owner)
         macros, libraries = rtl.physical_dependencies(self._catalog, lockfile=self.lockfile)
         inherited: dict[str, StagePins] = {}
         for parent in self.upstream.values():
             if isinstance(parent, ToolPackage):
-                inherited = merge_pins(inherited, parent.macro_selections)
-        plan = macro_plan(macros, self.settings.config, self.settings.path, inherited)
+                inherited = merge_pins(inherited, parent.stage_selections)
+        plan = macro_plan(macros, owner, inherited)
         lock = plan.resolve(self._catalog)
         return (
             lock,
@@ -60,8 +63,8 @@ class BackendStage(StageContext):
         )
 
     @property
-    def macro_selections(self) -> Mapping[str, StagePins]:
-        return self._physical[0].components
+    def stage_selections(self) -> Mapping[str, StagePins]:
+        return self._physical[0]
 
     def _views(self, package: MacroLayout | TechnologyLibrary) -> dict[str, Path]:
         views = {"liberty": package.liberty, "lef": package.lef}

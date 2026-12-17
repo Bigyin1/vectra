@@ -85,8 +85,8 @@ class ToolPackage:
         self._outputs = outputs
 
     @property
-    def macro_selections(self) -> Mapping[str, StagePins]:
-        return self._record.macro_selections
+    def stage_selections(self) -> Mapping[str, StagePins]:
+        return self._record.stage_selections
 
     @property
     def ref(self) -> Ref:

@@ -1,11 +1,12 @@
 """Published results of synthesis and physical implementation."""
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TypeAlias
 
 from vectra.api.catalog import Catalog
 from vectra.api.records import Ref
-from vectra.api.stages import StageLock
+from vectra.api.stages import StagePins
 
 from ..packages import CompiledMemoryPackage, OutputKind, StageName, ToolPackage
 
@@ -68,7 +69,7 @@ MacroLayout: TypeAlias = BackendResultPackage | CompiledMemoryPackage
 
 
 def macro_layouts(
-    catalog: Catalog, macros: tuple[Ref, ...], lock: StageLock
+    catalog: Catalog, macros: tuple[Ref, ...], lock: Mapping[str, StagePins]
 ) -> tuple[MacroLayout, ...]:
     """Collect layouts from the chosen branch or directly from compiled memories."""
     layouts: list[MacroLayout] = []
@@ -76,6 +77,6 @@ def macro_layouts(
         if primary.team is not None:
             layouts.append(CompiledMemoryPackage(catalog.get_result(primary, primary)))
         else:
-            selection = lock.components[primary.package_name]
+            selection = lock[primary.package_name]
             layouts.append(BackendResultPackage(selection.result(catalog, StageName.ROUTE)))
     return tuple(layouts)

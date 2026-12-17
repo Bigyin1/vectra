@@ -210,7 +210,7 @@ active editables. `tree` and `slang` use the existing lockfile and respect
 active editables. `tree` shows resolved options such as `demo.cells/1.0 [tracks=9]`
 without downloading binaries or checking out Git sources.
 
-### Macro branches
+### Stage selection
 
 Register `add_stage_commands(app, plan_factory=...)` in a flow that selects
 downstream results. The factory receives the Typer context, catalog and recipe
@@ -219,14 +219,24 @@ path and returns a `StagePlan`. [Example factory](../examples/stub-flow/src/vect
 | Command | Behavior |
 | --- | --- |
 | `stages COMPONENT [--verbose]` | Show published histories, mark selected results and optionally include binary references and rejection reasons. |
-| `stage-lock` | Create or validate `vectra.lock` for all selected child macros. |
-| `stage-lock --update` | Recompute the choices and replace the file after successful resolution. |
+| `stage-lock` | Create a snapshot of the primary's dependencies or validate the existing one. |
+| `stage-lock --update` | Fill compatible `null` entries while preserving all existing pins. |
+| `stage-lock --refresh` | Recompute all selections under the current primary constraints. |
+| `stage-lock --refresh --component demo.cpu` | Select the newest compatible final result and its history for one component. |
 
-Both commands take `--recipe FILE`. The lock lives beside `--config FILE`
-or in the working directory by default. Normal runs leave the file untouched.
-Missing results, changed RTL configurations and incompatible constraints
-invalidate a lock. Review the [branch selection rules](flow-design.md#selecting-a-macro-implementation)
-before refreshing. The regular `lock` command manages `conan.lock` independently.
+Use `stage-lock --update` to complete a branch and `stage-lock --refresh --component demo.cpu`
+to move to a newer completed implementation. If the newer result requires
+different intermediate versions, only a refresh can change them.
+
+Run these commands against the primary using `--recipe FILE`. Only that recipe
+owns `vectra.lock`, located beside its `conanfile.py`. The optional `--config`
+has no effect on the lock path. Component refresh keeps the exact primary
+revision, Conan package ID and all other component selections. It requires a
+completed final result. Failed updates leave the file untouched.
+
+A missing stage stays unavailable until an explicit update. The regular
+`lock` command manages `conan.lock` independently for each recipe.
+[Selection rules](flow-design.md#selecting-stage-results)
 
 ### Check RTL inputs
 

@@ -19,7 +19,7 @@ from ..._internal.publication.inputs import PackageInput, publication_for, requi
 from ..._internal.publication.release import publish
 from ..errors import InvalidPackage
 from ..records import JSON, ComponentKind, Record, Ref
-from ..stages import StagePins
+from ..stages import StageLock, StagePins
 
 if TYPE_CHECKING:
     from ..catalog import Catalog
@@ -32,12 +32,14 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
     ``requires_packages``. A downstream recipe can declare inputs in ``upstream``
     as exact reference strings or ``Ref`` values and inherit its version from
     the first input. Vectra exports the recipe with the metadata and files
-    supplied at publication. Set ``component_kind`` on a primary component.
+    supplied at publication. Set ``primary = True`` or ``component_kind`` on a primary.
     Publication pins the declared inputs from the adjacent ``conan.lock``.
     Downstream stages inherit component requirements through ``upstream`` and
     use ``requires_packages`` for their own inputs.
     """
 
+    primary = False
+    stage_selection: ClassVar[Mapping[str, Mapping[str, str]]] = {}
     stage: ClassVar[str | None] = None
     upstream: ClassVar[Mapping[str, Ref | str]] = {}
     requires_packages: ClassVar[tuple[str, ...]] = ()
@@ -56,11 +58,32 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             self.version = self._upstream_refs[0].version
 
     @property
+    def is_primary(self) -> bool:
+        return self.primary or self.component_kind is not None
+
+    @property
+    def stage_lockfile(self) -> Path:
+        if not self.is_primary:
+            raise InvalidPackage("Only primary recipes own vectra.lock")
+        return Path(self.recipe_folder) / "vectra.lock"
+
+    def stage_inputs(self, catalog: Catalog) -> dict[Ref, str]:
+        """Primary dependencies and package IDs, without fetching artifacts."""
+        graph = self._resolve(catalog)
+        return {
+            item.ref: graph.package_id(item.ref)
+            for item in graph.records
+            if item.is_primary and item.ref != graph.root_ref
+        }
+
+    @property
     def _package_ref(self) -> Ref:
         """The package coordinates declared by the working recipe."""
         if not self.name or not self.version:
             raise InvalidPackage("Set a package name and version or declare an upstream release")
-        if self.component_kind is not None and self.upstream:
+        if self.stage_selection and not self.is_primary:
+            raise InvalidPackage("Only a primary recipe can declare stage_selection")
+        if self.is_primary and self.upstream:
             raise InvalidPackage("A primary package cannot declare upstream stages")
         return Ref(f"{self.name}/{self.version}")
 
@@ -75,6 +98,8 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
             source=Path(self.recipe_folder) if self.track_sources else None,
             files=self._declared_files(),
             component_kind=self.component_kind,
+            primary=self.primary,
+            stage_selection=self.stage_selection,
         )
 
     def _artifact_paths(self) -> Mapping[str, str]:
@@ -124,7 +149,7 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         payload: JSON = None,
         external_names: frozenset[str] = frozenset(),
         dependencies: tuple[Ref, ...] | None = None,
-        macro_selections: Mapping[str, StagePins] | None = None,
+        stage_selections: Mapping[str, StagePins] | None = None,
     ) -> Record:
         """Publish the declared files or the supplied outputs with their resolved inputs.
 
@@ -137,7 +162,11 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         validate_release_lockfile(self.lockfile)
         declared = self._references
         graph = self._resolve(catalog) if declared else None
-        record.macro_selections = macro_selections or {}
+        if self.is_primary and self.stage_lockfile.exists():
+            record.stage_lock = StageLock.load(self.stage_lockfile)
+        if stage_selections and not self.upstream:
+            raise InvalidPackage("Only downstream stages can report consumed stage results")
+        record.stage_selections = stage_selections or {}
         record, requirements = pin_dependencies(
             record, graph, declared, dependencies=dependencies, upstream=tuple(self.upstream)
         )

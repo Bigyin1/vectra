@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from functools import cached_property
+from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, Literal, TypeVar
@@ -38,20 +40,53 @@ def merge_pins(left: Mapping[str, T], right: Mapping[str, T]) -> dict[str, T]:
 
 
 @dataclass(frozen=True)
-class StageRequest:
-    """Stage keys and corresponding Conan names are supplied by the flow."""
+class MultiStageComponent:
+    """One resolved primary with flow-defined stages and a final handoff."""
 
     primary: Ref
     package_id: str
-    requested: str
+    final_stage: str
     packages: Mapping[str, str]
     constraints: Mapping[str, str] = field(default_factory=dict)
+    graph: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+
+    @cached_property
+    def ancestors(self) -> dict[str, set[str]]:
+        """Transitive inputs in dependency order. A source node consumes the primary."""
+        sorter: TopologicalSorter[str] = TopologicalSorter(self.graph)
+        for stage in self.packages:
+            sorter.add(stage)
+        result: dict[str, set[str]] = {}
+        try:
+            for stage in sorter.static_order():
+                parents = self.graph.get(stage, ())
+                result[stage] = set(parents).union(*(result[parent] for parent in parents))
+        except CycleError as error:
+            raise InvalidPackage(
+                f"Cyclic stage graph for {self.primary}: {error.args[1]}"
+            ) from error
+        return result
+
+    @property
+    def targets(self) -> tuple[str, ...]:
+        """Only stages needed for the final result and explicit constraints."""
+        required = {self.final_stage, *self.constraints}
+        needed = required.union(*(self.ancestors[name] for name in required))
+        return tuple(stage for stage in self.ancestors if stage in needed)
 
     def __post_init__(self) -> None:
         if not self.primary.revision:
             raise InvalidPackage(f"Stage selection needs a published primary: {self.primary}")
         self._check_packages()
         self._check_constraints()
+
+    def result(
+        self, catalog: Catalog, stage: str | None = None, *, lock: LockedStages | None = None
+    ) -> Record:
+        """Fetch the final result or a specific intermediate stage."""
+        target = self if stage is None else replace(self, final_stage=stage)
+        pins = catalog.resolve_stages(target, lock=lock)
+        return pins.result(catalog, target.final_stage)
 
     def _check_packages(self) -> None:
         if len(set(self.packages.values())) != len(self.packages):
@@ -65,7 +100,7 @@ class StageRequest:
                 raise InvalidPackage(f"Invalid stage package {package} for {self.primary}")
 
     def _check_constraints(self) -> None:
-        unknown = ({self.requested} | self.constraints.keys()) - self.packages.keys()
+        unknown = {self.final_stage, *self.constraints, *self.ancestors} - self.packages.keys()
         if unknown:
             raise InvalidPackage(f"Unknown stages for {self.primary}: {sorted(unknown)}")
         for stage, version in self.constraints.items():
@@ -75,7 +110,7 @@ class StageRequest:
 
 
 class StagePins(BaseModel):
-    """The RTL identity and exact stage binaries in one compatible history."""
+    """The primary identity and exact stage binaries in one compatible history."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
     primary: str
@@ -109,21 +144,45 @@ class StagePins(BaseModel):
         return catalog.get(self.stages[stage])
 
 
-def stage_metadata(lineage: StagePins | None, macros: Mapping[str, StagePins]) -> dict[str, JSON]:
-    data: dict[str, JSON] = {}
-    if lineage:
-        data["lineage"] = lineage.model_dump(mode="json")
-    if macros:
-        data["macro_selections"] = {name: p.model_dump(mode="json") for name, p in macros.items()}
-    return data
+class LockedStages(BaseModel):
+    """A primary configuration and its published or pending results."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    primary: str
+    package_id: str
+    stages: dict[str, str | None]
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if "" in self.stages:
+            raise ValueError("Empty stage name")
+        self.pins()
+        return self
+
+    def pins(self) -> StagePins:
+        return StagePins(
+            primary=self.primary,
+            package_id=self.package_id,
+            stages={name: ref for name, ref in self.stages.items() if ref is not None},
+        )
+
+    def require(self, name: str) -> StagePins:
+        if name not in self.stages:
+            raise Conflict(f"Stage {name} is not declared in vectra.lock for {self.primary}")
+        if self.stages[name] is None:
+            raise InvalidPackage(
+                f"{name} for {self.primary} was unavailable when locked. "
+                "Run stage-lock --update in the primary project and republish it."
+            )
+        return self.pins()
 
 
 class StageLock(BaseModel):
-    """Exact choices for all hard macros used by a consumer."""
+    """The snapshot owned by a primary recipe."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
-    version: Literal[1] = 1
-    components: dict[str, StagePins]
+    version: Literal[2] = 2
+    components: dict[str, LockedStages]
 
     @classmethod
     def load(cls, path: Path) -> Self:
@@ -146,27 +205,111 @@ class StageLock(BaseModel):
             temporary.unlink(missing_ok=True)
 
 
+def stage_metadata(
+    lineage: StagePins | None,
+    selections: Mapping[str, StagePins],
+    constraints: Mapping[str, Mapping[str, str]],
+    lock: StageLock | None,
+    *,
+    primary: bool = False,
+) -> dict[str, JSON]:
+    data: dict[str, JSON] = {}
+    if primary:
+        data["primary"] = True
+    if lineage:
+        data["lineage"] = lineage.model_dump(mode="json")
+    if selections:
+        data["stage_selections"] = {
+            name: p.model_dump(mode="json") for name, p in selections.items()
+        }
+    if constraints:
+        data["stage_selection"] = {name: dict(versions) for name, versions in constraints.items()}
+    if lock is not None:
+        data["stage_lock"] = lock.model_dump(mode="json")
+    return data
+
+
 @dataclass(frozen=True)
 class StagePlan:
-    """Resolve all macro choices once per consumer invocation."""
+    """Use a local primary lock or the snapshot carried by a published primary."""
 
-    requests: Mapping[str, StageRequest]
-    path: Path
+    components: Mapping[str, MultiStageComponent]
+    path: Path | None = None
     inherited: Mapping[str, StagePins] = field(default_factory=dict)
+    snapshot: StageLock | None = None
 
-    def pins(self, *, update: bool = False) -> Mapping[str, StagePins]:
-        if update or not self.path.exists():
-            return self.inherited
-        locked = StageLock.load(self.path).components
-        if locked.keys() != self.requests.keys():
-            raise Conflict(f"Macro set differs from {self.path}. Run stage-lock --update")
-        return merge_pins(locked, self.inherited)
+    def __post_init__(self) -> None:
+        if self.path is not None and (self.snapshot is not None or self.inherited):
+            raise InvalidPackage("A downstream stage cannot override the primary lock")
+        for name, component in self.components.items():
+            if name != component.primary.package_name:
+                raise InvalidPackage(f"Expected {component.primary.package_name}, got {name}")
 
-    def resolve(self, catalog: Catalog, *, update: bool = False) -> StageLock:
-        locked = self.pins(update=update)
+    def locked(self, *, exact: bool = True) -> Mapping[str, LockedStages]:
+        lock = self.snapshot
+        if self.path is not None and self.path.exists():
+            lock = StageLock.load(self.path)
+        if lock is None:
+            return {}
+        if self.components.keys() - lock.components.keys() or (
+            exact and lock.components.keys() != self.components.keys()
+        ):
+            raise Conflict("Component set differs from vectra.lock. Run stage-lock --refresh")
+        return lock.components
+
+    def resolve(self, catalog: Catalog) -> dict[str, StagePins]:
+        """Require only the result requested by the consuming operation."""
+        locked = self.locked(exact=False)
+        results = {}
+        for name, request in self.components.items():
+            inherited = self.inherited.get(name)
+            if name in locked and inherited is not None:
+                fixed = locked[name].pins()
+                if fixed != fixed.merge(inherited):
+                    raise Conflict(f"Upstream uses results outside vectra.lock for {name}")
+            results[name] = catalog.resolve_stages(request, lock=locked.get(name) or inherited)
+        return results
+
+    def _refresh_component(self, catalog: Catalog, name: str) -> StageLock:
+        """Replace one branch using the newest completed handoff for the same primary."""
+        from .._internal.packages.selection import StageResolver
+
+        if self.path is None or not self.path.exists():
+            raise InvalidPackage("A component refresh requires an existing primary vectra.lock")
+        if name not in self.components:
+            raise InvalidPackage(f"Unknown component {name}")
+        components = self.locked()
+        request = self.components[name]
+        resolver = StageResolver(catalog, request)
+        resolver.root.merge(components[name].pins())
+        selected = resolver.freeze(None, update=False)
+        if selected.stages[request.final_stage] is None:
+            raise InvalidPackage(f"No compatible {request.final_stage} for {name}. Lock unchanged")
+        return StageLock(components={**components, name: selected})
+
+    def freeze(
+        self,
+        catalog: Catalog,
+        *,
+        update: bool = False,
+        refresh: bool = False,
+        component: str | None = None,
+    ) -> StageLock:
+        """Create, validate, fill gaps or explicitly reselect all components."""
+        from .._internal.packages.selection import StageResolver
+
+        if self.path is None:
+            raise InvalidPackage("Only a primary recipe can create vectra.lock")
+        if update and refresh:
+            raise InvalidPackage("Choose either --update or --refresh")
+        if component is not None:
+            if not refresh:
+                raise InvalidPackage("--component requires --refresh")
+            return self._refresh_component(catalog, component)
+        locked = {} if refresh else self.locked()
         return StageLock(
             components={
-                name: catalog.resolve_stages(request, lock=locked.get(name))
-                for name, request in self.requests.items()
+                name: StageResolver(catalog, request).freeze(locked.get(name), update=update)
+                for name, request in self.components.items()
             }
         )

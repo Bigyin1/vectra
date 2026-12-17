@@ -18,7 +18,7 @@ from ...api.records import (
     _validate_external_files,
     _validate_lineage,
 )
-from ...api.stages import StagePins, stage_metadata
+from ...api.stages import StageLock, StagePins, stage_metadata
 from ..packages.recipe import _validate_packaged_name
 
 if TYPE_CHECKING:
@@ -36,8 +36,11 @@ class PackageInput:
     external_names: frozenset[str] = frozenset()
     component_kind: ComponentKind | None = None
     primary_ref: Ref | None = None
+    primary: bool = False
+    stage_selection: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    stage_lock: StageLock | None = None
     lineage: StagePins | None = None
-    macro_selections: Mapping[str, StagePins] = field(default_factory=dict)
+    stage_selections: Mapping[str, StagePins] = field(default_factory=dict)
 
     @property
     def _packaged_files(self) -> dict[str, Path]:
@@ -55,7 +58,15 @@ class PackageInput:
             value["component_kind"] = self.component_kind.value
         if self.primary_ref is not None:
             value["primary_ref"] = str(self.primary_ref)
-        value.update(stage_metadata(self.lineage, self.macro_selections))
+        value.update(
+            stage_metadata(
+                self.lineage,
+                self.stage_selections,
+                self.stage_selection,
+                self.stage_lock,
+                primary=self.primary,
+            )
+        )
         if packaged:
             value["files"] = tuple(sorted(packaged))
         if external:

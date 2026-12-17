@@ -8,8 +8,9 @@ The RTL package sets the component version and points to a Git commit.
 A version of a soft IP or hard macro can have multiple RTL recipe revisions.
 Each flow defines its own downstream stages and teams. Multiple independently
 versioned results can share the same RTL revision and configuration. Use
-[stage selection](docs/flow-design.md#selecting-a-macro-implementation) to
-choose a compatible branch and freeze it in `vectra.lock`. Conan fetches packages and resolves dependencies from lockfiles.
+[stage selection](docs/flow-design.md#selecting-stage-results) to
+choose a compatible branch and freeze it in the primary project's `vectra.lock`.
+Each recipe keeps its own `conan.lock`.
 Your flow defines the stages, runs the EDA tools, and selects the
 artifacts to pass downstream.
 

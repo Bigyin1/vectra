@@ -11,27 +11,22 @@ from rich.tree import Tree
 
 from .._internal.packages.selection import StageResolver
 from ..api.catalog import Catalog
-from ..api.errors import InvalidPackage, NotFound
+from ..api.errors import InvalidPackage
 from ..api.stages import StagePlan
 from ._options import RecipeOption, catalog_for_context, command_errors
 
 
 def _tree(catalog: Catalog, plan: StagePlan, component: str, *, verbose: bool) -> Tree:
-    request = plan.requests.get(component)
+    request = plan.components.get(component)
     if request is None:
-        raise InvalidPackage(f"Unknown hard macro {component}")
+        raise InvalidPackage(f"Unknown component {component}")
     resolver = StageResolver(catalog, request)
-    lock = plan.pins().get(component)
+    lock = resolver.freeze(plan.locked().get(component), update=False)
     tree = Tree(Text(str(request.primary)))
-    try:
-        selected = resolver.resolve(lock).stages
-    except NotFound:
-        if lock is not None:
-            raise
-        selected = {}
-    _branches(tree, resolver, selected, verbose=verbose)
-    if not selected:
-        tree.add(Text(f"No compatible {request.requested}"))
+    _branches(tree, resolver, lock.pins().stages, verbose=verbose)
+    for name, binary in lock.stages.items():
+        if binary is None:
+            tree.add(Text(f"{name} (unavailable in snapshot)"))
     return tree
 
 
@@ -40,15 +35,15 @@ def _branches(
 ) -> None:
     request = resolver.request
     nodes: dict[str, Tree] = {}
-    for stage in request.packages:
-        query = replace(request, requested=stage, constraints={})
-        view = resolver if stage == resolver.stage else StageResolver(resolver.catalog, query)
+    for stage in request.ancestors:
+        query = replace(request, final_stage=stage, constraints={})
+        view = StageResolver(resolver.catalog, query)
         for ref, pins, reason in view.candidates():
             if pins is None and verbose:
                 tree.add(Text(f"{ref}: {reason}"))
             if pins is None:
                 continue
-            parents = (pins.stages.get(key, "") for key in reversed(tuple(request.packages)))
+            parents = (pins.stages.get(key, "") for key in reversed(tuple(request.ancestors)))
             parent = next((nodes[key] for key in parents if key in nodes), tree)
             binary = pins.stages[stage]
             label = binary if verbose else f"{stage}/{ref.version}"
@@ -66,13 +61,22 @@ def add_stage_commands(
 
     @app.command()
     def stage_lock(
-        ctx: typer.Context, *, path: RecipeOption = Path("conanfile.py"), update: bool = False
+        ctx: typer.Context,
+        *,
+        path: RecipeOption = Path("conanfile.py"),
+        update: bool = False,
+        refresh: bool = False,
+        component: str | None = None,
     ) -> None:
-        """Freeze macro results. Use --update to refresh an existing selection."""
+        """Freeze stage results. --update fills gaps and --refresh reselects all stages."""
         with command_errors():
             catalog = catalog_factory(ctx)
             plan = plan_factory(ctx, catalog, path)
-            plan.resolve(catalog, update=update).save(plan.path)
+            if plan.path is None:
+                raise InvalidPackage("Only a primary recipe can create vectra.lock")
+            lock = plan.freeze(catalog, update=update, refresh=refresh, component=component)
+            if update or refresh or not plan.path.exists():
+                lock.save(plan.path)
             typer.echo(plan.path)
 
     @app.command()

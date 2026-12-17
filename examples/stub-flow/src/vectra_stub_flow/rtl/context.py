@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
@@ -24,7 +23,6 @@ class RtlContext:
     _recipe: RtlRecipe
     _build_context: BuildContext = field(default_factory=BuildContext)
     _config: VectraConfig = field(default_factory=VectraConfig)
-    stage_lock: Path = Path("vectra.lock")
 
     def sources(
         self,
@@ -59,7 +57,7 @@ class RtlContext:
 
     def macro_layouts(self, sources: SourceList) -> tuple[MacroLayout, ...]:
         """Fetch typed layout packages for the macros in a resolved source list."""
-        plan = macro_plan(sources.macro_package_ids, self._config, self.stage_lock)
+        plan = macro_plan(sources.macro_package_ids, self._recipe)
         return macro_layouts(self._catalog, sources.macros, plan.resolve(self._catalog))
 
     def publish(self) -> Record:

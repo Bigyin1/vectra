@@ -26,7 +26,6 @@ from vectra.tools.cli import (
     add_slang_command,
     add_stage_commands,
     rtl_top_argument,
-    stage_lock_path,
     vectra_config,
 )
 
@@ -126,6 +125,4 @@ def _rtl_context(ctx: typer.Context, path: Path) -> Iterator[RtlContext]:
     with recipe_command(ctx, path) as (catalog, recipe):
         if not isinstance(recipe, RtlRecipe):
             raise InvalidPackage(f"{path} must inherit from RtlRecipe")
-        yield RtlContext(
-            catalog, recipe, _build_context(ctx), vectra_config(ctx), stage_lock_path(ctx)
-        )
+        yield RtlContext(catalog, recipe, _build_context(ctx), vectra_config(ctx))

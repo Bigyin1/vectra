@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import replace
 
-from ...api.errors import InvalidPackage
+from ...api.errors import Conflict, InvalidPackage
 from ...api.records import Record, Ref
 from ...api.stages import StagePins, merge_pins, stage_ref
 from ..packages.graph import Graph
@@ -32,6 +32,8 @@ def pin_dependencies(
         if reference.revision is not None and exact != reference:
             raise InvalidPackage(f"Publication input {reference} disagrees with locked {exact}")
         resolved.append(exact)
+    if record.stage_lock is not None or record.stage_selection:
+        _check_primary(record, graph)
     if upstream and graph is not None:
         record = upstream_history(
             record, dict(zip(upstream, inputs[: len(upstream)], strict=True)), graph
@@ -50,21 +52,64 @@ def upstream_history(
     if primary is None:
         raise InvalidPackage("Every upstream requires a published primary release")
     pins = StagePins(primary=str(primary), package_id=graph.package_id(primary), stages={})
-    selections = record.macro_selections
+    selections = record.stage_selections
     for name, parent in parents.items():
-        selections = merge_pins(selections, parent.macro_selections)
+        selections = merge_pins(selections, parent.stage_selections)
         if parent.ref != primary:
             pins = pins.merge(_history(parent, name, graph))
-    _check_macros(graph, selections)
+    _check_components(graph, selections)
+    if selections:
+        _check_inherited(graph.info(primary), selections)
     return replace(
-        record, primary_ref=primary, component_kind=kind, lineage=pins, macro_selections=selections
+        record, primary_ref=primary, component_kind=kind, lineage=pins, stage_selections=selections
     )
 
 
-def _check_macros(graph: Graph, selections: Mapping[str, StagePins]) -> None:
+def _check_inherited(owner: Record, selections: Mapping[str, StagePins]) -> None:
+    for name, selected in selections.items():
+        if owner.stage_lock is not None:
+            locked = owner.stage_lock.components.get(name)
+            if locked is None or locked.pins().merge(selected) != locked.pins():
+                raise Conflict(f"Stage selection for {name} conflicts with the primary vectra.lock")
+        _check_versions(name, selected, owner.stage_selection.get(name, {}))
+
+
+def _check_versions(name: str, selected: StagePins, constraints: Mapping[str, str]) -> None:
+    for stage, version in constraints.items():
+        if stage in selected.stages and stage_ref(selected.stages[stage]).version != version:
+            raise Conflict(f"Selection for {name} conflicts with {stage}/{version}")
+
+
+def _primary_names(graph: Graph | None) -> set[str]:
+    records = graph.records if graph else ()
+    return {item.ref.package_name for item in records if item.is_primary}
+
+
+def _check_primary(record: PackageInput, graph: Graph | None) -> None:
+    known = _primary_names(graph)
+    unknown = record.stage_selection.keys() - known
+    if unknown:
+        raise InvalidPackage(f"Unknown components in stage_selection: {sorted(unknown)}")
+    if record.stage_lock is None:
+        return
+    components = record.stage_lock.components
+    if components.keys() - known:
+        raise InvalidPackage("Unexpected components in vectra.lock")
+    _check_components(graph, {name: item.pins() for name, item in components.items()})
+    for name, constraints in record.stage_selection.items():
+        if name not in components or constraints.keys() - components[name].stages.keys():
+            raise Conflict(f"Missing selection for {name} in vectra.lock")
+        _check_versions(name, components[name].pins(), constraints)
+
+
+def _check_components(graph: Graph | None, selections: Mapping[str, StagePins]) -> None:
     for name, pins in selections.items():
         ref = Ref(pins.primary)
-        if ref.package_name != name or graph.package_id(graph.resolve_ref(ref)) != pins.package_id:
+        if (
+            graph is None
+            or ref.package_name != name
+            or graph.package_id(graph.resolve_ref(ref)) != pins.package_id
+        ):
             raise InvalidPackage(
                 f"Selected implementation for {name} disagrees with the Conan graph"
             )

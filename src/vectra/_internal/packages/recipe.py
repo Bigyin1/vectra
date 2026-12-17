@@ -76,7 +76,15 @@ class StoredRecipe:
             component_kind=component_kind,
             primary_ref=primary_ref,
             lineage=StagePins.model_validate(value["lineage"]) if "lineage" in value else None,
-            macro_selections=StageLock(components=value.get("macro_selections", {})).components,
+            primary=value.get("primary", False),
+            stage_selection=value.get("stage_selection", {}),
+            stage_lock=StageLock.model_validate(value["stage_lock"])
+            if "stage_lock" in value
+            else None,
+            stage_selections={
+                name: StagePins.model_validate(item)
+                for name, item in value.get("stage_selections", {}).items()
+            },
             file_names=self._read_file_names(value.get("files", [])),
             has_source=has_source,
             _external_files=self._read_external_files(value.get("external_files", {})),

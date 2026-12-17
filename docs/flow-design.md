@@ -12,64 +12,107 @@ stage results the tool consumes in `upstream`.
 [Primary RTL recipe](../examples/stub-flow/projects/soc/rtl/conanfile.py) ·
 [Synthesis recipe](../examples/stub-flow/projects/soc/backend/synth/conanfile.py)
 
-A version of a soft IP or hard macro can have several RTL recipe revisions.
-Version-only catalog lookups of these RTL packages select Conan's latest
+A primary package can have several recipe revisions for one version.
+Version-only catalog lookups of primary packages select Conan's latest
 revision. Existing lockfiles retain their exact revisions. A stage can set
 its own `version` or inherit the first upstream version. A different result
-requires a new version of that stage. Every stage records the primary RTL
+requires a new version of that stage. Every stage records the primary
 revision, its Conan package ID and the exact binary references of all earlier
 stages. Private dependencies stay in the Conan graph.
 
-## Selecting a macro implementation
+## Selecting stage results
 
-The consumer already depends on the RTL package. To select a physical result
-for it, a flow supplies the desired stage and its own mapping from stage keys
-to Conan package names. RTL is the starting point. The flow defines the teams,
-the number of stages and which inputs each stage uses. Use consistent stage keys
-in `upstream`, the producer's `stage` field and the mapping.
+A flow defines a `MultiStageComponent` for each dependency whose results it
+needs. Its graph maps stage keys to their immediate inputs. Stages without
+other inputs consume the primary package directly. For a component without
+RTL or a predefined `ComponentKind`, set `primary = True` on a `PackageRecipe`.
+Typed components are already primary packages.
+
+Only the consuming primary declares version constraints in its `conanfile.py`.
+For example, the SoC can require a particular CPU DFT result while leaving
+synthesis and routing open.
 
 ```python
-from vectra.api.stages import StageRequest
+class SoC(RtlRecipe):
+    name = "demo.soc"
+    version = "1.0"
+    requires_packages = ("demo.cpu/1.0",)
+    stage_selection = {"demo.cpu": {"dft-rtl": "1.1"}}
+```
 
-# The SoC recipe and its conan.lock select the CPU revision and options.
-inputs = soc_recipe.macro_inputs(catalog)
+The flow supplies the stage definitions. The same names must appear in
+`upstream` and the producers' `stage` fields. The [stub flow](../examples/stub-flow/src/vectra_stub_flow/selection.py)
+derives the graph from its stage classes.
+
+```python
+from vectra.api.stages import MultiStageComponent, StagePlan
+
+inputs = soc_recipe.stage_inputs(catalog)
 cpu = next(ref for ref in inputs if ref.package_name == "demo.cpu")
-request = StageRequest(
+component = MultiStageComponent(
     primary=cpu,
     package_id=inputs[cpu],
-    requested="route",
+    final_stage="route",
     packages={
         "dft-rtl": "demo.cpu.dft.output",
         "synth": "demo.cpu.be.netlist",
         "scan-tcl": "demo.cpu.dft.scan",
         "route": "demo.cpu.be.result",
     },
-    constraints={"dft-rtl": "1.1"},
+    graph={
+        "synth": ("dft-rtl",),
+        "scan-tcl": ("synth",),
+        "route": ("synth", "scan-tcl"),
+    },
+    constraints=soc_recipe.stage_selection.get(cpu.package_name, {}),
 )
-pins = catalog.resolve_stages(request)
-layout = pins.result(catalog, "route")
+plan = StagePlan({cpu.package_name: component}, soc_recipe.stage_lockfile)
+selected = plan.resolve(catalog)
+layout = selected[cpu.package_name].result(catalog, "route")
 ```
 
-An explicit result also selects its predecessors. Multiple constraints must
-agree on every shared predecessor. For example, a scan script and a netlist
-must refer to the same synthesis result. To detect incompatible inputs early,
-call `recipe.dependency_packages(catalog)` before launching the tool.
+Without a lock Vectra selects the newest compatible **final result** in
+Conan version order. A newer unfinished branch cannot displace a ready
+result. An explicit stage also selects its predecessors. All inputs must agree
+on shared predecessors, the primary revision and its Conan package ID.
+Use consistent version numbering because some registries collapse equivalent
+spellings such as `1.0` and `1.0.0` in searches.
 
-Without a lock, Vectra looks for the highest compatible version of the
-**requested stage** using Conan version order. A newer unfinished branch
-does not displace a ready result. An explicit constraint on the unfinished
-branch makes the request fail. Registry searches read recipe metadata and
-binary references. Fetching a result downloads just its own packaged files.
-When the registry returns two equivalent version spellings, Vectra requires
-an exact choice. Some registries collapse equivalent spellings in search.
-Use consistent version numbering, for example `1.0.0` throughout a project.
+### Partial snapshots
 
-`StagePlan` groups requests by component and reads `vectra.lock`. Pass the
-resulting `StageLock.components` to `recipe.publish(..., macro_selections=...)`
-when a stage consumes physical views. Later stages inherit the choices
-from published inputs. An incompatible local selection fails before tool
-execution. Existing downstream packages without lineage need to be published
-under new stage versions for this resolver.
+`plan.freeze(catalog).save(soc_recipe.stage_lockfile)` records the final stage,
+explicit selections and their ancestors. For a partially published CPU the
+`stages` mapping in `vectra.lock` might look like this, with abbreviated refs.
+
+```yaml
+stages:
+  dft-rtl: demo.cpu.dft.output/1.1#abc:123#def
+  synth: demo.cpu.be.netlist/2.1#abc:123#def
+  scan-tcl: null
+  route: null
+```
+
+A null entry records that no compatible result was available. Unrelated
+branches are omitted. For example, a verification stage that consumes Route
+can appear in `stages` without being required by Route. A flow can explicitly
+request that stage when it needs the verification result. Only operations requiring the missing result must wait.
+Use `component.result(catalog, "synth", lock=snapshot.components["demo.cpu"])`
+to fetch an available intermediate result from a loaded `StageLock`.
+
+### Across repositories
+
+Publishing the primary embeds its constraints and optional snapshot in recipe
+metadata. Downstream reads `catalog.info(primary_ref)` for the exact primary
+revision. Build the components with that record's `stage_selection` and use
+`StagePlan(components, snapshot=record.stage_lock, inherited=inherited)`.
+Merge the `stage_selections` from direct upstream records with `merge_pins`.
+Pass the resolved selections to `recipe.publish(..., stage_selections=selected)`.
+This preserves the choices even if the primary had no snapshot.
+
+Changing a local lock has no effect on a published primary. Publish a new
+primary revision and update the consuming Conan locks to propagate changes.
+Existing stage packages without lineage need new stage versions. See
+[CLI commands](cli.md#stage-selection) for updating a snapshot.
 
 [Try the two CPU implementations](stub-flow.md#two-cpu-implementations).
 

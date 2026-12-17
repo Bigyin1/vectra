@@ -126,25 +126,27 @@ flowchart LR
 
 From the SoC RTL checkout, run `vectra-stub-rtl stages demo.cpu` to see the
 branches. Without constraints the flow selects Route 3.2. To use the first
-branch add the following to the consumer's `vectra.yaml`.
+branch, set this class attribute on the SoC RTL primary in `conanfile.py`.
 
-```yaml
-stage_selection:
-  demo.cpu:
-    dft-rtl: "1.0"
+```python
+    stage_selection = {"demo.cpu": {StageName.DFT_RTL: "1.0"}}
 ```
 
 ```sh
 vectra-stub-rtl stage-lock
 vectra-stub-rtl lint soc --physical
-vectra-stub-be --config "$PWD/vectra.yaml" synth ../backend/synth/conanfile.py
 ```
 
-Commit `vectra.lock` alongside `vectra.yaml` for repeatable integration.
-After editing the selection run `vectra-stub-rtl stage-lock --update`.
-A published SoC netlist freezes the chosen CPU even when the file is absent.
-To switch CPU implementations after synthesis, publish a new SoC netlist and
-update its consumers. Ordinary RTL simulation and lint skip branch selection.
+Commit `vectra.lock` alongside the primary recipe and publish it. The backend
+reads the snapshot from that primary revision through its own upstream graph.
+Ordinary RTL simulation and lint skip branch selection.
+
+The flow derives the CPU branch from the inputs of Route. DFT simulation
+runs after Route and is outside this selection. If Route has not been
+published, the snapshot contains `route: null`. Use `stage-lock --update`
+when it becomes available. To switch branches, adjust the primary constraints
+and run `stage-lock --refresh --component demo.cpu`. Republish the SoC primary
+and update the upstream Conan locks before publishing new SoC stage results.
 
 ## Technology and SRAM recipes
 

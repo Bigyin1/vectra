@@ -22,7 +22,6 @@ from ._options import (
     RecipeOption,
     catalog_for_context,
     command_errors,
-    stage_lock_path,
     vectra_config,
 )
 from ._slang import run_check
@@ -176,6 +175,5 @@ __all__ = [
     "add_tree_command",
     "create_workspace_app",
     "rtl_top_argument",
-    "stage_lock_path",
     "vectra_config",
 ]

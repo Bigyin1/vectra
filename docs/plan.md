@@ -58,7 +58,7 @@ flowchart LR
 
 ### Component releases
 
-The primary package defines the component kind and version. For a Git-backed
+The primary package defines the version and optional component kind. For a Git-backed
 IP block, it captures the RTL commit. A technology library or each compiled
 memory configuration can have its own primary package with models and physical
 views. A released hard macro fixes its logical RTL top.
@@ -70,16 +70,16 @@ such as a technology library come from the primary package. A stage can also
 declare requirements of its own, such as Tcl scripts used during synthesis.
 [Example package chain](stub-flow.md#a-components-package-chain)
 
-A consumer can [select and lock a compatible branch](flow-design.md#selecting-a-macro-implementation)
-of a child macro. The first stage to consume its physical views passes the
-selection to all subsequent stages.
+A consumer can [select and lock a compatible branch](flow-design.md#selecting-stage-results)
+of any multi-stage dependency. The primary recipe owns the constraints and
+optional snapshot. Stages pass the results they used to their consumers.
 
 ## 3. Decisions
 
 | # | Decision | Rationale |
 | --- | --- | --- |
 | D1 | Use Conan's graph, lockfiles, and revisions. | Conan selects exact recipe revisions from `conan.lock` and identifies binaries by their native references. The exported `conandata.yml` records component metadata and the pinned direct requirements. |
-| D2 | Allow multiple recipe revisions for primary RTL packages and one recipe revision per name and version for downstream stages. | Stage metadata names the exact primary RTL revision. Each package ID within a recipe revision keeps one binary revision. Conan options can distinguish binary configurations, and retrying an identical publication succeeds. |
+| D2 | Allow multiple recipe revisions for primary packages and one recipe revision per name and version for downstream stages. | Stage metadata names the exact primary revision. Each package ID within a recipe revision keeps one binary revision. Conan options can distinguish binary configurations, and retrying an identical publication succeeds. |
 | D3 | Check in one authored Conan recipe per published package. | Each recipe declares its upstream handoff and private dependencies next to the code that uses them. Multiple stage recipes can share a repository. The Python flow defines which stages to run and how to invoke the tools. |
 | D4 | Describe RTL inputs in `sources.yaml` and let the EDA tool elaborate the design. | Common inputs and a small set of targets cover the usual changes in files, defines, or tops. By default Vectra uses PySlang to order active SystemVerilog packages within each File Set. Flows can register [`slang`](single-unit.md#validate-a-list) for strict validation. |
 | D5 | Expose artifacts as paths whether they are packaged or stored on NFS. | Small files can travel in a Conan archive. Large or centrally managed files can stay at release-specific paths on shared storage. Stage code uses the same artifact interface in both cases. |

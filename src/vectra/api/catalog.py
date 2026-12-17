@@ -12,7 +12,7 @@ from .._internal.packages.selection import StageResolver
 from .errors import InvalidPackage
 from .recipes import PackageRecipe
 from .records import Record, Ref
-from .stages import StagePins, StageRequest
+from .stages import LockedStages, MultiStageComponent, StagePins
 
 
 class Catalog:
@@ -24,7 +24,7 @@ class Catalog:
         self._client = ConanClient(Path(home) if home is not None else None, remote, timeout)
 
     def info(self, ref: Ref) -> Record:
-        """Read recipe metadata, selecting the latest RTL revision for a version-only ref."""
+        """Read recipe metadata, selecting the latest primary revision for a version-only ref."""
         return self._package(ref).recipe().record
 
     def get(self, ref: Ref | str) -> Record:
@@ -42,7 +42,9 @@ class Catalog:
             return stored.record._with_contents(binary_ref=ref)
         return stored.artifact(self._client.download_binary(ref), ref)
 
-    def resolve_stages(self, request: StageRequest, *, lock: StagePins | None = None) -> StagePins:
+    def resolve_stages(
+        self, request: MultiStageComponent, *, lock: StagePins | LockedStages | None = None
+    ) -> StagePins:
         """Choose the newest compatible history, or validate an exact selection."""
         return StageResolver(self, request).resolve(lock)
 

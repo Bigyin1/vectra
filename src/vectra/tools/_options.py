@@ -79,7 +79,6 @@ def _load_vectra_config(ctx: typer.Context, path: Path | None) -> Path | None:
         return None
     try:
         config = VectraConfig.load(selected)
-        ctx.meta["vectra.stage_lock"] = selected.with_name("vectra.lock")
     except InvalidPackage as error:
         raise typer.BadParameter(str(error), param_hint="--config") from error
     if _LOG_FILE_KEY not in ctx.meta and config.log_file is not None:
@@ -100,10 +99,6 @@ ConfigOption = Annotated[
         callback=_load_vectra_config,
     ),
 ]
-
-
-def stage_lock_path(ctx: typer.Context) -> Path:
-    return Path(ctx.meta.get("vectra.stage_lock", "vectra.lock"))
 
 
 def vectra_config(ctx: typer.Context) -> VectraConfig:
