@@ -1,67 +1,22 @@
-"""Shared package coordinates and the base for typed tool results."""
+"""Input summaries and the physical packages used by the stub flow."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from enum import Enum
+from collections.abc import Iterable
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, TypeVar
 
 from vectra.api.errors import InvalidPackage
-from vectra.api.records import ComponentKind, Record, Ref
+from vectra.api.records import JSON, ComponentKind, Record, Ref
 from vectra.api.rtl import RtlPackage
-from vectra.api.stages import StagePins
-
-from .hard_macro import Stage
 
 if TYPE_CHECKING:
     from vectra.api.catalog import Catalog
 
 
-class OutputKind(str, Enum):
-    """Base enum for the logical file roles defined by each team."""
-
-
-class ToolPackage:
-    """A tool stage result with typed access to its published files."""
-
-    stage: ClassVar[Stage]
-    required_outputs: ClassVar[frozenset[OutputKind]]
-    external_outputs: ClassVar[frozenset[OutputKind]] = frozenset()
-
-    def __init__(self, record: Record) -> None:
-        payload = record.payload
-        if not isinstance(payload, Mapping) or record.stage != self.stage.value:
-            raise InvalidPackage(f"{record.ref} is not a result of stage {self.stage.value!r}")
-        primary = record.primary_ref
-        if primary is None:
-            raise InvalidPackage(f"{record.ref} is missing the RTL reference")
-        self._record = record
-        self.rtl_ref = primary
-        outputs = payload.get("outputs", {})
-        if not isinstance(outputs, Mapping):
-            raise InvalidPackage(f"{record.ref} has invalid output metadata")
-        self._outputs = outputs
-
-    @property
-    def selected_stages(self) -> Mapping[str, StagePins]:
-        return self._record.selected_stages
-
-    @property
-    def ref(self) -> Ref:
-        return self._record.ref
-
-    @property
-    def files(self) -> Mapping[str, Path]:
-        return self._record.files
-
-    def _file(self, kind: OutputKind) -> Path:
-        name = self._outputs.get(kind.value)
-        if isinstance(name, str):
-            path = self.files.get(name)
-            if path is not None:
-                return path
-        raise InvalidPackage(f"Package {self.ref} does not provide {kind.value}")
+def input_summary(ref: Ref, file_names: Iterable[str]) -> dict[str, JSON]:
+    """Report a package reference and its file names without opening the files."""
+    return {"ref": str(ref), "files": tuple(sorted(file_names))}
 
 
 PhysicalT = TypeVar("PhysicalT", bound="_PhysicalPackage")

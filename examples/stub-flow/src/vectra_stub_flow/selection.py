@@ -10,11 +10,10 @@ from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import ComponentKind, Record, Ref
 from vectra.api.rtl import MacroInput
+from vectra.api.runtime import stage_graph
 from vectra.api.stages import MultiStageComponent, StagePins, StagePlan
 
 from .hard_macro import Stage, ToolRecipe
-from .packages import ToolPackage
-from .runtime import StageContext
 
 
 def _stage_graph() -> dict[str, tuple[str, ...]]:
@@ -22,19 +21,9 @@ def _stage_graph() -> dict[str, tuple[str, ...]]:
     from .be.stages import RouteStage, SynthesisStage
     from .dft.stages import DftInsertionStage, DftSimulationStage, ScanTclStage
 
-    stages: tuple[type[StageContext], ...] = (
-        DftInsertionStage,
-        SynthesisStage,
-        ScanTclStage,
-        RouteStage,
-        DftSimulationStage,
+    return stage_graph(
+        DftInsertionStage, SynthesisStage, ScanTclStage, RouteStage, DftSimulationStage
     )
-    return {
-        stage.result.stage.value: tuple(
-            parent.stage.value for parent in stage.parents if issubclass(parent, ToolPackage)
-        )
-        for stage in stages
-    }
 
 
 def macro_plan(

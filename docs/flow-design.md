@@ -59,6 +59,52 @@ Conan package ID and the binary references of earlier stages. In a workspace,
 Vectra checks the declared input relationships. It cannot verify the freshness
 of files produced by local tools.
 
+## Implementing a stage
+
+Use `vectra.api.runtime` to define a tool's input types and output roles.
+For example, this stage writes a list of the RTL files used for synthesis.
+
+```python
+from pathlib import Path
+
+from vectra.api.rtl import RtlPackage
+from vectra.api.runtime import OutputKind, StageContext, StagePackage, run_stage
+
+
+class Files(OutputKind):
+    SOURCES = "sources"
+
+
+class Manifest(StagePackage):
+    stage = "manifest"
+    required_outputs = frozenset({Files.SOURCES})
+
+
+class ManifestStage(StageContext):
+    parents = (RtlPackage,)
+    result = Manifest
+
+    def run(self, directory: Path) -> dict[OutputKind, Path]:
+        rtl = self.upstream_package(RtlPackage)
+        sources = rtl.sources(self.catalog, target="synth", lockfile=self.lockfile)
+        path = directory / "sources.txt"
+        path.write_text("\n".join(map(str, sources.files)), encoding="utf-8")
+        return {Files.SOURCES: path}
+```
+
+The stage recipe declares `stage = "manifest"` and pins its primary input in
+`upstream`. Use `Record` as the parent type for a generic primary, or another
+`StagePackage` subclass to consume an earlier result. Access private
+requirements through `self.stage_dependencies`.
+
+- `ManifestStage.from_recipe(catalog, recipe)` resolves inputs without running
+  the tool. Call `context.execute(directory)` to run and validate in a chosen directory.
+- `run_stage(catalog, recipe, ManifestStage)` returns paths by role under `.build`.
+- `run_stage(catalog, recipe, ManifestStage, publish=True)` runs the stage in a
+  temporary directory, validates outputs and returns the published `Record`.
+  A consumer reads `Manifest(record).file(Files.SOURCES)`. Roles in
+  `external_outputs` must point to absolute paths outside the temporary directory.
+
 ## Selecting stage results
 
 A flow defines a `MultiStageComponent` for each dependency whose results it
@@ -85,29 +131,21 @@ The flow supplies the stage definitions. The same names must appear in
 derives the graph from its stage classes.
 
 ```python
+from vectra.api.runtime import stage_graph
 from vectra.api.stages import MultiStageComponent, StagePlan
 from vectra_stub_flow import HardMacro
+from vectra_stub_flow.be.stages import RouteStage, SynthesisStage
+from vectra_stub_flow.dft.stages import DftInsertionStage, ScanTclStage
 
 inputs = soc_recipe.stage_inputs(catalog)
 cpu = next(ref for ref in inputs if ref.package_name == "demo-cpu")
-stages = (
-    HardMacro.DftInsertionRecipe,
-    HardMacro.SynthesisRecipe,
-    HardMacro.ScanTclRecipe,
-    HardMacro.RouteRecipe,
-)
+graph = stage_graph(DftInsertionStage, SynthesisStage, ScanTclStage, RouteStage)
 component = MultiStageComponent(
     primary=cpu,
     package_id=inputs[cpu],
     final_stage=HardMacro.Stage.ROUTE.value,
-    packages={
-        recipe.stage.value: recipe.package_name(cpu.package_name, recipe.stage) for recipe in stages
-    },
-    graph={
-        "synth": ("dft-rtl",),
-        "scan-tcl": ("synth",),
-        "route": ("synth", "scan-tcl"),
-    },
+    packages={key: HardMacro.RouteRecipe.package_name(cpu.package_name, key) for key in graph},
+    graph=graph,
     constraints=soc_recipe.stage_constraints.get(cpu.package_name, {}),
 )
 plan = StagePlan({cpu.package_name: component}, soc_recipe.stage_lockfile)
@@ -149,8 +187,9 @@ Publishing the primary embeds its constraints and optional snapshot in recipe
 metadata. Downstream reads `catalog.info(primary_ref)` for the exact primary
 revision. Build the components with that record's `stage_constraints` and use
 `StagePlan(components, snapshot=record.stage_lock, inherited=inherited)`.
-Merge the `selected_stages` from direct upstream records with `merge_pins`.
-Pass the resolved selections to `recipe.publish(..., selected_stages=selected)`.
+`StageContext.inherited_stages` merges the selections of all direct upstream
+packages. Use these pins when resolving the plan. Override `selected_stages`
+to return the choices consumed by the tool. `run_stage` passes them to publication.
 This preserves the choices even if the primary had no snapshot.
 
 Changing a local lock has no effect on a published primary. Publish a new

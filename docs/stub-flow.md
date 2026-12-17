@@ -98,9 +98,15 @@ flowchart LR
     memory -.->|Physical views| soc_be
 ```
 
-Synthesis and routing find the technology library through the exact RTL
-revision selected by `upstream`. Both use Liberty and LEF. Routing also uses
-GDS. Each backend recipe declares the shared Tcl package as its own input.
+Every downstream stage inherits directly from
+[`StageContext`](flow-design.md#implementing-a-stage) in `vectra.api.runtime`.
+[Synthesis and routing](../examples/stub-flow/src/vectra_stub_flow/be/stages.py)
+each resolve [PhysicalInputs](../examples/stub-flow/src/vectra_stub_flow/physical.py)
+once using the exact RTL revision selected by `upstream`. Both pass Liberty
+and LEF files from macros and technology libraries to their tools. Only Route
+passes GDS files. Each recipe declares the shared Tcl package as a private
+dependency. The DFT stages use their upstream results without resolving
+physical views.
 
 Dashed arrows show physical views retrieved by the backend using exact component releases. The CPU
 backend result must match the revision and configuration of the CPU RTL.

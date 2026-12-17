@@ -264,10 +264,12 @@ def _check_local_stage(app: Typer, home: Path, command: str, recipe: Path) -> No
     before = registry_refs(catalog)
     with trace_operations() as trace:
         result = _call(app, home, command, recipe)
+    graph_resolutions = [args for args in trace.commands if args[:2] == ("graph", "info")]
     if command in ("synth", "route"):
-        graph_resolutions = [args for args in trace.commands if args[:2] == ("graph", "info")]
         assert len(graph_resolutions) == 2  # The stage's own inputs and its primary RTL.
         assert trace.source_clones == 0
+    elif command in ("scan-tcl", "dft-sim"):
+        assert len(graph_resolutions) == 1  # Only the stage's own inputs.
     assert result["stage"] == command
     outputs = result["outputs"]
     assert isinstance(outputs, dict) and outputs
@@ -794,6 +796,8 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
     assert tool_inputs["macro_liberty"] == [f"{name}.lib" for name in ("demo-cpu", *_SRAM_NAMES)]
     assert tool_inputs["macro_lef"] == [f"{name}.lef" for name in ("demo-cpu", *_SRAM_NAMES)]
     assert "macro_gds" not in tool_inputs
+    assert "techlib_gds" not in tool_inputs
+    _check_macro_views(synth_lint, ("lib", "lef"))
     assert "tool_inputs" not in synth_lint
     dft_lint = _call(apps["dft"], home, "lint", projects / "soc/dft/dft-rtl/conanfile.py")
     _assert_source_names(dft_lint, _SOC_PHYSICAL)
@@ -802,6 +806,14 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
         == "scan-tcl"
     )
     assert registry_refs(reader) == before_lint
+
+
+def _check_macro_views(report: dict[str, object], extensions: tuple[str, ...]) -> None:
+    macros = report["macros"]
+    assert isinstance(macros, dict)
+    assert set(macros) == {"demo-cpu", *_SRAM_NAMES}
+    for name, macro in macros.items():
+        assert macro["files"] == sorted(f"{name}.{extension}" for extension in extensions)
 
 
 def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
@@ -864,7 +876,7 @@ def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
     backend = import_module("vectra_stub_flow.be.packages")
     dft = import_module("vectra_stub_flow.dft.packages")
     route = backend.BackendResultPackage(reader.get(refs["route"]))
-    assert route.rtl_ref == refs["rtl"]
+    assert route.primary_ref == refs["rtl"]
     assert route.stage.value == "route"
     assert route.routed_netlist.name == "routed.v"
     receipt = json.loads(route.gds.read_text())
@@ -909,6 +921,7 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
         "defines": ["SOC_SYN"],
     }
     branch = reader.info(soc["synth"]).selected_stages
+    assert reader.info(soc["route"]).selected_stages == branch
     layouts = backend.macro_layouts(reader, sources.macro_inputs, branch)
     assert tuple(layout.ref for layout in layouts) == (cpu["route"], *sources.macros[1:])
     route = json.loads(backend.BackendResultPackage(reader.get(soc["route"])).gds.read_text())
@@ -1215,12 +1228,12 @@ def test_stage_accepts_unmounted_external_output_by_absolute_path(
     monkeypatch.setattr(scan_stage.result, "external_outputs", frozenset({scan_tcl}))
     nfs_path = tmp_path / "unmounted" / "scan.tcl"
     with patch.object(scan_stage, "run", return_value={scan_tcl: nfs_path}):
-        assert context._checked_outputs(tmp_path) == {scan_tcl: nfs_path}
+        assert context.execute(tmp_path) == {scan_tcl: nfs_path}
     with (
         patch.object(scan_stage, "run", return_value={scan_tcl: Path("scan.tcl")}),
         pytest.raises(InvalidPackage, match="requires an absolute path"),
     ):
-        context._checked_outputs(tmp_path)
+        context.execute(tmp_path)
 
 
 @pytest.mark.conan_remote
@@ -1229,7 +1242,7 @@ def test_stage_outputs_bind_file_roles_to_paths_and_keep_nfs_links(
     catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     backend = import_module("vectra_stub_flow.be.packages")
-    runtime = import_module("vectra_stub_flow.runtime")
+    runtime = import_module("vectra.api.runtime")
     monkeypatch.setattr(
         backend.BackendResultPackage,
         "external_outputs",
@@ -1260,7 +1273,7 @@ def test_stage_outputs_bind_file_roles_to_paths_and_keep_nfs_links(
     assert package.atpg_simulation_data.read_bytes() == b"simulation setup"
     assert package.files["gds/result.data"] == package.gds
     assert package.files["atpg-simulation-data/result.data"] == package.atpg_simulation_data
-    summary = runtime.input_summary(package.ref, package.files)
+    summary = import_module("vectra_stub_flow.packages").input_summary(package.ref, package.files)
     assert summary["files"] == tuple(sorted(package.files))
 
 
@@ -1664,8 +1677,11 @@ def _exercise_alternative_branch(apps: dict[str, Typer], sandbox: Sandbox, home:
         .startswith("demo-cpu-route/3.2#")
     )
     # The previously published SoC uses the history frozen by synthesis.
-    route = sandbox.projects / "soc/backend/route/conanfile.py"
-    assert "demo-cpu-route/1.0#" in str(_call(apps["be"], home, "lint", route)["macros"])
+    route_lint = _call(
+        apps["be"], home, "lint", sandbox.projects / "soc/backend/route/conanfile.py"
+    )
+    _check_macro_views(route_lint, ("lib", "lef", "gds"))
+    assert "demo-cpu-route/1.0#" in str(route_lint["macros"])
     recipe.write_text(
         recipe.read_text()
         + '    stage_constraints = {"demo-cpu": {HardMacro.Stage.DFT_RTL: "1.0"}}\n'

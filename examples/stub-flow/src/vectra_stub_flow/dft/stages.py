@@ -5,10 +5,10 @@ from pathlib import Path
 
 from vectra.api.records import JSON
 from vectra.api.rtl import RtlPackage, RtlTarget, SourceList
+from vectra.api.runtime import OutputKind, StageContext
 
 from ..be.packages import BackendResultPackage, NetlistPackage
-from ..packages import OutputKind
-from ..runtime import StageContext
+from ..runtime import write_stub_outputs
 from .packages import DftOutput, DftRtlPackage, DftSimulationPackage, ScanTclPackage
 
 
@@ -23,16 +23,17 @@ class DftInsertionStage(StageContext):
         """Resolve sources from the direct RTL input to insertion."""
         rtl = self.upstream_package(RtlPackage)
         return rtl.sources(
-            self._catalog, target=RtlTarget.SYNTH, exclude_macros=True, lockfile=self.lockfile
+            self.catalog, target=RtlTarget.SYNTH, exclude_macros=True, lockfile=self.lockfile
         )
 
-    def _extra_input_metadata(self) -> dict[str, JSON]:
+    def input_metadata(self) -> dict[str, JSON]:
         return {"sources": [path.name for path in self.rtl_sources.files]}
 
     def run(self, directory: Path) -> dict[OutputKind, Path]:
         outputs: dict[OutputKind, Path] = {DftOutput.DFT_RTL: directory / "dft.sv"}
         sources = self.rtl_sources
-        return self._write_stub_outputs(
+        return write_stub_outputs(
+            self,
             outputs,
             rtl_sources=sources.files,
             tops=sources.tops,
@@ -54,7 +55,7 @@ class ScanTclStage(StageContext):
 
     def run(self, directory: Path) -> dict[OutputKind, Path]:
         outputs: dict[OutputKind, Path] = {DftOutput.SCAN_TCL: directory / "scan.tcl"}
-        return self._write_stub_outputs(outputs, netlist=self.netlist)
+        return write_stub_outputs(self, outputs, netlist=self.netlist)
 
 
 class DftSimulationStage(StageContext):
@@ -73,6 +74,6 @@ class DftSimulationStage(StageContext):
 
     def run(self, directory: Path) -> dict[OutputKind, Path]:
         outputs: dict[OutputKind, Path] = {DftOutput.VECTORS: directory / "vectors.json"}
-        return self._write_stub_outputs(
-            outputs, netlist=self.netlist, atpg_simulation_data=self.atpg_simulation_data
+        return write_stub_outputs(
+            self, outputs, netlist=self.netlist, atpg_simulation_data=self.atpg_simulation_data
         )

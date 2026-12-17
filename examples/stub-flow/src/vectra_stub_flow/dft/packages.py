@@ -2,8 +2,9 @@
 
 from pathlib import Path
 
+from vectra.api.runtime import OutputKind, StagePackage
+
 from ..hard_macro import Stage
-from ..packages import OutputKind, ToolPackage
 
 
 class DftOutput(OutputKind):
@@ -14,28 +15,28 @@ class DftOutput(OutputKind):
     VECTORS = "vectors"
 
 
-class DftRtlPackage(ToolPackage):
+class DftRtlPackage(StagePackage):
     stage = Stage.DFT_RTL
     required_outputs = frozenset({DftOutput.DFT_RTL})
 
     @property
     def rtl(self) -> Path:
-        return self._file(DftOutput.DFT_RTL)
+        return self.file(DftOutput.DFT_RTL)
 
 
-class ScanTclPackage(ToolPackage):
+class ScanTclPackage(StagePackage):
     stage = Stage.SCAN_TCL
     required_outputs = frozenset({DftOutput.SCAN_TCL})
 
     @property
     def scan_tcl(self) -> Path:
-        return self._file(DftOutput.SCAN_TCL)
+        return self.file(DftOutput.SCAN_TCL)
 
 
-class DftSimulationPackage(ToolPackage):
+class DftSimulationPackage(StagePackage):
     stage = Stage.DFT_SIM
     required_outputs = frozenset({DftOutput.VECTORS})
 
     @property
     def vectors(self) -> Path:
-        return self._file(DftOutput.VECTORS)
+        return self.file(DftOutput.VECTORS)

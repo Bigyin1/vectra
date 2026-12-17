@@ -14,6 +14,8 @@ import typer
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.recipes import PackageRecipe
+from vectra.api.records import Record
+from vectra.api.runtime import StageContext, run_stage
 from vectra.tools.cli import (
     ConfigOption,
     LogFileOption,
@@ -22,8 +24,6 @@ from vectra.tools.cli import (
     add_tree_command,
     create_workspace_app,
 )
-
-from .runtime import StageContext, run_stage
 
 RecipePath = Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)]
 Publish = Annotated[bool, typer.Option("--publish", help="Publish the resulting Conan package.")]
@@ -71,4 +71,9 @@ def execute_stage(
 ) -> None:
     """Run a tool stage using the command's selected recipe and Conan home."""
     with recipe_command(ctx, path) as (catalog, recipe):
-        typer.echo(json.dumps(run_stage(catalog, recipe, stage, publish=publish)))
+        result = run_stage(catalog, recipe, stage, publish=publish)
+        if isinstance(result, Record):
+            typer.echo(json.dumps(result.to_dict()))
+        else:
+            outputs = {key.value: str(path) for key, path in result.items()}
+            typer.echo(json.dumps({"stage": stage.result.stage, "outputs": outputs}))

@@ -7,10 +7,11 @@ from typing import TypeAlias
 from vectra.api.catalog import Catalog
 from vectra.api.records import ComponentKind, Ref
 from vectra.api.rtl import MacroInput
+from vectra.api.runtime import OutputKind, StagePackage
 from vectra.api.stages import StagePins
 
 from ..hard_macro import Stage
-from ..packages import CompiledMemoryPackage, OutputKind, ToolPackage
+from ..packages import CompiledMemoryPackage
 
 
 class BackendOutput(OutputKind):
@@ -24,16 +25,16 @@ class BackendOutput(OutputKind):
     ATPG_SIMULATION_DATA = "atpg-simulation-data"
 
 
-class NetlistPackage(ToolPackage):
+class NetlistPackage(StagePackage):
     stage = Stage.SYNTH
     required_outputs = frozenset({BackendOutput.NETLIST})
 
     @property
     def netlist(self) -> Path:
-        return self._file(BackendOutput.NETLIST)
+        return self.file(BackendOutput.NETLIST)
 
 
-class BackendResultPackage(ToolPackage):
+class BackendResultPackage(StagePackage):
     stage = Stage.ROUTE
     required_outputs = frozenset(
         {
@@ -47,24 +48,24 @@ class BackendResultPackage(ToolPackage):
 
     @property
     def gds(self) -> Path:
-        return self._file(BackendOutput.GDS)
+        return self.file(BackendOutput.GDS)
 
     @property
     def liberty(self) -> Path:
-        return self._file(BackendOutput.LIBERTY)
+        return self.file(BackendOutput.LIBERTY)
 
     @property
     def lef(self) -> Path:
-        return self._file(BackendOutput.LEF)
+        return self.file(BackendOutput.LEF)
 
     @property
     def routed_netlist(self) -> Path:
-        return self._file(BackendOutput.ROUTED_NETLIST)
+        return self.file(BackendOutput.ROUTED_NETLIST)
 
     @property
     def atpg_simulation_data(self) -> Path:
         """Backend handoff data for ATPG vector simulation."""
-        return self._file(BackendOutput.ATPG_SIMULATION_DATA)
+        return self.file(BackendOutput.ATPG_SIMULATION_DATA)
 
 
 MacroLayout: TypeAlias = BackendResultPackage | CompiledMemoryPackage

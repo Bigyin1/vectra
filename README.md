@@ -52,8 +52,8 @@ flowchart LR
 
 1. Define the RTL component in `conanfile.py`. List RTL paths in
    `sources.yaml` and declare tops and defines for the targets that need them.
-2. Declare the outputs of previous stages in `upstream` and add stage-specific
-   dependencies such as shared Tcl scripts.
+2. [Define each stage](docs/flow-design.md#implementing-a-stage) with `StageContext`.
+   Pin every input in `upstream` and add private dependencies such as shared Tcl scripts.
 3. Resolve inputs with Vectra in your Python CLI and pass them to the tools.
    By default, Vectra uses PySlang to sort packages within each File Set.
    Run [`slang`](docs/single-unit.md#validate-a-list)
