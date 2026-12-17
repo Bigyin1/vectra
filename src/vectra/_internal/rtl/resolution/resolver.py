@@ -18,7 +18,7 @@ from ...packages.graph import Graph
 from ..metadata import read_rtl_metadata
 from ..model import BuildContext, SourceLayout, SourceList, SourceOrderBlock, TopScope
 from .component import ComponentSources
-from .targets import select_components
+from .targets import macro_dependencies, select_components
 
 if TYPE_CHECKING:
     from ....api.catalog import Catalog
@@ -71,7 +71,7 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     if sources.tops:
         log.info("Selected RTL tops: %s", ", ".join(sources.tops))
     return (
-        replace(sources, macro_package_ids={ref: graph.package_id(ref) for ref in macros})
+        replace(sources, macro_inputs=macro_dependencies(graph, macros))
         if exclude_macros
         else sources
     )

@@ -37,18 +37,21 @@ class ComponentKind(str, Enum):
 
 
 def _validate_lineage(
-    ref: Ref, component_kind: ComponentKind | None, primary_ref: Ref | None
+    ref: Ref, component_kind: ComponentKind | None, primary_ref: Ref | None, *, primary: bool
 ) -> None:
     if component_kind is not None and not isinstance(component_kind, ComponentKind):
         raise InvalidPackage("Expected a ComponentKind")
     if primary_ref is None:
+        if primary or component_kind is not None:
+            ref.require_primary_name()
         return
     if not isinstance(primary_ref, Ref) or primary_ref.revision is None:
         raise InvalidPackage("A result requires an exact primary package reference")
+    primary_ref.require_primary_name()
     if (
         ref.type is None
         or ref.package_name == primary_ref.package_name
-        or (ref.namespace, ref.component) != (primary_ref.namespace, primary_ref.component)
+        or ref.component_name != primary_ref.component_name
     ):
         raise InvalidPackage(
             f"Result {ref} requires distinct typed coordinates within primary release {primary_ref}"
@@ -86,7 +89,7 @@ class Record:
         _external_files: Mapping[str, Path] | None = None,
         _is_editable: bool = False,
     ) -> None:
-        _validate_lineage(ref, component_kind, primary_ref)
+        _validate_lineage(ref, component_kind, primary_ref, primary=primary)
         self._component_kind = component_kind
         self._primary_ref = primary_ref
         self._primary = primary or (component_kind is not None and primary_ref is None)

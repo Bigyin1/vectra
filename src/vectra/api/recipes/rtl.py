@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from ..._internal.publication.inputs import PackageInput
-from ..._internal.rtl.model import RtlTarget
+from ..._internal.rtl.model import MacroInput, RtlTarget
 from ..._internal.rtl.sources.manifest import SourcesManifest
 from ..._internal.rtl.sources.paths import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
 from ..config import CONFIG_FILENAME
@@ -27,12 +27,12 @@ class RtlRecipe(PackageRecipe):
     track_sources = True
     component_kind = ComponentKind.SOFT_IP
 
-    def macro_inputs(self, catalog: Catalog) -> dict[Ref, str]:
+    def macro_inputs(self, catalog: Catalog) -> dict[Ref, MacroInput]:
         """Resolve the primary revision and package ID of each visible macro."""
         from ..._internal.rtl.resolution.targets import macro_dependencies
 
         graph = self._resolve(catalog)
-        return {ref: graph.package_id(ref) for ref in macro_dependencies(graph)}
+        return macro_dependencies(graph)
 
     def source_variables_hook(self, _root: Path) -> Mapping[str, str]:
         """Provide path variable overrides for this component's source manifest.

@@ -8,7 +8,8 @@ import typer
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
-from vectra.api.records import Record, Ref
+from vectra.api.records import ComponentKind, Record, Ref
+from vectra.api.rtl import MacroInput
 from vectra.api.stages import MultiStageComponent, StagePins, StagePlan
 
 from .packages import StageName, ToolPackage
@@ -29,13 +30,13 @@ def _stage_graph() -> dict[str, tuple[str, ...]]:
 
 
 def macro_plan(
-    macros: Mapping[Ref, str],
+    macros: Mapping[Ref, MacroInput],
     owner: RtlRecipe | Record,
     inherited: Mapping[str, StagePins] | None = None,
 ) -> StagePlan:
     components = {}
-    for primary, package_id in macros.items():
-        if primary.team is not None:
+    for primary, item in macros.items():
+        if item.kind is ComponentKind.COMPILED_MEMORY:
             continue  # Compiled memories already carry their own layout.
         packages = {
             stage.value: stage.ref(
@@ -47,7 +48,7 @@ def macro_plan(
         name = primary.package_name
         components[name] = MultiStageComponent(
             primary,
-            package_id,
+            item.package_id,
             StageName.ROUTE.value,
             packages,
             owner.stage_selection.get(name, {}),

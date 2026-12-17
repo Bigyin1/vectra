@@ -58,7 +58,7 @@ class BackendStage(StageContext):
         lock = plan.resolve(self._catalog)
         return (
             lock,
-            macro_layouts(self._catalog, tuple(macros), lock),
+            macro_layouts(self._catalog, macros, lock),
             tuple(map(TechnologyLibrary, libraries)),
         )
 

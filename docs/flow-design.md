@@ -12,6 +12,17 @@ stage results the tool consumes in `upstream`.
 [Primary RTL recipe](../examples/stub-flow/projects/soc/rtl/conanfile.py) ·
 [Synthesis recipe](../examples/stub-flow/projects/soc/backend/synth/conanfile.py)
 
+Across components, always use the two-part primary name
+`namespace.component` with its version. For example, SoC declares
+`demo.cpu/1.0`, `demo.sram-256x32/1.0` and `demo.techlib/1.0`.
+The flow selects the CPU's physical result separately. Memory and technology
+library artifacts can come directly from their primary packages.
+
+Within one component, `upstream` can reference a stage by its four-part name
+`namespace.component.team.type`, such as `demo.soc.be.netlist/1.0`.
+A different namespace always identifies a different component, even when
+the component names match.
+
 A primary package can have several recipe revisions for one version.
 Version-only catalog lookups of primary packages select Conan's latest
 revision. Existing lockfiles retain their exact revisions. A stage can set
@@ -154,7 +165,12 @@ retrieve the corresponding Liberty and LEF views. Shared RTL still contributes
 files when reachable through another branch. Physical implementation can
 retrieve the same macros' GDS views. Use `RtlPackage.physical_dependencies()`
 to identify macro releases from Conan metadata and fetch the direct technology
-libraries together. Each published hard macro uses its recorded logical top
+libraries together. Its first return value maps each primary reference to
+a `MacroInput` carrying the component kind and the resolved Conan package ID.
+Physical lint can read the same mapping from `SourceList.macro_inputs` when
+it requests `exclude_macros=True`.
+
+Each published hard macro uses its recorded logical top
 with the files selected for the requested mode. Lint uses the `default`
 target and accepts a top as a positional argument.
 

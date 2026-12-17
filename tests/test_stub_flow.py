@@ -36,7 +36,7 @@ from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
 _EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "stub-flow"
-_TECHLIB = Ref("demo.techlib.tech.library/1.0")
+_TECHLIB = Ref("demo.techlib/1.0")
 _SRAM_NAMES = ("sram-256x32", "sram-512x64")
 _SOC_PHYSICAL = {"util.sv", "irq_router.sv", "stdcells.sv", "soc.sv"}
 _SOC_SOURCES = _SOC_PHYSICAL | {"cpu.sv", "sram_256x32.sv", "sram_512x64.sv"}
@@ -879,6 +879,12 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
     assert rtl.metadata == RtlMetadata(top="soc")
     sources = rtl.sources(reader, exclude_macros=True, target="synth")
     assert {path.name for path in sources.files} == _SOC_PHYSICAL
+    assert all(ref.team is None for ref in sources.macros)
+    assert sources.macro_inputs[cpu["rtl"]].kind is ComponentKind.HARD_MACRO
+    assert all(
+        sources.macro_inputs[ref].kind is ComponentKind.COMPILED_MEMORY
+        for ref in sources.macros[1:]
+    )
     assert sources.macros[0] == cpu["rtl"]
     assert tuple(ref.component for ref in sources.macros[1:]) == _SRAM_NAMES
     insertion = json.loads(dft.DftRtlPackage(reader.get(soc["dft-rtl"])).rtl.read_text())
@@ -891,7 +897,7 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
         "defines": ["SOC_SYN"],
     }
     branch = reader.info(soc["synth"]).stage_selections
-    layouts = backend.macro_layouts(reader, sources.macros, branch)
+    layouts = backend.macro_layouts(reader, sources.macro_inputs, branch)
     assert tuple(layout.ref for layout in layouts) == (cpu["route"], *sources.macros[1:])
     route = json.loads(backend.BackendResultPackage(reader.get(soc["route"])).gds.read_text())
     assert route["tool_inputs"]["macro_gds"] == [f"{name}.gds" for name in ("cpu", *_SRAM_NAMES)]
@@ -1028,7 +1034,7 @@ from vectra_stub_flow.component_recipes import PhysicalView, PhysicalViews, Tech
 
 
 class Recipe(TechnologyLibraryRecipe):
-    name = "demo.custom-library.tech.library"
+    name = "demo.custom-library"
     version = "1.0"
     rtl_models = {() if shared_storage else ("cells.sv",)!r}
     views = PhysicalViews(
@@ -1063,7 +1069,7 @@ class Recipe(TechnologyLibraryRecipe):
     )
     assert result.exit_code == 0, (result.output, result.exception)
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
-    record = reader.get(Ref("demo.custom-library.tech.library/1.0"))
+    record = reader.get(Ref("demo.custom-library/1.0"))
     assert record.files.keys() == {
         "rtl/sources.yaml" if shared_storage else "rtl/cells.sv",
         "custom-library.lib",

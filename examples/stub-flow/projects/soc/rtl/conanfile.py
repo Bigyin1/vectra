@@ -13,7 +13,7 @@ class Recipe(RtlRecipe):
         "demo.cpu/1.0",
         "demo.stdlib/1.0",
         "demo.irq-router/1.0",
-        "demo.sram-256x32.mem.result/1.0",
-        "demo.sram-512x64.mem.result/1.0",
-        "demo.techlib.tech.library/1.0",
+        "demo.sram-256x32/1.0",
+        "demo.sram-512x64/1.0",
+        "demo.techlib/1.0",
     )

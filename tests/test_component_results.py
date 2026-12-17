@@ -59,10 +59,10 @@ def _stage_recipe(
 
 
 def test_primary_serves_its_own_result_with_only_its_archive_downloaded(env: Sandbox) -> None:
-    tech = env.package(Ref("demo.techlib.tech.library/1.0"), files={"tech.lef": "technology"})
+    tech = env.package(Ref("demo.techlib/1.0"), files={"tech.lef": "technology"})
     tech.component_kind = ComponentKind.TECHLIB
     library = env.publish(tech)
-    memory = env.package(Ref("demo.sram-256x32.mem.result/1.0"), files={"memory.gds": "layout"})
+    memory = env.package(Ref("demo.sram-256x32/1.0"), files={"memory.gds": "layout"})
     memory.component_kind = ComponentKind.COMPILED_MEMORY
     published = env.publish(memory, dependencies=(library.ref,))
 
@@ -157,7 +157,7 @@ def test_upstream_stages_share_one_primary_despite_other_component_dependencies(
     env: Sandbox,
 ) -> None:
     library = env.publish(
-        PackageInput(Ref("demo.techlib.tech.library/1.0"), component_kind=ComponentKind.TECHLIB)
+        PackageInput(Ref("demo.techlib/1.0"), component_kind=ComponentKind.TECHLIB)
     )
     main = env.publish(
         PackageInput(_CPU, component_kind=ComponentKind.HARD_MACRO), dependencies=(library.ref,)
@@ -325,7 +325,7 @@ def test_publication_requires_immutable_inputs_even_with_an_exact_revision(
 def test_publication_rejects_an_editable_transitive_input(
     env: Sandbox, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    technology = Ref("demo.techlib.tech.library/1.0")
+    technology = Ref("demo.techlib/1.0")
     library = env.publish(PackageInput(technology, component_kind=ComponentKind.TECHLIB))
     primary = env.publish(
         PackageInput(_CPU, component_kind=ComponentKind.HARD_MACRO), dependencies=(library.ref,)
@@ -343,7 +343,7 @@ def test_publication_rejects_an_editable_transitive_input(
 def test_exact_result_lookup_never_returns_an_editable_package(
     env: Sandbox, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    coordinates = Ref("demo.sram.mem.result/1.0")
+    coordinates = Ref("demo.sram/1.0")
     release = env.package(coordinates, files={"result.txt": "published"})
     release.component_kind = ComponentKind.COMPILED_MEMORY
     published = env.publish(release)

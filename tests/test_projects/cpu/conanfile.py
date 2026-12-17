@@ -2,6 +2,6 @@ from vectra.api.recipes import RtlRecipe
 
 
 class Recipe(RtlRecipe):
-    name = "demo.cpu.rtl.default"
+    name = "demo.cpu"
     version = "1.0"
-    requires_packages = ("demo.stdlib.rtl.default/1.0",)
+    requires_packages = ("demo.stdlib/1.0",)

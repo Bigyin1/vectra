@@ -14,7 +14,7 @@ from frozendict import frozendict
 from typing_extensions import Self
 
 from ...api.errors import InvalidPackage
-from ...api.records import Ref
+from ...api.records import ComponentKind, Ref
 
 if TYPE_CHECKING:
     from ...api.config import SlangOptions
@@ -128,6 +128,14 @@ def _default_slang() -> SlangOptions:
 
 
 @dataclass(frozen=True)
+class MacroInput:
+    """Physical component metadata from the already resolved Conan graph."""
+
+    kind: ComponentKind
+    package_id: str
+
+
+@dataclass(frozen=True)
 class SourceList:
     """HDL paths and compiler options prepared for an EDA tool.
 
@@ -155,7 +163,7 @@ class SourceList:
     incdirs: tuple[Path, ...] = ()
     defines: tuple[str, ...] = ()
     macros: tuple[Ref, ...] = ()
-    macro_package_ids: Mapping[Ref, str] = field(default_factory=frozendict, kw_only=True)
+    macro_inputs: Mapping[Ref, MacroInput] = field(default_factory=frozendict, kw_only=True)
     tops: tuple[str, ...] = ()
     package_files: tuple[Path, ...] = ()
     vlibs: tuple[Path, ...] = ()

@@ -52,7 +52,7 @@ class PackageInput:
         packaged = self._packaged_files
         external = {name: self.files[name] for name in self.external_names}
         _validate_external_files(external, packaged)
-        _validate_lineage(self.ref, self.component_kind, self.primary_ref)
+        _validate_lineage(self.ref, self.component_kind, self.primary_ref, primary=self.primary)
         value: dict[str, JSON] = {"payload": self.payload}
         if self.component_kind is not None:
             value["component_kind"] = self.component_kind.value

@@ -57,8 +57,8 @@ class RtlContext:
 
     def macro_layouts(self, sources: SourceList) -> tuple[MacroLayout, ...]:
         """Fetch typed layout packages for the macros in a resolved source list."""
-        plan = macro_plan(sources.macro_package_ids, self._recipe)
-        return macro_layouts(self._catalog, sources.macros, plan.resolve(self._catalog))
+        plan = macro_plan(sources.macro_inputs, self._recipe)
+        return macro_layouts(self._catalog, sources.macro_inputs, plan.resolve(self._catalog))
 
     def publish(self) -> Record:
         """Publish the primary package with its selected dependencies."""

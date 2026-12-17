@@ -14,7 +14,7 @@ from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
+from vectra.api.errors import CatalogError, InvalidPackage
 from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
 from vectra.api.rtl import RtlMetadata, RtlPackage, source_list
@@ -32,6 +32,30 @@ class Design(RtlRecipe):
     version = "1.2"
     component_kind = ComponentKind.HARD_MACRO
 """
+
+
+@pytest.mark.parametrize(
+    ("name", "fields"),
+    [
+        ("demo.soc", '    requires_packages = ("demo.cpu.be.result/1.0",)'),
+        ("demo.soc.be.netlist", '    requires_packages = ("other.soc.be.result/1.0",)'),
+        ("demo.soc.be.netlist", '    upstream = {"rtl": "demo.cpu.dft.rtl/1.0"}'),
+        ("demo.sram.mem.result", "    primary = True"),
+    ],
+)
+def test_recipe_rejects_stage_coordinates_for_primary_inputs(
+    catalog: Catalog, tmp_path: Path, name: str, fields: str
+) -> None:
+    path = tmp_path / "conanfile.py"
+    path.write_text(
+        "from vectra.api.recipes import PackageRecipe\n\n"
+        "class Recipe(PackageRecipe):\n"
+        f"    name = {name!r}\n"
+        "    version = '1.0'\n"
+        f"{fields}\n"
+    )
+    with pytest.raises(CatalogError, match="two-part primary name"):
+        catalog.read_recipe(path)
 
 
 @pytest.mark.conan_remote

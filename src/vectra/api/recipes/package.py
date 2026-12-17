@@ -35,7 +35,8 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
     supplied at publication. Set ``primary = True`` or ``component_kind`` on a primary.
     Publication pins the declared inputs from the adjacent ``conan.lock``.
     Downstream stages inherit component requirements through ``upstream`` and
-    use ``requires_packages`` for their own inputs.
+    use ``requires_packages`` for their own inputs. References to other
+    components must use their two-part primary names.
     """
 
     primary = False
@@ -117,7 +118,12 @@ class PackageRecipe(ConanFile):  # type: ignore[misc]
         additional = tuple(
             value if isinstance(value, Ref) else Ref(value) for value in self.requires_packages
         )
-        return (*self._upstream_refs, *additional)
+        refs = (*self._upstream_refs, *additional)
+        owner = self._package_ref.component_name
+        for ref in refs:
+            if ref.component_name != owner:
+                ref.require_primary_name()
+        return refs
 
     def _validate_inputs(self, graph: Graph) -> None:
         parents = {

@@ -26,7 +26,7 @@ pytestmark = pytest.mark.conan_remote
 def rtl(catalog: Catalog, checkout: Path, git_origin: Path) -> Record:
     assert git_origin.is_dir()
     path = checkout / "conanfile.py"
-    git_commit(checkout, {path.name: rtl_recipe(Ref("soc.cpu.rtl.default/1.0"))}, push=True)
+    git_commit(checkout, {path.name: rtl_recipe(Ref("soc.cpu/1.0"))}, push=True)
     return locked_recipe(catalog, path, commit=True).publish(catalog)
 
 
@@ -64,9 +64,7 @@ def test_open_keeps_declared_exact_version_in_editable_recipe(
     chosen = publish(catalog, FIXTURE_RECIPE, PackageInput(dependency))
     path = checkout / "conanfile.py"
     declaration = f"    requires_packages = ({str(dependency)!r},)\n"
-    git_commit(
-        checkout, {path.name: rtl_recipe(Ref("soc.cpu.rtl.default/1.0"), declaration)}, push=True
-    )
+    git_commit(checkout, {path.name: rtl_recipe(Ref("soc.cpu/1.0"), declaration)}, push=True)
     cpu = locked_recipe(catalog, path, commit=True).publish(catalog)
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     workspace.open(cpu.ref)
@@ -115,7 +113,7 @@ def test_mixed_graph_batches_cached_and_editable_packages(
     parent = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref("soc.parent.rtl.default/1.0"), source=checkout),
+        PackageInput(Ref("soc.parent/1.0"), source=checkout),
         dependencies=(rtl.ref,),
     )
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
@@ -145,7 +143,7 @@ def test_editable_artifact_paths_can_exist_only_after_local_build(
     assert git_origin.is_dir()
     artifact = tmp_path / "original.lib"
     artifact.write_text("published library")
-    ref = Ref("soc.cpu.be.lib-lef/1.0")
+    ref = Ref("soc.cpu/1.0")
     path = checkout / "conanfile.py"
     declaration = "    artifacts = {'timing/cpu.lib': 'artifacts/timing/cpu.lib'}\n"
     git_commit(checkout, {path.name: rtl_recipe(ref, declaration)}, push=True)
@@ -172,7 +170,7 @@ def test_workspace_consumer_can_save_and_reuse_native_lockfile(
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     source = workspace.open(rtl.ref)
     monkeypatch.chdir(workspace.path.parent)
-    local = PackageInput(Ref("soc.top.rtl.default/1.0"))
+    local = PackageInput(Ref("soc.top/1.0"))
     graph = Graph(catalog, local, dependencies=(rtl.ref.without_revision(),))
     lock = graph.create_lockfile(tmp_path / "project.lock")
     locked = Graph(catalog, local, dependencies=(rtl.ref.without_revision(),), lockfile=lock)
@@ -221,7 +219,7 @@ def test_a_cached_snapshot_does_not_silently_switch_to_new_editables(
     parent = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(Ref("soc.parent.rtl.default/1.0"), source=checkout),
+        PackageInput(Ref("soc.parent/1.0"), source=checkout),
         dependencies=(rtl.ref,),
     )
     snapshot = Graph(catalog, parent.ref)

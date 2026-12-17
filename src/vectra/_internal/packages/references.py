@@ -59,6 +59,18 @@ class Ref:
         return self.reference.partition("/")[0]
 
     @property
+    def component_name(self) -> str:
+        """Namespace-qualified component, shared by its primary and stage results."""
+        return f"{self.namespace}.{self.component}"
+
+    def require_primary_name(self) -> None:
+        if self.team is not None:
+            raise InvalidPackage(
+                f"Expected a two-part primary name (namespace.component), got {self}. "
+                f"Use {self.component_name} with the primary version."
+            )
+
+    @property
     def namespace(self) -> str:
         return self.package_name.split(".", 1)[0]
 

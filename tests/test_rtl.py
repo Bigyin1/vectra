@@ -228,7 +228,7 @@ def macro_project(conan_server: LocalServer, tmp_path: Path) -> tuple[Sandbox, P
         )
     )
     macro = env.package(
-        Ref("ip.macro.rtl.default/1.0"),
+        Ref("ip.macro/1.0"),
         sources={
             "sources.yaml": """\
 filesets: {rtl: {add: [macro.sv, private.sv]}}

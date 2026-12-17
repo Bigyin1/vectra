@@ -5,7 +5,8 @@ from pathlib import Path
 from typing import TypeAlias
 
 from vectra.api.catalog import Catalog
-from vectra.api.records import Ref
+from vectra.api.records import ComponentKind, Ref
+from vectra.api.rtl import MacroInput
 from vectra.api.stages import StagePins
 
 from ..packages import CompiledMemoryPackage, OutputKind, StageName, ToolPackage
@@ -69,12 +70,12 @@ MacroLayout: TypeAlias = BackendResultPackage | CompiledMemoryPackage
 
 
 def macro_layouts(
-    catalog: Catalog, macros: tuple[Ref, ...], lock: Mapping[str, StagePins]
+    catalog: Catalog, macros: Mapping[Ref, MacroInput], lock: Mapping[str, StagePins]
 ) -> tuple[MacroLayout, ...]:
     """Collect layouts from the chosen branch or directly from compiled memories."""
     layouts: list[MacroLayout] = []
-    for primary in macros:
-        if primary.team is not None:
+    for primary, item in macros.items():
+        if item.kind is ComponentKind.COMPILED_MEMORY:
             layouts.append(CompiledMemoryPackage(catalog.get_result(primary, primary)))
         else:
             selection = lock[primary.package_name]

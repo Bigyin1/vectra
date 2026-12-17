@@ -75,6 +75,7 @@ class MultiStageComponent:
         return tuple(stage for stage in self.ancestors if stage in needed)
 
     def __post_init__(self) -> None:
+        self.primary.require_primary_name()
         if not self.primary.revision:
             raise InvalidPackage(f"Stage selection needs a published primary: {self.primary}")
         self._check_packages()
@@ -93,10 +94,7 @@ class MultiStageComponent:
             raise InvalidPackage("Each stage needs distinct package coordinates")
         for package in self.packages.values():
             ref = Ref(f"{package}/{self.primary.version}")
-            if not ref.type or (ref.namespace, ref.component) != (
-                self.primary.namespace,
-                self.primary.component,
-            ):
+            if not ref.type or ref.component_name != self.primary.component_name:
                 raise InvalidPackage(f"Invalid stage package {package} for {self.primary}")
 
     def _check_constraints(self) -> None:
@@ -120,15 +118,12 @@ class StagePins(BaseModel):
     @model_validator(mode="after")
     def _check(self) -> Self:
         root = Ref(self.primary)
+        root.require_primary_name()
         if not root.revision:
             raise ValueError(f"Expected an exact primary reference: {root}")
         for name, binary in self.stages.items():
             ref = stage_ref(binary)
-            if (
-                not name
-                or not ref.type
-                or (ref.namespace, ref.component) != (root.namespace, root.component)
-            ):
+            if not name or not ref.type or ref.component_name != root.component_name:
                 raise ValueError(f"Invalid stage {name} for {root}: {binary}")
         return self
 
