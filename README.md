@@ -11,12 +11,16 @@ published dependencies in CI and local checkouts during development.
 
 [How a flow works](docs/flow-design.md) · [RTL quickstart](docs/rtl/README.md) · [Python API](docs/api/README.md) · [All guides](docs/README.md)
 
-## Describe a component once
+## A component can span several stages
 
-A component starts with a **primary package**. Its recipe identifies a release
-and declares the dependencies shared by its tools. For some components the
-primary already contains everything a consumer needs. For others, the flow
-defines additional stages that turn earlier results into new packages.
+A **component** groups the packages that a flow produces for one design
+or data set. Its **primary package** identifies a release and declares
+shared dependencies. Some components deliver everything in that one package.
+Others have a graph of stages that can publish results independently.
+
+Consider a controller whose RTL, synthesized netlist and layout are all
+useful to other projects. They belong to the same component even when
+different teams publish them from separate repositories.
 
 ```mermaid
 ---
@@ -30,23 +34,34 @@ flowchart LR
     synth --> place
 ```
 
-Here the RTL package plays the primary role. Another flow could start
-with a specification or a generated data set.
+The controller's RTL package plays the primary role. Synthesis produces
+a netlist. Physical implementation turns that netlist into a layout through
+placement, clock tree synthesis (CTS) and routing. A flow can publish these
+steps separately or group them into one place-and-route (PnR) stage.
 
-In this flow, synthesis produces a netlist.
-Physical implementation turns that netlist into a layout through placement,
-clock tree synthesis (CTS) and routing. A flow can publish these steps
-separately or group them into one place-and-route (PnR) stage.
+The flow defines which earlier results each stage accepts and which stage
+provides the **final result** for consumers. Here the final result is the
+PnR package. A verification stage can use that package and publish a report
+without making the report a prerequisite for using the layout.
 
-Each published stage has its own `conanfile.py`. Stages can share a repository
-or live in separate repositories. The flow declares which inputs a stage
-accepts. The project chooses versions and can add private dependencies such
-as tool scripts.
+## Use the whole component as one dependency
 
-## Choose inputs for each tool
+The system's primary recipe declares a single dependency on the controller
+RTL package. For example, an RTL project can start with this `conanfile.py`.
 
-Suppose a system depends on a controller. The system declares the controller
-once, even when two tools need different files from it.
+```python
+from vectra.api.recipes import RtlRecipe
+
+
+class System(RtlRecipe):
+    name = "demo-system"
+    version = "1.0"
+    requires_packages = ("controller/1.0",)
+```
+
+As the system gains stages, they inherit that dependency. Each tool requests
+the [package type](docs/api/runtime.md#recipecontext) it needs. Vectra can
+retrieve a single result without downloading every package in the graph.
 
 ```mermaid
 ---
@@ -61,16 +76,19 @@ flowchart LR
     layout -->|LEF and GDS| pnr["System PnR"]
 ```
 
-Each tool requests a package by its Python type. System simulation can
-start as soon as the controller RTL is available. System PnR reads the
-controller's physical views from its PnR package. Both tools receive paths,
-whether the files came from Conan or live on shared storage such as NFS.
+Simulation can start as soon as the controller RTL is available. System
+PnR later reads LEF and GDS from the controller's PnR package. Tools receive
+paths whether the files came from Conan or live on shared storage such as NFS.
 
-## Reproduce a set of stage results
+Each published stage has its own `conanfile.py`. Its `upstream` entries
+select earlier results of the **same component**, such as the system's own
+synthesis netlist. A stage can also declare private dependencies such as
+tool scripts. See [where dependencies belong](docs/flow-design.md#where-dependencies-belong).
 
-A team can change a synthesis script and publish a new netlist without
-changing the RTL. Running PnR again produces a second branch of results
-for the same release.
+## Pin a dependency's stage results with `vectra.lock`
+
+The controller team can change a synthesis script and run PnR again without
+changing the RTL. Both branches below start from the same controller release.
 
 ```mermaid
 ---
@@ -81,18 +99,46 @@ flowchart LR
     rtl --> c["Synthesis 2.2"] --> d["PnR 3.3"]
 ```
 
-Each published result records which inputs produced it. If a consumer
-selects PnR 3.2, a request for the corresponding netlist returns Synthesis 2.1,
-even after 2.2 becomes available. Vectra checks this stage history against
-the primary revision and Conan package ID.
+Each result records the exact inputs used to produce it. Selecting PnR 3.2
+also selects Synthesis 2.1. A system tool requesting the controller netlist
+gets that version even when Synthesis 2.2 is available.
 
-- **`conan.lock`** pins dependency recipe revisions for each recipe.
-- **`vectra.lock`** optionally records the selected stage results of dependencies
-  on the consuming primary. Without a snapshot, Vectra selects the newest
-  compatible final result under the project's constraints.
+| File | Owner | What it pins |
+| --- | --- | --- |
+| `conan.lock` | Each recipe | Conan recipe revisions for its dependencies, including the controller RTL revision in the system's graph |
+| `vectra.lock` | The consuming component's primary recipe | The selected stage binaries for each dependency, tied to its exact primary revision and Conan package ID |
 
-[Selecting stage results](docs/advanced/selection.md) covers partial releases
-and updating a single dependency.
+Without a snapshot or an inherited selection, Vectra chooses the newest
+compatible final result that satisfies the consuming primary's
+`stage_constraints`. Suppose the system team runs `stage-lock` before
+PnR 3.3 is published. The command writes this optional `vectra.lock` beside
+the system's primary recipe (IDs shortened).
+
+```yaml
+version: 2
+components:
+  controller:
+    primary: controller/1.0#abc123
+    package_id: d01234
+    stages:
+      synth: controller-synth/2.1#abc456:d05678#ef01
+      pnr: controller-pnr/3.2#abc789:d09012#ef02
+```
+
+Commit the file to keep the system on PnR 3.2 after 3.3 appears.
+Publishing the system's primary package embeds the snapshot so downstream
+stages in other repositories inherit the same selections.
+
+- If a result was unavailable when locked, its entry is `null`. Run
+  `stage-lock --update` to fill gaps while preserving existing selections.
+- To move just the controller to PnR 3.3 and Synthesis 2.2, run
+  `stage-lock --refresh --component controller` once that branch is the
+  newest compatible one. The controller RTL revision, its package ID and
+  the other components stay fixed.
+
+To propagate a changed snapshot, publish a new revision of the system's
+primary package and update the downstream Conan locks.
+[More on stage selection](docs/advanced/selection.md)
 
 ## Build a flow in Python
 
