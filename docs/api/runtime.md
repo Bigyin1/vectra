@@ -55,7 +55,7 @@ primary release.
 ## StagePackage
 
 Define output roles with a string enum derived from `OutputKind`. Set
-`stage` and `required_outputs` on the wrapper. Add roles to `external_outputs`
+`stage`, `schema_version` and `required_outputs` on the wrapper. Add roles to `external_outputs`
 when publication should retain absolute paths on shared storage. A matching
 typed recipe takes its stage key from this wrapper.
 
@@ -71,6 +71,7 @@ class LayoutFile(OutputKind):
 
 class Layout(StagePackage):
     stage = "pnr"
+    schema_version = "1.0"
     required_outputs = frozenset({LayoutFile.GDS})
 
     @property
@@ -78,9 +79,14 @@ class Layout(StagePackage):
         return self.file(LayoutFile.GDS)
 ```
 
-`Layout(record)` checks that the result belongs to this stage and has a
-primary reference. `file(kind)` looks up the role in the published output
-metadata and returns a path. `files` exposes paths by published name.
+`Layout(record)` checks stage identity, primary reference and
+[format compatibility](../advanced/stages.md#version-a-result).
+`published_schema_version` is the producer's version. `schema_version` is
+the wrapper's expected format. Their major versions must match.
+
+`has_output(kind)` checks the published role and file name using metadata
+alone. `file(kind)` returns the local or shared path and raises `InvalidPackage`
+if the requested output is unavailable. `files` exposes paths by published name.
 `ref`, `primary_ref` and `selected_stages` describe the result's provenance.
 
 ## run_stage

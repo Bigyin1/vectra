@@ -13,6 +13,7 @@ from frozendict import deepfreeze, frozendict
 
 from .._internal.packages.metadata import (
     component_metadata,
+    result_schema,
     stage_metadata,
     validate_external_files,
     validate_lineage,
@@ -56,6 +57,7 @@ class Record:
         primary_ref: Ref | None = None,
         primary: bool = False,
         stage: str | None = None,
+        schema_version: str | None = None,
         component: str | None = None,
         stage_constraints: Mapping[str, Mapping[str, str]] | None = None,
         stage_lock: StageLock | None = None,
@@ -68,6 +70,7 @@ class Record:
             raise InvalidPackage("Expected a ComponentKind")
         validate_lineage(ref, primary_ref, primary=primary, stage=stage, component=component)
         self._stage = stage
+        self.schema_version = result_schema(schema_version, ref) if stage is not None else None
         self._component = component
         self._component_kind = component_kind
         self._primary_ref = primary_ref
@@ -167,6 +170,7 @@ class Record:
         return (
             self._identity(),
             self.stage,
+            self.schema_version,
             self.component,
             self.lineage,
             self.selected_stages,
@@ -175,6 +179,7 @@ class Record:
         ) == (
             other._identity(),
             other.stage,
+            other.schema_version,
             other.component,
             other.lineage,
             other.selected_stages,
@@ -232,7 +237,9 @@ class Record:
             "file_names": self.file_names,
             "has_source": self.has_source,
         }
-        result.update(component_metadata(self.component_kind, self.component, self.stage))
+        result.update(
+            component_metadata(self.component_kind, self.component, self.stage, self.schema_version)
+        )
         if self.primary_ref is not None:
             result["primary_ref"] = self.primary_ref.to_dict()
 

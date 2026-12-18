@@ -37,15 +37,17 @@ class StageRecipe(PackageRecipe):
     result: ClassVar[type[StagePackage]]
     component: ClassVar[str] = ""
     stage: ClassVar[str] = ""
+    schema_version: ClassVar[str | None] = None
     primary_stage: ClassVar[str] = "primary"
     upstream: ClassVar[Mapping[str, str]] = {}
 
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
         if hasattr(cls, "result"):
-            if "stage" in vars(cls):
-                raise InvalidPackage("Declare stage on the result package only")
+            if "stage" in vars(cls) or "schema_version" in vars(cls):
+                raise InvalidPackage("Declare stage and schema_version on the result package only")
             cls.stage = cls.result.stage
+            cls.schema_version = cls.result.schema_version
 
     @classmethod
     def input_types(cls) -> tuple[dict[str, type[ComponentRecipe | StageRecipe]], ...]:
@@ -92,5 +94,6 @@ class StageRecipe(PackageRecipe):
         record = super()._publication_input(payload)
         record.component = self.component
         record.stage = self.stage
+        record.schema_version = self.schema_version
         record.upstream = self.upstream_refs
         return record

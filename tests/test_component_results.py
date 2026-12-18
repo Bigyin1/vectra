@@ -75,6 +75,7 @@ def _stage_recipe(
         "from vectra.api.recipes import StageRecipe\n\n"
         "class Stage(StageRecipe):\n"
         f"    component = {owner!r}\n"
+        "    schema_version = '1.0'\n"
         f"    stage = {stage!r}\n"
         f"    primary_stage = {primary!r}\n"
         f"    version = {ref.version!r}\n"
@@ -367,6 +368,7 @@ def test_reader_rejects_ambiguous_results_already_in_registry(env: Sandbox) -> N
     duplicate.primary_ref = main.ref
     duplicate.component = main.ref.package_name
     duplicate.stage = "synth"
+    duplicate.schema_version = "1.0"
     second = publish(env.catalog, FIXTURE_RECIPE, duplicate, dependencies=(main.ref,), seed=True)
     assert first.ref != second.ref
 
@@ -477,6 +479,7 @@ def test_result_recipe_requires_a_published_binary(env: Sandbox) -> None:
     result.primary_ref = primary.ref
     result.component = primary.ref.package_name
     result.stage = "synth"
+    result.schema_version = "1.0"
     result.component_kind = primary.component_kind
     LocalRecipe(result, (str(primary.ref),)).write(path)
     env.catalog._client.upload(export_recipe(env.catalog, path))
@@ -496,6 +499,7 @@ def test_external_result_verifies_binary_identity_without_fetching_archive(env: 
         primary_ref=primary.ref,
         component=primary.ref.package_name,
         stage="route",
+        schema_version="1.0",
     )
     env.publish(local_result, dependencies=(primary.ref,))
     with trace_operations() as trace:
@@ -512,6 +516,7 @@ def test_direct_lookup_rejects_multiple_binaries_for_one_recipe(env: Sandbox) ->
     result.primary_ref = primary.ref
     result.component = primary.ref.package_name
     result.stage = "synth"
+    result.schema_version = "1.0"
     result.component_kind = primary.component_kind
     first = env.publish(result, dependencies=(primary.ref,))
     result.files["netlist"].write_text("another binary")
@@ -555,6 +560,45 @@ def test_flow_specific_stages_and_immutable_history(env: Sandbox) -> None:
         reader.resolve_stages(replace(request, constraints={"instrument": "2.1", "prove": "1.10"}))
 
 
+def test_published_layout_survives_flow_changes(env: Sandbox) -> None:
+    root = _generic_recipe(env, "design").publish(env.catalog)
+    synth = _stage_recipe(
+        env, "synth", Ref("demo.design.impl.netlist/1.0"), upstream={"rtl": root.ref}
+    ).publish(env.catalog)
+    layout = _stage_recipe(
+        env, "layout", Ref("demo.design.impl.layout/2.0"), upstream={"synth": synth.ref}
+    ).publish(env.catalog)
+    assert layout.lineage and layout.schema_version == "1.0"
+    request = ComponentStages(
+        root.ref,
+        layout.lineage.package_id,
+        "route",
+        {"synth": synth.ref.package_name, "route": layout.ref.package_name},
+        graph={"route": ("synth",)},
+    )
+    plan = StagePlan({"demo.design": request}, env.root / "components.lock")
+    locked = plan.freeze(env.catalog)
+    locked.save(env.root / "components.lock")
+    inserted = replace(
+        request,
+        packages={**request.packages, "opt": "demo.design.opt"},
+        graph={"opt": ("synth",), "route": ("opt",)},
+    )
+    removed = replace(request, packages={"route": layout.ref.package_name}, graph={})
+    for changed in (inserted, removed):
+        current = replace(plan, components={"demo.design": changed})
+        with trace_operations() as trace:
+            assert current.freeze(env.catalog) == locked
+            assert current.freeze(env.catalog, update=True) == locked
+            assert current.freeze(env.catalog, refresh=True) == locked
+            assert (
+                current.resolve(env.catalog)["demo.design"]
+                == locked.components["demo.design"].pins()
+            )
+        assert trace.package_downloads == 0
+        assert changed.result(env.catalog).ref == layout.ref
+
+
 def _check_pins(env: Sandbox, request: ComponentStages, pins: StagePins) -> None:
     reader = env.new_catalog()
     plan = StagePlan({"demo.cpu": request}, env.root / "components.lock")
@@ -584,8 +628,7 @@ def _check_pins(env: Sandbox, request: ComponentStages, pins: StagePins) -> None
         replace(request, graph={"prove": ("oops",)})
     with pytest.raises(InvalidPackage, match="Cyclic stage graph"):
         replace(request, graph={"prove": ("instrument",), "instrument": ("prove",)})
-    with pytest.raises(InvalidPackage, match="disagree with the flow graph"):
-        reader.resolve_stages(replace(request, graph={}))
+    assert reader.resolve_stages(replace(request, graph={})) == pins
     with pytest.raises(InvalidPackage, match="Missing stage"):
         pins.result(reader, "oops")
     old = reader.resolve_stages(

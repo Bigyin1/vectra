@@ -69,7 +69,8 @@ a stage fed by the primary package.
   retains the required slots and their alternatives for recipe-derived graphs.
 - `ancestors` maps stages to transitive predecessors in dependency order.
   `targets` lists the stages needed for the final result and explicit constraints.
-  `snapshot_names(pins=None)` accounts for the alternatives taken in a known history.
+  `snapshot_names(pins=None)` keeps the published history and uses the
+  current graph to identify missing inputs for pending stages.
 - `result(catalog, stage=None, *, lock=None)` fetches the final or a specified
   intermediate `Record`. A partial lock can supply a pinned intermediate
   before the final result exists.

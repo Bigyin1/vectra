@@ -372,5 +372,6 @@ def _publish_macro_result(
     result.primary_ref = primary
     result.component = primary.package_name
     result.stage = "result"
+    result.schema_version = "1.0"
     result.component_kind = ComponentKind.HARD_MACRO
     return env.publish(result, dependencies=dependencies)

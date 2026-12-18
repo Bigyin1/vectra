@@ -16,6 +16,7 @@ class DftOutput(OutputKind):
 
 
 class DftRtlPackage(StagePackage):
+    schema_version = "1.0"
     stage = Stage.DFT_RTL
     required_outputs = frozenset({DftOutput.DFT_RTL})
 
@@ -25,6 +26,7 @@ class DftRtlPackage(StagePackage):
 
 
 class ScanTclPackage(StagePackage):
+    schema_version = "1.0"
     stage = Stage.SCAN_TCL
     required_outputs = frozenset({DftOutput.SCAN_TCL})
 
@@ -34,6 +36,7 @@ class ScanTclPackage(StagePackage):
 
 
 class DftSimulationPackage(StagePackage):
+    schema_version = "1.0"
     stage = Stage.DFT_SIM
     required_outputs = frozenset({DftOutput.VECTORS})
 

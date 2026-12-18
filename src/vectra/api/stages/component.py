@@ -129,23 +129,18 @@ class ComponentStages:
         return self.snapshot_names()
 
     def snapshot_names(self, pins: StagePins | None = None) -> tuple[str, ...]:
-        """Only published stages can select an alternative predecessor."""
-        needed = {self.final_stage, *self.constraints}
+        """Use the current graph only for stages that have yet to be published."""
+        published = pins.stages if pins is not None else {}
+        needed = {self.final_stage, *self.constraints, *published}
         for stage in reversed(self.ancestors):
-            if stage in needed:
-                needed.update(self._predecessors(stage, pins))
-        return tuple(stage for stage in self.ancestors if stage in needed)
-
-    def _predecessors(self, stage: str, pins: StagePins | None) -> tuple[str, ...]:
-        if stage not in self.inputs:
-            return self.graph.get(stage, ())
-        selected = pins.stages if pins is not None and stage in pins.stages else {}
-        return tuple(
-            name
-            for group in self.inputs[stage]
-            for name in group
-            if len(group) == 1 or name in selected
-        )
+            if stage not in needed or stage in published:
+                continue
+            if stage in self.inputs:
+                needed.update(group[0] for group in self.inputs[stage] if len(group) == 1)
+            else:
+                needed.update(self.graph.get(stage, ()))
+        current = tuple(stage for stage in self.ancestors if stage in needed)
+        return (*current, *(stage for stage in published if stage not in self.ancestors))
 
     def __post_init__(self) -> None:
         if not self.primary.revision:

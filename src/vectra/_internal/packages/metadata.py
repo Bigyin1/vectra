@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -38,14 +39,28 @@ def _validate_stage(ref: Ref, stage: str | None, component: str | None, *, prima
         raise InvalidPackage(f"Stage {stage} cannot reuse its primary name {component}")
 
 
+def result_schema(value: object, owner: object) -> str:
+    """Require an explicit major.minor string, including the minor zero."""
+    if value is None:
+        raise InvalidPackage(
+            f"Missing schema_version for {owner}. Declare it and publish a new stage release."
+        )
+    if not isinstance(value, str) or not re.fullmatch(
+        r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", value
+    ):
+        raise InvalidPackage(f"Invalid schema_version for {owner}: {value!r}. Expected major.minor")
+    return value
+
+
 def component_metadata(
-    kind: ComponentKind | None, component: str | None, stage: str | None
+    kind: ComponentKind | None, component: str | None, stage: str | None, schema_version: str | None
 ) -> dict[str, JSON]:
     result: dict[str, JSON] = {}
     if kind is not None:
         result["component_kind"] = kind.value
     if stage is not None:
         result.update(stage=stage, component=component)
+        result["schema_version"] = result_schema(schema_version, f"{component} ({stage})")
     return result
 
 

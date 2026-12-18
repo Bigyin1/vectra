@@ -7,6 +7,7 @@ from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
+from ..._internal.packages.metadata import result_schema
 from ..errors import InvalidPackage
 from ..records import Record, Ref
 from ..stages import StagePins
@@ -24,18 +25,33 @@ class StagePackage:
     """A tool stage result with typed access to its published files."""
 
     stage: ClassVar[str]
+    schema_version: ClassVar[str]
     required_outputs: ClassVar[frozenset[OutputKind]]
     external_outputs: ClassVar[frozenset[OutputKind]] = frozenset()
 
+    def __init_subclass__(cls) -> None:
+        super().__init_subclass__()
+        result_schema(getattr(cls, "schema_version", None), cls.__name__)
+
     def __init__(self, record: Record) -> None:
-        payload = record.payload
-        if not isinstance(payload, Mapping) or record.stage != stage_key(self.stage):
+        published = record.schema_version
+        if record.stage != stage_key(self.stage) or published is None:
             raise InvalidPackage(f"{record.ref} is not a result of stage {stage_key(self.stage)!r}")
+        major = self.schema_version.partition(".")[0]
+        if published.partition(".")[0] != major:
+            raise InvalidPackage(
+                f"Incompatible result schema for {record.ref} (stage {record.stage}): "
+                f"published {published}, {type(self).__name__} supports {major}.x"
+            )
         primary = record.primary_ref
         if primary is None:
             raise InvalidPackage(f"{record.ref} is missing the primary reference")
+        self.published_schema_version = published
         self._record = record
         self.primary_ref = primary
+        payload = record.payload
+        if not isinstance(payload, Mapping):
+            raise InvalidPackage(f"{record.ref} has invalid result metadata")
         outputs = payload.get("outputs", {})
         if not isinstance(outputs, Mapping):
             raise InvalidPackage(f"{record.ref} has invalid output metadata")
@@ -56,6 +72,11 @@ class StagePackage:
     @property
     def files(self) -> Mapping[str, Path]:
         return self._record.files
+
+    def has_output(self, kind: OutputKind) -> bool:
+        """Check the published role and file name without accessing storage."""
+        name = self._outputs.get(kind.value)
+        return isinstance(name, str) and name in self._record.file_names
 
     def file(self, kind: OutputKind) -> Path:
         """Return the packaged or external path for an output role."""

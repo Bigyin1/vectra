@@ -212,6 +212,7 @@ def test_stage_inputs_fetch_only_direct_artifacts_from_a_cold_cache(
 class Scan(StageRecipe):
     component = "demo.soc.be.netlist"
     stage = "scan"
+    schema_version = "1.0"
     upstream = {"primary": "1.0"}
     requires_packages = ("demo.scripts/1.0",)
 """)

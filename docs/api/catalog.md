@@ -56,6 +56,7 @@ Use `file_names` to inspect available artifacts before fetching the package.
 | `files`, `source` | Available paths keyed by artifact name, and the optional local checkout |
 | `is_primary`, `primary_ref`, `component`, `stage` | Component ownership and stage identity, where applicable |
 | `stage_constraints`, `stage_lock` | Selection policy and optional snapshot published by the primary |
+| `schema_version` | Published [result format](../advanced/stages.md#version-a-result) for a downstream stage, otherwise `None` |
 | `lineage`, `selected_stages` | Predecessors of this result and selections made for other components |
 
 For the package with the primary role, `is_primary` is true, `primary_ref`

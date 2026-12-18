@@ -1186,6 +1186,7 @@ def test_typed_package_rejects_another_stage_or_missing_artifact(
         ref,
         {},
         stage="route",
+        schema_version="1.0",
         component="demo-cpu",
         component_kind=ComponentKind.HARD_MACRO,
         primary_ref=Ref("demo-cpu/1.0#aaa"),
@@ -1209,6 +1210,7 @@ def test_scan_tcl_stage_runs_with_typed_netlist_input(tmp_path: Path) -> None:
         Ref("demo-cpu-synth/1.0"),
         {"outputs": {"netlist": netlist.name}},
         stage="synth",
+        schema_version="1.0",
         component="demo-cpu",
         component_kind=ComponentKind.HARD_MACRO,
         primary_ref=rtl,
@@ -1262,6 +1264,7 @@ def test_backend_package_reads_file_roles_and_nfs_links(catalog: Catalog, tmp_pa
         Ref("demo-cpu-route/1.0"),
         {"outputs": roles},
         stage="route",
+        schema_version="1.0",
         component="demo-cpu",
         files=files,
         external_names=external,
@@ -1270,6 +1273,7 @@ def test_backend_package_reads_file_roles_and_nfs_links(catalog: Catalog, tmp_pa
     )
     package = backend.BackendResultPackage(publish(catalog, FIXTURE_RECIPE, local))
 
+    assert package.has_output(backend.BackendOutput.GDS)
     assert package.gds == nfs
     assert package.atpg_simulation_data.name == atpg_data.name
     assert package.atpg_simulation_data.read_bytes() == b"simulation setup"
