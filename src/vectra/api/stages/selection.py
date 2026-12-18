@@ -32,15 +32,13 @@ class StagePlan:
                 raise InvalidPackage(f"Expected {component.primary.package_name}, got {name}")
 
     def locked(self, *, exact: bool = True) -> Mapping[str, LockedStages]:
-        lock = self.snapshot
-        if self.path is not None and self.path.exists():
-            lock = StageLock.load(self.path)
+        lock = StageLock._load_if_present(self.path) if self.path is not None else self.snapshot
         if lock is None:
             return {}
         if self.components.keys() - lock.components.keys() or (
             exact and lock.components.keys() != self.components.keys()
         ):
-            raise Conflict("Component set differs from vectra.lock. Run stage-lock --refresh")
+            raise Conflict("Component set differs from components.lock. Run stage-lock --refresh")
         return lock.components
 
     def resolve(self, catalog: Catalog) -> dict[str, StagePins]:
@@ -59,13 +57,13 @@ class StagePlan:
         if locked is not None and inherited is not None:
             fixed = locked.pins()
             if fixed != fixed.merge(inherited):
-                raise Conflict(f"Upstream uses results outside vectra.lock for {name}")
+                raise Conflict(f"Upstream uses results outside components.lock for {name}")
         return catalog.resolve_stages(self.components[name], lock=locked or inherited)
 
     def _refresh_component(self, catalog: Catalog, name: str) -> StageLock:
         """Replace one branch using the newest completed handoff for the same primary."""
         if self.path is None or not self.path.exists():
-            raise InvalidPackage("A component refresh requires an existing primary vectra.lock")
+            raise InvalidPackage("A component refresh requires an existing primary components.lock")
         if name not in self.components:
             raise InvalidPackage(f"Unknown component {name}")
         components = self.locked()
@@ -83,7 +81,7 @@ class StagePlan:
     ) -> StageLock:
         """Create, validate, fill gaps or explicitly reselect all components."""
         if self.path is None:
-            raise InvalidPackage("Only a primary recipe can create vectra.lock")
+            raise InvalidPackage("Only a primary recipe can create components.lock")
         if update and refresh:
             raise InvalidPackage("Choose either --update or --refresh")
         if component is not None:

@@ -157,7 +157,7 @@ vectra-stub-rtl stage-lock
 vectra-stub-rtl stages demo-cpu --verbose
 ```
 
-Commit `vectra.lock` alongside the primary recipe and publish it. The backend
+Commit `components.lock` alongside the primary recipe and publish it. The backend
 reads the snapshot from that primary revision through its own upstream graph.
 Ordinary RTL simulation and lint skip branch selection.
 

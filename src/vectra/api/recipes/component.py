@@ -42,7 +42,7 @@ class ComponentRecipe(PackageRecipe):
 
     @property
     def stage_lockfile(self) -> Path:
-        return Path(self.recipe_folder) / "vectra.lock"
+        return Path(self.recipe_folder) / "components.lock"
 
     def stage_inputs(self, catalog: Catalog) -> dict[Ref, str]:
         """Primary dependencies and package IDs, without fetching artifacts."""

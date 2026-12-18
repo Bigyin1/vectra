@@ -14,7 +14,7 @@ from ..._internal.publication.inputs import PackageInput
 from ..._internal.publication.release import publish
 from ..errors import InvalidPackage
 from ..records import JSON, Record, Ref
-from ..stages import StagePins
+from ..stages import StageLock, StagePins
 
 if TYPE_CHECKING:
     from ..catalog import Catalog
@@ -116,12 +116,15 @@ class PackageRecipe(ConanHooks):
         graph: Graph | None,
         dependencies: tuple[Ref, ...] | None,
     ) -> Record:
+        from .component import ComponentRecipe
+
+        if isinstance(self, ComponentRecipe):
+            record.stage_lock = StageLock._load_if_present(self.stage_lockfile)
         record, requirements = pin_dependencies(
             record,
             graph,
             self._references,
             dependencies=dependencies,
-            stage_lockfile=self.lockfile.with_name("vectra.lock"),
         )
         return publish(
             catalog,

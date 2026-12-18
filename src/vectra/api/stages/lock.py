@@ -109,7 +109,7 @@ class LockedStages(BaseModel):
 
     def require(self, name: str) -> StagePins:
         if name not in self.stages:
-            raise Conflict(f"Stage {name} is not declared in vectra.lock for {self.primary}")
+            raise Conflict(f"Stage {name} is not declared in components.lock for {self.primary}")
         if self.stages[name] is None:
             raise InvalidPackage(
                 f"{name} for {self.primary} was unavailable when locked. "
@@ -124,6 +124,15 @@ class StageLock(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     version: Literal[2] = 2
     components: dict[str, LockedStages]
+
+    @classmethod
+    def _load_if_present(cls, path: Path) -> Self | None:
+        try:
+            return cls.load(path)
+        except FileNotFoundError:
+            return None
+        except OSError as error:
+            raise InvalidPackage(f"Cannot read stage lock {path}: {error}") from error
 
     @classmethod
     def load(cls, path: Path) -> Self:

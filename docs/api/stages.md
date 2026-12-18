@@ -27,10 +27,13 @@ def fetch_result(context: RecipeContext, component: str, stage: str) -> Record:
 `resolve(catalog)` returns a dictionary of selections for the entire plan.
 Selection reads metadata. `pins.result` retrieves the chosen binary.
 
-`StagePlan(components, path=None, inherited={}, snapshot=None)` supports
-a local primary with a lock path or a published primary with an embedded
-snapshot and inherited pins. A downstream stage cannot supply a local
-override. `locked(exact=True)` checks the component set and returns lock
+`StagePlan(components, path=None, inherited={}, snapshot=None)` gives the
+working primary a writable `path` to `components.lock`. Downstream stages
+receive a read-only `snapshot` and the pins inherited from their inputs.
+For a workspace primary, Vectra reads the snapshot beside its `conanfile.py`.
+For a published primary, Vectra uses the snapshot in the package metadata.
+
+`locked(exact=True)` checks the component set and returns lock
 entries, or an empty mapping when there is no snapshot. With `exact=False`
 the stored snapshot may include additional components.
 

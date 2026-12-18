@@ -147,7 +147,7 @@ package in the graph. Tools receive paths whether the files came from Conan
 or live on shared storage such as NFS.
 
 See [where dependencies belong](docs/flow-design.md#where-dependencies-belong)
-and [how to pin stage results](docs/advanced/selection.md#pin-stage-results-with-vectralock).
+and [how to pin stage results](docs/advanced/selection.md#pin-stage-results-with-componentslock).
 
 ## Build a flow in Python
 
