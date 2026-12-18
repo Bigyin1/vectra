@@ -21,6 +21,7 @@ class BackendOutput(OutputKind):
 
 
 class NetlistPackage(StagePackage):
+    schema_version = "1.0"
     stage = Stage.SYNTH
     required_outputs = frozenset({BackendOutput.NETLIST})
 
@@ -30,6 +31,7 @@ class NetlistPackage(StagePackage):
 
 
 class BackendResultPackage(StagePackage):
+    schema_version = "1.0"
     stage = Stage.ROUTE
     required_outputs = frozenset(
         {

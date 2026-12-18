@@ -15,13 +15,13 @@ from conan.tools.scm import Version  # type: ignore[import-untyped]
 from ...api.errors import Conflict, InvalidPackage, NotFound
 from ...api.records import Ref
 from ...api.stages import ComponentStages, LockedStages, StagePins
-from ...api.stages.component import validate_inputs
 from ...api.stages.lock import stage_ref
 from ..conan.registry import list_packages, require_binary
 from .lookup import StoredPackage
 
 if TYPE_CHECKING:
     from ...api.catalog import Catalog
+    from ...api.records import Record
 
 log = logging.getLogger(__name__)
 
@@ -59,16 +59,7 @@ class StageResolver:
         with _unique_release():
             recipe = package.recipe()
         record = recipe.record
-        history = record.lineage
-        if history is None:
-            raise InvalidPackage(f"Missing stage lineage for {ref}")
-        if record.primary_ref != self.request.primary:
-            raise Conflict(
-                f"{ref} belongs to {record.primary_ref}, expected {self.request.primary}"
-            )
-        if record.stage != name:
-            raise InvalidPackage(f"{ref} is not a {name} result")
-        self.history.validate(name, history, recipe.data["vectra"])
+        history = self.history.for_result(name, record)
         with _unique_release():
             binary = pinned or package.binary(recipe)
         result = history.with_stage(name, binary)
@@ -93,18 +84,17 @@ class StageResolver:
         self.root.merge(lock)
         self._validate_constraints(lock, partial=partial)
         verified = self.root
-        for name in dict.fromkeys([self.stage, *lock.stages]):
-            if name not in lock.stages:
+        for binary in lock.stages.values():
+            require_binary(self.catalog._client, binary)
+        # A result can pin predecessors that no longer exist in the current flow.
+        for name in dict.fromkeys((self.stage, *reversed(self.request.ancestors))):
+            if name not in lock.stages or name in verified.stages:
                 continue
             binary = lock.stages[name]
-            ref = stage_ref(binary)
-            if ref.package_name != self.request.packages.get(name):
-                raise Conflict(f"Unexpected locked {name} package {ref}")
-            require_binary(self.catalog._client, binary)
-            if name not in verified.stages:
-                candidate = self._read(name, ref, pinned=binary)
-                self._check_branch(name, candidate, lock)
-                verified = verified.merge(candidate)
+            ref = self.history.locked_result(name, binary)
+            # A snapshot can include independent side results. Their roles in
+            # today's graph do not introduce new edges into a published result.
+            verified = verified.merge(self._read(name, ref, pinned=binary))
         if verified != lock:
             raise Conflict(f"Incomplete or inconsistent locked history for {lock.primary}")
         return lock
@@ -151,7 +141,7 @@ class StageResolver:
 
     def resolve(self, lock: StagePins | LockedStages | None) -> StagePins:
         if isinstance(lock, LockedStages):
-            if set(self.request.targets) - lock.stages.keys():
+            if self.request.constraints.keys() - lock.stages.keys():
                 raise Conflict(f"Missing expected stages in components.lock for {lock.primary}")
             return self._locked(lock.require(self.stage), partial=True)
         if lock is not None:
@@ -215,7 +205,11 @@ class StageResolver:
                 if list_packages(self.catalog._client, f"{ref}#*"):
                     pins = self._merge_constraint(name, ref, pins)
         for name in dict.fromkeys((self.stage, *reversed(self.request.targets))):
-            if name in pins.stages or name in self.request.constraints:
+            if (
+                name in pins.stages
+                or name in self.request.constraints
+                or name not in self.request.snapshot_names(pins)
+            ):
                 continue
             view = (
                 self
@@ -229,53 +223,25 @@ class StageResolver:
 
 @dataclass(frozen=True)
 class _StageHistory:
-    """Check a published history against a flow without querying Conan."""
+    """Keep published results tied to the selected primary and Conan configuration."""
 
     request: ComponentStages
     root: StagePins
 
-    def _check_inputs(self, name: str, history: StagePins, metadata: object) -> set[str]:
-        """Check direct edges, including redundant direct inputs such as Route -> Synth."""
-        upstream = metadata.get("upstream") if isinstance(metadata, dict) else None
-        if not isinstance(upstream, dict):
-            raise InvalidPackage(f"Missing upstream metadata for {name}")
-        validate_inputs(name, self.request.inputs[name], upstream.keys())
-        for key, raw in upstream.items():
-            ref = Ref(raw)
-            if key == self.request.primary_stage:
-                actual = self.request.primary
-            elif key in history.stages:
-                actual = stage_ref(history.stages[key])
-            else:
-                raise InvalidPackage(f"Missing {key} in published history for {name}")
-            if ref not in (actual, actual.without_revision()):
-                raise InvalidPackage(f"Published {name} expects {ref}, got {actual}")
-
-        return set(upstream) - {self.request.primary_stage}
-
-    def _expected(self, name: str, history: StagePins, metadata: object) -> set[str]:
-        """Expand only the alternative branches used in this exact history."""
-        if not self.request.inputs:
-            return self.request.ancestors[name]
-        needed = self._check_inputs(name, history, metadata)
-        for stage in reversed(self.request.ancestors):
-            if stage not in needed:
-                continue
-            for group in self.request.inputs[stage]:
-                present = history.stages.keys() & set(group)
-                if not present and self.request.primary_stage not in group:
-                    raise InvalidPackage(f"Missing input for {stage}: expected one of {group}")
-                needed.update(present)
-        return needed
-
-    def validate(self, name: str, history: StagePins, metadata: object) -> None:
-        self.root.merge(history)
-        expected = self._expected(name, history, metadata)
-        if history.stages.keys() != expected:
-            raise InvalidPackage(
-                f"Published inputs for {name} disagree with the flow graph: "
-                f"expected {sorted(expected)}, got {sorted(history.stages)}"
+    def for_result(self, name: str, record: Record) -> StagePins:
+        if record.primary_ref != self.request.primary:
+            raise Conflict(
+                f"{record.ref} belongs to {record.primary_ref}, expected {self.request.primary}"
             )
-        for key, binary in history.stages.items():
-            if stage_ref(binary).package_name != self.request.packages.get(key):
-                raise InvalidPackage(f"Unexpected package for {key}: {binary}")
+        if record.stage != name:
+            raise InvalidPackage(f"{record.ref} is not a {name} result")
+        if record.lineage is None:
+            raise InvalidPackage(f"Missing stage lineage for {record.ref}")
+        # A published result already records the inputs used by its producer.
+        return self.root.merge(record.lineage)
+
+    def locked_result(self, name: str, binary: str) -> Ref:
+        ref = stage_ref(binary)
+        if ref.package_name != self.request.packages.get(name):
+            raise Conflict(f"Unexpected locked {name} package {ref}")
+        return ref

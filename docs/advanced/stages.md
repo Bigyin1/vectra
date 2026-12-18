@@ -25,6 +25,7 @@ class Files(OutputKind):
 
 class Manifest(StagePackage):
     stage = "manifest"
+    schema_version = "1.0"
     required_outputs = frozenset({Files.SOURCES})
 
 
@@ -77,6 +78,21 @@ class to the flow's CLI.
 The local and publication paths each resolve the stage's Conan graph once.
 If `conan.lock` changes while the tool runs, Vectra stops publication.
 Run the stage again with the new lock.
+
+## Version a result
+
+Each `StagePackage` declares its own `schema_version` as a quoted `"major.minor"`
+string. Conan versions identify releases. Several releases can share a format.
+
+- Increment the minor version when adding an optional field or artifact.
+  A reader for `1.0` can read `1.3` and vice versa. A tool that needs a new role
+  can call `has_output(kind)` before requesting it with `file(kind)`.
+- Increment the major version when removing or renaming a role or changing
+  its meaning incompatibly. Moving a file to shared storage preserves its role.
+
+Publication stores `vectra.schema_version` in the exported `conandata.yml`.
+Publish a new release for any stage result that lacks this field.
+Primary packages and standalone resources do not require it.
 
 ## Connect stages in a project
 
@@ -137,8 +153,8 @@ in lockfiles. Fetched artifacts expose the full Conan binary reference
 (`name/version#RREV:package_id#PREV`) as `Record.binary_ref`. Pass that reference
 to `Catalog.get()` to retrieve the exact binary.
 
-Use `Catalog.get_result(primary_ref, result_ref)` to read a stage result with
-its lineage verified. Pass the exact primary recipe reference and the
+Use `Catalog.get_result(primary_ref, result_ref)` to read a stage result
+belonging to a specific primary revision. Pass the exact primary recipe reference and the
 coordinates of the stage package. An RTL revision published later under the
 same version cannot use an earlier revision's DFT or backend results.
 Release a new stage version to replace a published result.

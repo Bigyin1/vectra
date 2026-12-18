@@ -21,6 +21,20 @@ The selected history contains only the alternatives actually consumed.
 A flow that builds a graph outside its recipes can supply direct edges to
 [`ComponentStages`](../api/stages.md#componentstages) and pass the resulting `StagePlan` to the CLI.
 
+## Read results after a flow change
+
+The current flow defines the inputs for new runs. Published results keep
+their original predecessors. If a team inserts an optimization stage before
+PnR, the existing layout remains usable. Its snapshot keeps the exact binaries
+that produced it. Updating that snapshot cannot attach a later optimization
+run to the old layout.
+
+The primary revision, package ID, explicit version constraints and locked
+references still apply. Once a tool requests a typed result, Vectra checks
+its [format](stages.md#version-a-result). A major mismatch stops the tool
+even if an older release would match. Requesting an intermediate stage
+absent from the selected history also fails.
+
 ## Choose a branch
 
 Only the consuming primary declares version constraints in its `conanfile.py`.

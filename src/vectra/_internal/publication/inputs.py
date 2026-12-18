@@ -40,6 +40,7 @@ class PackageInput:
     primary: bool = False
     component: str | None = None
     stage: str | None = None
+    schema_version: str | None = None
     upstream: Mapping[str, Ref] = field(default_factory=dict)
     stage_constraints: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     stage_lock: StageLock | None = None
@@ -64,7 +65,9 @@ class PackageInput:
             component=self.component,
         )
         value: dict[str, JSON] = {"payload": self.payload}
-        value.update(component_metadata(self.component_kind, self.component, self.stage))
+        value.update(
+            component_metadata(self.component_kind, self.component, self.stage, self.schema_version)
+        )
         if self.upstream:
             value["upstream"] = {key: str(ref) for key, ref in self.upstream.items()}
         if self.primary_ref is not None:

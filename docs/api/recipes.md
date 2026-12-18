@@ -71,7 +71,9 @@ See [RTL inputs](rtl.md) and [source paths](../rtl/sources-yaml.md#paths-and-inc
 ## StageRecipe
 
 A stage publishes a result of one component. The typed recipe's `result`
-is a [StagePackage](runtime.md#stagepackage) class that supplies the `stage` key.
+is a [StagePackage](runtime.md#stagepackage) class that supplies `stage` and
+`schema_version`. A recipe without a typed result declares both directly,
+for example `stage = "scan"` and `schema_version = "1.0"`.
 
 | Declaration | Purpose |
 | --- | --- |

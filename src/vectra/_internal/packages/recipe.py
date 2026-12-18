@@ -78,6 +78,7 @@ class StoredRecipe:
             lineage=StagePins.model_validate(value["lineage"]) if "lineage" in value else None,
             primary=value.get("primary", False),
             stage=value.get("stage"),
+            schema_version=value.get("schema_version"),
             component=value.get("component"),
             stage_constraints=value.get("stage_constraints", {}),
             stage_lock=StageLock.model_validate(value["stage_lock"])
