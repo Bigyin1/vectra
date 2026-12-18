@@ -12,7 +12,7 @@ from ..errors import InvalidPackage
 from ..recipes import ComponentRecipe
 from ..records import Ref
 from ..rtl import RtlPackage
-from ..stages import ComponentStages, StagePins, StagePlan
+from ..stages import ComponentStages, StageLock, StagePins, StagePlan
 from ..stages.component import stage_key
 from .outputs import StagePackage
 
@@ -45,12 +45,16 @@ class RecipeContext:
         return {}
 
     @cached_property
+    def _primary_recipe(self) -> ComponentRecipe | None:
+        if isinstance(self.primary, ComponentRecipe):
+            return self.primary
+        recipe = self._graph.loaded_recipe(self._graph.root_ref)
+        return recipe if isinstance(recipe, ComponentRecipe) else None
+
+    @cached_property
     def _components(self) -> dict[Ref, ComponentRecipe]:
         graph = self._graph
-        primary = (
-            graph.loaded_recipe(graph.root_ref) if isinstance(self.primary, Ref) else self.primary
-        )
-        owner = type(primary) if isinstance(primary, ComponentRecipe) else ComponentRecipe
+        owner = type(self._primary_recipe) if self._primary_recipe is not None else ComponentRecipe
         result = {}
         for ref in owner._component_refs(graph):
             recipe = graph.loaded_recipe(ref)
@@ -77,7 +81,10 @@ class RecipeContext:
             raise InvalidPackage(f"Unknown component selections: {sorted(unknown)}")
         if isinstance(owner, ComponentRecipe):
             return StagePlan(components, owner.stage_lockfile)
-        return StagePlan(components, inherited=self.inherited_stages, snapshot=owner.stage_lock)
+        snapshot = owner.stage_lock
+        if owner.is_editable and self._primary_recipe is not None:
+            snapshot = StageLock._load_if_present(self._primary_recipe.stage_lockfile)
+        return StagePlan(components, inherited=self.inherited_stages, snapshot=snapshot)
 
     def dependencies(
         self, package_type: type[PackageT], *others: type[PackageT]

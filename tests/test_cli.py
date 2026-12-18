@@ -944,7 +944,7 @@ def test_flow_supplies_stage_plan_without_an_rtl_recipe(catalog: Catalog, tmp_pa
     app = typer.Typer()
     recipe = tmp_path / "conanfile.py"
     recipe.touch()
-    output = tmp_path / "vectra.lock"
+    output = tmp_path / "components.lock"
 
     def plan(_ctx: typer.Context, selected: Catalog, path: Path) -> StagePlan:
         assert selected is catalog

@@ -113,7 +113,7 @@ classDiagram
 | Recipe base | Use |
 | --- | --- |
 | `PackageRecipe` | Standalone resources such as shared Tcl scripts |
-| `ComponentRecipe` | A primary package that owns dependency constraints and an optional `vectra.lock` |
+| `ComponentRecipe` | A primary package that owns dependency constraints and an optional `components.lock` |
 | `RtlRecipe` | A primary with `sources.yaml` and RTL inputs, soft IP by default |
 | `StageRecipe` | A result of a specific stage of one component |
 
@@ -134,7 +134,7 @@ how a flow extends these bases and connects them to tools and results.
 | `conan.lock` | Resolved dependency recipe revisions | Beside each recipe used in CI |
 | [`sources.yaml`](rtl/sources-yaml.md) | File Sets and targets | RTL projects |
 | [`vectra.yaml`](configuration.md) | Optional run settings | Project root |
-| [`vectra.lock`](advanced/selection.md) | Optional snapshot of selected stage results of dependencies | Consuming primary only |
+| [`components.lock`](advanced/selection.md) | Optional snapshot of selected stage results of dependencies | Consuming primary only |
 
 After changing requirements, run the flow's [`lock` command](cli.md#recipe-commands).
 Developers can substitute a local checkout through a [workspace](cli.md#workspace-commands).

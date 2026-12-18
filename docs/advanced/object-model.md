@@ -138,4 +138,4 @@ classDiagram
 `StagePins` identifies the selected binaries for one component. A `StageLock`
 can cover several components. Each `LockedStages` entry can also mark
 unavailable results as pending. See [stage selection](selection.md) for how
-the primary saves and updates `vectra.lock`.
+the primary saves and updates `components.lock`.

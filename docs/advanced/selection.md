@@ -5,7 +5,7 @@
 A Conan dependency identifies a component release. Each published stage
 result records the exact earlier results used to produce it. Together,
 these form its **stage history**. Different histories can share a release.
-Use `vectra.lock` on the consuming primary to reuse the same results across runs.
+Use `components.lock` on the consuming primary to reuse the same results across runs.
 
 ## Define the available stages
 
@@ -46,7 +46,7 @@ on shared predecessors, the primary revision and its Conan package ID.
 Use consistent version numbering because some registries collapse equivalent
 spellings such as `1.0` and `1.0.0` in searches.
 
-## Pin stage results with `vectra.lock`
+## Pin stage results with `components.lock`
 
 Consider the controller in the [small SoC example](../../README.md#use-components-in-a-small-soc).
 The controller team can change a synthesis script and run PnR again without
@@ -68,10 +68,10 @@ gets that version even when Synthesis 2.2 is available.
 | File | Owner | What it pins |
 | --- | --- | --- |
 | `conan.lock` | Each recipe | Conan recipe revisions for its dependencies, including the controller RTL revision in the system's graph |
-| `vectra.lock` | The consuming component's primary recipe | The selected stage binaries for each dependency, tied to its exact primary revision and Conan package ID |
+| `components.lock` | The consuming component's primary recipe | The selected stage binaries for each dependency, tied to its exact primary revision and Conan package ID |
 
 Suppose the SoC team runs `stage-lock` before PnR 3.3 is published.
-The command writes `vectra.lock` beside the SoC's primary recipe.
+The command writes `components.lock` beside the SoC's primary recipe.
 The example uses shortened IDs.
 
 ```yaml
@@ -95,7 +95,7 @@ other components stay fixed.
 
 `context.stage_plan.freeze(catalog).save(soc_recipe.stage_lockfile)` records the final stage,
 explicit selections and their ancestors. For a partially published CPU the
-`stages` mapping in `vectra.lock` might look like this, with abbreviated refs.
+`stages` mapping in `components.lock` might look like this, with abbreviated refs.
 
 ```yaml
 stages:
@@ -120,6 +120,12 @@ including selections made without a primary snapshot.
 Changing a local lock has no effect on a published primary. Publish a new
 primary revision and update the consuming Conan locks to propagate changes.
 
+When Conan selects a workspace checkout of the primary, downstream tools
+read `components.lock` next to that checkout's `conanfile.py`. They cannot
+update it. If the file is absent, inherited selections still apply and
+Vectra chooses the newest compatible result for any remaining dependency.
+An invalid snapshot or a conflict with upstream results stops selection.
+
 ## Manage a snapshot
 
 | Command | Behavior |
@@ -131,7 +137,7 @@ primary revision and update the consuming Conan locks to propagate changes.
 | `stage-lock --refresh --component demo-cpu` | Select the newest compatible final result and its history for one component. |
 
 Run these commands against the primary using `--recipe FILE`. Only that recipe
-owns `vectra.lock`, located beside its `conanfile.py`. The optional `--config`
+owns `components.lock`, located beside its `conanfile.py`. The optional `--config`
 has no effect on the lock path. Component refresh keeps the exact primary
 revision, Conan package ID and all other component selections. It requires a
 completed final result. Failed updates leave the file untouched.

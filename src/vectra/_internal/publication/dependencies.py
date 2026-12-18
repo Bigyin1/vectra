@@ -4,11 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import replace
-from pathlib import Path
 
 from ...api.errors import Conflict, InvalidPackage
 from ...api.records import Record, Ref
-from ...api.stages import StageLock, StagePins
+from ...api.stages import StagePins
 from ...api.stages.lock import merge_pins
 from ..packages.graph import Graph
 from .inputs import PackageInput
@@ -20,11 +19,8 @@ def pin_dependencies(
     declared: tuple[Ref, ...],
     *,
     dependencies: tuple[Ref, ...] | None,
-    stage_lockfile: Path,
 ) -> tuple[PackageInput, tuple[Ref, ...]]:
     """Pin all requirements and propagate lineage only from the upstream stages."""
-    if record.primary and stage_lockfile.exists():
-        record.stage_lock = StageLock.load(stage_lockfile)
     if record.selected_stages and not record.upstream:
         raise InvalidPackage("Only downstream stages can report consumed stage results")
     resolved = _pin_inputs(graph, declared, dependencies)
@@ -86,7 +82,7 @@ def _check_inherited(owner: Record, selections: Mapping[str, StagePins]) -> None
         if owner.stage_lock is not None:
             locked = owner.stage_lock.components.get(name)
             if locked is None or locked.pins().merge(selected) != locked.pins():
-                raise Conflict(f"Stage selection for {name} conflicts with the primary vectra.lock")
+                raise Conflict(f"Stage selection for {name} conflicts with components.lock")
         selected.check_versions(owner.stage_constraints.get(name, {}))
 
 
@@ -104,11 +100,11 @@ def _check_primary(record: PackageInput, graph: Graph | None) -> None:
         return
     components = record.stage_lock.components
     if components.keys() - known:
-        raise InvalidPackage("Unexpected components in vectra.lock")
+        raise InvalidPackage("Unexpected components in components.lock")
     _check_components(graph, {name: item.pins() for name, item in components.items()})
     for name, constraints in record.stage_constraints.items():
         if name not in components or constraints.keys() - components[name].stages.keys():
-            raise Conflict(f"Missing selection for {name} in vectra.lock")
+            raise Conflict(f"Missing selection for {name} in components.lock")
         components[name].pins().check_versions(constraints)
 
 

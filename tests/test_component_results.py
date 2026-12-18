@@ -557,8 +557,8 @@ def test_flow_specific_stages_and_immutable_history(env: Sandbox) -> None:
 
 def _check_pins(env: Sandbox, request: ComponentStages, pins: StagePins) -> None:
     reader = env.new_catalog()
-    plan = StagePlan({"demo.cpu": request}, env.root / "vectra.lock")
-    plan.freeze(env.catalog).save(env.root / "vectra.lock")
+    plan = StagePlan({"demo.cpu": request}, env.root / "components.lock")
+    plan.freeze(env.catalog).save(env.root / "components.lock")
     with trace_operations() as trace:
         result = plan.resolve(reader)
     assert trace.package_downloads == 0 and trace.source_clones == 0
@@ -604,10 +604,17 @@ def _check_pins(env: Sandbox, request: ComponentStages, pins: StagePins) -> None
     ],
 )
 def test_corrupt_lock_is_not_ignored(tmp_path: Path, text: str) -> None:
-    path = tmp_path / "vectra.lock"
+    path = tmp_path / "components.lock"
     path.write_text(text)
     with pytest.raises(InvalidPackage, match="Invalid stage lock"):
         StageLock.load(path)
+
+
+def test_unreadable_component_lock_is_not_treated_as_missing(tmp_path: Path) -> None:
+    path = tmp_path / "components.lock"
+    path.mkdir()
+    with pytest.raises(InvalidPackage, match=r"Cannot read stage lock .*components\.lock"):
+        StagePlan({}, path).locked()
 
 
 def test_matching_versions_require_explicit_selection(env: Sandbox) -> None:
@@ -749,7 +756,7 @@ def _check_pending(
     assert record.stage_lock == StageLock.load(owner.stage_lockfile)
     downstream = StagePlan({"demo.library": component}, snapshot=record.stage_lock)
     with pytest.raises(InvalidPackage, match="cannot override"):
-        replace(downstream, path=env.root / "vectra.lock")
+        replace(downstream, path=env.root / "components.lock")
     with pytest.raises(InvalidPackage, match="stage-lock --update"):
         downstream.resolve(reader)
     with pytest.raises(InvalidPackage, match="Only a primary"):
@@ -853,7 +860,7 @@ def test_unfinished_branch_does_not_replace_pinned_inputs(env: Sandbox) -> None:
         {"synth": first.ref.package_name, "route": "demo.design.impl.layout"},
         graph={"route": ("synth",)},
     )
-    path = env.root / "vectra.lock"
+    path = env.root / "components.lock"
     plan = StagePlan({"demo.design": component}, path)
     initial = plan.freeze(env.catalog)
     initial.save(path)

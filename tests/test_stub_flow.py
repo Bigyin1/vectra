@@ -7,7 +7,7 @@ from http import HTTPStatus
 from importlib import import_module
 from pathlib import Path
 from shlex import join
-from shutil import copytree
+from shutil import copytree, ignore_patterns
 from unittest.mock import PropertyMock, patch
 
 import pytest
@@ -35,7 +35,7 @@ from tests.sandbox import Sandbox
 from vectra._internal.conan.client import ConanClient
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
+from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.records import ComponentKind, Record, Ref
 from vectra.api.rtl import RtlMetadata, RtlPackage
 from vectra.api.runtime import RecipeContext, RtlContext
@@ -1658,11 +1658,12 @@ def _exercise_alternative_branch(apps: dict[str, Typer], sandbox: Sandbox, home:
         result = runner.invoke(rtl, [*args, *lock])
     assert result.exit_code == 0, (result.output, result.exception)
     assert trace.package_downloads == 0
-    path = recipe.with_name("vectra.lock")
-    assert not (sandbox.root / "vectra.lock").exists()
+    path = recipe.with_name("components.lock")
+    assert not (sandbox.root / "components.lock").exists()
     initial = StageLock.load(path)
     assert initial.components["demo-cpu"].pins().stages["route"].startswith("demo-cpu-route/1.0#")
     _publish_alternative(apps, sandbox.projects, home)
+    _check_workspace_primary(sandbox, home)
     result = runner.invoke(rtl, [*args, "stages", "demo-cpu", "--recipe", str(recipe)])
     assert result.exit_code == 0, (result.output, result.exception)
     assert "route/1.0 ✓" in result.stdout and "route/3.2" in result.stdout
@@ -1696,13 +1697,63 @@ def _exercise_alternative_branch(apps: dict[str, Typer], sandbox: Sandbox, home:
     _check_pending_route(rtl, recipe, home)
 
 
+def _check_workspace_primary(sandbox: Sandbox, home: Path) -> None:
+    from vectra.api.stages import StageLock
+
+    catalog = Catalog(home)
+    workspace = Workspace(catalog, sandbox.root / "stage-workspace/conanws.yml")
+    rtl = copytree(
+        sandbox.projects / "soc/rtl",
+        sandbox.root / "checkout/soc/rtl",
+        ignore=ignore_patterns(".git"),
+    )
+    workspace.add(rtl)
+    stage = import_module("vectra_stub_flow.dft.stages").DftInsertionStage
+    result_type = import_module("vectra_stub_flow.be.packages").BackendResultPackage
+    recipe = catalog.read_recipe(sandbox.projects / "soc/dft/dft-rtl/conanfile.py")
+    path = rtl / "components.lock"
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.chdir(workspace.path.parent)
+        context = stage.from_recipe(catalog, recipe)
+        with trace_operations() as trace:
+            assert context.stage_plan.path is None
+            assert context.stage_plan.snapshot == StageLock.load(path)
+        assert not trace.commands
+        (result,) = context.dependencies(result_type)
+        assert result.ref.without_revision() == Ref("demo-cpu-route/1.0")
+
+        _check_pending_workspace_stage(catalog, sandbox.projects, path)
+        with pytest.raises(InvalidPackage, match="stage-lock --update"):
+            stage.from_recipe(catalog, recipe).dependencies(result_type)
+
+        path.write_text("{}")
+        with pytest.raises(InvalidPackage, match=r"components\.lock"):
+            stage.from_recipe(catalog, recipe).dependencies(result_type)
+
+        path.unlink()
+        (result,) = stage.from_recipe(catalog, recipe).dependencies(result_type)
+        assert result.ref.without_revision() == Ref("demo-cpu-route/3.2")
+
+
+def _check_pending_workspace_stage(catalog: Catalog, projects: Path, path: Path) -> None:
+    data = yaml.safe_load(path.read_text())
+    data["components"]["demo-cpu"]["stages"]["route"] = None
+    path.write_text(yaml.safe_dump(data))
+    # Published SoC synthesis already used CPU Route 1.0.
+    stage = import_module("vectra_stub_flow.be.stages").RouteStage
+    recipe = catalog.read_recipe(projects / "soc/backend/route/conanfile.py")
+    context = stage.from_recipe(catalog, recipe)
+    with pytest.raises(Conflict, match=r"outside components\.lock for demo-cpu"):
+        context.stage_plan.resolve_component(catalog, "demo-cpu")
+
+
 def _check_pending_route(app: Typer, recipe: Path, home: Path) -> None:
     from vectra.api.stages import StageLock
 
     recipe.write_text(
         recipe.read_text().replace('HardMacro.Stage.DFT_RTL: "1.0"', 'HardMacro.Stage.ROUTE: "9.0"')
     )
-    path = recipe.with_name("vectra.lock")
+    path = recipe.with_name("components.lock")
     args = ["--conan-home", str(home)]
     option = ["--recipe", str(recipe)]
     runner = CliRunner()
@@ -1723,7 +1774,7 @@ def _check_pending_route(app: Typer, recipe: Path, home: Path) -> None:
 
 
 def _check_partial_publication(app: Typer, recipe: Path, home: Path) -> None:
-    path = recipe.with_name("vectra.lock")
+    path = recipe.with_name("components.lock")
     git_commit(
         recipe.parent, {path.name: path.read_bytes(), recipe.name: recipe.read_bytes()}, push=True
     )

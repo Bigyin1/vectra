@@ -4,7 +4,7 @@
 
 This example runs the RTL part of the [stub flow](../stub-flow.md) in
 isolation. It needs no published dependencies, downstream stages or
-`vectra.lock`. The same API prepares RTL inputs in a larger flow.
+`components.lock`. The same API prepares RTL inputs in a larger flow.
 
 ## Prepare the environment
 

@@ -78,7 +78,7 @@ def add_stage_commands(
             catalog = catalog_factory(ctx)
             plan = plan_factory(ctx, catalog, path)
             if plan.path is None:
-                raise InvalidPackage("Only a primary recipe can create vectra.lock")
+                raise InvalidPackage("Only a primary recipe can create components.lock")
             lock = plan.freeze(catalog, update=update, refresh=refresh, component=component)
             if update or refresh or not plan.path.exists():
                 lock.save(plan.path)

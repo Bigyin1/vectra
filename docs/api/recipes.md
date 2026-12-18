@@ -26,7 +26,7 @@ class Vectors(ComponentRecipe):
   `final_stage` to the key of the result consumers should select. Its empty
   default keeps a primary-only dependency out of the stage plan.
 - `stage_constraints` maps dependency names to required stage versions.
-  `stage_lockfile` is the path to `vectra.lock` beside the primary recipe.
+  `stage_lockfile` is the path to `components.lock` beside the primary recipe.
 - `stage_inputs(catalog)` returns primary dependency references and their
   Conan package IDs without fetching artifacts.
 

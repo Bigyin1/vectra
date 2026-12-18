@@ -152,7 +152,7 @@ class StageResolver:
     def resolve(self, lock: StagePins | LockedStages | None) -> StagePins:
         if isinstance(lock, LockedStages):
             if set(self.request.targets) - lock.stages.keys():
-                raise Conflict(f"Missing expected stages in vectra.lock for {lock.primary}")
+                raise Conflict(f"Missing expected stages in components.lock for {lock.primary}")
             return self._locked(lock.require(self.stage), partial=True)
         if lock is not None:
             return self._locked(lock)
