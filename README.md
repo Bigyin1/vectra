@@ -69,25 +69,23 @@ recipe as editable.
 ## Use components in a small SoC
 
 A system on chip (SoC) combines the controller with an interrupt router and
-an SRAM. The arrows show which inputs each tool uses. Only the controller
-is expanded to show its stages.
+an SRAM. The SoC's RTL feeds both simulation and synthesis. Place and
+route (PnR) uses the synthesized netlist and physical views from the
+controller and SRAM.
 
 ```mermaid
 ---
 config: {layout: elk, flowchart: {curve: linear}, elk: {lineHops: arc}}
 ---
 flowchart LR
-    subgraph controller["Controller"]
-        rtl["RTL"] --> synth["Synthesis"] --> layout["PnR"]
-    end
     subgraph soc["SoC"]
-        sim["Simulation"]
-        pnr["PnR"]
+        rtl["RTL"] --> synth["Synthesis"] -->|Netlist| pnr["PnR"]
+        rtl --> sim["Simulation"]
     end
-    irq["Interrupt router"] -->|RTL| sim
-    rtl -->|Sources| sim
-    layout -->|LEF and GDS| pnr
-    ram["SRAM"] -->|Model| sim
+    irq["Interrupt router"] -->|RTL| rtl
+    ctrl["Controller"] -->|RTL| rtl
+    ram["SRAM"] -->|RTL model| rtl
+    ctrl -->|LEF and GDS| pnr
     ram -->|LEF and GDS| pnr
 ```
 
