@@ -44,6 +44,18 @@ provides the **final result** for consumers. Here the final result is the
 PnR package. A verification stage can use that package and publish a report
 without making the report a prerequisite for using the layout.
 
+## Run development tools at any stage
+
+Your flow can connect any number of development tools to a stage. Each tool
+can use the same inputs that the stage uses to produce its artifacts.
+Developers can run these tools independently, without building the stage
+result or publishing a package.
+
+For example, RTL engineers can lint a module or simulate a testbench.
+Before starting PnR, a layout engineer can check that the physical
+libraries cover every cell in the synthesized netlist. Engineers can use
+the resulting diagnostics, waveforms and reports to debug the design locally.
+
 ## Choose where the recipes live
 
 Recipes define the stage graph through package references. Each stage has
@@ -103,7 +115,8 @@ class System(RtlRecipe):
     requires_packages = ("controller/1.0", "irq-router/1.0", "sram-256x32/1.0")
 ```
 
-Simulation can start with the controller RTL before its layout is ready.
+Here, simulation is a development tool for the SoC RTL stage. It can
+run with the controller RTL before the controller layout is ready.
 SoC PnR later reads LEF and GDS from the controller's PnR package. The SRAM
 supplies both its simulation model and physical views in one package.
 
@@ -174,9 +187,9 @@ primary package and update the downstream Conan locks.
 
 ## Build a flow in Python
 
-- **Run tools locally.** [Tool contexts](docs/api/runtime.md) resolve inputs
-  and validate outputs. Keep results under `.build` or publish them explicitly.
-  Local checks can use the same inputs without producing a package.
+- **Connect development tools.** Use [tool contexts](docs/flow-design.md#share-stage-inputs-with-development-tools)
+  to resolve inputs for each tool. When running the stage itself, keep its
+  outputs under `.build` or publish them explicitly.
 - **Prepare RTL inputs.** [`sources.yaml`](docs/rtl/sources-yaml.md) describes
   file sets and targets. Vectra assembles files, include paths, defines and
   Verilog libraries across dependencies. It can order SystemVerilog packages

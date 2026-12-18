@@ -16,8 +16,21 @@ publish a set of test vectors that other tools consume directly.
 
 A flow can also define a graph of stages. Each stage declares which earlier
 results it accepts and which output roles it provides. The project's recipe
-binds those inputs to versions. A tool that only needs to inspect a result
-can use the same inputs without publishing another package.
+binds those inputs to versions.
+
+## Share stage inputs with development tools
+
+A flow can expose several commands for the same recipe. Each command creates
+a [tool context](api/runtime.md) and selects the inputs it needs. A local
+check needs no separate stage recipe or output package.
+
+- At RTL, the [lint and simulation commands](../examples/stub-flow/src/vectra_stub_flow/rtl/checks.py)
+  use `RtlContext`. Lint requests a module's sources and simulation requests
+  testbench inputs. Each can select its own target.
+- For a downstream stage, call `MyStage.from_recipe(catalog, recipe)` to
+  access the same upstream results, component dependencies and private
+  packages available to `run()`. The [stub flow's input check](../examples/stub-flow/src/vectra_stub_flow/common/cli.py)
+  uses this context to report the inputs without running the stage.
 
 ## Where dependencies belong
 
