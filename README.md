@@ -34,32 +34,20 @@ The **primary package** serves as the component's descriptor. It identifies
 a release and declares which other components it depends on. In this example,
 the controller's RTL package plays that role.
 
-```mermaid
-block-beta
-    columns 5
-    lib["Technology library"] space:4
-    space:5
-    rtl["Controller RTL"] space synth["Synthesis"] space pnr["PnR"]
-    space:5
-    space:2 scripts["Tcl scripts"] space:2
-
-    rtl -- "Sources" --> synth
-    synth -- "Netlist" --> pnr
-    lib -- "Shared component" --> rtl
-    scripts -- "Private code" --> synth
-```
+![Controller RTL receives three component dependencies. Tcl scripts feed synthesis and Python scripts feed PnR.](docs/images/controller.svg)
 
 The controller illustrates three kinds of **dependencies**.
 
-- **Another component.** The technology library is a component in its own
-  right. The controller's primary recipe lists the library's primary package
-  in `requires_packages`. Synthesis and place and route (PnR) can both use
-  that library.
+- **Other components.** The controller's primary recipe lists the primary
+  packages of the bus interface, SRAM and technology library in
+  `requires_packages`. Synthesis and place and route (PnR) can both use
+  the same technology library.
 - **An earlier stage of the same component.** The PnR recipe selects a
   synthesis result through `upstream`. That result supplies the netlist.
-- **A private dependency of the stage code.** The synthesis code uses a
-  package of Tcl scripts. Only the synthesis recipe lists it in
-  `requires_packages`. PnR can use the netlist without those scripts.
+- **Private dependencies of the stage code.** The synthesis recipe lists
+  a package of Tcl scripts in `requires_packages`. The PnR recipe declares
+  its own Python script package and uses the netlist without inheriting
+  the Tcl scripts.
 
 A component can consist of just its primary package. For a multi-stage
 component, the flow designates a **final result** for consumers. Here the

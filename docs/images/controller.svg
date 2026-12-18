@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="316" viewBox="0 0 960 316"
+     role="img" aria-labelledby="title description">
+  <title id="title">Controller stages and dependencies</title>
+  <desc id="description">The controller's RTL primary depends on a bus interface, SRAM and a
+    technology library. Synthesis takes RTL sources and private Tcl scripts. PnR takes
+    the synthesized netlist and private Python scripts.</desc>
+  <style>
+    svg {
+      --paper: #fff; --text: #192b40; --muted: #465e75;
+      --frame: #f2f7ff; --blue: #3366af; --stage: #fff;
+      --component: #edf9f6; --teal: #167566;
+      --script: #fff7eb; --amber: #995215;
+      font: 16px Arial, sans-serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      svg {
+        --paper: #0d1117; --text: #ecf2fa; --muted: #b7c8da;
+        --frame: #142239; --blue: #8cbaff; --stage: #192d49;
+        --component: #0f302f; --teal: #6bd5bf;
+        --script: #33261c; --amber: #f9b574;
+      }
+    }
+    text { text-anchor: middle; fill: var(--text); }
+    .heading { font-size: 18px; font-weight: bold; }
+    .note { font-size: 15px; fill: var(--muted); }
+    .frame { fill: var(--frame); stroke: var(--blue); stroke-width: 2; }
+    .stage { fill: var(--stage); stroke: var(--blue); stroke-width: 1.5; }
+    .component { fill: var(--component); stroke: var(--teal); stroke-width: 1.5; }
+    .script { fill: var(--script); stroke: var(--amber); stroke-width: 1.5; }
+    .links { fill: none; stroke-width: 2; stroke-linejoin: round; }
+  </style>
+  <defs>
+    <marker id="flow" viewBox="0 0 10 10" refX="10" refY="5" orient="auto" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10">
+      <path d="M0 0L10 5 0 10Z" fill="var(--blue)"/>
+    </marker>
+    <marker id="shared" viewBox="0 0 10 10" refX="10" refY="5" orient="auto" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10">
+      <path d="M0 0L10 5 0 10Z" fill="var(--teal)"/>
+    </marker>
+    <marker id="private" viewBox="0 0 10 10" refX="10" refY="5" orient="auto" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10">
+      <path d="M0 0L10 5 0 10Z" fill="var(--amber)"/>
+    </marker>
+  </defs>
+
+  <rect width="960" height="316" fill="var(--paper)"/>
+  <rect class="frame" x="264" y="12" width="684" height="208" rx="14"/>
+  <text class="heading" x="606" y="52">Controller</text>
+  <g class="stage">
+    <rect x="292" y="98" width="144" height="74" rx="9"/>
+    <rect x="534" y="98" width="144" height="74" rx="9"/>
+    <rect x="776" y="98" width="144" height="74" rx="9"/>
+  </g>
+  <text class="heading" x="364" y="131">RTL</text>
+  <text class="note" x="364" y="152">Primary package</text>
+  <text class="heading" x="606" y="141">Synthesis</text>
+  <text class="heading" x="848" y="141">PnR</text>
+  <g class="links" stroke="var(--blue)" marker-end="url(#flow)">
+    <path d="M437 135H533"/>
+    <path d="M679 135H775"/>
+  </g>
+  <text class="note" x="485" y="123">Sources</text>
+  <text class="note" x="727" y="123">Netlist</text>
+
+  <text class="heading" x="110" y="30">Other components</text>
+  <g class="component">
+    <rect x="12" y="50" width="196" height="46" rx="8"/>
+    <rect x="12" y="112" width="196" height="46" rx="8"/>
+    <rect x="12" y="174" width="196" height="46" rx="8"/>
+  </g>
+  <text x="110" y="79">Bus interface</text>
+  <text x="110" y="141">SRAM</text>
+  <text x="110" y="203">Technology library</text>
+  <g class="links" stroke="var(--teal)" marker-end="url(#shared)">
+    <path d="M209 73H236V115H291"/>
+    <path d="M209 135H291"/>
+    <path d="M209 197H236V155H291"/>
+  </g>
+
+  <text class="note" x="398" y="283">Private stage dependencies</text>
+  <g class="script">
+    <rect x="528" y="254" width="156" height="46" rx="8"/>
+    <rect x="770" y="254" width="156" height="46" rx="8"/>
+  </g>
+  <text x="606" y="283">Tcl scripts</text>
+  <text x="848" y="283">Python scripts</text>
+  <g class="links" stroke="var(--amber)" marker-end="url(#private)">
+    <path d="M606 253V173"/>
+    <path d="M848 253V173"/>
+  </g>
+</svg>
