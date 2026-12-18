@@ -66,10 +66,34 @@ recipe directory. By default, [`workspace open`](docs/cli.md#workspace-commands)
 reuses a checkout for the same URL and commit. It registers only the requested
 recipe as editable.
 
-## Use the whole component as one dependency
+## Use components in a small SoC
 
-The system's primary recipe declares a single dependency on the controller
-RTL package. For example, an RTL project can start with this `conanfile.py`.
+A system on chip (SoC) combines the controller with an interrupt router and
+an SRAM. The arrows show which inputs each tool uses. Only the controller
+is expanded to show its stages.
+
+```mermaid
+---
+config: {layout: elk, flowchart: {curve: linear}, elk: {lineHops: arc}}
+---
+flowchart LR
+    subgraph controller["Controller"]
+        rtl["RTL"] --> synth["Synthesis"] --> layout["PnR"]
+    end
+    subgraph soc["SoC"]
+        sim["Simulation"]
+        pnr["PnR"]
+    end
+    irq["Interrupt router"] -->|RTL| sim
+    rtl -->|Sources| sim
+    layout -->|LEF and GDS| pnr
+    ram["SRAM"] -->|Model| sim
+    ram -->|LEF and GDS| pnr
+```
+
+The SoC's primary recipe declares each component once. Later SoC stages
+inherit these dependencies. The controller's RTL package identifies the
+entire component, including its later results.
 
 ```python
 from vectra.api.recipes import RtlRecipe
@@ -78,29 +102,17 @@ from vectra.api.recipes import RtlRecipe
 class System(RtlRecipe):
     name = "demo-system"
     version = "1.0"
-    requires_packages = ("controller/1.0",)
+    requires_packages = ("controller/1.0", "irq-router/1.0", "sram-256x32/1.0")
 ```
 
-As the system gains stages, they inherit that dependency. Each tool requests
-the [package type](docs/api/runtime.md#recipecontext) it needs. Vectra can
-retrieve a single result without downloading every package in the graph.
+Simulation can start with the controller RTL before its layout is ready.
+SoC PnR later reads LEF and GDS from the controller's PnR package. The SRAM
+supplies both its simulation model and physical views in one package.
 
-```mermaid
----
-config: {layout: elk, flowchart: {curve: linear}, elk: {lineHops: arc}}
----
-flowchart LR
-    subgraph controller["Controller packages"]
-        rtl["RTL"]
-        layout["PnR result"]
-    end
-    rtl -->|Sources| sim["System simulation"]
-    layout -->|LEF and GDS| pnr["System PnR"]
-```
-
-Simulation can start as soon as the controller RTL is available. System
-PnR later reads LEF and GDS from the controller's PnR package. Tools receive
-paths whether the files came from Conan or live on shared storage such as NFS.
+Each tool requests the [package type](docs/api/runtime.md#recipecontext)
+it needs. Vectra can retrieve a single result without downloading every
+package in the graph. Tools receive paths whether the files came from Conan
+or live on shared storage such as NFS.
 
 A stage uses `upstream` to select earlier results of the **same component**,
 such as the system's own synthesis netlist. It can also declare private
