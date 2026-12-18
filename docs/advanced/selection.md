@@ -2,9 +2,10 @@
 
 [Flow development](README.md) · [Stage recipes](stages.md)
 
-A Conan dependency identifies a component release. Several implementations
-can share that release. Use `vectra.lock` on the consuming primary to keep
-the same implementation across runs.
+A Conan dependency identifies a component release. Each published stage
+result records the exact earlier results used to produce it. Together,
+these form its **stage history**. Different histories can share a release.
+Use `vectra.lock` on the consuming primary to reuse the same results across runs.
 
 ## Define the available stages
 
@@ -20,11 +21,11 @@ The selected history contains only the alternatives actually consumed.
 A flow that builds a graph outside its recipes can supply direct edges to
 [`ComponentStages`](../api/stages.md#componentstages) and pass the resulting `StagePlan` to the CLI.
 
-## Choose an implementation
+## Choose a branch
 
 Only the consuming primary declares version constraints in its `conanfile.py`.
 For example, the SoC can require a particular CPU DFT result while leaving
-synthesis and implementation open.
+the synthesis and PnR versions open.
 
 ```python
 from vectra_stub_flow import HardMacro
@@ -84,7 +85,7 @@ primary revision and update the consuming Conan locks to propagate changes.
 | `stage-lock --refresh --component demo-cpu` | Select the newest compatible final result and its history for one component. |
 
 Use `stage-lock --update` to complete a branch and `stage-lock --refresh --component demo-cpu`
-to move to a newer completed implementation. If the newer result requires
+to select a newer final result and its history. If the newer result requires
 different intermediate versions, only a refresh can change them.
 
 Run these commands against the primary using `--recipe FILE`. Only that recipe
@@ -96,4 +97,4 @@ completed final result. Failed updates leave the file untouched.
 A missing stage stays unavailable until an explicit update. The regular
 `lock` command manages `conan.lock` independently for each recipe.
 
-[Try the CPU implementations](../stub-flow.md#cpu-implementations).
+[Explore the CPU branches](../stub-flow.md#cpu-branches).

@@ -3,8 +3,8 @@
 [Flow development](README.md) · [Selecting results](selection.md)
 
 The flow defines allowed input types and the output contract in Python.
-Each project's `conanfile.py` selects actual package versions. The tool
-implementation can change without changing the project's recipe.
+Each project's `conanfile.py` selects actual package versions. You can change
+the tool code independently of the project's recipe.
 
 ## Define the recipe and tool
 
@@ -57,14 +57,14 @@ The project inherits `ManifestRecipe` and supplies `component` and
 `one_of` to let a project choose exactly one input for a slot. The
 [stub flow](../../examples/stub-flow/src/vectra_stub_flow/hard_macro/recipes.py) uses
 `inputs = (one_of(PrimaryRecipe, DftInsertionRecipe),)` for synthesis and
-`inputs = (SynthesisRecipe, ScanTclRecipe)` for the implementation stage.
+`inputs = (SynthesisRecipe, ScanTclRecipe)` for PnR.
 
 Use `self.upstream_package(NetlistPackage)` for a typed predecessor,
 `self.upstream_package(Record)` for a generic primary, and
-`self.stage_dependencies` for private packages. An implementation can be
-replaced by another class with the same `recipe`. To add a stage, define
-its recipe and result, include it in `stage_recipes()`, then connect the
-implementation to the flow's CLI.
+`self.stage_dependencies` for private packages. To switch tools, use another
+stage class with the same `recipe`. To add a stage, define its recipe and
+result, include the recipe in `stage_recipes()`, then connect the stage
+class to the flow's CLI.
 
 - `ManifestStage.from_recipe(catalog, recipe)` resolves inputs without running
   the tool. Call `context.execute(directory)` to run and validate in a chosen directory.
@@ -91,7 +91,7 @@ the package wrapper. The primary role identifies the package that owns the
 component release. Set `primary_stage` to the input key for that package on
 the shared recipe base. The stub uses `HardMacro.Stage.RTL`.
 In `conanfile.py`, declare the version of every input that the stage consumes.
-The implementation stage needs both versions even though Scan Tcl already depends on Synth.
+PnR needs both versions even though Scan Tcl already depends on Synth.
 
 ```python
 from vectra_stub_flow import HardMacro

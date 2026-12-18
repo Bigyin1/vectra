@@ -27,7 +27,7 @@ active editables. `tree` shows resolved options such as `demo.cells/1.0 [tracks=
 without downloading binaries or checking out Git sources.
 
 For RTL, see [`init`](rtl/README.md#create-and-check-a-project) and
-[`slang`](rtl/slang.md). For dependencies with multiple implementations,
+[`slang`](rtl/slang.md). For dependencies with several branches of stage results,
 see [`stages` and `stage-lock`](advanced/selection.md#manage-a-snapshot).
 
 ## Workspace commands

@@ -29,10 +29,11 @@ The location of a requirement determines who sees it.
 | An earlier result of the same component | Stage recipe's `upstream` | `context.upstream_package(PackageType)` |
 | A private dependency such as a tool script | Stage recipe's `requires_packages` | `context.stage_dependencies` |
 
-For example, consider the implementation stage of a system that includes
-a controller. Its own synthesis netlist comes from `upstream`. The controller
-layout comes from a dependency declared on the system primary. A PnR script
-used only by this stage belongs to its private inputs.
+For example, a flow can group placement, clock tree synthesis (CTS) and
+routing into a single physical implementation stage called PnR. For system
+PnR, the system's synthesis netlist comes from `upstream`. The controller
+layout comes from a dependency declared on the system primary. A script
+used only by PnR belongs to its private inputs.
 
 The [SoC example](stub-flow.md#soc-dependencies) follows these three kinds
 of inputs through a concrete project. See [using other components](advanced/component-inputs.md)

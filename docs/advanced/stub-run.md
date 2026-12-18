@@ -25,7 +25,7 @@ run, this is the only step you need.
 | `vectra-stub-be` | `lock`, `tree`, `synth`, `route`, `lint` |
 | `vectra-stub-workspace` | `open`, `add`, `list`, `remove`, `init` |
 
-The backend command `route` runs the example implementation stage (PnR).
+The backend command `route` represents physical implementation (PnR) in the stub flow.
 
 For a manual run, follow [environment setup](../rtl/README.md#prepare-the-environment)
 and configure a Conan remote for the example. Work in a checkout with a
@@ -57,7 +57,7 @@ Publish in dependency order, creating each lock as you go.
    Each ships its RTL model and physical views. Publish the `stdlib` and
    `irq-router` RTL recipes with the same command.
 3. Publish `backend-scripts` with `catalog.read_recipe(path).publish(catalog)`.
-4. Publish the CPU primary and its [implementation](../stub-flow.md#cpu-implementations).
+4. Publish the CPU primary and the stages of [one CPU branch](../stub-flow.md#cpu-branches).
    Then publish the SoC primary and its stages. The recipes live under
    `rtl/`, `dft/<stage>/` and `backend/<stage>/`.
 
@@ -73,7 +73,7 @@ vectra-stub-be --conan-home path/to/conan-home synth \
 ```
 
 Add `--publish` to publish a stage result for downstream consumers. Use this
-flag for each DFT and backend stage when publishing the CPU and SoC implementations.
+flag for each DFT and backend result you want to publish for the CPU or SoC.
 Both modes resolve inputs through the stage's `conan.lock` and check that
 the tool returned all required output roles. Packaged outputs must exist as
 regular files. For shared-storage outputs, the CLI checks the absolute path

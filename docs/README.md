@@ -25,7 +25,7 @@
 [Explore the class diagrams](advanced/object-model.md) for recipes, tool contexts and package wrappers.
 
 [Build a flow](advanced/README.md) with reusable [CLI commands](advanced/cli.md),
-[stage recipes](advanced/stages.md) and [implementation selection](advanced/selection.md).
+[stage recipes](advanced/stages.md) and [stage selection](advanced/selection.md).
 See [how stages use other components](advanced/component-inputs.md) or [run the SoC example](advanced/stub-run.md).
 
 ## Python API

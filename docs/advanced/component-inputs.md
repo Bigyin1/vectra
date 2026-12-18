@@ -4,11 +4,11 @@
 
 A stage can consume both earlier results of its own component and artifacts
 from other components. For example, the SoC and CPU are both hard macros.
-The SoC implementation stage needs the SoC synthesis netlist and the CPU layout.
+The SoC PnR stage needs the SoC synthesis netlist and the CPU layout.
 
 ## Choose the input by its origin
 
-Inside the SoC implementation stage, `context` is the `StageContext` instance.
+Inside the SoC PnR stage, `context` is the `StageContext` instance.
 The SoC recipe declares the CPU primary once. The stage asks for the
 package types it needs and reads the relevant files through their properties.
 
@@ -26,7 +26,7 @@ gds = [package.gds for package in layouts]
 - `upstream_package` reads a direct predecessor named in the current
   recipe's `upstream`. Here it returns the SoC's own synthesis result.
 - `dependencies` returns matching packages in component order. Here it
-  returns the CPU implementation result and the two SRAM primaries. All three expose
+  returns the CPU PnR result and the two SRAM primaries. All three expose
   the same layout properties. The CPU result also exposes `routed_netlist`
   and `atpg_simulation_data`.
 
@@ -39,9 +39,9 @@ from `context.dependencies(TechnologyLibrary)`.
 
 A tool can also request `context.dependencies(NetlistPackage)` to read
 the CPU synthesis result. Vectra follows the history of the selected CPU
-implementation. If Implementation 3.2 used Synth 2.1, the tool gets Synth 2.1 even
-when a newer synthesis exists. A request for a stage bypassed by that
-implementation fails. See [CPU implementations](../stub-flow.md#cpu-implementations).
+PnR package. If PnR 3.2 used Synth 2.1, the tool gets Synth 2.1 even when
+a newer netlist exists. A request for a stage bypassed on that branch fails.
+See [CPU branches](../stub-flow.md#cpu-branches).
 
 ## Reuse the inputs in a local tool
 

@@ -30,9 +30,9 @@ classDiagram
 ```
 
 `HardMacro` is a Python namespace. The [SoC primary](../../examples/stub-flow/projects/soc/rtl/conanfile.py)
-inherits `HardMacro.PrimaryRecipe`. Its [implementation recipe](../../examples/stub-flow/projects/soc/backend/route/conanfile.py)
+inherits `HardMacro.PrimaryRecipe`. Its [PnR recipe](../../examples/stub-flow/projects/soc/backend/route/conanfile.py)
 inherits `HardMacro.RouteRecipe`. The [flow](../../examples/stub-flow/src/vectra_stub_flow/hard_macro/recipes.py)
-declares which inputs the implementation stage accepts. The project selects their versions.
+declares which inputs the PnR stage accepts. The project selects their versions.
 
 ## Tool contexts
 
@@ -90,11 +90,11 @@ classDiagram
     StagePackage <|-- DftRtlPackage
 ```
 
-In the [SoC implementation example](component-inputs.md), `CompiledMemoryPackage`
+In the [SoC PnR example](component-inputs.md), `CompiledMemoryPackage`
 exposes GDS from an SRAM primary. `BackendResultPackage` exposes GDS from
-the CPU implementation. The stage can read `package.gds` from either wrapper.
+the CPU PnR package. The stage can read `package.gds` from either wrapper.
 
-## How the implementation stage connects the classes
+## How the PnR stage connects the classes
 
 The [PnR stage](../../examples/stub-flow/src/vectra_stub_flow/be/stages.py)
 sets `RouteStage.recipe` to `RouteRecipe`. That recipe names two required input
@@ -116,9 +116,9 @@ enabled, `run_stage()` publishes those files and returns a `Record`.
 A consumer wraps that record in `BackendResultPackage` to read the routed
 netlist, Liberty, LEF or GDS. See the [stage guide](stages.md) for the API.
 
-## Selecting a dependency implementation
+## Selecting stage results for a dependency
 
-When the SoC implementation stage requests the CPU result, its context
+When the SoC PnR stage requests the CPU result, its context
 uses a [`StagePlan`](../api/stages.md#stageplan).
 Each `ComponentStages` instance describes the possible stages of one dependency.
 

@@ -38,5 +38,5 @@ def run_local(path: Path, tool: type[StageContext]) -> dict[OutputKind, Path] | 
     return run_stage(catalog, recipe, tool)
 ```
 
-For the tool implementation, see the [complete stage example](../advanced/stages.md#define-the-recipe-and-tool).
+For the tool class, see the [complete stage example](../advanced/stages.md#define-the-recipe-and-tool).
 For a command that needs only RTL inputs, start with [source_list](rtl.md#source_list).

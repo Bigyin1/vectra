@@ -23,15 +23,25 @@ defines additional stages that turn earlier results into new packages.
 config: {layout: elk, flowchart: {curve: linear}, elk: {lineHops: arc}}
 ---
 flowchart LR
-    rtl["RTL"] --> synth["Synthesis"] --> impl["Implementation"]
+    rtl["RTL"] --> synth["Synthesis"]
+    subgraph be["Physical implementation"]
+        place["Placement"] --> cts["CTS"] --> routing["Routing"]
+    end
+    synth --> place
 ```
 
-In this example, the RTL package plays the primary role. Another flow could
-start with a specification or a generated data set. Each published stage has
-its own `conanfile.py`. Several stages can share a repository or live in
-separate repositories. The flow declares which inputs a stage accepts.
-The project chooses versions and can add private dependencies such as
-tool scripts.
+Here the RTL package plays the primary role. Another flow could start
+with a specification or a generated data set.
+
+In this flow, synthesis produces a netlist.
+Physical implementation turns that netlist into a layout through placement,
+clock tree synthesis (CTS) and routing. A flow can publish these steps
+separately or group them into one place-and-route (PnR) stage.
+
+Each published stage has its own `conanfile.py`. Stages can share a repository
+or live in separate repositories. The flow declares which inputs a stage
+accepts. The project chooses versions and can add private dependencies such
+as tool scripts.
 
 ## Choose inputs for each tool
 
@@ -43,33 +53,38 @@ once, even when two tools need different files from it.
 config: {layout: elk, flowchart: {curve: linear}, elk: {lineHops: arc}}
 ---
 flowchart LR
-    rtl["Controller RTL"] --> sim["System simulation"]
-    rtl --> impl["Controller implementation"]
-    impl -->|Layout| pnr["System PnR"]
+    subgraph controller["Controller packages"]
+        rtl["RTL"]
+        layout["PnR result"]
+    end
+    rtl -->|Sources| sim["System simulation"]
+    layout -->|LEF and GDS| pnr["System PnR"]
 ```
 
-A tool requests a package by its Python type. Simulation can start as soon
-as the RTL is available. Place and route (PnR) can later request the layout
-from a compatible implementation. Both tools receive paths, whether the files
-came from a Conan package or live on shared storage such as NFS.
+Each tool requests a package by its Python type. System simulation can
+start as soon as the controller RTL is available. System PnR reads the
+controller's physical views from its PnR package. Both tools receive paths,
+whether the files came from Conan or live on shared storage such as NFS.
 
-## Reproduce an implementation
+## Reproduce a set of stage results
 
-One primary release can have several implementations. For example, a team
-may change a synthesis script and publish a new netlist without changing RTL.
+A team can change a synthesis script and publish a new netlist without
+changing the RTL. Running PnR again produces a second branch of results
+for the same release.
 
 ```mermaid
 ---
 config: {layout: elk, flowchart: {curve: linear}, elk: {lineHops: arc}}
 ---
 flowchart LR
-    rtl["RTL 1.0"] --> a["Synthesis 2.1"] --> b["Implementation 3.2"]
-    rtl --> c["Synthesis 2.2"] --> d["Implementation 3.3"]
+    rtl["RTL 1.0"] --> a["Synthesis 2.1"] --> b["PnR 3.2"]
+    rtl --> c["Synthesis 2.2"] --> d["PnR 3.3"]
 ```
 
-If a consumer selects Implementation 3.2, a request for its synthesis result
-returns 2.1, even after 2.2 becomes available. Vectra checks the recorded
-inputs against the primary revision and Conan package ID.
+Each published result records which inputs produced it. If a consumer
+selects PnR 3.2, a request for the corresponding netlist returns Synthesis 2.1,
+even after 2.2 becomes available. Vectra checks this stage history against
+the primary revision and Conan package ID.
 
 - **`conan.lock`** pins dependency recipe revisions for each recipe.
 - **`vectra.lock`** optionally records the selected stage results of dependencies

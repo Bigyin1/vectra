@@ -47,7 +47,7 @@ primary release.
 | `upstream` | Direct predecessors keyed by the flow's input names |
 | `upstream_package(package_type)` | Exactly one matching predecessor. Raises `InvalidPackage` on zero or multiple matches. |
 | `primary_sources(*, target, exclude_macros=False)` | Prepared RTL inputs when the stage has a direct `RtlPackage` predecessor |
-| `stage_dependencies` | Private package records, such as implementation scripts |
+| `stage_dependencies` | Private package records, such as placement scripts |
 | `dependencies(...)` | Other components declared through the owning primary |
 | `input_metadata()` | Optional flow-defined description for input inspection, empty by default |
 | `execute(directory)` | Calls `run` in a supplied directory and validates the returned output paths |
@@ -70,7 +70,7 @@ class LayoutFile(OutputKind):
 
 
 class Layout(StagePackage):
-    stage = "implementation"
+    stage = "pnr"
     required_outputs = frozenset({LayoutFile.GDS})
 
     @property
