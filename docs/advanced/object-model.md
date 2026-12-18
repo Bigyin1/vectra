@@ -119,13 +119,13 @@ netlist, Liberty, LEF or GDS. See the [stage guide](stages.md) for the API.
 ## Selecting a dependency implementation
 
 When SoC Route requests the CPU result, its context uses a [`StagePlan`](../../src/vectra/api/stages/selection.py).
-Each `MultiStageComponent` describes the possible stages of one dependency.
+Each `ComponentStages` instance describes the possible stages of one dependency.
 
 ```mermaid
 classDiagram
     direction TB
     RecipeContext --> StagePlan : stage_plan
-    StagePlan --> MultiStageComponent : components
+    StagePlan --> ComponentStages : components
     StagePlan ..> Catalog : selects through
     Catalog ..> StageResolver : creates per request
     StagePlan ..> StagePins : resolve_component()

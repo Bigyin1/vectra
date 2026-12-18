@@ -14,7 +14,7 @@ from conan.tools.scm import Version  # type: ignore[import-untyped]
 
 from ...api.errors import Conflict, InvalidPackage, NotFound
 from ...api.records import Ref
-from ...api.stages import LockedStages, MultiStageComponent, StagePins
+from ...api.stages import ComponentStages, LockedStages, StagePins
 from ...api.stages.component import validate_inputs
 from ...api.stages.lock import stage_ref
 from ..conan.registry import list_packages, require_binary
@@ -42,7 +42,7 @@ def _unique_release() -> Iterator[None]:
 class StageResolver:
     """One resolution or inspection of a flow-defined stage."""
 
-    def __init__(self, catalog: Catalog, request: MultiStageComponent) -> None:
+    def __init__(self, catalog: Catalog, request: ComponentStages) -> None:
         self.catalog = catalog
         self.request = request
         self.stage = request.final_stage
@@ -231,7 +231,7 @@ class StageResolver:
 class _StageHistory:
     """Check a published history against a flow without querying Conan."""
 
-    request: MultiStageComponent
+    request: ComponentStages
     root: StagePins
 
     def _check_inputs(self, name: str, history: StagePins, metadata: object) -> set[str]:

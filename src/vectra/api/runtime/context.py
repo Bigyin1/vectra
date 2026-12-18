@@ -12,7 +12,7 @@ from ..errors import InvalidPackage
 from ..recipes import ComponentRecipe
 from ..records import Ref
 from ..rtl import RtlPackage
-from ..stages import MultiStageComponent, StagePins, StagePlan
+from ..stages import ComponentStages, StagePins, StagePlan
 from ..stages.component import stage_key
 from .outputs import StagePackage
 
@@ -64,7 +64,7 @@ class RecipeContext:
         owner = self._graph.record if isinstance(self.primary, Ref) else self.primary
         constraints = owner.stage_constraints
         components = {
-            ref.package_name: MultiStageComponent.from_recipe(
+            ref.package_name: ComponentStages.from_recipe(
                 type(recipe),
                 ref,
                 self._graph.package_id(ref),

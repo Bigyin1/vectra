@@ -14,7 +14,7 @@ from .._internal.packages.selection import StageResolver
 from .errors import InvalidPackage
 from .recipes import PackageRecipe
 from .records import Record, Ref
-from .stages import LockedStages, MultiStageComponent, StagePins
+from .stages import ComponentStages, LockedStages, StagePins
 
 
 class Catalog:
@@ -44,19 +44,19 @@ class Catalog:
             return stored.record._with_contents(binary_ref=ref)
         return stored.artifact(self._client.download_binary(ref), ref)
 
-    def _stage_resolver(self, request: MultiStageComponent) -> StageResolver:
+    def _stage_resolver(self, request: ComponentStages) -> StageResolver:
         """Scope registry lookups and their cache to one implementation request."""
         return StageResolver(self, request)
 
     def _stage_candidates(
-        self, request: MultiStageComponent, stage: str
+        self, request: ComponentStages, stage: str
     ) -> Iterator[tuple[Ref, StagePins | None, str]]:
         """Inspect all histories for this primary, including alternatives to the pinned branch."""
         query = replace(request, final_stage=stage, constraints={})
         return self._stage_resolver(query).candidates()
 
     def resolve_stages(
-        self, request: MultiStageComponent, *, lock: StagePins | LockedStages | None = None
+        self, request: ComponentStages, *, lock: StagePins | LockedStages | None = None
     ) -> StagePins:
         """Choose the newest compatible history, or validate an exact selection."""
         return self._stage_resolver(request).resolve(lock)

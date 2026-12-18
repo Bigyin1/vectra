@@ -11,7 +11,7 @@ from rich.tree import Tree
 from ...api.catalog import Catalog
 from ...api.errors import InvalidPackage
 from ...api.runtime import RtlContext
-from ...api.stages import MultiStageComponent, StagePlan
+from ...api.stages import ComponentStages, StagePlan
 from ..common.context import catalog_for_context, command_errors, read_rtl_recipe
 from ..common.options import RecipeOption
 
@@ -32,7 +32,7 @@ def _tree(catalog: Catalog, plan: StagePlan, component: str, *, verbose: bool) -
 def _branches(
     tree: Tree,
     catalog: Catalog,
-    request: MultiStageComponent,
+    request: ComponentStages,
     selected: dict[str, str],
     *,
     verbose: bool,

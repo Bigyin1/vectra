@@ -18,7 +18,7 @@ For example, `context.stage_plan.components["demo-cpu"].graph` shows the
 possible direct inputs of each CPU stage.
 The selected history contains only the alternatives actually consumed.
 A flow that builds a graph outside its recipes can supply direct edges to
-`MultiStageComponent(graph=...)` and pass the resulting `StagePlan` to the CLI.
+`ComponentStages(graph=...)` and pass the resulting `StagePlan` to the CLI.
 
 ## Choose an implementation
 

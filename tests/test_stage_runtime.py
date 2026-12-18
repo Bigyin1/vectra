@@ -175,9 +175,9 @@ def test_flow_extension_keeps_the_same_final_result() -> None:
             return (*super().stage_recipes(), ReviewRecipe)
 
     from vectra.api.records import Ref
-    from vectra.api.stages import MultiStageComponent
+    from vectra.api.stages import ComponentStages
 
-    request = MultiStageComponent.from_recipe(Extended, Ref("docs/1.0#abc"), "123", {})
+    request = ComponentStages.from_recipe(Extended, Ref("docs/1.0#abc"), "123", {})
     assert request.graph == {"report": (), "review": ("report",)}
     assert request.targets == ("report",)
     assert request.ancestors["review"] == {"report"}

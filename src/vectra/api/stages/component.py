@@ -55,7 +55,7 @@ class _RecipeGraph(Mapping[str, tuple[str, ...]]):
 
 
 @dataclass(frozen=True)
-class MultiStageComponent:
+class ComponentStages:
     """One resolved primary with flow-defined stages and a final handoff."""
 
     primary: Ref

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..errors import Conflict, InvalidPackage
-from .component import MultiStageComponent
+from .component import ComponentStages
 from .lock import LockedStages, StageLock, StagePins
 
 if TYPE_CHECKING:
@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 class StagePlan:
     """Use a local primary lock or the snapshot carried by a published primary."""
 
-    components: Mapping[str, MultiStageComponent]
+    components: Mapping[str, ComponentStages]
     path: Path | None = None
     inherited: Mapping[str, StagePins] = field(default_factory=dict)
     snapshot: StageLock | None = None

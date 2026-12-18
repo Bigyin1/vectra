@@ -18,7 +18,7 @@ from vectra._internal.publication import PackageInput
 from vectra.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
 from vectra.api.recipes import ComponentRecipe, StageRecipe
 from vectra.api.records import ComponentKind, Ref
-from vectra.api.stages import MultiStageComponent, StageLock, StagePins, StagePlan
+from vectra.api.stages import ComponentStages, StageLock, StagePins, StagePlan
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 
@@ -379,7 +379,7 @@ def test_reader_rejects_ambiguous_results_already_in_registry(env: Sandbox) -> N
     assert trace.package_downloads == 0
     assert reader.get_result(main.ref, first.ref).files["stage.txt"].read_text() == "synth"
     assert first.lineage
-    request = MultiStageComponent(
+    request = ComponentStages(
         main.ref, first.lineage.package_id, "synth", {"synth": _NETLIST.package_name}
     )
     with pytest.raises(InvalidPackage, match="Multiple published recipe revisions"):
@@ -527,7 +527,7 @@ def test_flow_specific_stages_and_immutable_history(env: Sandbox) -> None:
     prep = Ref("demo.cpu.verification.instrument/2.0")
     first = _stage_recipe(env, "prep", prep, upstream={"rtl": rtl.ref}).publish(env.catalog)
     assert first.lineage is not None
-    request = MultiStageComponent(
+    request = ComponentStages(
         rtl.ref,
         first.lineage.package_id,
         "prove",
@@ -555,7 +555,7 @@ def test_flow_specific_stages_and_immutable_history(env: Sandbox) -> None:
         reader.resolve_stages(replace(request, constraints={"instrument": "2.1", "prove": "1.10"}))
 
 
-def _check_pins(env: Sandbox, request: MultiStageComponent, pins: StagePins) -> None:
+def _check_pins(env: Sandbox, request: ComponentStages, pins: StagePins) -> None:
     reader = env.new_catalog()
     plan = StagePlan({"demo.cpu": request}, env.root / "vectra.lock")
     plan.freeze(env.catalog).save(env.root / "vectra.lock")
@@ -618,7 +618,7 @@ def test_matching_versions_require_explicit_selection(env: Sandbox) -> None:
         stage = _stage_recipe(env, version, ref, upstream={"rtl": rtl.ref}).publish(env.catalog)
         releases.append(stage.ref.without_revision())
     assert stage.lineage
-    request = MultiStageComponent(
+    request = ComponentStages(
         rtl.ref, stage.lineage.package_id, "synth", {"synth": ref.package_name}
     )
     # conan_server deduplicates equivalent versions during wildcard search.
@@ -657,7 +657,7 @@ class CPU(ComponentRecipe):
         record = _stage_recipe(env, width, result, upstream={"rtl": rtl.ref}).publish(env.catalog)
         assert record.lineage
         components.append(
-            MultiStageComponent(
+            ComponentStages(
                 rtl.ref, record.lineage.package_id, "impl", {"impl": result.package_name}
             )
         )
@@ -708,7 +708,7 @@ def test_partial_primary_lock_survives_publication(env: Sandbox) -> None:
     with trace_operations() as trace:
         inputs = owner.stage_inputs(env.catalog)
     assert trace.package_downloads == 0
-    component = MultiStageComponent(
+    component = ComponentStages(
         root.ref,
         inputs[root.ref],
         "qualify",
@@ -738,7 +738,7 @@ def test_partial_primary_lock_survives_publication(env: Sandbox) -> None:
 
 
 def _check_pending(
-    env: Sandbox, plan: StagePlan, owner: ComponentRecipe, component: MultiStageComponent
+    env: Sandbox, plan: StagePlan, owner: ComponentRecipe, component: ComponentStages
 ) -> None:
     published = owner.publish(env.catalog)
     reader = env.new_catalog()
@@ -806,7 +806,7 @@ def test_targeted_refresh_preserves_other_components_and_fixed_inputs(env: Sandb
         env, "owner", "    requires_packages = ('demo.left/1.0', 'demo.right/1.0')\n"
     )
     components = {
-        ref.package_name: MultiStageComponent(
+        ref.package_name: ComponentStages(
             ref, package_id, "final", {"final": f"{ref.package_name}.be.output"}
         )
         for ref, package_id in owner.stage_inputs(env.catalog).items()
@@ -846,7 +846,7 @@ def test_unfinished_branch_does_not_replace_pinned_inputs(env: Sandbox) -> None:
         env, "first", Ref("demo.design.impl.netlist/1.0"), upstream={"rtl": root.ref}
     ).publish(env.catalog)
     assert first.lineage
-    component = MultiStageComponent(
+    component = ComponentStages(
         root.ref,
         first.lineage.package_id,
         "route",
