@@ -18,38 +18,54 @@ during development, whether the recipes live in one repository or several.
 
 [How a flow works](docs/flow-design.md) · [RTL quickstart](docs/rtl/README.md) · [Python API](docs/api/README.md) · [All guides](docs/README.md)
 
-## A component can span several stages
+## A component is a data flow graph
 
-A **component** groups the packages that a flow produces for one design
-or data set. Its **primary package** identifies a release and declares
-shared dependencies. Some components deliver everything in that one package.
-Others have a graph of stages that can publish results independently.
+A **component** represents one design or data set as a graph of stages.
+Each **stage** transforms inputs into **artifacts**, such as a netlist,
+a layout or a report. A stage can publish its artifacts as a versioned
+package for other stages or components to use.
 
-Consider a controller whose RTL, synthesized netlist and layout are all
-useful to other projects. They belong to the same component even when
-different teams publish them from separate repositories.
+A **recipe** is a Python declaration in `conanfile.py` that describes a
+package and its dependencies. The flow defines the available stages, the
+inputs each accepts and the results it produces. The project's recipes
+connect them by selecting specific input packages and versions.
+
+The **primary package** serves as the component's descriptor. It identifies
+a release and declares which other components it depends on. In this example,
+the controller's RTL package plays that role.
 
 ```mermaid
----
-config: {layout: elk, flowchart: {curve: linear}, elk: {lineHops: arc}}
----
-flowchart LR
-    rtl["RTL"] --> synth["Synthesis"]
-    subgraph be["Physical implementation"]
-        place["Placement"] --> cts["CTS"] --> routing["Routing"]
-    end
-    synth --> place
+block-beta
+    columns 5
+    lib["Technology library"] space:4
+    space:5
+    rtl["Controller RTL"] space synth["Synthesis"] space pnr["PnR"]
+    space:5
+    space:2 scripts["Tcl scripts"] space:2
+
+    rtl -- "Sources" --> synth
+    synth -- "Netlist" --> pnr
+    lib -- "Shared component" --> rtl
+    scripts -- "Private code" --> synth
 ```
 
-The controller's RTL package plays the primary role. Synthesis produces
-a netlist. Physical implementation turns that netlist into a layout through
-placement, clock tree synthesis (CTS) and routing. A flow can publish these
-steps separately or group them into one place-and-route (PnR) stage.
+The controller illustrates three kinds of **dependencies**.
 
-The flow defines which earlier results each stage accepts and which stage
-provides the **final result** for consumers. Here the final result is the
-PnR package. A verification stage can use that package and publish a report
-without making the report a prerequisite for using the layout.
+- **Another component.** The technology library is a component in its own
+  right. The controller's primary recipe lists the library's primary package
+  in `requires_packages`. Synthesis and place and route (PnR) can both use
+  that library.
+- **An earlier stage of the same component.** The PnR recipe selects a
+  synthesis result through `upstream`. That result supplies the netlist.
+- **A private dependency of the stage code.** The synthesis code uses a
+  package of Tcl scripts. Only the synthesis recipe lists it in
+  `requires_packages`. PnR can use the netlist without those scripts.
+
+A component can consist of just its primary package. For a multi-stage
+component, the flow designates a **final result** for consumers. Here the
+PnR stage combines placement, clock tree synthesis and routing to produce
+the final layout. A flow can also publish those steps separately or add
+a verification branch that produces a report.
 
 ## Run development tools at any stage
 
@@ -65,10 +81,9 @@ the resulting diagnostics, waveforms and reports to debug the design locally.
 
 ## Choose where the recipes live
 
-Recipes define the stage graph through package references. Each stage has
-its own `conanfile.py` and `conan.lock`, either at the root of a Git
-repository or in a subdirectory. You can group stages into repositories
-without changing their dependencies.
+Each stage has its own `conanfile.py` and `conan.lock`, either at the root
+of a Git repository or in a subdirectory. You can group stages into
+repositories without changing their dependencies.
 
 All three layouts below build the same controller. The first directory in
 each path is a Git checkout.
@@ -132,9 +147,6 @@ it needs. Vectra can retrieve a single result without downloading every
 package in the graph. Tools receive paths whether the files came from Conan
 or live on shared storage such as NFS.
 
-A stage uses `upstream` to select earlier results of the **same component**,
-such as the system's own synthesis netlist. It can also declare private
-dependencies such as tool scripts.
 See [where dependencies belong](docs/flow-design.md#where-dependencies-belong)
 and [how to pin stage results](docs/advanced/selection.md#pin-stage-results-with-vectralock).
 

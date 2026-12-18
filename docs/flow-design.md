@@ -45,19 +45,23 @@ check needs no separate stage recipe or output package.
 
 ## Where dependencies belong
 
-The location of a requirement determines who sees it.
+The component's primary package serves as its descriptor. Its recipe lists
+dependencies on other components. Each stage recipe separately declares
+the earlier results it consumes and the packages its own code needs.
 
 | Input | Declare it in | Access it from a tool |
 | --- | --- | --- |
 | Another component shared across stages | Primary recipe's `requires_packages` | `context.dependencies(PackageType)` for a matching typed result |
 | An earlier result of the same component | Stage recipe's `upstream` | `context.upstream_package(PackageType)` |
-| A private dependency such as a tool script | Stage recipe's `requires_packages` | `context.stage_dependencies` |
+| A private dependency of the stage code, such as a Tcl script package | Stage recipe's `requires_packages` | `context.stage_dependencies` |
 
-For example, a flow can group placement, clock tree synthesis (CTS) and
-routing into a single physical implementation stage called PnR. For system
-PnR, the system's synthesis netlist comes from `upstream`. The controller
-layout comes from a dependency declared on the system primary. A script
-used only by PnR belongs to its private inputs.
+In the stub flow, the [technology library](../examples/stub-flow/projects/techlib/conanfile.py)
+is a component. The [SoC primary](../examples/stub-flow/projects/soc/rtl/conanfile.py)
+declares it for the whole SoC. Both [synthesis](../examples/stub-flow/projects/soc/backend/synth/conanfile.py)
+and [PnR](../examples/stub-flow/projects/soc/backend/route/conanfile.py)
+use the same [Tcl scripts](../examples/stub-flow/projects/backend-scripts/conanfile.py).
+Each recipe declares that package independently because private dependencies
+do not propagate through `upstream`.
 
 The [SoC example](stub-flow.md#soc-dependencies) follows these three kinds
 of inputs through a concrete project. See [using other components](advanced/component-inputs.md)
