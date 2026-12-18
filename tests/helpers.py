@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from enum import Enum
 from pathlib import Path
 
-from tests.fixture_git import git_commit
+from tests.fixture_git import commit_lockfile
 from tests.fixture_publication import create_lockfile
 from tests.graph_helpers import Graph
 from vectra._internal.publication import PackageInput
@@ -33,7 +33,7 @@ def release(
     name: str, version: str = "v1", *, manifest: Mapping[str, JSON] | None = None
 ) -> Record:
     return Record(
-        Ref.from_fields("demo-ip", name, "release", "default", version),
+        Ref.from_fields(f"demo-ip.{name}.release.default", version),
         {
             "resources": [
                 {
@@ -52,7 +52,7 @@ def release(
 
 def run(name: str, *, type_id: str = RunTypeId.SYNTHESIS) -> Record:
     return Record(
-        Ref.from_fields("flow", name, "run", "default", "1.0"),
+        Ref.from_fields(f"flow.{name}.run.default", "1.0"),
         {"type_id": type_id, "purpose": "synthesis", "details": {"array": [3, 1, 2]}},
     )
 
@@ -122,5 +122,5 @@ def locked_recipe(catalog: Catalog, path: Path, *, commit: bool = False) -> Pack
     lockfile = recipe.lockfile
     create_lockfile(catalog, lockfile.parent)
     if commit:
-        git_commit(lockfile.parent, {lockfile.name: lockfile.read_bytes()}, push=True)
+        commit_lockfile(lockfile)
     return recipe

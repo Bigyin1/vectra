@@ -1,8 +1,6 @@
-from vectra_stub_flow.packages import StageName
-from vectra_stub_flow.runtime import StageRecipe
+from vectra_stub_flow import HardMacro
 
 
-class Recipe(StageRecipe):
-    name = "demo.soc.dft.scan"
-    stage = StageName.SCAN_TCL
-    upstream = {StageName.SYNTH: StageName.SYNTH.ref("demo", "soc", version="1.0")}
+class Recipe(HardMacro.ScanTclRecipe):
+    component = "demo-soc"
+    upstream = {HardMacro.Stage.SYNTH: "1.0"}

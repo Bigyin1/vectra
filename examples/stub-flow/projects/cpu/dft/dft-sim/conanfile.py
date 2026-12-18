@@ -1,8 +1,6 @@
-from vectra_stub_flow.packages import StageName
-from vectra_stub_flow.runtime import StageRecipe
+from vectra_stub_flow import HardMacro
 
 
-class Recipe(StageRecipe):
-    name = "demo.cpu.dft.vectors"
-    stage = StageName.DFT_SIM
-    upstream = {StageName.ROUTE: StageName.ROUTE.ref("demo", "cpu", version="1.0")}
+class Recipe(HardMacro.DftSimulationRecipe):
+    component = "demo-cpu"
+    upstream = {HardMacro.Stage.ROUTE: "1.0"}

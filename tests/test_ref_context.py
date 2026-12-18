@@ -44,4 +44,4 @@ def test_reference_has_no_client_context_and_read_only_coordinates() -> None:
     assert ref.without_revision() == Ref("soc.cpu.rtl.default/1.0")
     assert Ref.from_fields(**ref.to_dict()) == ref
     with pytest.raises(AttributeError):
-        ref.component = "changed"  # type: ignore[misc]
+        ref.reference = "changed"  # type: ignore[misc]

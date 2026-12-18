@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -12,11 +12,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from ...api.errors import Conflict, InvalidPackage
-from ...api.records import (
-    JSON,
-    Ref,
-    _validate_external_files,
-    _validate_lineage,
+from ...api.records import JSON, Ref
+from ...api.stages import StageLock, StagePins
+from ..packages.metadata import (
+    component_metadata,
+    stage_metadata,
+    validate_external_files,
+    validate_lineage,
 )
 from ..packages.recipe import _validate_packaged_name
 
@@ -35,6 +37,14 @@ class PackageInput:
     external_names: frozenset[str] = frozenset()
     component_kind: ComponentKind | None = None
     primary_ref: Ref | None = None
+    primary: bool = False
+    component: str | None = None
+    stage: str | None = None
+    upstream: Mapping[str, Ref] = field(default_factory=dict)
+    stage_constraints: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    stage_lock: StageLock | None = None
+    lineage: StagePins | None = None
+    selected_stages: Mapping[str, StagePins] = field(default_factory=dict)
 
     @property
     def _packaged_files(self) -> dict[str, Path]:
@@ -45,13 +55,29 @@ class PackageInput:
             raise InvalidPackage("External artifact names refer to undeclared files")
         packaged = self._packaged_files
         external = {name: self.files[name] for name in self.external_names}
-        _validate_external_files(external, packaged)
-        _validate_lineage(self.ref, self.component_kind, self.primary_ref)
+        validate_external_files(external, packaged)
+        validate_lineage(
+            self.ref,
+            self.primary_ref,
+            primary=self.primary,
+            stage=self.stage,
+            component=self.component,
+        )
         value: dict[str, JSON] = {"payload": self.payload}
-        if self.component_kind is not None:
-            value["component_kind"] = self.component_kind.value
+        value.update(component_metadata(self.component_kind, self.component, self.stage))
+        if self.upstream:
+            value["upstream"] = {key: str(ref) for key, ref in self.upstream.items()}
         if self.primary_ref is not None:
             value["primary_ref"] = str(self.primary_ref)
+        value.update(
+            stage_metadata(
+                self.lineage,
+                self.selected_stages,
+                self.stage_constraints,
+                self.stage_lock,
+                primary=self.primary,
+            )
+        )
         if packaged:
             value["files"] = tuple(sorted(packaged))
         if external:

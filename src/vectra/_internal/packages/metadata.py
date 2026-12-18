@@ -1,0 +1,84 @@
+"""Validate and serialize shared metadata for publication and catalog records."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from ...api.errors import InvalidPackage
+from .references import Ref
+
+if TYPE_CHECKING:
+    from ...api.records import JSON, ComponentKind
+    from ...api.stages import StageLock, StagePins
+
+
+def validate_lineage(
+    ref: Ref,
+    primary_ref: Ref | None,
+    *,
+    stage: str | None,
+    component: str | None,
+    primary: bool,
+) -> None:
+    if primary_ref is not None:
+        if not isinstance(primary_ref, Ref) or primary_ref.revision is None:
+            raise InvalidPackage("A result requires an exact primary package reference")
+        if component != primary_ref.package_name:
+            raise InvalidPackage(f"{ref} belongs to {component}, got upstream {primary_ref}")
+    if stage is not None or component is not None:
+        _validate_stage(ref, stage, component, primary=primary)
+
+
+def _validate_stage(ref: Ref, stage: str | None, component: str | None, *, primary: bool) -> None:
+    if primary or not isinstance(stage, str) or not stage or not isinstance(component, str):
+        raise InvalidPackage(f"Expected a stage and its owning component for {ref}")
+    if Ref.from_fields(component, ref.version).package_name == ref.package_name:
+        raise InvalidPackage(f"Stage {stage} cannot reuse its primary name {component}")
+
+
+def component_metadata(
+    kind: ComponentKind | None, component: str | None, stage: str | None
+) -> dict[str, JSON]:
+    result: dict[str, JSON] = {}
+    if kind is not None:
+        result["component_kind"] = kind.value
+    if stage is not None:
+        result.update(stage=stage, component=component)
+    return result
+
+
+def validate_external_files(files: Mapping[str, Path], embedded: Iterable[str]) -> None:
+    if files.keys() & embedded:
+        raise InvalidPackage("An artifact name cannot be both packaged and external")
+    for name, path in files.items():
+        artifact = Path(name)
+        if artifact.is_absolute() or not artifact.parts or ".." in artifact.parts:
+            raise InvalidPackage(f"Invalid external artifact name: {name!r}")
+        if not isinstance(path, Path) or not path.is_absolute():
+            raise InvalidPackage(f"External artifact {name!r} requires an absolute path")
+
+
+def stage_metadata(
+    lineage: StagePins | None,
+    selections: Mapping[str, StagePins],
+    constraints: Mapping[str, Mapping[str, str]],
+    lock: StageLock | None,
+    *,
+    primary: bool = False,
+) -> dict[str, JSON]:
+    data: dict[str, JSON] = {}
+    if primary:
+        data["primary"] = True
+    if lineage:
+        data["lineage"] = lineage.model_dump(mode="json")
+    if selections:
+        data["selected_stages"] = {
+            name: p.model_dump(mode="json") for name, p in selections.items()
+        }
+    if constraints:
+        data["stage_constraints"] = {name: dict(versions) for name, versions in constraints.items()}
+    if lock is not None:
+        data["stage_lock"] = lock.model_dump(mode="json")
+    return data

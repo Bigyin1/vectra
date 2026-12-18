@@ -1,6 +1,6 @@
 # Single-unit RTL corpus
 
-Each directory is a project with an ordinary [sources.yaml](../../../docs/sources-yaml.md).
+Each directory is a project with an ordinary [sources.yaml](../../../docs/rtl/sources-yaml.md).
 Static RTL and models live next to it. Repeated modules use HDL templates so the
 same design can exercise both small and large compilation units.
 

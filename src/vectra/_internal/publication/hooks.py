@@ -1,0 +1,107 @@
+"""Native Conan lifecycle shared by authored recipes."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import cast
+
+from conan import ConanFile  # type: ignore[import-untyped]
+from conan.errors import ConanException  # type: ignore[import-untyped]
+from conan.tools.files import update_conandata  # type: ignore[import-untyped]
+from conan.tools.scm import Git  # type: ignore[import-untyped]
+
+from ...api.records import JSON, Ref
+from ..log_sections import error_detail
+from .inputs import publication_for, require_publication
+
+
+class ConanHooks(ConanFile):  # type: ignore[misc]
+    """Expose the working declaration or the immutable snapshot to Conan."""
+
+    name: str | None
+    version: str | None
+    conan_data: dict[str, object] | None
+
+    def init(self) -> None:
+        """Expose metadata and local paths for an editable Conan project."""
+        data = self.conan_data or {}
+        publication = publication_for(Path(self.recipe_folder))
+        if publication is not None:
+            if self.name is None:
+                self.name = publication.record.ref.package_name
+            if self.version is None:
+                self.version = publication.record.ref.version
+            self.conan_data = {**data, "requires": list(publication.requirements)}
+            return
+        if "requires" in data:
+            if "ref" in data:
+                ref = Ref(str(data["ref"]))
+                self.name, self.version = ref.package_name, ref.version
+            return
+        self._prepare_recipe()
+        record = self._publication_input()
+        self.conan_data = {
+            **data,
+            "requires": [str(ref) for ref in self._references],
+            "vectra": record._metadata(),
+            "files": {name: str(path) for name, path in record.files.items()},
+        }
+
+    def requirements(self) -> None:
+        """Declare the requirements on the working recipe or published snapshot."""
+        references = cast(list[str], (self.conan_data or {}).get("requires", []))
+        for reference in references:
+            self.requires(reference)
+
+    def layout(self) -> None:
+        """Expose project sources through Conan's editable layout."""
+        self.folders.source = "."
+        self.cpp.source.srcdirs = ["."]
+
+    def export(self) -> None:
+        """Write publication metadata directly into Conan's recipe export."""
+        publication = require_publication(Path(self.recipe_folder))
+        data: dict[str, JSON] = {
+            "requires": list(publication.requirements),
+            "vectra": publication.metadata,
+        }
+        if publication.record.stage is not None:
+            data["ref"] = str(publication.record.ref)
+        if type(self).options:
+            data["configurable"] = True
+        if (source := publication.record.source) is not None:
+            git = Git(self, str(source))
+            url, commit = git.get_url_and_commit(repository=True)
+            root = Path(git.get_repo_root()).resolve()
+            recipe = publication.recipe_file.parent
+            directory = recipe if recipe.is_relative_to(root) else source
+            data["scm"] = {
+                "url": url,
+                "commit": commit,
+                "recipe_dir": directory.relative_to(root).as_posix(),
+            }
+        update_conandata(self, data)
+
+    def source(self) -> None:
+        """Retrieve the published Git checkout when Conan requests sources."""
+        if not (self.conan_data or {}).get("scm"):
+            return
+        try:
+            Git(self, "source").checkout_from_conandata_coordinates()
+        except Exception as error:
+            # Conan can drop the recipe name for hooks inherited outside conanfile.py.
+            detail = error_detail(error)
+            if not isinstance(error, ConanException):
+                detail = f"{type(error).__name__}: {detail}"
+            raise ConanException(
+                f"Git checkout failed for {self.ref.repr_notime()}: {detail}"
+            ) from error
+
+    def package_id(self) -> None:
+        """Let the package's own Conan options select its binary."""
+        self.info.requires.clear()
+
+    def package(self) -> None:
+        """Copy the selected output files from their original locations."""
+        publication = require_publication(Path(self.recipe_folder))
+        publication.copy_files(Path(self.package_folder) / "artifacts")

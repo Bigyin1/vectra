@@ -21,7 +21,7 @@ pytestmark = pytest.mark.conan_remote
 def local_package(directory: Path, name: str = "cpu") -> Ref:
     directory.mkdir(parents=True)
     (directory / f"{name}.sv").write_text(f"module {name}; endmodule\n")
-    ref = Ref(f"soc.{name}.rtl.default/1.0")
+    ref = Ref(f"soc.{name}/1.0")
     write_rtl_recipe(directory, ref)
     return ref
 
@@ -69,9 +69,9 @@ def test_native_recipe_reads_project_edits_without_sync(
     with patch("requests.sessions.Session.send", side_effect=AssertionError("Network")):
         graph = Graph(catalog, cpu)
         assert graph.requirements == (util,)
-        assert graph.record.payload == {"changed": True, "stage": "rtl"}
+        assert graph.record.payload == {"changed": True}
         assert tuple(r.ref for r in graph.get_with_sources()) == (util, cpu)
-    assert old.requirements == () and old.record.payload == {"stage": "rtl"}
+    assert old.requirements == () and old.record.payload is None
 
 
 def test_local_source_and_missing_artifact_paths_come_from_recipe(
@@ -99,13 +99,13 @@ def test_native_add_preserves_an_existing_user_recipe(catalog: Catalog, tmp_path
     recipe = directory / "conanfile.py"
     text = (
         "from conan import ConanFile\nclass Package(ConanFile):\n"
-        '    name = "soc.cpu.rtl.default"\n    version = "1.0"\n'
+        '    name = "soc.cpu"\n    version = "1.0"\n'
     )
     recipe.write_text(text)
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     workspace.add(directory)
     assert recipe.read_text() == text
-    assert workspace.members == {Ref("soc.cpu.rtl.default/1.0"): directory}
+    assert workspace.members == {Ref("soc.cpu/1.0"): directory}
 
 
 def test_editable_cannot_silently_return_cache_sources(
@@ -157,7 +157,7 @@ def test_local_consumer_gets_editable_dependencies_automatically(
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     workspace.add(directory)
     monkeypatch.chdir(workspace.path.parent)
-    root = PackageInput(Ref("soc.top.rtl.default/1.0"))
+    root = PackageInput(Ref("soc.top/1.0"))
     graph = Graph(catalog, root, dependencies=(ref,))
     assert graph.get_with_sources()[0].source == directory
 
@@ -186,7 +186,7 @@ def test_short_name_with_underscore_is_native_editable(
     workspace.add(directory)
     assert workspace.members == {ref: directory}
     monkeypatch.chdir(workspace.path.parent)
-    graph = Graph(catalog, PackageInput(Ref("soc.top.rtl.default/1.0")), dependencies=(ref,))
+    graph = Graph(catalog, PackageInput(Ref("soc.top/1.0")), dependencies=(ref,))
     installed = graph.get_with_sources()[0]
     assert installed.ref == ref and installed.source == directory
     assert installed.is_editable

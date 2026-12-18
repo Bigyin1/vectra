@@ -34,16 +34,14 @@ def record(
     kind: str = "rtl", version: str = "1.0", name: str = "cpu", *, package_type: str = "default"
 ) -> Record:
     return Record(
-        Ref.from_fields("soc", name, kind, package_type, version),
+        Ref.from_fields(f"soc.{name}.{kind}.{package_type}", version),
         {"files": [f"{name}.{kind}"]},
     )
 
 
-@pytest.mark.parametrize("field", ["namespace", "component", "team", "type", "version"])
-@pytest.mark.parametrize("value", ["with.dot", "with/slash", "Upper", "", "*", "a b"])
+@pytest.mark.parametrize("field", ["name", "version"])
+@pytest.mark.parametrize("value", ["with#rev", "with/slash", "Upper", "", "*", "a b"])
 def test_conan_coordinates_reject_lossy_conversion(field: str, value: str) -> None:
-    if field == "version" and value == "with.dot":
-        return
     with pytest.raises(InvalidPackage):
         coordinates = record().ref.to_dict()
         coordinates[field] = value
@@ -57,9 +55,9 @@ def test_reference_round_trip() -> None:
     with pytest.raises(InvalidPackage):
         from_conan_reference("ordinary-library/1.0@user/channel")
     with pytest.raises(InvalidPackage):
-        Ref.from_fields(**(ref.to_dict() | {"component": "a" * 101}))
+        Ref.from_fields(**(ref.to_dict() | {"name": "a" * 102}))
     with pytest.raises(InvalidPackage):
-        Ref.from_fields(**(ref.to_dict() | {"namespace": "-invalid"}))
+        Ref.from_fields(**(ref.to_dict() | {"name": "-invalid"}))
 
 
 def test_publish_uses_one_export_pkg_without_graph_or_export_commands(

@@ -3,16 +3,25 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from copy import copy
 from enum import Enum
 from pathlib import Path
-from typing import TypeAlias
+from typing import TYPE_CHECKING, TypeAlias
 
 from frozendict import deepfreeze, frozendict
 
+from .._internal.packages.metadata import (
+    component_metadata,
+    stage_metadata,
+    validate_external_files,
+    validate_lineage,
+)
 from .._internal.packages.references import Ref
 from .errors import InvalidPackage
+
+if TYPE_CHECKING:
+    from .stages import StageLock, StagePins
 
 JSON: TypeAlias = (
     bool | int | float | str | Mapping[str, "JSON"] | list["JSON"] | tuple["JSON", ...] | None
@@ -33,39 +42,6 @@ class ComponentKind(str, Enum):
         return self in (ComponentKind.HARD_MACRO, ComponentKind.COMPILED_MEMORY)
 
 
-def _validate_lineage(
-    ref: Ref, component_kind: ComponentKind | None, primary_ref: Ref | None
-) -> None:
-    if component_kind is not None and not isinstance(component_kind, ComponentKind):
-        raise InvalidPackage("Expected a ComponentKind")
-    if primary_ref is None:
-        return
-    if component_kind is None:
-        raise InvalidPackage("A result requires a component kind")
-    if not isinstance(primary_ref, Ref) or primary_ref.revision is None:
-        raise InvalidPackage("A result requires an exact primary package reference")
-    if (
-        ref.type is None
-        or ref.package_name == primary_ref.package_name
-        or (ref.namespace, ref.component, ref.version)
-        != (primary_ref.namespace, primary_ref.component, primary_ref.version)
-    ):
-        raise InvalidPackage(
-            f"Result {ref} requires distinct typed coordinates within primary release {primary_ref}"
-        )
-
-
-def _validate_external_files(files: Mapping[str, Path], embedded: Iterable[str]) -> None:
-    if files.keys() & embedded:
-        raise InvalidPackage("An artifact name cannot be both packaged and external")
-    for name, path in files.items():
-        artifact = Path(name)
-        if artifact.is_absolute() or not artifact.parts or ".." in artifact.parts:
-            raise InvalidPackage(f"Invalid external artifact name: {name!r}")
-        if not isinstance(path, Path) or not path.is_absolute():
-            raise InvalidPackage(f"External artifact {name!r} requires an absolute path")
-
-
 class Record:
     """Package metadata and, when fetched, its local files and source checkout."""
 
@@ -78,23 +54,61 @@ class Record:
         has_source: bool = False,
         component_kind: ComponentKind | None = None,
         primary_ref: Ref | None = None,
+        primary: bool = False,
+        stage: str | None = None,
+        component: str | None = None,
+        stage_constraints: Mapping[str, Mapping[str, str]] | None = None,
+        stage_lock: StageLock | None = None,
+        lineage: StagePins | None = None,
+        selected_stages: Mapping[str, StagePins] | None = None,
         _external_files: Mapping[str, Path] | None = None,
         _is_editable: bool = False,
     ) -> None:
-        _validate_lineage(ref, component_kind, primary_ref)
+        if component_kind is not None and not isinstance(component_kind, ComponentKind):
+            raise InvalidPackage("Expected a ComponentKind")
+        validate_lineage(ref, primary_ref, primary=primary, stage=stage, component=component)
+        self._stage = stage
+        self._component = component
         self._component_kind = component_kind
         self._primary_ref = primary_ref
+        self._primary = primary or (component_kind is not None and stage is None)
+        self.stage_constraints = frozendict(
+            {name: frozendict(stages) for name, stages in (stage_constraints or {}).items()}
+        )
+        self.stage_lock = stage_lock
+        self._lineage = lineage
+        self._selected_stages = frozendict(selected_stages or {})
         self._ref = ref
         self._payload: JSON = deepfreeze(json.loads(json.dumps(payload, allow_nan=False)))
         self._packaged_names = tuple(sorted(file_names))
         self._external_files: Mapping[str, Path] = frozendict(_external_files or {})
-        _validate_external_files(self._external_files, self._packaged_names)
+        validate_external_files(self._external_files, self._packaged_names)
         self._file_names = tuple(sorted((*self._packaged_names, *self._external_files)))
         self._has_source = has_source
         self._files: Mapping[str, Path] | None = None
         self._source: Path | None = None
         self._binary_ref: str | None = None
         self._is_editable = _is_editable
+
+    @property
+    def stage(self) -> str | None:
+        """Flow-defined result key. Primary and resource packages have no stage."""
+        return self._stage
+
+    @property
+    def component(self) -> str | None:
+        """Owning primary name, also available on editable results."""
+        return self.ref.package_name if self.is_primary else self._component
+
+    @property
+    def lineage(self) -> StagePins | None:
+        """Exact primary configuration and earlier results used by this stage."""
+        return self._lineage
+
+    @property
+    def selected_stages(self) -> Mapping[str, StagePins]:
+        """Child implementations frozen by this stage and its parents."""
+        return self._selected_stages
 
     @property
     def ref(self) -> Ref:
@@ -114,14 +128,12 @@ class Record:
         """Primary package reference, with an exact revision for a published result."""
         if self._primary_ref is not None:
             return self._primary_ref
-        return self.ref if self.component_kind is not None else None
+        return self.ref if self._primary else None
 
     @property
-    def _is_rtl_primary(self) -> bool:
-        return self.primary_ref == self.ref and self.component_kind in (
-            ComponentKind.SOFT_IP,
-            ComponentKind.HARD_MACRO,
-        )
+    def is_primary(self) -> bool:
+        """Only primary packages may publish a new revision of a component version."""
+        return self.primary_ref == self.ref
 
     @property
     def file_names(self) -> tuple[str, ...]:
@@ -152,7 +164,23 @@ class Record:
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Record):
             return NotImplemented
-        return self._identity() == other._identity()
+        return (
+            self._identity(),
+            self.stage,
+            self.component,
+            self.lineage,
+            self.selected_stages,
+            self.stage_constraints,
+            self.stage_lock,
+        ) == (
+            other._identity(),
+            other.stage,
+            other.component,
+            other.lineage,
+            other.selected_stages,
+            other.stage_constraints,
+            other.stage_lock,
+        )
 
     __hash__ = None  # type: ignore[assignment]
 
@@ -204,10 +232,15 @@ class Record:
             "file_names": self.file_names,
             "has_source": self.has_source,
         }
-        if self.component_kind is not None:
-            result["component_kind"] = self.component_kind.value
+        result.update(component_metadata(self.component_kind, self.component, self.stage))
         if self.primary_ref is not None:
             result["primary_ref"] = self.primary_ref.to_dict()
+
+        result.update(
+            stage_metadata(
+                self.lineage, self.selected_stages, self.stage_constraints, self.stage_lock
+            )
+        )
         if self._files is not None:
             result["files"] = {name: str(path) for name, path in self._files.items()}
             result["is_editable"] = self.is_editable

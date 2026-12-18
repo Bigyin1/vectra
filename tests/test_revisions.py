@@ -19,7 +19,7 @@ from vectra.api.records import Record, Ref
 
 
 def test_revision_identity_and_snapshots() -> None:
-    logical = Ref.from_fields("soc", "cpu", "rtl", "default", "1.0")
+    logical = Ref.from_fields("soc.cpu.rtl.default", "1.0")
     first = Ref.from_fields(**logical.to_dict(), revision="a" * 32)
     second = Ref.from_fields(**logical.to_dict(), revision="b" * 32)
     assert len({logical, first, second}) == 3
@@ -35,12 +35,12 @@ def test_revision_identity_and_snapshots() -> None:
 @pytest.mark.parametrize("revision", ["", "latest", "*", "a#b", "a/b", "a%123", "a\nb"])
 def test_revision_must_be_a_concrete_token(revision: str) -> None:
     with pytest.raises(InvalidPackage):
-        Ref.from_fields("soc", "cpu", "rtl", "default", "1.0", revision=revision)
+        Ref.from_fields("soc.cpu.rtl.default", "1.0", revision=revision)
 
 
 @pytest.mark.parametrize("operation", ["publish", "graph"])
 def test_local_roots_cannot_claim_a_revision(catalog: Catalog, operation: str) -> None:
-    local = PackageInput(Ref.from_fields("soc", "cpu", "rtl", "default", "1.0", revision="a" * 32))
+    local = PackageInput(Ref.from_fields("soc.cpu.rtl.default", "1.0", revision="a" * 32))
     with pytest.raises(InvalidPackage, match="local package root"):
         if operation == "publish":
             publish(catalog, FIXTURE_RECIPE, local)
@@ -52,11 +52,11 @@ def test_local_roots_cannot_claim_a_revision(catalog: Catalog, operation: str) -
 def test_lockfile_and_graph_keep_old_files_after_new_revision(
     catalog: Catalog, tmp_path: Path
 ) -> None:
-    ref = Ref.from_fields("soc", "cpu", "rtl", "default", "1.0")
+    ref = Ref.from_fields("soc.cpu.rtl.default", "1.0")
     file = tmp_path / "report"
     file.write_text("first")
     first = publish(catalog, FIXTURE_RECIPE, PackageInput(ref, files={"report": file}))
-    root = PackageInput(Ref.from_fields("soc", "top", "rtl", "default", "1.0"))
+    root = PackageInput(Ref.from_fields("soc.top.rtl.default", "1.0"))
     graph = Graph(catalog, root, dependencies=(ref,))
     lock = graph.create_lockfile(tmp_path / "project.lock")
     contents = lock.read_bytes()
@@ -82,7 +82,7 @@ def test_lockfile_and_graph_keep_old_files_after_new_revision(
 
 
 def test_missing_explicit_revision_does_not_fall_back(catalog: Catalog) -> None:
-    ref = Ref.from_fields("soc", "cpu", "rtl", "default", "1.0")
+    ref = Ref.from_fields("soc.cpu.rtl.default", "1.0")
     publish(catalog, FIXTURE_RECIPE, PackageInput(ref))
     missing = Ref.from_fields(**ref.to_dict(), revision="a" * 32)
     with pytest.raises(NotFound):
@@ -96,11 +96,11 @@ def test_external_unpinned_requirements_resolve_independently(
         publish(
             catalog,
             FIXTURE_RECIPE,
-            PackageInput(Ref.from_fields("soc", name, "rtl", "default", "1.0")),
+            PackageInput(Ref.from_fields(f"soc.{name}.rtl.default", "1.0")),
         )
         for name in ("left", "right")
     )
-    root = PackageInput(Ref.from_fields("soc", "external", "rtl", "default", "1.0"))
+    root = PackageInput(Ref.from_fields("soc.external.rtl.default", "1.0"))
     LocalRecipe(
         root,
         tuple(str(record.ref.without_revision()) for record in leaves),

@@ -13,7 +13,7 @@ from ....api.records import Record, Ref
 from ...log_sections import section
 from ...packages.graph import Graph
 from ..metadata import has_rtl_inputs, is_macro_primary
-from ..model import RtlTarget, TargetOverride
+from ..model import MacroInput, RtlTarget, TargetOverride
 from ..sources.manifest import SelectedTarget
 from .component import ComponentSources, declared_sources, working_sources
 
@@ -36,7 +36,7 @@ def select_components(
         graph.root_ref,
         target if target is not None else RtlTarget.DEFAULT,
     )
-    dependencies, macros = _rtl_dependencies(graph, exclude_macros=exclude_macros)
+    dependencies, macros = rtl_dependencies(graph, exclude_macros=exclude_macros)
     log.debug(
         "Selected %d RTL dependencies (exclude macros: %s)", len(dependencies), exclude_macros
     )
@@ -68,7 +68,7 @@ def _validate_root_targets(
     unknown = root_targets.keys() - {record.ref.package_name for record in dependencies}
     if unknown and exclude_macros:
         # A physical run may omit whole macro subtrees from the same manifest.
-        all_rtl, _ = _rtl_dependencies(graph, exclude_macros=False)
+        all_rtl, _ = rtl_dependencies(graph, exclude_macros=False)
         unknown.difference_update(record.ref.package_name for record in all_rtl)
     if unknown:
         names = ", ".join(sorted(unknown))
@@ -173,11 +173,17 @@ def _fetch_sources(
     return {record.ref: record for record in graph.get_with_sources(refs)}
 
 
-def macro_dependencies(graph: Graph) -> tuple[Ref, ...]:
-    return _rtl_dependencies(graph, exclude_macros=True)[1]
+def macro_dependencies(graph: Graph, refs: tuple[Ref, ...]) -> dict[Ref, MacroInput]:
+    result = {}
+    for ref in refs:
+        kind = graph.info(ref).component_kind
+        if kind is None or not kind.is_macro:
+            raise InvalidPackage(f"Expected a physical component for {ref}")
+        result[ref] = MacroInput(kind, graph.package_id(ref))
+    return result
 
 
-def _rtl_dependencies(
+def rtl_dependencies(
     graph: Graph, *, exclude_macros: bool
 ) -> tuple[tuple[Record, ...], tuple[Ref, ...]]:
     visible = {record.ref for record in _rtl_children(graph, graph.root_ref)}

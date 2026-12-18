@@ -21,7 +21,7 @@ def local_catalog(catalog: Catalog) -> Catalog:
 
 
 def record(name: str, version: str = "1.0") -> Record:
-    return Record(Ref.from_fields("soc", name, "rtl", "default", version))
+    return Record(Ref.from_fields(f"soc.{name}.rtl.default", version))
 
 
 def test_unpublished_consumer_resolves_shared_dependencies(local_catalog: Catalog) -> None:

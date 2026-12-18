@@ -156,6 +156,8 @@ class _Config(Protocol):
 
 
 class _PackageList(Protocol):
+    def serialize(self) -> dict[str, object]: ...
+
     def items(self) -> Iterable[tuple[NativeReference, Mapping[NativeBinaryReference, object]]]: ...
 
 

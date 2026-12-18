@@ -21,7 +21,7 @@ from vectra.api.rtl import RtlPackage, source_list
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 
-_TECH = Ref("demo.techlib.tech.library/1.0")
+_TECH = Ref("demo.techlib/1.0")
 
 
 def _publish_techlib(catalog: Catalog, directory: Path, shared: Path) -> Ref:
@@ -70,7 +70,7 @@ def test_external_library_models_participate_in_the_source_list(
     reader = Catalog(conan_server.configure(tmp_path / "consumer-cache"))
     root = tmp_path / "consumer"
     path = write_rtl_recipe(
-        root, Ref("demo.test/1.0"), '    requires_packages = ("demo.techlib.tech.library/1.0",)\n'
+        root, Ref("demo.test/1.0"), '    requires_packages = ("demo.techlib/1.0",)\n'
     )
     (root / "top.sv").write_text("module top; stdcells cells(); endmodule\n")
     (root / "sources.yaml").write_text(
@@ -214,7 +214,7 @@ def test_technology_library_models_can_come_from_git(
             id="rtl",
         ),
         pytest.param(
-            "demo.sram.mem.result/1.0",
+            "demo.sram/1.0",
             "    track_sources = False\n    component_kind = ComponentKind.COMPILED_MEMORY\n",
             id="memory",
         ),
@@ -227,7 +227,7 @@ def test_primary_pins_its_technology_library_from_its_lockfile(
     path = write_rtl_recipe(
         tmp_path / "project",
         Ref(coordinates),
-        fields + "    requires_packages = ('demo.techlib.tech.library/1.0',)\n",
+        fields + "    requires_packages = ('demo.techlib/1.0',)\n",
     )
     source_dir = path.parent / "rtl" if "COMPILED_MEMORY" in fields else path.parent
     source_dir.mkdir(exist_ok=True)
@@ -235,9 +235,7 @@ def test_primary_pins_its_technology_library_from_its_lockfile(
     recipe = locked_recipe(catalog, path)
     if recipe.track_sources:
         git_upstream(git_repository(path.parent), tmp_path / "origin.git")
-    library = PackageInput(
-        Ref("demo.techlib.tech.library/2.0"), component_kind=ComponentKind.TECHLIB
-    )
+    library = PackageInput(Ref("demo.techlib/2.0"), component_kind=ComponentKind.TECHLIB)
     newer = publish(catalog, FIXTURE_RECIPE, library).ref
     assert original != newer
 
@@ -293,7 +291,7 @@ def test_external_memory_model_with_a_manifest(
     (compiled / "timing.vh").write_text("`define LATENCY 1\n")
     path = write_rtl_recipe(
         tmp_path / "memory",
-        Ref("demo.memory.mem.result/1.0"),
+        Ref("demo.memory/1.0"),
         "    track_sources = False\n"
         "    component_kind = ComponentKind.COMPILED_MEMORY\n"
         "    artifacts = {'report.txt': 'report.txt'}\n",

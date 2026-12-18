@@ -21,7 +21,9 @@ def read_rtl_metadata(payload: object) -> RtlMetadata | None:
 
 def has_rtl_inputs(record: Record) -> bool:
     """Identify a package that can contribute to an RTL source list."""
-    return (record.has_source and record.ref.team in (None, "rtl")) or is_rtl_model_package(record)
+    return (
+        record.is_primary and record.component_kind is not None and record.has_source
+    ) or is_rtl_model_package(record)
 
 
 def is_rtl_model_package(record: Record) -> bool:

@@ -17,13 +17,15 @@ from typer.testing import CliRunner, Result
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_git import git_commit, write_files
 from tests.fixture_publication import export_recipe, publish
-from tests.helpers import local_record, locked_recipe, release, rtl_recipe, write_rtl_recipe
+from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
 from vectra import get_logger, timed
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.records import Record, Ref
 from vectra.api.rtl import BuildContext
+from vectra.api.stages import StageLock, StagePlan
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import (
@@ -35,6 +37,7 @@ from vectra.tools.cli import (
     RtlTop,
     add_lock_command,
     add_slang_command,
+    add_stage_commands,
     add_tree_command,
     create_workspace_app,
     rtl_top_argument,
@@ -483,10 +486,10 @@ class Library(ConanFile):
 def test_tree_shows_resolved_options_and_expands_shared_subtrees_once(
     catalog: Catalog, tmp_path: Path
 ) -> None:
-    leaf = publish(catalog, FIXTURE_RECIPE, local_record(release("leaf")))
+    leaf = publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("demo-ip.leaf/v1"), primary=True))
     shared_path = write_rtl_recipe(
         tmp_path / "shared",
-        release("shared").ref.without_revision(),
+        Ref("demo-ip.shared/v1"),
         f"    requires_packages = ({str(leaf.ref)!r},)\n"
         "    track_sources = False\n"
         '    options = {"tracks": [7, 9], "layout": ["compact", "wide"]}\n'
@@ -494,7 +497,12 @@ def test_tree_shows_resolved_options_and_expands_shared_subtrees_once(
     )
     shared = locked_recipe(catalog, shared_path).publish(catalog)
     left, right = (
-        publish(catalog, FIXTURE_RECIPE, local_record(release(side)), dependencies=(shared.ref,))
+        publish(
+            catalog,
+            FIXTURE_RECIPE,
+            PackageInput(Ref(f"demo-ip.{side}/v1"), primary=True),
+            dependencies=(shared.ref,),
+        )
         for side in ("left", "right")
     )
     requires = tuple(str(record.ref.without_revision()) for record in (right, left))
@@ -503,7 +511,7 @@ def test_tree_shows_resolved_options_and_expands_shared_subtrees_once(
         Ref("demo.root/1.0"),
         f"    requires_packages = {requires!r}\n"
         '    options = {"trace": [True, False]}\n'
-        '    default_options = {"trace": False, "demo-ip.shared.release.default/*:tracks": 9}\n',
+        '    default_options = {"trace": False, "demo-ip.shared/*:tracks": 9}\n',
     )
     locked_recipe(catalog, path)
     app = typer.Typer(callback=lambda: None)
@@ -515,11 +523,11 @@ def test_tree_shows_resolved_options_and_expands_shared_subtrees_once(
     assert result.exit_code == 0, (result.output, result.exception)
     assert result.stdout.splitlines() == [
         "demo.root/1.0 [trace=False]",
-        "├── demo-ip.left.release.default/v1",
-        "│   └── demo-ip.shared.release.default/v1 [layout=compact, tracks=9]",
-        "│       └── demo-ip.leaf.release.default/v1",
-        "└── demo-ip.right.release.default/v1",
-        "    └── demo-ip.shared.release.default/v1 [layout=compact, tracks=9] (*)",
+        "├── demo-ip.left/v1",
+        "│   └── demo-ip.shared/v1 [layout=compact, tracks=9]",
+        "│       └── demo-ip.leaf/v1",
+        "└── demo-ip.right/v1",
+        "    └── demo-ip.shared/v1 [layout=compact, tracks=9] (*)",
     ]
     assert trace.installs == trace.package_downloads == trace.source_clones == 0
 
@@ -582,7 +590,7 @@ def test_cli_workspace_lifecycle_preserves_working_copy(
 ) -> None:
     assert git_origin.is_dir()
     path = checkout / "conanfile.py"
-    git_commit(checkout, {path.name: rtl_recipe(Ref("soc.cpu.rtl.default/1.0"))}, push=True)
+    git_commit(checkout, {path.name: rtl_recipe(Ref("soc.cpu/1.0"))}, push=True)
     record = locked_recipe(catalog, path, commit=True).publish(catalog)
     app = typer.Typer()
     app.add_typer(create_workspace_app(catalog_factory=lambda: catalog), name="workspace")
@@ -614,8 +622,20 @@ def test_cli_workspace_lifecycle_preserves_working_copy(
 
 
 def _publish_nested_recipes(catalog: Catalog, checkout: Path) -> tuple[Record, Record]:
-    synth = write_rtl_recipe(checkout / "synth", Ref("soc.cpu.be.netlist/1.0"))
-    route = write_rtl_recipe(checkout / "route", Ref("soc.cpu.be.result/1.0"))
+    def stage(folder: str, result: str) -> Path:
+        path = checkout / folder / "conanfile.py"
+        path.parent.mkdir()
+        path.write_text(
+            "from vectra.api.recipes import PackageRecipe\n\n"
+            "class Recipe(PackageRecipe):\n"
+            f"    name = 'soc.cpu.be.{result}'\n"
+            "    version = '1.0'\n"
+            "    track_sources = True\n"
+        )
+        return path
+
+    synth = stage("synth", "netlist")
+    route = stage("route", "result")
     first, second = locked_recipe(catalog, synth), locked_recipe(catalog, route)
     git_commit(checkout, push=True)
     return first.publish(catalog), second.publish(catalog)
@@ -671,7 +691,7 @@ def test_cli_reports_invalid_ref_and_workspace_without_tracebacks(
 def test_cli_adds_an_existing_package_with_a_recipe(catalog: Catalog, tmp_path: Path) -> None:
     package = tmp_path / "existing package"
     package.mkdir()
-    recipe = write_rtl_recipe(package, Ref("soc.cpu.rtl.default/1.0"))
+    recipe = write_rtl_recipe(package, Ref("soc.cpu/1.0"))
     (package / "cpu.sv").write_text("uncommitted local source")
     project = tmp_path / "consumer"
     app = create_workspace_app(catalog_factory=lambda: catalog)
@@ -682,7 +702,7 @@ def test_cli_adds_an_existing_package_with_a_recipe(catalog: Catalog, tmp_path: 
         assert str(package) in result.stdout
     assert not (package / ".git").exists()
     assert (package / "cpu.sv").read_text() == "uncommitted local source"
-    ref = Ref("soc.cpu.rtl.default/1.0")
+    ref = Ref("soc.cpu/1.0")
     assert Workspace(catalog, project / "conanws.yml").members == {ref: package}
     result = runner.invoke(app, ["remove", str(package), "--project-dir", str(project)])
     assert result.exit_code == 0
@@ -918,3 +938,20 @@ def test_custom_bench_patterns_match_cli_and_completion(
             == expected
         )
         assert _complete(app, (*args, "")) == expected
+
+
+def test_flow_supplies_stage_plan_without_an_rtl_recipe(catalog: Catalog, tmp_path: Path) -> None:
+    app = typer.Typer()
+    recipe = tmp_path / "conanfile.py"
+    recipe.touch()
+    output = tmp_path / "vectra.lock"
+
+    def plan(_ctx: typer.Context, selected: Catalog, path: Path) -> StagePlan:
+        assert selected is catalog
+        assert path == recipe
+        return StagePlan({}, output)
+
+    add_stage_commands(app, plan_factory=plan, catalog_factory=lambda _: catalog)
+    result = runner.invoke(app, ["stage-lock", "--recipe", str(recipe)])
+    assert result.exit_code == 0, result.output
+    assert StageLock.load(output).components == {}

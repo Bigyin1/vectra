@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
-from contextlib import contextmanager
 from enum import Enum
 from pathlib import Path
 from typing import Annotated
@@ -12,8 +10,6 @@ from typing import Annotated
 import typer
 
 from vectra import timed
-from vectra.api.errors import InvalidPackage
-from vectra.api.recipes import RtlRecipe
 from vectra.api.rtl import BuildContext
 from vectra.api.rtl import RtlTarget as TargetName
 from vectra.tools.cli import (
@@ -24,13 +20,13 @@ from vectra.tools.cli import (
     RtlTarget,
     add_init_rtl_project_command,
     add_slang_command,
+    add_stage_commands,
+    rtl_command,
     rtl_top_argument,
-    vectra_config,
 )
 
-from .._cli import RecipePath, configure_team, recipe_command, team_app
-from . import checks, stage
-from .context import RtlContext
+from ..common.cli import RecipePath, configure_team, team_app
+from .checks import RtlChecks
 
 _ROOT_RECIPE = Path("conanfile.py")
 
@@ -70,14 +66,18 @@ app = team_app(
     callback=_configure_rtl,
 )
 add_init_rtl_project_command(app)
+add_stage_commands(app)
 add_slang_command(app, context_factory=_build_context)
 
 
 @app.command()
 def publish(ctx: typer.Context, path: RecipePath = _ROOT_RECIPE) -> None:
     """Publish the RTL, technology library or compiled memory recipe."""
-    with _rtl_context(ctx, path) as context, timed("Publishing component package"):
-        result = stage.publish(context)
+    with (
+        rtl_command(ctx, path, build_context=_build_context(ctx)) as context,
+        timed("Publishing component package"),
+    ):
+        result = context.publish()
         typer.echo(json.dumps(result.to_dict()))
 
 
@@ -91,9 +91,11 @@ def lint(
     target: RtlTarget = TargetName.LINT,
 ) -> None:
     """Lint a module or the recipe top with optional macro abstracts."""
-    with _rtl_context(ctx, path) as context, timed("Running RTL lint"):
-        report = checks.lint(
-            context,
+    with (
+        rtl_command(ctx, path, build_context=_build_context(ctx)) as context,
+        timed("Running RTL lint"),
+    ):
+        report = RtlChecks(context).lint(
             module=top,
             physical=physical,
             target=target,
@@ -110,16 +112,11 @@ def simulate(
     target: RtlTarget = TargetName.SIM,
 ) -> None:
     """Simulate one testbench or all declared or discovered testbenches."""
-    with _rtl_context(ctx, path) as context, timed("Running RTL simulation"):
-        report = checks.simulate(
-            context, module=top, target=TargetName.SIM if target is None else target
+    with (
+        rtl_command(ctx, path, build_context=_build_context(ctx)) as context,
+        timed("Running RTL simulation"),
+    ):
+        report = RtlChecks(context).simulate(
+            module=top, target=TargetName.SIM if target is None else target
         )
         typer.echo(json.dumps(report))
-
-
-@contextmanager
-def _rtl_context(ctx: typer.Context, path: Path) -> Iterator[RtlContext]:
-    with recipe_command(ctx, path) as (catalog, recipe):
-        if not isinstance(recipe, RtlRecipe):
-            raise InvalidPackage(f"{path} must inherit from RtlRecipe")
-        yield RtlContext(catalog, recipe, _build_context(ctx), vectra_config(ctx))

@@ -18,7 +18,7 @@ from ...packages.graph import Graph
 from ..metadata import read_rtl_metadata
 from ..model import BuildContext, SourceLayout, SourceList, SourceOrderBlock, TopScope
 from .component import ComponentSources
-from .targets import select_components
+from .targets import macro_dependencies, select_components
 
 if TYPE_CHECKING:
     from ....api.catalog import Catalog
@@ -38,15 +38,16 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     exclude_macros: bool,
     config: VectraConfig,
     lockfile: Path | None = None,
+    graph: Graph | None = None,
 ) -> SourceList:
     """Resolve raw inputs once, before tool preparation or a full Slang check."""
     started = perf_counter()
     if isinstance(project, Ref):
-        graph = Graph(catalog, project, lockfile=lockfile)
+        graph = graph or Graph(catalog, project, lockfile=lockfile)
         recipe = None
     else:
         recipe = project
-        graph = recipe._resolve(catalog)
+        graph = graph or recipe._resolve(catalog)
     log.debug("RTL build context for %s: %s", graph.root_ref, dict(context))
     with section(log, "Resolve RTL components for %s", graph.root_ref):
         selections, macros = select_components(
@@ -70,7 +71,11 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     )
     if sources.tops:
         log.info("Selected RTL tops: %s", ", ".join(sources.tops))
-    return sources
+    return (
+        replace(sources, macro_inputs=macro_dependencies(graph, macros))
+        if exclude_macros
+        else sources
+    )
 
 
 def _resolve_components(

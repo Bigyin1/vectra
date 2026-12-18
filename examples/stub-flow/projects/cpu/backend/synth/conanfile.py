@@ -1,8 +1,6 @@
-from vectra_stub_flow.packages import StageName
-from vectra_stub_flow.runtime import StageRecipe
+from vectra_stub_flow import HardMacro
 
 
-class Recipe(StageRecipe):
-    name = "demo.cpu.be.netlist"
-    stage = StageName.SYNTH
-    upstream = {StageName.DFT_RTL: StageName.DFT_RTL.ref("demo", "cpu", version="1.0")}
+class Recipe(HardMacro.SynthesisRecipe):
+    component = "demo-cpu"
+    upstream = {HardMacro.Stage.DFT_RTL: "1.0"}

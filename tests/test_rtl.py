@@ -93,7 +93,6 @@ targets:
     assert rtl.component_kind is ComponentKind.HARD_MACRO
     assert rtl.metadata == RtlMetadata(top="macro")
     assert published.payload == {
-        "stage": "rtl",
         "rtl": {"top": "macro"},
     }
     assert rtl.sources(catalog, target="synth").files[0].name == "macro_impl.sv"
@@ -228,7 +227,7 @@ def macro_project(conan_server: LocalServer, tmp_path: Path) -> tuple[Sandbox, P
         )
     )
     macro = env.package(
-        Ref("ip.macro.rtl.default/1.0"),
+        Ref("ip.macro/1.0"),
         sources={
             "sources.yaml": """\
 filesets: {rtl: {add: [macro.sv, private.sv]}}
@@ -371,5 +370,7 @@ def _publish_macro_result(
 ) -> Record:
     result = env.package(ref, files=files)
     result.primary_ref = primary
+    result.component = primary.package_name
+    result.stage = "result"
     result.component_kind = ComponentKind.HARD_MACRO
     return env.publish(result, dependencies=dependencies)

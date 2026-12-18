@@ -1,9 +1,7 @@
-from vectra_stub_flow.packages import StageName
-from vectra_stub_flow.runtime import StageRecipe
+from vectra_stub_flow import HardMacro
 
 
-class Recipe(StageRecipe):
-    name = "demo.soc.be.netlist"
-    stage = StageName.SYNTH
-    upstream = {StageName.DFT_RTL: StageName.DFT_RTL.ref("demo", "soc", version="1.0")}
-    requires_packages = ("demo.backend-scripts/1.0",)
+class Recipe(HardMacro.SynthesisRecipe):
+    component = "demo-soc"
+    upstream = {HardMacro.Stage.DFT_RTL: "1.0"}
+    requires_packages = ("backend-scripts/1.0",)

@@ -1,0 +1,105 @@
+# Using another component’s results
+
+[Flow development](README.md) · [SoC example](../stub-flow.md#soc-dependencies) · [Selecting results](selection.md)
+
+A stage can consume both earlier results of its own component and artifacts
+from other components. For example, the SoC and CPU are both hard macros.
+The SoC PnR stage needs the SoC synthesis netlist and the CPU layout.
+
+## Choose the input by its origin
+
+Inside the SoC PnR stage, `context` is the `StageContext` instance.
+The SoC recipe declares the CPU primary once. The stage asks for the
+package types it needs and reads the relevant files through their properties.
+
+```python
+from vectra_stub_flow.be.packages import BackendResultPackage, NetlistPackage
+from vectra_stub_flow.packages import CompiledMemoryPackage
+
+soc_netlist = context.upstream_package(NetlistPackage).netlist
+layouts = context.dependencies(BackendResultPackage, CompiledMemoryPackage)
+liberty = [package.liberty for package in layouts]
+lef = [package.lef for package in layouts]
+gds = [package.gds for package in layouts]
+```
+
+- `upstream_package` reads a direct predecessor named in the current
+  recipe's `upstream`. Here it returns the SoC's own synthesis result.
+- `dependencies` returns matching packages in component order. Here it
+  returns the CPU PnR result and the two SRAM primaries. All three expose
+  the same layout properties. The CPU result also exposes `routed_netlist`
+  and `atpg_simulation_data`.
+
+The [stub stages](../../examples/stub-flow/src/vectra_stub_flow/be/stages.py)
+share these lookups through [`PhysicalInputs`](../../examples/stub-flow/src/vectra_stub_flow/components/physical.py).
+Synthesis uses Liberty and LEF. PnR adds GDS. Technology views come
+from `context.dependencies(TechnologyLibrary)`.
+
+## Read an intermediate result
+
+A tool can also request `context.dependencies(NetlistPackage)` to read
+the CPU synthesis result. Vectra follows the history of the selected CPU
+PnR package. If PnR 3.2 used Synth 2.1, the tool gets Synth 2.1 even when
+a newer netlist exists. A request for a stage bypassed on that branch fails.
+See [CPU branches](../stub-flow.md#cpu-branches).
+
+## Reuse the inputs in a local tool
+
+`RtlContext` provides the same `dependencies` method. For example,
+[physical lint](stub-run.md#check-soc-inputs) can use
+`context.sources("soc", target="lint", exclude_macros=True)` and the
+Liberty and LEF paths above. Shared RTL remains available through other
+dependency paths. `SourceList.macro_inputs` records each excluded macro's
+kind and Conan package ID. Ordinary simulation can use the RTL models
+without selecting downstream results.
+
+## Technology and SRAM recipes
+
+`vectra_stub_flow.component_recipes` provides `TechnologyLibraryRecipe` and
+`CompiledMemoryRecipe`. List the model files relative to `rtl/` in
+`rtl_models`. In `rtl/sources.yaml`, each SRAM example declares its logical
+top in `targets.synth.tops` and supplies one RTL model.
+
+When the models live on NFS, list their absolute paths in `rtl/sources.yaml`.
+List only the model files you want to embed in `rtl_models`. Leave it empty
+if all models come from NFS. [Paths and include directories](../rtl/sources-yaml.md#paths-and-include-directories)
+
+```python
+from vectra_stub_flow.component_recipes import CompiledMemoryRecipe
+
+
+class Recipe(CompiledMemoryRecipe):
+    name = "sram-256x32"
+    version = "1.0"
+    rtl_models = ("sram_256x32.sv",)
+    requires_packages = ("techlib/1.0",)
+```
+
+By default, the physical files are named `<component>.lib`, `<component>.lef`,
+and `<component>.gds` and live next to `conanfile.py`. Use
+`views = PhysicalViews(...)` to set `liberty`, `lef`, and `gds` to other paths
+relative to the recipe. For a view on NFS, supply its absolute path and mark it
+in `external`, for example `external=frozenset({PhysicalView.GDS})`.
+`vectra-stub-rtl publish` stores a reference to that file. Consumers use the same
+properties for packaged and external views. [Technology recipe](../../examples/stub-flow/projects/techlib/conanfile.py) · [SRAM recipe](../../examples/stub-flow/projects/sram-256x32/conanfile.py)
+
+## Using technology and SRAM packages in a stage
+
+Both RTL checks and downstream tools use the same context API. Inside
+a stage, `context` is the stage instance. Vectra finds the exact primary
+through its upstream inputs.
+
+```python
+from vectra_stub_flow.packages import CompiledMemoryPackage, TechnologyLibrary
+
+libraries = context.dependencies(TechnologyLibrary)
+memories = context.dependencies(CompiledMemoryPackage)
+
+for library in libraries:
+    liberty, lef, gds = library.liberty, library.lef, library.gds
+    models = library.sources(context.catalog, "demo_inverter", target="verif")
+```
+
+Memory packages provide the same properties.
+`memory.sources(context.catalog, target="verif")` returns the verification inputs for
+the logical top recorded at publication.

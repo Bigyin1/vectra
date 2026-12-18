@@ -10,6 +10,7 @@ import yaml  # type: ignore[import-untyped]
 
 from ...api.errors import CatalogError, InvalidPackage
 from ...api.records import ComponentKind, Record, Ref
+from ...api.stages import StageLock, StagePins
 from ..conan.types import NativePackage
 from .references import from_conan_reference
 from .repository import Repository
@@ -74,6 +75,18 @@ class StoredRecipe:
             value["payload"],
             component_kind=component_kind,
             primary_ref=primary_ref,
+            lineage=StagePins.model_validate(value["lineage"]) if "lineage" in value else None,
+            primary=value.get("primary", False),
+            stage=value.get("stage"),
+            component=value.get("component"),
+            stage_constraints=value.get("stage_constraints", {}),
+            stage_lock=StageLock.model_validate(value["stage_lock"])
+            if "stage_lock" in value
+            else None,
+            selected_stages={
+                name: StagePins.model_validate(item)
+                for name, item in value.get("selected_stages", {}).items()
+            },
             file_names=self._read_file_names(value.get("files", [])),
             has_source=has_source,
             _external_files=self._read_external_files(value.get("external_files", {})),

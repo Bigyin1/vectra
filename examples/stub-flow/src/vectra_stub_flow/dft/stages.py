@@ -4,35 +4,32 @@ from functools import cached_property
 from pathlib import Path
 
 from vectra.api.records import JSON
-from vectra.api.rtl import RtlPackage, RtlTarget, SourceList
+from vectra.api.rtl import RtlTarget, SourceList
+from vectra.api.runtime import OutputKind
 
 from ..be.packages import BackendResultPackage, NetlistPackage
-from ..packages import OutputKind
-from ..runtime import StageContext
-from .packages import DftOutput, DftRtlPackage, DftSimulationPackage, ScanTclPackage
+from ..common.stage import StubStage
+from ..hard_macro import DftInsertionRecipe, DftSimulationRecipe, ScanTclRecipe
+from .packages import DftOutput
 
 
-class DftInsertionStage(StageContext):
+class DftInsertionStage(StubStage):
     """Prepare RTL for synthesis with DFT inserted."""
 
-    parents = (RtlPackage,)
-    result = DftRtlPackage
+    recipe = DftInsertionRecipe
 
     @cached_property
     def rtl_sources(self) -> SourceList:
         """Resolve sources from the direct RTL input to insertion."""
-        rtl = self.upstream_package(RtlPackage)
-        return rtl.sources(
-            self._catalog, target=RtlTarget.SYNTH, exclude_macros=True, lockfile=self.lockfile
-        )
+        return self.primary_sources(target=RtlTarget.SYNTH, exclude_macros=True)
 
-    def _extra_input_metadata(self) -> dict[str, JSON]:
+    def input_metadata(self) -> dict[str, JSON]:
         return {"sources": [path.name for path in self.rtl_sources.files]}
 
     def run(self, directory: Path) -> dict[OutputKind, Path]:
         outputs: dict[OutputKind, Path] = {DftOutput.DFT_RTL: directory / "dft.sv"}
         sources = self.rtl_sources
-        return self._write_stub_outputs(
+        return self.write_outputs(
             outputs,
             rtl_sources=sources.files,
             tops=sources.tops,
@@ -42,11 +39,10 @@ class DftInsertionStage(StageContext):
         )
 
 
-class ScanTclStage(StageContext):
+class ScanTclStage(StubStage):
     """Generate scan Tcl from the synthesized netlist."""
 
-    parents = (NetlistPackage,)
-    result = ScanTclPackage
+    recipe = ScanTclRecipe
 
     @property
     def netlist(self) -> Path:
@@ -54,14 +50,13 @@ class ScanTclStage(StageContext):
 
     def run(self, directory: Path) -> dict[OutputKind, Path]:
         outputs: dict[OutputKind, Path] = {DftOutput.SCAN_TCL: directory / "scan.tcl"}
-        return self._write_stub_outputs(outputs, netlist=self.netlist)
+        return self.write_outputs(outputs, netlist=self.netlist)
 
 
-class DftSimulationStage(StageContext):
+class DftSimulationStage(StubStage):
     """Simulate DFT vectors on the routed netlist."""
 
-    parents = (BackendResultPackage,)
-    result = DftSimulationPackage
+    recipe = DftSimulationRecipe
 
     @property
     def netlist(self) -> Path:
@@ -73,6 +68,6 @@ class DftSimulationStage(StageContext):
 
     def run(self, directory: Path) -> dict[OutputKind, Path]:
         outputs: dict[OutputKind, Path] = {DftOutput.VECTORS: directory / "vectors.json"}
-        return self._write_stub_outputs(
+        return self.write_outputs(
             outputs, netlist=self.netlist, atpg_simulation_data=self.atpg_simulation_data
         )

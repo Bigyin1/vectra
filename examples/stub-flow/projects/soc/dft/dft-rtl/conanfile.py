@@ -1,8 +1,6 @@
-from vectra_stub_flow.packages import StageName
-from vectra_stub_flow.runtime import StageRecipe
+from vectra_stub_flow import HardMacro
 
 
-class Recipe(StageRecipe):
-    name = "demo.soc.dft.output"
-    stage = StageName.DFT_RTL
-    upstream = {StageName.RTL: StageName.RTL.ref("demo", "soc", version="1.0")}
+class Recipe(HardMacro.DftInsertionRecipe):
+    component = "demo-soc"
+    upstream = {HardMacro.Stage.RTL: "1.0"}
