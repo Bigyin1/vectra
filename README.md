@@ -34,7 +34,7 @@ The **primary package** serves as the component's descriptor. It identifies
 a release and declares which other components it depends on. In this example,
 the controller's RTL package plays that role.
 
-![Controller stages from RTL through synthesis to PnR, with an FPGA build and separate checks of RTL, netlist and layout.](docs/images/controller.svg)
+![Controller stages from RTL through DFT insertion and synthesis to PnR, with an FPGA build and separate checks of RTL, netlist and layout.](docs/images/controller.svg)
 
 The controller illustrates three kinds of **dependencies**.
 
@@ -57,7 +57,8 @@ combines placement, clock tree synthesis and routing to produce the layout.
 
 Any stage result can feed several branches. Each branch can have its own
 sequence of stages, tools and published artifacts. In the controller above,
-the same RTL feeds synthesis, an FPGA build and RTL verification. The
+the original RTL feeds design for test (DFT) insertion, an FPGA build and
+RTL verification. Synthesis uses the RTL with test logic added. The
 synthesized netlist feeds both PnR and netlist verification. Physical
 verification checks the layout produced by PnR.
 
@@ -86,11 +87,11 @@ repositories without changing their dependencies.
 The table shows three ways to organize the controller's main path. The
 first directory in each path is a Git checkout.
 
-| Layout | RTL | Synthesis | PnR |
-| --- | --- | --- | --- |
-| One shared repository | `controller/rtl/` | `controller/synth/` | `controller/pnr/` |
-| Some stages together | `rtl/` | `backend/synth/` | `backend/pnr/` |
-| One repository per stage | `rtl/` | `synth/` | `pnr/` |
+| Layout | RTL | DFT insertion | Synthesis | PnR |
+| --- | --- | --- | --- | --- |
+| One shared repository | `controller/rtl/` | `controller/dft/` | `controller/synth/` | `controller/pnr/` |
+| Some stages together | `rtl/` | `dft/` | `backend/synth/` | `backend/pnr/` |
+| One repository per stage | `rtl/` | `dft/` | `synth/` | `pnr/` |
 
 A repository can also contain recipes for different components. For packages
 that track Git sources, Vectra records the repository URL, commit and relative
