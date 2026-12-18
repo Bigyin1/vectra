@@ -29,6 +29,26 @@ A flow can also define a graph of stages. Each stage declares which earlier
 results it accepts and which output roles it provides. The project's recipe
 binds those inputs to versions.
 
+## Add a branch to a component
+
+Several stages can consume the same result and start separate branches.
+Each branch can span multiple stages with their own recipes and artifacts.
+For example, an FPGA flow can start from the same RTL as an ASIC flow,
+then synthesize for a target device, place and route the design and
+generate a bitstream.
+
+Declare the additional recipes in the primary's `stage_recipes()`. Each
+[stage recipe](api/recipes.md#stagerecipe) declares its accepted `inputs`,
+and the project selects versions in `upstream`. Keep `final_stage` set to
+the result consumers should select by default. A branch outside that
+result's [stage history](advanced/selection.md) can run and publish
+independently once its own inputs are available.
+
+In the [stub flow](stub-flow.md#a-components-package-chain), DFT simulation
+consumes the routed netlist and ATPG data. It can publish a separate result
+while PnR remains the final stage. A consumer that also needs the simulation
+result can [require its version explicitly](advanced/selection.md#choose-a-branch).
+
 ## Share stage inputs with development tools
 
 A flow can expose several commands for the same recipe. Each command creates

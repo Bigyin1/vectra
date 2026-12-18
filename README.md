@@ -34,7 +34,7 @@ The **primary package** serves as the component's descriptor. It identifies
 a release and declares which other components it depends on. In this example,
 the controller's RTL package plays that role.
 
-![Controller RTL receives three component dependencies. Tcl scripts feed synthesis and Python scripts feed PnR.](docs/images/controller.svg)
+![Controller stages from RTL through synthesis to PnR, with an FPGA build from RTL and verification of the synthesized netlist.](docs/images/controller.svg)
 
 The controller illustrates three kinds of **dependencies**.
 
@@ -50,10 +50,21 @@ The controller illustrates three kinds of **dependencies**.
   the Tcl scripts.
 
 A component can consist of just its primary package. For a multi-stage
-component, the flow designates a **final result** for consumers. Here the
-PnR stage combines placement, clock tree synthesis and routing to produce
-the final layout. A flow can also publish those steps separately or add
-a verification branch that produces a report.
+component, the flow designates a **final result** for consumers. Here PnR
+combines placement, clock tree synthesis and routing to produce the layout.
+
+### Branches within a component
+
+Any stage result can feed several branches. Each branch can have its own
+sequence of stages, tools and published artifacts. In the controller above,
+the same RTL feeds synthesis and an FPGA build that produces a bitstream.
+The synthesized netlist feeds both PnR and a verification stage that
+produces a report.
+
+The layout, bitstream and report belong to the same controller. By default,
+a project can select the layout as soon as PnR is available, even if the
+other [branches](docs/flow-design.md#add-a-branch-to-a-component) have
+yet to run.
 
 ## Run development tools at any stage
 
@@ -73,8 +84,8 @@ Each stage has its own `conanfile.py` and `conan.lock`, either at the root
 of a Git repository or in a subdirectory. You can group stages into
 repositories without changing their dependencies.
 
-All three layouts below build the same controller. The first directory in
-each path is a Git checkout.
+The table shows three ways to organize the controller's main path. The
+first directory in each path is a Git checkout.
 
 | Layout | RTL | Synthesis | PnR |
 | --- | --- | --- | --- |

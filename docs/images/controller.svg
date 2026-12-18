@@ -1,9 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="316" viewBox="0 0 960 316"
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="414" viewBox="0 0 960 414"
      role="img" aria-labelledby="title description">
   <title id="title">Controller stages and dependencies</title>
   <desc id="description">The controller's RTL primary depends on a bus interface, SRAM and a
     technology library. Synthesis takes RTL sources and private Tcl scripts. PnR takes
-    the synthesized netlist and private Python scripts.</desc>
+    the synthesized netlist and private Python scripts. Two other branches build an FPGA
+    bitstream from RTL and a verification report from the synthesized netlist.</desc>
   <style>
     svg {
       --paper: #fff; --text: #192b40; --muted: #465e75;
@@ -41,49 +42,64 @@
     </marker>
   </defs>
 
-  <rect width="960" height="316" fill="var(--paper)"/>
-  <rect class="frame" x="264" y="12" width="684" height="208" rx="14"/>
-  <text class="heading" x="606" y="52">Controller</text>
+  <rect width="960" height="414" fill="var(--paper)"/>
+  <rect class="frame" x="264" y="12" width="684" height="306" rx="14"/>
+  <text class="heading" x="606" y="48">Controller</text>
   <g class="stage">
-    <rect x="292" y="98" width="144" height="74" rx="9"/>
-    <rect x="534" y="98" width="144" height="74" rx="9"/>
-    <rect x="776" y="98" width="144" height="74" rx="9"/>
+    <rect x="292" y="70" width="144" height="74" rx="9"/>
+    <rect x="534" y="70" width="144" height="74" rx="9"/>
   </g>
-  <text class="heading" x="364" y="131">RTL</text>
-  <text class="note" x="364" y="152">Primary package</text>
-  <text class="heading" x="606" y="141">Synthesis</text>
-  <text class="heading" x="848" y="141">PnR</text>
+  <text class="heading" x="364" y="103">FPGA build</text>
+  <text class="note" x="364" y="124">Bitstream</text>
+  <text class="heading" x="606" y="103">Verification</text>
+  <text class="note" x="606" y="124">Report</text>
   <g class="links" stroke="var(--blue)" marker-end="url(#flow)">
-    <path d="M437 135H533"/>
-    <path d="M679 135H775"/>
-  </g>
-  <text class="note" x="485" y="123">Sources</text>
-  <text class="note" x="727" y="123">Netlist</text>
-
-  <text class="heading" x="110" y="30">Other components</text>
-  <g class="component">
-    <rect x="12" y="50" width="196" height="46" rx="8"/>
-    <rect x="12" y="112" width="196" height="46" rx="8"/>
-    <rect x="12" y="174" width="196" height="46" rx="8"/>
-  </g>
-  <text x="110" y="79">Bus interface</text>
-  <text x="110" y="141">SRAM</text>
-  <text x="110" y="203">Technology library</text>
-  <g class="links" stroke="var(--teal)" marker-end="url(#shared)">
-    <path d="M209 73H236V115H291"/>
-    <path d="M209 135H291"/>
-    <path d="M209 197H236V155H291"/>
+    <path d="M364 195V145"/>
+    <path d="M606 195V145"/>
   </g>
 
-  <text class="note" x="398" y="283">Private stage dependencies</text>
-  <g class="script">
-    <rect x="528" y="254" width="156" height="46" rx="8"/>
-    <rect x="770" y="254" width="156" height="46" rx="8"/>
-  </g>
-  <text x="606" y="283">Tcl scripts</text>
-  <text x="848" y="283">Python scripts</text>
-  <g class="links" stroke="var(--amber)" marker-end="url(#private)">
-    <path d="M606 253V173"/>
-    <path d="M848 253V173"/>
+  <g transform="translate(0 98)">
+    <g class="stage">
+      <rect x="292" y="98" width="144" height="74" rx="9"/>
+      <rect x="534" y="98" width="144" height="74" rx="9"/>
+      <rect x="776" y="98" width="144" height="74" rx="9"/>
+    </g>
+    <text class="heading" x="364" y="131">RTL</text>
+    <text class="note" x="364" y="152">Primary package</text>
+    <text class="heading" x="606" y="131">Synthesis</text>
+    <text class="note" x="606" y="152">Netlist</text>
+    <text class="heading" x="848" y="131">PnR</text>
+    <text class="note" x="848" y="152">Layout</text>
+    <g class="links" stroke="var(--blue)" marker-end="url(#flow)">
+      <path d="M437 135H533"/>
+      <path d="M679 135H775"/>
+    </g>
+
+    <text class="heading" x="110" y="30">Other components</text>
+    <g class="component">
+      <rect x="12" y="50" width="196" height="46" rx="8"/>
+      <rect x="12" y="112" width="196" height="46" rx="8"/>
+      <rect x="12" y="174" width="196" height="46" rx="8"/>
+    </g>
+    <text x="110" y="79">Bus interface</text>
+    <text x="110" y="141">SRAM</text>
+    <text x="110" y="203">Technology library</text>
+    <g class="links" stroke="var(--teal)" marker-end="url(#shared)">
+      <path d="M209 73H236V115H291"/>
+      <path d="M209 135H291"/>
+      <path d="M209 197H236V155H291"/>
+    </g>
+
+    <text class="note" x="398" y="283">Private stage dependencies</text>
+    <g class="script">
+      <rect x="528" y="254" width="156" height="46" rx="8"/>
+      <rect x="770" y="254" width="156" height="46" rx="8"/>
+    </g>
+    <text x="606" y="283">Tcl scripts</text>
+    <text x="848" y="283">Python scripts</text>
+    <g class="links" stroke="var(--amber)" marker-end="url(#private)">
+      <path d="M606 253V173"/>
+      <path d="M848 253V173"/>
+    </g>
   </g>
 </svg>
