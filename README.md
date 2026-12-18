@@ -135,62 +135,8 @@ or live on shared storage such as NFS.
 A stage uses `upstream` to select earlier results of the **same component**,
 such as the system's own synthesis netlist. It can also declare private
 dependencies such as tool scripts.
-See [where dependencies belong](docs/flow-design.md#where-dependencies-belong).
-
-## Pin a dependency's stage results with `vectra.lock`
-
-The controller team can change a synthesis script and run PnR again without
-changing the RTL. Both branches below start from the same controller release.
-
-```mermaid
----
-config: {layout: elk, flowchart: {curve: linear}, elk: {lineHops: arc}}
----
-flowchart LR
-    rtl["RTL 1.0"] --> a["Synthesis 2.1"] --> b["PnR 3.2"]
-    rtl --> c["Synthesis 2.2"] --> d["PnR 3.3"]
-```
-
-Each result records the exact inputs used to produce it. Selecting PnR 3.2
-also selects Synthesis 2.1. A system tool requesting the controller netlist
-gets that version even when Synthesis 2.2 is available.
-
-| File | Owner | What it pins |
-| --- | --- | --- |
-| `conan.lock` | Each recipe | Conan recipe revisions for its dependencies, including the controller RTL revision in the system's graph |
-| `vectra.lock` | The consuming component's primary recipe | The selected stage binaries for each dependency, tied to its exact primary revision and Conan package ID |
-
-Without a snapshot or an inherited selection, Vectra chooses the newest
-compatible final result that satisfies the consuming primary's
-`stage_constraints`. Suppose the system team runs `stage-lock` before
-PnR 3.3 is published. The command writes this optional `vectra.lock` beside
-the system's primary recipe (IDs shortened).
-
-```yaml
-version: 2
-components:
-  controller:
-    primary: controller/1.0#abc123
-    package_id: d01234
-    stages:
-      synth: controller-synth/2.1#abc456:d05678#ef01
-      pnr: controller-pnr/3.2#abc789:d09012#ef02
-```
-
-Commit the file to keep the system on PnR 3.2 after 3.3 appears.
-Publishing the system's primary package embeds the snapshot so downstream
-stages in other repositories inherit the same selections.
-
-- If a result was unavailable when locked, its entry is `null`. Run
-  `stage-lock --update` to fill gaps while preserving existing selections.
-- To move just the controller to PnR 3.3 and Synthesis 2.2, run
-  `stage-lock --refresh --component controller` once that branch is the
-  newest compatible one. The controller RTL revision, its package ID and
-  the other components stay fixed.
-
-To propagate a changed snapshot, publish a new revision of the system's
-primary package and update the downstream Conan locks.
-[More on stage selection](docs/advanced/selection.md)
+See [where dependencies belong](docs/flow-design.md#where-dependencies-belong)
+and [how to pin stage results](docs/advanced/selection.md#pin-stage-results-with-vectralock).
 
 ## Build a flow in Python
 

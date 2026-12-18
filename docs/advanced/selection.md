@@ -38,12 +38,58 @@ class SoC(HardMacro.PrimaryRecipe):
     stage_constraints = {"demo-cpu": {HardMacro.Stage.DFT_RTL: "1.1"}}
 ```
 
-Without a lock Vectra selects the newest compatible **final result** in
+Without a snapshot or an inherited selection, Vectra chooses the newest
+compatible **final result** that satisfies the primary's constraints in
 Conan version order. A newer unfinished branch cannot displace a ready
 result. An explicit stage also selects its predecessors. All inputs must agree
 on shared predecessors, the primary revision and its Conan package ID.
 Use consistent version numbering because some registries collapse equivalent
 spellings such as `1.0` and `1.0.0` in searches.
+
+## Pin stage results with `vectra.lock`
+
+Consider the controller in the [small SoC example](../../README.md#use-components-in-a-small-soc).
+The controller team can change a synthesis script and run PnR again without
+changing the RTL. Both branches below start from the same controller release.
+
+```mermaid
+---
+config: {layout: elk, flowchart: {curve: linear}, elk: {lineHops: arc}}
+---
+flowchart LR
+    rtl["RTL 1.0"] --> a["Synthesis 2.1"] --> b["PnR 3.2"]
+    rtl --> c["Synthesis 2.2"] --> d["PnR 3.3"]
+```
+
+Each result records the exact inputs used to produce it. Selecting PnR 3.2
+also selects Synthesis 2.1. A system tool requesting the controller netlist
+gets that version even when Synthesis 2.2 is available.
+
+| File | Owner | What it pins |
+| --- | --- | --- |
+| `conan.lock` | Each recipe | Conan recipe revisions for its dependencies, including the controller RTL revision in the system's graph |
+| `vectra.lock` | The consuming component's primary recipe | The selected stage binaries for each dependency, tied to its exact primary revision and Conan package ID |
+
+Suppose the SoC team runs `stage-lock` before PnR 3.3 is published.
+The command writes `vectra.lock` beside the SoC's primary recipe.
+The example uses shortened IDs.
+
+```yaml
+version: 2
+components:
+  controller:
+    primary: controller/1.0#abc123
+    package_id: d01234
+    stages:
+      synth: controller-synth/2.1#abc456:d05678#ef01
+      pnr: controller-pnr/3.2#abc789:d09012#ef02
+```
+
+Commit the snapshot to keep the SoC on PnR 3.2 after 3.3 appears.
+To adopt PnR 3.3 and Synthesis 2.2 together, run
+`stage-lock --refresh --component controller` once 3.3 is the newest
+compatible result. The controller RTL revision, its package ID and the
+other components stay fixed.
 
 ### Partial snapshots
 
@@ -83,10 +129,6 @@ primary revision and update the consuming Conan locks to propagate changes.
 | `stage-lock --update` | Fill compatible `null` entries while preserving all existing pins. |
 | `stage-lock --refresh` | Recompute all selections under the current primary constraints. |
 | `stage-lock --refresh --component demo-cpu` | Select the newest compatible final result and its history for one component. |
-
-Use `stage-lock --update` to complete a branch and `stage-lock --refresh --component demo-cpu`
-to select a newer final result and its history. If the newer result requires
-different intermediate versions, only a refresh can change them.
 
 Run these commands against the primary using `--recipe FILE`. Only that recipe
 owns `vectra.lock`, located beside its `conanfile.py`. The optional `--config`
