@@ -5,7 +5,7 @@
 ## Essentials
 
 - [How a flow works](flow-design.md) — choose a recipe and decide where to declare dependencies.
-- [Follow an SoC through the flow](stub-flow.md) — trace CPU, SRAM and technology views from simulation to routing.
+- [Follow an SoC through the flow](stub-flow.md) — see how several tools use results from the same dependencies.
 - [Everyday commands](cli.md) — lock dependencies, inspect the graph and use local checkouts.
 - [Project settings](configuration.md) — configure `vectra.yaml` and logging.
 
@@ -27,6 +27,13 @@
 [Build a flow](advanced/README.md) with reusable [CLI commands](advanced/cli.md),
 [stage recipes](advanced/stages.md) and [implementation selection](advanced/selection.md).
 See [how stages use other components](advanced/component-inputs.md) or [run the SoC example](advanced/stub-run.md).
+
+## Python API
+
+[Browse the API reference](api/README.md) by task or module.
+Start with [recipes](api/recipes.md) to declare a package,
+[contexts](api/runtime.md) to run a tool, or [the catalog](api/catalog.md)
+to read published results.
 
 ## Project internals
 

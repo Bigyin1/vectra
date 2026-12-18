@@ -30,9 +30,9 @@ classDiagram
 ```
 
 `HardMacro` is a Python namespace. The [SoC primary](../../examples/stub-flow/projects/soc/rtl/conanfile.py)
-inherits `HardMacro.PrimaryRecipe`. Its [routing recipe](../../examples/stub-flow/projects/soc/backend/route/conanfile.py)
+inherits `HardMacro.PrimaryRecipe`. Its [implementation recipe](../../examples/stub-flow/projects/soc/backend/route/conanfile.py)
 inherits `HardMacro.RouteRecipe`. The [flow](../../examples/stub-flow/src/vectra_stub_flow/hard_macro/recipes.py)
-declares which inputs Route accepts. The project selects their versions.
+declares which inputs the implementation stage accepts. The project selects their versions.
 
 ## Tool contexts
 
@@ -90,13 +90,13 @@ classDiagram
     StagePackage <|-- DftRtlPackage
 ```
 
-In the [SoC routing example](component-inputs.md), `CompiledMemoryPackage`
+In the [SoC implementation example](component-inputs.md), `CompiledMemoryPackage`
 exposes GDS from an SRAM primary. `BackendResultPackage` exposes GDS from
-CPU Route. The stage can read `package.gds` from either wrapper.
+the CPU implementation. The stage can read `package.gds` from either wrapper.
 
-## How Route connects the classes
+## How the implementation stage connects the classes
 
-The [Route implementation](../../examples/stub-flow/src/vectra_stub_flow/be/stages.py)
+The [PnR stage](../../examples/stub-flow/src/vectra_stub_flow/be/stages.py)
 sets `RouteStage.recipe` to `RouteRecipe`. That recipe names two required input
 types and one result type. `BackendResultPackage.stage` supplies the stage key.
 
@@ -118,7 +118,8 @@ netlist, Liberty, LEF or GDS. See the [stage guide](stages.md) for the API.
 
 ## Selecting a dependency implementation
 
-When SoC Route requests the CPU result, its context uses a [`StagePlan`](../../src/vectra/api/stages/selection.py).
+When the SoC implementation stage requests the CPU result, its context
+uses a [`StagePlan`](../api/stages.md#stageplan).
 Each `ComponentStages` instance describes the possible stages of one dependency.
 
 ```mermaid

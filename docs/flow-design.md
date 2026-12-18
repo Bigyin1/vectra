@@ -8,58 +8,36 @@ Teams can keep their recipes together or in separate repositories.
 
 ## Components and stages
 
-A **component** has one **primary package** that identifies its release and
-declares shared dependencies. A **stage** consumes earlier results from that
-component and can publish its own versioned result. The flow defines which stages
-exist and which earlier results they accept.
+The **primary** role belongs to the package that identifies a component
+release and declares shared dependencies. A flow chooses the name of the
+stage producing it, such as RTL generation or model compilation.
+The primary can be the only package. For example, a verification team can
+publish a set of test vectors that other tools consume directly.
 
-Consider the [example SoC recipe](../examples/stub-flow/projects/soc/rtl/conanfile.py).
-It declares the CPU, soft IP, memories and technology library once.
-
-```python
-from vectra_stub_flow import HardMacro
-
-
-class Recipe(HardMacro.PrimaryRecipe):
-    name = "demo-soc"
-    version = "1.0"
-    requires_packages = (
-        "demo-cpu/1.0",
-        "stdlib/1.0",
-        "irq-router/1.0",
-        "sram-256x32/1.0",
-        "sram-512x64/1.0",
-        "techlib/1.0",
-    )
-```
-
-Each tool asks for the views it needs from the same graph.
-
-| SoC operation | CPU hard macro | Compiled SRAM | Technology library |
-| --- | --- | --- | --- |
-| Simulation | CPU RTL | Memory model | Cell models |
-| Synthesis | Liberty and LEF from CPU Route | Liberty and LEF | Liberty and LEF |
-| Routing | Same CPU Route result, including GDS | Liberty, LEF and GDS | Liberty, LEF and GDS |
-
-The CPU can have multiple Route results for one RTL release. Vectra
-[selects a compatible implementation](advanced/selection.md) and checks its
-history against the CPU revision and Conan package ID. Each SRAM supplies its
-physical views from its primary, so the SoC can use it without a routing stage
-for that memory. Soft IP contributes RTL directly.
+A flow can also define a graph of stages. Each stage declares which earlier
+results it accepts and which output roles it provides. The project's recipe
+binds those inputs to versions. A tool that only needs to inspect a result
+can use the same inputs without publishing another package.
 
 ## Where dependencies belong
 
-- **Shared components** go in the primary's `requires_packages`, as above.
-- **Earlier results of this component** go in a stage recipe's `upstream`.
-  For example, [SoC Route](../examples/stub-flow/projects/soc/backend/route/conanfile.py)
-  consumes SoC synthesis and scan Tcl. It inherits the SoC dependencies.
-- **Private inputs** such as scripts used by the backend go in that stage's
-  `requires_packages`.
+The location of a requirement determines who sees it.
 
-SoC Route reads its own netlist through `upstream_package(NetlistPackage)`.
-It gets the CPU layout through `dependencies(BackendResultPackage)`.
-See [how stages use other components](advanced/component-inputs.md) for
-both calls and how to reuse those packages in local tools.
+| Input | Declare it in | Access it from a tool |
+| --- | --- | --- |
+| Another component shared across stages | Primary recipe's `requires_packages` | `context.dependencies(PackageType)` for a matching typed result |
+| An earlier result of the same component | Stage recipe's `upstream` | `context.upstream_package(PackageType)` |
+| A private dependency such as a tool script | Stage recipe's `requires_packages` | `context.stage_dependencies` |
+
+For example, consider the implementation stage of a system that includes
+a controller. Its own synthesis netlist comes from `upstream`. The controller
+layout comes from a dependency declared on the system primary. A PnR script
+used only by this stage belongs to its private inputs.
+
+The [SoC example](stub-flow.md#soc-dependencies) follows these three kinds
+of inputs through a concrete project. See [using other components](advanced/component-inputs.md)
+for the Python calls and [selection](advanced/selection.md) for how a tool
+gets the netlist that produced a specific layout.
 
 ## Choose a recipe
 

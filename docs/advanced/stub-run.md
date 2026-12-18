@@ -25,6 +25,8 @@ run, this is the only step you need.
 | `vectra-stub-be` | `lock`, `tree`, `synth`, `route`, `lint` |
 | `vectra-stub-workspace` | `open`, `add`, `list`, `remove`, `init` |
 
+The backend command `route` runs the example implementation stage (PnR).
+
 For a manual run, follow [environment setup](../rtl/README.md#prepare-the-environment)
 and configure a Conan remote for the example. Work in a checkout with a
 reachable Git upstream. The paths below start at the Vectra repository root.
@@ -71,7 +73,7 @@ vectra-stub-be --conan-home path/to/conan-home synth \
 ```
 
 Add `--publish` to publish a stage result for downstream consumers. Use this
-flag for each DFT and backend stage when publishing the CPU and SoC routes.
+flag for each DFT and backend stage when publishing the CPU and SoC implementations.
 Both modes resolve inputs through the stage's `conan.lock` and check that
 the tool returned all required output roles. Packaged outputs must exist as
 regular files. For shared-storage outputs, the CLI checks the absolute path

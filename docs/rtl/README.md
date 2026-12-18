@@ -1,6 +1,6 @@
 # RTL quickstart
 
-[Documentation](../README.md) · [SoC flow](../flow-design.md)
+[Documentation](../README.md) · [Flow concepts](../flow-design.md) · [RTL API](../api/rtl.md)
 
 This example runs the RTL part of the [stub flow](../stub-flow.md) in
 isolation. It needs no published dependencies, downstream stages or

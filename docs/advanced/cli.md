@@ -1,6 +1,6 @@
 # Building a flow CLI
 
-[Flow development](README.md) · [Command reference](../cli.md)
+[Flow development](README.md) · [Command reference](../cli.md) · [Python helpers](../api/tools.md#cli-registration)
 
 Install `vectra[cli]` in the flow environment. Register only the commands
 your flow uses. This example includes an initialization hook, a simulation

@@ -28,7 +28,7 @@ class Manifest(StagePackage):
     required_outputs = frozenset({Files.SOURCES})
 
 
-class PrimaryRecipe(RtlRecipe):
+class DesignRecipe(RtlRecipe):
     final_stage = Manifest.stage
 
     @classmethod
@@ -37,7 +37,8 @@ class PrimaryRecipe(RtlRecipe):
 
 
 class ManifestRecipe(StageRecipe):
-    inputs = (PrimaryRecipe,)
+    primary_stage = "rtl"
+    inputs = (DesignRecipe,)
     result = Manifest
 
 
@@ -52,11 +53,11 @@ class ManifestStage(StageContext):
 ```
 
 The project inherits `ManifestRecipe` and supplies `component` and
-`upstream = {"primary": "1.0"}`. Each entry in `inputs` is required. Use
+`upstream = {"rtl": "1.0"}`. Each entry in `inputs` is required. Use
 `one_of` to let a project choose exactly one input for a slot. The
 [stub flow](../../examples/stub-flow/src/vectra_stub_flow/hard_macro/recipes.py) uses
 `inputs = (one_of(PrimaryRecipe, DftInsertionRecipe),)` for synthesis and
-`inputs = (SynthesisRecipe, ScanTclRecipe)` for Route.
+`inputs = (SynthesisRecipe, ScanTclRecipe)` for the implementation stage.
 
 Use `self.upstream_package(NetlistPackage)` for a typed predecessor,
 `self.upstream_package(Record)` for a generic primary, and
@@ -86,10 +87,11 @@ Hard macros and compiled memories declare one logical top across synthesis,
 FPGA and verification targets in `sources.yaml`.
 
 Each typed recipe takes its stage key from `result.stage`. Declare it once on
-the package wrapper. Set `primary_stage` on the shared recipe base. The
-default primary key is `"primary"`. The stub uses `HardMacro.Stage.RTL`.
+the package wrapper. The primary role identifies the package that owns the
+component release. Set `primary_stage` to the input key for that package on
+the shared recipe base. The stub uses `HardMacro.Stage.RTL`.
 In `conanfile.py`, declare the version of every input that the stage consumes.
-Route needs both versions even though Scan Tcl already depends on Synth.
+The implementation stage needs both versions even though Scan Tcl already depends on Synth.
 
 ```python
 from vectra_stub_flow import HardMacro
@@ -116,7 +118,7 @@ are available in `recipe.upstream_refs`.
 
 Other components enter through their primary packages in `requires_packages`.
 During graph resolution, Vectra checks ownership and stage identities before
-downloading artifacts. For Route, the direct Synth and the Synth used by Scan
+downloading artifacts. For PnR, the direct Synth and the Synth used by Scan
 Tcl must agree. Published results record the exact primary revision, its
 Conan package ID and the binary references of earlier stages. In a workspace,
 Vectra checks the declared input relationships. It cannot verify the freshness

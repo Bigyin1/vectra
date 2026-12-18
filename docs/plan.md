@@ -35,7 +35,7 @@ flowchart LR
 | Part | Responsibility |
 | --- | --- |
 | [Flow implementation](../examples/stub-flow/src/vectra_stub_flow/) | Owns the stage graph, CLI, EDA tool calls, output roles, and typed package wrappers. |
-| [Vectra API](../src/vectra/api/) | Reads recipes, resolves stage inputs, assembles RTL source lists, publishes outputs, and finds results of a component release. |
+| [Vectra API](api/README.md) | Reads recipes, resolves stage inputs, assembles RTL source lists, publishes outputs, and finds results of a component release. |
 | [Conan adapter](../src/vectra/_internal/conan/) | Uses Conan for graph resolution, lockfiles, recipes, binaries, editable workspaces, and registry operations. |
 | [Test support](../src/vectra/testing/) | Starts a disposable Conan registry and creates independent clients. |
 

@@ -7,19 +7,9 @@ Start with a tool that consumes resolved inputs. For RTL, call
 include directories, libraries and defines to your tool. Add a stage when
 another tool or team needs a versioned result.
 
-## Public API
-
-Follow the [class diagrams](object-model.md) from a project recipe to the tool
-that runs it and the package a downstream stage reads.
-
-| Module | Responsibility |
-| --- | --- |
-| `vectra.api.catalog` | Load a recipe or retrieve a published package by reference. |
-| `vectra.api.recipes` | Declare primary packages, direct inputs and alternative stages with `one_of`. |
-| `vectra.api.runtime` | Access typed dependencies, run tools and validate outputs. |
-| `vectra.api.stages` | Select a compatible implementation and freeze its history. |
-| `vectra.api.rtl` and `vectra.api.slang` | Prepare RTL inputs and run explicit compilation checks. |
-| `vectra.tools.cli` | Register [reusable Typer commands](cli.md). |
+See the [Python API reference](../api/README.md) for classes, functions and
+return values. The [class diagrams](object-model.md) show how the objects
+connect in a working flow.
 
 ## Choose the next step
 

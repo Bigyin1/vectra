@@ -18,13 +18,13 @@ For example, `context.stage_plan.components["demo-cpu"].graph` shows the
 possible direct inputs of each CPU stage.
 The selected history contains only the alternatives actually consumed.
 A flow that builds a graph outside its recipes can supply direct edges to
-`ComponentStages(graph=...)` and pass the resulting `StagePlan` to the CLI.
+[`ComponentStages`](../api/stages.md#componentstages) and pass the resulting `StagePlan` to the CLI.
 
 ## Choose an implementation
 
 Only the consuming primary declares version constraints in its `conanfile.py`.
 For example, the SoC can require a particular CPU DFT result while leaving
-synthesis and routing open.
+synthesis and implementation open.
 
 ```python
 from vectra_stub_flow import HardMacro
@@ -33,7 +33,7 @@ from vectra_stub_flow import HardMacro
 class SoC(HardMacro.PrimaryRecipe):
     name = "demo-soc"
     version = "1.0"
-    requires_packages = ("demo-cpu/1.0", "sram-256x32/1.0", "techlib/1.0")
+    requires_packages = ("demo-cpu/1.0",)
     stage_constraints = {"demo-cpu": {HardMacro.Stage.DFT_RTL: "1.1"}}
 ```
 

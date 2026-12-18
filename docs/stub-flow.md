@@ -1,4 +1,4 @@
-# Example SoC with CPU, SRAM and technology views
+# Example flow for a system on chip
 
 [Documentation](README.md) · [Run the example](advanced/stub-run.md) · [Flow source](../examples/stub-flow/src/vectra_stub_flow)
 
@@ -31,13 +31,13 @@ config:
 flowchart LR
     stdlib["stdlib<br/>Soft IP"]
     irq["irq-router<br/>Soft IP"]
-    cpu_rtl["CPU<br/>Primary RTL package"]
-    cpu_be["CPU<br/>Backend result"]
+    cpu_rtl["CPU<br/>RTL package"]
+    cpu_be["CPU<br/>Implementation"]
     tech["Technology library<br/>RTL, Liberty, LEF, GDS"]
-    memory["SRAM 256×32 and 512×64<br/>Two primary packages"]
-    soc_rtl["SoC<br/>Primary RTL package"]
+    memory["SRAM 256×32 and 512×64<br/>Two model packages"]
+    soc_rtl["SoC<br/>RTL package"]
     soc_synth["SoC synthesis"]
-    soc_route["SoC routing"]
+    soc_route["SoC implementation"]
     scripts["Shared Tcl scripts"]
 
     stdlib --> cpu_rtl
@@ -60,7 +60,7 @@ flowchart LR
 
 Solid arrows show shared dependencies and stage inputs. Dotted arrows show
 the physical views requested by the SoC stages. The CPU supplies
-those views through Route. SRAM supplies them directly. Each memory pins
+those views through its implementation stage. SRAM supplies them directly. Each memory pins
 the technology revision used to compile it.
 
 ## A component's package chain
@@ -70,8 +70,9 @@ Their [RTL recipes](../examples/stub-flow/projects/cpu/rtl/conanfile.py)
 inherit from `HardMacro.PrimaryRecipe`. Each downstream recipe uses the
 same namespace for its base class and its `HardMacro.Stage` input keys.
 
-The nodes show stage commands and their published results. The
-[Route recipe](../examples/stub-flow/projects/cpu/backend/route-alt/conanfile.py)
+The nodes show stages and their published results. The implementation stage
+uses the CLI command and package key `route` in this example. Its
+[recipe](../examples/stub-flow/projects/cpu/backend/route-alt/conanfile.py)
 specifies both the synthesis netlist version and the scan Tcl version.
 DFT simulation uses the routed netlist and the ATPG simulation data from the
 backend result. The dotted path skips DFT insertion. Each synthesis
@@ -91,7 +92,7 @@ flowchart TD
     dft_rtl["DFT · dft-rtl<br/>dft.sv"]
     synth["BE · synth<br/>netlist.v"]
     scan["DFT · scan-tcl<br/>scan.tcl"]
-    route["BE · route<br/>GDS, Liberty, LEF<br/>routed.v and ATPG data"]
+    route["BE · PnR<br/>GDS, Liberty, LEF<br/>routed.v and ATPG data"]
     sim["DFT · dft-sim<br/>vectors.json"]
 
     rtl --> dft_rtl --> synth --> scan --> route --> sim
@@ -106,8 +107,8 @@ flowchart TD
     class synth,route beStage
 ```
 
-Route is the final result used by consumers. DFT simulation can produce a
-separate verification result without changing which Route the SoC selects.
+The implementation is the final result used by consumers. DFT simulation can produce a
+separate verification result without changing the implementation selected by the SoC.
 
 ## CPU implementations
 
@@ -115,7 +116,7 @@ The example has three branches from the same CPU RTL. Publish the recipes in
 each row from left to right, creating and committing the `conan.lock` beside
 each recipe first. Use the same CLI stage names for the `-alt` and `-rtl` directories.
 
-| Branch | DFT insertion | Synthesis | Scan Tcl | Route |
+| Branch | DFT insertion | Synthesis | Scan Tcl | Implementation |
 | --- | --- | --- | --- | --- |
 | Original | `dft/dft-rtl` 1.0 | `backend/synth` 1.0 | `dft/scan-tcl` 1.0 | `backend/route` 1.0 |
 | Alternative | `dft/dft-rtl-alt` 1.1 | `backend/synth-alt` 2.1 | `dft/scan-tcl-alt` 1.2 | `backend/route-alt` 3.2 |
@@ -132,18 +133,18 @@ config:
 ---
 flowchart LR
     cpu["CPU RTL 1.0"] --> a["DFT 1.0"] --> b["Synth 1.0"]
-    b --> c["Scan 1.0"] --> d["Route 1.0"]
+    b --> c["Scan 1.0"] --> d["PnR 1.0"]
     b --> d
     cpu --> e["DFT 1.1"] --> f["Synth 2.1"]
-    f --> g["Scan 1.2"] --> h["Route 3.2"]
+    f --> g["Scan 1.2"] --> h["PnR 3.2"]
     f --> h
-    cpu --> i["Synth 4.0"] --> j["Scan 4.0"] --> k["Route 4.0"]
+    cpu --> i["Synth 4.0"] --> j["Scan 4.0"] --> k["PnR 4.0"]
     i --> k
 ```
 
 From the SoC RTL checkout, run `vectra-stub-rtl stages demo-cpu` to see the
 branches. With all three published and no lock or constraints, the flow
-selects Route 4.0. Its [synthesis recipe](../examples/stub-flow/projects/cpu/backend/synth-rtl/conanfile.py)
+selects implementation 4.0. Its [synthesis recipe](../examples/stub-flow/projects/cpu/backend/synth-rtl/conanfile.py)
 takes the primary RTL directly and collects its synthesis sources. To use the first
 branch, add this attribute to the SoC RTL recipe.
 
@@ -160,9 +161,9 @@ Commit `vectra.lock` alongside the primary recipe and publish it. The backend
 reads the snapshot from that primary revision through its own upstream graph.
 Ordinary RTL simulation and lint skip branch selection.
 
-The flow derives the CPU branch from the inputs of Route. DFT simulation
-runs after Route and is outside this selection. If Route has not been
-published, the snapshot contains `route: null`. Use `stage-lock --update`
+The flow derives the CPU branch from the inputs to PnR. DFT simulation
+runs after PnR and is outside this selection. If the implementation is still
+pending, the snapshot contains `route: null`. Use `stage-lock --update`
 when it becomes available. To switch branches, adjust the primary constraints
 and run `stage-lock --refresh --component demo-cpu`. Republish the SoC primary
 and update the upstream Conan locks before publishing new SoC stage results.
@@ -180,10 +181,10 @@ inspect inputs or run a stage. Each tool extends
 adds Tcl scripts, physical inputs and JSON receipts to Vectra's
 [`StageContext`](advanced/stages.md).
 
-[Synthesis and routing](../examples/stub-flow/src/vectra_stub_flow/be/stages.py)
+[Synthesis and PnR](../examples/stub-flow/src/vectra_stub_flow/be/stages.py)
 each resolve [PhysicalInputs](../examples/stub-flow/src/vectra_stub_flow/components/physical.py)
 once using the exact RTL revision selected by `upstream`. Both pass Liberty
-and LEF files from macros and technology libraries to their tools. Only Route
+and LEF files from macros and technology libraries to their tools. Only PnR
 passes GDS files. The SoC backend recipes declare shared Tcl scripts as a private
 dependency. The DFT stages use their upstream results without resolving
 physical views.
