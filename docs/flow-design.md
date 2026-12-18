@@ -2,9 +2,20 @@
 
 [Documentation](README.md) · [Example SoC](stub-flow.md#soc-dependencies)
 
-A **flow** is a Python application that runs hardware tools. Vectra resolves
-the packages those tools consume and publishes their results through Conan.
-Teams can keep their recipes together or in separate repositories.
+A **flow** is a Python application that defines the stages of a hardware
+design project and implements the transformation at each stage. Vectra
+connects those stages using the dependencies declared in their recipes.
+
+Consider a synthesis stage that produces a netlist.
+
+1. Vectra resolves the recipe's dependencies. The [stage context](api/runtime.md#stagecontext)
+   gives the tool access to RTL sources, libraries and synthesis scripts.
+2. The flow's [`run()` method](advanced/stages.md) selects the files, invokes
+   the synthesizer with the project's constraints and returns the netlist
+   path under its declared output role.
+3. Vectra validates the output paths. If publication was requested, Vectra
+   publishes a versioned Conan package with the artifacts or their paths on
+   shared storage. A later stage can request the netlist by its role.
 
 ## Components and stages
 

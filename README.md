@@ -1,13 +1,20 @@
 # Vectra
 
-Vectra is a Python library for building hardware design flows across Git
-repositories. It uses Conan to resolve dependencies and publish versioned
-packages. Your flow defines the tools, the stages that connect them and the
-files each stage produces.
+Vectra is a Python library for building hardware design flows.
 
-A team can use Vectra to prepare inputs for one simulator or to coordinate
-several teams working on the same design. The same project can run against
-published dependencies in CI and local checkouts during development.
+**Vectra manages the flow of data between stages.** It builds a dependency
+graph from your recipes and gives every stage a consistent way to retrieve
+source files, tool scripts and results from earlier stages. On publication,
+Vectra uses Conan to store versioned artifacts or record their locations
+on shared storage.
+
+**Your flow defines how each stage turns its inputs into artifacts.** For
+example, Vectra supplies the RTL sources and libraries for synthesis. Your
+flow chooses the synthesis tool, applies constraints, runs the tool and
+identifies the resulting netlist for Vectra to publish.
+
+The same flow can use published dependencies in CI and local Git checkouts
+during development, whether the recipes live in one repository or several.
 
 [How a flow works](docs/flow-design.md) · [RTL quickstart](docs/rtl/README.md) · [Python API](docs/api/README.md) · [All guides](docs/README.md)
 
