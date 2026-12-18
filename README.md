@@ -44,6 +44,28 @@ provides the **final result** for consumers. Here the final result is the
 PnR package. A verification stage can use that package and publish a report
 without making the report a prerequisite for using the layout.
 
+## Choose where the recipes live
+
+Recipes define the stage graph through package references. Each stage has
+its own `conanfile.py` and `conan.lock`, either at the root of a Git
+repository or in a subdirectory. You can group stages into repositories
+without changing their dependencies.
+
+All three layouts below build the same controller. The first directory in
+each path is a Git checkout.
+
+| Layout | RTL | Synthesis | PnR |
+| --- | --- | --- | --- |
+| One shared repository | `controller/rtl/` | `controller/synth/` | `controller/pnr/` |
+| Some stages together | `rtl/` | `backend/synth/` | `backend/pnr/` |
+| One repository per stage | `rtl/` | `synth/` | `pnr/` |
+
+A repository can also contain recipes for different components. For packages
+that track Git sources, Vectra records the repository URL, commit and relative
+recipe directory. By default, [`workspace open`](docs/cli.md#workspace-commands)
+reuses a checkout for the same URL and commit. It registers only the requested
+recipe as editable.
+
 ## Use the whole component as one dependency
 
 The system's primary recipe declares a single dependency on the controller
@@ -80,10 +102,10 @@ Simulation can start as soon as the controller RTL is available. System
 PnR later reads LEF and GDS from the controller's PnR package. Tools receive
 paths whether the files came from Conan or live on shared storage such as NFS.
 
-Each published stage has its own `conanfile.py`. Its `upstream` entries
-select earlier results of the **same component**, such as the system's own
-synthesis netlist. A stage can also declare private dependencies such as
-tool scripts. See [where dependencies belong](docs/flow-design.md#where-dependencies-belong).
+A stage uses `upstream` to select earlier results of the **same component**,
+such as the system's own synthesis netlist. It can also declare private
+dependencies such as tool scripts.
+See [where dependencies belong](docs/flow-design.md#where-dependencies-belong).
 
 ## Pin a dependency's stage results with `vectra.lock`
 

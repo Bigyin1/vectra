@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from enum import Enum
 from pathlib import Path
 
-from tests.fixture_git import git_commit
+from tests.fixture_git import commit_lockfile
 from tests.fixture_publication import create_lockfile
 from tests.graph_helpers import Graph
 from vectra._internal.publication import PackageInput
@@ -122,5 +122,5 @@ def locked_recipe(catalog: Catalog, path: Path, *, commit: bool = False) -> Pack
     lockfile = recipe.lockfile
     create_lockfile(catalog, lockfile.parent)
     if commit:
-        git_commit(lockfile.parent, {lockfile.name: lockfile.read_bytes()}, push=True)
+        commit_lockfile(lockfile)
     return recipe

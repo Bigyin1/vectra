@@ -19,7 +19,14 @@ from typer import Typer
 from typer.testing import CliRunner
 
 from tests.fixture_catalog import FIXTURE_RECIPE
-from tests.fixture_git import git_commit, git_repository, git_upstream, write_files
+from tests.fixture_git import (
+    commit_lockfile,
+    git_commit,
+    git_repository,
+    git_root,
+    git_upstream,
+    write_files,
+)
 from tests.fixture_publication import publish, registry_refs
 from tests.helpers import locked_recipe, resolve_published, write_rtl_recipe
 from tests.operation_trace import trace_operations
@@ -243,7 +250,7 @@ def _publish_route(
     for team, command, path in route:
         home = server.configure(sandbox.root / f"{component}-{command}")
         recipe = sandbox.projects / component / path
-        _commit_stage_lock(apps[team], home, recipe, team)
+        _commit_stage_lock(apps[team], home, recipe)
         flags = () if team == "rtl" else ("--publish",)
         if flags and component == "soc":
             _check_local_stage(apps[team], home, command, recipe)
@@ -312,12 +319,10 @@ def _check_incomplete_result(app: Typer, home: Path, recipe: Path) -> None:
             assert not any(args[0] == "export-pkg" for args in trace.commands)
 
 
-def _commit_stage_lock(app: Typer, home: Path, recipe: Path, team: str) -> None:
+def _commit_stage_lock(app: Typer, home: Path, recipe: Path) -> None:
     result = CliRunner().invoke(app, ["--conan-home", str(home), "lock", str(recipe)])
     assert result.exit_code == 0, (result.output, result.exception)
-    lockfile = recipe.with_name("conan.lock")
-    checkout = recipe.parent if team == "rtl" else recipe.parent.parent
-    git_commit(checkout, {str(lockfile.relative_to(checkout)): lockfile.read_bytes()}, push=True)
+    commit_lockfile(recipe.with_name("conan.lock"))
 
 
 @pytest.mark.parametrize("initialized", [False, True], ids=["fresh-home", "cache-without-profile"])
@@ -1635,7 +1640,7 @@ def _publish_alternative(apps: dict[str, Typer], projects: Path, home: Path) -> 
         ("be", "route", "backend/route-alt"),
     ):
         recipe = projects / "cpu" / folder / "conanfile.py"
-        _commit_stage_lock(apps[team], home, recipe, team)
+        _commit_stage_lock(apps[team], home, recipe)
         _call(apps[team], home, command, recipe, "--publish")
 
 
@@ -1744,15 +1749,34 @@ def _check_partial_publication(app: Typer, recipe: Path, home: Path) -> None:
 
 
 @pytest.mark.conan_remote
+@pytest.mark.parametrize(
+    "repositories",
+    [
+        pytest.param(("stdlib/rtl", "cpu/rtl", "cpu/backend", "cpu/dft"), id="grouped-by-team"),
+        pytest.param(
+            (
+                "stdlib/rtl",
+                "cpu/rtl",
+                "cpu/dft/dft-rtl",
+                "cpu/backend/synth-rtl",
+                "cpu/dft/scan-tcl-rtl",
+                "cpu/backend/route-rtl",
+            ),
+            id="one-per-stage",
+        ),
+        pytest.param((".",), id="shared-repository"),
+    ],
+)
 def test_direct_synthesis_chooses_rtl_without_pinning_dft(
-    stub_clis: dict[str, Typer], conan_server: LocalServer, tmp_path: Path
+    stub_clis: dict[str, Typer],
+    conan_server: LocalServer,
+    tmp_path: Path,
+    repositories: tuple[str, ...],
 ) -> None:
     from vectra.api.recipes import RtlRecipe
 
     env = Sandbox(conan_server, tmp_path / "direct")
-    projects = env.load_projects(
-        _EXAMPLE / "projects", repositories=("stdlib/rtl", "cpu/rtl", "cpu/backend", "cpu/dft")
-    )
+    projects = env.load_projects(_EXAMPLE / "projects", repositories=repositories)
     home = conan_server.configure(tmp_path / "tools")
     catalog = Catalog(home)
     for project in ("stdlib", "cpu"):
@@ -1760,7 +1784,7 @@ def test_direct_synthesis_chooses_rtl_without_pinning_dft(
         locked_recipe(catalog, path, commit=True).publish(catalog)
     cpu = projects / "cpu"
     dft = cpu / "dft/dft-rtl/conanfile.py"
-    _commit_stage_lock(stub_clis["dft"], home, dft, "dft")
+    _commit_stage_lock(stub_clis["dft"], home, dft)
     _call(stub_clis["dft"], home, "dft-rtl", dft, "--publish")
 
     board = write_rtl_recipe(
@@ -1775,8 +1799,18 @@ def test_direct_synthesis_chooses_rtl_without_pinning_dft(
     _publish_direct_route(stub_clis, home, cpu)
     plan.freeze(catalog, update=True).save(owner.stage_lockfile)
     _check_direct_history(RtlContext(env.new_catalog(), owner))
-    _check_rtl_dependency_cache(RtlContext(env.new_catalog(), owner))
+    _check_rtl_dependency_cache(RtlContext(env.new_catalog(), owner), cpu / "rtl")
     _check_direct_constraints(RtlContext(env.new_catalog(), owner))
+    _check_route_workspace(env.workspace(), cpu / "backend/route-rtl")
+
+
+def _check_route_workspace(workspace: Workspace, original: Path) -> None:
+    ref = Ref("demo-cpu-route/4.0")
+    opened = workspace.open(ref)
+    assert workspace.members == {ref: opened}
+    assert opened.relative_to(git_root(opened)) == original.relative_to(git_root(original))
+    for name in ("conanfile.py", "conan.lock"):
+        assert (opened / name).read_bytes() == (original / name).read_bytes()
 
 
 def _publish_direct_route(stub_clis: dict[str, Typer], home: Path, cpu: Path) -> None:
@@ -1786,7 +1820,7 @@ def _publish_direct_route(stub_clis: dict[str, Typer], home: Path, cpu: Path) ->
         ("be", "route", "backend/route-rtl"),
     ):
         recipe = cpu / folder / "conanfile.py"
-        _commit_stage_lock(stub_clis[team], home, recipe, team)
+        _commit_stage_lock(stub_clis[team], home, recipe)
         _call(stub_clis[team], home, command, recipe, "--publish")
 
 
@@ -1824,10 +1858,11 @@ def test_synth_requires_exactly_one_rtl_input(keys: tuple[str, ...], tmp_path: P
         Catalog(configured_home(tmp_path / "conan")).read_recipe(recipe)
 
 
-def _check_rtl_dependency_cache(context: RtlContext) -> None:
+def _check_rtl_dependency_cache(context: RtlContext, rtl: Path) -> None:
+    relative = rtl.relative_to(git_root(rtl))
     with trace_operations() as trace:
         (cpu,) = context.dependencies(RtlPackage)
-        assert cpu.source and (cpu.source / "cpu.sv").is_file()
+        assert cpu.source and (cpu.source / relative / "cpu.sv").is_file()
         assert context.dependencies(RtlPackage) == (cpu,)
         assert not context.selected_stages
     assert trace.installs == 1

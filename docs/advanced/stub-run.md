@@ -2,18 +2,20 @@
 
 [SoC diagrams](../stub-flow.md) · [CLI reference](../cli.md) · [Project recipes](../../examples/stub-flow/projects)
 
-## Run the integration test
+## Run the integration tests
 
-Run the end-to-end test from the Vectra repository root. It creates separate
-Git repositories from the example projects, starts a local Conan server, and
-checks publication, package retrieval, linting, and simulation source lists.
+Run the integration tests from the Vectra repository root. They use a local
+Conan server to check publication, package retrieval, linting and simulation
+source lists. The CPU synthesis tests run the same recipes in [three Git
+layouts](../../README.md#choose-where-the-recipes-live) and verify that the
+consumer selects the same stages and the workspace opens the correct recipe.
 
 ```sh
 uv sync --frozen
 uv run --frozen pytest tests/test_stub_flow.py
 ```
 
-The test uses disposable repositories and a temporary registry. For a first
+The tests use disposable repositories and a temporary registry. For a first
 run, this is the only step you need.
 
 ## Run individual tools
