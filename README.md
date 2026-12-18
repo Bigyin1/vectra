@@ -34,7 +34,7 @@ The **primary package** serves as the component's descriptor. It identifies
 a release and declares which other components it depends on. In this example,
 the controller's RTL package plays that role.
 
-![Controller stages from RTL through synthesis to PnR, with an FPGA build from RTL and verification of the synthesized netlist.](docs/images/controller.svg)
+![Controller stages from RTL through synthesis to PnR, with an FPGA build and separate checks of RTL, netlist and layout.](docs/images/controller.svg)
 
 The controller illustrates three kinds of **dependencies**.
 
@@ -57,14 +57,13 @@ combines placement, clock tree synthesis and routing to produce the layout.
 
 Any stage result can feed several branches. Each branch can have its own
 sequence of stages, tools and published artifacts. In the controller above,
-the same RTL feeds synthesis and an FPGA build that produces a bitstream.
-The synthesized netlist feeds both PnR and a verification stage that
-produces a report.
+the same RTL feeds synthesis, an FPGA build and RTL verification. The
+synthesized netlist feeds both PnR and netlist verification. Physical
+verification checks the layout produced by PnR.
 
-The layout, bitstream and report belong to the same controller. By default,
-a project can select the layout as soon as PnR is available, even if the
-other [branches](docs/flow-design.md#add-a-branch-to-a-component) have
-yet to run.
+Each verification stage produces its own report. By default, a project
+can select the published PnR result while the FPGA build and verification
+[branches](docs/flow-design.md#add-a-branch-to-a-component) are still running.
 
 ## Run development tools at any stage
 
