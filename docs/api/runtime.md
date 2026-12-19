@@ -174,7 +174,8 @@ area: float = layout.area
 
 `Artifact()` uses the field name as its role. Set an alias with
 `Artifact("routed-netlist")` or use `external=True` for an absolute path
-on shared storage. `Metadata` accepts `str`, `int`, `bool` and `float`.
+on shared storage. `Metadata` accepts `str`, `int`, `bool`, `float` and Pydantic
+`BaseModel` subclasses. Scalar fields require the exact declared type.
 `create()` checks keyword names and values at runtime. Local execution
 and publication validate required files and metadata. Reading a compatible
 older minor checks each field on access. See [version rules](../advanced/stages.md#version-a-result).
@@ -185,6 +186,41 @@ checks availability without downloading files. `file(role)` returns a
 path. `files` and `payload` expose the published names and JSON metadata.
 For a result using file names directly, list mandatory paths in
 `required_outputs` and read each with `file(name)`.
+
+### Nested metadata
+
+Declare a Pydantic model for a field that contains structured data.
+
+```python
+from pydantic import BaseModel
+from vectra.api.runtime import Metadata, Package
+
+
+class Statistics(BaseModel):
+    area: float
+    cells: dict[str, int]
+
+
+class SynthesisReport(Package):
+    schema_version = "1.0"
+    statistics = Metadata(Statistics)
+
+
+stats = Statistics(area=42.0, cells={"sequential": 300})
+result = SynthesisReport.create(statistics=stats)
+report = SynthesisReport(ctx.publish(result))
+count: int = report.statistics.cells["sequential"]
+```
+
+`create()` accepts an instance of the declared model or its JSON data.
+Model instances are serialized with field aliases. The serialized data must
+validate against the same model. When constructing `StageResult` directly
+or setting a recipe's `payload`, supply JSON data.
+
+The stored payload contains JSON. Reading `report.statistics` validates
+that field and returns a fresh `Statistics` instance. Changes to the instance
+do not modify the package. A validation failure raises `InvalidPackage`
+with the field name and Pydantic's diagnostic.
 
 ## GitSources
 

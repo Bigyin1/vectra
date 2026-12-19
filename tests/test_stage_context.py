@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from pydantic import BaseModel, Field
 from typing_extensions import assert_type
 
 from tests.fixture_git import git_repository
@@ -11,7 +12,7 @@ from tests.helpers import locked_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.recipes import Component, StageRecipe
-from vectra.api.records import Record, Ref
+from vectra.api.records import JSON, Record, Ref
 from vectra.api.runtime import (
     Artifact,
     GitSources,
@@ -350,3 +351,90 @@ def test_declarative_result_contract(tmp_path: Path) -> None:
         _ = old.passed
     with pytest.raises(InvalidPackage, match="does not provide source-file"):
         _ = old.source
+
+
+class Chapter(BaseModel, strict=True):
+    pages: int = Field(alias="page-count", gt=0)
+
+
+class Statistics(BaseModel, strict=True):
+    chapters: list[Chapter]
+    counts: dict[str, int]
+
+
+class Report(Package):
+    schema_version = "1.1"
+    statistics = Metadata(Statistics)
+
+
+STATS = Stage("stats", Report, StageContext)
+
+
+class StatsOwner(StageRecipe):
+    component_type = Component(primary=STATS)
+
+
+@pytest.mark.conan_remote
+def test_model_metadata_round_trip(catalog: Catalog, tmp_path: Path) -> None:
+    primary = _recipe(
+        tmp_path,
+        "stats",
+        """from tests.test_stage_context import StatsOwner
+
+class Stats(StatsOwner):
+    name = "book"
+    version = "1.0"
+""",
+    )
+    consumer = _recipe(
+        tmp_path,
+        "consumer",
+        """from tests.test_stage_context import StatsOwner, STATS, CHECK
+
+class Check(StatsOwner):
+    component = "book"
+    stage = CHECK
+    upstream = {STATS: "1.0"}
+""",
+    )
+    ctx = catalog.context(locked_recipe(catalog, primary), expected=StageContext)
+    data = {"chapters": [{"page-count": 8}], "counts": {"words": 2000}}
+    stats = Statistics.model_validate(data)
+    result = Report.create(statistics=stats)
+    assert result.metadata == {"statistics": data}
+    assert Report.create(statistics=data).metadata == result.metadata
+    with pytest.raises(InvalidPackage, match=r"(?s)stats.*statistics.*chapters\.0\.page-count"):
+        ctx.publish(StageResult({}, {"statistics": {"chapters": [{"page-count": 0}]}}))
+    ctx.publish(result)
+    reader = catalog.context(locked_recipe(catalog, consumer), expected=StageContext)
+    report = reader.upstream[STATS]
+    restored = assert_type(report.statistics, Statistics)
+    assert restored == stats
+    restored.chapters.clear()
+    assert report.statistics.chapters[0].pages == 8
+
+
+def test_model_metadata_validates_on_create_and_access() -> None:
+    bad: JSON = {"chapters": [{"page-count": "bad"}], "counts": {}}
+    with pytest.raises(InvalidPackage, match=r"(?s)Report.*statistics.*chapters\.0\.page-count"):
+        Report.create(statistics=bad)
+    record = Record(Ref("book/1.0"), {"statistics": bad}, primary=True, schema_version="1.0")
+    report = Report(record)
+    assert report.ref == record.ref
+    with pytest.raises(InvalidPackage, match=r"(?s)book/1.0.*statistics.*chapters\.0\.page-count"):
+        _ = report.statistics
+
+
+def test_model_metadata_requires_a_serializable_schema() -> None:
+    with pytest.raises(InvalidPackage, match="Pydantic model subclass"):
+        Metadata(BaseModel)
+
+    class Details(BaseModel):
+        value: object
+
+    class Result(Package):
+        schema_version = "1.0"
+        details = Metadata(Details)
+
+    with pytest.raises(InvalidPackage, match="Result metadata 'details'"):
+        Result.create(details=Details(value=object()))

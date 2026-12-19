@@ -90,7 +90,8 @@ class Package:
                 raise InvalidPackage(f"Artifact {name!r} requires a Path")
             outputs[role] = value
         metadata = {
-            name: field.read(values, cls.__name__) for name, field in cls._metadata_fields.items()
+            name: field._serialize(values, cls.__name__)
+            for name, field in cls._metadata_fields.items()
         }
         return StageResult(outputs, metadata, _package=cls)
 
