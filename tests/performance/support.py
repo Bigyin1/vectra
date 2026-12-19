@@ -135,7 +135,7 @@ def graph_setup(
 
 
 def fetch(graph: Graph, sources: bool) -> tuple[Record, ...]:
-    return graph.get_with_sources() if sources else graph.get()
+    return graph.get(with_sources=sources)
 
 
 def check_files(records: tuple[Record, ...], *, sources: bool) -> None:

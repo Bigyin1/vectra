@@ -1,4 +1,4 @@
-"""Primary releases and constraints on dependency implementations."""
+"""Primary releases and requests for dependency results."""
 
 from __future__ import annotations
 
@@ -7,26 +7,38 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
 from ..._internal.publication.inputs import PackageInput
-from ..records import JSON, ComponentKind, Ref
+from ..._internal.stages.component import stage_key
+from ..errors import InvalidPackage
+from ..records import JSON, Ref
 from .package import PackageRecipe
 
 if TYPE_CHECKING:
     from ..._internal.packages.graph import Graph
     from ..catalog import Catalog
-    from .stage import StageRecipe
+    from ..runtime import Stage
 
 
 class ComponentRecipe(PackageRecipe):
     """Primary component that owns the optional lock of its dependencies' stages."""
 
-    component_kind: ClassVar[ComponentKind | None] = None
-    stage_constraints: ClassVar[Mapping[str, Mapping[str, str]]] = {}
-    final_stage: ClassVar[str] = ""
+    component_results: ClassVar[Mapping[str, Mapping[Stage | str, str]]] = {}
+    primary_stage: ClassVar[Stage]
+    stages: ClassVar[tuple[Stage, ...]] = ()
 
     @classmethod
-    def stage_recipes(cls) -> tuple[type[StageRecipe], ...]:
-        """Return the recipe types available for this component, including side stages."""
-        return ()
+    def _producers(cls) -> tuple[Stage, ...]:
+        """Return all producers that a project can explicitly reference."""
+        if not hasattr(cls, "primary_stage"):
+            raise InvalidPackage(f"Missing primary_stage on {cls.__name__}")
+        stages = (cls.primary_stage, *cls.stages)
+        if len({s.name for s in stages}) != len(stages):
+            raise InvalidPackage(f"Duplicate stage in {cls.__name__}")
+        return stages
+
+    @staticmethod
+    def package_name(component: str, stage: str) -> str:
+        """Use the same package naming policy for production and selection."""
+        return component + "-" + stage
 
     @staticmethod
     def _component_refs(graph: Graph) -> tuple[Ref, ...]:
@@ -36,19 +48,51 @@ class ComponentRecipe(PackageRecipe):
     def _publication_input(self, payload: JSON = None) -> PackageInput:
         record = super()._publication_input(payload)
         record.primary = True
-        record.component_kind = self.component_kind
-        record.stage_constraints = self.stage_constraints
+        record.component_results = self._requested_results()
         return record
+
+    @classmethod
+    def _requested_results(cls) -> dict[str, dict[str, str]]:
+        """Normalize stage descriptors to the names stored in published metadata."""
+        result = {}
+        for name, stages in cls.component_results.items():
+            if not stages:
+                raise InvalidPackage(f"Specify at least one result for {name}")
+            result[name] = {stage_key(key): version for key, version in stages.items()}
+            if len(result[name]) != len(stages):
+                raise InvalidPackage(f"Duplicate result for {name}")
+        return result
 
     @property
     def stage_lockfile(self) -> Path:
         return Path(self.recipe_folder) / "components.lock"
 
-    def stage_inputs(self, catalog: Catalog) -> dict[Ref, str]:
-        """Primary dependencies and package IDs, without fetching artifacts."""
-        graph = self._resolve(catalog)
-        return {
-            item.ref: graph.package_id(item.ref)
-            for item in graph.records
-            if item.is_primary and item.ref != graph.root_ref
-        }
+    def _publication_graph(self, catalog: Catalog, record: PackageInput) -> Graph | None:
+        from ..._internal.stages import StageLock
+
+        snapshot = StageLock._load_if_present(self.stage_lockfile)
+        if not record.component_results and snapshot is None:
+            return super()._publication_graph(catalog, record)
+        context = catalog.context(self)
+        plan = context._stage_plan
+        if snapshot is not None:
+            plan.validate_snapshot(catalog, snapshot)
+            record.stage_lock = snapshot
+        return context._graph
+
+    def lock_components(
+        self,
+        catalog: Catalog,
+        *,
+        update: bool = False,
+        refresh: bool = False,
+        component: str | None = None,
+    ) -> Path:
+        """Freeze results, fill missing requests or explicitly refresh a selection."""
+
+        plan = catalog.context(self)._stage_plan
+        lock = plan.freeze(catalog, update=update, refresh=refresh, component=component)
+        path = self.stage_lockfile
+        if update or refresh or not path.exists():
+            lock.save(path)
+        return path

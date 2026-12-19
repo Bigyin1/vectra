@@ -108,9 +108,8 @@ options in your commands. Create flow loggers with `vectra.get_logger(__name__)`
 to use the same CLI log level. The flow defines tool calls such as `lint` and `simulate`.
 
 Register `add_stage_commands(app)` to use the RTL primary's stage plan.
-For a different component type or a custom selection policy, pass
-`plan_factory=` with a function that takes the Typer context, catalog and
-recipe path and returns a `StagePlan`.
+For another component type, pass `recipe_factory=` with a function that
+takes the Typer context, catalog and recipe path and returns a `ComponentRecipe`.
 
 ## Use the same context in a custom command
 

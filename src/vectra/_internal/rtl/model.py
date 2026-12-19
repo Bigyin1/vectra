@@ -14,7 +14,7 @@ from frozendict import frozendict
 from typing_extensions import Self
 
 from ...api.errors import InvalidPackage
-from ...api.records import ComponentKind, Ref
+from ...api.records import Ref
 
 if TYPE_CHECKING:
     from ...api.config import SlangOptions
@@ -127,11 +127,22 @@ def _default_slang() -> SlangOptions:
     return SlangOptions()
 
 
+MACRO_KINDS = frozenset({"hard-macro", "compiled-memory"})
+_RTL_KINDS = MACRO_KINDS | {"soft-ip", "techlib"}
+
+
+def rtl_kind(value: object) -> str:
+    """Validate the RTL tag used for source discovery and macro boundaries."""
+    if not isinstance(value, str) or value not in _RTL_KINDS:
+        raise InvalidPackage(f"Unknown RTL component kind {value!r}. Expected {sorted(_RTL_KINDS)}")
+    return value
+
+
 @dataclass(frozen=True)
 class MacroInput:
     """Physical component metadata from the already resolved Conan graph."""
 
-    kind: ComponentKind
+    kind: str
     package_id: str
 
 

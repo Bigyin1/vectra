@@ -1,21 +1,35 @@
-"""Public recipe namespace for the example hard macro."""
+"""Public hard macro stages and recipe bases."""
 
 from .recipes import (
+    RTL,
+    DftInsertion,
     DftInsertionRecipe,
+    DftSimulation,
     DftSimulationRecipe,
+    PnR,
+    PnRRecipe,
+    PnRWithScan,
+    PnRWithScanRecipe,
     PrimaryRecipe,
-    RouteRecipe,
+    ScanTcl,
     ScanTclRecipe,
+    Synthesis,
     SynthesisRecipe,
 )
-from .stages import Stage
 
 __all__ = [
+    "RTL",
+    "DftInsertion",
     "DftInsertionRecipe",
+    "DftSimulation",
     "DftSimulationRecipe",
+    "PnR",
+    "PnRRecipe",
+    "PnRWithScan",
+    "PnRWithScanRecipe",
     "PrimaryRecipe",
-    "RouteRecipe",
+    "ScanTcl",
     "ScanTclRecipe",
-    "Stage",
+    "Synthesis",
     "SynthesisRecipe",
 ]

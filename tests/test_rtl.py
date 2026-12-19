@@ -13,7 +13,7 @@ from tests.sandbox import Sandbox
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage, NotFound
 from vectra.api.recipes import PackageRecipe, RtlRecipe
-from vectra.api.records import JSON, ComponentKind, Record, Ref
+from vectra.api.records import JSON, Record, Ref
 from vectra.api.rtl import RtlMetadata, RtlPackage, source_list
 from vectra.api.rtl import testbench_sources as resolve_benches
 from vectra.testing import LocalServer
@@ -47,9 +47,7 @@ def test_published_rtl_metadata_rejects_malformed_fields(data: JSON) -> None:
 )
 def test_rtl_recipe_validates_its_macro_top(tmp_path: Path, manifest: str, message: str) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    path = write_rtl_recipe(
-        tmp_path, Ref("ip.dev/1.0"), "    component_kind = ComponentKind.HARD_MACRO\n"
-    )
+    path = write_rtl_recipe(tmp_path, Ref("ip.dev/1.0"), "    component_kind = 'hard-macro'\n")
     (tmp_path / "sources.yaml").write_text(manifest)
     with pytest.raises(CatalogError, match=message):
         catalog.read_recipe(path)
@@ -62,9 +60,7 @@ def test_published_rtl_source_lists_use_recipe_dependencies(
     macro = git_repository(
         tmp_path / "macro",
         {
-            "conanfile.py": rtl_recipe(
-                Ref("ip.macro/1.0"), "    component_kind = ComponentKind.HARD_MACRO\n"
-            ),
+            "conanfile.py": rtl_recipe(Ref("ip.macro/1.0"), "    component_kind = 'hard-macro'\n"),
             "sources.yaml": """\
 filesets: {rtl: {add: [rtl]}, testbench: {add: [tb.sv]}}
 targets:
@@ -90,7 +86,7 @@ targets:
     published = recipe.publish(catalog)
     rtl = RtlPackage(catalog.info(published.ref))
     assert rtl.ref == published.ref and rtl.source is None
-    assert rtl.component_kind is ComponentKind.HARD_MACRO
+    assert rtl.component_kind == "hard-macro"
     assert rtl.metadata == RtlMetadata(top="macro")
     assert published.payload == {
         "rtl": {"top": "macro"},
@@ -99,7 +95,7 @@ targets:
     assert rtl.sources(catalog, target="verif").tops == ("macro",)
     with pytest.raises(InvalidPackage, match="fixes RTL top"):
         rtl.sources(catalog, "other", target="synth")
-    assert RtlPackage(catalog.get_with_sources(published.ref)).source is not None
+    assert RtlPackage(catalog.get(published.ref, with_sources=True)).source is not None
 
     consumer = tmp_path / "consumer"
     path = write_rtl_recipe(
@@ -143,7 +139,7 @@ def test_macro_model_and_parameterized_soft_ip_under_consumer_mode_flags(
         {
             "conanfile.py": rtl_recipe(
                 Ref("ip.cpu/1.0"),
-                "    component_kind = ComponentKind.HARD_MACRO\n",
+                "    component_kind = 'hard-macro'\n",
             ),
             "model.sv": "module cpu(output wire ready); assign ready = 1'b1; endmodule\n",
             "test_model.sv": "module cpu(output wire ready); assign ready = 1'b0; endmodule\n",
@@ -239,7 +235,7 @@ targets:
             "private.sv": "module private; endmodule\n",
         },
     )
-    macro.component_kind = ComponentKind.HARD_MACRO
+    macro.component_kind = "hard-macro"
     macro.payload = {"rtl": {"top": "macro"}}
     release = env.publish(macro, dependencies=(shared.ref,))
     consumer = tmp_path / "soc"
@@ -373,5 +369,12 @@ def _publish_macro_result(
     result.component = primary.package_name
     result.stage = "result"
     result.schema_version = "1.0"
-    result.component_kind = ComponentKind.HARD_MACRO
+    result.component_kind = "hard-macro"
     return env.publish(result, dependencies=dependencies)
+
+
+def test_rtl_recipe_rejects_misspelled_kind(tmp_path: Path) -> None:
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    recipe = write_rtl_recipe(tmp_path, Ref("ip.dev/1.0"), "    component_kind = 'hard-mcaro'\n")
+    with pytest.raises(CatalogError, match="Unknown RTL component kind"):
+        catalog.read_recipe(recipe)

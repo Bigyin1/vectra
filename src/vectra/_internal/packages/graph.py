@@ -220,12 +220,6 @@ class Graph:
     def consumers_first(self) -> tuple[Ref, ...]:
         return tuple(dict.fromkeys((self.root_ref, *reversed(self.topological_refs))))
 
-    def get(self, refs: tuple[Ref, ...] | None = None) -> tuple[Record, ...]:
-        return self._fetch(self.topological_refs if refs is None else refs, with_sources=False)
-
-    def get_with_sources(self, refs: tuple[Ref, ...] | None = None) -> tuple[Record, ...]:
-        return self._fetch(self.topological_refs if refs is None else refs, with_sources=True)
-
     @property
     def topological_refs(self) -> tuple[Ref, ...]:
         """Keep Conan's dependency order for fetchable packages."""
@@ -235,23 +229,29 @@ class Graph:
         selected = self.root_ref if ref is None else self.resolve_ref(ref)
         recipe = self._recipes[selected]
         if selected not in self._fetched:
-            if recipe.record._packaged_names:
+            if recipe.record._metadata.files:
                 binary = self._native.binary_reference(selected)
-                record = recipe.artifact(self._client.download_binary(binary), binary)
+                record = recipe.fetch_binary(self._client, binary)
             else:
                 record = recipe.record._with_contents()
             self._fetched[selected] = record
         return self._fetched[selected]
 
-    def _fetch(self, refs: tuple[Ref, ...], *, with_sources: bool) -> tuple[Record, ...]:
+    def get(
+        self, refs: tuple[Ref, ...] | None = None, *, with_sources: bool = False
+    ) -> tuple[Record, ...]:
+        """Install each requested package once, batching any required source checkouts."""
+        if refs is None:
+            refs = self.topological_refs
         selected = tuple(dict.fromkeys(self.resolve_ref(ref) for ref in refs))
         ready = {}
         required = []
         for ref in selected:
-            if not self._needs_fetch(ref, with_sources=with_sources):
+            cached = self._fetched.get(ref)
+            if cached and (not with_sources or not cached.has_source or cached.source is not None):
                 continue
             recipe = self._recipes[ref]
-            if recipe.record._packaged_names or (with_sources and recipe.has_source):
+            if recipe.record._metadata.files or (with_sources and recipe.has_source):
                 required.append(recipe)
             else:
                 ready[ref] = recipe.record._with_contents()
@@ -268,12 +268,6 @@ class Graph:
         if ref.revision is not None and resolved.revision != ref.revision:
             raise InvalidPackage(f"Revision is not part of this graph: {ref}")
         return resolved
-
-    def _needs_fetch(self, ref: Ref, *, with_sources: bool) -> bool:
-        record = self._fetched.get(ref)
-        if record is None:
-            return True
-        return with_sources and record.has_source and record.source is None
 
     def _install(self, recipes: list[StoredRecipe], with_sources: bool) -> tuple[Record, ...]:
         selected = {recipe.record.ref for recipe in recipes if with_sources and recipe.has_source}

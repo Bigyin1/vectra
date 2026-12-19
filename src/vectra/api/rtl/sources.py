@@ -96,10 +96,9 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
     conventionally named local testbench files if the list is omitted. An explicit
     ``None`` target raises ``InvalidPackage``. Use the same root config as for ``source_list``.
     """
-    from ..config import VectraConfig
     from ..runtime import RtlContext
 
-    invocation = RtlContext(catalog, project, context, config or VectraConfig())
+    invocation = catalog.context(project, expected=RtlContext, build_context=context, config=config)
     return invocation.testbench_sources(module, target=target)
 
 

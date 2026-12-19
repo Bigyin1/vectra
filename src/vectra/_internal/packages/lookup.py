@@ -15,6 +15,10 @@ if TYPE_CHECKING:
     from ...api.catalog import Catalog
 
 
+class MissingRecipe(NotFound):
+    """The requested revision has not been published yet."""
+
+
 class StoredPackage:
     """Look up one package in the Conan registry or active workspace."""
 
@@ -35,7 +39,7 @@ class StoredPackage:
             registry.list_packages(self._client, f"{reference}#latest") if multiple else revisions
         )
         if not candidates:
-            raise NotFound(self.ref)
+            raise MissingRecipe(self.ref)
         recipe = self._load_recipe(next(iter(candidates)))
         if multiple and not recipe.record.is_primary:
             raise Conflict(f"Multiple published recipe revisions for {self.ref}")
@@ -47,14 +51,10 @@ class StoredPackage:
     def get(self, *, with_sources: bool = False) -> Record:
         if workspace.editable(self._client, str(self.ref)) is not None:
             resolved = Graph(self._catalog, self.ref)
-            return (
-                resolved.get_with_sources((self.ref,))
-                if with_sources
-                else resolved.get((self.ref,))
-            )[0]
+            return resolved.get((self.ref,), with_sources=with_sources)[0]
         recipe = self.recipe()
         fetch_source = with_sources and recipe.has_source
-        if not recipe.record._packaged_names and not fetch_source:
+        if not recipe.record._metadata.files and not fetch_source:
             return recipe.record._with_contents()
         installed = ResolvedConanGraph(
             self._client.install((recipe.reference,), {recipe.reference: fetch_source})
@@ -70,10 +70,7 @@ class StoredPackage:
                 f"{self.ref} does not belong to {primary_ref} "
                 f"(published primary: {recipe.record.primary_ref})"
             )
-        binary = self.binary(recipe)
-        if not recipe.record._packaged_names:
-            return recipe.record._with_contents(binary_ref=binary)
-        return recipe.artifact(self._client.download_binary(binary), binary)
+        return recipe.fetch_binary(self._client, self.binary(recipe))
 
     def binary(self, recipe: StoredRecipe) -> str:
         """Select a published binary without retrieving the archive."""

@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ...api.errors import InvalidPackage
-from ...api.records import ComponentKind, Record
-from .model import RtlMetadata
+from ...api.records import Record
+from .model import MACRO_KINDS, RtlMetadata
 from .sources.paths import PACKAGED_SOURCES_MANIFEST
 
 
@@ -22,7 +22,7 @@ def read_rtl_metadata(payload: object) -> RtlMetadata | None:
 def has_rtl_inputs(record: Record) -> bool:
     """Identify a package that can contribute to an RTL source list."""
     return (
-        record.is_primary and record.component_kind is not None and record.has_source
+        record.is_primary and record._metadata.component_kind is not None and record.has_source
     ) or is_rtl_model_package(record)
 
 
@@ -30,15 +30,14 @@ def is_rtl_model_package(record: Record) -> bool:
     """Identify primary packages that can supply RTL models as artifacts."""
     if record.primary_ref != record.ref:
         return False
-    if record.component_kind in (ComponentKind.TECHLIB, ComponentKind.COMPILED_MEMORY):
+    if record._metadata.component_kind in ("techlib", "compiled-memory"):
         return True
     return (
-        record.component_kind is ComponentKind.SOFT_IP
+        record._metadata.component_kind in ("soft-ip", "hard-macro")
         and (record.is_editable or not record.has_source)
         and PACKAGED_SOURCES_MANIFEST in record.file_names
     )
 
 
 def is_macro_primary(record: Record) -> bool:
-    kind = record.component_kind
-    return kind is not None and kind.is_macro and record.primary_ref == record.ref
+    return record.is_primary and record._metadata.component_kind in MACRO_KINDS

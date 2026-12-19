@@ -7,12 +7,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..._internal.publication.inputs import PackageInput
-from ..._internal.rtl.model import RtlTarget
+from ..._internal.rtl.model import MACRO_KINDS, RtlTarget, rtl_kind
 from ..._internal.rtl.sources.manifest import SourcesManifest
 from ..._internal.rtl.sources.paths import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
 from ..config import CONFIG_FILENAME
 from ..errors import InvalidPackage
-from ..records import JSON, ComponentKind, Ref
+from ..records import JSON, Ref
 from .component import ComponentRecipe
 
 if TYPE_CHECKING:
@@ -23,7 +23,12 @@ class RtlRecipe(ComponentRecipe):
     """Publish a Git-backed RTL project with optional typed RTL metadata."""
 
     track_sources = True
-    component_kind = ComponentKind.SOFT_IP
+    component_kind = "soft-ip"
+
+    def _publication_input(self, payload: JSON = None) -> PackageInput:
+        record = super()._publication_input(payload)
+        record.component_kind = rtl_kind(self.component_kind)
+        return record
 
     @staticmethod
     def _component_refs(graph: Graph) -> tuple[Ref, ...]:
@@ -82,8 +87,7 @@ class RtlRecipe(ComponentRecipe):
         data = super()._package_payload(payload)
         if isinstance(data, Mapping) and "rtl" in data:
             raise InvalidPackage("RtlRecipe reserves the 'rtl' payload field for sources.yaml")
-        kind = self.component_kind
-        if kind is None or not kind.is_macro:
+        if self.component_kind not in MACRO_KINDS:
             return data
         if data is not None and not isinstance(data, Mapping):
             raise InvalidPackage("A macro recipe requires an object payload")

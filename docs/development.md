@@ -107,7 +107,7 @@ Follow a request through these packages under `src/vectra`.
   `_internal/publication` pins inputs, checks the upstream release and
   snapshots declared artifacts for export and upload.
 - `api/runtime` provides tool contexts, typed outputs and stage execution.
-  `api/stages` selects compatible results and manages stage snapshots.
+  `_internal/stages` selects compatible results and manages stage snapshots.
 - `tools/cli.py` exports the reusable Typer commands. `tools/common` holds
   shared options and context managers. `tools/conan` handles locks, trees
   and workspaces. `tools/rtl` handles initialization, completion and checks.

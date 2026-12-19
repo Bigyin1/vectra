@@ -9,43 +9,46 @@ The SoC PnR stage needs the SoC synthesis netlist and the CPU layout.
 ## Choose the input by its origin
 
 Inside the SoC PnR stage, `context` is the `StageContext` instance.
-The SoC recipe declares the CPU primary once. The stage asks for the
-package types it needs and reads the relevant files through their properties.
+The SoC primary recipe declares the CPU in `requires_packages` and requests
+its layout in `component_results`. The stage asks for the package types it
+needs and reads the relevant files through their properties.
 
 ```python
 from vectra_stub_flow.be.packages import BackendResultPackage, NetlistPackage
 from vectra_stub_flow.packages import CompiledMemoryPackage
 
-soc_netlist = context.upstream_package(NetlistPackage).netlist
-layouts = context.dependencies(BackendResultPackage, CompiledMemoryPackage)
+soc_netlist = context.upstream.one(NetlistPackage).netlist
+layouts = context.components.all(BackendResultPackage, CompiledMemoryPackage)
 liberty = [package.liberty for package in layouts]
 lef = [package.lef for package in layouts]
 gds = [package.gds for package in layouts]
 ```
 
-- `upstream_package` reads a direct predecessor named in the current
+- `upstream.one` reads a direct predecessor named in the current
   recipe's `upstream`. Here it returns the SoC's own synthesis result.
-- `dependencies` returns matching packages in component order. Here it
+- `components.all` returns matching packages in component order. Here it
   returns the CPU PnR result and the two SRAM primaries. All three expose
-  the same layout properties. The CPU result also exposes `routed_netlist`
-  and `atpg_simulation_data`.
+  the same layout properties. Both CPU variants expose `routed_netlist`.
+  Only `BackendResultPackageWithScan` adds `atpg_simulation_data`.
 
 The [stub stages](../../examples/stub-flow/src/vectra_stub_flow/be/stages.py)
 share these lookups through [`PhysicalInputs`](../../examples/stub-flow/src/vectra_stub_flow/components/physical.py).
 Synthesis uses Liberty and LEF. PnR adds GDS. Technology views come
-from `context.dependencies(TechnologyLibrary)`.
+from `context.components.all(TechnologyLibrary)`.
 
 ## Read an intermediate result
 
-A tool can also request `context.dependencies(NetlistPackage)` to read
-the CPU synthesis result. Vectra follows the history of the selected CPU
+A tool can read the CPU synthesis result directly with
+`context.components["demo-cpu"].result("synth")`. Vectra follows the history of the selected CPU
 PnR package. If PnR 3.2 used Synth 2.1, the tool gets Synth 2.1 even when
-a newer netlist exists. A request for a stage bypassed on that branch fails.
+a newer netlist exists. To use synthesis on its own, the primary can
+request `component_results = {"demo-cpu": {HardMacro.Synthesis: "latest"}}`.
+An intermediate stage outside the selected histories needs its own entry.
 See [CPU branches](../stub-flow.md#cpu-branches).
 
 ## Reuse the inputs in a local tool
 
-`RtlContext` provides the same `dependencies` method. For example,
+`RtlContext` provides the same `components` mapping. For example,
 [physical lint](stub-run.md#check-soc-inputs) can use
 `context.sources("soc", target="lint", exclude_macros=True)` and the
 Liberty and LEF paths above. Shared RTL remains available through other
@@ -86,14 +89,14 @@ properties for packaged and external views. [Technology recipe](../../examples/s
 ## Using technology and SRAM packages in a stage
 
 Both RTL checks and downstream tools use the same context API. Inside
-a stage, `context` is the stage instance. Vectra finds the exact primary
+a stage, `context` is the tool’s `StageContext`. Vectra finds the exact primary
 through its upstream inputs.
 
 ```python
 from vectra_stub_flow.packages import CompiledMemoryPackage, TechnologyLibrary
 
-libraries = context.dependencies(TechnologyLibrary)
-memories = context.dependencies(CompiledMemoryPackage)
+libraries = context.components.all(TechnologyLibrary)
+memories = context.components.all(CompiledMemoryPackage)
 
 for library in libraries:
     liberty, lef, gds = library.liberty, library.lef, library.gds

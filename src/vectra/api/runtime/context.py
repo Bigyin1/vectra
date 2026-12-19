@@ -5,22 +5,18 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
-from typing import TYPE_CHECKING, TypeVar, cast
+from typing import TYPE_CHECKING
 
 from ..._internal.packages.graph import Graph
+from ..._internal.stages import ComponentStages, StageLock, StagePins
+from ..._internal.stages.selection import StagePlan
 from ..errors import InvalidPackage
 from ..recipes import ComponentRecipe
 from ..records import Ref
-from ..rtl import RtlPackage
-from ..stages import ComponentStages, StageLock, StagePins, StagePlan
-from ..stages.component import stage_key
-from .outputs import StagePackage
+from .components import Component, Components
 
 if TYPE_CHECKING:
     from ..catalog import Catalog
-
-
-PackageT = TypeVar("PackageT", bound=RtlPackage | StagePackage)
 
 
 @dataclass(frozen=True)
@@ -29,19 +25,19 @@ class RecipeContext:
 
     catalog: Catalog
     primary: ComponentRecipe | Ref
-    selected_stages: dict[str, StagePins] = field(default_factory=dict, init=False)
-    _packages: dict[tuple[Ref, type], RtlPackage | StagePackage] = field(
-        default_factory=dict, init=False, repr=False
-    )
+    _selected_stages: dict[str, StagePins] = field(default_factory=dict, init=False, repr=False)
 
     @cached_property
     def _graph(self) -> Graph:
         if isinstance(self.primary, Ref):
-            return Graph(self.catalog, self.primary)
+            graph = Graph(self.catalog, self.primary)
+            if not graph.record.is_primary:
+                raise InvalidPackage(f"Expected a primary package, got {self.primary}")
+            return graph
         return self.primary._resolve(self.catalog)
 
     @property
-    def inherited_stages(self) -> Mapping[str, StagePins]:
+    def _inherited_stages(self) -> Mapping[str, StagePins]:
         return {}
 
     @cached_property
@@ -52,68 +48,43 @@ class RecipeContext:
         return recipe if isinstance(recipe, ComponentRecipe) else None
 
     @cached_property
-    def _components(self) -> dict[Ref, ComponentRecipe]:
+    def components(self) -> Components:
+        """Dependencies of the owning primary, in graph order, keyed by package name."""
         graph = self._graph
         owner = type(self._primary_recipe) if self._primary_recipe is not None else ComponentRecipe
         result = {}
         for ref in owner._component_refs(graph):
             recipe = graph.loaded_recipe(ref)
             if isinstance(recipe, ComponentRecipe):
-                result[ref] = recipe
-        return result
+                result[ref.package_name] = Component(ref, self, recipe)
+        return Components(self, result)
 
     @cached_property
-    def stage_plan(self) -> StagePlan:
+    def _stage_plan(self) -> StagePlan:
         """Use the working primary's lock or its published snapshot and inherited pins."""
-        owner = self._graph.record if isinstance(self.primary, Ref) else self.primary
-        constraints = owner.stage_constraints
+        results = (
+            self._graph.record.component_results
+            if isinstance(self.primary, Ref)
+            else self.primary._requested_results()
+        )
         components = {
-            ref.package_name: ComponentStages.from_recipe(
-                type(recipe),
-                ref,
-                self._graph.package_id(ref),
-                constraints.get(ref.package_name, {}),
+            name: ComponentStages.from_recipe(
+                type(item._recipe), item.ref, self._graph.package_id(item.ref), results[name]
             )
-            for ref, recipe in self._components.items()
-            if recipe.final_stage
+            for name, item in self.components.items()
+            if name in results
         }
-        if unknown := constraints.keys() - components.keys():
+        if unknown := results.keys() - components.keys():
             raise InvalidPackage(f"Unknown component selections: {sorted(unknown)}")
-        if isinstance(owner, ComponentRecipe):
-            return StagePlan(components, owner.stage_lockfile)
-        snapshot = owner.stage_lock
+        if not isinstance(self.primary, Ref):
+            return StagePlan(components, self.primary.stage_lockfile)
+        owner = self._graph.record
+        snapshot = owner._metadata.stage_lock
         if owner.is_editable and self._primary_recipe is not None:
             snapshot = StageLock._load_if_present(self._primary_recipe.stage_lockfile)
-        return StagePlan(components, inherited=self.inherited_stages, snapshot=snapshot)
+        return StagePlan(components, inherited=self._inherited_stages, snapshot=snapshot)
 
-    def dependencies(
-        self, package_type: type[PackageT], *others: type[PackageT]
-    ) -> tuple[PackageT, ...]:
-        """Get only matching packages, using the same final history for every stage."""
-        matches = []
-        missing: dict[type[PackageT], list[Ref]] = {}
-        for ref, recipe in self._components.items():
-            for kind in (package_type, *others):
-                if not kind._matches(recipe):
-                    continue
-                matches.append((ref, kind))
-                if (ref, kind) not in self._packages:
-                    missing.setdefault(kind, []).append(ref)
-        for kind, refs in missing.items():
-            self._load(kind, tuple(refs))
-        # Each cache entry is constructed by the package type in its key.
-        return tuple(cast(PackageT, self._packages[key]) for key in matches)
-
-    def _load(self, kind: type[PackageT], refs: tuple[Ref, ...]) -> None:
-        if issubclass(kind, StagePackage):
-            for ref in refs:
-                name = ref.package_name
-                if name not in self.selected_stages:
-                    self.selected_stages[name] = self.stage_plan.resolve_component(
-                        self.catalog, name
-                    )
-                record = self.selected_stages[name].result(self.catalog, stage_key(kind.stage))
-                self._packages[ref, kind] = kind(record)
-        else:
-            for record in kind._records(self._graph, refs):
-                self._packages[record.ref, kind] = kind(record)
+    def _pins(self, name: str) -> StagePins:
+        return self._selected_stages.get(name) or self._stage_plan.resolve_component(
+            self.catalog, name
+        )

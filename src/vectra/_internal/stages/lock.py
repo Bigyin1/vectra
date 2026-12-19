@@ -8,16 +8,24 @@ from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, Literal, TypeVar
 
 import yaml  # type: ignore[import-untyped]
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from frozendict import frozendict
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
 from typing_extensions import Self
 
-from ..._internal.packages.references import Ref, binary_recipe
-from ..._internal.yaml import UniqueKeyLoader
-from ..errors import Conflict, InvalidPackage
+from ...api.errors import Conflict, InvalidPackage
+from ..packages.references import Ref, binary_recipe
+from ..yaml import UniqueKeyLoader
 
 if TYPE_CHECKING:
-    from ..catalog import Catalog
-    from ..records import Record
+    from ...api.catalog import Catalog
+    from ...api.records import Record
 
 
 def stage_ref(binary: str) -> Ref:
@@ -36,13 +44,25 @@ def merge_pins(left: Mapping[str, T], right: Mapping[str, T]) -> dict[str, T]:
     return {**left, **right}
 
 
-class StagePins(BaseModel):
+class _Snapshot(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    @field_validator("stages", "components", check_fields=False)
+    @classmethod
+    def _freeze(cls, value: Mapping[str, T]) -> Mapping[str, T]:
+        return frozendict(value)
+
+    @field_serializer("stages", "components", check_fields=False)
+    def _serialize(self, value: Mapping[str, object]) -> dict[str, object]:
+        return dict(value)
+
+
+class StagePins(_Snapshot):
     """The primary identity and exact stage binaries in one compatible history."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
     primary: str
     package_id: str = Field(pattern=r"^[a-z0-9]+$")
-    stages: dict[str, str]
+    stages: Mapping[str, str]
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -61,14 +81,14 @@ class StagePins(BaseModel):
     def with_stage(self, name: str, binary: str) -> Self:
         """Extend a published history without replacing an earlier selection."""
         self._validate_stage(Ref(self.primary), name, binary)
-        return self.model_copy(update={"stages": merge_pins(self.stages, {name: binary})})
+        return self._extend({name: binary})
 
-    def check_versions(self, constraints: Mapping[str, str], *, partial: bool = True) -> None:
+    def check_versions(self, constraints: Mapping[str, str]) -> None:
         """Validate exact versions, allowing pending stages in a partial snapshot."""
         for name, version in constraints.items():
-            if partial and name not in self.stages:
+            if name not in self.stages:
                 continue
-            if name not in self.stages or stage_ref(self.stages[name]).version != version:
+            if version != "latest" and stage_ref(self.stages[name]).version != version:
                 raise Conflict(
                     f"Locked selection for {self.primary} conflicts with {name}/{version}"
                 )
@@ -76,22 +96,45 @@ class StagePins(BaseModel):
     def merge(self, other: StagePins) -> StagePins:
         if (self.primary, self.package_id) != (other.primary, other.package_id):
             raise Conflict(f"Incompatible primary configurations: {self} and {other}")
-        return self.model_copy(update={"stages": merge_pins(self.stages, other.stages)})
+        return self._extend(other.stages)
+
+    def _extend(self, stages: Mapping[str, str]) -> Self:
+        merged = merge_pins(self.stages, stages)
+        return self.model_copy(update={"stages": frozendict(merged)})
+
+    def require_binaries(self, catalog: Catalog) -> None:
+        """Check availability of the entire history before saving or publishing it."""
+        from ..conan.registry import require_binary
+
+        for binary in self.stages.values():
+            require_binary(catalog._client, binary)
 
     def result(self, catalog: Catalog, stage: str) -> Record:
         """Fetch just one selected binary, bypassing editable substitutions."""
         if stage not in self.stages:
-            raise InvalidPackage(f"Missing stage {stage} for {self.primary}")
+            raise InvalidPackage(
+                f"Missing stage {stage} for {self.primary}. "
+                "Check component_results or run stage-lock --update"
+            )
         return catalog.get(self.stages[stage])
 
 
-class LockedStages(BaseModel):
+def merge_selections(
+    left: Mapping[str, StagePins], right: Mapping[str, StagePins]
+) -> dict[str, StagePins]:
+    """Two tools may have used different results of the same component."""
+    merged = dict(left)
+    for name, pins in right.items():
+        merged[name] = left[name].merge(pins) if name in left else pins
+    return merged
+
+
+class LockedStages(_Snapshot):
     """A primary configuration and its published or pending results."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
     primary: str
     package_id: str
-    stages: dict[str, str | None]
+    stages: Mapping[str, str | None]
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -107,23 +150,12 @@ class LockedStages(BaseModel):
             stages={name: ref for name, ref in self.stages.items() if ref is not None},
         )
 
-    def require(self, name: str) -> StagePins:
-        if name not in self.stages:
-            raise Conflict(f"Stage {name} is not declared in components.lock for {self.primary}")
-        if self.stages[name] is None:
-            raise InvalidPackage(
-                f"{name} for {self.primary} was unavailable when locked. "
-                "Run stage-lock --update in the primary project and republish it."
-            )
-        return self.pins()
 
-
-class StageLock(BaseModel):
+class StageLock(_Snapshot):
     """The snapshot owned by a primary recipe."""
 
-    model_config = ConfigDict(extra="forbid", frozen=True)
     version: Literal[2] = 2
-    components: dict[str, LockedStages]
+    components: Mapping[str, LockedStages]
 
     @classmethod
     def _load_if_present(cls, path: Path) -> Self | None:

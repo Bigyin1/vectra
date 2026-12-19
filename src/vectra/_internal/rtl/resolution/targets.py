@@ -13,7 +13,7 @@ from ....api.records import Record, Ref
 from ...log_sections import section
 from ...packages.graph import Graph
 from ..metadata import has_rtl_inputs, is_macro_primary
-from ..model import MacroInput, RtlTarget, TargetOverride
+from ..model import MACRO_KINDS, MacroInput, RtlTarget, TargetOverride
 from ..sources.manifest import SelectedTarget
 from .component import ComponentSources, declared_sources, working_sources
 
@@ -170,14 +170,14 @@ def _fetch_sources(
     refs = tuple(record.ref for record in dependencies)
     if include_root:
         refs = (*refs, graph.root_ref)
-    return {record.ref: record for record in graph.get_with_sources(refs)}
+    return {record.ref: record for record in graph.get(refs, with_sources=True)}
 
 
 def macro_dependencies(graph: Graph, refs: tuple[Ref, ...]) -> dict[Ref, MacroInput]:
     result = {}
     for ref in refs:
-        kind = graph.info(ref).component_kind
-        if kind is None or not kind.is_macro:
+        kind = graph.info(ref)._metadata.component_kind
+        if kind is None or kind not in MACRO_KINDS:
             raise InvalidPackage(f"Expected a physical component for {ref}")
         result[ref] = MacroInput(kind, graph.package_id(ref))
     return result

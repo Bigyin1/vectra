@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from ..._internal.rtl.model import BuildContext, RtlMetadata, SourceList
 from ..errors import InvalidPackage
-from ..records import ComponentKind, Record, Ref
+from ..records import Record, Ref
 from .sources import _DEFAULT_CONTEXT, _prepared_sources
 
 if TYPE_CHECKING:
@@ -45,13 +45,13 @@ class RtlPackage:
     def _records(cls, graph: Graph, refs: tuple[Ref, ...]) -> tuple[Record, ...]:
         """Batch Git checkouts for RTL requests. Model views only need artifacts."""
         if cls is RtlPackage:
-            return graph.get_with_sources(refs)
+            return graph.get(refs, with_sources=True)
         return tuple(graph.artifact(ref) for ref in refs)
 
     @property
-    def component_kind(self) -> ComponentKind | None:
+    def component_kind(self) -> str | None:
         """The kind of the component that owns this RTL package."""
-        return self._record.component_kind
+        return self._record._metadata.component_kind
 
     @property
     def ref(self) -> Ref:
@@ -77,7 +77,7 @@ class RtlPackage:
         self,
         catalog: Catalog,
         *,
-        kind: ComponentKind,
+        kind: str,
         lockfile: Path | None = None,
     ) -> tuple[Record, ...]:
         """Get direct component requirements of this release that match a kind.
@@ -91,7 +91,7 @@ class RtlPackage:
         return tuple(
             graph.artifact(record.ref)
             for record in graph.dependencies()
-            if record.component_kind is kind
+            if record._metadata.component_kind == kind
         )
 
     def sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.

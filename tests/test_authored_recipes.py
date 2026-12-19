@@ -24,13 +24,12 @@ from vectra.testing.configuration import configured_home
 
 _RTL = """\
 from vectra.api.recipes import RtlRecipe
-from vectra.api.records import ComponentKind
 
 
 class Design(RtlRecipe):
     name = "demo.design"
     version = "1.2"
-    component_kind = ComponentKind.HARD_MACRO
+    component_kind = 'hard-macro'
 """
 
 
@@ -38,8 +37,8 @@ class Design(RtlRecipe):
     ("upstream", "error"),
     [
         ({"synth": "1.0", "scan": "2.0"}, "Set version explicitly"),
-        ({"route": "1.0"}, "Duplicate or invalid stage"),
-        ({}, "upstream inputs"),
+        ({"route": "1.0"}, "requires upstream stages"),
+        ({}, "requires upstream stages"),
     ],
 )
 def test_stage_declaration_errors(
@@ -47,10 +46,10 @@ def test_stage_declaration_errors(
 ) -> None:
     path = tmp_path / "conanfile.py"
     path.write_text(
-        "from vectra.api.recipes import StageRecipe\n\n"
-        "class Recipe(StageRecipe):\n"
+        "from tests.fixture_stages import registry_stage\n\n"
+        "class Recipe(registry_stage('route','rtl', "
+        "{'route':'cpu-route','scan':'cpu-scan','synth':'cpu-synth'})):\n"
         "    component = 'cpu'\n"
-        "    stage = 'route'\n"
         f"    upstream = {upstream!r}\n"
     )
     with pytest.raises(CatalogError, match=error):
@@ -207,12 +206,11 @@ def test_stage_inputs_fetch_only_direct_artifacts_from_a_cold_cache(
     netlist = env.publish(design, dependencies=(library.ref,))
     scripts = env.publish(env.package(Ref("demo.scripts/1.0"), files={"scan.tcl": "script"}))
     path = tmp_path / "conanfile.py"
-    path.write_text("""from vectra.api.recipes import StageRecipe
+    path.write_text("""from tests.fixture_stages import registry_stage
 
-class Scan(StageRecipe):
+packages = {"primary": "demo.soc.be.netlist", "scan": "demo-scan"}
+class Scan(registry_stage("scan", "primary", packages)):
     component = "demo.soc.be.netlist"
-    stage = "scan"
-    schema_version = "1.0"
     upstream = {"primary": "1.0"}
     requires_packages = ("demo.scripts/1.0",)
 """)
