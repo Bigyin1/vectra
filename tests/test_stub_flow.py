@@ -1242,7 +1242,9 @@ def test_scan_tcl_stage_runs_with_typed_netlist_input(tmp_path: Path) -> None:
         tmp_path / "conan.lock",
         definition=stage,
     )
-    assert context.upstream.one(backend.NetlistPackage).netlist == netlist
+    synth = import_module("vectra_stub_flow").HardMacro.Synthesis
+    assert context.upstream[synth] is context.upstream.one(backend.NetlistPackage)
+    assert context.upstream[synth].netlist == netlist
     outputs = stage._transform(context, tmp_path).outputs
     assert outputs.keys() == {dft.DftOutput.SCAN_TCL}
     receipt = json.loads(outputs[dft.DftOutput.SCAN_TCL].read_text())
@@ -1904,7 +1906,9 @@ def _check_direct_history(context: RtlContext) -> None:
         (netlist,) = context.components.all(backend.NetlistPackage)
         count = len(trace.commands)
         assert context.components.all(backend.NetlistPackage) == (netlist,)
-        named = context.components["demo-cpu"].result("synth")
+        synth = import_module("vectra_stub_flow").HardMacro.Synthesis
+        named = context.components["demo-cpu"].result(synth)
+        assert named is context.components["demo-cpu"].result("synth")
         assert len(trace.commands) == count
     assert trace.package_downloads == 1
     assert netlist.requires_scan_tcl is False

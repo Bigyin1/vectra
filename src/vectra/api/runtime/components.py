@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, TypeVar, cast
+from typing import TYPE_CHECKING, TypeVar, cast, overload
 
 from ..._internal.stages.component import stage_key
 from ..errors import InvalidPackage
@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from .definition import Stage
 
 
+ResultT = TypeVar("ResultT", bound=StagePackage)
 PackageT = TypeVar("PackageT", bound=RtlPackage | StagePackage)
 
 
@@ -36,6 +37,12 @@ class Component:
         """Fetch the primary artifacts without requesting a source checkout."""
         return self._context._graph.artifact(self.ref)
 
+    @overload
+    def result(self, stage: Stage[ResultT]) -> ResultT: ...
+
+    @overload
+    def result(self, stage: str) -> StagePackage: ...
+
     def result(self, stage: Stage | str) -> StagePackage:
         """Fetch a named result or predecessor, using the command's component selection."""
         name = stage_key(stage)
@@ -44,6 +51,8 @@ class Component:
         producer = request.definitions.get(name)
         if producer is None:
             raise InvalidPackage(f"Unknown stage {name!r} for {component}")
+        if not isinstance(stage, str):
+            stage._check_result_type(producer.result)
         return self._load(producer, self._context._pins(component))
 
     def _by_type(self, kind: type[StagePackage]) -> StagePackage:

@@ -11,13 +11,14 @@ the transformation or publishing anything.
 ```python
 from vectra.api.catalog import Catalog
 from vectra.api.runtime import StageContext
+from vectra_stub_flow import HardMacro
 
 catalog = Catalog()
 recipe = catalog.read_recipe("soc/backend/pnr-with-scan/conanfile.py")
 ctx = catalog.context(recipe, expected=StageContext)
 
-soc_netlist = ctx.upstream["synth"]
-cpu_netlist = ctx.components["demo-cpu"].result("synth")
+soc_netlist = ctx.upstream[HardMacro.Synthesis].netlist
+cpu_netlist = ctx.components["demo-cpu"].result(HardMacro.Synthesis).netlist
 scripts = ctx.private["backend-scripts"].files
 ```
 
@@ -44,8 +45,9 @@ up to each macro boundary.
   or listing component names needs no stage artifacts.
 - `cpu.primary` fetches the primary package's artifact record without
   requesting a source checkout.
-- [`cpu.result("synth")`](stages.md#read-a-named-result) fetches a named stage
-  from the selected history. A `Stage` object also works.
+- [`cpu.result(HardMacro.Synthesis)`](stages.md#read-a-named-result) returns
+  a `NetlistPackage` from the selected history. The string form
+  `cpu.result("synth")` has the static type `StagePackage`.
 - `ctx.components.all(PackageType, *others)` collects matching RTL packages
   and stage results in component order. No matches give an empty tuple.
   An unavailable result of a matching component raises an error. For stage
@@ -76,6 +78,16 @@ chooses one upstream stage per input in its recipe. Subclasses satisfy
 the same contract. The primary stage can use `Record` or an RTL wrapper
 as its result. Downstream stages produce `StagePackage` subclasses.
 
+The type checker infers `Stage[T]` from `result=T`. For example, the stub
+flow's `HardMacro.Synthesis` has type `Stage[NetlistPackage]`. Pass the stage
+object to preserve that type when reading a package. If a helper accepts
+a stage, keep its result type in the annotation, e.g. `Stage[NetlistPackage]`.
+An unparameterized `Stage` loses that detail.
+
+Vectra looks up the stage by name and checks that its result is an instance
+of the declared type or a subclass. An incompatible stage with the same name
+raises `InvalidPackage`. This check also applies to cached results.
+
 - [`run_stage(catalog, recipe)`](#run_stage) runs and validates the transformation.
 - `check_input(package)` optionally checks each downstream input when the
   tool context is created. Raise `Conflict` for an unsuitable input and
@@ -89,7 +101,8 @@ and development commands can share the same context.
 | Member | Scope |
 | --- | --- |
 | `primary_ref`, `lockfile` | Owning release and the stage recipe's Conan lock |
-| `upstream["synth"]` | Direct predecessor keyed by the producing stage's name |
+| `upstream[HardMacro.Synthesis]` | Direct predecessor with the declared `NetlistPackage` type |
+| `upstream["synth"]` | Direct predecessor by name. Its static type is the union of `Record`, `RtlPackage` and `StagePackage`. |
 | `upstream.one(PackageType)` | Exactly one predecessor matching the type or contract. Raises `InvalidPackage` on zero or multiple matches. |
 | `primary_sources(*, target, exclude_macros=False)` | Prepared RTL inputs when the stage has a direct `RtlPackage` predecessor |
 | `private["backend-scripts"]` | Private package record keyed by Conan name. Only packages required by this stage appear here. |

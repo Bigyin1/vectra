@@ -6,7 +6,9 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Generic, TypeAlias
+
+from typing_extensions import TypeVar
 
 from ... import timed
 from ..errors import InvalidPackage
@@ -16,6 +18,10 @@ from .outputs import StagePackage
 
 if TYPE_CHECKING:
     from .context import RecipeContext
+
+
+InputPackage: TypeAlias = Record | RtlPackage | StagePackage
+ResultT_co = TypeVar("ResultT_co", bound=InputPackage, default=InputPackage, covariant=True)
 
 
 @dataclass(frozen=True)
@@ -31,11 +37,11 @@ class StageResult:
 
 
 @dataclass(frozen=True, eq=False)
-class Stage:
+class Stage(Generic[ResultT_co]):
     """A named producer. Input types describe contracts, independent of versions."""
 
     name: str
-    result: type[StagePackage | RtlPackage | Record]
+    result: type[ResultT_co]
     context: type[RecipeContext]
     inputs: tuple[type, ...] = ()
     run: Callable[..., StageResult] | None = None
@@ -63,6 +69,13 @@ class Stage:
     def _input_choices(self, stages: tuple[Stage, ...], contract: type) -> str:
         names = (s.name for s in stages if s is not self and issubclass(s.result, contract))
         return " or ".join(names) or contract.__name__
+
+    def _check_result_type(self, actual: type[InputPackage]) -> None:
+        """A stage with the same name in another flow can have a different result."""
+        if not issubclass(actual, self.result):
+            raise InvalidPackage(
+                f"Stage {self.name!r} returns {actual.__name__}, expected {self.result.__name__}"
+            )
 
     def _wrap(self, record: Record) -> StagePackage:
         """Check the concrete producer identity before checking its schema."""

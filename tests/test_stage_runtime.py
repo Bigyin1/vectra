@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import ClassVar
 
 import pytest
+from typing_extensions import assert_type
 
 from tests.helpers import locked_recipe
 from tests.operation_trace import trace_operations
@@ -25,6 +26,7 @@ from vectra.api.runtime import (
     StageResult,
     run_stage,
 )
+from vectra.api.runtime.stage import Upstream
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 
@@ -58,7 +60,7 @@ REPORT = Stage(
 
 
 class Document(ComponentRecipe):
-    primary_stage = Stage(name="source", result=Record, context=RecipeContext)
+    primary_stage: ClassVar[Stage[Record]] = Stage("source", Record, RecipeContext)
     stages: ClassVar[tuple[Stage, ...]] = (REPORT,)
 
 
@@ -140,7 +142,8 @@ def _check_stage_inputs(
     assert not trace.commands
     context = catalog.context(recipe, expected=StageContext)
     assert context.primary_ref == release.ref
-    assert context.upstream["source"].ref == release.ref
+    source = assert_type(context.upstream[Document.primary_stage], Record)
+    assert source.ref == release.ref
     assert context.upstream.one(Record) is context.upstream["source"]
     assert tuple(context.private) == ("tools",)
     assert context.private["tools"].ref == private.ref
@@ -290,6 +293,25 @@ def _report_record(version: str | None) -> Record:
     )
 
 
+def test_upstream_stage_preserves_the_declared_result_type() -> None:
+    report = Report(_report_record("1.0"))
+    inputs = Upstream({"report": report})
+    assert_type(REPORT, Stage[Report])
+    typed = assert_type(inputs[REPORT], Report)
+    assert typed is inputs["report"] is report
+    assert inputs[replace(REPORT)] is report
+    with pytest.raises(InvalidPackage, match="returns Report, expected Review"):
+        _ = inputs[replace(REVIEW, name="report")]
+    with pytest.raises(KeyError, match="review"):
+        _ = inputs[REVIEW]
+
+
+def test_upstream_allows_a_more_specific_result() -> None:
+    review = Review(_report_record("1.0"))
+    inputs = Upstream({"report": review})
+    assert inputs[REPORT] is review
+
+
 def test_minor_versions_are_compatible_in_both_directions() -> None:
     class ExtendedReport(Report):
         schema_version = "1.10"
@@ -352,13 +374,14 @@ class Board(ComponentRecipe):
     if pinned:
         recipe.lock_components(catalog)
     (report,) = context.components.all(Report)
-    assert (
-        context.components["docs"].result(REPORT)
-        is context.components["docs"].result("report")
-        is report
-    )
+    docs = context.components["docs"]
+    typed = assert_type(docs.result(REPORT), Report)
+    named = assert_type(docs.result("report"), StagePackage)
+    assert typed is named is report
     with pytest.raises(InvalidPackage, match="Unknown stage"):
-        context.components["docs"].result("typo")
+        docs.result("typo")
+    with pytest.raises(InvalidPackage, match="returns Report, expected Review"):
+        docs.result(replace(REVIEW, name="report"))
     return report
 
 

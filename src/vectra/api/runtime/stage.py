@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING, TypeAlias, TypeVar
+from typing import TYPE_CHECKING, TypeVar, overload
 
 from frozendict import frozendict
 from typing_extensions import Self
@@ -21,7 +21,7 @@ from ..records import JSON, Record, Ref
 from ..rtl import BuildContext, RtlPackage, SourceList
 from ..rtl.sources import _prepared_sources
 from .context import RecipeContext
-from .definition import Stage
+from .definition import InputPackage, Stage
 from .outputs import StagePackage
 
 if TYPE_CHECKING:
@@ -29,12 +29,25 @@ if TYPE_CHECKING:
     from .definition import StageResult
 
 
-InputPackage: TypeAlias = Record | RtlPackage | StagePackage
+ResultT = TypeVar("ResultT", bound=InputPackage)
 PackageT = TypeVar("PackageT")
 
 
 class Upstream(frozendict[str, InputPackage]):
     """Direct inputs keyed by producer name, also accessible by their contract."""
+
+    @overload
+    def __getitem__(self, key: Stage[ResultT]) -> ResultT: ...
+
+    @overload
+    def __getitem__(self, key: str) -> InputPackage: ...
+
+    def __getitem__(self, key: Stage | str) -> InputPackage:
+        if isinstance(key, str):
+            return super().__getitem__(key)
+        package = super().__getitem__(key.name)
+        key._check_result_type(type(package))
+        return package
 
     def one(self, package_type: type[PackageT]) -> PackageT:
         """Get the input matching a declared parent type."""
