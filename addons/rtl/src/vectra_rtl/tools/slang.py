@@ -66,9 +66,7 @@ def run_check(
 def _groups(issues: list[RtlDiagnostic]) -> list[list[RtlDiagnostic]]:
     groups: dict[tuple[str, str, str, str], list[RtlDiagnostic]] = defaultdict(list)
     for item in issues:
-        # A parse limit already summarizes a single file. Keep its location visible.
-        cause = item.rendered if item.occurrences > 1 else item.message
-        key = (item.origin, item.component or "unattributed", item.code, cause)
+        key = (item.origin, item.component or "unattributed", item.code, item.message)
         groups[key].append(item)
     return list(groups.values())
 
@@ -112,9 +110,7 @@ def _details(report: SlangReport, *, verbose: bool) -> None:
             typer.echo(f"  ... (+{omitted} more {items[0].severity} {noun})", err=True)
 
 
-def _repeated_errors(rollup: Rollup, report: SlangReport) -> None:
-    if any(i.code == "ParseErrorLimit" for i in report.visible_issues):
-        return
+def _repeated_errors(rollup: Rollup) -> None:
     repeated = [
         (code, message, count)
         for (severity, code, message), count in rollup.causes.most_common()
@@ -149,7 +145,7 @@ def _summary(report: SlangReport) -> None:
             )
         if len(rows) > item_limit():
             typer.echo(f"    ... (+{len(rows) - item_limit()} more components)", err=True)
-    _repeated_errors(rollup, report)
+    _repeated_errors(rollup)
 
 
 def show_check(report: SlangReport, *, single_unit: bool, verbose: bool) -> None:

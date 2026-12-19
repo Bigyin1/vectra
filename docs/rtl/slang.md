@@ -39,9 +39,9 @@ Slang may accept file orders that other tools reject.
 
 A matching [blackbox module](variants.md#leaf-models) or a module supplied
 by an intentionally unselected File Set can explain an unresolved instance.
-Explicit `exclude` entries do not suppress missing modules. A flood of
-syntax errors in one file stops elaboration. For encrypted models, use a
-separate `blackbox: true` File Set and avoid direct includes.
+Explicit `exclude` entries do not suppress missing modules.
+Put encrypted models in a separate `blackbox: true` File Set and avoid
+direct includes so Slang does not parse their contents.
 
 ## Slang report
 

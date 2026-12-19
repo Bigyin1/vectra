@@ -10,7 +10,6 @@ from . import debug
 from .diagnostics import SlangReport
 from .driver import compile_sources
 from .options import SlangOptions
-from .parse_limit import ParseErrorLimit
 from .timing import timed
 
 if TYPE_CHECKING:
@@ -32,11 +31,8 @@ def check_sources(
     if not sources._analysis_files:
         raise InvalidPackage("PySlang requires a top outside blackbox File Sets and vlibs")
     with debug.operation("slang", sources):
-        try:
-            with timed("initial_compile"):
-                compiled = compile_sources(sources, options)
-        except ParseErrorLimit as error:
-            return error.report
+        with timed("initial_compile"):
+            compiled = compile_sources(sources, options)
         if trace is not None:
             trace.compiled = compiled
         with timed("diagnostics"):

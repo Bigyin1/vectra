@@ -11,7 +11,6 @@ from vectra.api.errors import InvalidPackage
 
 from . import debug
 from .compilation import CompiledInputs
-from .parse_limit import check_parse_limit
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -113,9 +112,6 @@ def compile_sources(sources: SourceList, options: SlangOptions) -> CompiledInput
     files = _resolve_files(sources._analysis_files)
     owners = dict(zip(files, sources._analysis_files, strict=True))
     driver = _parse_sources(_arguments(sources, files, options))
-    check_parse_limit(
-        driver.syntaxTrees, driver.sourceManager, sources, local_only=options.local_only
-    )
     return CompiledInputs(
         driver,
         driver.createCompilation(),

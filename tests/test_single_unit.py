@@ -1,6 +1,5 @@
 """PySlang checks the final source list without changing its order."""
 
-import base64
 from dataclasses import replace
 from pathlib import Path
 from sys import modules
@@ -281,55 +280,3 @@ def test_single_unit_explains_binding_import_error(
     monkeypatch.setitem(modules, "pyslang.driver", None)
     with pytest.raises(InvalidPackage, match=r"requires PySlang.*import failed"):
         check_sources(SourceList((top,), "default", tops=("top",)))
-
-
-def test_parse_limit_counts_each_file_separately(tmp_path: Path) -> None:
-    top = _write(tmp_path, "top.sv", "module top; endmodule")
-    first = _write(tmp_path, "one.sv", "wire first = ;\n" * 30)
-    second = _write(tmp_path, "two.sv", "wire second = ;\n" * 30)
-    sources = SourceList((top, first, second), "sim", tops=("top",))
-    report = check_sources(sources)
-    assert len(report.diagnostics) >= 60
-    assert "ParseErrorLimit" not in {i.code for i in report.issues}
-
-
-def test_parse_limit_identifies_included_file_and_preserves_inputs(tmp_path: Path) -> None:
-    top = _write(tmp_path, "top.sv", '`include "bad.svh"\nmodule top; endmodule')
-    header = _write(tmp_path, "bad.svh", "wire x = ;\n" * 60)
-    spare = _write(tmp_path, "spare.sv", "module spare; endmodule")
-    sources = SourceList((top, spare), "sim", incdirs=(tmp_path,), tops=("top",))
-    report = check_sources(sources)
-    (issue,) = report.issues
-    assert issue.code == "ParseErrorLimit"
-    assert issue.file == str(header)
-    assert issue.hint and "encrypted" not in issue.hint
-    assert sort_packages(sources) == sources
-
-
-@pytest.mark.parametrize("library", [False, True])
-def test_base64_stops_before_elaboration(tmp_path: Path, *, library: bool) -> None:
-    from pyslang.driver import Driver
-
-    top = _write(tmp_path, "top.sv", "module top; vendor u(); endmodule")
-    encoded = base64.encodebytes(bytes(range(256)) * 32).decode("ascii")
-    model = _write(tmp_path, "cells/vendor.v", encoded)
-    spare = _write(tmp_path, "spare.sv", "module spare; endmodule")
-    sources = SourceList(
-        (top, spare) if library else (top, model),
-        "sim",
-        tops=("top",),
-        vlibs=(model.parent,) if library else (),
-    )
-    with patch.object(Driver, "createCompilation", side_effect=AssertionError):
-        report = check_sources(sources)
-        assert sort_packages(sources) == sources
-    (issue,) = report.issues
-    assert issue.file == str(model)
-    assert issue.hint and "Base64" in issue.hint
-
-
-def test_many_unknown_modules_do_not_trigger_parse_limit(tmp_path: Path) -> None:
-    instances = "\n".join(f"missing u{i}();" for i in range(60))
-    top = _write(tmp_path, "top.sv", f"module top;\n{instances}\nendmodule")
-    report = check_sources(SourceList((top,), "sim", tops=("top",)))
-    assert {issue.code for issue in report.issues} == {"UnknownModule"}

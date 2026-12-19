@@ -1,6 +1,5 @@
 """CLI feedback under partial failures, retries and repeated diagnostics."""
 
-import base64
 from pathlib import Path
 
 import pytest
@@ -219,26 +218,11 @@ def test_blackbox_report_retains_all_selected_models(tmp_path: Path) -> None:
     assert report["blackbox_vlibs"] == [str(root / "cells")]
 
 
-def test_base64_library_reports_one_limit_without_printing_data(tmp_path: Path) -> None:
-    encoded = base64.encodebytes(bytes(range(256)) * 32).decode("ascii")
-    write_files(tmp_path / "project", {"vendor.v": encoded})
-    result = _invoke(
-        tmp_path,
-        "module top; vendor u(); endmodule\n",
-        filesets={"rtl": {"add": ["top.sv"], "vlibs": ["vendor.v"]}},
-        settings="log_level: debug\n",
-    )
-    assert result.exit_code == 1, result.stderr
-    assert "vendor.v" in result.stderr
-    assert result.stderr.count("Possible encrypted model") == 1
-    assert "Base64" in result.stderr and "blackbox: true" in result.stderr
-    text = (tmp_path / "reports/slang.yaml").read_text()
-    assert encoded[:48] not in result.stderr + text
-    report = yaml.safe_load(text)
-    (issue,) = report["order_errors"]
-    assert issue["code"] == "ParseErrorLimit"
-    assert issue["file"].endswith("vendor.v")
-    assert issue["component"] == "demo.feedback/1.0"
-    assert issue["occurrences"] == report["rollup"]["errors"] >= 50
-    assert "blackbox: true" in issue["hint"]
-    assert report["vlibs"] == [str(tmp_path / "project/vendor.v")]
+def test_slang_reports_each_syntax_error_and_continues_elaboration(tmp_path: Path) -> None:
+    declarations = "".join(f"wire w{i} = ;\n" for i in range(60))
+    result = _invoke(tmp_path, f"module top;\n{declarations}missing u();\nendmodule\n")
+    assert result.exit_code == 1
+    report = yaml.safe_load((tmp_path / "reports/slang.yaml").read_text())
+    assert {issue["line"] for issue in report["design_errors"]} == set(range(2, 62))
+    assert [issue["code"] for issue in report["order_errors"]] == ["UnknownModule"]
+    assert report["rollup"]["errors"] == 61
