@@ -23,7 +23,7 @@ from vectra._internal.stages.selection import StagePlan
 from vectra.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
 from vectra.api.recipes import ComponentRecipe
 from vectra.api.records import Ref
-from vectra.api.runtime import RecipeContext
+from vectra.api.runtime import RecipeContext, StagePackage
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 
@@ -78,10 +78,9 @@ def _stage_recipe(
     dependencies = tuple(map(str, requires))
     recipe.write_text(
         "from tests.fixture_stages import registry_stage\n\n"
-        f"class Stage(registry_stage({stage!r}, {primary!r}, {packages!r})):\n"
+        f"class Stage(registry_stage({stage!r}, {primary!r}, {packages!r}, {versions!r})):\n"
         f"    component = {owner!r}\n"
         f"    version = {ref.version!r}\n"
-        f"    upstream = {versions!r}\n"
         f"    requires_packages = {dependencies!r}\n"
         "    artifacts = {'stage.txt': 'stage.txt'}\n"
     )
@@ -782,10 +781,6 @@ def _library_owner(env: Sandbox) -> ComponentRecipe:
         env,
         "library",
         """
-    from vectra.api.runtime import Stage, StageContext, StagePackage
-    class Result(StagePackage):
-        schema_version = "1.0"
-    stages = (Stage("generate", Result, StageContext), Stage("qualify", Result, StageContext))
     @staticmethod
     def package_name(component, stage):
         return {"generate": "demo.library.lib.generate", "qualify": "demo.library.qa.result"}[stage]
@@ -796,7 +791,13 @@ def _library_owner(env: Sandbox) -> ComponentRecipe:
         env,
         "board",
         "    requires_packages = ('demo.library/1.0',)\n"
-        "    component_results = {'demo.library': {'generate': '1.0', 'qualify': 'latest'}}\n",
+        """    from vectra.api.runtime import Stage, StageContext, StagePackage
+    class Result(StagePackage):
+        schema_version = "1.0"
+    Generate = Stage("generate", Result, StageContext)
+    qualify = Stage("qualify", Result, StageContext)
+    component_results = {"demo.library": {Generate: "1.0", qualify: "latest"}}
+""",
     )
 
 
@@ -897,6 +898,8 @@ def _check_pending(
 
 def _check_named_results(context: RecipeContext, generated: Ref, qualified: Ref) -> None:
     library = context.components["demo.library"]
+    with pytest.raises(InvalidPackage, match="Ambiguous StagePackage"):
+        context.components.all(StagePackage)
     assert library.result("generate").ref == generated
     assert library.result("qualify").ref == qualified
     assert library.result("generate").files["stage.txt"].read_text() == "generate"
@@ -1030,17 +1033,13 @@ def test_extending_stage_history_keeps_primary_and_binary_pins() -> None:
         selected.with_stage("rtl", "cpu/1.0#aaa:1234#ccc")
 
 
-def test_primary_rejects_bad_requests_before_publication(env: Sandbox) -> None:
-    _generic_recipe(env, "child").publish(env.catalog)
-    owner = _generic_recipe(
-        env,
-        "owner",
-        "    requires_packages = ('demo.child/1.0',)\n"
-        "    component_results = {'demo.child': {'typo': 'latest'}}\n",
-    )
-    with pytest.raises(InvalidPackage, match=r"Unknown stages.*typo"):
-        owner.publish(env.catalog)
-    assert not owner.stage_lockfile.exists()
+def test_primary_rejects_untyped_requests(env: Sandbox) -> None:
+    with pytest.raises(CatalogError, match="Expected a Stage object"):
+        _generic_recipe(
+            env,
+            "owner",
+            "    component_results = {'demo.child': {'typo': 'latest'}}\n",
+        )
 
 
 def test_selection_merge_keeps_compatible_branches_and_rejects_conflicts() -> None:

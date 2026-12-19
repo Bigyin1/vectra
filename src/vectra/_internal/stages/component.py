@@ -2,31 +2,32 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass, field
-from enum import Enum
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from typing_extensions import Self
 
 from ...api.errors import InvalidPackage
 from ..packages.references import Ref
-from .lock import StagePins
 
 if TYPE_CHECKING:
     from ...api.recipes import ComponentRecipe
     from ...api.runtime import Stage
 
 
-def stage_key(name: str | Stage) -> str:
-    """Use a string enum's value also on Python 3.10."""
-    if not isinstance(name, str):
-        from ...api.runtime import Stage
+def stage_map(stages: Iterable[Stage], label: str) -> dict[str, Stage]:
+    """Preserve typed declarations while enforcing distinct names within each use."""
+    from ...api.runtime import Stage
 
-        if not isinstance(name, Stage):
-            raise InvalidPackage(f"Expected a stage or stage name, got {name!r}")
-        return name.name
-    return str(name.value) if isinstance(name, Enum) else name
+    result = {}
+    for stage in stages:
+        if not isinstance(stage, Stage):
+            raise InvalidPackage(f"Expected a Stage object for {label}, got {stage!r}")
+        if stage.name in result:
+            raise InvalidPackage(f"Duplicate {label} stage {stage.name!r}")
+        result[stage.name] = stage
+    return result
 
 
 @dataclass(frozen=True)
@@ -37,7 +38,6 @@ class ComponentStages:
     package_id: str
     packages: Mapping[str, str]
     results: Mapping[str, str]
-    definitions: Mapping[str, Stage] = field(default_factory=dict, repr=False)
 
     @classmethod
     def from_recipe(
@@ -48,13 +48,14 @@ class ComponentStages:
         results: Mapping[str, str],
     ) -> Self:
         """Map result names to published packages without reconstructing the producer graph."""
-        definitions = {s.name: s for s in recipe.stages}
+        primary = getattr(recipe, "primary_stage", None)
+        if primary and primary.name in results:
+            raise InvalidPackage(f"Primary stage {primary.name!r} cannot be a downstream result")
         return cls(
             ref,
             package_id,
-            {key: recipe.package_name(ref.package_name, key) for key in definitions},
+            {key: recipe.package_name(ref.package_name, key) for key in results},
             results,
-            definitions,
         )
 
     def __post_init__(self) -> None:
@@ -68,24 +69,6 @@ class ComponentStages:
         for stage, version in self.results.items():
             if not isinstance(version, str) or Ref(f"{self.packages[stage]}/{version}").revision:
                 raise InvalidPackage(f"Expected a stage version for {stage}, got {version}")
-
-    def producer(self, kind: type, pins: StagePins, primary: Stage | None = None) -> Stage:
-        """Prefer explicitly requested results to matching predecessors."""
-        choices = [s for s in self.definitions.values() if issubclass(s.result, kind)]
-        matches = [s for s in choices if s.name in self.results]
-        if not matches:
-            matches = [s for s in choices if s.name in pins.stages]
-            if primary is not None:
-                matches.insert(0, primary)
-        if not matches:
-            names = " or ".join(s.name for s in choices)
-            raise InvalidPackage(f"Missing stage {names} for {self.primary}")
-        if len(matches) != 1:
-            raise InvalidPackage(
-                f"Ambiguous {kind.__name__} for {self.primary}: {[s.name for s in matches]}. "
-                f"Use context.components[{self.primary.package_name!r}].result(stage)"
-            )
-        return matches[0]
 
     def _check_packages(self) -> None:
         if len(set(self.packages.values())) != len(self.packages):

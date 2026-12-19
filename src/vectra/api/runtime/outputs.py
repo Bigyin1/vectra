@@ -16,8 +16,6 @@ class StagePackage(Package):
     """A tool stage result with typed access to its published files."""
 
     schema_version: ClassVar[str]
-    required_outputs: ClassVar[frozenset[str]]
-    external_outputs: ClassVar[frozenset[str]] = frozenset()
 
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
@@ -40,20 +38,6 @@ class StagePackage(Package):
             raise InvalidPackage(f"{record.ref} has invalid output metadata")
         self._outputs = outputs
         self.metadata = payload
-
-    @classmethod
-    def _validate_outputs(cls, stage: str, outputs: Mapping[str, Path]) -> None:
-        """Apply the same artifact contract to local and published runs."""
-        missing = cls.required_outputs.difference(outputs)
-        if missing:
-            names = ", ".join(sorted(missing))
-            raise InvalidPackage(f"Stage {stage!r} is missing outputs: {names}")
-        for role, path in outputs.items():
-            if role in cls.external_outputs:
-                if not path.is_absolute():
-                    raise InvalidPackage(f"External output {role!r} requires an absolute path")
-            elif not path.expanduser().is_file():
-                raise InvalidPackage(f"Output {role!r} is not a regular file: {path}")
 
     def has_output(self, kind: str) -> bool:
         """Check the published role and file name without accessing storage."""

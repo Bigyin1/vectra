@@ -18,6 +18,8 @@ class Package:
 
     schema_version: ClassVar[str]
     with_sources: ClassVar[bool] = False
+    required_outputs: ClassVar[frozenset[str]] = frozenset()
+    external_outputs: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, record: Record) -> None:
         self.check_schema(record)
@@ -37,6 +39,20 @@ class Package:
                 f"Incompatible result schema for {record.ref} (stage {record.stage or 'primary'}): "
                 f"published {published}, {cls.__name__} supports {major}.x"
             )
+
+    @classmethod
+    def _validate_outputs(cls, stage: str, outputs: Mapping[str, Path]) -> None:
+        """Apply the same artifact contract to local and published runs."""
+        missing = cls.required_outputs.difference(outputs)
+        if missing:
+            names = ", ".join(sorted(missing))
+            raise InvalidPackage(f"Stage {stage!r} is missing outputs: {names}")
+        for role, path in outputs.items():
+            if role in cls.external_outputs:
+                if not path.is_absolute():
+                    raise InvalidPackage(f"External output {role!r} requires an absolute path")
+            elif not path.expanduser().is_file():
+                raise InvalidPackage(f"Output {role!r} is not a regular file: {path}")
 
     @property
     def ref(self) -> Ref:

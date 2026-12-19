@@ -47,8 +47,10 @@ path = netlist.netlist
 ```
 
 `cpu.result(stage)` accepts a downstream `Stage[T]` and returns `T` after
-checking the producer and format. The string form `cpu.result("synth")`
-returns the same object with the broader static type `Record | Package`.
+checking the producer and format. Pass the stage object for an intermediate
+result such as synthesis. String lookup works for the primary and explicitly
+requested stages, e.g. `cpu.result("pnr-with-scan")`, with static type
+`Record | Package`.
 Use `cpu.primary` to read the component's primary record. Use [components.all()](runtime.md#recipecontext) to request a type
 across components. Both calls reuse the same selection and cached packages.
 A stage that is pending or absent from the selected history raises an error.

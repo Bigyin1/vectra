@@ -135,18 +135,21 @@ entire component, including its later results.
 
 ```python
 from vectra_rtl.recipes import RtlRecipe
+from vectra_stub_flow import HardMacro
 
 
 class System(RtlRecipe):
     name = "demo-system"
     version = "1.0"
     requires_packages = ("controller/1.0", "irq-router/1.0", "sram-256x32/1.0")
-    component_results = {"controller": {"pnr": "latest"}}
+    component_results = {"controller": {HardMacro.PnR: "latest"}}
 ```
 
 `component_results` requests the latest controller layout for this release.
 A project can also pin an exact version such as `"3.2"`. Dependencies used
-only through their primary packages need no entry.
+only through their primary packages need no entry. A team can publish a new
+stage against an existing controller release without editing or republishing
+the controller primary.
 
 Here, simulation is a development tool for the SoC RTL stage. It can
 run with the controller RTL before the controller layout is ready.

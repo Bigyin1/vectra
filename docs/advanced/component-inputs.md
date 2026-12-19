@@ -39,7 +39,7 @@ from `context.components.all(TechnologyLibrary)`.
 ## Read an intermediate result
 
 A tool can read the CPU synthesis result directly with
-`context.components["demo-cpu"].result("synth")`. Vectra follows the history of the selected CPU
+`context.components["demo-cpu"].result(HardMacro.Synthesis)`. Vectra follows the history of the selected CPU
 PnR package. If PnR 3.2 used Synth 2.1, the tool gets Synth 2.1 even when
 a newer netlist exists. To use synthesis on its own, the primary can
 request `component_results = {"demo-cpu": {HardMacro.Synthesis: "latest"}}`.

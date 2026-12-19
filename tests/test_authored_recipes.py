@@ -37,7 +37,7 @@ class Design(RtlRecipe):
     ("upstream", "error"),
     [
         ({"synth": "1.0", "scan": "2.0"}, "Set version explicitly"),
-        ({"route": "1.0"}, "requires upstream stages"),
+        ({"route": "1.0"}, "Duplicate stage"),
         ({}, "requires upstream stages"),
     ],
 )
@@ -48,9 +48,9 @@ def test_stage_declaration_errors(
     path.write_text(
         "from tests.fixture_stages import registry_stage\n\n"
         "class Recipe(registry_stage('route','rtl', "
-        "{'route':'cpu-route','scan':'cpu-scan','synth':'cpu-synth'})):\n"
+        "{'route':'cpu-route','scan':'cpu-scan','synth':'cpu-synth'}, "
+        f"{upstream!r})):\n"
         "    component = 'cpu'\n"
-        f"    upstream = {upstream!r}\n"
     )
     with pytest.raises(CatalogError, match=error):
         catalog.read_recipe(path)
@@ -209,9 +209,8 @@ def test_stage_inputs_fetch_only_direct_artifacts_from_a_cold_cache(
     path.write_text("""from tests.fixture_stages import registry_stage
 
 packages = {"primary": "demo.soc.be.netlist", "scan": "demo-scan"}
-class Scan(registry_stage("scan", "primary", packages)):
+class Scan(registry_stage("scan", "primary", packages, {"primary": "1.0"})):
     component = "demo.soc.be.netlist"
-    upstream = {"primary": "1.0"}
     requires_packages = ("demo.scripts/1.0",)
 """)
     create_lockfile(env.catalog, path.parent)

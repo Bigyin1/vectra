@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from ..._internal.packages.graph import Graph
 from ..._internal.stages import ComponentStages, StageLock, StagePins
+from ..._internal.stages.component import stage_map
 from ..._internal.stages.selection import StagePlan
 from ..errors import InvalidPackage
 from ..recipes import ComponentRecipe
@@ -61,7 +62,9 @@ class RecipeContext:
         for ref in owner._component_refs(graph):
             recipe = graph.loaded_recipe(ref)
             if isinstance(recipe, ComponentRecipe):
-                result[ref.package_name] = Component(ref, self, recipe)
+                requests = owner.component_results.get(ref.package_name, {})
+                requested = stage_map(requests, f"result for {ref.package_name}")
+                result[ref.package_name] = Component(ref, self, recipe, requested)
         return Components(self, result)
 
     @cached_property

@@ -22,10 +22,11 @@ class Vectors(ComponentRecipe):
 ```
 
 - `requires_packages` lists shared requirements.
-- `primary_stage` identifies the stage producing this package. List downstream
-  `Stage` objects in `stages`. Primary-only components need no stage declarations.
+- `primary_stage` identifies the stage producing this package. Each downstream
+  recipe declares its own stage. A primary that exposes a raw record can omit `primary_stage`
+  when there are no downstream recipes.
 - `component_results` maps each dependency name to stages and versions.
-  Use `Stage` objects or names as keys and exact version strings or `"latest"`
+  Use `Stage` objects as keys and exact version strings or `"latest"`
   as values.
   `stage_lockfile` is the path to `components.lock` beside the primary recipe.
 - [`lock_components(catalog)`](stages.md) creates or validates that snapshot without
@@ -96,7 +97,7 @@ sets `component_recipe` to the owning component's recipe class and
 | Declaration | Purpose |
 | --- | --- |
 | `component` | Full Conan name of the owning primary |
-| `upstream` | Stage objects or names mapped to exact versions, optionally including recipe revisions |
+| `upstream` | Stage objects mapped to exact versions, optionally including recipe revisions |
 | `requires_packages` | Private packages used by the stage code |
 
 Vectra checks the contracts when loading the project recipe. Each input must

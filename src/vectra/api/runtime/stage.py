@@ -16,7 +16,6 @@ from ..._internal.publication.dependencies import upstream_history
 from ..._internal.publication.inputs import PackageInput
 from ..._internal.stages import StagePins
 from ..errors import InvalidPackage
-from ..package import Package
 from ..recipes import StageRecipe
 from ..records import JSON, Record, Ref
 from .context import RecipeContext
@@ -45,7 +44,7 @@ class Upstream(frozendict[str, InputPackage]):
         if isinstance(key, str):
             return super().__getitem__(key)
         package = super().__getitem__(key.name)
-        key._check_result_type(type(package))
+        key._check_reader(package)
         return package
 
     def one(self, package_type: type[PackageT]) -> PackageT:
@@ -95,18 +94,14 @@ class StageContext(RecipeContext):
         lock = recipe.lockfile.read_bytes() if recipe.lockfile.is_file() else None
         graph = recipe._resolve(catalog)
         record = upstream_history(recipe._publication_input(), graph)
-        dependencies = recipe._dependency_packages(graph)
-        upstream = {
-            name: _wrap(parent, dependencies[recipe.upstream_refs[name]], recipe.definition)
-            for name, parent in recipe._parents.items()
-        }
+        upstream = {stage.name: _load(recipe, graph, stage) for stage in recipe.upstream}
         roots = {
             package.primary_ref if isinstance(package, StagePackage) else package.ref
             for package in upstream.values()
         }
         if len(roots) != 1:
             raise InvalidPackage("Stage inputs must share one primary release")
-        private = (dependencies[Ref(value)] for value in recipe.requires_packages)
+        private = (graph.artifact(Ref(value)) for value in recipe.requires_packages)
         return cls(
             catalog,
             roots.pop(),
@@ -132,14 +127,13 @@ class StageContext(RecipeContext):
         return {}
 
 
-def _wrap(parent: Stage, record: Record, consumer: Stage) -> InputPackage:
-    if issubclass(parent.result, StagePackage):
-        package = parent._wrap(record)
-        if consumer.check_input:
-            consumer.check_input(package)
-        return package
-    if not record.is_primary:
-        raise InvalidPackage(f"Expected primary input for {parent.name}, got {record.ref}")
-    if issubclass(parent.result, Package):
-        return parent.result(record)
-    return record
+def _load(recipe: StageRecipe, graph: Graph, stage: Stage) -> InputPackage:
+    ref = recipe.upstream_refs[stage.name]
+    if not issubclass(stage.result, StagePackage):
+        primary = recipe.component_recipe.primary_stage._load_primary(graph, ref)
+        stage._check_reader(primary)
+        return primary
+    package = stage._wrap(graph.artifact(ref))
+    if recipe.definition.check_input:
+        recipe.definition.check_input(package)
+    return package

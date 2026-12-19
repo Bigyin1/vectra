@@ -8,6 +8,7 @@ from typing import ClassVar
 import pytest
 from typing_extensions import assert_type
 
+from tests.fixture_git import git_repository, git_upstream
 from tests.helpers import locked_recipe
 from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
@@ -63,7 +64,6 @@ REPORT = Stage(
 
 class Document(ComponentRecipe):
     primary_stage: ClassVar[Stage[Record]] = Stage("source", Record, RecipeContext)
-    stages: ClassVar[tuple[Stage, ...]] = (REPORT,)
 
 
 class ReportRecipe(StageRecipe):
@@ -87,12 +87,12 @@ class Recipe(Document):
     release = locked_recipe(env.catalog, primary).publish(env.catalog)
     private = _publish_tools(env, tmp_path)
     path = tmp_path / "conanfile.py"
-    path.write_text("""from tests.test_stage_runtime import ReportRecipe
+    path.write_text("""from tests.test_stage_runtime import ReportRecipe, Document
 
 class Recipe(ReportRecipe):
     component = "docs"
     requires_packages = ("tools/1.0",)
-    upstream = {"source": "1.0"}
+    upstream = {Document.primary_stage: "1.0"}
 """)
     recipe = locked_recipe(env.catalog, path)
     assert isinstance(recipe, ReportRecipe)
@@ -178,8 +178,7 @@ class Board(ComponentRecipe):
     assert docs.primary.files["input.txt"].read_text() == "draft"
     assert context.components.get("unknown") is None
     assert context._stage_plan.freeze(env.catalog).components == {}
-    with pytest.raises(InvalidPackage, match="component_results"):
-        context.components.all(Report)
+    assert context.components.all(Report) == ()
     with pytest.raises(InvalidPackage, match="component_results"):
         context.components["docs"].result(REPORT)
 
@@ -188,14 +187,12 @@ def _check_new_graph(env: Sandbox, report: Report) -> None:
     class Prepare(Report):
         pass
 
-    prepare = Stage(name="prepare", inputs=(Record,), result=Prepare, context=StageContext)
     changed = replace(REPORT, inputs=(Prepare,))
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(Document, "stages", (prepare, changed))
         patch.setattr(ReportRecipe, "definition", changed)
         assert _read_dependency(env).ref == report.ref
-        with pytest.raises(InvalidPackage, match=r"requires upstream stages.*prepare"):
-            ReportRecipe._bind_inputs({"source": "1.0"})
+        with pytest.raises(InvalidPackage, match=r"requires upstream stages.*Prepare"):
+            ReportRecipe._bind_inputs({Document.primary_stage: "1.0"})
 
 
 def _check_schema_upgrade(env: Sandbox) -> None:
@@ -203,7 +200,7 @@ def _check_schema_upgrade(env: Sandbox) -> None:
     path = env.root / "v2/conanfile.py"
     path.parent.mkdir()
     path.write_text("""from dataclasses import replace
-from tests.test_stage_runtime import REPORT, Report, ReportRecipe
+from tests.test_stage_runtime import REPORT, Report, ReportRecipe, Document
 
 class ReportV2(Report):
     schema_version = "2.0"
@@ -211,7 +208,7 @@ class ReportV2(Report):
 class Recipe(ReportRecipe):
     component = "docs"
     version = "2.0"
-    upstream = {"source": "1.0"}
+    upstream = {Document.primary_stage: "1.0"}
     definition = replace(REPORT, result=ReportV2)
 """)
     recipe = locked_recipe(env.catalog, path)
@@ -233,11 +230,11 @@ class Recipe(ReportRecipe):
 
     review = env.root / "review/conanfile.py"
     review.parent.mkdir()
-    review.write_text("""from tests.test_stage_runtime import ReviewRecipe
+    review.write_text("""from tests.test_stage_runtime import ReviewRecipe, REPORT
 
 class Recipe(ReviewRecipe):
     component = "docs"
-    upstream = {"report": "2.0"}
+    upstream = {REPORT: "2.0"}
 """)
     downstream = locked_recipe(env.catalog, review)
     with pytest.raises(InvalidPackage, match=expected):
@@ -370,7 +367,8 @@ class Board(ComponentRecipe):
     name = "board"
     version = "1.0"
     requires_packages = ("docs/1.0",)
-    component_results = {"docs": {"report": "latest"}}
+    from tests.test_stage_runtime import REPORT
+    component_results = {"docs": {REPORT: "latest"}}
 """)
     catalog = env.new_catalog()
     recipe = locked_recipe(catalog, path)
@@ -391,22 +389,19 @@ class Board(ComponentRecipe):
 
 
 def test_flow_extension_keeps_the_requested_result() -> None:
-    class Extended(Document):
-        stages = (*Document.stages, REVIEW)
-
     from vectra._internal.stages import ComponentStages
 
     request = ComponentStages.from_recipe(
-        Extended, Ref("docs/1.0#abc"), "123", {"report": "latest"}
+        Document, Ref("docs/1.0#abc"), "123", {"report": "latest"}
     )
-    assert set(request.packages) == {"report", "review"}
+    assert set(request.packages) == {"report"}
     assert request.results == {"report": "latest"}
 
 
 def test_result_names_must_be_unique_after_normalization() -> None:
     class Consumer(ComponentRecipe):
-        component_results: ClassVar[Mapping[str, Mapping[Stage | str, str]]] = {
-            "docs": {REPORT: "latest", "report": "1.0"}
+        component_results: ClassVar[Mapping[str, Mapping[Stage, str]]] = {
+            "docs": {REPORT: "latest", replace(REPORT): "1.0"}
         }
 
     with pytest.raises(InvalidPackage, match="Duplicate result"):
@@ -419,20 +414,13 @@ def test_flow_extension_allows_a_new_provider() -> None:
 
     prepare = Stage(name="prepare", inputs=(Record,), result=Prepared, context=StageContext)
 
-    class Extended(Document):
-        stages = (*Document.stages, prepare, REVIEW)
-
-    class ExtendedReview(StageRecipe):
-        component_recipe = Extended
-        definition = REVIEW
-
-    assert ExtendedReview._bind_inputs({prepare: "1.0"}) == {"prepare": prepare}
-    assert ExtendedReview._bind_inputs({REPORT: "2.0"}) == {"report": REPORT}
-    with pytest.raises(InvalidPackage, match="report or prepare"):
-        ExtendedReview._bind_inputs({REPORT: "1.0", prepare: "1.0"})
+    assert ReviewRecipe._bind_inputs({prepare: "1.0"}) == {"prepare": prepare}
+    assert ReviewRecipe._bind_inputs({REPORT: "2.0"}) == {"report": REPORT}
+    with pytest.raises(InvalidPackage, match="requires upstream stages"):
+        ReviewRecipe._bind_inputs({REPORT: "1.0", prepare: "1.0"})
     with pytest.raises(InvalidPackage, match="Duplicate upstream"):
-        duplicate: dict[Stage | str, str] = {REPORT: "1.0", "report": "1.0"}
-        ExtendedReview._bind_inputs(duplicate)
+        duplicate: dict[Stage, str] = {REPORT: "1.0", replace(REPORT): "1.0"}
+        ReviewRecipe._bind_inputs(duplicate)
 
 
 def test_stage_roles_are_strings(tmp_path: Path) -> None:
@@ -521,32 +509,120 @@ def test_primary_schema_compatibility() -> None:
         SourcePackage(Record(ref, primary=True, schema_version="2.0"))
 
 
-def test_primary_and_predecessor_sharing_an_interface_require_a_choice() -> None:
-    from vectra._internal.stages import ComponentStages, StagePins
-
-    class Shared:
-        pass
-
-    class Index(StagePackage, Shared):
+def test_old_reader_cannot_accept_an_incompatible_subclass() -> None:
+    class ReportV2(Report):
         schema_version = "2.0"
 
-    class Draft(SourcePackage, Shared):
-        pass
+    report = ReportV2(_report_record("2.0"))
+    inputs = Upstream({"report": report})
+    with pytest.raises(InvalidPackage, match=r"Report supports 1\.x"):
+        _ = inputs[REPORT]
+    assert inputs[replace(REPORT, result=ReportV2)] is report
 
-    source = Stage("source", Draft, RecipeContext)
-    index = Stage("index", Index, StageContext)
-    final = Stage("final", Report, StageContext)
 
-    class Extended(TypedDocument):
-        primary_stage = source
-        stages = (index, final)
+def test_generated_primary_checks_files(catalog: Catalog, tmp_path: Path) -> None:
+    path = tmp_path / "conanfile.py"
+    path.write_text("""from tests.test_stage_runtime import TypedDocument, SOURCE, StageResult
+from dataclasses import replace
 
-    ref = Ref("document/1.0#aaa")
-    pins = StagePins(
-        primary=str(ref), package_id="123", stages={"index": "document-index/1.0#bbb:123#ccc"}
+def build(ctx, folder):
+    return StageResult({"source": folder / "missing.txt"})
+
+class Recipe(TypedDocument):
+    name = "document"
+    version = "1.0"
+    primary_stage = replace(SOURCE, run=build)
+""")
+    recipe = locked_recipe(catalog, path)
+    with pytest.raises(InvalidPackage, match=r"not a regular file.*missing.txt"):
+        run_stage(catalog, recipe)
+
+
+class GitDocument(SourcePackage):
+    schema_version = "2.0"
+    with_sources = True
+
+
+GIT_SOURCE = Stage("source", GitDocument, RecipeContext)
+
+
+class GitRecipe(ComponentRecipe):
+    primary_stage = GIT_SOURCE
+    track_sources = True
+
+
+@pytest.mark.conan_remote
+def test_new_stage_consumes_existing_git_primary(conan_server: LocalServer, tmp_path: Path) -> None:
+    env = Sandbox(conan_server, tmp_path / "registry")
+    project = git_repository(
+        tmp_path / "docs",
+        {
+            "input.txt": "original",
+            "conanfile.py": """from tests.test_stage_runtime import GitRecipe
+
+class Recipe(GitRecipe):
+    name = "docs"
+    version = "1.0"
+""",
+        },
     )
-    request = ComponentStages.from_recipe(Extended, ref, "123", {"final": "latest"})
-    assert request.producer(SourcePackage, pins, source) is source
-    assert request.producer(Package, pins, source) is final
-    with pytest.raises(InvalidPackage, match="Ambiguous"):
-        request.producer(Shared, pins, source)
+    git_upstream(project, tmp_path / "origin.git")
+    release = locked_recipe(env.catalog, project / "conanfile.py", commit=True).publish(env.catalog)
+    tool = tmp_path / "extension/conanfile.py"
+    tool.parent.mkdir()
+    tool.write_text("""
+from tests.test_stage_runtime import GitRecipe, GIT_SOURCE, GitDocument, Report
+from vectra.api.runtime import Stage, StageContext
+from vectra.api.recipes import StageRecipe
+
+class Recipe(StageRecipe):
+    definition = Stage("extra", Report, StageContext, inputs=(GitDocument,))
+    component_recipe = GitRecipe
+    component = "docs"
+    upstream = {GIT_SOURCE: "1.0"}
+""")
+    reader = env.new_catalog()
+    context = reader.context(locked_recipe(reader, tool), expected=StageContext)
+    source = context.upstream[GIT_SOURCE]
+    assert source.ref == release.ref
+    assert source.source and (source.source / "input.txt").read_text() == "original"
+    with pytest.raises(InvalidPackage, match=r"SourcePackage supports 1\.x"):
+        _ = context.upstream[SOURCE]
+
+    tool.write_text(tool.read_text().replace("GIT_SOURCE", "SOURCE"))
+    older = reader.read_recipe(tool)
+    with pytest.raises(InvalidPackage, match=r"SourcePackage supports 1\.x"):
+        reader.context(older)
+    _check_git_dependency(env.new_catalog(), tmp_path)
+
+
+def _check_git_dependency(client: Catalog, tmp_path: Path) -> None:
+    board = tmp_path / "board/conanfile.py"
+    board.parent.mkdir()
+    board.write_text("""from vectra.api.recipes import ComponentRecipe
+
+class Recipe(ComponentRecipe):
+    name = "board"
+    version = "1.0"
+    requires_packages = ("docs/1.0",)
+""")
+    docs = client.context(locked_recipe(client, board)).components["docs"]
+    typed = docs.result(GIT_SOURCE)
+    assert typed.source and (typed.source / "input.txt").read_text() == "original"
+    with pytest.raises(InvalidPackage, match=r"SourcePackage supports 1\.x"):
+        docs.result(SOURCE)
+
+
+def test_duplicate_and_invalid_providers() -> None:
+    with pytest.raises(InvalidPackage, match="Duplicate stage"):
+        ReviewRecipe._bind_inputs({REVIEW: "1.0"})
+    with pytest.raises(InvalidPackage, match="Expected a downstream"):
+        ReviewRecipe._bind_inputs({replace(SOURCE, name="stray"): "1.0"})
+    with pytest.raises(InvalidPackage, match="Expected downstream"):
+
+        class InvalidOwner(ComponentRecipe):
+            component_results: ClassVar[Mapping[str, Mapping[Stage, str]]] = {
+                "docs": {SOURCE: "1.0"}
+            }
+
+        InvalidOwner._requested_results()
