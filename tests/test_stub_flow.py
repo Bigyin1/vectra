@@ -935,8 +935,8 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
         "vlibs": [],
         "defines": ["SOC_SYN"],
     }
-    branch = reader.info(soc["synth"])._selected_stages
-    assert reader.info(soc["pnr-with-scan"])._selected_stages == branch
+    branch = reader.info(soc["synth"])._metadata.selected_stages
+    assert reader.info(soc["pnr-with-scan"])._metadata.selected_stages == branch
     context = RecipeContext(reader, soc["rtl"])
     layouts = import_module("vectra_stub_flow.components.physical").PhysicalInputs(context).macros
     assert context._selected_stages == branch

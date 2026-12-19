@@ -170,13 +170,13 @@ def _fetch_sources(
     refs = tuple(record.ref for record in dependencies)
     if include_root:
         refs = (*refs, graph.root_ref)
-    return {record.ref: record for record in graph.get_with_sources(refs)}
+    return {record.ref: record for record in graph.get(refs, with_sources=True)}
 
 
 def macro_dependencies(graph: Graph, refs: tuple[Ref, ...]) -> dict[Ref, MacroInput]:
     result = {}
     for ref in refs:
-        kind = graph.info(ref)._component_kind
+        kind = graph.info(ref)._metadata.component_kind
         if kind is None or kind not in MACRO_KINDS:
             raise InvalidPackage(f"Expected a physical component for {ref}")
         result[ref] = MacroInput(kind, graph.package_id(ref))

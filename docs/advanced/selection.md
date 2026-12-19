@@ -93,6 +93,13 @@ To adopt PnR 3.3 and Synthesis 2.2 together, run
 compatible result. The controller RTL revision, its package ID and the
 other components stay fixed.
 
+Each tool context reads the local snapshot once, when it first selects a component.
+Vectra checks the pinned history against published recipe metadata and fetches
+only the requested binaries. A tool can use a layout even if the registry has
+lost a predecessor archive. Requesting that predecessor still requires a copy
+in the Conan cache or registry. Lock creation, validation and publication
+check the availability of the entire selected history in the registry.
+
 ### Partial snapshots
 
 If the primary requests only `pnr-with-scan` and that result is missing,

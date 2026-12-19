@@ -10,9 +10,9 @@ from typing import TYPE_CHECKING
 
 from conan.tools.scm import Version  # type: ignore[import-untyped]
 
-from ...api.errors import Conflict, InvalidPackage, NotFound
+from ...api.errors import Conflict, InvalidPackage
 from ...api.records import Ref
-from ..conan.registry import list_packages, require_binary
+from ..conan.registry import list_packages
 from ..packages.lookup import MissingRecipe, StoredPackage
 from .component import ComponentStages
 from .lock import LockedStages, StagePins, stage_ref
@@ -57,9 +57,9 @@ class StageResolver:
             )
         if record.stage != name:
             raise InvalidPackage(f"{record.ref} is not a {name} result")
-        if record._lineage is None:
+        if record._metadata.lineage is None:
             raise InvalidPackage(f"Missing stage lineage for {record.ref}")
-        history = self.root.merge(record._lineage)
+        history = self.root.merge(record._metadata.lineage)
         with _unique_release():
             binary = pinned or package.binary(recipe)
         return history.with_stage(name, binary)
@@ -112,8 +112,6 @@ class StageResolver:
                 f"Run stage-lock --refresh --component {self.request.primary.package_name}"
             )
         pins.check_versions(results)
-        for locked_binary in pins.stages.values():
-            require_binary(self.catalog._client, locked_binary)
         self._verify_history(pins)
         return pins
 
@@ -139,19 +137,9 @@ class StageResolver:
         pins.check_versions(self.request.results)
         return pins
 
-    def resolve(
-        self, lock: StagePins | LockedStages | None = None, *, partial: bool = False
-    ) -> StagePins:
-        pins = self._verify(lock) if lock is not None else self._select_missing(self.root)
-        if not partial:
-            for stage in self.request.results.keys() - pins.stages.keys():
-                if isinstance(lock, LockedStages):
-                    lock.require(stage)
-                raise NotFound(
-                    f"No compatible {stage} for {self.request.primary} "
-                    f"(package ID {self.request.package_id})"
-                )
-        return pins
+    def resolve(self, lock: StagePins | LockedStages | None = None) -> StagePins:
+        """Check history now. A tool needs only the binaries it actually requests."""
+        return self._verify(lock) if lock is not None else self._select_missing(self.root)
 
     def refresh(self, previous: LockedStages) -> LockedStages:
         """Keep the primary configuration and require a completed replacement."""
@@ -164,12 +152,10 @@ class StageResolver:
         return selected
 
     def freeze(self, locked: LockedStages | None, *, update: bool) -> LockedStages:
-        previous = self._verify(locked) if locked is not None else self.root
-        if locked is not None and not update:
-            return locked
-        pins = self._select_missing(previous)
-        for name in pins.stages.keys() - previous.stages.keys():
-            require_binary(self.catalog._client, pins.stages[name])
+        pins = self.resolve(locked)
+        if locked is not None and update:
+            pins = self._select_missing(pins)
+        pins.require_binaries(self.catalog)
         stages: dict[str, str | None] = dict.fromkeys(self.request.results)
         stages.update(pins.stages)
         return LockedStages(primary=pins.primary, package_id=pins.package_id, stages=stages)

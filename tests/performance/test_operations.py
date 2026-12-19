@@ -78,9 +78,9 @@ def test_incremental_install_budget(registry: Registry) -> None:
         patch.object(Git, "clone", autospec=True, side_effect=Git.clone) as clones,
         recipe_reads() as reads,
     ):
-        first = graph.get_with_sources(selected)
+        first = graph.get(selected, with_sources=True)
         assert clones.call_count == sum(record.has_source for record in first)
-        all_records = graph.get_with_sources()
+        all_records = graph.get(with_sources=True)
         assert clones.call_count == sum(record.has_source for record in all_records)
         assert [call.args[0] for call in commands.call_args_list] == ["install", "install"]
         archives = [
@@ -91,8 +91,8 @@ def test_incremental_install_budget(registry: Registry) -> None:
         assert len(archives) == len(set(archives)), "Repeated binary download"
         commands.reset_mock()
         requests.reset_mock()
-        assert graph.get_with_sources() == all_records
-        assert graph.get_with_sources(selected) == first
+        assert graph.get(with_sources=True) == all_records
+        assert graph.get(selected, with_sources=True) == first
         assert not commands.called and not requests.called
         assert reads.call_count == 0
     check_files(all_records, sources=True)
@@ -106,7 +106,7 @@ def test_full_install_budget(registry: Registry, *, sources: bool) -> None:
         patch.object(Session, "send", autospec=True, side_effect=Session.send) as requests,
         recipe_reads() as reads,
     ):
-        records = graph.get_with_sources() if sources else graph.get()
+        records = graph.get(with_sources=sources)
     assert [call.args[0] for call in commands.call_args_list] == ["install"]
     assert reads.call_count == 0
     archives = Counter(

@@ -9,17 +9,10 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import cast
 
 from ...api.errors import Conflict, InvalidPackage
 from ...api.records import JSON, Ref
-from ..packages.metadata import (
-    component_metadata,
-    stage_metadata,
-    validate_artifact_name,
-    validate_external_files,
-    validate_lineage,
-)
+from ..packages.metadata import PackageMetadata, validate_artifact_name
 from ..stages import StageLock, StagePins
 
 
@@ -51,38 +44,24 @@ class PackageInput:
     def _metadata(self) -> dict[str, JSON]:
         if self.external_names - self.files.keys():
             raise InvalidPackage("External artifact names refer to undeclared files")
-        packaged = self._packaged_files
-        external = {name: self.files[name] for name in self.external_names}
-        validate_external_files(external, packaged)
-        validate_lineage(
-            self.ref,
-            self.primary_ref,
+        metadata = PackageMetadata(
+            payload=json.loads(json.dumps(self.payload, sort_keys=True, allow_nan=False)),
+            files=tuple(sorted(self._packaged_files)),
+            external_files={name: self.files[name] for name in self.external_names},
             primary=self.primary,
+            component_kind=self.component_kind,
+            primary_ref=str(self.primary_ref) if self.primary_ref else None,
             stage=self.stage,
             component=self.component,
+            schema_version=self.schema_version,
+            upstream={key: str(ref) for key, ref in self.upstream.items()},
+            component_results=self.component_results,
+            stage_lock=self.stage_lock,
+            lineage=self.lineage,
+            selected_stages=self.selected_stages,
         )
-        value: dict[str, JSON] = {"payload": self.payload}
-        value.update(
-            component_metadata(self.component_kind, self.component, self.stage, self.schema_version)
-        )
-        if self.upstream:
-            value["upstream"] = {key: str(ref) for key, ref in self.upstream.items()}
-        if self.primary_ref is not None:
-            value["primary_ref"] = str(self.primary_ref)
-        value.update(
-            stage_metadata(
-                self.lineage,
-                self.selected_stages,
-                self.component_results,
-                self.stage_lock,
-                primary=self.primary,
-            )
-        )
-        if packaged:
-            value["files"] = tuple(sorted(packaged))
-        if external:
-            value["external_files"] = {name: str(path) for name, path in external.items()}
-        return cast(dict[str, JSON], json.loads(json.dumps(value, sort_keys=True, allow_nan=False)))
+        metadata.validate_for(self.ref)
+        return metadata.export()
 
 
 class Publication:

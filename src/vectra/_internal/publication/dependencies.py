@@ -40,7 +40,7 @@ def upstream_history(record: PackageInput, graph: Graph) -> PackageInput:
     parents = {key: graph.info(ref) for key, ref in record.upstream.items()}
     selections: dict[str, StagePins] = {}
     for parent in parents.values():
-        selections = merge_selections(selections, parent._selected_stages)
+        selections = merge_selections(selections, parent._metadata.selected_stages)
     upstream = parents.values()
     if any(parent.is_editable for parent in upstream):
         return replace(record, selected_stages=selections)
@@ -57,7 +57,7 @@ def upstream_history(record: PackageInput, graph: Graph) -> PackageInput:
 
 
 def _common_primary(upstream: Iterable[Record]) -> tuple[Ref, str | None]:
-    lineages = {(parent.primary_ref, parent._component_kind) for parent in upstream}
+    lineages = {(parent.primary_ref, parent._metadata.component_kind) for parent in upstream}
     if len(lineages) != 1:
         raise InvalidPackage("Upstream stages must identify one exact primary release")
     ((primary, kind),) = lineages
@@ -77,8 +77,8 @@ def _check_selections(graph: Graph, primary: Ref, selections: Mapping[str, Stage
             raise InvalidPackage(
                 f"Selected implementation for {name} disagrees with the Conan graph"
             )
-        if owner._stage_lock is not None:
-            locked = owner._stage_lock.components.get(name)
+        if owner._metadata.stage_lock is not None:
+            locked = owner._metadata.stage_lock.components.get(name)
             if locked is None or locked.pins().merge(selected) != locked.pins():
                 raise Conflict(f"Stage selection for {name} conflicts with components.lock")
         selected.check_versions(owner.component_results.get(name, {}))
@@ -87,9 +87,9 @@ def _check_selections(graph: Graph, primary: Ref, selections: Mapping[str, Stage
 def _history(parent: Record, name: str, graph: Graph) -> StagePins:
     if parent.stage != name:
         raise InvalidPackage(f"Expected upstream {name}, got {parent.ref}")
-    if parent._lineage is None:
+    if parent._metadata.lineage is None:
         raise InvalidPackage(f"Missing stage lineage for {parent.ref}")
-    return parent._lineage.with_stage(name, graph.binary_ref(parent.ref))
+    return parent._metadata.lineage.with_stage(name, graph.binary_ref(parent.ref))
 
 
 def _locked_inputs(

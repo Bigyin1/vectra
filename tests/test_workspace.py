@@ -84,7 +84,7 @@ def test_native_discovery_supplies_working_sources_instead_of_cached_sources(
     source = workspace.open(rtl.ref)
     monkeypatch.chdir(workspace.path.parent)
     graph = Graph(catalog, rtl.ref.without_revision())
-    installed = graph.get_with_sources()[0]
+    installed = graph.get(with_sources=True)[0]
     assert installed.is_editable and installed.source == source
     assert not installed.source.is_relative_to(catalog._client.cache_directory)
     assert catalog.get(rtl.ref, with_sources=True).source == source
@@ -121,15 +121,15 @@ def test_mixed_graph_batches_cached_and_editable_packages(
     monkeypatch.chdir(workspace.path.parent)
     graph = Graph(catalog, parent.ref)
     with patch.object(catalog._client, "run", wraps=catalog._client.run) as commands:
-        selected = graph.get_with_sources((rtl.ref.without_revision(),))
+        selected = graph.get((rtl.ref.without_revision(),), with_sources=True)
         assert len(selected) == 1 and selected[0].source == source
         assert selected[0].is_editable
         assert not commands.call_args_list
-        ready = graph.get_with_sources()
+        ready = graph.get(with_sources=True)
         assert sum(call.args[0] == "install" for call in commands.call_args_list) == 1
     assert len(ready) == 2 and sum(record.is_editable for record in ready) == 1
     with patch.object(catalog._client, "run", side_effect=AssertionError("Conan I/O")):
-        assert graph.get_with_sources() == ready
+        assert graph.get(with_sources=True) == ready
 
 
 def test_editable_artifact_paths_can_exist_only_after_local_build(
@@ -158,7 +158,7 @@ def test_editable_artifact_paths_can_exist_only_after_local_build(
     path = source / "artifacts/timing/cpu.lib"
     assert editable.is_editable and editable.files == {"timing/cpu.lib": path}
     assert not path.exists()
-    assert graph.get_with_sources()[0].source == source
+    assert graph.get(with_sources=True)[0].source == source
     path.parent.mkdir(parents=True)
     path.write_text("locally built library")
     assert graph.get()[0].files["timing/cpu.lib"].read_text() == "locally built library"
@@ -174,7 +174,7 @@ def test_workspace_consumer_can_save_and_reuse_native_lockfile(
     graph = Graph(catalog, local, dependencies=(rtl.ref.without_revision(),))
     lock = graph.create_lockfile(tmp_path / "project.lock")
     locked = Graph(catalog, local, dependencies=(rtl.ref.without_revision(),), lockfile=lock)
-    assert locked.get_with_sources()[0].source == source
+    assert locked.get(with_sources=True)[0].source == source
     assert tuple(sorted(locked.edges)) == tuple(sorted(graph.edges))
 
 
@@ -227,8 +227,8 @@ def test_a_cached_snapshot_does_not_silently_switch_to_new_editables(
     source = workspace.open(rtl.ref)
     monkeypatch.chdir(workspace.path.parent)
     with pytest.raises(Conflict, match="Workspace changed"):
-        snapshot.get_with_sources()
-    ready = Graph(catalog, parent.ref).get_with_sources((rtl.ref.without_revision(),))
+        snapshot.get(with_sources=True)
+    ready = Graph(catalog, parent.ref).get((rtl.ref.without_revision(),), with_sources=True)
     assert ready[0].is_editable and ready[0].source == source
 
 

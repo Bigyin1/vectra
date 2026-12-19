@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -51,12 +52,10 @@ class StagePlan:
             raise Conflict("Component set differs from components.lock. Run stage-lock --refresh")
         return lock.components
 
-    def resolve(self, catalog: Catalog) -> dict[str, StagePins]:
-        """Require all explicitly requested results across all components."""
-        locked = self.locked(exact=False)
-        return {
-            name: self._resolve_one(catalog, name, locked.get(name)) for name in self.components
-        }
+    @cached_property
+    def _tool_entries(self) -> Mapping[str, LockedStages]:
+        """Read one snapshot per context. Explicit lock operations always read the file."""
+        return self.locked(exact=False)
 
     def request(self, name: str) -> ComponentStages:
         if name not in self.components:
@@ -65,19 +64,13 @@ class StagePlan:
 
     def resolve_component(self, catalog: Catalog, name: str) -> StagePins:
         """Resolve only the component requested by a tool."""
-        return self._resolve_one(catalog, name, self.locked(exact=False).get(name), partial=True)
-
-    def _resolve_one(
-        self, catalog: Catalog, name: str, locked: LockedStages | None, *, partial: bool = False
-    ) -> StagePins:
+        locked = self._tool_entries.get(name)
         inherited = self.inherited.get(name)
         if locked is not None and inherited is not None:
             fixed = locked.pins()
             if fixed != fixed.merge(inherited):
                 raise Conflict(f"Upstream uses results outside components.lock for {name}")
-        return StageResolver(catalog, self.request(name)).resolve(
-            locked or inherited, partial=partial
-        )
+        return StageResolver(catalog, self.request(name)).resolve(locked or inherited)
 
     def _refresh_component(self, catalog: Catalog, name: str) -> StageLock:
         """Reselect all requested results of one component, keeping its primary fixed."""

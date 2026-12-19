@@ -48,6 +48,11 @@ A full binary reference includes the package ID and binary revision,
 `vectra.api.records.Record` holds package metadata and any materialized contents.
 Use `file_names` to inspect available artifacts before fetching the package.
 
+For a stage result, `conandata.yml` stores the schema version, artifact roles,
+file names and flow-defined data. The installed flow supplies the Python class.
+When a tool requests the result, Vectra resolves the artifact paths and passes
+the record to that class. External files retain their declared absolute paths.
+
 | Fields | Meaning |
 | --- | --- |
 | `ref`, `binary_ref`, `is_editable` | Resolved recipe, optional binary reference and workspace status |

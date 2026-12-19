@@ -83,14 +83,12 @@ class StagePins(_Snapshot):
         self._validate_stage(Ref(self.primary), name, binary)
         return self._extend({name: binary})
 
-    def check_versions(self, constraints: Mapping[str, str], *, partial: bool = True) -> None:
+    def check_versions(self, constraints: Mapping[str, str]) -> None:
         """Validate exact versions, allowing pending stages in a partial snapshot."""
         for name, version in constraints.items():
-            if partial and name not in self.stages:
+            if name not in self.stages:
                 continue
-            if name not in self.stages or (
-                version != "latest" and stage_ref(self.stages[name]).version != version
-            ):
+            if version != "latest" and stage_ref(self.stages[name]).version != version:
                 raise Conflict(
                     f"Locked selection for {self.primary} conflicts with {name}/{version}"
                 )
@@ -103,6 +101,13 @@ class StagePins(_Snapshot):
     def _extend(self, stages: Mapping[str, str]) -> Self:
         merged = merge_pins(self.stages, stages)
         return self.model_copy(update={"stages": frozendict(merged)})
+
+    def require_binaries(self, catalog: Catalog) -> None:
+        """Check availability of the entire history before saving or publishing it."""
+        from ..conan.registry import require_binary
+
+        for binary in self.stages.values():
+            require_binary(catalog._client, binary)
 
     def result(self, catalog: Catalog, stage: str) -> Record:
         """Fetch just one selected binary, bypassing editable substitutions."""
@@ -144,16 +149,6 @@ class LockedStages(_Snapshot):
             package_id=self.package_id,
             stages={name: ref for name, ref in self.stages.items() if ref is not None},
         )
-
-    def require(self, name: str) -> StagePins:
-        if name not in self.stages:
-            raise Conflict(f"Stage {name} is not declared in components.lock for {self.primary}")
-        if self.stages[name] is None:
-            raise InvalidPackage(
-                f"{name} for {self.primary} was unavailable when locked. "
-                "Run stage-lock --update in the primary project and republish it."
-            )
-        return self.pins()
 
 
 class StageLock(_Snapshot):

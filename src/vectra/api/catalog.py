@@ -37,10 +37,9 @@ class Catalog:
         if with_sources:
             raise InvalidPackage("Use a recipe reference to request sources")
         stored = self._package(binary_recipe(recipe, suffix)).recipe()
-        if not stored.record._packaged_names:
+        if not stored.record._metadata.files:
             require_binary(self._client, ref)
-            return stored.record._with_contents(binary_ref=ref)
-        return stored.artifact(self._client.download_binary(ref), ref)
+        return stored.fetch_binary(self._client, ref)
 
     def get_result(self, primary_ref: Ref, result_ref: Ref) -> Record:
         """Fetch the specified published result of an exact component release."""

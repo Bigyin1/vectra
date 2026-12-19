@@ -271,14 +271,14 @@ def test_graph_batch_downloads_sources_and_artifacts_into_a_fresh_reader(
         dependencies=(parent.ref,),
     )
     with patch.object(reader._client, "run", wraps=reader._client.run) as command:
-        fetched = graph.get_with_sources((leaf.ref, parent.ref))
+        fetched = graph.get((leaf.ref, parent.ref), with_sources=True)
         assert all(
             record.source is not None and (record.source / "cpu.sv").is_file() for record in fetched
         )
         assert fetched[1].files["report"].read_text() == "server artifact"
         assert graph.catalog is reader
         shutil.rmtree(git_origin)
-        assert graph.get_with_sources((parent.ref,))[0] is fetched[1]
+        assert graph.get((parent.ref,), with_sources=True)[0] is fetched[1]
         assert command.call_count == 1 and command.call_args.args[0] == "install"
 
 

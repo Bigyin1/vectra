@@ -121,6 +121,8 @@ class PackageRecipe(ConanHooks):
             self._references,
             dependencies=dependencies,
         )
+        for pins in record.selected_stages.values():
+            pins.require_binaries(catalog)
         return publish(
             catalog,
             Path(self.recipe_folder) / "conanfile.py",

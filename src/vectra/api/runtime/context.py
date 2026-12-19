@@ -87,7 +87,7 @@ class RecipeContext:
         if not isinstance(self.primary, Ref):
             return StagePlan(components, self.primary.stage_lockfile)
         owner = self._graph.record
-        snapshot = owner._stage_lock
+        snapshot = owner._metadata.stage_lock
         if owner.is_editable and self._primary_recipe is not None:
             snapshot = StageLock._load_if_present(self._primary_recipe.stage_lockfile)
         return StagePlan(components, inherited=self._inherited_stages, snapshot=snapshot)

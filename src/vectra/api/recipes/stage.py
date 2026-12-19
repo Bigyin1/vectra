@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, ClassVar, TypeVar
 
 from ..._internal.publication.declarations import stage_references
 from ..._internal.publication.inputs import PackageInput
-from ..._internal.stages.component import stage_key, validate_inputs
+from ..._internal.stages.component import stage_key
 from ..errors import InvalidPackage
 from ..records import JSON
 from .package import PackageRecipe
@@ -39,12 +39,10 @@ class StageRecipe(PackageRecipe):
     def _bind_inputs(cls, upstream: Mapping[Key, object]) -> dict[str, Stage]:
         """Check the supplied edges before any Conan dependency resolution."""
         producers = cls.component_recipe._producers()
-        groups = cls.definition._providers(producers)
         chosen = {stage_key(key) for key in upstream}
         if len(chosen) != len(upstream):
             raise InvalidPackage(f"Duplicate upstream for {cls.definition.name}")
-        validate_inputs(cls.definition.name, groups, chosen)
-        return {stage.name: stage for stage in producers if stage.name in chosen}
+        return cls.definition._check_inputs(producers, chosen)
 
     def _prepare_recipe(self) -> None:
         super()._prepare_recipe()

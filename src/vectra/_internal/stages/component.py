@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Set
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING
@@ -18,9 +18,6 @@ if TYPE_CHECKING:
     from ...api.runtime import Stage
 
 
-InputGroups = tuple[tuple[str, ...], ...]
-
-
 def stage_key(name: str | Stage) -> str:
     """Use a string enum's value also on Python 3.10."""
     if not isinstance(name, str):
@@ -30,19 +27,6 @@ def stage_key(name: str | Stage) -> str:
             raise InvalidPackage(f"Expected a stage or stage name, got {name!r}")
         return name.name
     return str(name.value) if isinstance(name, Enum) else name
-
-
-def validate_inputs(stage: str, groups: InputGroups, actual: Set[str]) -> None:
-    matched = [actual & set(group) for group in groups]
-    if (
-        len(actual) != len(groups)
-        or any(len(group) != 1 for group in matched)
-        or {name for group in matched for name in group} != actual
-    ):
-        expected = tuple(" or ".join(group) for group in groups)
-        raise InvalidPackage(
-            f"Stage {stage!r} requires upstream stages {expected}, got {tuple(actual)}"
-        )
 
 
 @dataclass(frozen=True)

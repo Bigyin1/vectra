@@ -40,9 +40,9 @@ def test_full_tree(
 def incremental_fetch(graph: Graph) -> tuple[Record, ...]:
     root = graph.requirements[-1]
     selected = (*(record.ref for record in graph.dependencies(root)), root)
-    first = graph.get_with_sources(selected)
-    all_records = graph.get_with_sources()
-    assert graph.get_with_sources(selected) == first
+    first = graph.get(selected, with_sources=True)
+    all_records = graph.get(with_sources=True)
+    assert graph.get(selected, with_sources=True) == first
     return all_records
 
 

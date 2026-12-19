@@ -47,17 +47,24 @@ class Stage:
         if not self.name or len(set(self.inputs)) != len(self.inputs):
             raise InvalidPackage(f"Duplicate input or empty stage name for {self.name!r}")
 
-    def _providers(self, stages: tuple[Stage, ...]) -> tuple[tuple[str, ...], ...]:
-        """Find eligible suppliers for each input, leaving selection to the recipe."""
-        groups = []
+    def _check_inputs(self, stages: tuple[Stage, ...], chosen: set[str]) -> dict[str, Stage]:
+        """Each contract must match exactly one distinct upstream producer."""
+        parents = {s.name: s for s in stages if s is not self and s.name in chosen}
+        matched = set()
         for contract in self.inputs:
-            choices = tuple(
-                s.name for s in stages if s is not self and issubclass(s.result, contract)
+            matches = [s.name for s in parents.values() if issubclass(s.result, contract)]
+            if len(matches) == 1:
+                matched.add(matches[0])
+        if matched != chosen or len(matched) != len(self.inputs):
+            expected = tuple(self._input_choices(stages, kind) for kind in self.inputs)
+            raise InvalidPackage(
+                f"Stage {self.name!r} requires upstream stages {expected}, got {sorted(chosen)}"
             )
-            if not choices:
-                raise InvalidPackage(f"{self.name} has no provider for {contract.__name__}")
-            groups.append(choices)
-        return tuple(groups)
+        return parents
+
+    def _input_choices(self, stages: tuple[Stage, ...], contract: type) -> str:
+        names = (s.name for s in stages if s is not self and issubclass(s.result, contract))
+        return " or ".join(names) or contract.__name__
 
     def _wrap(self, record: Record) -> StagePackage:
         """Check the concrete producer identity before checking its schema."""
