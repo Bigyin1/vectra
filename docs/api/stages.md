@@ -23,8 +23,8 @@ def fetch_result(context: RecipeContext, component: str, stage: str) -> Record:
     return pins.result(context.catalog, stage)
 ```
 
-`resolve_component(catalog, name)` selects one dependency's history.
-`resolve(catalog)` returns a dictionary of selections for the entire plan.
+`resolve_component(catalog, name)` returns one dependency's available results.
+`resolve(catalog)` returns a dictionary of selections for the entire plan and requires every requested result.
 Selection reads metadata. `pins.result` retrieves the chosen binary.
 
 `StagePlan(components, path=None, inherited={}, snapshot=None)` gives the
@@ -48,33 +48,25 @@ a local primary path. It returns a `StageLock`. Write it explicitly with
 | Defaults | Create a selection or validate the current snapshot |
 | `update=True` | Fill pending results while retaining existing pins |
 | `refresh=True` | Choose again under the current version constraints |
-| `refresh=True, component="controller"` | Replace just this branch with a completed result for the same primary revision and package ID |
+| `refresh=True, component="controller"` | Reselect all requested results of this component for the same primary revision and package ID |
 
 Use either update or refresh in one call. See [partial snapshots](../advanced/selection.md#partial-snapshots).
 
 ## ComponentStages
 
-`ComponentStages.from_recipe(recipe, ref, package_id, constraints, *, final=None)` takes
-a primary recipe **class**, its exact `Ref`, a Conan package ID and a map
-of stage keys to required versions. Pass `final` when the component offers
-several handoffs. It derives the graph from the flow's
-[recipe declarations](recipes.md#stagerecipe).
+`ComponentStages.from_recipe(recipe, ref, package_id, results)` takes a
+primary recipe **class**, its exact `Ref`, a Conan package ID and a nonempty
+map of stage names to exact versions or `"latest"`. The recipe provides
+package names and typed result definitions.
 
-Flows with an external graph can construct
-`ComponentStages(primary, package_id, final_stage, packages, constraints={}, graph={})`.
-`packages` maps stage keys to Conan names. `graph` maps each downstream
-stage to its possible predecessor stages. An empty predecessor tuple denotes
-a stage fed by the primary package.
+Use `ComponentStages(primary, package_id, packages, results)` to supply a
+custom map from stage names to Conan package names. Selection reads each
+requested result's published history, including predecessors that the
+current flow no longer defines.
 
-- `primary_stage` names the input key for the primary package. `inputs`
-  retains the required slots and their alternatives for recipe-derived graphs.
-- `ancestors` maps stages to transitive predecessors in dependency order.
-  `targets` lists the stages needed for the final result and explicit constraints.
-  `snapshot_names(pins=None)` keeps the published history and uses the
-  current graph to identify missing inputs for pending stages.
-- `result(catalog, stage=None, *, lock=None)` fetches the final or a specified
-  intermediate `Record`. A partial lock can supply a pinned intermediate
-  before the final result exists.
+`result(catalog, stage=None, *, lock=None)` fetches a `Record`. With one
+request, the stage argument is optional. Otherwise specify the desired
+stage or a predecessor. Available results remain readable in a partial lock.
 
 ## StagePins
 

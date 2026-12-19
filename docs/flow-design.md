@@ -39,15 +39,14 @@ generate a bitstream.
 
 List the available downstream stages in the primary recipe's `stages`.
 Each stage declares its input contracts. The project selects the providers
-and versions in [`upstream`](api/recipes.md#stagerecipe). The flow lists
-possible handoffs in `final_stages`. Consumers select one per dependency
-through `dependency_finals`. A branch outside the selected result's
-[history](advanced/selection.md) can run and publish independently.
+and versions in [`upstream`](api/recipes.md#stagerecipe). Each consuming primary
+lists its requested dependency results in `component_results`. Vectra
+merges their [published histories](advanced/selection.md), checking that
+shared inputs refer to the same binaries.
 
 In the [stub flow](stub-flow.md#a-components-package-chain), DFT simulation
-consumes the routed netlist and ATPG data. It can publish a separate result
-while PnRWithScan remains the selected final stage. A consumer that also needs the simulation
-result can [require its version explicitly](advanced/selection.md#choose-a-branch).
+consumes the routed netlist and ATPG data. A consumer can request the
+simulation report, the PnRWithScan layout, or both.
 
 ## Share stage inputs with development tools
 
@@ -102,10 +101,8 @@ classDiagram
     ComponentRecipe <|-- RtlRecipe
     PackageRecipe : requires_packages
     PackageRecipe : publish()
-    ComponentRecipe : stage_constraints
+    ComponentRecipe : component_results
     ComponentRecipe : stages
-    ComponentRecipe : final_stages
-    ComponentRecipe : dependency_finals
     RtlRecipe : source_variables_hook()
     StageRecipe --> Stage : definition
     Stage : inputs
@@ -117,7 +114,7 @@ classDiagram
 | Recipe base | Use |
 | --- | --- |
 | `PackageRecipe` | Standalone resources such as shared Tcl scripts |
-| `ComponentRecipe` | A primary package that owns dependency constraints and an optional `components.lock` |
+| `ComponentRecipe` | A primary package that declares dependency results and an optional `components.lock` |
 | `RtlRecipe` | A primary with `sources.yaml` and RTL inputs, soft IP by default |
 | `StageRecipe` | A result of a specific stage of one component |
 

@@ -141,8 +141,8 @@ class VectraConfig(BaseModel):
 
     @model_validator(mode="after")
     def _validate_flow_fields(self) -> Self:
-        if "stage_constraints" in (self.model_extra or {}):
-            raise ValueError("Move stage_constraints to the primary conanfile.py")
+        if "component_results" in (self.model_extra or {}):
+            raise ValueError("Move component_results to the primary conanfile.py")
         unsupported = {"ordering", "narrow", "timescale", "reports"}.intersection(
             self.model_extra or {}
         )

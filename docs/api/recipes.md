@@ -23,11 +23,10 @@ class Vectors(ComponentRecipe):
 
 - `component_kind` is optional. `requires_packages` lists shared requirements.
 - `primary_stage` identifies the stage producing this package. List downstream
-  `Stage` objects in `stages` and the selectable handoffs in `final_stages`.
-  Primary-only components need no stage declarations.
-- `dependency_finals` maps dependency names to the chosen final stage
-  object or its name. A single available final is implicit.
-- `stage_constraints` maps dependency names to required stage versions.
+  `Stage` objects in `stages`. Primary-only components need no stage declarations.
+- `component_results` maps each dependency name to stages and versions.
+  Use `Stage` objects or names as keys and exact version strings or `"latest"`
+  as values. `requested_results()` returns the mapping with string keys.
   `stage_lockfile` is the path to `components.lock` beside the primary recipe.
 - `stage_inputs(catalog)` returns primary dependency references and their
   Conan package IDs without fetching artifacts.

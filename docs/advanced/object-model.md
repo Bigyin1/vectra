@@ -123,7 +123,7 @@ See the [stage guide](stages.md) for the API.
 
 When the SoC PnR stage requests the CPU result, its context
 uses a [`StagePlan`](../api/stages.md#stageplan).
-Each `ComponentStages` instance describes the possible stages of one dependency.
+Each `ComponentStages` instance lists the requested results and package names for one dependency.
 
 ```mermaid
 classDiagram

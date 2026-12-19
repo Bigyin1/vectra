@@ -12,7 +12,6 @@ class PrimaryRecipe(RtlRecipe):
     component_kind = ComponentKind.HARD_MACRO
     primary_stage = RTL
     stages = (DftInsertion, Synthesis, ScanTcl, PnR, PnRWithScan, DftSimulation)
-    final_stages = (PnR, PnRWithScan)
 
 
 class ToolRecipe(StageRecipe):

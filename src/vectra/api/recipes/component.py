@@ -1,4 +1,4 @@
-"""Primary releases and constraints on dependency implementations."""
+"""Primary releases and requests for dependency results."""
 
 from __future__ import annotations
 
@@ -22,11 +22,9 @@ class ComponentRecipe(PackageRecipe):
     """Primary component that owns the optional lock of its dependencies' stages."""
 
     component_kind: ClassVar[ComponentKind | None] = None
-    stage_constraints: ClassVar[Mapping[str, Mapping[str, str]]] = {}
+    component_results: ClassVar[Mapping[str, Mapping[Stage | str, str]]] = {}
     primary_stage: ClassVar[Stage]
     stages: ClassVar[tuple[Stage, ...]] = ()
-    final_stages: ClassVar[tuple[Stage, ...]] = ()
-    dependency_finals: ClassVar[Mapping[str, Stage | str]] = {}
 
     @classmethod
     def producers(cls) -> tuple[Stage, ...]:
@@ -36,8 +34,6 @@ class ComponentRecipe(PackageRecipe):
         stages = (cls.primary_stage, *cls.stages)
         if len({s.name for s in stages}) != len(stages):
             raise InvalidPackage(f"Duplicate stage in {cls.__name__}")
-        if set(cls.final_stages) - set(cls.stages):
-            raise InvalidPackage(f"Unknown final stage in {cls.__name__}")
         return stages
 
     @staticmethod
@@ -54,11 +50,20 @@ class ComponentRecipe(PackageRecipe):
         record = super()._publication_input(payload)
         record.primary = True
         record.component_kind = self.component_kind
-        record.stage_constraints = self.stage_constraints
-        record.dependency_finals = {
-            name: stage_key(stage) for name, stage in self.dependency_finals.items()
-        }
+        record.component_results = self.requested_results()
         return record
+
+    @classmethod
+    def requested_results(cls) -> dict[str, dict[str, str]]:
+        """Normalize stage descriptors to the names stored in published metadata."""
+        result = {}
+        for name, stages in cls.component_results.items():
+            if not stages:
+                raise InvalidPackage(f"Specify at least one result for {name}")
+            result[name] = {stage_key(key): version for key, version in stages.items()}
+            if len(result[name]) != len(stages):
+                raise InvalidPackage(f"Duplicate result for {name}")
+        return result
 
     @property
     def stage_lockfile(self) -> Path:

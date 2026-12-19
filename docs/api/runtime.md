@@ -15,8 +15,11 @@ component release. It places no requirement on the name of the first stage.
 - `dependencies(package_type, *others)` returns a tuple of matching typed
   packages in component order. Pass `RtlPackage`, a specialized RTL wrapper
   or a `StagePackage` subclass. No matches give an empty tuple. An unavailable
-  result of a matching component raises an error.
-- `stage_plan` describes dependencies that declare a final stage.
+  result of a matching component raises an error. For stage packages,
+  Vectra prefers a matching explicit request, then looks at its published
+  predecessors. If several results match, select one by name through
+  [StagePins.result](stages.md#stagepins).
+- `stage_plan` covers the dependencies listed in `component_results`.
   `selected_stages` records the choices made so far. `inherited_stages`
   contains choices carried by earlier results, if any.
 - A generic primary exposes its direct component dependencies. An RTL

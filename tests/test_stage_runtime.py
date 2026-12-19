@@ -1,5 +1,6 @@
 """Exercise the public stage runtime without importing the example flow."""
 
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
 from typing import ClassVar
@@ -54,7 +55,6 @@ REPORT = Stage(
 
 class Document(ComponentRecipe):
     primary_stage = Stage(name="source", result=Record, context=RecipeContext)
-    final_stages = (REPORT,)
     stages: ClassVar[tuple[Stage, ...]] = (REPORT,)
 
 
@@ -116,6 +116,7 @@ class Recipe(ReportRecipe):
     assert report.files["archive/result.txt"] == report.file(ReportFile.ARCHIVE)
     assert len(report.files) == 2
 
+    _check_primary_only(env)
     _check_new_graph(env, report)
     _check_changed_lock(env, recipe)
     _check_schema_upgrade(env)
@@ -133,6 +134,24 @@ class ReviewRecipe(StageRecipe):
     definition = REVIEW
 
 
+def _check_primary_only(env: Sandbox) -> None:
+    path = env.root / "primary-only/conanfile.py"
+    path.parent.mkdir()
+    path.write_text("""from vectra.api.recipes import ComponentRecipe
+
+class Board(ComponentRecipe):
+    name = "board"
+    version = "1.0"
+    requires_packages = ("docs/1.0",)
+""")
+    recipe = locked_recipe(env.catalog, path)
+    assert isinstance(recipe, ComponentRecipe)
+    context = RecipeContext(env.catalog, recipe)
+    assert context.stage_plan.freeze(env.catalog).components == {}
+    with pytest.raises(InvalidPackage, match="component_results"):
+        context.dependencies(Report)
+
+
 def _check_new_graph(env: Sandbox, report: Report) -> None:
     class Prepare(Report):
         pass
@@ -141,7 +160,6 @@ def _check_new_graph(env: Sandbox, report: Report) -> None:
     changed = replace(REPORT, inputs=(Prepare,))
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(Document, "stages", (prepare, changed))
-        patch.setattr(Document, "final_stages", (changed,))
         patch.setattr(ReportRecipe, "definition", changed)
         assert _read_dependency(env).ref == report.ref
         with pytest.raises(InvalidPackage, match=r"requires upstream stages.*prepare"):
@@ -292,6 +310,7 @@ class Board(ComponentRecipe):
     name = "board"
     version = "1.0"
     requires_packages = ("docs/1.0",)
+    component_results = {"docs": {"report": "latest"}}
 """)
     catalog = env.new_catalog()
     recipe = locked_recipe(catalog, path)
@@ -303,16 +322,27 @@ class Board(ComponentRecipe):
     return report
 
 
-def test_flow_extension_keeps_the_same_final_result() -> None:
+def test_flow_extension_keeps_the_requested_result() -> None:
     class Extended(Document):
         stages = (*Document.stages, REVIEW)
 
     from vectra.api.stages import ComponentStages
 
-    request = ComponentStages.from_recipe(Extended, Ref("docs/1.0#abc"), "123", {})
-    assert request.graph == {"report": (), "review": ("report",)}
-    assert request.targets == ("report",)
-    assert request.ancestors["review"] == {"report"}
+    request = ComponentStages.from_recipe(
+        Extended, Ref("docs/1.0#abc"), "123", {"report": "latest"}
+    )
+    assert set(request.packages) == {"report", "review"}
+    assert request.results == {"report": "latest"}
+
+
+def test_result_names_must_be_unique_after_normalization() -> None:
+    class Consumer(ComponentRecipe):
+        component_results: ClassVar[Mapping[str, Mapping[Stage | str, str]]] = {
+            "docs": {REPORT: "latest", "report": "1.0"}
+        }
+
+    with pytest.raises(InvalidPackage, match="Duplicate result"):
+        Consumer.requested_results()
 
 
 def test_flow_extension_allows_a_new_provider() -> None:

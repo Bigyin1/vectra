@@ -80,8 +80,7 @@ class StoredRecipe:
             stage=value.get("stage"),
             schema_version=value.get("schema_version"),
             component=value.get("component"),
-            dependency_finals=value.get("dependency_finals", {}),
-            stage_constraints=value.get("stage_constraints", {}),
+            component_results=value.get("component_results", {}),
             stage_lock=StageLock.model_validate(value["stage_lock"])
             if "stage_lock" in value
             else None,

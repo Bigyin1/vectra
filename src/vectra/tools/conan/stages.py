@@ -38,13 +38,13 @@ def _branches(
     verbose: bool,
 ) -> None:
     nodes: dict[str, Tree] = {}
-    for stage in request.ancestors:
+    for stage in request.packages:
         for ref, pins, reason in catalog._stage_candidates(request, stage):
             if pins is None and verbose:
                 tree.add(Text(f"{ref}: {reason}"))
             if pins is None:
                 continue
-            parents = (pins.stages.get(key, "") for key in reversed(tuple(request.ancestors)))
+            parents = reversed(pins.stages.values())
             parent = next((nodes[key] for key in parents if key in nodes), tree)
             binary = pins.stages[stage]
             label = binary if verbose else f"{stage}/{ref.version}"

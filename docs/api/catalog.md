@@ -31,7 +31,7 @@ remote name to select a registry. See [Conan profiles](../cli.md#selecting-conan
 | `get(ref)` | Fetches package files. Accepts a `Ref`, a recipe reference string or a full binary reference string. |
 | `get_with_sources(ref)` | Also obtains the Git checkout when the recipe declares one. |
 | `get_result(primary_ref, result_ref)` | Retrieves a named result after checking its relationship to an exact primary revision. Both arguments are `Ref` objects. |
-| `resolve_stages(request, *, lock=None)` | Selects compatible [StagePins](stages.md#stagepins) for one `ComponentStages` request. Accepts existing pins or a `LockedStages` snapshot. |
+| `resolve_stages(request, *, lock=None, partial=False)` | Selects compatible [StagePins](stages.md#stagepins) for one `ComponentStages` request. Accepts existing pins or a `LockedStages` snapshot. Set `partial=True` to return available results when others are pending. |
 
 ## Ref
 
@@ -55,7 +55,7 @@ Use `file_names` to inspect available artifacts before fetching the package.
 | `payload`, `file_names`, `has_source` | Flow-defined `JSON` data, declared artifact names and source availability |
 | `files`, `source` | Available paths keyed by artifact name, and the optional local checkout |
 | `is_primary`, `primary_ref`, `component`, `stage` | Component ownership and stage identity, where applicable |
-| `stage_constraints`, `stage_lock` | Selection policy and optional snapshot published by the primary |
+| `component_results`, `stage_lock` | Selection policy and optional snapshot published by the primary |
 | `schema_version` | Published [result format](../advanced/stages.md#version-a-result) for a downstream stage, otherwise `None` |
 | `lineage`, `selected_stages` | Predecessors of this result and selections made for other components |
 

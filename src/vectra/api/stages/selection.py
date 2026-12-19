@@ -42,7 +42,7 @@ class StagePlan:
         return lock.components
 
     def resolve(self, catalog: Catalog) -> dict[str, StagePins]:
-        """Require only the result requested by the consuming operation."""
+        """Require all explicitly requested results across all components."""
         locked = self.locked(exact=False)
         return {
             name: self._resolve_one(catalog, name, locked.get(name)) for name in self.components
@@ -50,18 +50,24 @@ class StagePlan:
 
     def resolve_component(self, catalog: Catalog, name: str) -> StagePins:
         """Resolve only the component requested by a tool."""
-        return self._resolve_one(catalog, name, self.locked(exact=False).get(name))
+        if name not in self.components:
+            raise InvalidPackage(f"Declare results for {name} in the primary component_results")
+        return self._resolve_one(catalog, name, self.locked(exact=False).get(name), partial=True)
 
-    def _resolve_one(self, catalog: Catalog, name: str, locked: LockedStages | None) -> StagePins:
+    def _resolve_one(
+        self, catalog: Catalog, name: str, locked: LockedStages | None, *, partial: bool = False
+    ) -> StagePins:
         inherited = self.inherited.get(name)
         if locked is not None and inherited is not None:
             fixed = locked.pins()
             if fixed != fixed.merge(inherited):
                 raise Conflict(f"Upstream uses results outside components.lock for {name}")
-        return catalog.resolve_stages(self.components[name], lock=locked or inherited)
+        return catalog.resolve_stages(
+            self.components[name], lock=locked or inherited, partial=partial
+        )
 
     def _refresh_component(self, catalog: Catalog, name: str) -> StageLock:
-        """Replace one branch using the newest completed handoff for the same primary."""
+        """Reselect all requested results of one component, keeping its primary fixed."""
         if self.path is None or not self.path.exists():
             raise InvalidPackage("A component refresh requires an existing primary components.lock")
         if name not in self.components:

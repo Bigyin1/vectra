@@ -59,8 +59,7 @@ class Record:
         stage: str | None = None,
         schema_version: str | None = None,
         component: str | None = None,
-        stage_constraints: Mapping[str, Mapping[str, str]] | None = None,
-        dependency_finals: Mapping[str, str] | None = None,
+        component_results: Mapping[str, Mapping[str, str]] | None = None,
         stage_lock: StageLock | None = None,
         lineage: StagePins | None = None,
         selected_stages: Mapping[str, StagePins] | None = None,
@@ -76,10 +75,9 @@ class Record:
         self._component_kind = component_kind
         self._primary_ref = primary_ref
         self._primary = primary or (component_kind is not None and stage is None)
-        self.stage_constraints = frozendict(
-            {name: frozendict(stages) for name, stages in (stage_constraints or {}).items()}
+        self.component_results = frozendict(
+            {name: frozendict(stages) for name, stages in (component_results or {}).items()}
         )
-        self.dependency_finals = frozendict(dependency_finals or {})
         self.stage_lock = stage_lock
         self._lineage = lineage
         self._selected_stages = frozendict(selected_stages or {})
@@ -176,8 +174,7 @@ class Record:
             self.component,
             self.lineage,
             self.selected_stages,
-            self.dependency_finals,
-            self.stage_constraints,
+            self.component_results,
             self.stage_lock,
         ) == (
             other._identity(),
@@ -186,8 +183,7 @@ class Record:
             other.component,
             other.lineage,
             other.selected_stages,
-            other.dependency_finals,
-            other.stage_constraints,
+            other.component_results,
             other.stage_lock,
         )
 
@@ -251,9 +247,8 @@ class Record:
             stage_metadata(
                 self.lineage,
                 self.selected_stages,
-                self.stage_constraints,
+                self.component_results,
                 self.stage_lock,
-                finals=self.dependency_finals,
             )
         )
         if self._files is not None:

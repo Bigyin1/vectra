@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import replace
 from pathlib import Path
 
 from .._internal.conan.client import ConanClient
@@ -52,14 +51,17 @@ class Catalog:
         self, request: ComponentStages, stage: str
     ) -> Iterator[tuple[Ref, StagePins | None, str]]:
         """Inspect all histories for this primary, including alternatives to the pinned branch."""
-        query = replace(request, final_stage=stage, constraints={})
-        return self._stage_resolver(query).candidates()
+        return self._stage_resolver(request).candidates(stage)
 
     def resolve_stages(
-        self, request: ComponentStages, *, lock: StagePins | LockedStages | None = None
+        self,
+        request: ComponentStages,
+        *,
+        lock: StagePins | LockedStages | None = None,
+        partial: bool = False,
     ) -> StagePins:
         """Choose the newest compatible history, or validate an exact selection."""
-        return self._stage_resolver(request).resolve(lock)
+        return self._stage_resolver(request).resolve(lock, partial=partial)
 
     def get_with_sources(self, ref: Ref) -> Record:
         """Get package files and the Git checkout when the recipe declares one."""

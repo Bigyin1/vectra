@@ -7,43 +7,11 @@ result records the exact earlier results used to produce it. Together,
 these form its **stage history**. Different histories can share a release.
 Use `components.lock` on the consuming primary to reuse the same results across runs.
 
-## Define the available stages
+## Request results from a dependency
 
-Declare `primary_stage`, `stages` and `final_stages` on the component recipe.
-A final stage identifies a coherent set of results for a consumer.
-Later verification or reporting stages can run independently.
-
-The stub macro offers `final_stages = (PnR, PnRWithScan)`. The consuming
-primary chooses one per component in `dependency_finals`. With a single
-available final, the choice is implicit. Ordinary RTL-only tools can run
-without choosing a physical result. A missing choice among multiple finals
-stops stage selection and lock creation.
-
-For example, `context.stage_plan.components["demo-cpu"].graph` shows the
-possible direct inputs of each CPU stage.
-The selected history contains only the alternatives actually consumed.
-A flow that builds a graph outside its recipes can supply direct edges to
-[`ComponentStages`](../api/stages.md#componentstages) and pass the resulting `StagePlan` to the CLI.
-
-## Read results after a flow change
-
-The current flow defines the inputs for new runs. Published results keep
-their original predecessors. If a team inserts an optimization stage before
-PnR, the existing layout remains usable. Its snapshot keeps the exact binaries
-that produced it. Updating that snapshot cannot attach a later optimization
-run to the old layout.
-
-The primary revision, package ID, explicit version constraints and locked
-references still apply. Once a tool requests a typed result, Vectra checks
-its [format](stages.md#version-a-result). A major mismatch stops the tool
-even if an older release would match. Requesting an intermediate stage
-absent from the selected history also fails.
-
-## Choose a branch
-
-Only the consuming primary declares version constraints in its `conanfile.py`.
-For example, the SoC can require a particular CPU DFT result while leaving
-the synthesis and PnR versions open.
+List the stages a flow provides in `stages` on its primary recipe.
+The **consuming** primary names the results its tools need in `component_results`.
+A dependency used only for its primary package needs no entry.
 
 ```python
 from vectra_stub_flow import HardMacro
@@ -53,17 +21,32 @@ class SoC(HardMacro.PrimaryRecipe):
     name = "demo-soc"
     version = "1.0"
     requires_packages = ("demo-cpu/1.0",)
-    dependency_finals = {"demo-cpu": HardMacro.PnRWithScan}
-    stage_constraints = {"demo-cpu": {HardMacro.DftInsertion.name: "1.1"}}
+    component_results = {"demo-cpu": {HardMacro.PnRWithScan: "latest"}}
 ```
 
-Without a snapshot or an inherited selection, Vectra chooses the newest
-compatible **final result** that satisfies the primary's constraints in
-Conan version order. A newer unfinished branch cannot displace a ready
-result. An explicit stage also selects its predecessors. All inputs must agree
-on shared predecessors, the primary revision and its Conan package ID.
-Use consistent version numbering because some registries collapse equivalent
-spellings such as `1.0` and `1.0.0` in searches.
+Use a `Stage` object or its name. For example, `{"synth": "2.1"}` requests
+just the synthesis result. `{"pnr": "4.0", "dft-rtl": "latest"}` requests
+two results, even if the layout came directly from RTL without DFT.
+
+With no snapshot or inherited selection, `"latest"` selects the newest
+version of **each requested stage** for the exact primary revision and
+Conan package ID. An exact version restricts the search to that release.
+Vectra reads the published metadata and combines the actual histories.
+Every shared stage must identify the same binary. A conflict stops selection.
+Pin compatible versions explicitly to resolve it.
+
+For example, if PnR 3.2 used Synth 2.1, requesting PnR 3.2 alone gives
+tools access to that netlist. Adding Synth `"latest"` makes a second,
+independent request. If the newest synthesis is 2.2, the two requests
+conflict. Vectra never substitutes 2.2 into the history of PnR 3.2.
+
+## Read results after a flow change
+
+The current flow defines the inputs for new runs. Published results keep
+their original predecessors. Inserting an optimization stage before PnR
+leaves existing layouts usable. When a tool requests a typed result,
+Vectra checks its [format](stages.md#version-a-result). A major mismatch
+stops the tool even if an older release would match.
 
 ## Pin stage results with `components.lock`
 
@@ -112,34 +95,32 @@ other components stay fixed.
 
 ### Partial snapshots
 
-`context.stage_plan.freeze(catalog).save(soc_recipe.stage_lockfile)` records the final stage,
-explicit selections and their ancestors. For a partially published CPU the
-`stages` mapping in `components.lock` might look like this, with abbreviated refs.
+If the primary requests only `pnr-with-scan` and that result is missing,
+the snapshot contains just `pnr-with-scan: null` for its stages. No
+synthesis or scan results are selected in anticipation of a future layout.
+
+To pin synthesis while waiting for layout, request both explicitly.
+
+```python
+component_results = {"demo-cpu": {HardMacro.Synthesis: "2.1", HardMacro.PnRWithScan: "latest"}}
+```
+
+If synthesis used DFT insertion, the snapshot includes that input too.
 
 ```yaml
 stages:
   dft-rtl: demo-cpu-dft-rtl/1.1#abc:123#def
   synth: demo-cpu-synth/2.1#abc:123#def
-  scan-tcl: null
   pnr-with-scan: null
 ```
 
-A null entry records a pending result. The selected final key is present even
-when its result is missing. Vectra only compares versions within that stage.
-To change the final, update `dependency_finals` and run
-`stage-lock --refresh --component demo-cpu`.
-
-While the final is pending, the stub flow checks `requires_scan_tcl` on
-netlist candidates using Conan metadata. A newer non-scan synthesis cannot
-fill the synthesis slot for PnRWithScan. An incompatible explicit pin fails.
-Until synthesis is published, the
-lock leaves the choice of RTL or DFT-RTL open unless the primary explicitly
-pins DFT. A synthesis result built directly from RTL adds no DFT entry.
-`stage-lock --update` fills gaps while preserving previous selections.
+A tool can already read the selected netlist. Run `stage-lock --update`
+when the layout is available. If its history conflicts with a pinned
+binary, the command fails and the snapshot stays unchanged.
 
 ### Across repositories
 
-Publishing embeds the primary's final choices, constraints and snapshot. Downstream
+Publishing embeds `component_results` and the primary's optional snapshot. Downstream
 contexts merge the exact choices inherited through all direct inputs.
 `run_stage` records results requested during execution when publishing,
 including selections made without a primary snapshot.
@@ -160,14 +141,14 @@ An invalid snapshot or a conflict with upstream results stops selection.
 | `stages COMPONENT [--verbose]` | Show published histories, mark selected results and optionally include binary references and rejection reasons. |
 | `stage-lock` | Create a snapshot of the primary's dependencies or validate the existing one. |
 | `stage-lock --update` | Fill compatible `null` entries while preserving all existing pins. |
-| `stage-lock --refresh` | Recompute all selections under the current primary constraints. |
-| `stage-lock --refresh --component demo-cpu` | Select the newest compatible final result and its history for one component. |
+| `stage-lock --refresh` | Recompute all selections using the current `component_results`. |
+| `stage-lock --refresh --component demo-cpu` | Reselect the requested results for one component. |
 
 Run these commands against the primary using `--recipe FILE`. Only that recipe
 owns `components.lock`, located beside its `conanfile.py`. The optional `--config`
 has no effect on the lock path. Component refresh keeps the exact primary
-revision, Conan package ID and all other component selections. It requires a
-completed final result. Failed updates leave the file untouched.
+revision, Conan package ID and all other component selections. It requires all
+requested results for that component to be available. Failed updates leave the file untouched.
 
 A missing stage stays unavailable until an explicit update. The regular
 `lock` command manages `conan.lock` independently for each recipe.

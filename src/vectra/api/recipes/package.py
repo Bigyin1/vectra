@@ -36,10 +36,8 @@ class PackageRecipe(ConanHooks):
 
         if not isinstance(self, StageRecipe) and getattr(self, "upstream", None):
             raise InvalidPackage("Only a StageRecipe can declare upstream")
-        if not isinstance(self, ComponentRecipe):
-            for key in ("stage_constraints", "dependency_finals"):
-                if getattr(self, key, None):
-                    raise InvalidPackage(f"Only a ComponentRecipe can declare {key}")
+        if not isinstance(self, ComponentRecipe) and getattr(self, "component_results", None):
+            raise InvalidPackage("Only a ComponentRecipe can declare component_results")
 
     @property
     def _package_ref(self) -> Ref:

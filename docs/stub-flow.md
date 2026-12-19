@@ -113,7 +113,7 @@ flowchart TD
     class synth,layout,scanLayout beStage
 ```
 
-The CPU PnR package is the final result selected by the SoC. DFT simulation
+The SoC requests the CPU PnRWithScan package. DFT simulation
 can publish a separate verification result without changing that selection.
 
 ## CPU branches
@@ -149,13 +149,12 @@ flowchart LR
 
 From the SoC RTL checkout, run `vectra-stub-rtl stages demo-cpu` to see the
 branches. The SoC selects `HardMacro.PnRWithScan`. With all three branches
-published and no lock or version constraints, it gets PnRWithScan 3.2.
+published and `"latest"` selected without a lock, it gets PnRWithScan 3.2.
 Choosing `HardMacro.PnR` would give it PnR 4.0. To use the first branch,
-set these fields in the SoC primary recipe.
+set this field in the SoC primary recipe.
 
 ```python
-dependency_finals = {"demo-cpu": HardMacro.PnRWithScan}
-stage_constraints = {"demo-cpu": {HardMacro.DftInsertion.name: "1.0"}}
+component_results = {"demo-cpu": {HardMacro.PnRWithScan: "1.0"}}
 ```
 
 ```sh
@@ -170,7 +169,7 @@ Ordinary RTL simulation and lint skip branch selection.
 The flow derives the CPU branch from the inputs to PnR. DFT simulation
 runs after PnR and is outside this selection. If the PnR result is still
 pending, the snapshot contains `pnr-with-scan: null`. Use `stage-lock --update`
-when it becomes available. To switch branches, adjust the primary constraints
+when it becomes available. To switch branches, edit `component_results`
 and run `stage-lock --refresh --component demo-cpu`. Republish the SoC primary
 and update the upstream Conan locks before publishing new SoC stage results.
 

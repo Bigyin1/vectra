@@ -68,7 +68,9 @@ class StagePins(BaseModel):
         for name, version in constraints.items():
             if partial and name not in self.stages:
                 continue
-            if name not in self.stages or stage_ref(self.stages[name]).version != version:
+            if name not in self.stages or (
+                version != "latest" and stage_ref(self.stages[name]).version != version
+            ):
                 raise Conflict(
                     f"Locked selection for {self.primary} conflicts with {name}/{version}"
                 )
@@ -81,7 +83,10 @@ class StagePins(BaseModel):
     def result(self, catalog: Catalog, stage: str) -> Record:
         """Fetch just one selected binary, bypassing editable substitutions."""
         if stage not in self.stages:
-            raise InvalidPackage(f"Missing stage {stage} for {self.primary}")
+            raise InvalidPackage(
+                f"Missing stage {stage} for {self.primary}. "
+                "Check component_results or run stage-lock --update"
+            )
         return catalog.get(self.stages[stage])
 
 

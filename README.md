@@ -49,11 +49,11 @@ The controller illustrates three kinds of **dependencies**.
   its own Python script package and uses the netlist without inheriting
   the Tcl scripts.
 
-A component can consist of just its primary package. A multi-stage component
-can offer several **final stages**, such as PnR with or without scan logic.
-The consuming project chooses one per dependency. Its published result
-identifies the exact earlier results that produced it. Here PnR combines
-placement, clock tree synthesis and routing to produce the layout.
+A component can consist of just its primary package. For components with
+more stages, each consumer names the results it needs. One consumer might
+request only a netlist. Another might request the layout and an FPGA
+bitstream. Each published result identifies the exact earlier results that
+produced it. Here PnR combines placement, clock tree synthesis and routing.
 
 ### Branches within a component
 
@@ -136,8 +136,12 @@ class System(RtlRecipe):
     name = "demo-system"
     version = "1.0"
     requires_packages = ("controller/1.0", "irq-router/1.0", "sram-256x32/1.0")
-    dependency_finals = {"controller": "pnr"}
+    component_results = {"controller": {"pnr": "latest"}}
 ```
+
+`component_results` requests the latest controller layout for this release.
+A project can also pin an exact version such as `"3.2"`. Dependencies used
+only through their primary packages need no entry.
 
 Here, simulation is a development tool for the SoC RTL stage. It can
 run with the controller RTL before the controller layout is ready.

@@ -9,8 +9,9 @@ The SoC PnR stage needs the SoC synthesis netlist and the CPU layout.
 ## Choose the input by its origin
 
 Inside the SoC PnR stage, `context` is the `StageContext` instance.
-The SoC recipe declares the CPU primary once. The stage asks for the
-package types it needs and reads the relevant files through their properties.
+The SoC primary recipe declares the CPU in `requires_packages` and requests
+its layout in `component_results`. The stage asks for the package types it
+needs and reads the relevant files through their properties.
 
 ```python
 from vectra_stub_flow.be.packages import BackendResultPackage, NetlistPackage
@@ -40,7 +41,9 @@ from `context.dependencies(TechnologyLibrary)`.
 A tool can also request `context.dependencies(NetlistPackage)` to read
 the CPU synthesis result. Vectra follows the history of the selected CPU
 PnR package. If PnR 3.2 used Synth 2.1, the tool gets Synth 2.1 even when
-a newer netlist exists. A request for a stage bypassed on that branch fails.
+a newer netlist exists. To use synthesis on its own, the primary can
+request `component_results = {"demo-cpu": {HardMacro.Synthesis: "latest"}}`.
+An intermediate stage outside the selected histories needs its own entry.
 See [CPU branches](../stub-flow.md#cpu-branches).
 
 ## Reuse the inputs in a local tool

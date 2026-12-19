@@ -75,14 +75,13 @@ def validate_external_files(files: Mapping[str, Path], embedded: Iterable[str]) 
             raise InvalidPackage(f"External artifact {name!r} requires an absolute path")
 
 
-def stage_metadata(  # noqa: PLR0913 - Separate fields of the stored record.
+def stage_metadata(
     lineage: StagePins | None,
     selections: Mapping[str, StagePins],
-    constraints: Mapping[str, Mapping[str, str]],
+    results: Mapping[str, Mapping[str, str]],
     lock: StageLock | None,
     *,
     primary: bool = False,
-    finals: Mapping[str, str],
 ) -> dict[str, JSON]:
     data: dict[str, JSON] = {"primary": True} if primary else {}
     if lineage:
@@ -91,10 +90,8 @@ def stage_metadata(  # noqa: PLR0913 - Separate fields of the stored record.
         data["selected_stages"] = {
             name: p.model_dump(mode="json") for name, p in selections.items()
         }
-    if finals:
-        data["dependency_finals"] = dict(finals)
-    if constraints:
-        data["stage_constraints"] = {name: dict(versions) for name, versions in constraints.items()}
+    if results:
+        data["component_results"] = {name: dict(versions) for name, versions in results.items()}
     if lock is not None:
         data["stage_lock"] = lock.model_dump(mode="json")
     return data

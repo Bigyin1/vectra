@@ -56,7 +56,6 @@ ManifestStage = Stage(
 class DesignRecipe(RtlRecipe):
     primary_stage = RTL
     stages = (ManifestStage,)
-    final_stages = (ManifestStage,)
 
 
 class ManifestRecipe(StageRecipe):

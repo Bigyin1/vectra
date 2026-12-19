@@ -64,24 +64,23 @@ class RecipeContext:
     @cached_property
     def stage_plan(self) -> StagePlan:
         """Use the working primary's lock or its published snapshot and inherited pins."""
-        owner = self._graph.record if isinstance(self.primary, Ref) else self.primary
-        constraints = owner.stage_constraints
-        finals = owner.dependency_finals
+        results = (
+            self._graph.record.component_results
+            if isinstance(self.primary, Ref)
+            else self.primary.requested_results()
+        )
         components = {
             ref.package_name: ComponentStages.from_recipe(
-                type(recipe),
-                ref,
-                self._graph.package_id(ref),
-                constraints.get(ref.package_name, {}),
-                final=finals.get(ref.package_name),
+                type(recipe), ref, self._graph.package_id(ref), results[ref.package_name]
             )
             for ref, recipe in self._components.items()
-            if recipe.final_stages
+            if ref.package_name in results
         }
-        if unknown := (constraints.keys() | finals.keys()) - components.keys():
+        if unknown := results.keys() - components.keys():
             raise InvalidPackage(f"Unknown component selections: {sorted(unknown)}")
-        if isinstance(owner, ComponentRecipe):
-            return StagePlan(components, owner.stage_lockfile)
+        if not isinstance(self.primary, Ref):
+            return StagePlan(components, self.primary.stage_lockfile)
+        owner = self._graph.record
         snapshot = owner.stage_lock
         if owner.is_editable and self._primary_recipe is not None:
             snapshot = StageLock._load_if_present(self._primary_recipe.stage_lockfile)
@@ -90,7 +89,7 @@ class RecipeContext:
     def dependencies(
         self, package_type: type[PackageT], *others: type[PackageT]
     ) -> tuple[PackageT, ...]:
-        """Get only matching packages, using the same final history for every stage."""
+        """Get only matching packages, using the same selection for every stage."""
         matches = []
         missing: dict[type[PackageT], list[Ref]] = {}
         for ref, recipe in self._components.items():
@@ -116,9 +115,9 @@ class RecipeContext:
 
     def _stage_result(self, ref: Ref, kind: type[StagePackage]) -> StagePackage:
         name = ref.package_name
-        if name not in self.selected_stages:
-            self.selected_stages[name] = self.stage_plan.resolve_component(self.catalog, name)
-        pins = self.selected_stages[name]
+        pins = self.selected_stages.get(name) or self.stage_plan.resolve_component(
+            self.catalog, name
+        )
         stage = self.stage_plan.components[name].producer(kind, pins)
         if not issubclass(stage.result, StagePackage):
             raise InvalidPackage(f"Invalid result for {stage.name}")
@@ -126,5 +125,6 @@ class RecipeContext:
         if isinstance(cached, StagePackage):
             return cached
         package = stage.wrap(pins.result(self.catalog, stage.name))
+        self.selected_stages[name] = pins
         self._packages[ref, type(package)] = package
         return package
