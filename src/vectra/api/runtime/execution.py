@@ -38,17 +38,15 @@ def run_stage(
         if not isinstance(recipe, StageRecipe):
             raise InvalidPackage("Publish prepared primary artifacts with recipe.publish()")
         validate_release_lockfile(recipe.lockfile)
-        context = stage.create_context(catalog, recipe)
-        if not isinstance(context, StageContext):
-            raise InvalidPackage("Expected a downstream stage context")
+        context = catalog.context(recipe, expected=StageContext)
         with TemporaryDirectory(prefix="vectra-stage-") as temporary:
             directory = Path(temporary)
             return _publish_stage(context, stage._transform(context, directory), directory)
-    context = stage.create_context(catalog, recipe)
+    local = catalog.context(recipe)
     build_root = recipe.lockfile.parent / ".build"
     build_root.mkdir(parents=True, exist_ok=True)
     directory = Path(mkdtemp(prefix=f"{stage.name}-", dir=build_root))
-    result = stage._transform(context, directory)
+    result = stage._transform(local, directory)
     stage._validate_result(result)
     return result
 
@@ -98,6 +96,6 @@ def _publish_stage(
     )
     recipe._set_publication_files(record, files, external_names)
     requirements = tuple(
-        package.ref for package in (*context.upstream.values(), *context.stage_dependencies)
+        package.ref for package in (*context.upstream.values(), *context.private.values())
     )
     return recipe._publish(context.catalog, record, run.graph, requirements)

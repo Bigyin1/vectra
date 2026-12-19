@@ -2,31 +2,65 @@
 
 [API reference](README.md) · [Recipes](recipes.md) · [Stage example](../advanced/stages.md)
 
-Import these classes and functions from `vectra.api.runtime`. Use one
-context per tool invocation so repeated lookups share a graph and fetched
-artifacts.
+## Open a tool context
+
+Use `catalog.context(recipe)` once per tool invocation. The recipe selects
+the flow's context class. Opening a context prepares inputs without running
+the transformation or publishing anything.
+
+```python
+from vectra.api.catalog import Catalog
+from vectra.api.runtime import StageContext
+
+catalog = Catalog()
+recipe = catalog.read_recipe("soc/backend/pnr-with-scan/conanfile.py")
+ctx = catalog.context(recipe, expected=StageContext)
+
+soc_netlist = ctx.upstream["synth"]
+cpu_netlist = ctx.components["demo-cpu"].result("synth")
+scripts = ctx.private["backend-scripts"].files
+```
+
+The optional `expected` argument checks the selected class before Vectra
+resolves the input graph. It accepts subclasses. A tool can pass its own
+context type to get typed access to flow-specific methods.
+
+| Input to `catalog.context` | Context |
+| --- | --- |
+| Working `ComponentRecipe` | The primary stage's context, defaulting to `RecipeContext` |
+| Working `RtlRecipe` | `RtlContext` or the flow's subclass |
+| Working `StageRecipe` | The stage's declared `StageContext` subclass or `StageContext` itself |
+| Published primary `Ref` | `RecipeContext` for inspecting that release's dependencies |
 
 ## RecipeContext
 
-`RecipeContext(catalog, primary)` takes a working `ComponentRecipe` or a
-published primary `Ref`. The primary role identifies the owner of the
-component release. It places no requirement on the name of the first stage.
+All contexts expose `catalog`, `primary` and `components`. The primary is the
+working component recipe or a reference to its release. The read-only
+`components` mapping uses Conan package names. It includes direct component
+dependencies. An RTL primary also exposes macros reached through soft IP
+up to each macro boundary.
 
-- `dependencies(package_type, *others)` returns a tuple of matching typed
-  packages in component order. Pass `RtlPackage`, a specialized RTL wrapper
-  or a `StagePackage` subclass. No matches give an empty tuple. An unavailable
-  result of a matching component raises an error. For stage packages,
-  Vectra prefers a matching explicit request, then looks at its published
-  predecessors.
-- [`result(component, stage)`](stages.md#read-a-named-result) returns a specific
-  stage from the same history. Use this when multiple stages produce the same type.
-- A generic primary exposes its direct component dependencies. An RTL
-  primary also exposes macros reached through soft IP up to each macro boundary.
+- `cpu = ctx.components["demo-cpu"]` selects a component. Reading `cpu.ref`
+  or listing component names needs no stage artifacts.
+- `cpu.primary` fetches the primary package's artifact record without
+  requesting a source checkout.
+- [`cpu.result("synth")`](stages.md#read-a-named-result) fetches a named stage
+  from the selected history. A `Stage` object also works.
+- `ctx.components.all(PackageType, *others)` collects matching RTL packages
+  and stage results in component order. No matches give an empty tuple.
+  An unavailable result of a matching component raises an error. For stage
+  packages, Vectra prefers an explicit request and then considers its
+  published predecessors.
+
+Named and typed lookups share the selection and fetched results for this
+invocation. A downstream context also honors the selections of its own
+upstream stages.
 
 ## RtlContext
 
-`RtlContext(catalog, primary, build_context=BuildContext(), config=VectraConfig())`
-takes a working `RtlRecipe` and adds three operations.
+For a working RTL recipe, use
+`catalog.context(recipe, expected=RtlContext, build_context=options, config=settings)`.
+Omitting the two settings uses `BuildContext()` and `VectraConfig()`.
 
 | Call | Returns |
 | --- | --- |
@@ -42,8 +76,6 @@ chooses one upstream stage per input in its recipe. Subclasses satisfy
 the same contract. The primary stage can use `Record` or an RTL wrapper
 as its result. Downstream stages produce `StagePackage` subclasses.
 
-- `stage.create_context(catalog, recipe)` resolves the selected inputs and
-  validates the recipe. A flow can give this context to any development tool.
 - [`run_stage(catalog, recipe)`](#run_stage) runs and validates the transformation.
 - `check_input(package)` optionally checks each downstream input when the
   tool context is created. Raise `Conflict` for an unsuitable input and
@@ -57,11 +89,11 @@ and development commands can share the same context.
 | Member | Scope |
 | --- | --- |
 | `primary_ref`, `lockfile` | Owning release and the stage recipe's Conan lock |
-| `upstream` | Direct predecessors keyed by the flow's input names |
-| `input(package_type)` | Exactly one matching predecessor. Raises `InvalidPackage` on zero or multiple matches. |
+| `upstream["synth"]` | Direct predecessor keyed by the producing stage's name |
+| `upstream.one(PackageType)` | Exactly one predecessor matching the type or contract. Raises `InvalidPackage` on zero or multiple matches. |
 | `primary_sources(*, target, exclude_macros=False)` | Prepared RTL inputs when the stage has a direct `RtlPackage` predecessor |
-| `stage_dependencies` | Private package records, such as placement scripts |
-| `dependencies(...)` | Other components declared through the owning primary |
+| `private["backend-scripts"]` | Private package record keyed by Conan name. Only packages required by this stage appear here. |
+| `components` | Dependencies of the owning primary, as in [RecipeContext](#recipecontext) |
 | `publish(result)` | Publish an existing `StageResult` from this context after validating required files and the original lock. The transformation does not run again. |
 | `input_metadata()` | Optional flow-defined description for input inspection, empty by default |
 

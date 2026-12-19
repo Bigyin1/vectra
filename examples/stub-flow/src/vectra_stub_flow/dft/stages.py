@@ -17,7 +17,7 @@ from .packages import DftOutput, DftRtlPackage, DftSimulationPackage, ScanTclPac
 class DftInsertionContext(StubContext):
     @cached_property
     def rtl_sources(self) -> SourceList:
-        return self.input(DesignRtlPackage).synthesis_sources(self)
+        return self.upstream.one(DesignRtlPackage).synthesis_sources(self)
 
     def input_metadata(self) -> dict[str, JSON]:
         return {"sources": [path.name for path in self.rtl_sources.files]}
@@ -41,7 +41,7 @@ def generate_scan_tcl(ctx: StubContext, directory: Path) -> StageResult:
     return StageResult(
         ctx.write_outputs(
             {DftOutput.SCAN_TCL: directory / "scan.tcl"},
-            netlist=ctx.input(NetlistPackage).netlist,
+            netlist=ctx.upstream.one(NetlistPackage).netlist,
         )
     )
 
@@ -52,7 +52,7 @@ def require_atpg(package: StagePackage) -> None:
 
 
 def simulate_vectors(ctx: StubContext, directory: Path) -> StageResult:
-    layout = ctx.input(BackendResultPackageWithScan)
+    layout = ctx.upstream.one(BackendResultPackageWithScan)
     return StageResult(
         ctx.write_outputs(
             {DftOutput.VECTORS: directory / "vectors.json"},

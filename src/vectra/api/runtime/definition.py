@@ -15,8 +15,6 @@ from ..rtl import RtlPackage
 from .outputs import StagePackage
 
 if TYPE_CHECKING:
-    from ..catalog import Catalog
-    from ..recipes import PackageRecipe
     from .context import RecipeContext
 
 
@@ -71,22 +69,6 @@ class Stage:
         if record.stage != self.name or not issubclass(self.result, StagePackage):
             raise InvalidPackage(f"{record.ref} is not a result of stage {self.name!r}")
         return self.result(record)
-
-    def create_context(self, catalog: Catalog, recipe: PackageRecipe) -> RecipeContext:
-        """Prepare tool inputs without executing the transformation."""
-        from ..recipes import ComponentRecipe, StageRecipe
-        from .stage import StageContext
-
-        if isinstance(recipe, ComponentRecipe) and recipe.primary_stage is self:
-            return self.context(catalog, recipe)
-        if (
-            isinstance(recipe, StageRecipe)
-            and recipe.definition is self
-            and issubclass(self.context, StageContext)
-        ):
-            return self.context._from_recipe(catalog, recipe)
-        actual = recipe.definition.name if isinstance(recipe, StageRecipe) else None
-        raise InvalidPackage(f"Expected stage {self.name!r}, got {actual!r}")
 
     def _transform(self, context: RecipeContext, directory: Path) -> StageResult:
         """Run the transformation in its declared context."""

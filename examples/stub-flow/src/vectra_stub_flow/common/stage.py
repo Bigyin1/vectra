@@ -22,7 +22,7 @@ class StubContext(StageContext):
     def tcl_scripts(self) -> tuple[Path, ...]:
         return tuple(
             path
-            for package in self.stage_dependencies
+            for package in self.private.values()
             for path in package.files.values()
             if path.suffix == ".tcl"
         )
@@ -49,7 +49,7 @@ class StubContext(StageContext):
             },
             "stage_dependencies": {
                 package.ref.package_name: input_summary(package.ref, package.files)
-                for package in self.stage_dependencies
+                for package in self.private.values()
             },
             **self.input_metadata(),
         }

@@ -27,6 +27,7 @@ remote name to select a registry. See [Conan profiles](../cli.md#selecting-conan
 | Call | Result |
 | --- | --- |
 | `read_recipe(path="conanfile.py")` | Loads a local `PackageRecipe` through Conan. Pass the file path. |
+| `context(recipe, *, expected=None, build_context=None, config=None)` | Prepares a [tool context](runtime.md#open-a-tool-context) for a recipe or a primary `Ref`. Only working RTL recipes accept `build_context` and `config`. |
 | `info(ref)` | Returns a metadata-only `Record`. A version-only primary reference selects the latest available revision. |
 | `get(ref)` | Fetches package files. Accepts a `Ref`, a recipe reference string or a full binary reference string. |
 | `get(ref, with_sources=True)` | Also obtains the declared Git checkout. Pass a recipe reference for this operation. |

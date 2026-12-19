@@ -38,7 +38,7 @@ declares which inputs the PnR stage accepts. The project selects their versions.
 ## Tool contexts
 
 [`RecipeContext`](../../src/vectra/api/runtime/context.py) provides access to
-other components through `dependencies()`.
+other components through the [`components` mapping](../api/runtime.md#recipecontext).
 [`RtlContext`](../../src/vectra/api/runtime/rtl.py) prepares RTL tool inputs.
 [`StageContext`](../../src/vectra/api/runtime/stage.py) also resolves
 earlier stages of the current component.
@@ -52,18 +52,19 @@ classDiagram
     StubContext <|-- DftInsertionContext
     StubContext <|-- SynthesisContext
     StubContext <|-- PnRContext
-    RecipeContext : dependencies()
-    RecipeContext : result()
+    RecipeContext : components
     RtlContext : sources()
     RtlContext : testbench_sources()
-    StageContext : input()
+    StageContext : upstream
+    StageContext : private
     StageContext : publish()
     StubContext : physical
     StubContext : tcl_scripts
 ```
 
-`StageContext` uses the primary's part of the stage graph for `dependencies()`.
-A stage's private packages are available separately in `stage_dependencies`.
+`catalog.context(recipe)` builds the context declared by the flow.
+`StageContext` separates direct predecessors in `upstream` from the stage's
+own script packages in `private`. The primary determines `components`.
 An RTL primary also exposes macro dependencies reached through soft IP.
 
 The stub flow adds shared tool inputs in [`StubContext`](../../examples/stub-flow/src/vectra_stub_flow/common/stage.py).
@@ -131,8 +132,11 @@ classDiagram
     ComponentRecipe : component_results
     ComponentRecipe : lock_components()
     RecipeContext --> ComponentRecipe : primary
-    RecipeContext --> Catalog : fetches through
-    RecipeContext ..> StagePackage : result()
+    Catalog ..> RecipeContext : context()
+    RecipeContext --> Components : components
+    Components --> Component : by package name
+    Components ..> StagePackage : all()
+    Component ..> StagePackage : result()
     StageContext --|> RecipeContext
     StageContext ..> Record : publish()
 ```

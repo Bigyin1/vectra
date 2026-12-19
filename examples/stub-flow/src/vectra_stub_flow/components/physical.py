@@ -22,11 +22,11 @@ class PhysicalInputs:
     @cached_property
     def macros(self) -> tuple[MacroLayout, ...]:
         """Lint can request only these layouts without loading the technology views."""
-        return self.context.dependencies(BackendResultPackage, CompiledMemoryPackage)
+        return self.context.components.all(BackendResultPackage, CompiledMemoryPackage)
 
     @cached_property
     def libraries(self) -> tuple[TechnologyLibrary, ...]:
-        return self.context.dependencies(TechnologyLibrary)
+        return self.context.components.all(TechnologyLibrary)
 
     @property
     def liberty(self) -> PhysicalFiles:

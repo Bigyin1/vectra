@@ -76,7 +76,5 @@ class StageCommand:
             name = recipe.definition.name if isinstance(recipe, StageRecipe) else None
             if not isinstance(recipe, StageRecipe) or recipe.definition not in stages:
                 raise InvalidPackage(f"Stage {name!r} is not available in this CLI")
-            context = recipe.definition.create_context(catalog, recipe)
-            if not isinstance(context, StubContext):
-                raise InvalidPackage(f"Unexpected context for {name}")
+            context = catalog.context(recipe, expected=StubContext)
             typer.echo(json.dumps(context.describe_inputs()))

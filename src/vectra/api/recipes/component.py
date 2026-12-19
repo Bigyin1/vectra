@@ -69,12 +69,11 @@ class ComponentRecipe(PackageRecipe):
 
     def _publication_graph(self, catalog: Catalog, record: PackageInput) -> Graph | None:
         from ..._internal.stages import StageLock
-        from ..runtime import RecipeContext
 
         snapshot = StageLock._load_if_present(self.stage_lockfile)
         if not record.component_results and snapshot is None:
             return super()._publication_graph(catalog, record)
-        context = RecipeContext(catalog, self)
+        context = catalog.context(self)
         plan = context._stage_plan
         if snapshot is not None:
             plan.validate_snapshot(catalog, snapshot)
@@ -90,9 +89,8 @@ class ComponentRecipe(PackageRecipe):
         component: str | None = None,
     ) -> Path:
         """Freeze results, fill missing requests or explicitly refresh a selection."""
-        from ..runtime import RecipeContext
 
-        plan = RecipeContext(catalog, self)._stage_plan
+        plan = catalog.context(self)._stage_plan
         lock = plan.freeze(catalog, update=update, refresh=refresh, component=component)
         path = self.stage_lockfile
         if update or refresh or not path.exists():

@@ -57,7 +57,7 @@ check needs no separate stage recipe or output package.
 - At RTL, the [lint and simulation commands](../examples/stub-flow/src/vectra_stub_flow/rtl/checks.py)
   use `RtlContext`. Lint requests a module's sources and simulation requests
   testbench inputs. Each can select its own target.
-- For a downstream stage, call `stage.create_context(catalog, recipe)` to
+- For a downstream stage, call `catalog.context(recipe)` to
   access the same upstream results, component dependencies and private
   packages available to `run()`. The [stub flow's input check](../examples/stub-flow/src/vectra_stub_flow/common/cli.py)
   uses this context to report the inputs without running the stage.
@@ -70,9 +70,9 @@ the earlier results it consumes and the packages its own code needs.
 
 | Input | Declare it in | Access it from a tool |
 | --- | --- | --- |
-| Another component shared across stages | Primary recipe's `requires_packages` | `context.dependencies(PackageType)` for a matching typed result |
-| An earlier result of the same component | Stage recipe's `upstream` | `context.input(PackageType)` |
-| A private dependency of the stage code, such as a Tcl script package | Stage recipe's `requires_packages` | `context.stage_dependencies` |
+| Another component shared across stages | Primary recipe's `requires_packages` | `context.components.all(PackageType)` for a matching typed result |
+| An earlier result of the same component | Stage recipe's `upstream` | `context.upstream.one(PackageType)` |
+| A private dependency of the stage code, such as a Tcl script package | Stage recipe's `requires_packages` | `context.private["backend-scripts"]` |
 
 In the stub flow, the [technology library](../examples/stub-flow/projects/techlib/conanfile.py)
 is a component. The [SoC primary](../examples/stub-flow/projects/soc/rtl/conanfile.py)

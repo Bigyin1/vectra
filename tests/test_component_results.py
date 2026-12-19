@@ -821,12 +821,12 @@ def test_locked_tool_only_requires_the_requested_archive(env: Sandbox) -> None:
     client.run("remove", netlist.binary_ref, "--remote", client.remote, "--confirm")
 
     reader = env.new_catalog()
-    context = RecipeContext(reader, owner)
+    context = reader.context(owner)
     with trace_operations() as trace:
-        assert context.result("demo.library", "qualify").ref == report.ref
+        assert context.components["demo.library"].result("qualify").ref == report.ref
     assert trace.package_downloads == 1
     with pytest.raises(NotFound):
-        context.result("demo.library", "generate")
+        context.components["demo.library"].result("generate")
     for operation in (owner.lock_components, owner.publish):
         with pytest.raises(NotFound, match="Missing published binary"):
             operation(env.catalog)
@@ -838,7 +838,7 @@ def test_partial_primary_lock_survives_publication(env: Sandbox) -> None:
     with trace_operations() as trace:
         path = owner.lock_components(env.catalog)
     assert trace.package_downloads == 0
-    plan = RecipeContext(env.catalog, owner)._stage_plan
+    plan = env.catalog.context(owner)._stage_plan
     component = plan.components["demo.library"]
     first = StageLock.load(path)
     assert first.components["demo.library"].stages == {"generate": None, "qualify": None}
@@ -902,10 +902,11 @@ def _check_pending(
 
 
 def _check_named_results(context: RecipeContext, generated: Ref, qualified: Ref) -> None:
-    assert context.result("demo.library", "generate").ref == generated
-    assert context.result("demo.library", "qualify").ref == qualified
-    assert context.result("demo.library", "generate").files["stage.txt"].read_text() == "generate"
-    assert context.result("demo.library", "qualify").files["stage.txt"].read_text() == "qualify"
+    library = context.components["demo.library"]
+    assert library.result("generate").ref == generated
+    assert library.result("qualify").ref == qualified
+    assert library.result("generate").files["stage.txt"].read_text() == "generate"
+    assert library.result("qualify").files["stage.txt"].read_text() == "qualify"
 
 
 def _check_completion(env: Sandbox, owner: ComponentRecipe, plan: StagePlan, ref: Ref) -> None:
@@ -919,7 +920,7 @@ def _check_completion(env: Sandbox, owner: ComponentRecipe, plan: StagePlan, ref
     assert updated.components["demo.library"].stages["qualify"] == final.binary_ref
     updated.save(owner.stage_lockfile)
     new = owner.publish(env.catalog)
-    _check_named_results(RecipeContext(env.catalog, owner), ref, final.ref)
+    _check_named_results(env.catalog.context(owner), ref, final.ref)
     assert old.ref != new.ref
     reader = env.new_catalog()
     current = reader.info(new.ref)
@@ -929,7 +930,7 @@ def _check_completion(env: Sandbox, owner: ComponentRecipe, plan: StagePlan, ref
         original._metadata.stage_lock
         and original._metadata.stage_lock.components["demo.library"].stages["qualify"] is None
     )
-    pins = {"demo.library": RecipeContext(reader, new.ref)._pins("demo.library")}
+    pins = {"demo.library": reader.context(new.ref)._pins("demo.library")}
     assert pins["demo.library"].result(reader, "qualify").ref == final.ref
     stage = _stage_recipe(
         env, "board-stage", Ref("demo.board.test.report/2.0"), upstream={"board": new.ref}

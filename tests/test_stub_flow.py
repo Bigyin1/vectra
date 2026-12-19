@@ -40,7 +40,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.records import Record, Ref
 from vectra.api.rtl import RtlMetadata, RtlPackage
-from vectra.api.runtime import RecipeContext, RtlContext
+from vectra.api.runtime import RtlContext
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -937,13 +937,13 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
     }
     branch = reader.info(soc["synth"])._metadata.selected_stages
     assert reader.info(soc["pnr-with-scan"])._metadata.selected_stages == branch
-    context = RecipeContext(reader, soc["rtl"])
+    context = reader.context(soc["rtl"])
     layouts = import_module("vectra_stub_flow.components.physical").PhysicalInputs(context).macros
     assert context._selected_stages == branch
-    assert context.dependencies(backend.NetlistPackage)[0].ref == cpu["synth"]
+    assert context.components.all(backend.NetlistPackage)[0].ref == cpu["synth"]
     assert isinstance(layouts[0], backend.BackendResultPackageWithScan)
-    assert context.dependencies(backend.BackendResultPackageWithScan)[0] is layouts[0]
-    assert context.dependencies(
+    assert context.components.all(backend.BackendResultPackageWithScan)[0] is layouts[0]
+    assert context.components.all(
         backend.BackendResultPackage, backend.BackendResultPackageWithScan
     ) == (layouts[0],)
     assert tuple(layout.ref for layout in layouts) == (cpu["pnr-with-scan"], *sources.macros[1:])
@@ -998,8 +998,8 @@ def _check_component_lock(reader: Catalog, projects: Path, rtl_ref: Ref) -> None
     packages = import_module("vectra_stub_flow.packages")
     lockfile = json.loads((projects / "soc/rtl/conan.lock").read_text())
     locked = {Ref(reference.partition("%")[0]) for reference in lockfile["requires"]}
-    context = RecipeContext(reader, rtl_ref)
-    (technology,) = context.dependencies(packages.TechnologyLibrary)
+    context = reader.context(rtl_ref)
+    (technology,) = context.components.all(packages.TechnologyLibrary)
     assert technology.ref == reader.info(_TECHLIB).ref
     assert technology.ref in locked
     assert technology.liberty.name == "techlib.lib"
@@ -1007,7 +1007,7 @@ def _check_component_lock(reader: Catalog, projects: Path, rtl_ref: Ref) -> None
         path.name for path in technology.sources(reader, "demo_inverter", target="synth").files
     ) == ("stdcells.sv",)
 
-    memories = context.dependencies(packages.CompiledMemoryPackage)
+    memories = context.components.all(packages.CompiledMemoryPackage)
     assert {memory.ref.package_name for memory in memories} == set(_SRAM_NAMES)
     for memory in memories:
         assert memory.ref in locked
@@ -1232,15 +1232,17 @@ def test_scan_tcl_stage_runs_with_typed_netlist_input(tmp_path: Path) -> None:
         primary_ref=rtl,
         file_names=(netlist.name,),
     )._with_contents(files={netlist.name: netlist})
+    from vectra.api.runtime.stage import Upstream
+
     context = stage.context(
         Catalog(configured_home(tmp_path / "conan")),
         rtl,
-        {"synth": backend.NetlistPackage(record)},
-        (),
+        Upstream({"synth": backend.NetlistPackage(record)}),
+        {},
         tmp_path / "conan.lock",
         definition=stage,
     )
-    assert context.input(backend.NetlistPackage).netlist == netlist
+    assert context.upstream.one(backend.NetlistPackage).netlist == netlist
     outputs = stage._transform(context, tmp_path).outputs
     assert outputs.keys() == {dft.DftOutput.SCAN_TCL}
     receipt = json.loads(outputs[dft.DftOutput.SCAN_TCL].read_text())
@@ -1729,30 +1731,29 @@ def _check_workspace_primary(sandbox: Sandbox, home: Path) -> None:
         ignore=ignore_patterns(".git"),
     )
     workspace.add(rtl)
-    stage = import_module("vectra_stub_flow.dft.stages").DftInsertion
     result_type = import_module("vectra_stub_flow.be.packages").BackendResultPackage
     recipe = catalog.read_recipe(sandbox.projects / "soc/dft/dft-rtl/conanfile.py")
     path = rtl / "components.lock"
     with pytest.MonkeyPatch.context() as monkeypatch:
         monkeypatch.chdir(workspace.path.parent)
-        context = stage.create_context(catalog, recipe)
+        context = catalog.context(recipe)
         with trace_operations() as trace:
             assert context._stage_plan.path is None
             assert context._stage_plan.snapshot == StageLock.load(path)
         assert not trace.commands
-        (result,) = context.dependencies(result_type)
+        (result,) = context.components.all(result_type)
         assert result.ref.without_revision() == Ref("demo-cpu-pnr-with-scan/1.0")
 
         _check_pending_workspace_stage(catalog, sandbox.projects, path)
         with pytest.raises(InvalidPackage, match="stage-lock --update"):
-            stage.create_context(catalog, recipe).dependencies(result_type)
+            catalog.context(recipe).components.all(result_type)
 
         path.write_text("{}")
         with pytest.raises(InvalidPackage, match=r"components\.lock"):
-            stage.create_context(catalog, recipe).dependencies(result_type)
+            catalog.context(recipe).components.all(result_type)
 
         path.unlink()
-        (result,) = stage.create_context(catalog, recipe).dependencies(result_type)
+        (result,) = catalog.context(recipe).components.all(result_type)
         assert result.ref.without_revision() == Ref("demo-cpu-pnr-with-scan/3.2")
 
 
@@ -1761,9 +1762,8 @@ def _check_pending_workspace_stage(catalog: Catalog, projects: Path, path: Path)
     data["components"]["demo-cpu"]["stages"] = {"pnr-with-scan": None}
     path.write_text(yaml.safe_dump(data))
     # Published SoC synthesis already used CPU Route 1.0.
-    stage = import_module("vectra_stub_flow.be.stages").PnRWithScan
     recipe = catalog.read_recipe(projects / "soc/backend/pnr-with-scan/conanfile.py")
-    context = stage.create_context(catalog, recipe)
+    context = catalog.context(recipe)
     with pytest.raises(Conflict, match=r"outside components\.lock for demo-cpu"):
         context._stage_plan.resolve_component(catalog, "demo-cpu")
 
@@ -1865,16 +1865,16 @@ def test_direct_synthesis_chooses_rtl_without_pinning_dft(
     )
     owner = locked_recipe(catalog, board)
     assert isinstance(owner, RtlRecipe)
-    plan = RtlContext(catalog, owner)._stage_plan
+    plan = catalog.context(owner)._stage_plan
     plan.freeze(catalog).save(owner.stage_lockfile)
     assert plan.locked()["demo-cpu"].stages == {"pnr": None}
 
     _publish_direct_route(stub_clis, home, cpu)
     plan.freeze(catalog, update=True).save(owner.stage_lockfile)
-    _check_direct_history(RtlContext(env.new_catalog(), owner))
+    _check_direct_history(env.new_catalog().context(owner, expected=RtlContext))
     _check_unfinished_scan_branch(plan, catalog)
-    _check_rtl_dependency_cache(RtlContext(env.new_catalog(), owner), cpu / "rtl")
-    _check_independent_results(RtlContext(env.new_catalog(), owner))
+    _check_rtl_dependency_cache(env.new_catalog().context(owner, expected=RtlContext), cpu / "rtl")
+    _check_independent_results(env.new_catalog().context(owner, expected=RtlContext))
     _check_route_workspace(env.workspace(), cpu / "backend/pnr")
 
 
@@ -1901,25 +1901,27 @@ def _check_direct_history(context: RtlContext) -> None:
     backend = import_module("vectra_stub_flow.be.packages")
     dft = import_module("vectra_stub_flow.dft.packages")
     with trace_operations() as trace:
-        (netlist,) = context.dependencies(backend.NetlistPackage)
+        (netlist,) = context.components.all(backend.NetlistPackage)
         count = len(trace.commands)
-        assert context.dependencies(backend.NetlistPackage) == (netlist,)
+        assert context.components.all(backend.NetlistPackage) == (netlist,)
+        named = context.components["demo-cpu"].result("synth")
         assert len(trace.commands) == count
     assert trace.package_downloads == 1
     assert netlist.requires_scan_tcl is False
-    (layout,) = context.dependencies(backend.BackendResultPackage)
+    (layout,) = context.components.all(backend.BackendResultPackage)
     assert type(layout) is backend.BackendResultPackage
     assert not layout.has_output(backend.BackendOutput.ATPG_SIMULATION_DATA)
     assert "scan_tcl" not in json.loads(layout.gds.read_text())["tool_inputs"]
     with pytest.raises(InvalidPackage, match="Missing stage pnr-with-scan"):
-        context.dependencies(backend.BackendResultPackageWithScan)
+        context.components.all(backend.BackendResultPackageWithScan)
     assert set(context._selected_stages["demo-cpu"].stages) == {"synth", "pnr"}
     assert set(json.loads(netlist.netlist.read_text())["tool_inputs"]["rtl"]) == {
         "cpu.sv",
         "util.sv",
     }
+    assert named is netlist
     with pytest.raises(InvalidPackage, match="Missing stage dft-rtl"):
-        context.dependencies(dft.DftRtlPackage)
+        context.components.all(dft.DftRtlPackage)
 
 
 @pytest.mark.usefixtures("stub_clis")
@@ -1941,9 +1943,9 @@ def test_synth_requires_exactly_one_rtl_input(keys: tuple[str, ...], tmp_path: P
 def _check_rtl_dependency_cache(context: RtlContext, rtl: Path) -> None:
     relative = rtl.relative_to(git_root(rtl))
     with trace_operations() as trace:
-        (cpu,) = context.dependencies(RtlPackage)
+        (cpu,) = context.components.all(RtlPackage)
         assert cpu.source and (cpu.source / relative / "cpu.sv").is_file()
-        assert context.dependencies(RtlPackage) == (cpu,)
+        assert context.components.all(RtlPackage) == (cpu,)
         assert not context._selected_stages
     assert trace.installs == 1
     assert sum(cmd[:2] == ("graph", "info") for cmd in trace.commands) == 1
@@ -2083,7 +2085,7 @@ def _check_explicit_results(apps: dict[str, Typer], sandbox: Sandbox, home: Path
     catalog = sandbox.new_catalog()
     recipe = locked_recipe(catalog, path)
     assert isinstance(recipe, RtlRecipe)
-    plan = RtlContext(catalog, recipe)._stage_plan
+    plan = catalog.context(recipe)._stage_plan
     initial = plan.freeze(catalog)
     cpu = initial.components["demo-cpu"]
     # A single request for layout pins its actual inputs, even with Synth 4.0 available.
@@ -2098,7 +2100,7 @@ def _check_explicit_results(apps: dict[str, Typer], sandbox: Sandbox, home: Path
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(backend.BackendResultPackageWithScan, "schema_version", "3.0")
         with pytest.raises(InvalidPackage, match=r"BackendResultPackageWithScan supports 3\.x"):
-            RtlContext(catalog, recipe).dependencies(backend.BackendResultPackage)
+            catalog.context(recipe).components.all(backend.BackendResultPackage)
     direct = replace(
         plan,
         components={"demo-cpu": replace(plan.components["demo-cpu"], results={"pnr": "latest"})},

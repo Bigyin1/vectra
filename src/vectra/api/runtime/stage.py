@@ -33,6 +33,19 @@ InputPackage: TypeAlias = Record | RtlPackage | StagePackage
 PackageT = TypeVar("PackageT")
 
 
+class Upstream(frozendict[str, InputPackage]):
+    """Direct inputs keyed by producer name, also accessible by their contract."""
+
+    def one(self, package_type: type[PackageT]) -> PackageT:
+        """Get the input matching a declared parent type."""
+        matches = [item for item in self.values() if isinstance(item, package_type)]
+        if len(matches) != 1:
+            raise InvalidPackage(
+                f"Expected one upstream {package_type.__name__}, found {len(matches)}"
+            )
+        return matches[0]
+
+
 @dataclass(frozen=True)
 class _StageRun:
     """The recipe, graph and verified metadata captured before invoking a tool."""
@@ -49,8 +62,8 @@ class StageContext(RecipeContext):
 
     definition: Stage = field(kw_only=True)
     primary: Ref
-    upstream: Mapping[str, InputPackage]
-    stage_dependencies: tuple[Record, ...]
+    upstream: Upstream
+    private: Mapping[str, Record]
     lockfile: Path
     _run: _StageRun | None = field(default=None, kw_only=True, repr=False, compare=False)
 
@@ -67,8 +80,6 @@ class StageContext(RecipeContext):
     @classmethod
     def _from_recipe(cls, catalog: Catalog, recipe: StageRecipe) -> Self:
         """Resolve the declared upstream and private dependencies once, without running a tool."""
-        if cls is not recipe.definition.context:
-            raise InvalidPackage(f"Expected context {recipe.definition.context.__name__}")
         lock = recipe.lockfile.read_bytes() if recipe.lockfile.is_file() else None
         graph = recipe._resolve(catalog)
         record = upstream_history(recipe._publication_input(), graph)
@@ -83,12 +94,12 @@ class StageContext(RecipeContext):
         }
         if len(roots) != 1:
             raise InvalidPackage("Stage inputs must share one primary release")
-        private = tuple(dependencies[Ref(value)] for value in recipe.requires_packages)
+        private = (dependencies[Ref(value)] for value in recipe.requires_packages)
         return cls(
             catalog,
             roots.pop(),
-            frozendict(upstream),
-            private,
+            Upstream(upstream),
+            frozendict((item.ref.package_name, item) for item in private),
             recipe.lockfile,
             definition=recipe.definition,
             _run=_StageRun(recipe, graph, record, lock),
@@ -100,22 +111,13 @@ class StageContext(RecipeContext):
 
         return _publish_stage(self, result)
 
-    def input(self, package_type: type[PackageT]) -> PackageT:
-        """Get the input matching a declared parent type."""
-        matches = [item for item in self.upstream.values() if isinstance(item, package_type)]
-        if len(matches) != 1:
-            raise InvalidPackage(
-                f"Expected one upstream {package_type.__name__}, found {len(matches)}"
-            )
-        return matches[0]
-
     @property
     def _inherited_stages(self) -> Mapping[str, StagePins]:
         return self._run.record.selected_stages if self._run else {}
 
     def primary_sources(self, *, target: str, exclude_macros: bool = False) -> SourceList:
         """Read a direct RTL input using the same graph as its physical dependencies."""
-        rtl = self.input(RtlPackage)
+        rtl = self.upstream.one(RtlPackage)
         return _prepared_sources(
             self.catalog,
             rtl.ref,

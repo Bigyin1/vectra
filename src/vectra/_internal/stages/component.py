@@ -81,7 +81,7 @@ class ComponentStages:
         if len(matches) != 1:
             raise InvalidPackage(
                 f"Ambiguous {kind.__name__} for {self.primary}: {[s.name for s in matches]}. "
-                "Select a specific stage with RecipeContext.result()"
+                f"Use context.components[{self.primary.package_name!r}].result(stage)"
             )
         return matches[0]
 

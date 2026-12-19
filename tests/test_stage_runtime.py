@@ -8,12 +8,17 @@ from typing import ClassVar
 import pytest
 
 from tests.helpers import locked_recipe
+from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
+from vectra.api.catalog import Catalog
+from vectra.api.config import VectraConfig
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.recipes import ComponentRecipe, PackageRecipe, StageRecipe
 from vectra.api.records import Record, Ref
+from vectra.api.rtl import BuildContext
 from vectra.api.runtime import (
     RecipeContext,
+    RtlContext,
     Stage,
     StageContext,
     StagePackage,
@@ -36,7 +41,7 @@ class Report(StagePackage):
 
 
 def build_report(ctx: StageContext, directory: Path) -> StageResult:
-    source = ctx.input(Record).files["input.txt"]
+    source = ctx.upstream.one(Record).files["input.txt"]
     summary = directory / "result.txt"
     summary.write_text(source.read_text().upper())
     return StageResult(
@@ -87,14 +92,7 @@ class Recipe(ReportRecipe):
 """)
     recipe = locked_recipe(env.catalog, path)
     assert isinstance(recipe, ReportRecipe)
-    context = REPORT.create_context(env.catalog, recipe)
-    assert isinstance(context, StageContext)
-    assert context.primary_ref == release.ref
-    assert context.upstream["source"].ref == release.ref
-    assert [item.ref for item in context.stage_dependencies] == [private.ref]
-    assert context._graph.topological_refs == (release.ref,)
-    with pytest.raises(InvalidPackage, match="Expected one upstream Report"):
-        context.input(Report)
+    _check_stage_inputs(env.catalog, recipe, release, private)
 
     local = run_stage(env.catalog, recipe)
     assert isinstance(local, StageResult)
@@ -104,6 +102,8 @@ class Recipe(ReportRecipe):
     published = run_stage(env.catalog, recipe, publish=True)
     assert isinstance(published, Record)
     report = _read_dependency(env)
+    with pytest.raises(InvalidPackage, match="Expected a primary package"):
+        _ = env.catalog.context(published.ref).components
     assert report.ref == published.ref
     assert report.has_output(ReportFile.ARCHIVE)
     assert report.published_schema_version == published.to_dict()["schema_version"] == "1.0"
@@ -132,6 +132,24 @@ class ReviewRecipe(StageRecipe):
     definition = REVIEW
 
 
+def _check_stage_inputs(
+    catalog: Catalog, recipe: StageRecipe, release: Record, private: Record
+) -> None:
+    with trace_operations() as trace, pytest.raises(InvalidPackage, match="Expected RtlContext"):
+        catalog.context(recipe, expected=RtlContext)
+    assert not trace.commands
+    context = catalog.context(recipe, expected=StageContext)
+    assert context.primary_ref == release.ref
+    assert context.upstream["source"].ref == release.ref
+    assert context.upstream.one(Record) is context.upstream["source"]
+    assert tuple(context.private) == ("tools",)
+    assert context.private["tools"].ref == private.ref
+    assert not context.components
+    assert context._graph.topological_refs == (release.ref,)
+    with pytest.raises(InvalidPackage, match="Expected one upstream Report"):
+        context.upstream.one(Report)
+
+
 def _check_primary_only(env: Sandbox) -> None:
     path = env.root / "primary-only/conanfile.py"
     path.parent.mkdir()
@@ -144,12 +162,18 @@ class Board(ComponentRecipe):
 """)
     recipe = locked_recipe(env.catalog, path)
     assert isinstance(recipe, ComponentRecipe)
-    context = RecipeContext(env.catalog, recipe)
+    context = env.catalog.context(recipe)
+    assert tuple(context.components) == ("docs",)
+    docs = context.components["docs"]
+    assert docs.ref.package_name == "docs"
+    assert docs.primary.ref == docs.ref
+    assert docs.primary.files["input.txt"].read_text() == "draft"
+    assert context.components.get("unknown") is None
     assert context._stage_plan.freeze(env.catalog).components == {}
     with pytest.raises(InvalidPackage, match="component_results"):
-        context.dependencies(Report)
+        context.components.all(Report)
     with pytest.raises(InvalidPackage, match="component_results"):
-        context.result("docs", REPORT)
+        context.components["docs"].result(REPORT)
 
 
 def _check_new_graph(env: Sandbox, report: Report) -> None:
@@ -186,7 +210,7 @@ class Recipe(ReportRecipe):
     assert isinstance(recipe, StageRecipe)
     with pytest.raises(InvalidPackage, match=r"StageContext\.publish"):
         recipe.publish(env.catalog, payload={"outputs": {}})
-    context = recipe.definition.create_context(env.catalog, recipe)
+    context = env.catalog.context(recipe)
     assert isinstance(context, StageContext)
     with pytest.raises(InvalidPackage, match="missing outputs: archive, summary"):
         context.publish(StageResult({}))
@@ -209,7 +233,7 @@ class Recipe(ReviewRecipe):
 """)
     downstream = locked_recipe(env.catalog, review)
     with pytest.raises(InvalidPackage, match=expected):
-        REVIEW.create_context(env.catalog, downstream)
+        env.catalog.context(downstream)
 
     workspace = Workspace(env.catalog, env.root / "workspace/conanws.yml")
     workspace.add(path.parent)
@@ -324,13 +348,17 @@ class Board(ComponentRecipe):
     catalog = env.new_catalog()
     recipe = locked_recipe(catalog, path)
     assert isinstance(recipe, ComponentRecipe)
-    context = RecipeContext(catalog, recipe)
+    context = catalog.context(recipe)
     if pinned:
         recipe.lock_components(catalog)
-    (report,) = context.dependencies(Report)
-    assert context.result("docs", REPORT) is context.result("docs", "report") is report
+    (report,) = context.components.all(Report)
+    assert (
+        context.components["docs"].result(REPORT)
+        is context.components["docs"].result("report")
+        is report
+    )
     with pytest.raises(InvalidPackage, match="Unknown stage"):
-        context.result("docs", "typo")
+        context.components["docs"].result("typo")
     return report
 
 
@@ -389,3 +417,35 @@ def test_stage_roles_are_strings(tmp_path: Path) -> None:
     assert Report(_report_record("1.0")).has_output("summary")
     with pytest.raises(InvalidPackage, match="non-empty string"):
         StageResult({"": tmp_path})
+
+
+class CustomRtlContext(RtlContext):
+    pass
+
+
+@pytest.mark.conan_remote
+def test_context_uses_flow_type_and_tool_options(catalog: Catalog, tmp_path: Path) -> None:
+    path = tmp_path / "conanfile.py"
+    path.write_text("""from tests.test_stage_runtime import CustomRtlContext
+from vectra.api.recipes import RtlRecipe
+from vectra.api.rtl import RtlPackage
+from vectra.api.runtime import Stage
+
+class Recipe(RtlRecipe):
+    name = "cpu"
+    version = "1.0"
+    primary_stage = Stage("rtl", RtlPackage, CustomRtlContext)
+""")
+    recipe = catalog.read_recipe(path)
+    options = BuildContext(vendor="example")
+    config = VectraConfig(sort_packages=False)
+    with trace_operations() as trace:
+        context = catalog.context(recipe, expected=RtlContext, build_context=options, config=config)
+        assert isinstance(context, CustomRtlContext)
+        assert context.primary is recipe
+        assert context.build_context is options
+        assert context.config is config
+        assert isinstance(catalog.context(recipe), CustomRtlContext)
+        with pytest.raises(InvalidPackage, match="working RTL recipe"):
+            catalog.context(Ref("cpu/1.0"), build_context=options)
+    assert not trace.commands

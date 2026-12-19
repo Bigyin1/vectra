@@ -66,11 +66,11 @@ extra or ambiguous providers fail before Conan resolves the dependencies.
 In the [stub flow](../../examples/stub-flow/src/vectra_stub_flow/hard_macro/recipes.py),
 synthesis requires `SynthesizableRtl`. Both `DesignRtlPackage` and
 `DftRtlPackage` implement that interface. The synthesizer reads
-`ctx.input(SynthesizableRtl).synthesis_sources(ctx)` in both cases.
+`ctx.upstream.one(SynthesizableRtl).synthesis_sources(ctx)` in both cases.
 A new provider implementing the interface can join the component without
 changing synthesis.
 
-- `ManifestStage.create_context(catalog, recipe)` prepares inputs for a
+- `catalog.context(recipe)` prepares inputs for a
   developer tool. The CLI controls which tool runs.
 - `run_stage(catalog, recipe)` returns a local `StageResult` under `.build`.
 - `run_stage(catalog, recipe, publish=True)` runs the transformation and
@@ -178,8 +178,7 @@ outputs. If the flow runs the tool itself, create the context before running
 it and publish the prepared result through that same context.
 
 ```python
-ctx = ManifestStage.create_context(catalog, recipe)
-assert isinstance(ctx, StageContext)
+ctx = catalog.context(recipe, expected=StageContext)
 result = write_manifest(ctx, directory)
 release = ctx.publish(result)
 ```

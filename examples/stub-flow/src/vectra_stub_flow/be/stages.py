@@ -24,7 +24,7 @@ class SynthesisContext(StubContext):
 
 
 def synthesize(ctx: SynthesisContext, directory: Path) -> StageResult:
-    rtl = ctx.input(SynthesizableRtl)
+    rtl = ctx.upstream.one(SynthesizableRtl)
     sources = rtl.synthesis_sources(ctx)
     outputs = ctx.write_outputs(
         {BackendOutput.NETLIST: directory / "synthesis" / "netlist.v"},
@@ -54,7 +54,7 @@ def place_and_route(ctx: PnRContext, directory: Path) -> StageResult:
 
 
 def place_and_route_with_scan(ctx: PnRContext, directory: Path) -> StageResult:
-    return _implement(ctx, directory, scan=ctx.input(ScanTclPackage).scan_tcl)
+    return _implement(ctx, directory, scan=ctx.upstream.one(ScanTclPackage).scan_tcl)
 
 
 def _implement(ctx: PnRContext, directory: Path, *, scan: Path | None) -> StageResult:
@@ -69,7 +69,7 @@ def _implement(ctx: PnRContext, directory: Path, *, scan: Path | None) -> StageR
         outputs[BackendOutput.ATPG_SIMULATION_DATA] = directory / "atpg-sim-input.json"
     ctx.write_outputs(
         outputs,
-        netlist=ctx.input(NetlistPackage).netlist,
+        netlist=ctx.upstream.one(NetlistPackage).netlist,
         liberty=ctx.physical.liberty,
         lef=ctx.physical.lef,
         gds=ctx.physical.gds,

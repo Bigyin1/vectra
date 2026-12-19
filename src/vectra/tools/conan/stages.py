@@ -14,7 +14,6 @@ from ..._internal.stages.selection import StagePlan
 from ...api.catalog import Catalog
 from ...api.errors import InvalidPackage
 from ...api.recipes import ComponentRecipe
-from ...api.runtime import RecipeContext
 from ..common.context import catalog_for_context, command_errors, read_rtl_recipe
 from ..common.options import RecipeOption
 
@@ -95,5 +94,5 @@ def add_stage_commands(
         """Inspect published stage histories and the selected branch."""
         with command_errors():
             catalog = catalog_factory(ctx)
-            plan = RecipeContext(catalog, recipe_factory(ctx, catalog, path))._stage_plan
+            plan = catalog.context(recipe_factory(ctx, catalog, path))._stage_plan
             Console().print(_tree(catalog, plan, component, verbose=verbose), soft_wrap=True)
