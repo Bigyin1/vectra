@@ -49,7 +49,7 @@ def test_root_controls_package_order_for_all_components(
         library,
         {
             "sources.yaml": _FILES,
-            "vectra.yaml": "sort_packages: true\n",
+            "vectra.yaml": "sort_packages: not-a-valid-config\n",
             "leaf.sv": _LEAF,
             "width.sv": _WIDTHS,
         },
@@ -73,30 +73,6 @@ def test_root_controls_package_order_for_all_components(
     resolved = source_list(catalog, recipe, "top", config=config)
     assert resolved.files == (*expected, root / "width.sv")
     assert any("ROOT_WIDTH" in msg for msg in run_slang(resolved).diagnostics)
-
-
-@pytest.mark.parametrize("local_mode", ["false", "not-a-valid-config"])
-def test_root_packages_ignores_dependency_configuration(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, local_mode: str
-) -> None:
-    library = tmp_path / "library"
-    write_files(
-        library,
-        {
-            "sources.yaml": _FILES,
-            "vectra.yaml": f"sort_packages: {local_mode}\n",
-            "leaf.sv": "module leaf; import words::*; word_t value; endmodule\n",
-            "words.sv": "package words; typedef logic word_t; endpackage\n",
-        },
-    )
-    catalog = _workspace(tmp_path, monkeypatch)
-    root = tmp_path / "root"
-    path = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
-    write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
-    recipe = locked_recipe(catalog, path)
-    config = RtlConfig()
-    leaf, words, top = library / "leaf.sv", library / "words.sv", root / "top.sv"
-    assert source_list(catalog, recipe, "top", config=config).files == (words, leaf, top)
 
 
 def test_manual_root_preserves_every_transitive_group(

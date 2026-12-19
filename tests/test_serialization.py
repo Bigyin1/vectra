@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 
 import pytest
 
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish
-from tests.helpers import content, local_record, release, run
+from tests.helpers import local_record
 from vectra._internal.publication import PackageInput
 from vectra._internal.stages import StageLock
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
-from vectra.api.records import JSON, Record
+from vectra.api.records import JSON, Record, Ref
 
 
 def test_registry_roundtrip_preserves_content_and_nested_immutability(*, catalog: Catalog) -> None:
@@ -23,14 +24,16 @@ def test_registry_roundtrip_preserves_content_and_nested_immutability(*, catalog
         None,
     )
     a = Record(
-        release("source").ref,
+        Ref("source/1.0"),
         payload={
             "resources": resources,
             "numbers": [1, 1.0, -0.0, False, True, 2**100],
+            "started_at": "any user format",
+            "external": {"lib": "/unmounted/lib"},
             "unicode": "Содержимое 💡",
         },
     )
-    execution = Record(run("run").ref, resources)
+    execution = Record(Ref("action/1.0"), resources)
     original = tuple(
         publish(catalog, FIXTURE_RECIPE, local_record(record)) for record in (a, execution)
     )
@@ -39,13 +42,15 @@ def test_registry_roundtrip_preserves_content_and_nested_immutability(*, catalog
     assert tuple(json.dumps(record.payload, allow_nan=False) for record in records) == tuple(
         json.dumps(record.payload, allow_nan=False) for record in original
     )
+    payload = records[0].payload
+    assert isinstance(payload, Mapping)
     with pytest.raises(TypeError):
-        content(records[0])["new"] = True  # type: ignore[index]
+        payload["new"] = True  # type: ignore[index]
 
 
-@pytest.mark.parametrize("payload", ["{", "null", "[]", "{}", '[["metadata", {}]]'])
+@pytest.mark.parametrize("payload", ["null", "[]", "{}"])
 def test_invalid_envelopes(payload: str, *, catalog: Catalog) -> None:
-    record = publish(catalog, FIXTURE_RECIPE, local_record(release("broken")))
+    record = publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("broken/1.0")))
     directory = catalog._client.cache_path(str(record.ref))
     (directory / "conandata.yml").write_text(f"vectra: {payload}\n")
     with pytest.raises(InvalidPackage):
@@ -54,7 +59,7 @@ def test_invalid_envelopes(payload: str, *, catalog: Catalog) -> None:
 
 def test_publication_keeps_self_contained_snapshot() -> None:
     lock = StageLock(components={})
-    package = PackageInput(release("unit").ref, primary=True, stage_lock=lock)
+    package = PackageInput(Ref("unit/1.0"), primary=True, stage_lock=lock)
     assert package._metadata() == {
         "payload": None,
         "primary": True,

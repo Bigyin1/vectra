@@ -96,19 +96,8 @@ def test_flow_customizes_new_files_and_preserves_edits(tmp_path: Path) -> None:
     assert calls[1] == RtlInitContext(
         root, "local-my_ip", "0.1.0", frozenset({root / "sources.yaml"})
     )
-
-
-def test_flow_can_extend_an_already_initialized_project(tmp_path: Path) -> None:
-    cli = Typer()
-    calls: list[RtlInitContext] = []
-    add_init_rtl_project_command(cli, post_init=calls.append)
-    add_lock_command(cli)
-    runner = CliRunner()
-    args = ["init", "demo.cpu", "--project-dir", str(tmp_path)]
     assert runner.invoke(cli, args).exit_code == 0
-    assert runner.invoke(cli, args).exit_code == 0
-    assert len(calls) == 2
-    assert not calls[1].created_files
+    assert len(calls) == 3 and not calls[-1].created_files
 
 
 def test_flow_hook_runs_only_after_success_and_can_fail(tmp_path: Path) -> None:

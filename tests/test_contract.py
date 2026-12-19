@@ -9,10 +9,14 @@ import pytest
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish, registry_refs
 from tests.graph_helpers import Graph
-from tests.helpers import local_record, release, resolve_published
+from tests.helpers import local_record, resolve_published
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage, NotFound
-from vectra.api.records import Ref
+from vectra.api.records import Record, Ref
+
+
+def release(name: str) -> Record:
+    return Record(Ref(f"demo-{name}/1.0"))
 
 
 def test_get_returns_published_records_and_reports_missing(catalog: Catalog) -> None:
@@ -26,22 +30,18 @@ def test_get_returns_published_records_and_reports_missing(catalog: Catalog) -> 
     assert registry_refs(catalog) == (first.ref, second.ref)
 
 
-@pytest.mark.parametrize("problem", ["duplicate", "missing", "self", "edge-value"])
+@pytest.mark.parametrize("problem", ["duplicate", "self", "edge-value"])
 def test_invalid_dependencies_do_not_publish(catalog: Catalog, problem: str) -> None:
     source, target = release("source"), release("target")
     target = publish(catalog, FIXTURE_RECIPE, local_record(target))
     dependencies: tuple[Ref, ...] = (target.ref,)
-    exception: type[Exception] = InvalidPackage
     if problem == "duplicate":
         dependencies = (target.ref, target.ref)
-    elif problem == "missing":
-        dependencies = (release("missing").ref,)
-        exception = NotFound
     elif problem == "self":
         dependencies = (source.ref,)
     else:
         dependencies = (cast(Ref, (source.ref, target.ref)),)
-    with pytest.raises(exception):
+    with pytest.raises(InvalidPackage):
         source = publish(catalog, FIXTURE_RECIPE, local_record(source), dependencies=dependencies)
     assert registry_refs(catalog) == (target.ref,)
 

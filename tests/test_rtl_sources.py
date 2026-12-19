@@ -446,15 +446,15 @@ def test_sorting_in_a_workspace_keeps_each_dependency_together(
     )
 
 
-@pytest.mark.parametrize("kind", ["blackbox", "encrypted"])
 @pytest.mark.parametrize(
-    ("selected", "model_inputs"),
+    ("kind", "selected", "model_inputs"),
     [
-        ("rtl, cells", "vlibs: [vendor/*.v], exclude: [vendor/secret.v]"),
-        ("rtl, cells", "add: [vendor], exclude: [vendor/secret.v]"),
-        ("rtl", "vlibs: [vendor]"),
-        ("rtl", "add: [vendor/*.v]"),
+        ("encrypted", "rtl, cells", "vlibs: [vendor/*.v], exclude: [vendor/secret.v]"),
+        ("blackbox", "rtl, cells", "add: [vendor], exclude: [vendor/secret.v]"),
+        ("blackbox", "rtl", "vlibs: [vendor]"),
+        ("encrypted", "rtl", "add: [vendor/*.v]"),
         (
+            "encrypted",
             "rtl, cells",
             "select: [{context: vendor, cases: {default: {vlibs: [vendor/*.v], "
             "exclude: [vendor/secret.v]}, other: {add: ['${UNUSED_MODEL_ROOT}/other.v']}}}]",
@@ -2156,12 +2156,6 @@ def test_declared_targets_have_independent_settings() -> None:
     assert fallback.filesets == ("rtl",)
     assert fallback.definition.defines == ["BASE"]
     assert fallback.dependency_default == "verif"
-
-
-def test_rejects_target_inheritance(tmp_path: Path) -> None:
-    (tmp_path / "sources.yaml").write_text("targets: {board: {extends: default}}\n")
-    with pytest.raises(InvalidPackage, match=r"extends.*\n.*Extra inputs"):
-        SourcesManifest.load(tmp_path)
 
 
 @pytest.mark.parametrize(

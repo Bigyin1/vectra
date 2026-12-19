@@ -14,9 +14,6 @@ from tests.fixture_publication import create_lockfile, export_recipe, publish, r
 from tests.graph_helpers import Graph
 from tests.helpers import local_record, resolve_published
 from tests.native_recipes import LocalRecipe
-from vectra._internal.packages.references import (
-    from_conan_reference,
-)
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
 from vectra.api.records import Record, Ref
@@ -37,27 +34,6 @@ def record(
         Ref.from_fields(f"soc.{name}.{kind}.{package_type}", version),
         {"files": [f"{name}.{kind}"]},
     )
-
-
-@pytest.mark.parametrize("field", ["name", "version"])
-@pytest.mark.parametrize("value", ["with#rev", "with/slash", "Upper", "", "*", "a b"])
-def test_conan_coordinates_reject_lossy_conversion(field: str, value: str) -> None:
-    with pytest.raises(InvalidPackage):
-        coordinates = record().ref.to_dict()
-        coordinates[field] = value
-        Ref.from_fields(**coordinates)
-
-
-def test_reference_round_trip() -> None:
-    ref = record("be", "4.0", package_type="lib-lef").ref
-    assert str(ref) == "soc.cpu.be.lib-lef/4.0"
-    assert from_conan_reference("soc.cpu.be.lib-lef/4.0#" + "a" * 32).without_revision() == ref
-    with pytest.raises(InvalidPackage):
-        from_conan_reference("ordinary-library/1.0@user/channel")
-    with pytest.raises(InvalidPackage):
-        Ref.from_fields(**(ref.to_dict() | {"name": "a" * 102}))
-    with pytest.raises(InvalidPackage):
-        Ref.from_fields(**(ref.to_dict() | {"name": "-invalid"}))
 
 
 def test_publish_uses_one_export_pkg_without_graph_or_export_commands(

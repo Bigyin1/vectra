@@ -15,18 +15,10 @@ from vectra.api.records import Ref
 @pytest.mark.parametrize(
     "value",
     [
-        "soc.cpu.rtl.default/1.0",
-        "soc.cpu_core.be.lib-lef/2.0#abc123",
-        "soc.cpu.rtl/1.0",
-        "soc.cpu.alu.be.lib-lef/1.0",
-        "soc.cpu..be.lib-lef/1.0",
-        "soc.cpu.alu.be.lib-lef.extra/1.0",
-        "soc.cpu.be.lib-lef..corner.tt/1.0",
+        "soc.cpu..be.lib-lef/2.0#abc123",
         "fifo/1.0",
         "common-fifo/1.0",
         "tech+models/1.0",
-        "shared.stdlib/1.0",
-        "pdk.techlib-n5/2.0#abc123",
     ],
 )
 def test_parse_round_trip_without_conan_calls(value: str) -> None:
@@ -42,10 +34,13 @@ def test_parse_round_trip_without_conan_calls(value: str) -> None:
     [
         "",
         "shared.stdlib/[>=1.0 <2.0]",
-        "soc.cpu.rtl.default/1.0#",
-        "soc.cpu.rtl.default/1.0#latest",
-        "soc.cpu.rtl.default/1.0#*",
-        "soc.cpu.rtl.default/1.0#abc%123",
+        "cpu/1.0#latest",
+        "cpu/1.0#abc%123",
+        "-invalid/1.0",
+        "Upper/1.0",
+        "cpu/a b",
+        "cpu/*",
+        "a" * 102 + "/1.0",
         "soc.cpu.rtl.default/1.0@user/channel",
     ],
 )
@@ -54,13 +49,18 @@ def test_parse_rejects_noncanonical_or_floating_revisions(value: str) -> None:
         Ref(value)
 
 
+def test_conan_user_channels_are_unsupported() -> None:
+    with pytest.raises(InvalidPackage):
+        from_conan_reference("ordinary-library/1.0@user/channel")
+
+
 @pytest.mark.parametrize(
     "fields",
     [
         {"name": "foo/bar"},
-        {"name": "soc#cpu"},
+        {"version": "with/slash"},
         {"version": "1.0#abc123"},
-        {"revision": "rev#1"},
+        {"version": ""},
     ],
 )
 def test_from_fields_does_not_reinterpret_embedded_separators(fields: dict[str, str]) -> None:

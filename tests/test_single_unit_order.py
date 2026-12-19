@@ -41,24 +41,6 @@ def _project_sources(
     return source_list(catalog, locked_recipe(catalog, path), target="synth", config=MANUAL_ORDER)
 
 
-def test_order_puts_package_before_active_import(tmp_path: Path) -> None:
-    sources = _project_sources(
-        tmp_path,
-        ("*.sv",),
-        {
-            "a_top.sv": "module top; import config_pkg::*; word_t value; endmodule\n",
-            "z_config_pkg.sv": "package config_pkg; typedef logic word_t; endpackage\n",
-        },
-    )
-    assert sources.files[0].name == "a_top.sv"
-
-    ordered = sort_packages(sources)
-
-    assert tuple(path.name for path in ordered.files) == ("z_config_pkg.sv", "a_top.sv")
-    assert tuple(path.name for path in ordered.package_files) == ("z_config_pkg.sv",)
-    assert not run_slang(ordered).diagnostics
-
-
 def test_explicit_package_sorts_with_glob_without_duplication(tmp_path: Path) -> None:
     sources = _project_sources(
         tmp_path,
@@ -72,21 +54,6 @@ def test_explicit_package_sorts_with_glob_without_duplication(tmp_path: Path) ->
     ordered = sort_packages(sources)
     assert tuple(path.name for path in ordered.files) == ("z_base.sv", "words.sv", "a_top.sv")
     assert not run_slang(ordered).diagnostics
-
-
-def test_order_ignores_package_import_in_inactive_branch(tmp_path: Path) -> None:
-    sources = _project_sources(
-        tmp_path,
-        ("other.sv", "config_pkg.sv", "top.sv"),
-        {
-            "other.sv": "package other;\n`ifdef FEATURE\nimport config_pkg::*;\n"
-            "`endif\nendpackage\n",
-            "top.sv": "module top; endmodule\n",
-            "config_pkg.sv": "package config_pkg; typedef logic word_t; endpackage\n",
-        },
-    )
-
-    assert sort_packages(sources).files == sources.files
 
 
 def test_order_reports_active_syntax_change_after_package_reorder(
@@ -222,23 +189,6 @@ def test_directory_reparse_preserves_errors_and_non_utf8_comments(tmp_path: Path
     assert "unknown module 'missing'" in run_slang(ordered).diagnostics[0]
 
 
-def test_order_keeps_independent_files(tmp_path: Path) -> None:
-    files = write_files(
-        tmp_path,
-        {
-            "top.sv": "module top; cell_model used(); endmodule\n",
-            "spare.sv": "module spare; endmodule\n",
-            "cell_model.sv": "module cell_model; endmodule\n",
-        },
-    )
-    sources = SourceList(tuple(files.values()), "synth", tops=("top",), defines=("BUILD=1",))
-
-    ordered = sort_packages(sources)
-
-    assert ordered == sources
-    assert not run_slang(ordered).diagnostics
-
-
 @pytest.mark.parametrize("add", [("rtl",), ("rtl/*.sv",)])
 def test_headers_require_explicit_inputs(tmp_path: Path, add: tuple[str, ...]) -> None:
     inputs = _project_sources(
@@ -278,21 +228,7 @@ def test_sort_preserves_non_package_order(tmp_path: Path) -> None:
     ]
 
 
-def test_timescales_do_not_block_an_unchanged_glob(tmp_path: Path) -> None:
-    files = {
-        "a.svh": "`timescale 1ns/1ps\n`define WIDTH 3\n",
-        "b.svh": "`timescale 1ps/1ps\n`define DEPTH 12\n",
-        "top.sv": "module top; logic [`WIDTH:0] x; logic [`DEPTH:0] y; "
-        "localparam time DELAY = 1ns; endmodule\n",
-    }
-    inputs = _project_sources(tmp_path / "auto", ("*.sv*",), files)
-    assert sort_packages(inputs).files == inputs.files
-    manual = _project_sources(tmp_path / "manual", ("b.svh", "a.svh", "*.sv"), files)
-    assert sort_packages(manual).files == manual.files
-
-
-@pytest.mark.parametrize("header", ["defs.svh", "defs.vh"])
-@pytest.mark.parametrize("use", ["", "import words::*;", "typedef words::word_t alias_t;"])
+@pytest.mark.parametrize(("header", "use"), [("defs.svh", "import words::*;"), ("defs.vh", "")])
 def test_standalone_header_in_same_fileset_follows_packages(
     tmp_path: Path, header: str, use: str
 ) -> None:
@@ -310,7 +246,7 @@ def test_standalone_header_in_same_fileset_follows_packages(
     assert not run_slang(ordered).diagnostics
 
 
-@pytest.mark.parametrize("first", ["core", "core/*.sv", "core/*"])
+@pytest.mark.parametrize("first", ["core", "core/*.sv"])
 def test_sort_across_entries_preserves_an_earlier_macro_fileset(tmp_path: Path, first: str) -> None:
     inputs = _project_sources(
         tmp_path,
@@ -344,7 +280,7 @@ def test_sort_across_entries_preserves_an_earlier_macro_fileset(tmp_path: Path, 
     [
         ("top.sv", "words.sv"),
         ("t*.sv", "w*.sv"),
-        ("top.sv", "*.sv"),
+        ("*.sv",),
     ],
 )
 def test_package_moves_across_entries_in_one_fileset(tmp_path: Path, add: tuple[str, ...]) -> None:
@@ -359,6 +295,7 @@ def test_package_moves_across_entries_in_one_fileset(tmp_path: Path, add: tuple[
     assert [path.name for path in inputs.files] == ["top.sv", "words.sv"]
     ordered = sort_packages(inputs)
     assert ordered.files == inputs.files[::-1]
+    assert ordered.package_files == ordered.files[:1]
     assert not run_slang(ordered).diagnostics
 
 

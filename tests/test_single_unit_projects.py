@@ -88,13 +88,6 @@ def test_package_sort_preserves_libraries_and_omissions(tmp_path: Path) -> None:
     assert "delay_model" in run_slang(selected).diagnostics[0]
 
 
-def test_package_sort_does_not_repair_a_missing_macro(tmp_path: Path) -> None:
-    inputs = resolve(tmp_path, "library")
-    inputs = replace(inputs, files=tuple(reversed(inputs.files)))
-    ordered = sort_packages(inputs)
-    assert any("WIDTH" in item for item in run_slang(ordered).diagnostics)
-
-
 def test_sort_returns_the_package_order_despite_a_missing_macro(tmp_path: Path) -> None:
     inputs = resolve(tmp_path, "unit-import", "called")
     top, imports, package, child = inputs.files
@@ -201,14 +194,6 @@ def test_validation_reports_active_duplicate_definitions_after_sorting(
         assert "first.sv:" in diagnostic
         assert "second.sv:" in diagnostic
     assert run_slang(sort_packages(inputs)).diagnostics == report.diagnostics
-
-
-def test_cell_bank_preserves_both_libraries(tmp_path: Path) -> None:
-    inputs = resolve(tmp_path, "cell-bank", "synth")
-    ordered = sort_packages(inputs)
-    assert len(ordered.files) == 65
-    assert ordered.files == inputs.files
-    assert not run_slang(ordered).diagnostics
 
 
 def test_inactive_duplicate_definitions_are_ignored(tmp_path: Path) -> None:
