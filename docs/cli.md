@@ -93,7 +93,7 @@ available when invoking `conan` directly. For a fresh Conan home, use
 | --- | --- |
 | `quiet` | Errors |
 | `warning` | Errors and warnings, including [package order warnings](rtl/compilation.md#sort-packages-only) |
-| `status` | Profiles, target, tops, dependency counts, package moves and phase timings |
+| `status` | Profiles, target, tops, dependency counts and phase timings |
 | `debug` | Each component's effective target, File Sets and detailed compiler steps |
 
 ```sh
@@ -101,9 +101,8 @@ vectra-stub-rtl --log-level debug --log-file vectra.log slang -t synth
 ```
 
 Progress and diagnostics go to stderr. `--log-file` appends a copy without
-ANSI colors. Search for the latest `RTL resolution` or `run_slang` timestamp,
-then fold the indented sections in your editor. Look under `sort_packages`
-to see why files moved.
+ANSI colors. Search for `Resolve RTL components` or `slang start`,
+then fold the indented sections in your editor. The Slang report lists package moves.
 
 With a log file, VS Code can open locations such as
 `file:///work/rtl/top.sv#L12,7` using Cmd+click or Ctrl+click. Set

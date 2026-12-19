@@ -21,6 +21,7 @@ from tests.fixture_git import git_commit, write_files
 from tests.fixture_publication import export_recipe, publish
 from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
+from tests.rtl_helpers import set_options
 from vectra import get_logger, timed
 from vectra._internal.publication import PackageInput
 from vectra._internal.stages import StageLock
@@ -94,12 +95,8 @@ def test_flow_timer_reports_stopped_stage_and_preserves_error(
 @pytest.mark.parametrize(
     ("contents", "message"),
     [
-        ("single_unit: {sort_packages: true}\n", "single_unit"),
-        ("sort_packages: packages\n", "sort_packages"),
         ("diagnostics: {max_errors: 0}\n", "max_errors"),
         ("diagnostics: {max_items: false}\n", "max_items"),
-        ("slang: {unknown: true}\n", "unknown"),
-        ("slang: {local_only: 'false'}\n", "local_only"),
         ("my_flow: {}\nmy_flow: {}\n", "duplicate key"),
     ],
 )
@@ -289,8 +286,7 @@ targets:
         },
     )
     locked_recipe(catalog, recipe)
-    config = project / "vectra.yaml"
-    config.write_text(f"sort_packages: {enabled}\nslang: {{report: {tmp_path}/slang.yaml}}\n")
+    set_options(project, sort_packages=enabled)
     app = typer.Typer()
 
     @app.callback()
@@ -301,7 +297,7 @@ targets:
 
     def invoke(command: str, *args: str) -> Result:
         return runner.invoke(
-            app, ["--config", str(config), command, "--recipe", str(recipe), *args]
+            app, [command, "--recipe", str(recipe), "-o", str(tmp_path / "slang.yaml"), *args]
         )
 
     no_top = invoke("slang")
@@ -738,30 +734,11 @@ def _unit_check(tmp_path: Path, inputs: dict[str, str], *groups: list[str]) -> R
     )
 
 
-@pytest.mark.parametrize("use", ["import words::*;", "words::word_t f;"])
-def test_check_rejects_late_package_across_filesets(tmp_path: Path, use: str) -> None:
+def test_check_groups_missing_module_and_design_diagnostics(tmp_path: Path) -> None:
     result = _unit_check(
         tmp_path,
         {
-            "top.sv": f"module top; {use} endmodule\n",
-            "defs.svh": "package words; typedef int word_t; endpackage\n",
-        },
-        ["top.sv"],
-        ["defs.svh"],
-    )
-    assert result.exit_code == 1, (result.output, result.exception)
-    assert "File order and input errors" in result.stderr
-    assert "package 'words' before its declaration" in result.stderr
-    assert "top.sv:1" in result.stderr and "defs.svh:1" in result.stderr
-    assert "sources.yaml" in result.stderr
-    assert "Design errors" not in result.stderr
-
-
-def test_check_groups_late_import_and_design_diagnostics(tmp_path: Path) -> None:
-    result = _unit_check(
-        tmp_path,
-        {
-            "top.sv": "module top; import words::*; logic [3:0] a; logic [7:0] b; assign a=b; "
+            "top.sv": "module top; missing u(); logic [3:0] a; logic [7:0] b; assign a=b; "
             "int x = not_declared; endmodule\n",
             "defs.sv": "package words; endpackage\n",
         },
@@ -771,61 +748,8 @@ def test_check_groups_late_import_and_design_diagnostics(tmp_path: Path) -> None
     assert result.exit_code == 1, (result.output, result.exception)
     assert "Design warnings" not in result.stderr and "truncates" not in result.stderr
     order, design = result.stderr.split("Design errors")
-    assert "File order and input errors" in order and "before its declaration" in order
+    assert "File order and input errors" in order and "UnknownModule" in order
     assert "undeclared identifier 'not_declared'" in design
-
-
-def test_check_preserves_package_move_warning_without_width_noise(tmp_path: Path) -> None:
-    result = _unit_check(
-        tmp_path,
-        {
-            "pre.svh": "`timescale 1ns/1ps\n",
-            "a_top.sv": "`timescale 1ps/1ps\nmodule top; import words::*; "
-            "logic [3:0] a; logic [7:0] b; assign a=b; endmodule\n",
-            "z_words.sv": "package words; localparam time DELAY = 1ns; endpackage\n",
-        },
-        ["pre.svh"],
-        ["*.sv"],
-    )
-    assert result.exit_code == 0, (result.output, result.exception)
-    assert "Single-unit compilation passed" in result.stdout
-    assert "File order and input warnings" in result.stderr
-    assert "changed compiler settings for package words" in result.stderr
-    assert "timescale from 1ps / 1ps to 1ns / 1ps" in result.stderr
-    assert "Design warnings" not in result.stderr and "truncates" not in result.stderr
-
-
-def test_check_explains_same_input_and_included_declarations(tmp_path: Path) -> None:
-    result = _unit_check(
-        tmp_path,
-        {
-            "top.sv": 'module top; import words::*; endmodule\n`include "defs.svh"\n',
-            "defs.svh": "package words; endpackage\n",
-        },
-        ["top.sv"],
-    )
-    assert result.exit_code == 1, (result.output, result.exception)
-    assert "Move the declaration or its include" in result.stderr
-    assert "defs.svh:1" in result.stderr and "top.sv:1" in result.stderr
-
-
-def test_check_lists_each_late_package_and_ignores_disabled_imports(tmp_path: Path) -> None:
-    result = _unit_check(
-        tmp_path,
-        {
-            "top.sv": "module top;\n`ifdef OFF\nimport spare::*;\n`endif\n"
-            "import first::*; import second::*; first::word_t x; endmodule\n",
-            "first.sv": "package first; typedef int word_t; endpackage\n",
-            "second.sv": "package second; endpackage\n",
-            "spare.sv": "package spare; endpackage\n",
-        },
-        ["top.sv"],
-        ["*.sv"],
-    )
-    assert result.exit_code == 1, (result.output, result.exception)
-    assert result.stderr.count("before its declaration") == 2
-    assert "first.sv" in result.stderr and "second.sv" in result.stderr
-    assert "spare.sv" not in result.stderr
 
 
 def test_check_suggests_moving_the_input_that_includes_a_late_macro(tmp_path: Path) -> None:
@@ -907,7 +831,7 @@ def test_custom_bench_patterns_match_cli_and_completion(
             "tb/tb_a.sv": "module tb_a; endmodule\n",
             "tb/Bus_Test.sv": "module Bus_Test; endmodule\n",
             "tb/check01.v": "module check01; endmodule\n",
-            "custom.yaml": "sort_packages: false\n",
+            "custom.yaml": "log_level: warning\n",
         },
     )
     locked_recipe(catalog, recipe)

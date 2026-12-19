@@ -1,1 +1,1 @@
-"""Prepare and check RTL with PySlang in either compilation mode."""
+"""Run the optional PySlang check on prepared tool inputs."""

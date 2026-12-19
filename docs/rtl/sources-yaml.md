@@ -7,6 +7,14 @@ recipe or under `rtl/` for packaged models. Conan resolves component
 versions and options. The manifest selects which files each component
 contributes to a tool invocation.
 
+## Compilation settings
+
+| Root key | Default | Scope |
+| --- | --- | --- |
+| `sort_packages` | `true` | [Order package files by import](compilation.md#sort-packages-only) within each File Set across the design |
+| `single_unit` | `true` | One compilation unit for the design |
+| `auto_incdirs` | `false` | [Discover header directories](compilation.md#include-search) per component. Dependencies can override the root value. |
+
 ## Targets and File Sets
 
 A **File Set** groups related inputs, such as models or testbenches.
@@ -145,7 +153,7 @@ values that override environment variables for that component.
 Declare `incdirs` on selected File Sets or their matching cases. By default
 these are the only include directories Vectra passes to the tool. To also
 search the whole tree of each selected RTL package, enable
-[`auto_incdirs`](compilation.md#include-search) in `vectra.yaml`.
+[`auto_incdirs`](compilation.md#include-search) in `sources.yaml`.
 For an include such as `"bus/defs.svh"`, declare the parent of `bus` in
 `incdirs` if it contains no headers of its own.
 
@@ -155,8 +163,7 @@ from matching cases. To exclude specific library files, list files or a glob
 such as `vendor/*.v`. When a directory is passed as one entry, the EDA tool
 searches that entire directory.
 
-See [conditional inputs and models](variants.md) for `select`, `blackbox`
-and `encrypted` examples.
+See [conditional inputs and models](variants.md) for `select` and `blackbox` examples.
 
 ## Compilation order and tops
 
@@ -191,12 +198,9 @@ Declare design tops in `targets.<mode>.tops`. A hard macro or compiled memory
 publishes one logical design top across the resolved `synth`, `fpga`, and
 `verif` settings. Local simulation tops can be different. Libraries can omit
 tops. A positional top replaces the target's suggestions for that run.
-Vectra checks active module and program declarations after preprocessing
-and package ordering, including with `sort_packages: false`. Each selected top
-must belong to the component that selected it. An included or macro-generated
-declaration counts toward the input that introduced it. Source generation
-allows the tool to supply required parameters. The separate
-[validation step](slang.md#validation-rules) needs parameter defaults.
+Source generation selects top names without inspecting HDL declarations.
+The [optional Slang check](slang.md#validation-rules) validates ownership
+and elaboration using the final list.
 
 Use `vlibs` for instance lookup. To use a readable library model as a top, list
 the file explicitly in `add` and select the name in `tops`. Vectra never

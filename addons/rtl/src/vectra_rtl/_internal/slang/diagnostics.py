@@ -1,4 +1,4 @@
-"""Structured diagnostics shared by the RTL API, YAML reports and CLI."""
+"""Structured diagnostics for the Slang CLI and its YAML report."""
 
 from __future__ import annotations
 

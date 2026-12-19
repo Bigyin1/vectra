@@ -13,7 +13,7 @@ the relevant arguments and what the caller gets back.
 | Run a tool and publish its outputs | `vectra.api.runtime`, `vectra_rtl.context` | [Stage, StageContext, RtlContext, Package, Artifact, GitSources, Metadata, StageResult](runtime.md) |
 | Select and lock dependency results | `vectra.api.recipes`, `vectra.api.runtime` | [lock_components, selected_stages, result](stages.md) |
 | Assemble compiler inputs | `vectra_rtl` | [source_list, testbench_sources, RtlPackage, SourceList](rtl.md) |
-| Order packages or check a design | `vectra_rtl.slang` | [sort_packages, run_slang, SlangReport](rtl.md#slang) |
+| Order packages or check a design | `vectra_rtl` | [sort_packages](rtl.md#sort_packages), [Slang CLI](../rtl/slang.md) |
 | Configure a run and record timings | `vectra.api.config`, `vectra` | [VectraConfig, get_logger, timed](tools.md) |
 | Add commands to a flow | `vectra.tools.cli`, `vectra_rtl.cli` | [Typer helpers](tools.md#cli-registration) |
 | Test publication with isolated clients | `vectra.testing` | [environment, local_server](tools.md#testing) |

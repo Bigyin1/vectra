@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime, timezone
 from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING
@@ -17,8 +16,8 @@ _DEFAULT_CONTEXT = BuildContext()
 
 if TYPE_CHECKING:
     from vectra.api.catalog import Catalog, Graph
+    from vectra.api.config import VectraConfig
     from vectra.api.recipes import PackageRecipe
-    from vectra_rtl.config import RtlConfig
     from vectra_rtl.recipes import RtlRecipe
 
 
@@ -30,7 +29,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     target: str | None = None,
     context: BuildContext = _DEFAULT_CONTEXT,
     exclude_macros: bool = False,
-    config: RtlConfig | None = None,
+    config: VectraConfig | None = None,
 ) -> SourceList:
     """Generate the source list of a local recipe or published RTL package.
 
@@ -42,9 +41,9 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     With ``exclude_macros``, macro branches contribute their exact references.
     Shared inputs reachable along another branch still contribute files.
     Published hard macros and compiled memories retain their fixed logical top.
-    By default, sort packages within each File Set. Use run_slang for diagnostics.
-    Set ``sort_packages`` to ``false`` in the root config to keep the declared order.
-    Pass ``config`` to apply the flow's logging and RTL options.
+    By default, sort packages within each File Set. Use the slang command for diagnostics.
+    Set ``sort_packages`` to ``false`` in the root sources.yaml to keep the declared order.
+    Pass ``config`` to apply the flow's logging options.
     """
     return _prepared_sources(
         catalog, project, top, target, context=context, exclude_macros=exclude_macros, config=config
@@ -59,14 +58,14 @@ def _prepared_sources(  # noqa: PLR0913 - Same options for local recipes and rel
     *,
     context: BuildContext,
     exclude_macros: bool,
-    config: RtlConfig | None,
+    config: VectraConfig | None,
     lockfile: Path | None = None,
     graph: Graph | None = None,
 ) -> SourceList:
+    from vectra_rtl._internal.ordering import prepare_inputs
     from vectra_rtl._internal.resolution.resolver import resolve_sources
-    from vectra_rtl._internal.slang.pipeline import prepare_inputs
 
-    with _source_options(config) as settings:
+    with _source_options(config):
         sources = resolve_sources(
             catalog,
             project,
@@ -74,11 +73,10 @@ def _prepared_sources(  # noqa: PLR0913 - Same options for local recipes and rel
             target,
             context=context,
             exclude_macros=exclude_macros,
-            config=settings,
             lockfile=lockfile,
             graph=graph,
         )
-        return prepare_inputs(sources, sort_packages=settings.sort_packages)
+        return prepare_inputs(sources, sort_packages=sources._layout.sort_packages)
 
 
 def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
@@ -88,43 +86,33 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
     *,
     target: str = RtlTarget.SIM,
     context: BuildContext = _DEFAULT_CONTEXT,
-    config: RtlConfig | None = None,
+    config: VectraConfig | None = None,
 ) -> dict[str, SourceList]:
     """Prepare one invocation per local testbench, using the sim target by default.
 
     With no explicit module, use the selected target's tops or discover them from
     conventionally named local testbench files if the list is omitted. An explicit
-    ``None`` target raises ``InvalidPackage``. Use the same root config as for ``source_list``.
+    ``None`` target raises ``InvalidPackage``.
     """
+    from vectra.api.config import VectraConfig
     from vectra_rtl.context import RtlContext
 
-    from .config import RtlConfig
-
     invocation = catalog.context(
-        project, expected=RtlContext, build_context=context, config=config or RtlConfig()
+        project, expected=RtlContext, build_context=context, config=config or VectraConfig()
     )
     return invocation.testbench_sources(module, target=target)
 
 
 @contextmanager
-def _source_options(config: RtlConfig | None) -> Iterator[RtlConfig]:
-    from vectra_rtl.config import RtlConfig
+def _source_options(config: VectraConfig | None) -> Iterator[None]:
+    from vectra.api.config import VectraConfig
 
-    settings = config or RtlConfig()
+    settings = config or VectraConfig()
     with settings.logging_context():
         log = logging.getLogger("vectra." + __name__)
-        if log.isEnabledFor(logging.DEBUG):
-            log.debug(
-                "RTL resolution: %s single_unit=%s sort_packages=%s auto_incdirs=%s timescale=%s",
-                datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
-                settings.single_unit,
-                settings.sort_packages,
-                settings.auto_incdirs,
-                settings.slang.timescale,
-            )
         start = perf_counter()
         try:
-            yield settings
+            yield
         except Exception:
             log.info("RTL resolution stopped after %.1f ms", (perf_counter() - start) * 1000)
             raise

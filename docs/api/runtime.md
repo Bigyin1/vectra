@@ -66,7 +66,7 @@ upstream stages.
 
 Import `RtlContext` from `vectra_rtl.context`. For a working RTL recipe, use
 `catalog.context(recipe, expected=RtlContext, build_context=options, config=settings)`.
-Omitting the two settings uses `BuildContext()` and `RtlConfig()`.
+Omitting the two settings uses `BuildContext()` and `VectraConfig()`.
 
 | Call | Returns |
 | --- | --- |

@@ -89,9 +89,6 @@ def _inputs(sources: SourceList) -> None:
         listing("Files", sources.files, line=1)
         listing("Include directories", sources.incdirs)
         listing("Verilog libraries", sources.vlibs)
-        if sources._has_encrypted_inputs:
-            listing("Encrypted sources", sources.encrypted_files)
-            listing("Encrypted Verilog libraries", sources.encrypted_vlibs)
         if sources._has_blackbox_inputs:
             listing("Blackbox sources", sources.blackbox_files)
             listing("Blackbox Verilog libraries", sources.blackbox_vlibs)
@@ -163,22 +160,6 @@ def moves(before: tuple[Path, ...], ordered: SourceList) -> Iterator[tuple[Path,
         moved = previous[rank[path]] != path
         reason = "package dependency order" if moved else "package files first"
         yield path, positions[path], index, reason
-
-
-def package_moves(before: tuple[Path, ...], ordered: SourceList) -> None:
-    """Compare global positions before and after package ordering."""
-    if not log.isEnabledFor(logging.INFO):
-        return
-    changes = list(moves(before, ordered))
-    log.info("Package files=%d, moved=%d", len(ordered.package_files), len(changes))
-    if log.isEnabledFor(logging.DEBUG) and changes:
-        listing(
-            "Package moves",
-            [
-                f"{source_location(path)} #{old} -> #{new} ({reason})"
-                for path, old, new, reason in changes
-            ],
-        )
 
 
 def include_events(compiled: CompiledInputs) -> Iterator[dict[str, object]]:

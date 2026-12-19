@@ -20,8 +20,9 @@ from vectra_rtl._internal.slang.timing import SlangRun, utc_now
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from vectra.api.config import VectraConfig
     from vectra_rtl._internal.model import SourceList
-    from vectra_rtl.config import RtlConfig
+    from vectra_rtl._internal.slang.options import SlangOptions
 
 log = logging.getLogger("vectra." + __name__)
 
@@ -49,12 +50,9 @@ def _details(inputs: SourceList, trace: SlangRun, limit: int | None) -> dict[str
         "auto_incdirs_overrides": dict(inputs._layout.auto_incdirs_overrides),
         "timings_ms": {name: round(ms, 3) for name, ms in trace.timings.items()},
         "context": dict(inputs.context),
-        "timescale": inputs.slang.timescale,
-        "tool_cwd": str(inputs.tool_cwd) if inputs.tool_cwd else None,
+        "auto_incdirs": inputs._layout.auto_incdirs,
         "defines": list(inputs.defines),
         "input_files": list(map(str, inputs.files)),
-        "encrypted_files": list(map(str, inputs.encrypted_files)),
-        "encrypted_vlibs": list(map(str, inputs.encrypted_vlibs)),
         "blackbox_files": list(map(str, inputs.blackbox_files)),
         "blackbox_vlibs": list(map(str, inputs.blackbox_vlibs)),
         "source_groups": _source_groups(inputs),
@@ -63,14 +61,10 @@ def _details(inputs: SourceList, trace: SlangRun, limit: int | None) -> dict[str
     if output is None or compiled is None:
         return data
 
-    before = compiled.sources if output.files != inputs.files else output
     data.update(
         statistics={
             "files": len(output.files),
-            "package_files": {
-                "before": len(before.package_files),
-                "after": len(output.package_files),
-            },
+            "package_files": len(output.package_files),
             "incdirs": len(output.incdirs),
             "vlibs": len(output.vlibs),
         },
@@ -79,7 +73,7 @@ def _details(inputs: SourceList, trace: SlangRun, limit: int | None) -> dict[str
     )
     changes = (
         {"file": str(path), "from": old, "to": new, "reason": reason}
-        for path, old, new, reason in debug.moves(inputs.files, before)
+        for path, old, new, reason in debug.moves(inputs.files, output)
     )
     for key, records in (("package_moves", changes), ("includes", debug.include_events(compiled))):
         data[key] = list(islice(records, limit))
@@ -106,7 +100,9 @@ def _diagnostic_fields(
     return result
 
 
-def write_report(path: Path, config: RtlConfig, trace: SlangRun, report: SlangReport) -> None:
+def write_report(
+    path: Path, config: VectraConfig, trace: SlangRun, report: SlangReport, *, options: SlangOptions
+) -> None:
     """Write a fresh result for successful and failed checks alike."""
     limit = None if config.log_level == LogLevel.DEBUG else config.diagnostics.max_items
     data = {
@@ -115,12 +111,13 @@ def write_report(path: Path, config: RtlConfig, trace: SlangRun, report: SlangRe
         "started_at": trace.started_at,
         "generated_at": utc_now(),
         "elapsed_ms": round((perf_counter() - trace.start) * 1000, 3),
-        **_diagnostic_fields(report, warning_limit=limit, pyslang_warnings=config.slang.warnings),
-        "auto_incdirs": config.auto_incdirs,
+        **_diagnostic_fields(report, warning_limit=limit, pyslang_warnings=options.warnings),
+        "timescale": options.timescale,
+        "tool_cwd": str(options.tool_cwd) if options.tool_cwd else None,
         "options": {
-            "single_unit": config.single_unit,
-            "sort_packages": config.sort_packages,
-            **config.slang.model_dump(mode="json", exclude={"report", "timescale"}),
+            "single_unit": trace.inputs.single_unit if trace.inputs else None,
+            "sort_packages": trace.inputs._layout.sort_packages if trace.inputs else None,
+            **options.model_dump(mode="json", exclude={"tool_cwd", "timescale"}),
         },
     }
     if trace.inputs is not None:

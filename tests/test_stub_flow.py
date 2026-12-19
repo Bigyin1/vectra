@@ -34,6 +34,7 @@ from tests.fixture_publication import publish, registry_refs
 from tests.helpers import locked_recipe, resolve_published, write_rtl_recipe
 from tests.operation_trace import trace_operations
 from tests.rtl_corpus.projects import materialize
+from tests.rtl_helpers import set_options
 from tests.sandbox import Sandbox
 from vectra._internal.conan.client import ConanClient
 from vectra._internal.publication import PackageInput
@@ -79,7 +80,6 @@ def test_init_rtl_project_before_conan_setup(
     assert {path.name for path in root.iterdir()} == {
         "conanfile.py",
         "sources.yaml",
-        "vectra.yaml",
         ".gitignore",
     }
 
@@ -1373,11 +1373,11 @@ def test_rtl_flow_applies_vectra_configuration(
             "vectra.yaml": yaml.safe_dump(
                 {
                     "log_level": "debug",
-                    "sort_packages": enabled,
                 }
             ),
             "sources.yaml": yaml.safe_dump(
                 {
+                    "sort_packages": enabled,
                     "filesets": {"rtl": rtl},
                     "targets": {"synth": {"filesets": ["rtl"], "tops": ["top"]}},
                 }
@@ -1399,9 +1399,7 @@ def test_rtl_flow_applies_vectra_configuration(
 
     assert result.exit_code == 0, (result.output, result.exception)
     assert "RTL build context for" in result.stderr
-    if not enabled:
-        assert result.stderr.count("Running PySlang") == 1
-        assert "sort_packages start" not in result.stderr
+    assert "Running PySlang" not in result.stderr
     assert json.loads(result.stdout)["sources"] == expected
 
     result = CliRunner().invoke(
@@ -1426,7 +1424,8 @@ def test_flow_leaves_compiler_diagnostics_to_the_tool(
     recipe = materialize("unit-import", tmp_path / "project")
     locked_recipe(Catalog(home), recipe)
     config = tmp_path / "settings.yaml"
-    config.write_text("sort_packages: false\n", encoding="utf-8")
+    config.write_text("{}")
+    set_options(recipe.parent, sort_packages=False)
     args = [
         "--conan-home",
         str(home),
@@ -1481,8 +1480,9 @@ def test_explicit_report_compiles_an_ordered_list_once(
     monkeypatch.chdir(project)
     write_files(
         project,
-        {"vectra.yaml": f"log_level: debug\nsort_packages: {enabled}\n"},
+        {"vectra.yaml": "log_level: debug\n"},
     )
+    set_options(project, sort_packages=enabled)
     args = ["--conan-home", str(home), "slang", "-t", "explicit"]
 
     result = CliRunner().invoke(stub_clis["rtl"], args)
@@ -1491,7 +1491,7 @@ def test_explicit_report_compiles_an_ordered_list_once(
     assert "Single-unit compilation passed" in result.stdout
     assert result.stderr.count("Running PySlang") == 1
 
-    (project / "vectra.yaml").write_text(f"single_unit: false\nsort_packages: {enabled}\n")
+    set_options(project, single_unit=False)
     checked = CliRunner().invoke(stub_clis["rtl"], args)
     assert checked.exit_code == 0, checked.output
     assert "Multi-unit compilation passed" in checked.stdout
@@ -1510,7 +1510,7 @@ def test_foldable_debug_log_preserves_failure_and_resets_indentation(
     recipe = materialize("macro-cycle", tmp_path / "project")
     locked_recipe(Catalog(home), recipe)
     config = tmp_path / "vectra.yaml"
-    config.write_text("sort_packages: true\n", encoding="utf-8")
+    config.write_text("{}")
     log = tmp_path / "vectra.log"
     args = [
         "--conan-home",
@@ -1536,22 +1536,20 @@ def test_foldable_debug_log_preserves_failure_and_resets_indentation(
     assert result.stdout == ""
     text = log.read_text(encoding="utf-8")
     assert text == result.stderr
-    assert "\nvectra: run_slang start" in "\n" + text
+    assert "\nvectra: slang start" in "\n" + text
     assert "\nvectra: Resolve RTL components for fixture.macro-cycle" in text
     assert "\n    RTL inputs for fixture.macro-cycle" in text
     assert "\n        Resolving File Set 'rtl'" in text
-    assert "\n    sort_packages start" in text
-    assert "\n        Compile inputs:" in text
-    assert "\n            Running PySlang" in text
+    assert text.count("Running PySlang") == 1
     assert "    vectra:" not in text
     assert recipe.with_name("sources.yaml").as_uri() in text
     assert "leaf.sv#L3,12 DiagCode(UnknownDirective)" in text
-    assert "\n    sort_packages finished" in text
+    assert "slang finished" in text
     assert "\nError:" in text
     assert all(term in text for term in ("ADDR_WIDTH", "leaf.sv", "top.sv"))
 
     again = runner.invoke(stub_clis["rtl"], args, env={"CONAN_LOG_LEVEL": "quiet"})
-    assert "\nvectra: run_slang start" in "\n" + again.stderr
+    assert "\nvectra: slang start" in "\n" + again.stderr
     assert log.read_text(encoding="utf-8") == text + again.stderr
 
 
@@ -1564,7 +1562,7 @@ def test_log_file_links_escape_rtl_paths_and_stay_out_of_yaml(
     locked_recipe(Catalog(home), recipe)
     monkeypatch.chdir(recipe.parent)
     monkeypatch.setenv("CONAN_LOG_LEVEL", "quiet")
-    Path("vectra.yaml").write_text("log_level: debug\nsort_packages: true\n", encoding="utf-8")
+    Path("vectra.yaml").write_text("log_level: debug\n")
     args = ["--conan-home", str(home), "slang", "-t", "prepared"]
     runner = CliRunner()
     saved = runner.invoke(stub_clis["rtl"], ["--log-file", "vectra.log", *args])
@@ -1588,7 +1586,7 @@ def test_log_file_links_escape_rtl_paths_and_stay_out_of_yaml(
         ("lint", "quiet"),
     ],
 )
-def test_generation_logs_package_moves_before_running_tools(
+def test_generation_defers_macro_checks_to_tools(
     stub_clis: dict[str, Typer], tmp_path: Path, command: str, level: str | None
 ) -> None:
     home = configured_home(tmp_path / "conan")
@@ -1628,10 +1626,8 @@ def test_generation_logs_package_moves_before_running_tools(
     assert result.exit_code == 0, result.output
     assert yaml.safe_load(result.stdout)
     assert result.stderr == log.read_text()
-    assert result.stderr.count("became undefined after package sorting") == int(level != "quiet")
-    if level != "quiet":
-        assert "`WIDTH is defined later" in result.stderr
-        assert "cfg.sv#L1" in result.stderr
+    assert "Running PySlang" not in result.stderr
+    assert "WIDTH" not in result.stderr
 
 
 def _publish_alternative(apps: dict[str, Typer], projects: Path, home: Path) -> None:

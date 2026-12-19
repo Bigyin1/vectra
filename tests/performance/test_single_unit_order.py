@@ -2,77 +2,27 @@
 
 from __future__ import annotations
 
-from importlib.metadata import version
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 from pytest_benchmark.fixture import BenchmarkFixture
-from vectra_rtl import SourceList
-from vectra_rtl.slang import run_slang, sort_packages
+from vectra_rtl import SourceList, sort_packages
+from vectra_rtl._internal.slang.pipeline import check_sources
 
 from tests.rtl_corpus.projects import resolve
 
 pytestmark = pytest.mark.performance
 
 
-def _measure(
-    benchmark: BenchmarkFixture, inputs: SourceList, *, max_compilations: int
-) -> SourceList:
-    from pyslang import SourceManager
-    from pyslang.driver import Driver
-    from pyslang.syntax import SyntaxTree
-
-    # Count calls across the Python/Slang boundary in a separate warm-up.
-    read_source = SourceManager.readSource
-    reads = 0
-    cached = 0
-    read_header = SourceManager.readHeader
-    lookups = 0
-    line_number = SourceManager.getLineNumber
-    locations = 0
-
-    def counted_source(manager: SourceManager, path: str) -> object:
-        nonlocal reads, cached
-        if manager.isCached(path):
-            cached += 1
-        else:
-            reads += 1
-        return read_source(manager, path)
-
-    def counted_location(*args: object, **kwargs: object) -> object:
-        nonlocal locations
-        locations += 1
-        return line_number(*args, **kwargs)
-
-    def counted_lookup(*args: object, **kwargs: object) -> object:
-        nonlocal lookups
-        lookups += 1
-        return read_header(*args, **kwargs)
-
-    with (
-        patch("pyslang.driver.Driver", wraps=Driver) as driver,
-        patch.object(SyntaxTree, "fromBuffers", wraps=SyntaxTree.fromBuffers) as reparse,
-        patch.object(SourceManager, "readSource", counted_source),
-        patch.object(SourceManager, "readHeader", counted_lookup),
-        patch.object(SourceManager, "getLineNumber", counted_location),
-    ):
+def _measure(benchmark: BenchmarkFixture, inputs: SourceList) -> SourceList:
+    with patch.object(Path, "read_bytes", autospec=True, side_effect=Path.read_bytes) as reads:
         expected = sort_packages(inputs)
-    assert 1 <= driver.call_count + reparse.call_count <= max_compilations
-    benchmark.extra_info.update(
-        pyslang=version("pyslang-py310"),
-        networkx=version("networkx"),
-        input_files=len(inputs.files),
-        output_files=len(expected.files),
-        compilations=driver.call_count + reparse.call_count,
-        cached_sources=cached,
-        header_lookups=lookups,
-        uncached_sources=reads,
-        location_lookups=locations,
-    )
+    assert [call.args[0] for call in reads.call_args_list] == list(inputs._analysis_files)
+    benchmark.extra_info.update(input_files=len(inputs.files), reads=reads.call_count)
     ordered: SourceList = benchmark.pedantic(sort_packages, args=(inputs,), rounds=5)
     assert ordered == expected
-    assert not run_slang(ordered).diagnostics
+    assert not check_sources(ordered).diagnostics
     return ordered
 
 
@@ -83,7 +33,7 @@ def test_acquisition_order(
     benchmark: BenchmarkFixture, tmp_path: Path, target: str, *, headers: bool
 ) -> None:
     inputs = resolve(tmp_path, "acquisition", f"{target}_headers" if headers else target)
-    ordered = _measure(benchmark, inputs, max_compilations=2)
+    ordered = _measure(benchmark, inputs)
 
     assert len(ordered.files) == len(inputs.files)
     assert tuple(path.stem for path in ordered.package_files) == (
@@ -99,7 +49,7 @@ def test_packet_router_order(
     inputs = resolve(tmp_path, "packet-router")
     if prepared:
         inputs = sort_packages(inputs)
-    ordered = _measure(benchmark, inputs, max_compilations=1 if prepared else 2)
+    ordered = _measure(benchmark, inputs)
 
     if prepared:
         assert ordered == inputs
@@ -115,7 +65,7 @@ def test_reverse_package_chain(benchmark: BenchmarkFixture, tmp_path: Path, dept
     inputs = resolve(tmp_path, "package-chain", size=depth)
     assert len(inputs.package_files) == depth
 
-    ordered = _measure(benchmark, inputs, max_compilations=2)
+    ordered = _measure(benchmark, inputs)
     assert ordered.files == inputs.files[::-1]
 
 
@@ -128,8 +78,7 @@ def test_guarded_include_diamonds(benchmark: BenchmarkFixture, tmp_path: Path, d
     assert len(headers) == 3 * depth + 1
     benchmark.extra_info["headers"] = len(headers)
 
-    assert _measure(benchmark, inputs, max_compilations=1) == inputs
-    assert benchmark.extra_info["header_lookups"] <= 2 * len(headers)
+    assert _measure(benchmark, inputs) == inputs
 
 
 @pytest.mark.benchmark(group="single-unit-sparse-macros")
@@ -142,11 +91,7 @@ def test_sparse_macro_pipeline(
     inputs = resolve(tmp_path, "soft-unit", target, size=size)
     if prepared:
         inputs = sort_packages(inputs)
-    ordered = _measure(benchmark, inputs, max_compilations=1 if prepared else 2)
-    assert benchmark.extra_info["uncached_sources"] == 0
-    assert benchmark.extra_info["cached_sources"] == (
-        0 if prepared or target == "synth" else len(inputs.files)
-    )
+    ordered = _measure(benchmark, inputs)
     assert ordered.files[0].name == "reset.svh"
     stages = [path for path in ordered.files if path.parent.name == "stages"]
     assert stages == sorted(stages)
@@ -158,20 +103,15 @@ def test_sparse_macro_pipeline(
         assert ordered == inputs
 
 
-def test_order_compiles_once_and_reparses_only_after_moves(tmp_path: Path) -> None:
+def test_only_the_explicit_check_compiles(tmp_path: Path) -> None:
     from pyslang.driver import Driver
-    from pyslang.syntax import SyntaxTree
 
-    inputs = resolve(tmp_path, "package-chain", size=128)
-    for sources in (inputs, sort_packages(inputs)):
-        with (
-            patch("pyslang.driver.Driver", wraps=Driver) as driver,
-            patch.object(SyntaxTree, "fromBuffers", wraps=SyntaxTree.fromBuffers) as reparse,
-        ):
-            ordered = sort_packages(sources)
-        assert driver.call_count == 1
-        assert reparse.call_count == int(sources.files != ordered.files)
-        assert not run_slang(ordered).diagnostics
+    with patch("pyslang.driver.Driver", wraps=Driver) as driver:
+        inputs = resolve(tmp_path, "package-chain", size=128)
+        ordered = sort_packages(inputs)
+        driver.assert_not_called()
+        assert not check_sources(ordered).diagnostics
+        driver.assert_called_once_with()
 
 
 def test_only_validation_opens_omitted_models_for_a_ready_list(tmp_path: Path) -> None:
@@ -181,6 +121,6 @@ def test_only_validation_opens_omitted_models_for_a_ready_list(tmp_path: Path) -
     with patch.object(SyntaxTree, "fromFile", wraps=SyntaxTree.fromFile) as parse:
         assert sort_packages(ready) == ready
         parse.assert_not_called()
-        assert not run_slang(ready).diagnostics
+        assert not check_sources(ready).diagnostics
     models = [Path(call.args[0]).name for call in parse.call_args_list]
     assert models.count("delay_model.sv") == 1

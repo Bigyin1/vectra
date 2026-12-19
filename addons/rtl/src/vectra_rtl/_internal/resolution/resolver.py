@@ -24,7 +24,6 @@ from .targets import macro_dependencies, select_components
 if TYPE_CHECKING:
     from vectra.api.catalog import Catalog
     from vectra.api.recipes import PackageRecipe
-    from vectra_rtl.config import RtlConfig
 
 log = logging.getLogger("vectra." + __name__)
 
@@ -37,7 +36,6 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     *,
     context: BuildContext,
     exclude_macros: bool,
-    config: RtlConfig,
     lockfile: Path | None = None,
     graph: Graph | None = None,
 ) -> SourceList:
@@ -55,7 +53,6 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
             graph.root_ref,
             blocks,
             macros,
-            config=config,
             selections=selections,
             macro_names=_macro_blackboxes(graph, macros) if exclude_macros else (),
         )
@@ -115,15 +112,12 @@ def _discover_incdirs(selections: Mapping[Ref, ComponentSources], *, default: bo
 
 
 def _log_skipped_models(ref: Ref, block: SourceList) -> None:
-    if block._has_skipped_inputs:
+    if block._has_blackbox_inputs:
         log.info(
-            "Skipping models of %s in PySlang (blackbox files=%d, libraries=%d, "
-            "encrypted files=%d, libraries=%d)",
+            "Blackbox inputs of %s (files=%d, libraries=%d)",
             ref,
             len(block.blackbox_files),
             len(block.blackbox_vlibs),
-            len(block.encrypted_files),
-            len(block.encrypted_vlibs),
         )
 
 
@@ -135,20 +129,17 @@ def _dependency_tops(block: SourceList) -> tuple[str, ...]:
     return tuple(name for name in block.tops if name not in hidden)
 
 
-def _merge_sources(  # noqa: PLR0913 - Component inputs, macro references and tool settings.
+def _merge_sources(
     root: Ref,
     resolved: Mapping[Ref, SourceList],
     macros: tuple[Ref, ...],
     *,
     selections: Mapping[Ref, ComponentSources],
-    config: RtlConfig,
     macro_names: tuple[str, ...],
 ) -> SourceList:
     blocks = resolved.values()
+    config = selections[root].manifest
     discovered = _discover_incdirs(selections, default=config.auto_incdirs)
-    include_cwd = config.tool_cwd.resolve() if config.tool_cwd is not None else None
-    if include_cwd is not None:
-        log.debug("Header lookup starts at %s, then searches incdirs", include_cwd)
     blackboxes = (name for block in blocks for name in block.blackboxes)
     # Every explicit search path takes priority over discovered directories.
     explicit = (path for block in blocks for path in block.incdirs)
@@ -166,20 +157,16 @@ def _merge_sources(  # noqa: PLR0913 - Component inputs, macro references and to
         context=resolved[root].context,
         incdirs=tuple(dict.fromkeys(chain(explicit, discovered))),
         _canonical_incdirs=True,
-        tool_cwd=include_cwd,
         defines=_merge_defines({ref: block.defines for ref, block in resolved.items()}),
         macros=macros,
         tops=resolved[root].tops,
         vlibs=tuple(libraries),
-        encrypted_files=tuple(dict.fromkeys(p for block in blocks for p in block.encrypted_files)),
-        encrypted_vlibs=tuple(dict.fromkeys(p for block in blocks for p in block.encrypted_vlibs)),
         blackbox_files=tuple(dict.fromkeys(p for block in blocks for p in block.blackbox_files)),
         blackbox_vlibs=tuple(dict.fromkeys(p for block in blocks for p in block.blackbox_vlibs)),
         blackboxes=tuple(dict.fromkeys(chain(blackboxes, macro_names))),
         excluded_files=tuple(excluded),
         single_unit=config.single_unit,
-        slang=config.slang,
-        _layout=_source_layout(root, resolved, selections, config),
+        _layout=_source_layout(root, resolved, selections),
     )
 
 
@@ -187,9 +174,9 @@ def _source_layout(
     root: Ref,
     resolved: Mapping[Ref, SourceList],
     selections: Mapping[Ref, ComponentSources],
-    config: RtlConfig,
 ) -> SourceLayout:
     blocks = resolved.values()
+    config = selections[root].manifest
     omitted = tuple(item for block in blocks for item in block._layout.omitted_filesets)
     return SourceLayout(
         groups=_merge_source_order(blocks),
@@ -200,8 +187,10 @@ def _source_layout(
         omission_guards=tuple(
             partial(item.manifest.skipped_omission_roots, item.paths, item.configuration.filesets)
             for item in selections.values()
-            if omitted and any(f.skip_pyslang for f in item.manifest.filesets.values())
+            if omitted and any(f.blackbox for f in item.manifest.filesets.values())
         ),
+        auto_incdirs=config.auto_incdirs,
+        sort_packages=config.sort_packages,
         auto_incdirs_overrides={
             str(ref): selection.auto_incdirs
             for ref, selection in selections.items()

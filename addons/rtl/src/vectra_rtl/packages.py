@@ -13,7 +13,7 @@ from vectra_rtl.sources import _DEFAULT_CONTEXT, _prepared_sources
 
 if TYPE_CHECKING:
     from vectra.api.catalog import Catalog
-    from vectra_rtl.config import RtlConfig
+    from vectra.api.config import VectraConfig
 
 
 class RtlPackage(Package):
@@ -74,7 +74,7 @@ class RtlPackage(Package):
         context: BuildContext = _DEFAULT_CONTEXT,
         exclude_macros: bool = False,
         lockfile: Path | None = None,
-        config: RtlConfig | None = None,
+        config: VectraConfig | None = None,
     ) -> SourceList:
         """Resolve this release's source list, optionally using the consumer's lockfile."""
         return _prepared_sources(

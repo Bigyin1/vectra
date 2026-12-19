@@ -29,8 +29,7 @@ The renderer leaves existing output directories untouched.
 ## Scale one input dimension
 
 The `--size` option changes the `index` axis of a scalable project.
-The performance tests resolve each manifest once. They count Slang driver
-constructions, buffer reparses, cache hits, header lookups and source line lookups in a separate warm-up. Each timed sample runs only `sort_packages` on the same raw inputs.
+The performance tests resolve each manifest once. They count file reads in a separate warm-up. Each timed sample runs only `sort_packages` on the same raw inputs.
 File creation, Conan and the final correctness check are outside
 the five timed samples. CI enforces compilation counts and records timings
 in the benchmark JSON for comparisons on equivalent machines.

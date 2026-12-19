@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 
+from vectra.api.config import VectraConfig
 from vectra.api.errors import InvalidPackage
 from vectra.api.runtime import StageContext
 from vectra_rtl import BuildContext, RtlTarget, SourceList
-from vectra_rtl.config import RtlConfig
 from vectra_rtl.sources import _prepared_sources
 
 
@@ -16,7 +16,7 @@ class RtlContext(StageContext):
     """Inputs available to every tool in a working RTL project."""
 
     build_context: BuildContext = field(default_factory=BuildContext)
-    config: RtlConfig = field(default_factory=RtlConfig)
+    config: VectraConfig = field(default_factory=VectraConfig)
 
     def sources(
         self, module: str | None = None, *, target: str | None, exclude_macros: bool = False

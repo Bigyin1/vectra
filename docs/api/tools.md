@@ -5,14 +5,11 @@
 ## Configuration and logging
 
 `vectra.api.config.VectraConfig()` supplies defaults. Use `VectraConfig.load(path)`
-to read a specific YAML file. For `source_list` or `RtlContext`, use the subclass
-`vectra_rtl.config.RtlConfig`. Flow-specific top-level settings are available through `model_extra`.
+to read a specific YAML file. Flow-specific top-level settings are available through `model_extra`.
 
 | Type | Settings |
 | --- | --- |
 | `VectraConfig` | `log_level`, `log_file`, `diagnostics` |
-| `RtlConfig` | Adds `sort_packages`, `single_unit`, `auto_incdirs`, `tool_cwd`, `slang` |
-| `SlangOptions` | `timescale`, `compat_vcs`, `warnings`, `local_only`, `args`, `report` |
 | `DiagnosticsOptions` | `max_items`, `max_errors`, `file_links` |
 | `LogLevel` | `QUIET`, `WARNING`, `STATUS`, `DEBUG` |
 
@@ -39,7 +36,7 @@ Call `load_project()` in a directory with a Vectra `conanfile.py`.
 Install `vectra[cli]` for the general helpers in `vectra.tools.cli`.
 For RTL projects install `vectra-rtl[cli]` and import the initialization,
 Slang and completion helpers, `rtl_command`, `ConfigOption` and `vectra_config`
-from `vectra_rtl.cli`. This pair of configuration helpers returns `RtlConfig`.
+from `vectra_rtl.cli`. Install `vectra-rtl[slang]` to run the optional check.
 The registration functions add commands to the supplied Typer application.
 The [CLI guide](../advanced/cli.md) shows a complete application.
 

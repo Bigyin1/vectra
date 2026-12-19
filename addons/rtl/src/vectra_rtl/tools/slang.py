@@ -9,45 +9,58 @@ from typing import Annotated
 import typer
 
 from vectra.api.catalog import Catalog
-from vectra.api.config import LogLevel
+from vectra.api.config import LogLevel, VectraConfig
 from vectra.api.diagnostics import error_limit, item_limit, strip_ansi_colors
 from vectra.api.errors import CatalogError
 from vectra.tools.common.context import catalog_for_context, command_errors
 from vectra.tools.common.options import RecipeOption
 from vectra_rtl import BuildContext, SourceList
+from vectra_rtl._internal.ordering import prepare_inputs
 from vectra_rtl._internal.resolution.resolver import resolve_sources
-from vectra_rtl._internal.slang.diagnostics import Rollup
+from vectra_rtl._internal.slang.diagnostics import Rollup, RtlDiagnostic, SlangReport
+from vectra_rtl._internal.slang.options import SlangOptions
 from vectra_rtl._internal.slang.pipeline import check_sources
-from vectra_rtl._internal.slang.timing import slang_run
-from vectra_rtl.config import RtlConfig
-from vectra_rtl.slang import RtlDiagnostic, SlangReport
+from vectra_rtl._internal.slang.timing import slang_run, timed
 
 from .completion import RtlTarget, _empty_build_context, rtl_top_argument
 from .report import write_report
 
 
 def run_check(
-    load_inputs: Callable[[], SourceList], config: RtlConfig, output: Path | None
-) -> None:
+    load_inputs: Callable[[], SourceList],
+    config: VectraConfig,
+    output: Path | None,
+    options: SlangOptions,
+) -> SlangReport:
     """Capture input errors and Slang diagnostics in the same CLI report."""
-    from vectra_rtl._internal.slang.validation import InvalidTop
 
     with slang_run() as trace:
         try:
             trace.inputs = load_inputs()
-            report = check_sources(trace.inputs, sort_packages=config.sort_packages, trace=trace)
-        except InvalidTop as error:
-            report = error.report
+            with timed("package_order"):
+                trace.output = prepare_inputs(
+                    trace.inputs, sort_packages=trace.inputs._layout.sort_packages
+                )
+            report = check_sources(trace.output, options, trace=trace)
         except (CatalogError, OSError, ValueError, TypeError) as error:
             text = str(error)
             issue = RtlDiagnostic(
                 "order_errors", "InputError", strip_ansi_colors(text), rendered=text
             )
             report = SlangReport((issue,))
-    show_check(report, single_unit=config.single_unit, verbose=config.log_level == LogLevel.DEBUG)
-    write_report((output or config.slang.report).expanduser(), config, trace, report)
-    if report.failed:
-        raise typer.Exit(1)
+    show_check(
+        report,
+        single_unit=trace.inputs.single_unit if trace.inputs else True,
+        verbose=config.log_level == LogLevel.DEBUG,
+    )
+    write_report(
+        (output or Path(".vectra/reports/slang.yaml")).expanduser(),
+        config,
+        trace,
+        report,
+        options=options,
+    )
+    return report
 
 
 def _groups(issues: list[RtlDiagnostic]) -> list[list[RtlDiagnostic]]:
@@ -175,10 +188,29 @@ def add_slang_command(
         target: RtlTarget = None,
         exclude_macros: _ExcludeMacros = False,
         local_only: Annotated[
-            bool | None,
+            bool,
             typer.Option(
                 "--local-only/--all-packages",
                 help="Hide diagnostics from dependencies. All errors still count.",
+            ),
+        ] = False,
+        timescale: Annotated[
+            str, typer.Option(help="Default timescale, or 'none' to disable.")
+        ] = "1ns/1ps",
+        compat_vcs: Annotated[bool, typer.Option("--compat-vcs")] = False,
+        warnings: Annotated[bool, typer.Option("--warnings")] = False,
+        tool_cwd: Annotated[Path, typer.Option(file_okay=False, exists=True)] = Path("."),
+        local_includes: Annotated[
+            bool,
+            typer.Option(
+                "--local-includes",
+                help="Search beside the including file instead of the tool working directory.",
+            ),
+        ] = False,
+        slang_arg: Annotated[
+            list[str] | None,
+            typer.Option(
+                "--slang-arg", help="Additional compiler option. Repeat for multiple flags."
             ),
         ] = None,
         output: _SlangOutput = None,
@@ -187,9 +219,6 @@ def add_slang_command(
         from vectra_rtl.cli import read_rtl_recipe, vectra_config
 
         config = vectra_config(ctx)
-        if local_only is not None:
-            options = config.slang.model_copy(update={"local_only": local_only})
-            config = config.model_copy(update={"slang": options})
 
         def load_inputs() -> SourceList:
             catalog = catalog_factory(ctx)
@@ -200,8 +229,20 @@ def add_slang_command(
                 target,
                 context=context_factory(ctx),
                 exclude_macros=exclude_macros,
-                config=config,
             )
 
         with command_errors():
-            run_check(load_inputs, config, output)
+            try:
+                import pyslang  # noqa: F401 - Check the optional installation before resolving Conan.
+            except ImportError as error:
+                raise CatalogError("Install vectra-rtl[slang] to run the slang command.") from error
+            options = SlangOptions(
+                local_only=local_only,
+                warnings=warnings,
+                compat_vcs=compat_vcs,
+                timescale=None if timescale.lower() == "none" else timescale,
+                tool_cwd=None if local_includes else tool_cwd.resolve(),
+                args=tuple(slang_arg or ()),
+            )
+            if run_check(load_inputs, config, output, options).failed:
+                raise typer.Exit(1)

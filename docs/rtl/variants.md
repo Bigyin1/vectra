@@ -10,7 +10,7 @@ the tool that will consume the files.
 | --- | --- | --- |
 | `conan_option` | Component package ID | CPU variant or technology track count |
 | `context` | Current tool invocation | EDA vendor or simulation mode |
-| `blackbox` or `encrypted` | File Set | Models to pass through to the tool without parsing their bodies in PySlang |
+| `blackbox` | File Set | Models to pass through to the tool without parsing their bodies in PySlang |
 
 ## Conan options and build context
 
@@ -82,8 +82,8 @@ selected inputs and the context the flow supplied. See the
 ### Leaf models
 
 Use `blackbox: true` for self-contained models such as a large collection of
-SRAMs. The EDA tool still gets every selected file and library. PySlang skips
-the model bodies during ordering and validation.
+SRAMs or encrypted vendor models. The EDA tool gets every selected file and library.
+The sorter and Slang skip model bodies.
 
 ```yaml
 filesets:
@@ -97,7 +97,7 @@ targets:
   sim: {filesets: [rtl, memories], tops: [soc]}
 ```
 
-For both `blackbox` and `encrypted`, `modules` accepts exact names and
+`modules` accepts exact names and
 case-sensitive shell globs. Vectra matches full module names reported missing
 by PySlang. It never infers names from paths. Use specific patterns, since
 a broad pattern can hide typos anywhere in the design. Leaving `modules`
@@ -110,33 +110,5 @@ parameters or internals of skipped modules. Keep their files out of textual
 includes and ordinary library search paths.
 
 Use separate File Sets and select them by target to choose which models
-to pass to the tool. A File Set can be either a black box or encrypted.
-
-### Encrypted models
-
-Put encrypted sources and libraries in their own File Set. The flag applies
-to all selected `add` and `vlibs` paths, including those from `select` cases.
-
-```yaml
-filesets:
-  rtl:
-    add: [top.sv]
-  cells:
-    encrypted: true
-    add: [vendor/secure.sv]
-    vlibs: [vendor/bundle.v, vendor/models]
-    modules: [secure_cell]  # optional
-targets:
-  default: {filesets: [rtl, cells], tops: [top]}
-```
-
-The tool receives the original sources, library files (`-v`) and library
-directories (`-y`). Vectra expands paths without parsing encrypted models
-and omits them from PySlang. When looking up missing modules, Vectra also
-skips encrypted paths removed by `exclude` or declared in unselected File Sets.
-
-Keep the top in readable RTL. Avoid textually
-including encrypted files from readable code, since an explicit
-`` `include `` can bypass input filtering.
-
-The [module name and glob rules](#leaf-models) also apply to encrypted models.
+to pass to the tool. The flag covers `add` and `vlibs` from all selected cases.
+Keep protected files out of textual includes, which can bypass input filtering.

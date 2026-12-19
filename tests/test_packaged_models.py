@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 import yaml  # type: ignore[import-untyped]
 from vectra_rtl import RtlPackage, source_list
+from vectra_rtl._internal.slang.pipeline import check_sources
 
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_git import git_commit, git_repository, git_upstream, write_files
@@ -369,8 +370,9 @@ targets:
     assert sources.incdirs == (compiled,)
 
     model.write_text("module other; endmodule\n")
-    with pytest.raises(InvalidPackage, match="No RTL declarations for 'memory'"):
-        RtlPackage(reader.info(published.ref)).sources(reader, target="synth")
+    sources = RtlPackage(reader.info(published.ref)).sources(reader, target="synth")
+    assert sources.tops == ("memory",)
+    assert check_sources(sources).issues[0].code == "MissingTop"
 
 
 @pytest.mark.conan_remote

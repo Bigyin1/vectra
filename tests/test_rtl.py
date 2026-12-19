@@ -8,11 +8,11 @@ from unittest.mock import patch
 import pytest
 from vectra_rtl import RtlMetadata, RtlPackage, source_list
 from vectra_rtl import testbench_sources as resolve_benches
+from vectra_rtl._internal.slang.pipeline import check_sources
 from vectra_rtl.recipes import RtlRecipe
 
 from tests.fixture_git import git_repository, git_upstream
 from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
-from tests.rtl_helpers import MANUAL_ORDER
 from tests.sandbox import Sandbox
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage, NotFound
@@ -133,8 +133,9 @@ targets:
     (consumer / "sources.yaml").write_text(
         "filesets: {rtl: {add: [soc.sv]}}\ntargets: {synth: {filesets: [rtl], tops: [macro]}}\n"
     )
-    with pytest.raises(InvalidPackage, match=r"No RTL declarations for 'macro'.*ip\.soc/1\.0"):
-        source_list(catalog, project, target="synth")
+    inputs = source_list(catalog, project, target="synth")
+    assert inputs.tops == ("macro",)
+    assert check_sources(inputs).issues[0].code == "MissingTop"
 
 
 @pytest.mark.conan_remote
@@ -337,9 +338,9 @@ def test_single_unit_only_tracks_excluded_macro_top(
 ) -> None:
     env, project, _ = macro_project
     reader = env.new_catalog()
-    source = source_list(reader, project, "soc", exclude_macros=True, config=MANUAL_ORDER)
+    source = source_list(reader, project, "soc", exclude_macros=True)
     assert source.blackboxes == ("macro",)
-    full = source_list(reader, project, "soc", config=MANUAL_ORDER)
+    full = source_list(reader, project, "soc")
     assert full.blackboxes == ()
 
 

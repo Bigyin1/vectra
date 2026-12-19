@@ -63,6 +63,11 @@ class SourcesManifest(BaseModel):
         json_schema_extra={"$schema": "https://json-schema.org/draft/2020-12/schema"},
     )
 
+    auto_incdirs: bool = Field(
+        default=False, description="Discover header directories. Inherit from root when omitted."
+    )
+    sort_packages: bool = Field(default=True, description="Order packages within each File Set.")
+    single_unit: bool = Field(default=True, description="Use a shared compilation unit.")
     testbench_patterns: list[TopName] = Field(
         default=["tb", "tb_*", "*_tb"],
         description="Case-insensitive globs for testbench filenames without extensions.",
@@ -116,7 +121,7 @@ class SourcesManifest(BaseModel):
     ) -> Iterable[Path]:
         """Protect skipped models during lookup, even outside the final tool inputs."""
         for name, definition in self.filesets.items():
-            if not definition.skip_pyslang:
+            if not definition.blackbox:
                 continue
             if name in selected and not definition.exclude and not definition.select:
                 # The selected inputs already protect these paths.
@@ -140,7 +145,7 @@ class SourcesManifest(BaseModel):
             enabled = definition.discover_tops
             if enabled is None:
                 enabled = name == "testbench"
-            if not enabled or definition.skip_pyslang:
+            if not enabled or definition.blackbox:
                 continue
             tops.extend(
                 path.stem

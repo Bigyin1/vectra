@@ -6,17 +6,17 @@ import pytest
 import typer
 import yaml  # type: ignore[import-untyped]
 from typer.testing import CliRunner
-from vectra_rtl import source_list
+from vectra_rtl import sort_packages, source_list
+from vectra_rtl._internal.slang.options import SlangOptions
+from vectra_rtl._internal.slang.pipeline import check_sources
 from vectra_rtl.cli import ConfigOption, add_slang_command
-from vectra_rtl.config import RtlConfig
 from vectra_rtl.context import RtlContext
-from vectra_rtl.slang import run_slang, sort_packages
 
 from tests.fixture_git import git_repository, git_upstream, write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
+from tests.rtl_helpers import set_options
 from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
 from vectra.api.runtime import StageContext
 from vectra.api.workspace import Workspace
@@ -49,7 +49,6 @@ def test_root_controls_package_order_for_all_components(
         library,
         {
             "sources.yaml": _FILES,
-            "vectra.yaml": "sort_packages: not-a-valid-config\n",
             "leaf.sv": _LEAF,
             "width.sv": _WIDTHS,
         },
@@ -59,20 +58,20 @@ def test_root_controls_package_order_for_all_components(
     path = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
     recipe = locked_recipe(catalog, path)
-    config = RtlConfig(sort_packages=enabled)
+    set_options(root, sort_packages=enabled)
     sorted_files = (library / "width.sv", library / "leaf.sv", root / "top.sv")
     expected = (
         sorted_files if enabled else (library / "leaf.sv", library / "width.sv", root / "top.sv")
     )
-    inputs = catalog.context(recipe, expected=RtlContext, config=config).sources("top", target=None)
+    inputs = catalog.context(recipe, expected=RtlContext).sources("top", target=None)
     assert inputs.files == expected
     assert inputs.soft_ip_files == expected[:-1]
     assert sort_packages(inputs).files == sorted_files
     (root / "top.sv").write_text("module top; leaf dut(); logic [`ROOT_WIDTH:0] a; endmodule\n")
     (root / "width.sv").write_text("`define ROOT_WIDTH 3\n")
-    resolved = source_list(catalog, recipe, "top", config=config)
+    resolved = source_list(catalog, recipe, "top")
     assert resolved.files == (*expected, root / "width.sv")
-    assert any("ROOT_WIDTH" in msg for msg in run_slang(resolved).diagnostics)
+    assert any("ROOT_WIDTH" in msg for msg in check_sources(resolved).diagnostics)
 
 
 def test_manual_root_preserves_every_transitive_group(
@@ -97,7 +96,6 @@ def test_manual_root_preserves_every_transitive_group(
         middle,
         {
             "sources.yaml": _FILES,
-            "vectra.yaml": "sort_packages: true\n",
             "middle.sv": "module middle; import words::*; leaf dut();\n"
             "`ifdef FEATURE\nlogic flag;\n`endif\nendmodule\n",
             "option.sv": "`define FEATURE\n",
@@ -111,8 +109,8 @@ def test_manual_root_preserves_every_transitive_group(
     root = tmp_path / "root"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires_packages = ("ip.middle/1.0",)\n')
     write_files(root, {"sources.yaml": _FILES, "top.sv": "module top; middle u(); endmodule\n"})
-    config = RtlConfig(sort_packages=False)
-    result = source_list(catalog, locked_recipe(catalog, path), "top", config=config)
+    set_options(root, sort_packages=False)
+    result = source_list(catalog, locked_recipe(catalog, path), "top")
     assert result.files == (
         library / "leaf.sv",
         library / "width.sv",
@@ -143,10 +141,14 @@ def test_root_controls_published_dependency_ordering(
         )
     )
     path = write_rtl_recipe(library, Ref("ip.library/1.0"), fields)
-    write_files(library, {"vectra.yaml": "sort_packages: true\nauto_incdirs: true\n"})
     write_files(
         library if checkout else library / "rtl",
-        {"sources.yaml": _FILES, "leaf.sv": _LEAF, "width.sv": _WIDTHS, "inc/dep.vh": ""},
+        {
+            "sources.yaml": "sort_packages: true\nauto_incdirs: true\n" + _FILES,
+            "leaf.sv": _LEAF,
+            "width.sv": _WIDTHS,
+            "inc/dep.vh": "",
+        },
     )
     if checkout:
         git_repository(library)
@@ -156,8 +158,8 @@ def test_root_controls_published_dependency_ordering(
     root = tmp_path / "root"
     consumer = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
-    config = RtlConfig(sort_packages=False)
-    result = source_list(reader, locked_recipe(reader, consumer), "top", config=config)
+    set_options(root, sort_packages=False)
+    result = source_list(reader, locked_recipe(reader, consumer), "top")
     assert result.soft_ip_files == result.files[:2]
     assert result.incdirs == (result.files[0].parent / "inc",)
     assert [item.name for item in result.files] == ["leaf.sv", "width.sv", "top.sv"]
@@ -183,7 +185,6 @@ def test_check_uses_the_generated_dependency_order(
         tmp_path / "library",
         {
             "sources.yaml": _FILES,
-            "vectra.yaml": "sort_packages: true\n",
             "leaf.sv": _LEAF,
             "width.sv": _WIDTHS,
         },
@@ -192,23 +193,23 @@ def test_check_uses_the_generated_dependency_order(
     root = tmp_path / "root"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
-    cfg = tmp_path / "vectra.yaml"
-    cfg.write_text(f"sort_packages: {enabled}\nslang: {{report: {tmp_path}/slang.yaml}}\n")
-    inputs = source_list(catalog, locked_recipe(catalog, path), "top", config=RtlConfig.load(cfg))
-    report = run_slang(inputs)
+    set_options(root, sort_packages=enabled)
+    inputs = source_list(catalog, locked_recipe(catalog, path), "top")
+    report = check_sources(inputs)
     app = _cli(catalog)
 
-    result = CliRunner().invoke(app, ["--config", str(cfg), "slang", "top", "--recipe", str(path)])
-    assert result.exit_code == int(not enabled), result.output
+    result = CliRunner().invoke(
+        app, ["slang", "top", "--recipe", str(path), "-o", str(tmp_path / "slang.yaml")]
+    )
+    assert result.exit_code == int(report.failed), result.output
     checked = yaml.safe_load((tmp_path / "slang.yaml").read_text())
-    assert checked["status"] == ("passed" if enabled else "failed")
+    assert checked["status"] == ("failed" if report.failed else "passed")
     assert checked["output_files"] == list(map(str, inputs.files))
     assert checked["order_errors"] == [
         item.record() for item in report.issues if item.group == "order_errors"
     ]
     assert checked["rollup"] == report.rollup
     assert checked["options"]["sort_packages"] is enabled
-    assert bool(report.order_errors) is (not enabled)
     assert not report.design_errors
 
 
@@ -235,10 +236,8 @@ def test_check_rolls_up_local_and_inherited_causes(
         },
     )
     locked_recipe(catalog, path)
-    cfg = tmp_path / "vectra.yaml"
-    cfg.write_text(f"slang: {{report: {tmp_path}/slang.yaml}}\n")
     result = CliRunner().invoke(
-        _cli(catalog), ["--config", str(cfg), "slang", "top", "--recipe", str(path)]
+        _cli(catalog), ["slang", "top", "--recipe", str(path), "-o", str(tmp_path / "slang.yaml")]
     )
     assert result.exit_code == 1 and not result.stdout
     report = yaml.safe_load((tmp_path / "slang.yaml").read_text())
@@ -292,12 +291,25 @@ def test_local_diagnostics_keep_dependency_failure_status(
     )
     recipe = locked_recipe(catalog, path)
     cfg = tmp_path / "vectra.yaml"
-    cfg.write_text("log_level: debug\nslang: {local_only: true, warnings: true}\n")
-    api = run_slang(source_list(catalog, recipe, "top", config=RtlConfig.load(cfg)))
+    cfg.write_text("log_level: debug\n")
+    api = check_sources(
+        source_list(catalog, recipe, "top"), SlangOptions(local_only=True, warnings=True)
+    )
     assert api.failed and len(api.issues) == 4 + local_errors
     assert {i.component for i in api.visible_issues} == {"ip.top/1.0"}
     output = tmp_path / "report.yaml"
-    args = ["--config", str(cfg), "slang", "top", "--recipe", str(path), "-o", str(output)]
+    args = [
+        "--config",
+        str(cfg),
+        "slang",
+        "top",
+        "--recipe",
+        str(path),
+        "-o",
+        str(output),
+        "--local-only",
+        "--warnings",
+    ]
     result = CliRunner().invoke(_cli(catalog), args)
     assert result.exit_code == 1, result.output
     assert "Hidden dependency diagnostics  errors=2  warnings=1" in result.stderr
@@ -327,9 +339,19 @@ def test_local_flag_hides_only_inherited_warnings(
     write_files(path.parent, {"sources.yaml": _FILES, "top.sv": _TOP})
     locked_recipe(catalog, path)
     cfg = tmp_path / "vectra.yaml"
-    cfg.write_text("slang: {warnings: true}\n")
+    cfg.write_text("{}\n")
     output = tmp_path / "report.yaml"
-    args = ["--config", str(cfg), "slang", "top", "--recipe", str(path), "-o", str(output)]
+    args = [
+        "--config",
+        str(cfg),
+        "slang",
+        "top",
+        "--recipe",
+        str(path),
+        "-o",
+        str(output),
+        "--warnings",
+    ]
     result = CliRunner().invoke(_cli(catalog), [*args, "--local-only"])
     assert result.exit_code == 0, result.output
     assert "Hidden dependency diagnostics  errors=0  warnings=1" in result.stderr
@@ -368,8 +390,8 @@ def test_workspace_dependencies_use_their_own_testbench_patterns(
     assert inputs.tops == ("app_test",)
     assert library / "lib_bench.sv" in inputs.files
     (library / "lib_bench.sv").write_text("module renamed; endmodule\n")
-    with pytest.raises(InvalidPackage, match=r"No RTL declarations for 'lib_bench'.*ip\.library"):
-        source_list(catalog, recipe, target="sim")
+    issue = check_sources(source_list(catalog, recipe, target="sim")).issues[0]
+    assert issue.code == "MissingTop" and issue.origin == "inherited"
 
 
 def test_progress_does_not_resolve_workspace_twice(
@@ -383,11 +405,20 @@ def test_progress_does_not_resolve_workspace_twice(
     write_files(path.parent, {"sources.yaml": _FILES, "top.sv": _TOP})
     locked_recipe(catalog, path)
     cfg = tmp_path / "vectra.yaml"
-    args = ["--config", str(cfg), "slang", "top", "--recipe", str(path)]
+    args = [
+        "--config",
+        str(cfg),
+        "slang",
+        "top",
+        "--recipe",
+        str(path),
+        "-o",
+        str(tmp_path / "slang.yaml"),
+    ]
     app = _cli(catalog)
     outputs = set()
     for level in ("warning", "status", "debug"):
-        cfg.write_text(f"log_level: {level}\nslang: {{report: {tmp_path}/slang.yaml}}\n")
+        cfg.write_text(f"log_level: {level}\n")
         with trace_operations() as trace:
             result = CliRunner().invoke(app, args, env={"CONAN_LOG_LEVEL": "quiet"})
         assert result.exit_code == 0, result.stderr

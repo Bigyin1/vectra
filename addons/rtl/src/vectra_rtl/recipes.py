@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from vectra.api.config import CONFIG_FILENAME
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import Component, StageRecipe
 from vectra.api.recipes.package import PackageInput
@@ -38,9 +37,8 @@ class RtlModelsRecipe(StageRecipe):
             return self.artifacts
         root = Path(self.recipe_folder)
         paths = dict(self.artifacts)
-        for name in (PACKAGED_SOURCES_MANIFEST, CONFIG_FILENAME):
-            if (root / name).is_file():
-                paths.setdefault(name, name)
+        if (root / PACKAGED_SOURCES_MANIFEST).is_file():
+            paths.setdefault(PACKAGED_SOURCES_MANIFEST, PACKAGED_SOURCES_MANIFEST)
         return paths
 
     def _set_publication_files(
@@ -52,8 +50,9 @@ class RtlModelsRecipe(StageRecipe):
         declared = record.files
         super()._set_publication_files(record, files, external_names)
         if not self.track_sources:
-            for name in (PACKAGED_SOURCES_MANIFEST, CONFIG_FILENAME):
-                self._include_manifest(record, name, declared.get(name))
+            self._include_manifest(
+                record, PACKAGED_SOURCES_MANIFEST, declared.get(PACKAGED_SOURCES_MANIFEST)
+            )
 
     @staticmethod
     def _include_manifest(record: PackageInput, name: str, manifest: Path | None) -> None:

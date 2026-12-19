@@ -7,18 +7,17 @@ components without installing PySlang.
 Use `uv sync --frozen` at the repository root for development. Build both
 wheels with `uv build --all-packages`. In a flow environment install the
 matching core and add-on wheels together. Use the `cli` extra for Typer
-commands. The [quickstart](../../docs/rtl/README.md) runs the example flow.
+commands and `vectra-rtl[slang]` for optional checks. The [quickstart](../../docs/rtl/README.md) runs the example flow.
 
 ## Upgrading a flow
 
 1. Install the add-on wherever Conan evaluates RTL recipes, including CI.
    Import `RtlRecipe` from `vectra_rtl.recipes`, `RtlContext` from
-   `vectra_rtl.context` and `RtlConfig` from `vectra_rtl.config`. The
-   [RTL API](../../docs/api/rtl.md) lists the source and Slang functions.
+   `vectra_rtl.context`. The
+   [RTL API](../../docs/api/rtl.md) describes source generation and CLI registration.
 2. Republish RTL primaries with the updated imports. The default `RtlPackage`
    uses format `1.0`. It records the classification in `payload.rtl_kind`
-   and reserves `payload.rtl` for the fixed top. Existing YAML inputs keep
-   their syntax. An old Conan recipe importing a removed module can fail
+   and reserves `payload.rtl` for the fixed top. Keep compilation settings in `sources.yaml`. An old Conan recipe importing a removed module can fail
    to load before its metadata is available.
 3. Refresh the consumer's Conan lock for the new primary revision. Rebuild
    downstream results for that exact revision and regenerate affected

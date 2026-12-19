@@ -123,9 +123,8 @@ alongside the core. `addons/rtl/src/vectra_rtl/tools` implements RTL project
 initialization, completion and checks. The core wheel can run the stage
 runtime tests without this add-on.
 
-Flow authors use `vectra_rtl` to collect a `SourceList` and
-`vectra_rtl.slang` to sort packages or check a design in either compilation
-mode. See [package sorting](rtl/compilation.md) and [validation](rtl/slang.md#python-api).
+The [RTL API](api/rtl.md) prepares tool inputs. See [package sorting](rtl/compilation.md)
+and [optional validation](rtl/slang.md).
 
 Inside `vectra_rtl._internal`, follow the inputs through these modules.
 
@@ -134,13 +133,8 @@ Inside `vectra_rtl._internal`, follow the inputs through these modules.
 - `resolution` selects dependency targets, runs component hooks and merges
   sources in dependency order. The shared `model` module holds the tool inputs
   and the original File Set boundaries.
-- `slang.pipeline` prepares inputs for a tool or checks a design. The driver
-  loads sources and reuses buffers after package moves. Compilation queries
-  supply active declarations, ownership and diagnostics.
-
-The `slang` CLI resolves raw inputs once and checks them with the configured
-package ordering. The CLI writes the YAML report. The Python API returns
-diagnostics in memory.
+- `ordering` scans compiled files and sorts packages by import.
+- `slang.pipeline` checks the final inputs once for the optional CLI report.
 
 ## Source schema
 

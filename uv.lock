@@ -1794,7 +1794,7 @@ dev = [
     { name = "pytest-cov" },
     { name = "ruff" },
     { name = "typer" },
-    { name = "vectra-rtl" },
+    { name = "vectra-rtl", extra = ["slang"] },
 ]
 
 [package.metadata]
@@ -1821,7 +1821,7 @@ dev = [
     { name = "pytest-cov", specifier = ">=6" },
     { name = "ruff", specifier = ">=0.14" },
     { name = "typer", specifier = ">=0.24,<1" },
-    { name = "vectra-rtl", editable = "addons/rtl" },
+    { name = "vectra-rtl", extras = ["slang"], editable = "addons/rtl" },
 ]
 
 [[package]]
@@ -1833,7 +1833,6 @@ dependencies = [
     { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
     { name = "networkx", version = "3.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "pathspec" },
-    { name = "pyslang-py310" },
     { name = "vectra" },
 ]
 
@@ -1841,13 +1840,18 @@ dependencies = [
 cli = [
     { name = "vectra", extra = ["cli"] },
 ]
+slang = [
+    { name = "pyslang-py310" },
+    { name = "vectra", extra = ["cli"] },
+]
 
 [package.metadata]
 requires-dist = [
     { name = "networkx", specifier = ">=3.4.2,<4" },
     { name = "pathspec", specifier = ">=1.1,<2" },
-    { name = "pyslang-py310", specifier = "==12.2.0" },
+    { name = "pyslang-py310", marker = "extra == 'slang'", specifier = "==12.2.0" },
     { name = "vectra", editable = "." },
     { name = "vectra", extras = ["cli"], marker = "extra == 'cli'", editable = "." },
+    { name = "vectra", extras = ["cli"], marker = "extra == 'slang'", editable = "." },
 ]
-provides-extras = ["cli"]
+provides-extras = ["slang", "cli"]

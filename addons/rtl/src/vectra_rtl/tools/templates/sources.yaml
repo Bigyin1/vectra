@@ -1,3 +1,9 @@
+# Root settings for all selected components.
+single_unit: true
+sort_packages: true
+# Dependencies can override header discovery in their own sources.yaml.
+# auto_incdirs: false
+
 # Match testbench filename stems in File Sets with top discovery.
 # testbench_patterns: ["tb", "tb_*", "*_tb"]
 

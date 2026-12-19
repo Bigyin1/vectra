@@ -54,10 +54,9 @@ def test_public_models_import_independently_of_conan(catalog: Catalog, tmp_path:
         assert not hasattr(records, "InstalledRecord")
         assert "conan" not in sys.modules
 
-        from vectra_rtl.slang import RtlDiagnostic, SlangReport, run_slang, sort_packages
-
-        assert callable(run_slang) and callable(sort_packages)
-        assert not SlangReport(()).failed
+        from vectra_rtl import sort_packages
+        assert callable(sort_packages)
+        assert find_spec("vectra_rtl.slang") is None
         assert {"pyslang", "networkx", "typer", "conan", "yaml"}.isdisjoint(sys.modules)
 
         from vectra.api import catalog

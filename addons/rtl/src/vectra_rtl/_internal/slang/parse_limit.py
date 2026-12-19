@@ -50,7 +50,7 @@ def _hint(manager: SourceManager, first: Diagnostic) -> str:
     if _BASE64.search(sample):
         return (
             "Possible encrypted model (Base64 data). Put it in a separate File Set with "
-            "'encrypted: true' in sources.yaml and remove any direct include of it."
+            "'blackbox: true' in sources.yaml and remove any direct include of it."
         )
     return "Check the file syntax and format before retrying."
 
@@ -84,7 +84,7 @@ def _summary(
 
 
 def check_parse_limit(
-    trees: Iterable[SyntaxTree], manager: SourceManager, sources: SourceList
+    trees: Iterable[SyntaxTree], manager: SourceManager, sources: SourceList, *, local_only: bool
 ) -> None:
     """Count by physical file, including headers in a shared compilation unit."""
     batches = [tree.diagnostics for tree in trees]
@@ -97,7 +97,7 @@ def check_parse_limit(
     issues = tuple(
         _summary(manager, owners, first[path], count) for path, count in counts.most_common()
     )
-    raise ParseErrorLimit(SlangReport(issues, local_only=sources.slang.local_only))
+    raise ParseErrorLimit(SlangReport(issues, local_only=local_only))
 
 
 def _count_errors(

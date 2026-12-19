@@ -10,7 +10,6 @@ from typing import Annotated
 
 import typer
 
-from vectra.api.config import CONFIG_FILENAME
 from vectra.api.records import Ref
 from vectra.tools.common.context import command_errors
 from vectra_rtl._internal.sources.paths import SOURCES_MANIFEST
@@ -61,7 +60,7 @@ def _recipe(package: str, version: str) -> str:
 
 def _create_templates(root: Path, package: str, version: str) -> set[Path]:
     created: set[Path] = set()
-    for filename in ("conanfile.py", SOURCES_MANIFEST, CONFIG_FILENAME):
+    for filename in ("conanfile.py", SOURCES_MANIFEST):
         path = root / filename
         if path.exists():
             typer.echo(f"Kept {path}")
@@ -120,7 +119,7 @@ def add_init_rtl_project_command(
             Path, typer.Option(file_okay=False, help="RTL project directory.")
         ] = Path("."),
     ) -> None:
-        """Create an RTL recipe, source manifest and project settings."""
+        """Create an RTL recipe and source manifest."""
         with command_errors():
             project = initialize_project(project_dir.resolve(), package, version)
             if post_init is not None:

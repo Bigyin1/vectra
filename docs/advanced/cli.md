@@ -62,7 +62,7 @@ def build_context(ctx: typer.Context) -> BuildContext:
 def setup_flow(project: RtlInitContext) -> None:
     (project.project_dir / "scripts").mkdir(exist_ok=True)
     config = project.project_dir / "vectra.yaml"
-    if config in project.created_files:
+    if not config.exists():
         with config.open("a", encoding="utf-8") as stream:
             stream.write("\nflow: demo\n")
 

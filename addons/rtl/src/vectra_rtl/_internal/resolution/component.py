@@ -11,11 +11,9 @@ from subprocess import SubprocessError
 from typing import TYPE_CHECKING
 
 from vectra.api.catalog import Graph
-from vectra.api.config import CONFIG_FILENAME
 from vectra.api.diagnostics import error_detail, section, source_location
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Record, Ref
-from vectra_rtl.config import _dependency_auto_incdirs
 from vectra_rtl.recipes import RtlModelsRecipe
 
 from ..metadata import is_macro_primary, is_rtl_model_package, read_rtl_metadata, rtl_kind_of
@@ -64,11 +62,9 @@ def declared_sources(graph: Graph, record: Record, target: str | None) -> Compon
     fixed_top = _published_top(record)
     if not from_checkout:
         root, manifest, models = _packaged_sources(record.ref, record.files)
-        config_path = record.files.get(CONFIG_FILENAME)
     else:
         root = graph.recipe_source_directory(record)
         manifest, models = SourcesManifest.load(root), ()
-        config_path = root / CONFIG_FILENAME
     return ComponentSources(
         root,
         manifest,
@@ -77,9 +73,7 @@ def declared_sources(graph: Graph, record: Record, target: str | None) -> Compon
         recipe,
         fixed_top,
         soft_ip=rtl_kind_of(record) == "soft-ip",
-        auto_incdirs=None
-        if record.ref == graph.root_ref
-        else _dependency_auto_incdirs(config_path),
+        auto_incdirs=manifest.auto_incdirs if "auto_incdirs" in manifest.model_fields_set else None,
     )
 
 
@@ -146,7 +140,6 @@ class ComponentSources:
         log.debug("Preparing source variables for %s", ref)
         paths = self.paths
         inputs = self._inputs(paths, ref, options, context)
-        encrypted = [item for item in inputs.values() if item.encrypted]
         leaf = [item for item in inputs.values() if item.blackbox]
         files = tuple(dict.fromkeys(file for item in inputs.values() for file in item.files))
         return SourceList(
@@ -159,8 +152,6 @@ class ComponentSources:
             if self.fixed_top is not None
             else self.manifest.resolve_tops(self.configuration, lambda name: inputs[name].files),
             vlibs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.vlibs)),
-            encrypted_files=tuple(dict.fromkeys(p for item in encrypted for p in item.files)),
-            encrypted_vlibs=tuple(dict.fromkeys(p for item in encrypted for p in item.vlibs)),
             blackbox_files=tuple(dict.fromkeys(p for item in leaf for p in item.files)),
             blackbox_vlibs=tuple(dict.fromkeys(p for item in leaf for p in item.vlibs)),
             blackboxes=tuple(dict.fromkeys(n for item in inputs.values() for n in item.modules)),
@@ -206,7 +197,7 @@ class ComponentSources:
     ) -> Iterable[OmittedFileset]:
         selected = frozenset(self.configuration.filesets)
         for name, definition in self.manifest.filesets.items():
-            if name not in selected and not definition.skip_pyslang:
+            if name not in selected and not definition.blackbox:
                 cases = definition.selected(options, context, name, required=False)
                 yield OmittedFileset(
                     ref, name, partial(unselected_inputs, paths, definition, cases)

@@ -48,6 +48,10 @@ class RtlChecks:
 
 
 def _source_report(sources: SourceList) -> dict[str, JSON]:
+    if sources.tops and not sources.files:
+        raise InvalidPackage(
+            f"No RTL inputs for target {sources.target!r}. A top requires HDL sources in add."
+        )
     if not sources.files and not sources.vlibs:
         raise InvalidPackage(
             f"No RTL inputs for target {sources.target!r}. Check its File Sets in sources.yaml."

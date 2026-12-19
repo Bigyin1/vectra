@@ -14,18 +14,17 @@ back to the local default while retaining the requested mode for dependencies.
 from vectra.api.catalog import Catalog
 from vectra.api.records import Ref
 from vectra_rtl import BuildContext, source_list
-from vectra_rtl.slang import SlangReport, run_slang
+from vectra_rtl import SourceList
 
 
-def check_release(catalog: Catalog, ref: Ref, top: str) -> SlangReport:
-    inputs = source_list(
+def release_inputs(catalog: Catalog, ref: Ref, top: str) -> SourceList:
+    return source_list(
         catalog,
         ref,
         top,
         target="verif",
         context=BuildContext(simulation_mode="rtl"),
     )
-    return run_slang(inputs)
 ```
 
 `BuildContext` is an immutable mapping of flow option names to strings.
@@ -52,10 +51,10 @@ Use the values in their supplied order.
 | `soft_ip_files` | Compilation paths from selected soft IP dependencies in tool order, including transitive dependencies. Excludes the current component and model packages. |
 | `incdirs`, `defines`, `vlibs` | Include directories, preprocessor definitions and Verilog library files or directories |
 | `target`, `tops`, `context` | The selected mode, elaboration roots and flow options |
-| `single_unit`, `tool_cwd`, `slang` | Compilation mode, include search base and Slang settings |
+| `single_unit` | Shared or separate compilation units |
 | `macros`, `macro_inputs` | With `exclude_macros=True`, references to excluded macro branches and their `MacroInput(kind, package_id)` metadata |
 | `excluded_files`, `blackboxes` | Explicit exclusions and module names or patterns used for validation |
-| `encrypted_files`, `encrypted_vlibs`, `blackbox_files`, `blackbox_vlibs` | Inputs retained for the real tool and skipped during analysis |
+| `blackbox_files`, `blackbox_vlibs` | Inputs retained for the real tool and skipped during analysis |
 
 For a working RTL component, use the existing `RtlContext` to collect
 only soft IP files up to the macro boundaries.
@@ -83,26 +82,11 @@ See [compilation rules](../rtl/compilation.md) and [model handling](../rtl/varia
 - `dependencies(catalog, *, kind, lockfile=None)` retrieves direct dependencies
   matching a [string RTL kind](recipes.md#rtlrecipe) and returns a tuple of records.
 
-## Slang
+## sort_packages
 
-Import the following functions and result types from `vectra_rtl.slang`.
+`vectra_rtl.sort_packages(sources)` returns a `SourceList` sorted by package
+imports within each File Set. A directly constructed list forms one group.
+See [ordering rules](../rtl/compilation.md#sort-packages-only).
 
-- `sort_packages(sources)` returns a `SourceList` with active SystemVerilog
-  package files first in each file set, sorted by package dependencies.
-  Other files retain their relative order. A manually constructed list
-  with no groups is one file set.
-- `run_slang(sources, *, sort_packages=False)` returns a `SlangReport` in
-  memory. The default checks the supplied order. Enable sorting for raw
-  inputs. A missing or invalid top raises `InvalidPackage`. Design errors
-  appear in the report. The [CLI](../rtl/slang.md) also writes YAML.
-
-`SlangReport.failed` covers all errors, including those hidden by
-`local_only`. Use `issues` for all findings, `visible_issues` for display
-and `rollup` for counts. `order_errors`, `order_warnings`, `design_errors`
-and `design_warnings` contain rendered text. `diagnostics` combines errors
-with order errors first.
-
-Each `RtlDiagnostic` provides `group`, `severity`, `code`, `message`, `file`,
-`line`, `column`, `component`, `origin`, `occurrences` and an optional `hint`.
-`origin` is `local`, `inherited` or `unknown`. Use `record()` for structured
-output without terminal formatting and `rendered` for the human-readable excerpt.
+Register the optional [Slang check](../rtl/slang.md) with
+`vectra_rtl.cli.add_slang_command(app)`.

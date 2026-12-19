@@ -32,6 +32,7 @@ def test_init_rtl_project_keeps_existing_files(app: Typer, tmp_path: Path) -> No
     assert ignore.read_bytes().startswith(b"# local\r\n/conanws.yml\r\nwork/\r\nconanws.py\r\n")
     assert ignore.read_text().count("conanws.yml") == 1
     assert "conan.lock" not in ignore.read_text()
+    assert not (root / "vectra.yaml").exists()
     for name in ("conanfile.py", "sources.yaml", "vectra.yaml"):
         (root / name).write_text("# custom\n")
     before = {path: path.read_bytes() for path in root.iterdir()}
@@ -67,7 +68,7 @@ def test_flow_customizes_new_files_and_preserves_edits(tmp_path: Path) -> None:
         assert "conanws.yml" in (root / ".gitignore").read_text()
         (root / "scripts").mkdir(exist_ok=True)
         config = root / "vectra.yaml"
-        if config in project.created_files:
+        if not config.exists():
             with config.open("a") as stream:
                 stream.write("flow: demo\n")
 
@@ -82,9 +83,7 @@ def test_flow_customizes_new_files_and_preserves_edits(tmp_path: Path) -> None:
     assert (root / "scripts").is_dir()
     config = root / "vectra.yaml"
     assert config.read_text().endswith("flow: demo\n")
-    files = frozenset(
-        root / name for name in ("conanfile.py", "sources.yaml", "vectra.yaml", ".gitignore")
-    )
+    files = frozenset(root / name for name in ("conanfile.py", "sources.yaml", ".gitignore"))
     assert calls == [RtlInitContext(root, "demo.ip", "1.2.0", files)]
 
     config.write_text("flow: custom\n")

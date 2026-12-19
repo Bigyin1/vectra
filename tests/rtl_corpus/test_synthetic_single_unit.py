@@ -7,13 +7,12 @@ from shutil import which
 from subprocess import run
 
 import pytest
-from vectra_rtl import SourceList, source_list
-from vectra_rtl.config import RtlConfig
-from vectra_rtl.slang import run_slang, sort_packages
+from vectra_rtl import SourceList, sort_packages, source_list
+from vectra_rtl._internal.slang.pipeline import check_sources
 
 from tests.helpers import locked_recipe
 from tests.rtl_corpus.projects import materialize, resolve
-from tests.rtl_helpers import MANUAL_ORDER
+from tests.rtl_helpers import set_options
 from vectra.api.catalog import Catalog
 from vectra.testing.configuration import configured_home
 
@@ -72,21 +71,22 @@ def test_acquisition_pipeline_single_unit(
     assert {"measurement_constants.svh", "noise_config.svh"}.isdisjoint(names)
     assert {"capture_ff.sv", "sample_valid.v"}.issubset(names)
     assert ("calibration.sv" in names) == (target == "calibrated")
-    assert not run_slang(ordered).diagnostics
+    assert not check_sources(ordered).diagnostics
     _lint(ordered, root)
 
 
 def test_order_nearly_separable_packet_router(tmp_path: Path) -> None:
     root = tmp_path / "packet-router"
     path = materialize("packet-router", root)
-    config = RtlConfig.load(root / "vectra.yaml")
+    set_options(root, sort_packages=False)
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
-    raw = source_list(catalog, recipe, target="synth", config=MANUAL_ORDER)
+    raw = source_list(catalog, recipe, target="synth")
     assert len(raw.files) == 204
     assert raw.files[0].name == "reset.svh"
 
-    ordered = source_list(catalog, recipe, target="synth", config=config)
+    set_options(root, sort_packages=True)
+    ordered = source_list(catalog, recipe, target="synth")
 
     assert ordered.single_unit
     assert set(ordered.files) == set(raw.files)
@@ -98,5 +98,5 @@ def test_order_nearly_separable_packet_router(tmp_path: Path) -> None:
     assert names.index("reset.svh") < names.index("a_packet_router.sv")
     assert names.index("y_queue_policy_pkg.sv") < names.index("queue_0_0.sv")
     assert sort_packages(ordered) == ordered
-    assert not run_slang(ordered).diagnostics
+    assert not check_sources(ordered).diagnostics
     _lint(ordered, root)

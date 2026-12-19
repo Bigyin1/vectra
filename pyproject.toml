@@ -22,7 +22,7 @@ testing = ["conan-server>=2.35,<2.36"]
 
 [dependency-groups]
 dev = [
-    "vectra-rtl",
+    "vectra-rtl[slang]",
     "jinja2>=3.1,<4",
     "typer>=0.24,<1",
     "pytest>=8.4",

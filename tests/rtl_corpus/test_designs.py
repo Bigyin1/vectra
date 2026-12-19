@@ -13,14 +13,13 @@ from typing import cast
 
 import pytest
 import yaml  # type: ignore[import-untyped]
-from vectra_rtl import SourceList, source_list
-from vectra_rtl.config import RtlConfig
+from vectra_rtl import SourceList, sort_packages, source_list
+from vectra_rtl._internal.slang.pipeline import check_sources
 from vectra_rtl.recipes import RtlRecipe
-from vectra_rtl.slang import run_slang, sort_packages
 
 from tests.fixture_git import git_repository, git_upstream
 from tests.helpers import locked_recipe, write_rtl_recipe
-from tests.rtl_helpers import MANUAL_ORDER
+from tests.rtl_helpers import set_options
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
@@ -124,7 +123,7 @@ def test_pulp_axi_rtl_corpus(
     # Without the bench, implicit AXI roots lack their concrete parameter types.
     design = source_list(reader, recipe, target="synth")
     with pytest.raises(InvalidPackage, match="requires a top"):
-        run_slang(design)
+        check_sources(design)
     files = tuple(file.name for file in design.files)
     assert len(files) == 139
     assert files.index("cf_math_pkg.sv") < files.index("fifo_v3.sv") < files.index("axi_pkg.sv")
@@ -167,12 +166,13 @@ def test_veer_eh1_single_unit_rtl_corpus(rtl_corpus: Path, verilator: str, tmp_p
     (project / "sources.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, write_rtl_recipe(project, Ref("chipsalliance.veer-eh1/1.8")))
-    inputs = source_list(catalog, recipe, target="sim", config=MANUAL_ORDER)
+    inputs = source_list(catalog, recipe, target="sim")
 
     assert inputs.files[0] == config / "common_defines.vh"
     assert project / "design/include/veer_types.sv" in inputs.package_files
-    for settings in (MANUAL_ORDER, RtlConfig()):
-        assert source_list(catalog, recipe, target="sim", config=settings) == inputs
+    for enabled in (False, True):
+        set_options(project, sort_packages=enabled)
+        assert source_list(catalog, recipe, target="sim") == inputs
 
     ordered = sort_packages(inputs)
     assert spare in inputs.files
@@ -253,11 +253,7 @@ def _write_benchmark_manifest(project: Path, inputs: BenchmarkInputs, top: str) 
     }
     filesets = {"rtl": fileset}
     if top == "cva6":
-        # Alphabetical expansion puts ariane and build_config before config.
-        pattern = "main/core/include/*_pkg.sv"
-        packages = {path.relative_to(project).as_posix() for path in project.glob(pattern)}
-        fileset["exclude"] = sorted(packages.difference(fileset["add"]))
-        fileset["add"] = [pattern, *(path for path in fileset["add"] if path not in packages)]
+        # Keep upstream order for qualified references such as config_pkg::cva6_cfg_t.
         filesets["tracing"] = {"add": ["main/common/local/util/instr_tracer.sv"]}
     manifest = {
         "filesets": filesets,
@@ -340,7 +336,7 @@ def test_cheshire_rtl_corpus(
 
     # Slang rejects a forward reference in dmi_jtag. The target tool accepts it.
     inputs = source_list(reader, recipe, target="synth")
-    diagnostics = "\n".join(run_slang(inputs).diagnostics)
+    diagnostics = "\n".join(check_sources(inputs).diagnostics)
     assert "dtmcs_q" in diagnostics
     assert "unknown module 'instr_tracer'" not in diagnostics
     files = tuple(path.name for path in inputs.files)
