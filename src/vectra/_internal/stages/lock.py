@@ -102,6 +102,15 @@ class StagePins(_Snapshot):
         merged = merge_pins(self.stages, stages)
         return self.model_copy(update={"stages": frozendict(merged)})
 
+    def consumed(self, name: str, record: Record) -> StagePins:
+        """Keep exactly the result read by a tool and its published predecessors."""
+        lineage = record._metadata.lineage
+        if lineage is None:
+            raise InvalidPackage(f"Missing stage lineage for {record.ref}")
+        if self.merge(lineage) != self:
+            raise Conflict(f"History of {record.ref} exceeds the selection for {self.primary}")
+        return lineage.with_stage(name, self.stages[name])
+
     def require_binaries(self, catalog: Catalog) -> None:
         """Check availability of the entire history before saving or publishing it."""
         from ..conan.registry import require_binary

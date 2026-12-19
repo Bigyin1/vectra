@@ -132,8 +132,17 @@ binary, the command fails and the snapshot stays unchanged.
 Publishing embeds `component_results` and the primary's optional snapshot. Downstream
 contexts merge the exact choices inherited through all direct inputs.
 Publishing through `ctx.publish(result)` or `run_stage(..., publish=True)`
-records the selections used by the transformation, including those made by
-a generated primary without a snapshot.
+records each result read through `dependency.result(...)` and all its
+predecessors. Inspecting `dependency.selected_stages` leaves this record unchanged.
+
+For example, a snapshot can select both PnR and an independent verification
+report. A tool reading PnR records the layout and its synthesis history.
+The report stays available in the snapshot. It enters the tool's recorded
+inputs only if the tool reads it or an upstream stage already used it.
+
+Without a snapshot, downstream stages keep inherited results and resolve
+remaining requests against the registry. A conflict with an inherited
+binary stops selection.
 
 Changing a local lock has no effect on a published primary. Publish a new
 primary revision and update the consuming Conan locks to propagate changes.
@@ -148,6 +157,7 @@ An invalid snapshot or a conflict with upstream results stops selection.
 
 | Command | Behavior |
 | --- | --- |
+| `stages COMPONENT --selected [--verbose]` | Show the snapshot or live selection, requested versions, default final, predecessors and pending requests. Add `--verbose` for exact binary references and the primary package ID. |
 | `stages COMPONENT [--verbose]` | Show versions of requested results and their recorded predecessors. Mark selected versions and optionally show binary references and rejection reasons. |
 | `stage-lock` | Create a snapshot of the primary's dependencies or validate the existing one. |
 | `stage-lock --update` | Fill compatible `null` entries while preserving all existing pins. |

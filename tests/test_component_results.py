@@ -583,9 +583,15 @@ def test_multiple_results_share_exact_predecessors(env: Sandbox) -> None:
     _stage_recipe(
         env, "scan2", Ref("demo.cpu.dft.scan/2.0"), upstream={"synth": second.ref}
     ).publish(env.catalog)
-    with pytest.raises(Conflict, match="Incompatible selections for synth"):
+    with pytest.raises(
+        Conflict, match=r"Selecting scan/latest for demo.cpu/1.0.*Incompatible selections for synth"
+    ):
         plan.freeze(reader, refresh=True)
     assert plan.freeze(reader, update=True) == initial
+    route = StageResolver(reader, replace(request, results={"route": "latest"})).resolve()
+    downstream = StagePlan(plan.components, inherited={"demo.cpu": route})
+    with pytest.raises(Conflict, match="Incompatible selections for synth"):
+        downstream.resolve_component(reader, "demo.cpu")
 
 
 def test_published_layout_survives_flow_changes(env: Sandbox) -> None:
@@ -606,6 +612,11 @@ def test_published_layout_survives_flow_changes(env: Sandbox) -> None:
     plan = StagePlan({"demo.design": request}, env.root / "components.lock")
     locked = plan.freeze(env.catalog)
     locked.save(env.root / "components.lock")
+    downstream = StagePlan(plan.components, inherited={"demo.design": layout._metadata.lineage})
+    assert (
+        downstream.resolve_component(env.catalog, "demo.design")
+        == locked.components["demo.design"].pins()
+    )
     inserted = replace(
         request,
         packages={**request.packages, "opt": "demo.design.opt"},
@@ -843,6 +854,38 @@ def _library_owner(env: Sandbox) -> StageRecipe:
     component_results = {"demo.library": {GENERATE: "1.0", QUALIFY: "latest"}}
 """,
     )
+
+
+@pytest.mark.parametrize("with_snapshot", [False, True])
+def test_publication_records_only_consumed_results(env: Sandbox, with_snapshot: bool) -> None:
+    owner = _library_owner(env)
+    primary = env.catalog.info(Ref("demo.library/1.0"))
+    generated = _stage_recipe(
+        env, "generate", Ref("demo.library.lib.generate/1.0"), upstream={"source": primary.ref}
+    ).publish(env.catalog)
+    report = _stage_recipe(
+        env, "qualify", Ref("demo.library.qa.result/3.0"), upstream={"generate": generated.ref}
+    ).publish(env.catalog)
+    if with_snapshot:
+        owner.lock_components(env.catalog)
+    context = env.catalog.context(owner, expected=StageContext)
+    library = context.components["demo.library"]
+    assert library.selected_stages == {"identity", "generate", "qualify"}
+    assert not context._selected_stages
+    assert library.result(GENERATE).ref == generated.ref
+    published = context.publish()
+    reader = env.new_catalog()
+    metadata = reader.info(published.ref)._metadata
+    assert metadata.selected_stages["demo.library"].stages == {"generate": generated.binary_ref}
+    if with_snapshot:
+        assert metadata.stage_lock == StageLock.load(owner.stage_lockfile)
+    downstream = reader.context(published.ref)
+    assert downstream.components["demo.library"].result(QUALIFY).ref == report.ref
+    assert downstream.components["demo.library"].result(GENERATE).ref == generated.ref
+    assert downstream._selected_stages["demo.library"].stages == {
+        "generate": generated.binary_ref,
+        "qualify": report.binary_ref,
+    }
 
 
 def test_locked_tool_only_requires_the_requested_archive(env: Sandbox) -> None:

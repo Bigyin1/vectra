@@ -95,7 +95,9 @@ class Dependency:
             )
         record = pins.result(self._context.catalog, stage.name, with_sources=stage._with_sources)
         package = stage._wrap(record)
-        self._context._selected_stages[name] = pins
+        used = pins.consumed(stage.name, record)
+        selected = self._context._selected_stages
+        selected[name] = selected[name].merge(used) if name in selected else used
         return package
 
 

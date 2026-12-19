@@ -112,10 +112,18 @@ class StageResolver:
                 f"Run stage-lock --refresh --component {self.request.primary.package_name}"
             )
         pins.check_versions(results)
-        self._verify_history(pins)
+        verified = self._requested_history(pins)
+        # A tool may consume just an intermediate result of a requested branch.
+        # A saved snapshot must be covered by the requested roots.
+        if isinstance(lock, StagePins):
+            for name, binary in pins.stages.items():
+                if name not in verified.stages:
+                    verified = verified.merge(self._read(name, stage_ref(binary), pinned=binary))
+        if verified != pins:
+            raise Conflict(f"Incomplete or inconsistent locked history for {pins.primary}")
         return pins
 
-    def _verify_history(self, pins: StagePins) -> None:
+    def _requested_history(self, pins: StagePins) -> StagePins:
         verified = self.root
         for name in self.request.results:
             if binary := pins.stages.get(name):
@@ -123,23 +131,31 @@ class StageResolver:
                 if ref.package_name != self.request.packages[name]:
                     raise Conflict(f"Unexpected locked {name} package {ref}")
                 verified = verified.merge(self._read(name, ref, pinned=binary))
-        if verified != pins:
-            raise Conflict(f"Incomplete or inconsistent locked history for {pins.primary}")
+        return verified
 
     def _select_missing(self, previous: StagePins) -> StagePins:
         pins = previous
         # Resolve each request independently, even if an earlier result also uses it.
         for stage, version in self.request.results.items():
-            if stage not in previous.stages:
+            if stage in previous.stages:
+                continue
+            try:
                 choice = self._select(stage, version)
                 if choice is not None:
                     pins = pins.merge(choice)
+            except Conflict as error:
+                raise Conflict(
+                    f"Selecting {stage}/{version} for {self.request.primary}: {error}"
+                ) from error
         pins.check_versions(self.request.results)
         return pins
 
     def resolve(self, lock: StagePins | LockedStages | None = None) -> StagePins:
         """Check history now. A tool needs only the binaries it actually requests."""
-        return self._verify(lock) if lock is not None else self._select_missing(self.root)
+        if lock is None:
+            return self._select_missing(self.root)
+        pins = self._verify(lock)
+        return pins if isinstance(lock, LockedStages) else self._select_missing(pins)
 
     def refresh(self, previous: LockedStages) -> LockedStages:
         """Keep the primary configuration and require a completed replacement."""

@@ -156,7 +156,7 @@ component_results = {"demo-cpu": {HardMacro.PnR: "1.0"}}
 
 ```sh
 vectra-stub-rtl stage-lock
-vectra-stub-rtl stages demo-cpu --verbose
+vectra-stub-rtl stages demo-cpu --selected --verbose
 ```
 
 Commit `components.lock` alongside the primary recipe and publish it. The backend

@@ -19,6 +19,7 @@ from typer import Typer
 from typer.testing import CliRunner
 from vectra_rtl import RtlMetadata, RtlPackage, source_list
 from vectra_rtl.context import RtlContext
+from vectra_rtl.recipes import RtlRecipe
 
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_git import (
@@ -36,7 +37,6 @@ from tests.rtl_corpus.projects import materialize
 from tests.sandbox import Sandbox
 from vectra._internal.conan.client import ConanClient
 from vectra._internal.publication import PackageInput
-from vectra._internal.stages.resolver import StageResolver
 from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.records import Record, Ref
@@ -1666,6 +1666,7 @@ def _exercise_alternative_branch(apps: dict[str, Typer], sandbox: Sandbox, home:
     assert initial.components["demo-cpu"].pins().stages["pnr"].startswith("demo-cpu-pnr/1.0#")
     _publish_alternative(apps, sandbox.projects, home)
     _check_workspace_primary(sandbox, home)
+    _check_selected_results(rtl, args, recipe)
     result = runner.invoke(rtl, [*args, "stages", "demo-cpu", "--recipe", str(recipe)])
     assert result.exit_code == 0, (result.output, result.exception)
     assert "pnr/1.0 ✓" in result.stdout and "pnr/3.2" in result.stdout
@@ -1742,6 +1743,19 @@ def _check_pending_workspace_stage(catalog: Catalog, projects: Path, path: Path)
         context._stage_plan.resolve_component(catalog, "demo-cpu")
 
 
+def _check_selected_results(app: Typer, args: list[str], recipe: Path) -> None:
+    command = [*args, "stages", "demo-cpu", "--selected", "--recipe", str(recipe)]
+    with trace_operations() as trace:
+        result = CliRunner().invoke(app, command)
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert trace.package_downloads == 0
+    assert "components.lock" in result.stdout and "pnr/3.2" not in result.stdout
+    assert "pnr/1.0 (requested latest)" in result.stdout
+    assert "synth/1.0 (predecessor)" in result.stdout
+    verbose = CliRunner().invoke(app, [*command, "--verbose"])
+    assert "package_id:" in verbose.stdout and "demo-cpu-pnr/1.0#" in verbose.stdout
+
+
 def _check_pending_route(app: Typer, recipe: Path, home: Path) -> None:
     from vectra._internal.stages import StageLock
 
@@ -1756,6 +1770,8 @@ def _check_pending_route(app: Typer, recipe: Path, home: Path) -> None:
     assert snapshot.components["demo-cpu"].stages == {"pnr": None}
     tree = runner.invoke(app, [*args, "stages", "demo-cpu", *option])
     assert tree.exit_code == 0 and "pnr (unavailable in snapshot)" in tree.stdout
+    selected = runner.invoke(app, [*args, "stages", "demo-cpu", "--selected", *option])
+    assert "pnr (requested 9.0, pending in components.lock)" in selected.stdout
     # Alternative routes remain visible even when the requested version is missing.
     assert "pnr/3.2" in tree.stdout and "pnr/3.2 ✓" not in tree.stdout
     lint = [*args, "lint", "soc", *option]
@@ -1815,8 +1831,6 @@ def test_direct_synthesis_chooses_rtl_without_pinning_dft(
     tmp_path: Path,
     repositories: tuple[str, ...],
 ) -> None:
-    from vectra_rtl.recipes import RtlRecipe
-
     env = Sandbox(conan_server, tmp_path / "direct")
     projects = env.load_projects(_EXAMPLE / "projects", repositories=repositories)
     home = conan_server.configure(tmp_path / "tools")
@@ -1836,6 +1850,7 @@ def test_direct_synthesis_chooses_rtl_without_pinning_dft(
     )
     owner = locked_recipe(catalog, board)
     assert isinstance(owner, RtlRecipe)
+    _check_default_final(stub_clis["rtl"], home, board)
     plan = catalog.context(owner)._stage_plan
     plan.freeze(catalog).save(owner.stage_lockfile)
     assert plan.locked()["demo-cpu"].stages == {"pnr": None}
@@ -1844,8 +1859,17 @@ def test_direct_synthesis_chooses_rtl_without_pinning_dft(
     plan.freeze(catalog, update=True).save(owner.stage_lockfile)
     _check_direct_history(env.new_catalog().context(owner, expected=RtlContext))
     _check_rtl_dependency_cache(env.new_catalog().context(owner, expected=RtlContext), cpu / "rtl")
-    _check_independent_results(env.new_catalog().context(owner, expected=RtlContext))
+    _check_independent_results(env.new_catalog(), tmp_path)
     _check_route_workspace(env.workspace(), cpu / "backend/pnr-rtl")
+
+
+def _check_default_final(app: Typer, home: Path, board: Path) -> None:
+    args = ["--conan-home", str(home), "stages", "demo-cpu", "--recipe", str(board), "--selected"]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert "live selection" in result.stdout
+    assert "pnr (default final, latest, unavailable)" in result.stdout
+    assert not board.with_name("components.lock").exists()
 
 
 def _check_route_workspace(workspace: Workspace, original: Path) -> None:
@@ -1876,6 +1900,7 @@ def _check_direct_history(context: RtlContext) -> None:
         assert trace.package_downloads == 0
         assert "demo-cpu" not in context._selected_stages
         netlist = cpu.result(macro.Synthesis)
+        assert set(context._selected_stages["demo-cpu"].stages) == {"synth"}
         count = len(trace.commands)
         assert cpu.result(macro.Synthesis) is netlist
         assert cpu.selected_stages == {"rtl", "synth", "pnr"}
@@ -1960,17 +1985,26 @@ def _check_rtl_dependency_cache(context: RtlContext, rtl: Path) -> None:
     assert sum(cmd[:2] == ("graph", "info") for cmd in trace.commands) == 1
 
 
-def _check_independent_results(context: RtlContext) -> None:
-    from dataclasses import replace
-
-    request = context._stage_plan.components["demo-cpu"]
-    both = replace(
-        request,
-        packages={**request.packages, "dft-rtl": "demo-cpu-dft-rtl"},
-        results={"pnr": "4.0", "dft-rtl": "1.0"},
+def _check_independent_results(catalog: Catalog, tmp_path: Path) -> None:
+    macro = import_module("vectra_stub_flow").HardMacro
+    board = write_rtl_recipe(
+        tmp_path / "independent",
+        Ref("independent/1.0"),
+        """    from vectra_stub_flow import HardMacro
+    requires_packages = ("demo-cpu/1.0",)
+    component_results = {"demo-cpu": {HardMacro.PnR: "4.0", HardMacro.DftInsertion: "1.0"}}
+""",
     )
-    pins = StageResolver(context.catalog, both).resolve()
-    assert set(pins.stages) == {"pnr", "synth", "dft-rtl"}
+    owner = locked_recipe(catalog, board)
+    assert isinstance(owner, RtlRecipe)
+    owner.lock_components(catalog)
+    context = catalog.context(owner, expected=RtlContext)
+    cpu = context.components["demo-cpu"]
+    assert cpu.selected_stages == {"rtl", "pnr", "synth", "dft-rtl"}
+    cpu.result()
+    assert set(context._selected_stages["demo-cpu"].stages) == {"pnr", "synth"}
+    cpu.result(macro.DftInsertion)
+    assert set(context._selected_stages["demo-cpu"].stages) == {"pnr", "synth", "dft-rtl"}
 
 
 @pytest.mark.conan_remote
@@ -2017,8 +2051,6 @@ class Generated(HardMacro.RtlRecipe):
 def _check_explicit_results(apps: dict[str, Typer], sandbox: Sandbox, home: Path) -> None:
     """Resolve each requested stage independently for the same primary."""
     from dataclasses import replace
-
-    from vectra_rtl.recipes import RtlRecipe
 
     _publish_direct_route(apps, home, sandbox.projects / "cpu")
     path = write_rtl_recipe(
