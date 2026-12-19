@@ -25,8 +25,9 @@ class SynthesisContext(StubContext):
 
 
 def synthesize(ctx: SynthesisContext, directory: Path) -> StageResult:
-    if DftInsertion.name in ctx.upstream:
-        sources = SourceList(files=(ctx.upstream[DftInsertion].rtl,), target="synth")
+    dft = ctx.upstream.get(DftInsertion)
+    if dft is not None:
+        sources = SourceList(files=(dft.rtl,), target="synth")
     else:
         sources = primary_sources(ctx, target="synth", exclude_macros=True)
     outputs = ctx.write_outputs(
@@ -52,7 +53,7 @@ class PnRContext(StubContext):
 
 
 def place_and_route(ctx: PnRContext, directory: Path) -> StageResult:
-    scan = ctx.upstream[ScanTcl].scan_tcl if ScanTcl.name in ctx.upstream else None
+    scan = ctx.upstream.get(ScanTcl)
     component = ctx.primary_ref.package_name
     outputs: dict[str, Path] = {
         BackendOutput.GDS: directory / f"{component}.gds",
@@ -69,7 +70,7 @@ def place_and_route(ctx: PnRContext, directory: Path) -> StageResult:
         lef=ctx.physical.lef,
         gds=ctx.physical.gds,
         backend_scripts=ctx.tcl_scripts,
-        **({"scan_tcl": scan} if scan is not None else {}),
+        **({"scan_tcl": scan.scan_tcl} if scan is not None else {}),
     )
     return StageResult(outputs)
 

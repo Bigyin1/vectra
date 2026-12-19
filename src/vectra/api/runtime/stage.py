@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import ItemsView, Iterator, KeysView, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING, TypeVar, overload
+from typing import TYPE_CHECKING, overload
 
 from frozendict import frozendict
-from typing_extensions import Self
+from typing_extensions import Self, TypeVar
 
 from ..._internal.packages.graph import Graph
 from ..._internal.publication.dependencies import upstream_history
@@ -28,10 +28,26 @@ if TYPE_CHECKING:
 
 
 ResultT = TypeVar("ResultT", bound=InputPackage)
+DefaultT = TypeVar("DefaultT", default=None)
 
 
-class Upstream(frozendict[str, InputPackage]):
+class Upstream(Mapping[str | Stage, InputPackage]):
     """Direct inputs keyed by producer name or a typed stage."""
+
+    def __init__(self, inputs: Mapping[str, InputPackage] | None = None) -> None:
+        self._inputs: Mapping[str, InputPackage] = frozendict(inputs or {})
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._inputs)
+
+    def __len__(self) -> int:
+        return len(self._inputs)
+
+    def items(self) -> ItemsView[str, InputPackage]:
+        return self._inputs.items()
+
+    def keys(self) -> KeysView[str]:
+        return self._inputs.keys()
 
     @overload
     def __getitem__(self, key: Stage[ResultT]) -> ResultT: ...
@@ -40,11 +56,22 @@ class Upstream(frozendict[str, InputPackage]):
     def __getitem__(self, key: str) -> InputPackage: ...
 
     def __getitem__(self, key: Stage | str) -> InputPackage:
-        if isinstance(key, str):
-            return super().__getitem__(key)
-        package = super().__getitem__(key.name)
+        if not isinstance(key, Stage):
+            return self._inputs[key]
+        package = self._inputs[key.name]
         key._check_result_type(type(package))
         return package
+
+    @overload
+    def get(self, key: Stage[ResultT], default: DefaultT = ..., /) -> ResultT | DefaultT: ...
+
+    @overload
+    def get(self, key: str | Stage, default: DefaultT = ..., /) -> InputPackage | DefaultT: ...
+
+    def get(
+        self, key: Stage | str, default: DefaultT | None = None, /
+    ) -> InputPackage | DefaultT | None:
+        return super().get(key, default)
 
 
 @dataclass(frozen=True, kw_only=True)

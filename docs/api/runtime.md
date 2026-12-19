@@ -126,7 +126,9 @@ such as `threads` belong to this invocation. Conan resolves the package options.
 | `is_primary` | Whether the stage owns the component. Its `upstream` is then empty. |
 | `primary_ref`, `lockfile` | Owning release and the stage recipe's Conan lock |
 | `upstream[HardMacro.Synthesis]` | Direct predecessor with the declared `NetlistPackage` type |
-| `upstream["synth"]` | Direct predecessor by name. Its static type is `Record | Package`. |
+| `upstream.get(HardMacro.ScanTcl)` | Optional direct predecessor. Returns the typed package or the supplied default (implicitly `None`). |
+| `HardMacro.ScanTcl in ctx.upstream` | Check whether this direct predecessor is present. |
+| `upstream["synth"]` | Direct predecessor by name. Its static type is `Record \| Package`. |
 | `private.direct`, `private.topological()` | Direct private records or all reachable private records in dependency order. Publication records only direct requirements. |
 | `private["backend-scripts"]` | Private package record keyed by Conan name. For a primary this includes standalone resources. Component dependencies are available through `components`. |
 | `components` | Dependencies of the owning primary, as in [RecipeContext](#recipecontext) |
@@ -134,6 +136,10 @@ such as `threads` belong to this invocation. Conan resolves the package options.
 | `publish(result)` | Publish prepared files and metadata, preserving the input selections and checking the original lock. |
 | `publish()` | Publish declared artifacts and payload for a stage without a transformation. |
 | `input_metadata()` | Optional flow-defined description for input inspection, empty by default |
+
+Indexing, membership and `get()` accept a stage object or its name.
+A stage object also checks the result type. A mismatch raises `InvalidPackage`
+even for optional inputs. Iteration yields stage names.
 
 For a direct RTL input, call `vectra_rtl.context.primary_sources(ctx, target="synth")`
 to reuse this graph.

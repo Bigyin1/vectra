@@ -153,7 +153,8 @@ def _check_stage_inputs(
     assert context.primary_ref == release.ref
     source = assert_type(context.upstream[SOURCE_DOCUMENT], Record)
     assert source.ref == release.ref
-    assert source is context.upstream["source"]
+    assert SOURCE_DOCUMENT in context.upstream
+    assert context.upstream.get(SOURCE_DOCUMENT) is source is context.upstream["source"]
     assert tuple(context.private) == ("tools",)
     assert context.private.direct == (context.private["tools"],)
     assert context.private["tools"].ref == private.ref
@@ -311,6 +312,30 @@ def test_upstream_stage_preserves_the_declared_result_type() -> None:
         _ = inputs[replace(REVIEW, name="report")]
     with pytest.raises(KeyError, match="review"):
         _ = inputs[REVIEW]
+
+
+def test_upstream_optional_inputs_accept_stages_and_names() -> None:
+    report = Report(_report_record("1.0"))
+    inputs = Upstream({"report": report})
+    assert REPORT in inputs and "report" in inputs
+    assert REVIEW not in inputs and "review" not in inputs
+    assert list(inputs) == list(inputs.keys()) == ["report"]
+    assert list(inputs.items()) == [("report", report)]
+    assert assert_type(inputs.get(REPORT), Report | None) is report
+    assert assert_type(inputs.get(REPORT, "missing"), Report | str) is report
+    assert assert_type(inputs.get("report"), Record | Package | None) is report
+    assert inputs.get(replace(REPORT)) is inputs.get("report") is report
+    assert inputs.get(REVIEW) is inputs.get("review") is None
+    assert inputs.get(REVIEW, report) is inputs.get("review", report) is report
+
+
+def test_upstream_optional_lookup_rejects_an_incompatible_stage() -> None:
+    inputs = Upstream({"report": Report(_report_record("1.0"))})
+    wrong = replace(REVIEW, name="report")
+    with pytest.raises(InvalidPackage, match="returns Report, expected Review"):
+        inputs.get(wrong, None)
+    with pytest.raises(InvalidPackage, match="returns Report, expected Review"):
+        _ = wrong in inputs
 
 
 def test_minor_versions_are_compatible_in_both_directions() -> None:
