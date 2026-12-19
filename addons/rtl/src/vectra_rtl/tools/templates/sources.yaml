@@ -4,9 +4,6 @@ sort_packages: true
 # Dependencies can override header discovery in their own sources.yaml.
 # auto_incdirs: false
 
-# Match testbench filename stems in File Sets with top discovery.
-# testbench_patterns: ["tb", "tb_*", "*_tb"]
-
 # Paths are relative to this file. Start with all RTL in the repository.
 filesets:
   rtl:
@@ -39,8 +36,10 @@ targets:
   #     techlib: fpga
 
   # Enable the testbench File Set above before using sim.
-  # Omit tops to discover names using testbench_patterns.
+  # Choose tops by filename or replace the tops block with tops: [counter_tb].
   # sim:
   #   filesets: [rtl, testbench]
   #   defines: [SIMULATION]
-  #   tops: [counter_tb]
+  #   tops:
+  #     from: [testbench]
+  #     patterns: ["tb", "tb_*", "*_tb"]  # Optional, defaults shown.

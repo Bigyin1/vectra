@@ -34,7 +34,10 @@ targets:
   default: {filesets: [rtl], tops: [soc]}
   synth: {filesets: [rtl], tops: [soc]}
   verif: {filesets: [rtl, models], tops: [soc]}
-  sim: {filesets: [rtl, models, testbench], defines: [SIMULATION]}
+  sim:
+    filesets: [rtl, models, testbench]
+    defines: [SIMULATION]
+    tops: {from: [testbench]}
   sim-trace:
     filesets: [rtl, models, testbench]
     defines: [SIMULATION]
@@ -50,26 +53,40 @@ from the manifest. An unknown custom target is an error.
 
 ## Testbench discovery
 
-When the target omits `tops`, Vectra discovers testbenches in the `testbench`
-File Set and other File Sets with `discover_tops: true`. By default, it
-matches `tb`, `tb_*` and `*_tb` against the filename without its directory or
-extension. Matching ignores case and preserves the spelling of the top.
-
-Each component sets its own `testbench_patterns` at the top level of
-`sources.yaml`. The list replaces the defaults for that component only.
-This example finds `Bus_Test.sv` and `check01.v` in `tb/`.
+Use `tops: [fifo_tb, uart_tb]` for explicit names or `tops: {from: [tb]}`
+to discover tops in a File Set. Each target controls its own search.
+Omitting `tops` or setting `tops: []` selects no tops. File Set names have
+no special meaning.
 
 ```yaml
-testbench_patterns: ["*_test", "check??"]
 filesets:
-  testbench: {add: [tb]}
+  rtl: {add: [rtl]}
+  tb: {add: [tb], exclude: [tb/tb_helpers.sv]}
+  extra: {add: [checks]}
 targets:
-  sim: {filesets: [testbench]}
+  sim:
+    filesets: [rtl, tb, extra]
+    tops:
+      from: [tb, extra]
+      patterns: ["*_test", "check??"]
 ```
 
-An empty pattern list disables discovery for this component. Explicit
-`tops` take priority, including `tops: []` to disable it for one target.
-Use explicit tops when module names differ from filenames.
+This example finds `Bus_Test.sv` and `check01.v`. Every File Set in `from`
+must belong to the target. Vectra matches the stems of selected `.sv` and
+`.v` files after applying `select` and `exclude`. It skips headers, libraries
+and blackbox File Sets. Names follow the order of `from`, then file order,
+with duplicates removed. The compilation order still follows `filesets`.
+
+The default patterns are `tb`, `tb_*` and `*_tb`. Matching ignores case
+and preserves the spelling of the filename. Use explicit tops when module
+names differ from filenames. A positional top overrides either form and
+keeps the same files and defines.
+
+In the stub flow, `simulate` selects all local tops in `sim`. Use
+`simulate fifo_tb` for one run or `simulate -t sim-trace` for another
+configuration. Simulation requires a declared target and at least one top.
+If the project only declares `default`, select it explicitly with `-t default`.
+Dependency tops never become simulation runs for the root project.
 
 ## Dependency targets
 
@@ -195,9 +212,10 @@ ordering policy for all dependencies.
 ### Design tops
 
 Declare design tops in `targets.<mode>.tops`. A hard macro or compiled memory
-publishes one logical design top across the resolved `synth`, `fpga`, and
-`verif` settings. Local simulation tops can be different. Libraries can omit
-tops. A positional top replaces the target's suggestions for that run.
+publishes one explicitly named design top across the resolved `synth`,
+`fpga`, and `verif` settings. Filename discovery does not supply a release top.
+Local simulation tops can be different. Libraries can omit tops.
+A positional top replaces the target's suggestions for that run.
 Source generation selects top names without inspecting HDL declarations.
 The [optional Slang check](slang.md#validation-rules) validates ownership
 and elaboration using the final list.

@@ -23,6 +23,7 @@ targets:
     defines: [SOC_FPGA]
   sim:
     filesets: [rtl, testbench]
+    tops: {from: [testbench]}
     defines: [SOC_SIM]
   sim-trace:
     filesets: [rtl, testbench]

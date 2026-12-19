@@ -56,7 +56,6 @@ classDiagram
     StubContext <|-- PnRContext
     RecipeContext : components
     RtlContext : sources()
-    RtlContext : testbench_sources()
     StageContext : upstream
     StageContext : private
     StageContext : is_primary

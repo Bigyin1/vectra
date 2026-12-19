@@ -71,8 +71,10 @@ Omitting the two settings uses `BuildContext()` and `VectraConfig()`.
 | Call | Returns |
 | --- | --- |
 | `sources(module=None, *, target, exclude_macros=False)` | One [SourceList](rtl.md#sourcelist). Pass `target=None` for the default. |
-| `testbench_sources(module=None, *, target="sim")` | A mapping from local testbench top to inputs for that top |
 | `publish()` | Publish an identity stage. For generated RTL, supply the prepared result. |
+
+For [simulation](rtl.md#simulation), use `sources(target="sim")` and iterate over
+the returned `tops`.
 
 ## Stage
 

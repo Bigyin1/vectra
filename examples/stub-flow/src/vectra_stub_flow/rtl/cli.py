@@ -110,7 +110,9 @@ def lint(
 @app.command()
 def simulate(
     ctx: typer.Context,
-    top: RtlTop = None,
+    top: Annotated[
+        str | None, rtl_top_argument(_build_context, require_declared_target=True)
+    ] = None,
     *,
     path: RecipeOption = _ROOT_RECIPE,
     target: RtlTarget = TargetName.SIM,

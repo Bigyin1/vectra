@@ -356,7 +356,7 @@ def test_local_flag_hides_only_inherited_warnings(
     assert report["summary"] == {"errors": 0, "warnings": 1}
 
 
-def test_workspace_dependencies_use_their_own_testbench_patterns(
+def test_workspace_dependencies_use_their_own_top_discovery(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     catalog = _workspace(tmp_path, monkeypatch)
@@ -366,16 +366,16 @@ def test_workspace_dependencies_use_their_own_testbench_patterns(
     write_files(
         root,
         {
-            "sources.yaml": "testbench_patterns: ['*_test']\n"
-            "filesets: {testbench: {add: [.]}}\ntargets: {sim: {filesets: [testbench]}}\n",
+            "sources.yaml": "filesets: {tb: {add: [.]}}\ntargets:\n"
+            "  sim: {filesets: [tb], tops: {from: [tb], patterns: ['*_test']}}\n",
             "app_test.sv": "module app_test; lib_bench inst(); endmodule\n",
         },
     )
     write_files(
         library,
         {
-            "sources.yaml": "testbench_patterns: ['*_bench']\n"
-            "filesets: {testbench: {add: [.]}}\ntargets: {verif: {filesets: [testbench]}}\n",
+            "sources.yaml": "filesets: {tb: {add: [.]}}\ntargets:\n"
+            "  verif: {filesets: [tb], tops: {from: [tb], patterns: ['*_bench']}}\n",
             "lib_bench.sv": "module lib_bench; endmodule\n",
             "helper_test.sv": "module helper; endmodule\n",
         },

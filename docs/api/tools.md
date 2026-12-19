@@ -70,6 +70,9 @@ zero-argument factory.
   standard target names.
 - `RtlTop` provides a positional top with completion. For context-dependent
   completion use `Annotated[str | None, rtl_top_argument(context_factory)]`.
+  Pass `require_declared_target=True` to the argument factory to suppress
+  top suggestions from a fallback target. The command itself checks
+  `inputs.target` against the requested target before launching the tool.
 
 ## Testing
 

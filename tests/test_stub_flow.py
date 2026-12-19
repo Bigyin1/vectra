@@ -467,7 +467,7 @@ def test_rtl_checks_require_explicit_sources_for_a_top(
     home = configured_home(tmp_path / "conan")
     recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.empty/1.0"))
     locked_recipe(Catalog(home), recipe)
-    args = ["--conan-home", str(home), command, "top", "--recipe", str(recipe)]
+    args = ["--conan-home", str(home), command, "top", "--recipe", str(recipe), "-t", "default"]
     runner = CliRunner()
 
     empty = runner.invoke(stub_clis["rtl"], args)
@@ -858,7 +858,9 @@ def _check_rtl_tool_inputs(app: Typer, home: Path) -> None:
     _check_testbench(
         one_bench["soc_trace_tb"], "soc_trace_tb", "SOC_SIM", included=("soc_tb", "soc_trace_tb")
     )
-    all_benches = _call(app, home, "simulate")["testbenches"]
+    with trace_operations() as trace:
+        all_benches = _call(app, home, "simulate")["testbenches"]
+    assert sum(cmd[:2] == ("graph", "info") for cmd in trace.commands) == 1
     assert isinstance(all_benches, dict)
     assert tuple(all_benches) == ("soc_tb", "soc_trace_tb")
     for name, result in all_benches.items():
@@ -1283,18 +1285,60 @@ def test_backend_package_reads_file_roles_and_nfs_links(catalog: Catalog, tmp_pa
     assert summary["files"] == tuple(sorted(package.files))
 
 
+def test_simulation_requires_the_selected_target(
+    stub_clis: dict[str, Typer], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = configured_home(tmp_path / "conan")
+    project = tmp_path / "project"
+    recipe = write_rtl_recipe(project, Ref("demo.design/1.0"))
+    write_files(
+        project,
+        {
+            "sources.yaml": "filesets: {rtl: {add: [dut.sv]}}\n"
+            "targets: {default: {filesets: [rtl], tops: [dut]}}\n",
+            "dut.sv": "module dut; endmodule\n",
+        },
+    )
+    locked_recipe(Catalog(home), recipe)
+    monkeypatch.chdir(project)
+    app = stub_clis["rtl"]
+    for args in ([], ["dut"]):
+        result = CliRunner().invoke(app, ["--conan-home", str(home), "simulate", *args])
+        assert result.exit_code == 1
+        assert "Simulation target 'sim' is not declared" in result.stderr
+        assert "sources.yaml" in result.stderr and "-t" in result.stderr
+    completion = CliRunner().invoke(
+        app,
+        [],
+        prog_name="vectra-stub-rtl",
+        env={
+            "_VECTRA_STUB_RTL_COMPLETE": "complete_bash",
+            "COMP_WORDS": "vectra-stub-rtl simulate d",
+            "COMP_CWORD": "2",
+        },
+    )
+    assert completion.exit_code == 0 and not completion.stdout.strip()
+    explicit = _call(app, home, "simulate", None, "-t", "default")
+    benches = explicit["testbenches"]
+    assert isinstance(benches, dict) and list(benches) == ["dut"]
+
+
+@pytest.mark.parametrize("tops", ["", ", tops: []", ", tops: {from: [rtl]}"])
 def test_rtl_simulation_accepts_an_explicit_top_without_target_tops(
-    stub_clis: dict[str, Typer], tmp_path: Path
+    stub_clis: dict[str, Typer], tmp_path: Path, tops: str
 ) -> None:
     home = configured_home(tmp_path / "conan")
     project = copytree(_EXAMPLE / "projects/stdlib/rtl", tmp_path / "stdlib")
+    (project / "sources.yaml").write_text(
+        f"filesets: {{rtl: {{add: [util.sv]}}}}\ntargets: {{sim: {{filesets: [rtl]{tops}}}}}\n"
+    )
     recipe = project / "conanfile.py"
     locked_recipe(Catalog(home), recipe)
     args = ["--conan-home", str(home), "simulate", "--recipe", str(recipe)]
     result = CliRunner().invoke(stub_clis["rtl"], args)
 
     assert result.exit_code == 1
-    assert "Select a testbench top" in result.stderr
+    assert "No testbench tops" in result.stderr
     explicit = _call(stub_clis["rtl"], home, "simulate", None, "--recipe", str(recipe), "util")
     assert explicit["testbenches"] == {
         "util": {

@@ -209,7 +209,6 @@ def test_flow_resolves_and_completes_tops_with_its_own_context(
             "sources.yaml": """\
 filesets:
   suites:
-    discover_tops: true
     select:
       - context: simulation_model
         cases:
@@ -217,7 +216,7 @@ filesets:
           behavioral: {add: [tb_behavioral.sv]}
           gate: {add: [tb_gate.sv]}
 targets:
-  custom: {filesets: [suites]}
+  custom: {filesets: [suites], tops: {from: [suites]}}
 """,
             "tb_behavioral.sv": "module tb_behavioral; endmodule\n",
             "tb_default.sv": "module tb_default; endmodule\n",
@@ -273,7 +272,7 @@ filesets:
   testbench: {add: [tb_wrong.sv]}
 targets:
   default: {filesets: [rtl]}
-  sim: {filesets: [testbench]}
+  sim: {filesets: [testbench], tops: {from: [testbench]}}
   broken: {filesets: [rtl], tops: [top, typo]}
   enabled: {filesets: [rtl], defines: [FEATURE], tops: [gated]}
 """,
@@ -824,9 +823,9 @@ def test_custom_bench_patterns_match_cli_and_completion(
     write_files(
         tmp_path,
         {
-            "sources.yaml": "testbench_patterns: ['*_test', 'CHECK??']\n"
-            "filesets: {testbench: {add: [tb]}}\n"
-            "targets: {sim: {filesets: [testbench]}, "
+            "sources.yaml": "filesets: {testbench: {add: [tb]}}\n"
+            "targets: {sim: {filesets: [testbench], "
+            "tops: {from: [testbench], patterns: ['*_test', 'CHECK??']}}, "
             "fixed: {filesets: [testbench], tops: [tb_a]}}\n",
             "tb/tb_a.sv": "module tb_a; endmodule\n",
             "tb/Bus_Test.sv": "module Bus_Test; endmodule\n",

@@ -106,7 +106,7 @@ class RtlRecipe(RtlModelsRecipe):
         tops = {
             top
             for name in (RtlTarget.SYNTH, RtlTarget.FPGA, RtlTarget.VERIF)
-            for top in sources.select(name).definition.tops or ()
+            for top in sources.select(name).definition.declared_tops
         }
         if len(tops) != 1:
             raise InvalidPackage(

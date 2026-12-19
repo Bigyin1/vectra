@@ -6,7 +6,6 @@ from unittest.mock import patch
 
 import pytest
 from vectra_rtl import RtlPackage, source_list
-from vectra_rtl import testbench_sources as resolve_benches
 from vectra_rtl._internal.slang.options import SlangOptions
 from vectra_rtl._internal.slang.pipeline import check_sources
 from vectra_rtl.recipes import RtlRecipe
@@ -114,7 +113,7 @@ def test_discovery_scans_the_package_without_compiling_headers(tmp_path: Path) -
         root / name for name in ("manual", "board/nested", "config", "misc", "types")
     )
     assert not check_sources(inputs).diagnostics
-    assert resolve_benches(catalog, recipe)["top"].incdirs == inputs.incdirs
+    assert source_list(catalog, recipe, target="sim").incdirs == inputs.incdirs
 
 
 @pytest.mark.parametrize("use_cwd", [False, True])

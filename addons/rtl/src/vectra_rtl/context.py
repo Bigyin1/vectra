@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 from vectra.api.config import VectraConfig
 from vectra.api.errors import InvalidPackage
 from vectra.api.runtime import StageContext
-from vectra_rtl import BuildContext, RtlTarget, SourceList
+from vectra_rtl import BuildContext, SourceList
 from vectra_rtl.sources import _prepared_sources
 
 
@@ -32,17 +32,6 @@ class RtlContext(StageContext):
             config=self.config,
             graph=self.graph,
         )
-
-    def testbench_sources(
-        self, module: str | None = None, *, target: str = RtlTarget.SIM
-    ) -> dict[str, SourceList]:
-        """Select one or all local testbenches."""
-        if target is None:
-            raise InvalidPackage("Testbench target cannot be None. Omit target to use 'sim'.")
-        inputs = self.sources(module, target=target)
-        if not inputs.tops:
-            raise InvalidPackage(f"Select a testbench top for {self.primary_ref}")
-        return {name: replace(inputs, tops=(name,)) for name in inputs.tops}
 
 
 def primary_sources(

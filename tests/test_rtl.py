@@ -7,7 +7,6 @@ from unittest.mock import patch
 
 import pytest
 from vectra_rtl import RtlMetadata, RtlPackage, source_list
-from vectra_rtl import testbench_sources as resolve_benches
 from vectra_rtl._internal.slang.pipeline import check_sources
 from vectra_rtl.recipes import RtlRecipe
 
@@ -51,6 +50,10 @@ def test_published_rtl_metadata_rejects_malformed_fields(data: JSON) -> None:
         ("targets: {synth: {tops: [macro]}, fpga: {tops: [other]}}\n", "exactly one"),
         ("targets: {default: {tops: [macro]}, verif: {tops: [other]}}\n", "exactly one"),
         ("targets: {synth: {}}\n", "exactly one"),
+        (
+            "filesets: {tb: {}}\ntargets: {verif: {filesets: [tb], tops: {from: [tb]}}}",
+            "exactly one",
+        ),
         ("targets: {synth: {tops: [a, b]}}\n", "exactly one"),
     ],
 )
@@ -91,7 +94,6 @@ targets:
     assert source_list(catalog, recipe, target="synth").tops == ("macro",)
     local = source_list(catalog, recipe, target="sim")
     assert local.tops == ("macro_tb",) and local.files == (macro / "tb.sv",)
-    assert resolve_benches(catalog, recipe)["macro_tb"].files == (macro / "tb.sv",)
     published = catalog.context(recipe, expected=StageContext).publish()
     rtl = RtlPackage(catalog.info(published.ref))
     assert rtl.ref == published.ref and rtl.source is None

@@ -40,10 +40,21 @@ class RtlChecks:
 
     def simulate(self, *, module: str | None, target: str) -> dict[str, JSON]:
         """Report the compilation inputs for each selected testbench invocation."""
-        benches = self.context.testbench_sources(module, target=target)
+        sources = self.context.sources(module, target=target)
+        if sources.target != target:
+            raise InvalidPackage(
+                f"Simulation target {target!r} is not declared in sources.yaml. "
+                "Declare it or select another target with -t."
+            )
+        if not sources.tops:
+            raise InvalidPackage(
+                f"No testbench tops for target {target!r}. "
+                "Pass TOP to simulate or configure tops in sources.yaml."
+            )
+        inputs = _source_report(sources)
         return {
             "check": "simulate",
-            "testbenches": {name: _source_report(sources) for name, sources in benches.items()},
+            "testbenches": {name: {**inputs, "tops": [name]} for name in sources.tops},
         }
 
 

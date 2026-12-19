@@ -10,7 +10,7 @@ from time import perf_counter
 from typing import TYPE_CHECKING
 
 from vectra.api.records import Ref
-from vectra_rtl._internal.model import BuildContext, RtlTarget, SourceList
+from vectra_rtl._internal.model import BuildContext, SourceList
 
 _DEFAULT_CONTEXT = BuildContext()
 
@@ -18,7 +18,6 @@ if TYPE_CHECKING:
     from vectra.api.catalog import Catalog, Graph
     from vectra.api.config import VectraConfig
     from vectra.api.recipes import PackageRecipe
-    from vectra_rtl.recipes import RtlRecipe
 
 
 def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
@@ -77,30 +76,6 @@ def _prepared_sources(  # noqa: PLR0913 - Same options for local recipes and rel
             graph=graph,
         )
         return prepare_inputs(sources, sort_packages=sources._layout.sort_packages)
-
-
-def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
-    catalog: Catalog,
-    project: RtlRecipe,
-    module: str | None = None,
-    *,
-    target: str = RtlTarget.SIM,
-    context: BuildContext = _DEFAULT_CONTEXT,
-    config: VectraConfig | None = None,
-) -> dict[str, SourceList]:
-    """Prepare one invocation per local testbench, using the sim target by default.
-
-    With no explicit module, use the selected target's tops or discover them from
-    conventionally named local testbench files if the list is omitted. An explicit
-    ``None`` target raises ``InvalidPackage``.
-    """
-    from vectra.api.config import VectraConfig
-    from vectra_rtl.context import RtlContext
-
-    invocation = catalog.context(
-        project, expected=RtlContext, build_context=context, config=config or VectraConfig()
-    )
-    return invocation.testbench_sources(module, target=target)
 
 
 @contextmanager

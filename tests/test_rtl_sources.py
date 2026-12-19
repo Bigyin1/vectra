@@ -151,13 +151,12 @@ def test_single_unit_preserves_order_and_tracks_omitted_sources(
         "unrelated.sv",
     )
 
-    benches = rtl.testbench_sources(catalog, recipe)
-    assert set(benches) == {"tb_a", "tb_b"}
-    for inputs in benches.values():
-        assert set(inputs.excluded_files) == {
-            recipe.lockfile.parent / path
-            for path in ("rtl/implementation.sv", "pkg/a_pkg.sv", "tb/unused.sv")
-        }
+    sim = rtl.source_list(catalog, recipe, target="sim")
+    assert set(sim.tops) == {"tb_a", "tb_b"}
+    assert set(sim.excluded_files) == {
+        recipe.lockfile.parent / path
+        for path in ("rtl/implementation.sv", "pkg/a_pkg.sv", "tb/unused.sv")
+    }
 
 
 def test_single_unit_tracks_only_selected_files_excluded_by_glob_or_directory(
@@ -832,8 +831,7 @@ targets:
     sim = rtl.source_list(catalog, recipe, target="sim")
     assert sim.files == (*common.files, root / "tb/options.svh")
     assert sim.incdirs == ()
-    benches = rtl.testbench_sources(catalog, recipe, module="top")
-    assert benches["top"].files == sim.files
+    assert rtl.source_list(catalog, recipe, "top", target="sim").files == sim.files
 
 
 def test_package_sorting_respects_interleaved_header_filesets(tmp_path: Path) -> None:
@@ -941,11 +939,9 @@ def test_target_edits_sources_and_can_provide_multiple_tops(
     assert sim.tops == ("tb_b", "tb_a")
     assert sim.defines == ("COMMON", "SIM")
 
-    benches = rtl.testbench_sources(catalog, recipe)
-    assert tuple(benches) == ("tb_b", "tb_a")
-    assert tuple(sources.tops for sources in benches.values()) == (("tb_b",), ("tb_a",))
-    assert all(sources.files == sim.files for sources in benches.values())
-    assert tuple(rtl.testbench_sources(catalog, recipe, "tb_a")) == ("tb_a",)
+    one = rtl.source_list(catalog, recipe, "tb_a", target="sim")
+    assert one.tops == ("tb_a",)
+    assert one.files == sim.files
 
 
 def test_target_replacement_controls_discovered_packages(
@@ -978,14 +974,20 @@ def test_simulation_discovers_tops_from_testbench_filenames(tmp_path: Path) -> N
 filesets:
   rtl: {add: [rtl], exclude: [rtl/build]}
   models: {add: [models]}
-  testbench: {add: [tb, testbench]}
+  benches: {add: [tb], exclude: [tb/tb_excluded.sv]}
+  extra: {add: [testbench, tb/tb_smoke.sv]}
 targets:
   synth: {filesets: [rtl]}
   verif: {filesets: [rtl, models]}
-  sim: {filesets: [rtl, models, testbench]}
+  sim: {filesets: [rtl, models, benches, extra], tops: {from: [benches, extra]}}
+  custom:
+    filesets: [rtl, benches, extra]
+    tops: {from: [extra, benches], patterns: ['clock_*', '*_smoke', 'design']}
 """,
             "rtl/design.sv": "module core_design; endmodule",
             "models/behavior.sv": "module behavior; endmodule",
+            "tb/tb.sv": "module tb; endmodule",
+            "tb/tb_excluded.sv": "module tb_excluded; endmodule",
             "tb/tb_empty.sv": "module tb_empty; endmodule\n",
             "tb/tb_smoke.sv": "module helper; endmodule\nmodule tb_smoke; endmodule",
             "testbench/clock_TB.v": "module clock_test; endmodule\nmodule clock_TB; endmodule",
@@ -1001,38 +1003,27 @@ targets:
         "design.sv",
         "behavior.sv",
     ]
-    benches = rtl.testbench_sources(catalog, recipe)
-    assert tuple(benches) == ("tb_empty", "tb_smoke", "clock_TB")
-    manifest = root / "sources.yaml"
-    original = manifest.read_text()
-    manifest.write_text("testbench_patterns: ['clock_*', '*_smoke', 'design']\n" + original)
-    assert tuple(rtl.testbench_sources(catalog, recipe)) == ("tb_smoke", "clock_TB")
-    manifest.write_text("testbench_patterns: []\n" + original)
-    assert not rtl.source_list(catalog, recipe, target="sim").tops
-    assert [path.name for path in benches["clock_TB"].files] == [
+    sim = rtl.source_list(catalog, recipe, target="sim")
+    assert sim.tops == ("tb", "tb_empty", "tb_smoke", "clock_TB")
+    custom = rtl.source_list(catalog, recipe, target="custom")
+    assert custom.tops == ("clock_TB", "tb_smoke")
+    assert [path.name for path in sim.files] == [
         "design.sv",
         "behavior.sv",
         "support.sv",
+        "tb.sv",
         "tb_empty.sv",
         "tb_smoke.sv",
         "clock_TB.v",
     ]
 
-    manifest.write_text(
-        original.replace(
-            "sim: {filesets: [rtl, models, testbench]}",
-            "sim: {filesets: [rtl, models, testbench], tops: []}",
-        )
-    )
-    with pytest.raises(InvalidPackage, match="Select a testbench top"):
-        rtl.testbench_sources(catalog, recipe)
-    assert tuple(rtl.testbench_sources(catalog, recipe, "clock_test")) == ("clock_test",)
-    assert check_sources(rtl.testbench_sources(catalog, recipe, "wrong")["wrong"]).failed
-    with pytest.raises(InvalidPackage, match="Testbench target cannot be None"):
-        rtl.testbench_sources(catalog, recipe, "clock_test", target=None)  # type: ignore[arg-type]
+    explicit = rtl.source_list(catalog, recipe, "clock_test", target="sim")
+    assert explicit.tops == ("clock_test",)
+    assert explicit.files == sim.files
+    assert check_sources(rtl.source_list(catalog, recipe, "wrong", target="sim")).failed
 
 
-def test_custom_filesets_control_top_discovery(tmp_path: Path) -> None:
+def test_only_listed_filesets_contribute_tops(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
@@ -1042,22 +1033,31 @@ def test_custom_filesets_control_top_discovery(tmp_path: Path) -> None:
             "sources.yaml": """\
 filesets:
   rtl: {add: [design]}
-  suites: {add: [suites], discover_tops: true}
-  testbench: {add: [tb], discover_tops: false}
+  suites: {add: [suites, tb_decl.svh], vlibs: [tb_lib.v]}
+  testbench: {add: [tb]}
+  models: {add: [tb_model.sv], blackbox: true}
 targets:
-  custom: {filesets: [rtl, suites, testbench]}
+  default: {filesets: [testbench]}
+  custom: {filesets: [rtl, suites, testbench, models], tops: {from: [suites, models]}}
 """,
             "design/chip.sv": "module chip; endmodule",
+            "tb_decl.svh": "",
+            "tb_lib.v": "module tb_lib; endmodule",
+            "tb_model.sv": "module tb_model; endmodule",
             "suites/tb_first.sv": "module tb_first; endmodule",
             "tb/tb_ignored.sv": "module tb_ignored; endmodule",
         },
     )
-    sources = rtl.source_list(catalog, locked_recipe(catalog, path), target="custom")
+    recipe = locked_recipe(catalog, path)
+    assert not rtl.source_list(catalog, recipe).tops
+    sources = rtl.source_list(catalog, recipe, target="custom")
     assert sources.tops == ("tb_first",)
     assert tuple(path.name for path in sources.files) == (
         "chip.sv",
         "tb_first.sv",
+        "tb_decl.svh",
         "tb_ignored.sv",
+        "tb_model.sv",
     )
 
 
@@ -1091,8 +1091,8 @@ endprogram
     recipe = locked_recipe(catalog, path)
     assert isinstance(recipe, RtlRecipe)
     assert rtl.source_list(catalog, recipe, target="synth").tops == ("core_design",)
-    benches = rtl.testbench_sources(catalog, recipe)
-    assert {top for top, inputs in benches.items() if check_sources(inputs).failed} == {
+    sim = rtl.source_list(catalog, recipe, target="sim")
+    assert {top for top in sim.tops if check_sources(replace(sim, tops=(top,))).failed} == {
         "core_design",
         "unused",
     }
@@ -1128,7 +1128,6 @@ targets:
     assert check_sources(rtl.source_list(catalog, recipe, target="synth")).failed
     assert sources.tops == ("selected", "included")
     assert sources.files == (root / "wrapper.sv", root / "selected.svh")
-    assert tuple(rtl.testbench_sources(catalog, recipe)) == sources.tops
 
 
 def test_conflicting_defines_warn_and_preserve_tool_arguments(
@@ -1994,6 +1993,7 @@ targets:
   default:
     defines: [TEST]
     filesets: [rtl, testbench]
+    tops: {from: [testbench]}
     dependency_targets: {ip.mid: board}
   lint: {filesets: [rtl]}
   synth: {filesets: [rtl]}
@@ -2124,7 +2124,7 @@ def test_declared_targets_have_independent_settings() -> None:
     sim = manifest.select("sim")
     assert sim.filesets == ("models",)
     assert sim.definition.defines == []
-    assert sim.definition.tops is None
+    assert sim.definition.tops == []
     assert sim.definition.dependency_targets == {}
     assert sim.dependency_default == "verif"
     assert manifest.select("custom").filesets == ()
@@ -2284,13 +2284,11 @@ def test_macro_benches_share_preprocessing_and_ordering(tmp_path: Path) -> None:
     recipe = locked_recipe(catalog, path)
     assert isinstance(recipe, RtlRecipe)
     with patch("pyslang.driver.Driver", wraps=Driver) as driver:
-        benches = rtl.testbench_sources(catalog, recipe)
+        inputs = rtl.source_list(catalog, recipe, target="sim")
     driver.assert_not_called()
-    assert tuple(benches) == ("one", "two")
-    for top, inputs in benches.items():
-        assert inputs.tops == (top,)
-        assert inputs.files == (root / "lib.sv", root / "bench.sv")
-        assert not check_sources(inputs).diagnostics
+    assert inputs.tops == ("one", "two")
+    assert inputs.files == (root / "lib.sv", root / "bench.sv")
+    assert not check_sources(inputs).diagnostics
 
 
 def test_active_tops_belong_to_their_own_workspace_components(
@@ -2334,8 +2332,23 @@ def test_active_tops_belong_to_their_own_workspace_components(
     assert issue.code == "MissingTop" and issue.origin == "inherited"
 
 
-@pytest.mark.parametrize("invalid", ["tb_*", "[' ']", "[42]"])
-def test_invalid_testbench_patterns_in_sources_manifest(tmp_path: Path, invalid: str) -> None:
-    (tmp_path / "sources.yaml").write_text(f"testbench_patterns: {invalid}\n")
-    with pytest.raises(InvalidPackage, match="testbench_patterns"):
+@pytest.mark.parametrize(
+    ("discovery", "message"),
+    [
+        ("{from: [other]}", "sim.tops.from.*other"),
+        ("{from: [unknown]}", "sim.tops.from.*unknown"),
+        ("{from: []}", "from"),
+        ("{from: tb}", "from"),
+        ("{patterns: ['tb_*']}", "from"),
+        ("{from: [tb], patterns: tb_*}", "patterns"),
+        ("{from: [tb], patterns: [' ']}", "patterns"),
+        ("{from: [tb], patterns: [42]}", "patterns"),
+    ],
+)
+def test_invalid_top_discovery(tmp_path: Path, discovery: str, message: str) -> None:
+    (tmp_path / "sources.yaml").write_text(
+        "filesets: {tb: {}, other: {}}\ntargets:\n  sim:\n    filesets: [tb]\n"
+        f"    tops: {discovery}\n"
+    )
+    with pytest.raises(InvalidPackage, match=message):
         SourcesManifest.load(tmp_path)

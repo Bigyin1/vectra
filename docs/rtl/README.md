@@ -73,9 +73,9 @@ Use `inputs.single_unit` to select its compilation mode. By default Vectra
 sorts SystemVerilog packages within each File Set. Full elaboration is a
 [separate Slang check](slang.md).
 
-To run one simulation per local bench, use `testbench_sources(catalog, recipe)`
-with a [`sim` target](sources-yaml.md#targets-and-file-sets). It returns one
-source list per testbench top.
+For [simulation](../api/rtl.md#simulation), declare a [sim target](sources-yaml.md#testbench-discovery)
+and call `source_list(catalog, recipe, target="sim")` once. Iterate over
+`inputs.tops` to launch each local bench with the same compilation inputs.
 
 ## Reference
 

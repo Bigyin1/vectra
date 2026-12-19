@@ -29,6 +29,18 @@ _DEPENDENCY_MODES = {
 }
 
 
+class TopDiscovery(BaseModel):
+    """Match filename stems in selected local File Sets."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    filesets: list[Name] = Field(alias="from", min_length=1)
+    patterns: list[TopName] = Field(
+        default=["tb", "tb_*", "*_tb"],
+        description="Case-insensitive globs for filenames without extensions.",
+    )
+
+
 class Target(BaseModel):
     """File Sets, tool arguments, and RTL dependency target requests."""
 
@@ -36,8 +48,13 @@ class Target(BaseModel):
 
     filesets: list[Name] = Field(default_factory=list)
     defines: list[Name] = Field(default_factory=list)
-    tops: list[TopName] | None = None
+    tops: list[TopName] | TopDiscovery = Field(default_factory=list)
     dependency_targets: dict[Name, TargetName] = Field(default_factory=dict)
+
+    @property
+    def declared_tops(self) -> tuple[str, ...]:
+        """Only explicit names can identify a published design."""
+        return tuple(dict.fromkeys(self.tops)) if isinstance(self.tops, list) else ()
 
 
 @dataclass(frozen=True)
@@ -68,10 +85,6 @@ class SourcesManifest(BaseModel):
     )
     sort_packages: bool = Field(default=True, description="Order packages within each File Set.")
     single_unit: bool = Field(default=True, description="Use a shared compilation unit.")
-    testbench_patterns: list[TopName] = Field(
-        default=["tb", "tb_*", "*_tb"],
-        description="Case-insensitive globs for testbench filenames without extensions.",
-    )
     filesets: dict[Name, FileSet] = Field(default_factory=dict)
     targets: dict[TargetName, Target] = Field(default_factory=dict)
 
@@ -81,6 +94,13 @@ class SourcesManifest(BaseModel):
             missing = set(target.filesets) - self.filesets.keys()
             if missing:
                 raise ValueError(f"Unknown File Sets for {name}: {', '.join(sorted(missing))}")
+            if isinstance(target.tops, TopDiscovery):
+                missing = set(target.tops.filesets).difference(target.filesets)
+                if missing:
+                    raise ValueError(
+                        f"{name}.tops.from must reference File Sets selected by the target. "
+                        f"Not selected: {', '.join(sorted(missing))}"
+                    )
         return self
 
     @classmethod
@@ -135,17 +155,14 @@ class SourcesManifest(BaseModel):
     def resolve_tops(
         self, target: SelectedTarget, files_for: Callable[[str], Iterable[Path]]
     ) -> tuple[str, ...]:
-        """Use declared tops, including an explicit empty list, before inspecting files."""
-        if target.definition.tops is not None:
-            return tuple(dict.fromkeys(target.definition.tops))
-        globs = tuple(pattern.casefold() for pattern in self.testbench_patterns)
+        """Resolve local tops after applying File Set selectors and exclusions."""
+        discovery = target.definition.tops
+        if not isinstance(discovery, TopDiscovery):
+            return target.definition.declared_tops
+        globs = tuple(pattern.casefold() for pattern in discovery.patterns)
         tops: list[str] = []
-        for name in target.filesets:
-            definition = self.filesets[name]
-            enabled = definition.discover_tops
-            if enabled is None:
-                enabled = name == "testbench"
-            if not enabled or definition.blackbox:
+        for name in dict.fromkeys(discovery.filesets):
+            if self.filesets[name].blackbox:
                 continue
             tops.extend(
                 path.stem

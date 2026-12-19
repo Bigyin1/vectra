@@ -528,7 +528,7 @@ def test_vcs_compatibility_applies_to_top_selection_and_check(
         root,
         {
             "sources.yaml": "filesets: {testbench: {add: [tb_fifo.sv, words.sv], incdirs: [inc]}}\n"
-            "targets: {sim: {filesets: [testbench]}}\n",
+            "targets: {sim: {filesets: [testbench], tops: {from: [testbench]}}}\n",
             "tb_fifo.sv": '`include "top.svh"\nmodule `NAME; endmodule\n',
             "words.sv": "package words; endpackage\n",
             "top.svh": "`define NAME local_top\n",

@@ -32,13 +32,28 @@ It selects manifest cases without changing Conan package IDs.
 `RtlTarget` supplies the standard names `default`, `lint`, `synth`, `fpga`,
 `sim` and `verif`. A custom target is a string declared in the manifest.
 
-## testbench_sources
+## Simulation
 
-`testbench_sources(catalog, project, module=None, *, target="sim", context=BuildContext(), config=None)`
-takes a working `RtlRecipe` and returns a dictionary keyed by testbench top.
-Each value selects one top in its `SourceList`. Omit `module` to use the
-target's tops or [testbench discovery](../rtl/sources-yaml.md#testbench-discovery).
-Passing `target=None` or selecting no tops raises `InvalidPackage`.
+Use `ctx.sources(target="sim")` or `source_list(catalog, recipe, target="sim")`.
+Both return one shared list of files and the tuple of local tops selected by
+the target. See [testbench discovery](../rtl/sources-yaml.md#testbench-discovery).
+
+A flow can compile the inputs once and launch each selected top separately.
+This example requires a declared `sim` target, as in the stub flow.
+
+```python
+inputs = ctx.sources(target="sim")
+if inputs.target != "sim":
+    raise ValueError("Declare sim in sources.yaml")
+if not inputs.tops:
+    raise ValueError("Pass a top or configure sim.tops")
+simulator.compile(inputs)
+for top in inputs.tops:
+    simulator.run(top)
+```
+
+Use `ctx.sources("fifo_tb", target="sim")` for one run. Define a separate
+target for benches that require different files, defines or dependency targets.
 
 ## SourceList
 

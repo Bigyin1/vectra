@@ -74,10 +74,6 @@ class FileSet(FileSelection):
         description="Case-sensitive module names or globs for blackbox models.",
     )
     select: list[Selector] = Field(default_factory=list)
-    discover_tops: bool | None = Field(
-        default=None,
-        description="Discover testbench tops by filename. Enabled by default for testbench.",
-    )
 
     def all_selections(self) -> Iterable[FileSelection]:
         """Include inactive cases when binding paths and protecting vendor models."""

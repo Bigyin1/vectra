@@ -71,11 +71,16 @@ def _empty_build_context(_ctx: typer.Context) -> BuildContext:
     return BuildContext()
 
 
-def rtl_top_argument(context_factory: Callable[[typer.Context], BuildContext]) -> ArgumentInfo:
+def rtl_top_argument(
+    context_factory: Callable[[typer.Context], BuildContext],
+    *,
+    require_declared_target: bool = False,
+) -> ArgumentInfo:
     """Create Typer metadata for a top argument that uses the flow's context.
 
     The factory runs during shell completion, where parsed group options are
-    available even before their command callbacks run.
+    available even before their command callbacks run. Set require_declared_target
+    for commands that do not accept fallback to the default target.
     """
 
     def complete_top(ctx: typer.Context, incomplete: str) -> list[str]:
@@ -85,6 +90,8 @@ def rtl_top_argument(context_factory: Callable[[typer.Context], BuildContext]) -
         root, manifest = loaded
         try:
             target = cast("str | None", _option_value(ctx, "--target"))
+            if require_declared_target and (target or TargetName.DEFAULT) not in manifest.targets:
+                return []
             tops = _manifest_tops(root, manifest, target, context_factory(ctx))
             return _matching_names(tops, incomplete)
         except (InvalidPackage, OSError, ValueError):
