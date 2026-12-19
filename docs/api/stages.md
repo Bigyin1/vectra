@@ -57,6 +57,5 @@ selected history, including the primary and any explicitly selected side
 branches. Pending results are absent. For a direct RTL to synthesis to PnR
 path the set is `{"rtl", "synth", "pnr"}`. Inspecting the set can resolve
 metadata but downloads no artifacts and records no consumption.
-`cpu.primary` reads the raw primary record.
 A missing or pending stage raises an error. Repeated reads reuse the
 [context's selection](runtime.md#recipecontext) and fetched packages.

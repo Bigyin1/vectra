@@ -133,10 +133,12 @@ classDiagram
     Components : direct
     Components : topological()
     Components --> Dependency : by package name
-    Dependency --> Component : component_type
+    Dependency : ref
+    Dependency : primary_stage
+    Dependency : final_stage
     Dependency : dependencies
     Dependency : selected_stages
-    Dependency ..> Package : result()
+    Dependency : result()
     StageContext --|> RecipeContext
     StageContext ..> Record : publish()
 ```

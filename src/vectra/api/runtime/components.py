@@ -28,26 +28,21 @@ class Dependency:
 
     ref: Ref
     _context: RecipeContext = field(repr=False)
-    component_type: Component
+    _component_type: Component = field(repr=False)
     _results: dict[str, InputPackage] = field(default_factory=dict, init=False, repr=False)
 
     @property
     def primary_stage(self) -> Stage:
-        return self.component_type.primary
+        return self._component_type.primary
 
     @property
     def final_stage(self) -> Stage:
-        return self.component_type.final or self.primary_stage
+        return self._component_type.final or self.primary_stage
 
     @property
     def dependencies(self) -> tuple[Dependency, ...]:
         """Direct component edges without fetching any artifacts."""
         return self._context.components._children(self.ref)
-
-    @property
-    def primary(self) -> Record:
-        """Fetch the primary artifacts without requesting a source checkout."""
-        return self._context.graph.artifact(self.ref)
 
     @cached_property
     def _pins(self) -> StagePins | None:
@@ -87,7 +82,7 @@ class Dependency:
         return package
 
     def _load(self, stage: Stage) -> InputPackage:
-        if stage is self.component_type.primary:
+        if stage is self.primary_stage:
             primary: InputPackage = stage._load(self._context.graph, self.ref)
             return primary
         name = self.ref.package_name

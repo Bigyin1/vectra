@@ -74,7 +74,7 @@ class RecipeContext:
                 )
         components = {
             name: ComponentStages.from_component(
-                item.component_type, item.ref, self._graph.package_id(item.ref), results[name]
+                item._component_type, item.ref, self._graph.package_id(item.ref), results[name]
             )
             for name, item in self.components.items()
             if name in results

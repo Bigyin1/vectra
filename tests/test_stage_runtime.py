@@ -182,11 +182,12 @@ class Board(IdentityRecipe):
     assert tuple(context.components) == ("docs",)
     docs = context.components["docs"]
     assert docs.ref.package_name == "docs"
-    assert docs.primary.ref == docs.ref
-    assert docs.primary.files["input.txt"].read_text() == "draft"
+    source = assert_type(docs.result(SOURCE_DOCUMENT), Record)
+    assert source.ref == docs.ref
+    assert source.files["input.txt"].read_text() == "draft"
     assert context.components.get("unknown") is None
     assert context._stage_plan.freeze(env.catalog).components == {}
-    assert docs.result() is docs.result(Document.stage)
+    assert docs.result() is source
     assert docs.primary_stage is docs.final_stage is SOURCE_DOCUMENT
     with pytest.raises(InvalidPackage, match="component_results"):
         context.components["docs"].result(REPORT)

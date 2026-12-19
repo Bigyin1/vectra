@@ -49,12 +49,14 @@ package names and includes transitive dependencies.
   are included but their outgoing edges are skipped. A shared node remains
   visible if another path reaches it.
 - `cpu = ctx.components["demo-cpu"]` selects a component without fetching files.
-  `cpu.primary` fetches its raw artifact record without a checkout.
 - `cpu.result()` reads its final result. Pass `HardMacro.RTL` for the typed
   primary, or [`HardMacro.Synthesis`](stages.md#read-a-stage-result) for
   the netlist from the selected history.
 - `cpu.selected_stages` lists the selected stage names, including the primary,
   without downloading artifacts.
+
+For low-level access to the primary record without a source checkout, use
+`ctx.graph.artifact(cpu.ref)`.
 
 Repeated queries share the selection and fetched results for this
 invocation. A downstream context also honors the selections of its own
