@@ -17,6 +17,7 @@ from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.recipes import ComponentRecipe, PackageRecipe, StageRecipe
 from vectra.api.records import Record, Ref
 from vectra.api.runtime import (
+    GitSources,
     Package,
     RecipeContext,
     Stage,
@@ -540,7 +541,7 @@ class Recipe(TypedDocument):
 
 class GitDocument(SourcePackage):
     schema_version = "2.0"
-    with_sources = True
+    sources = GitSources()
 
 
 GIT_SOURCE = Stage("source", GitDocument, RecipeContext)
@@ -548,7 +549,6 @@ GIT_SOURCE = Stage("source", GitDocument, RecipeContext)
 
 class GitRecipe(ComponentRecipe):
     primary_stage = GIT_SOURCE
-    track_sources = True
 
 
 @pytest.mark.conan_remote
@@ -585,7 +585,7 @@ class Recipe(StageRecipe):
     context = reader.context(locked_recipe(reader, tool), expected=StageContext)
     source = context.upstream[GIT_SOURCE]
     assert source.ref == release.ref
-    assert source.source and (source.source / "input.txt").read_text() == "original"
+    assert source.sources and (source.sources / "input.txt").read_text() == "original"
     with pytest.raises(InvalidPackage, match=r"SourcePackage supports 1\.x"):
         _ = context.upstream[SOURCE]
 
@@ -608,7 +608,7 @@ class Recipe(ComponentRecipe):
 """)
     docs = client.context(locked_recipe(client, board)).components["docs"]
     typed = docs.result(GIT_SOURCE)
-    assert typed.source and (typed.source / "input.txt").read_text() == "original"
+    assert typed.sources and (typed.sources / "input.txt").read_text() == "original"
     with pytest.raises(InvalidPackage, match=r"SourcePackage supports 1\.x"):
         docs.result(SOURCE)
 
@@ -626,3 +626,117 @@ def test_duplicate_and_invalid_providers() -> None:
             }
 
         InvalidOwner._requested_results()
+
+
+def test_checkout_visibility_depends_on_the_result_contract(tmp_path: Path) -> None:
+    record = Record(Ref("docs/1.0"), primary=True, has_source=True, schema_version="2.0")
+    checkout = record._with_contents(source=tmp_path, is_editable=True)
+
+    class GeneratedDocument(Package):
+        schema_version = "2.0"
+
+    assert checkout.source == tmp_path
+    assert GitDocument(checkout).sources == tmp_path
+    assert not hasattr(GeneratedDocument(checkout), "sources")
+    with pytest.raises(InvalidPackage, match="with_sources=True"):
+        _ = GitDocument(record).sources
+    with pytest.raises(InvalidPackage, match="Missing Git sources"):
+        GitDocument(Record(Ref("docs/1.0"), primary=True, schema_version="2.0"))
+
+
+class PublishedSources(StagePackage):
+    schema_version = "1.0"
+    sources = GitSources()
+
+
+PUBLISHED_SOURCES = Stage("scripts", PublishedSources, StageContext, inputs=(Record,))
+
+
+@pytest.mark.conan_remote
+def test_git_sources_as_a_downstream_artifact(conan_server: LocalServer, tmp_path: Path) -> None:
+    env = Sandbox(conan_server, tmp_path / "registry")
+    _publish_tools(env, tmp_path)
+    project = git_repository(
+        tmp_path / "scripts",
+        {
+            "build.tcl": "set name scripts",
+            "conanfile.py": """from tests.test_stage_runtime import PUBLISHED_SOURCES, Document
+from vectra.api.recipes import StageRecipe
+
+class Recipe(StageRecipe):
+    component = "tools"
+    component_recipe = Document
+    definition = PUBLISHED_SOURCES
+    upstream = {Document.primary_stage: "1.0"}
+""",
+        },
+    )
+    git_upstream(project, tmp_path / "scripts.git")
+    recipe = locked_recipe(env.catalog, project / "conanfile.py", commit=True)
+    context = env.catalog.context(recipe, expected=StageContext)
+    release = context.publish(StageResult({}))
+    assert release.has_source and release.binary_ref
+    _read_pinned_git_result(env.new_catalog(), tmp_path, release)
+    _read_git_upstream(env.new_catalog(), tmp_path, release)
+    _check_locked_sources_in_workspace(env.new_catalog(), tmp_path, release)
+
+
+def _check_locked_sources_in_workspace(client: Catalog, root: Path, release: Record) -> None:
+    workspace = Workspace(client, root / "editable/conanws.yml")
+    workspace.add(root / "scripts")
+    (root / "scripts/build.tcl").write_text("unpublished changes")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.chdir(workspace.path.parent)
+        recipe = client.read_recipe(root / "consumer/conanfile.py")
+        scripts = client.context(recipe).components["tools"].result(PUBLISHED_SOURCES)
+        _check_scripts(scripts, release)
+
+
+def _check_scripts(package: PublishedSources, release: Record) -> None:
+    assert package.ref == release.ref
+    assert package.sources and (package.sources / "build.tcl").read_text() == "set name scripts"
+
+
+def _read_pinned_git_result(client: Catalog, root: Path, release: Record) -> None:
+    path = root / "consumer/conanfile.py"
+    path.parent.mkdir()
+    path.write_text("""from tests.test_stage_runtime import PUBLISHED_SOURCES
+from vectra.api.recipes import ComponentRecipe
+
+class Consumer(ComponentRecipe):
+    name = "consumer"
+    version = "1.0"
+    requires_packages = ("tools/1.0",)
+    component_results = {"tools": {PUBLISHED_SOURCES: "latest"}}
+""")
+    recipe = locked_recipe(client, path)
+    assert isinstance(recipe, ComponentRecipe)
+    with trace_operations() as trace:
+        recipe.lock_components(client)
+    assert not trace.source_clones
+    context = client.context(recipe)
+    package = context.components["tools"].result(PUBLISHED_SOURCES)
+    _check_scripts(package, release)
+    assert context.components.all(PublishedSources) == (package,)
+    assert release.binary_ref
+    wrong = release.binary_ref.partition(":")[0] + ":abc#def"
+    with pytest.raises(Conflict, match="differs from the locked result"):
+        client.get(wrong, with_sources=True)
+
+
+def _read_git_upstream(client: Catalog, root: Path, release: Record) -> None:
+    path = root / "check/conanfile.py"
+    path.parent.mkdir()
+    path.write_text("""
+from tests.test_stage_runtime import Document, PUBLISHED_SOURCES, PublishedSources
+from vectra.api.recipes import StageRecipe
+from vectra.api.runtime import Stage, StageContext
+
+class Check(StageRecipe):
+    component = "tools"
+    component_recipe = Document
+    definition = Stage("check", PublishedSources, StageContext, inputs=(PublishedSources,))
+    upstream = {PUBLISHED_SOURCES: "1.0"}
+""")
+    context = client.context(locked_recipe(client, path), expected=StageContext)
+    _check_scripts(context.upstream[PUBLISHED_SOURCES], release)

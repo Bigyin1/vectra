@@ -497,8 +497,8 @@ def test_external_result_verifies_binary_identity_without_fetching_archive(env: 
     assert result.files == {"gds": layout}
     assert result.binary_ref is not None
     assert env.catalog.get(result.binary_ref).files == result.files
-    with pytest.raises(InvalidPackage, match="recipe reference"):
-        env.catalog.get(result.binary_ref, with_sources=True)
+    optional = env.catalog.get(result.binary_ref, with_sources=True)
+    assert optional.source is None and optional.binary_ref == result.binary_ref
     assert trace.package_downloads == 0
 
 

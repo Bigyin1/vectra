@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from vectra.api.errors import InvalidPackage
-from vectra.api.package import Package
+from vectra.api.package import GitSources, Package
 from vectra.api.records import Record
 from vectra_rtl._internal.model import BuildContext, RtlMetadata, SourceList
 from vectra_rtl.sources import _DEFAULT_CONTEXT, _prepared_sources
@@ -24,7 +24,7 @@ class RtlPackage(Package):
     """
 
     schema_version = "1.0"
-    with_sources = True
+    source = GitSources(optional=True)
 
     def __init__(self, record: Record) -> None:
         from vectra_rtl._internal.metadata import has_rtl_inputs, read_rtl_metadata, rtl_kind_of

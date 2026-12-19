@@ -52,15 +52,24 @@ class StoredPackage:
         if workspace.editable(self._client, str(self.ref)) is not None:
             resolved = Graph(self._catalog, self.ref)
             return resolved.get((self.ref,), with_sources=with_sources)[0]
-        recipe = self.recipe()
+        return self.install(self.recipe(), with_sources=with_sources)
+
+    def install(
+        self, recipe: StoredRecipe, *, with_sources: bool, binary: str | None = None
+    ) -> Record:
+        """Check the exact binary before exposing a requested Git checkout."""
         fetch_source = with_sources and recipe.has_source
         if not recipe.record._metadata.files and not fetch_source:
             return recipe.record._with_contents()
         installed = ResolvedConanGraph(
-            self._client.install((recipe.reference,), {recipe.reference: fetch_source})
+            self._client.install(
+                (recipe.reference,), {recipe.reference: fetch_source}, pinned=binary is not None
+            )
         )
         if recipe.reference in installed.editable_references:
             raise Conflict("Workspace changed; resolve the project again")
+        if binary and installed.binary_reference(recipe.record.ref) != binary:
+            raise Conflict(f"Installed binary differs from the locked result {binary}")
         return recipe.installed(installed.package(recipe.record.ref), with_sources=fetch_source)
 
     def result(self, primary_ref: Ref) -> Record:

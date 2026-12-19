@@ -37,7 +37,9 @@ class Vectors(ComponentRecipe):
 All recipes inherit this base. Use it directly for standalone resources.
 Map published names to source paths in `artifacts`. List names that refer
 to shared storage in `external_names`. Set `payload` for JSON metadata and
-`track_sources` to record a Git checkout. `lockfile` points to `conan.lock`.
+`track_sources` to record Git coordinates for development on any stage.
+The [typed result](runtime.md#package) controls what a tool receives.
+`lockfile` points to `conan.lock`.
 
 `dependency_packages(catalog)` resolves direct inputs and returns a mapping
 from declared `Ref` to fetched `Record`. For typed access in a tool use

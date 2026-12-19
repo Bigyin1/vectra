@@ -7,7 +7,6 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, TypeVar, cast, overload
 
 from ..errors import InvalidPackage
-from ..package import Package
 from ..records import Record
 from .definition import InputPackage, Stage
 
@@ -60,11 +59,12 @@ class Component:
 
     def _load(self, stage: Stage) -> InputPackage:
         if stage is getattr(self._recipe, "primary_stage", None):
-            primary: InputPackage = stage._load_primary(self._context.graph, self.ref)
+            primary: InputPackage = stage._load(self._context.graph, self.ref)
             return primary
         name = self.ref.package_name
         pins = self._context._pins(name)
-        package = stage._wrap(pins.result(self._context.catalog, stage.name))
+        record = pins.result(self._context.catalog, stage.name, with_sources=stage._with_sources)
+        package = stage._wrap(record)
         self._context._selected_stages[name] = pins
         return package
 
@@ -108,10 +108,8 @@ class Components(Mapping[str, Component]):
                 if stage is None:
                     continue
                 matches[component.ref, stage.name] = (component, stage)
-                if (
-                    issubclass(stage.result, Package)
-                    and stage.result.with_sources
-                    and stage is getattr(component._recipe, "primary_stage", None)
+                if stage._with_sources and stage is getattr(
+                    component._recipe, "primary_stage", None
                 ):
                     sources.append(component.ref)
         if sources:

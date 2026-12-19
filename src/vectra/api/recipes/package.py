@@ -56,10 +56,18 @@ class PackageRecipe(ConanHooks):
         return {name: directory / path for name, path in self._artifact_paths().items()}
 
     def _publication_input(self, payload: JSON = None) -> PackageInput:
+        from .component import ComponentRecipe
+        from .stage import StageRecipe
+
+        include_git = self.track_sources
+        if isinstance(self, StageRecipe):
+            include_git |= self.definition._requires_sources
+        elif isinstance(self, ComponentRecipe) and hasattr(self, "primary_stage"):
+            include_git |= self.primary_stage._requires_sources
         return PackageInput(
             self._package_ref,
             self._package_payload(payload),
-            source=Path(self.recipe_folder) if self.track_sources else None,
+            source=Path(self.recipe_folder) if include_git else None,
             files=self._declared_files(),
             external_names=self.external_names,
         )

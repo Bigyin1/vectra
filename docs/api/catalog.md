@@ -31,7 +31,7 @@ remote name to select a registry. See [Conan profiles](../cli.md#selecting-conan
 | `resolve(project, *, lockfile=None)` | Returns a reusable `Graph`. A working recipe uses its own lockfile. A reference accepts a consumer lockfile. |
 | `info(ref)` | Returns a metadata-only `Record`. A version-only primary reference selects the latest available revision. |
 | `get(ref)` | Fetches package files. Accepts a `Ref`, a recipe reference string or a full binary reference string. |
-| `get(ref, with_sources=True)` | Also obtains the declared Git checkout. Pass a recipe reference for this operation. |
+| `get(ref, with_sources=True)` | Also obtains the declared Git checkout when available. With a binary reference, the installed package must match the exact pin. |
 | `get_result(primary_ref, result_ref)` | Retrieves a named result after checking its relationship to an exact primary revision. Both arguments are `Ref` objects. |
 
 ## Ref

@@ -987,6 +987,11 @@ def _check_backend_dependencies(reader: Catalog, refs: dict[str, Ref]) -> None:
 
 
 def _check_stage_checkouts(reader: Catalog, root: Path, refs: dict[str, Ref]) -> None:
+    record = reader.get(refs["synth"], with_sources=True)
+    assert record.source and record.source.is_dir()
+    netlist = import_module("vectra_stub_flow.be.packages").NetlistPackage(record)
+    assert not hasattr(netlist, "sources") and netlist.netlist.is_file()
+
     workspace = Workspace(reader, root / "workspace/conanws.yml")
     synth = workspace.open(refs["synth"])
     route = workspace.open(refs["pnr-with-scan"])

@@ -109,14 +109,14 @@ class StagePins(_Snapshot):
         for binary in self.stages.values():
             require_binary(catalog._client, binary)
 
-    def result(self, catalog: Catalog, stage: str) -> Record:
+    def result(self, catalog: Catalog, stage: str, *, with_sources: bool = False) -> Record:
         """Fetch just one selected binary, bypassing editable substitutions."""
         if stage not in self.stages:
             raise InvalidPackage(
                 f"Missing stage {stage} for {self.primary}. "
                 "Check component_results or run stage-lock --update"
             )
-        return catalog.get(self.stages[stage])
+        return catalog.get(self.stages[stage], with_sources=with_sources)
 
 
 def merge_selections(

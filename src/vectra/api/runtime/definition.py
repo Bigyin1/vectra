@@ -83,16 +83,25 @@ class Stage(Generic[ResultT_co]):
         ):
             self.result.check_schema(package._record)
 
-    def _load_primary(self, graph: Graph, ref: Ref) -> InputPackage:
-        """Materialize the same primary for a component lookup and a direct input."""
-        info = graph.info(ref)
-        if not info.is_primary:
+    @property
+    def _requires_sources(self) -> bool:
+        return issubclass(self.result, Package) and self.result._source_policy == "required"
+
+    @property
+    def _with_sources(self) -> bool:
+        return issubclass(self.result, Package) and self.result._source_policy != "none"
+
+    def _load(self, graph: Graph, ref: Ref) -> InputPackage:
+        """Read a direct input or component primary under the result's source policy."""
+        if self._with_sources and graph.info(ref).has_source:
+            record = graph.get((ref,), with_sources=True)[0]
+        else:
+            record = graph.artifact(ref)
+        if issubclass(self.result, StagePackage):
+            return self._wrap(record)
+        if not record.is_primary:
             raise InvalidPackage(f"Expected primary input for {self.name}, got {ref}")
-        if not issubclass(self.result, Package):
-            return graph.artifact(ref)
-        if self.result.with_sources and info.has_source:
-            return self.result(graph.get((ref,), with_sources=True)[0])
-        return self.result(graph.artifact(ref))
+        return self.result(record) if issubclass(self.result, Package) else record
 
     def _wrap(self, record: Record) -> StagePackage:
         """Check the concrete producer identity before checking its schema."""

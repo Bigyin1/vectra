@@ -7,7 +7,7 @@ from contextlib import ExitStack
 from functools import cache
 from itertools import pairwise
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 from conan.api.conan_api import ConanAPI  # type: ignore[import-untyped]
 from conan.api.output import LEVEL_STATUS, ConanOutput  # type: ignore[import-untyped]
@@ -67,7 +67,7 @@ class ConanCommands:
     def source_args(self) -> tuple[str, ...]:
         return ("--remote", self.remote) if self.remote else ("--no-remote",)
 
-    def run(self, *arguments: str, workspace: Path | None = None) -> object:
+    def run(self, *arguments: str, workspace: Path | Literal[False] | None = None) -> object:
         """Run a command without spawning Conan or changing environment/cwd."""
         try:
             return self._execute(arguments, workspace=workspace)
@@ -119,17 +119,23 @@ class ConanCommands:
     def _core_config(self) -> tuple[str, str]:
         return "core:non_interactive=True", f"core.net.http:timeout={self.timeout}"
 
-    def api(self, workspace: Path | None = None, *, configure: bool = False) -> NativeAPI:
+    def api(
+        self, workspace: Path | Literal[False] | None = None, *, configure: bool = False
+    ) -> NativeAPI:
         conan = ConanAPI(cache_folder=str(self.home))
         if configure:
             conan._api_helpers.set_core_confs(self._core_config)
-        if workspace is not None:
+        if workspace is False:
+            conan.workspace.enable(False)
+        elif workspace is not None:
             # Conan 2.35 discovers workspaces only from cwd; bind an explicit path here.
             conan.workspace._folder = str(workspace)
             conan.workspace._ws = _load_workspace(str(workspace), conan)
         return cast(NativeAPI, conan)
 
-    def _execute(self, arguments: tuple[str, ...], *, workspace: Path | None = None) -> object:
+    def _execute(
+        self, arguments: tuple[str, ...], *, workspace: Path | Literal[False] | None = None
+    ) -> object:
         with conan_output() as verbosity, ExitStack() as cleanup:
             conan = self.api(workspace)
             if arguments[:2] == ("graph", "info") and conan.workspace._folder is not None:

@@ -129,11 +129,10 @@ class StageContext(RecipeContext):
 
 def _load(recipe: StageRecipe, graph: Graph, stage: Stage) -> InputPackage:
     ref = recipe.upstream_refs[stage.name]
-    if not issubclass(stage.result, StagePackage):
-        primary = recipe.component_recipe.primary_stage._load_primary(graph, ref)
-        stage._check_reader(primary)
-        return primary
-    package = stage._wrap(graph.artifact(ref))
-    if recipe.definition.check_input:
+    primary = recipe.component_recipe.primary_stage
+    producer = primary if stage.name == primary.name else stage
+    package: InputPackage = producer._load(graph, ref)
+    stage._check_reader(package)
+    if isinstance(package, StagePackage) and recipe.definition.check_input:
         recipe.definition.check_input(package)
     return package

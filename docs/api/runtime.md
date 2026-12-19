@@ -122,10 +122,38 @@ to reuse this graph.
 ## Package
 
 Subclass `vectra.api.runtime.Package` for a typed primary. Declare
-`schema_version` and set `with_sources = True` when the wrapper requires a
-checkout. Use `ref`, `payload`, `files`, `source` and `file(name)` to read the package.
-The [version rules](../advanced/stages.md#version-a-result) also apply to
-downstream results.
+`schema_version`. Use `ref`, `payload`, `files` and `file(name)` to read the
+published result. The [version rules](../advanced/stages.md#version-a-result)
+also apply to downstream results.
+
+## GitSources
+
+Declare a checkout as a field on any primary or downstream result class.
+
+```python
+from vectra.api.runtime import GitSources, StagePackage
+
+
+class Scripts(StagePackage):
+    schema_version = "1.0"
+    sources = GitSources()
+```
+
+Publication records the Git URL and exact commit. No separate recipe flag
+is needed. Consumers read the repository root from `scripts.sources`.
+The Git server must retain that commit. The checkout is fetched when the
+typed result is requested through `upstream` or `components`. Creating
+`components.lock` only reads metadata and checks binary availability.
+
+`GitSources(optional=True)` exposes a checkout when one is tracked and
+returns `None` otherwise. The RTL add-on uses this form for `rtl.source`
+because a project can also supply generated files in its package.
+`rtl.sources(...)` builds the compiler inputs.
+
+Any stage recipe can set `track_sources = True` to record Git coordinates
+for development. This alone adds no field to its result. Developers can
+open the stage with `workspace.open(ref)` or explicitly inspect the raw
+record using `catalog.get(ref, with_sources=True)`.
 
 ## StagePackage
 
