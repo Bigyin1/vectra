@@ -16,19 +16,19 @@ package types it needs and reads the relevant files through their properties.
 from vectra_stub_flow.be.packages import BackendResultPackage, NetlistPackage
 from vectra_stub_flow.packages import CompiledMemoryPackage
 
-soc_netlist = context.upstream_package(NetlistPackage).netlist
+soc_netlist = context.input(NetlistPackage).netlist
 layouts = context.dependencies(BackendResultPackage, CompiledMemoryPackage)
 liberty = [package.liberty for package in layouts]
 lef = [package.lef for package in layouts]
 gds = [package.gds for package in layouts]
 ```
 
-- `upstream_package` reads a direct predecessor named in the current
+- `input` reads a direct predecessor named in the current
   recipe's `upstream`. Here it returns the SoC's own synthesis result.
 - `dependencies` returns matching packages in component order. Here it
   returns the CPU PnR result and the two SRAM primaries. All three expose
-  the same layout properties. The CPU result also exposes `routed_netlist`
-  and `atpg_simulation_data`.
+  the same layout properties. Both CPU variants expose `routed_netlist`.
+  Only `BackendResultPackageWithScan` adds `atpg_simulation_data`.
 
 The [stub stages](../../examples/stub-flow/src/vectra_stub_flow/be/stages.py)
 share these lookups through [`PhysicalInputs`](../../examples/stub-flow/src/vectra_stub_flow/components/physical.py).

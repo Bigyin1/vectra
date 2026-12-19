@@ -22,6 +22,7 @@ from .lookup import StoredPackage
 if TYPE_CHECKING:
     from ...api.catalog import Catalog
     from ...api.records import Record
+    from ...api.runtime import Stage
 
 log = logging.getLogger(__name__)
 
@@ -51,6 +52,7 @@ class StageResolver:
         )
         self.history = _StageHistory(request, self.root)
         self._cache: dict[Ref, StagePins] = {}
+        self._records: dict[Ref, Record] = {}
 
     def _read(self, name: str, ref: Ref, *, pinned: str | None = None) -> StagePins:
         if ref in self._cache:
@@ -63,6 +65,7 @@ class StageResolver:
         with _unique_release():
             binary = pinned or package.binary(recipe)
         result = history.with_stage(name, binary)
+        self._records[record.ref] = record
         self._cache[ref] = result
         self._cache[record.ref] = result
         return result
@@ -122,7 +125,7 @@ class StageResolver:
             raise Conflict(f"{stage} bypasses required stages: {sorted(missing)}")
 
     def _candidate(
-        self, ref: Ref, fixed: StagePins | None = None
+        self, ref: Ref, fixed: StagePins | None = None, consumer: Stage | None = None
     ) -> tuple[Ref, StagePins | None, str]:
         try:
             candidate = self._read(self.stage, ref)
@@ -130,6 +133,8 @@ class StageResolver:
             self._check_branch(self.stage, candidate, previous)
             choice = previous.merge(candidate)
             self._validate_constraints(choice, partial=True)
+            if consumer is not None:
+                self._check_input(consumer, self.stage, candidate.stages[self.stage])
         except Conflict as error:
             log.debug("Skipping %s: %s", ref, error)
             return ref, None, str(error)
@@ -140,26 +145,38 @@ class StageResolver:
         return map(self._candidate, self.versions)
 
     def resolve(self, lock: StagePins | LockedStages | None) -> StagePins:
-        if isinstance(lock, LockedStages):
-            if self.request.constraints.keys() - lock.stages.keys():
-                raise Conflict(f"Missing expected stages in components.lock for {lock.primary}")
-            return self._locked(lock.require(self.stage), partial=True)
         if lock is not None:
-            return self._locked(lock)
+            return self._resolve_locked(lock)
         pins = self._constraints
-        if self.stage in pins.stages:
-            return pins
-        choice = self._latest(pins)
+        choice = pins if self.stage in pins.stages else self._latest(pins)
         if choice is not None:
+            self.request.check_selection(choice.stages.keys())
             return choice
         raise NotFound(
             f"No compatible {self.stage} for {self.request.primary} "
             f"(package ID {self.request.package_id}, constraints {dict(self.request.constraints)})"
         )
 
-    def _latest(self, pins: StagePins) -> StagePins | None:
+    def _resolve_locked(self, lock: StagePins | LockedStages) -> StagePins:
+        self.request.check_selection(lock.stages.keys())
+        if isinstance(lock, StagePins):
+            return self._locked(lock)
+        if self.request.constraints.keys() - lock.stages.keys():
+            raise Conflict(f"Missing expected stages in components.lock for {lock.primary}")
+        return self._locked(lock.require(self.stage), partial=True)
+
+    def _check_input(self, consumer: Stage, name: str, binary: str) -> None:
+        """Check prospective edges only while assembling an unfinished handoff."""
+        if consumer.check_input is None:
+            return
+        producer = self.request.definitions[name]
+        ref = stage_ref(binary)
+        record = self._records.get(ref) or StoredPackage(self.catalog, ref).recipe().record
+        consumer.check_input(producer.wrap(record))
+
+    def _latest(self, pins: StagePins, *, consumer: Stage | None = None) -> StagePins | None:
         for _, group in groupby(self.versions, key=_version):
-            choices = (self._candidate(ref, pins) for ref in group)
+            choices = (self._candidate(ref, pins, consumer) for ref in group)
             matches = [choice for _, choice, _ in choices if choice is not None]
             if len(matches) > 1:
                 versions = [item.stages[self.stage] for item in matches]
@@ -181,6 +198,7 @@ class StageResolver:
     def freeze(self, locked: LockedStages | None, *, update: bool) -> LockedStages:
         pins = self.root
         if locked is not None:
+            self.request.check_selection(locked.stages.keys())
             if set(locked.stages) != set(self.request.snapshot_names(locked.pins())):
                 raise Conflict(f"Stage set changed for {locked.primary}. Run stage-lock --refresh")
             pins = self._locked(locked.pins(), partial=True)
@@ -190,11 +208,9 @@ class StageResolver:
         pins = self._fill(pins)
         for name in pins.stages.keys() - previous.keys():
             require_binary(self.catalog._client, pins.stages[name])
-        return LockedStages(
-            primary=pins.primary,
-            package_id=pins.package_id,
-            stages={name: pins.stages.get(name) for name in self.request.snapshot_names(pins)},
-        )
+        stages = {name: pins.stages.get(name) for name in self.request.snapshot_names(pins)}
+        self.request.check_selection(stages.keys())
+        return LockedStages(primary=pins.primary, package_id=pins.package_id, stages=stages)
 
     def _fill(self, pins: StagePins) -> StagePins:
         # Exact constraints take priority, then prefer the final result and
@@ -204,6 +220,13 @@ class StageResolver:
                 ref = Ref(f"{self.request.packages[name]}/{version}")
                 if list_packages(self.catalog._client, f"{ref}#*"):
                     pins = self._merge_constraint(name, ref, pins)
+        pins = self._fill_missing(pins)
+        self._validate_constraints(pins, partial=True)
+        return pins
+
+    def _fill_missing(self, pins: StagePins) -> StagePins:
+        final = self.request.definitions.get(self.stage)
+        parents = self.request.graph.get(self.stage, ())
         for name in dict.fromkeys((self.stage, *reversed(self.request.targets))):
             if (
                 name in pins.stages
@@ -216,9 +239,17 @@ class StageResolver:
                 if name == self.stage
                 else self.catalog._stage_resolver(replace(self.request, final_stage=name))
             )
-            pins = view._latest(pins) or pins
-        self._validate_constraints(pins, partial=True)
+            pins = view._latest(pins, consumer=final if name in parents else None) or pins
+            self._records.update(view._records)
+        if final and self.stage not in pins.stages:
+            self._check_partial_inputs(final, pins)
         return pins
+
+    def _check_partial_inputs(self, final: Stage, pins: StagePins) -> None:
+        # A constraint or another input's history may already have pinned a parent.
+        for name in self.request.graph[self.stage]:
+            if name in pins.stages:
+                self._check_input(final, name, pins.stages[name])
 
 
 @dataclass(frozen=True)

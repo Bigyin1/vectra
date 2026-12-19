@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, KeysView, Mapping
+from collections.abc import Iterator, KeysView, Mapping, Set
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from functools import cached_property
@@ -12,25 +12,37 @@ from typing import TYPE_CHECKING
 from typing_extensions import Self
 
 from ..._internal.packages.references import Ref
-from ..errors import InvalidPackage
+from ..errors import Conflict, InvalidPackage
 from .lock import LockedStages, StagePins
 
 if TYPE_CHECKING:
     from ..catalog import Catalog
     from ..recipes import ComponentRecipe
     from ..records import Record
+    from ..runtime import Stage
 
 
 InputGroups = tuple[tuple[str, ...], ...]
 
 
-def stage_key(name: str) -> str:
+def stage_key(name: str | Stage) -> str:
     """Use a string enum's value also on Python 3.10."""
+    if not isinstance(name, str):
+        from ..runtime import Stage
+
+        if not isinstance(name, Stage):
+            raise InvalidPackage(f"Expected a stage or stage name, got {name!r}")
+        return name.name
     return str(name.value) if isinstance(name, Enum) else name
 
 
-def validate_inputs(stage: str, groups: InputGroups, actual: KeysView[str]) -> None:
-    if len(actual) != len(groups) or any(len(actual & set(group)) != 1 for group in groups):
+def validate_inputs(stage: str, groups: InputGroups, actual: Set[str]) -> None:
+    matched = [actual & set(group) for group in groups]
+    if (
+        len(actual) != len(groups)
+        or any(len(group) != 1 for group in matched)
+        or {name for group in matched for name in group} != actual
+    ):
         expected = tuple(" or ".join(group) for group in groups)
         raise InvalidPackage(
             f"Stage {stage!r} requires upstream stages {expected}, got {tuple(actual)}"
@@ -65,6 +77,9 @@ class ComponentStages:
     constraints: Mapping[str, str] = field(default_factory=dict)
     graph: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
+    definitions: Mapping[str, Stage] = field(default_factory=dict, repr=False)
+    finals: frozenset[str] = frozenset()
+
     @classmethod
     def from_recipe(
         cls,
@@ -72,31 +87,56 @@ class ComponentStages:
         ref: Ref,
         package_id: str,
         constraints: Mapping[str, str],
+        *,
+        final: str | Stage | None = None,
     ) -> Self:
-        """Derive package names and permitted direct inputs from a primary recipe."""
-        stages = recipe.stage_recipes()
-        if not stages:
-            raise InvalidPackage(f"Missing stage recipes for {ref}")
-        names = {stage_key(item.stage): item for item in stages}
-        primary = stage_key(stages[0].primary_stage)
-        if len(names) != len(stages) or primary in names:
-            raise InvalidPackage(f"Duplicate stage for {ref}")
-        inputs = {}
-        packages = {}
-        for key, stage in names.items():
-            if not stage.inputs or stage.primary_stage != primary:
-                raise InvalidPackage(f"Inconsistent primary or missing inputs for {key} of {ref}")
-            groups = stage.input_types()
-            inputs[key] = tuple(tuple(group) for group in groups)
-            packages[key] = stage.package_name(ref.package_name, key)
+        """Build the possible graph. Only project recipes choose actual edges."""
+        stages = recipe.producers()
+        primary = recipe.primary_stage.name
+        definitions = {s.name: s for s in recipe.stages}
+        finals = {s.name for s in recipe.final_stages}
+        if len(finals) == 1 and final is None:
+            final = next(iter(finals))
+        if final is None or stage_key(final) not in finals:
+            raise InvalidPackage(
+                f"Set dependency_finals for {ref.package_name} to one of {sorted(finals)}"
+            )
+        selected = stage_key(final)
+        if other := (constraints.keys() & finals) - {selected}:
+            raise InvalidPackage(f"{selected} conflicts with constraints for {sorted(other)}")
+        inputs = {s.name: s.providers(stages) for s in recipe.stages}
         return cls(
             ref,
             package_id,
-            stage_key(recipe.final_stage),
-            packages,
+            selected,
+            {key: recipe.package_name(ref.package_name, key) for key in definitions},
             constraints,
             graph=_RecipeGraph(inputs, primary),
+            definitions=definitions,
+            finals=frozenset(finals),
         )
+
+    def producer(self, kind: type, pins: StagePins) -> Stage:
+        """Prefer the selected final, then look for one compatible intermediate."""
+        choices = [s for s in self.definitions.values() if issubclass(s.result, kind)]
+        matches = [s for s in choices if s.name in pins.stages]
+        for stage in matches:
+            if stage.name == self.final_stage:
+                return stage
+        if not matches:
+            names = " or ".join(s.name for s in choices)
+            raise InvalidPackage(f"Missing stage {names} for {self.primary}")
+        if len(matches) != 1:
+            raise InvalidPackage(f"Ambiguous {kind.__name__} in selected stages of {self.primary}")
+        return matches[0]
+
+    def check_selection(self, names: KeysView[str]) -> None:
+        """A missing final still has a named null entry in the lock."""
+        if self.final_stage in self.finals and names & self.finals != {self.final_stage}:
+            raise Conflict(
+                f"Expected {self.final_stage} for {self.primary}. "
+                f"Run stage-lock --refresh --component {self.primary.package_name}"
+            )
 
     @property
     def inputs(self) -> Mapping[str, InputGroups]:
@@ -168,7 +208,12 @@ class ComponentStages:
                 raise InvalidPackage(f"Invalid stage package {package} for {self.primary}")
 
     def _check_constraints(self) -> None:
-        unknown = {self.final_stage, *self.constraints, *self.ancestors} - self.packages.keys()
+        unknown = {
+            self.final_stage,
+            *self.finals,
+            *self.constraints,
+            *self.ancestors,
+        } - self.packages.keys()
         if unknown:
             raise InvalidPackage(f"Unknown stages for {self.primary}: {sorted(unknown)}")
         for stage, version in self.constraints.items():

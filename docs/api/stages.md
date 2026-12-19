@@ -54,9 +54,10 @@ Use either update or refresh in one call. See [partial snapshots](../advanced/se
 
 ## ComponentStages
 
-`ComponentStages.from_recipe(recipe, ref, package_id, constraints)` takes
+`ComponentStages.from_recipe(recipe, ref, package_id, constraints, *, final=None)` takes
 a primary recipe **class**, its exact `Ref`, a Conan package ID and a map
-of stage keys to required versions. It derives the graph from the flow's
+of stage keys to required versions. Pass `final` when the component offers
+several handoffs. It derives the graph from the flow's
 [recipe declarations](recipes.md#stagerecipe).
 
 Flows with an external graph can construct

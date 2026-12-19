@@ -1,10 +1,10 @@
 from vectra_stub_flow import HardMacro
 
 
-class Recipe(HardMacro.RouteRecipe):
+class Recipe(HardMacro.PnRWithScanRecipe):
     component = "demo-soc"
     upstream = {
-        HardMacro.Stage.SYNTH: "1.0",
-        HardMacro.Stage.SCAN_TCL: "1.0",
+        HardMacro.Synthesis: "1.0",
+        HardMacro.ScanTcl: "1.0",
     }
     requires_packages = ("backend-scripts/1.0",)

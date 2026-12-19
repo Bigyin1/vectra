@@ -1,53 +1,44 @@
-"""Primary and downstream Conan recipes for a hard macro."""
+"""Compose team-owned stages and bind them to Conan recipes."""
 
-from vectra.api.recipes import RtlRecipe, StageRecipe, one_of
+from vectra.api.recipes import RtlRecipe, StageRecipe
 from vectra.api.records import ComponentKind
 
-from ..be.packages import BackendResultPackage, NetlistPackage
-from ..dft.packages import DftRtlPackage, DftSimulationPackage, ScanTclPackage
-from .stages import Stage
+from ..be.stages import PnR, PnRWithScan, Synthesis
+from ..dft.stages import DftInsertion, DftSimulation, ScanTcl
+from ..rtl.stages import RTL
 
 
 class PrimaryRecipe(RtlRecipe):
     component_kind = ComponentKind.HARD_MACRO
-    final_stage = Stage.ROUTE
-
-    @classmethod
-    def stage_recipes(cls) -> tuple[type[StageRecipe], ...]:
-        return (
-            DftInsertionRecipe,
-            SynthesisRecipe,
-            ScanTclRecipe,
-            RouteRecipe,
-            DftSimulationRecipe,
-        )
+    primary_stage = RTL
+    stages = (DftInsertion, Synthesis, ScanTcl, PnR, PnRWithScan, DftSimulation)
+    final_stages = (PnR, PnRWithScan)
 
 
 class ToolRecipe(StageRecipe):
-    primary_stage = Stage.RTL
+    component_recipe = PrimaryRecipe
     track_sources = True
 
 
 class DftInsertionRecipe(ToolRecipe):
-    inputs = (PrimaryRecipe,)
-    result = DftRtlPackage
+    definition = DftInsertion
 
 
 class SynthesisRecipe(ToolRecipe):
-    inputs = (one_of(PrimaryRecipe, DftInsertionRecipe),)
-    result = NetlistPackage
+    definition = Synthesis
 
 
 class ScanTclRecipe(ToolRecipe):
-    inputs = (SynthesisRecipe,)
-    result = ScanTclPackage
+    definition = ScanTcl
 
 
-class RouteRecipe(ToolRecipe):
-    inputs = (SynthesisRecipe, ScanTclRecipe)
-    result = BackendResultPackage
+class PnRRecipe(ToolRecipe):
+    definition = PnR
+
+
+class PnRWithScanRecipe(ToolRecipe):
+    definition = PnRWithScan
 
 
 class DftSimulationRecipe(ToolRecipe):
-    inputs = (RouteRecipe,)
-    result = DftSimulationPackage
+    definition = DftSimulation

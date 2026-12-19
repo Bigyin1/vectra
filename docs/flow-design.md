@@ -10,7 +10,7 @@ Consider a synthesis stage that produces a netlist.
 
 1. Vectra resolves the recipe's dependencies. The [stage context](api/runtime.md#stagecontext)
    gives the tool access to RTL sources, libraries and synthesis scripts.
-2. The flow's [`run()` method](advanced/stages.md) selects the files, invokes
+2. The flow's [transformation function](advanced/stages.md) selects the files, invokes
    the synthesizer with the project's constraints and returns the netlist
    path under its declared output role.
 3. Vectra validates the output paths. If publication was requested, Vectra
@@ -37,16 +37,16 @@ For example, an FPGA flow can start from the same RTL as an ASIC flow,
 then synthesize for a target device, place and route the design and
 generate a bitstream.
 
-Declare the additional recipes in the primary's `stage_recipes()`. Each
-[stage recipe](api/recipes.md#stagerecipe) declares its accepted `inputs`,
-and the project selects versions in `upstream`. Keep `final_stage` set to
-the result consumers should select by default. A branch outside that
-result's [stage history](advanced/selection.md) can run and publish
-independently once its own inputs are available.
+List the available downstream stages in the primary recipe's `stages`.
+Each stage declares its input contracts. The project selects the providers
+and versions in [`upstream`](api/recipes.md#stagerecipe). The flow lists
+possible handoffs in `final_stages`. Consumers select one per dependency
+through `dependency_finals`. A branch outside the selected result's
+[history](advanced/selection.md) can run and publish independently.
 
 In the [stub flow](stub-flow.md#a-components-package-chain), DFT simulation
 consumes the routed netlist and ATPG data. It can publish a separate result
-while PnR remains the final stage. A consumer that also needs the simulation
+while PnRWithScan remains the selected final stage. A consumer that also needs the simulation
 result can [require its version explicitly](advanced/selection.md#choose-a-branch).
 
 ## Share stage inputs with development tools
@@ -58,7 +58,7 @@ check needs no separate stage recipe or output package.
 - At RTL, the [lint and simulation commands](../examples/stub-flow/src/vectra_stub_flow/rtl/checks.py)
   use `RtlContext`. Lint requests a module's sources and simulation requests
   testbench inputs. Each can select its own target.
-- For a downstream stage, call `MyStage.from_recipe(catalog, recipe)` to
+- For a downstream stage, call `stage.create_context(catalog, recipe)` to
   access the same upstream results, component dependencies and private
   packages available to `run()`. The [stub flow's input check](../examples/stub-flow/src/vectra_stub_flow/common/cli.py)
   uses this context to report the inputs without running the stage.
@@ -72,13 +72,13 @@ the earlier results it consumes and the packages its own code needs.
 | Input | Declare it in | Access it from a tool |
 | --- | --- | --- |
 | Another component shared across stages | Primary recipe's `requires_packages` | `context.dependencies(PackageType)` for a matching typed result |
-| An earlier result of the same component | Stage recipe's `upstream` | `context.upstream_package(PackageType)` |
+| An earlier result of the same component | Stage recipe's `upstream` | `context.input(PackageType)` |
 | A private dependency of the stage code, such as a Tcl script package | Stage recipe's `requires_packages` | `context.stage_dependencies` |
 
 In the stub flow, the [technology library](../examples/stub-flow/projects/techlib/conanfile.py)
 is a component. The [SoC primary](../examples/stub-flow/projects/soc/rtl/conanfile.py)
 declares it for the whole SoC. Both [synthesis](../examples/stub-flow/projects/soc/backend/synth/conanfile.py)
-and [PnR](../examples/stub-flow/projects/soc/backend/route/conanfile.py)
+and [PnR](../examples/stub-flow/projects/soc/backend/pnr-with-scan/conanfile.py)
 use the same [Tcl scripts](../examples/stub-flow/projects/backend-scripts/conanfile.py).
 Each recipe declares that package independently because private dependencies
 do not propagate through `upstream`.
@@ -103,11 +103,15 @@ classDiagram
     PackageRecipe : requires_packages
     PackageRecipe : publish()
     ComponentRecipe : stage_constraints
-    ComponentRecipe : stage_recipes()
+    ComponentRecipe : stages
+    ComponentRecipe : final_stages
+    ComponentRecipe : dependency_finals
     RtlRecipe : source_variables_hook()
-    StageRecipe : inputs
+    StageRecipe --> Stage : definition
+    Stage : inputs
     StageRecipe : upstream
-    StageRecipe : result
+    Stage : result
+    Stage : run()
 ```
 
 | Recipe base | Use |

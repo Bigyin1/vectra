@@ -1,76 +1,104 @@
-"""Stub stages for synthesis and physical implementation."""
+"""Synthesis and the two physical implementation handoffs."""
 
-from functools import cached_property
 from pathlib import Path
 
+from vectra.api.errors import Conflict
 from vectra.api.records import JSON
-from vectra.api.rtl import RtlTarget
-from vectra.api.runtime import OutputKind
+from vectra.api.runtime import OutputKind, Stage, StagePackage, StageResult
 
-from ..common.stage import StubStage
-from ..dft.packages import DftRtlPackage, ScanTclPackage
-from ..hard_macro import RouteRecipe, Stage, SynthesisRecipe
-from .packages import BackendOutput, NetlistPackage
+from ..common.stage import StubContext
+from ..dft.packages import ScanTclPackage
+from ..rtl.stages import SynthesizableRtl
+from .packages import (
+    BackendOutput,
+    BackendResultPackage,
+    BackendResultPackageWithScan,
+    NetlistPackage,
+    require_scan,
+)
 
 
-class SynthesisStage(StubStage):
-    """Synthesize original or DFT-ready RTL into a netlist."""
-
-    recipe = SynthesisRecipe
-
+class SynthesisContext(StubContext):
     def input_metadata(self) -> dict[str, JSON]:
         return self.physical.summary(self.physical.liberty, self.physical.lef)
 
-    @cached_property
-    def rtl(self) -> Path | tuple[Path, ...]:
-        if Stage.RTL in self.upstream:
-            return self.primary_sources(target=RtlTarget.SYNTH, exclude_macros=True).files
-        return self.upstream_package(DftRtlPackage).rtl
 
-    def run(self, directory: Path) -> dict[OutputKind, Path]:
-        outputs: dict[OutputKind, Path] = {
-            BackendOutput.NETLIST: directory / "synthesis" / "netlist.v"
-        }
-        return self.write_outputs(
-            outputs,
-            rtl=self.rtl,
-            liberty=self.physical.liberty,
-            lef=self.physical.lef,
-            backend_scripts=self.tcl_scripts,
-        )
+def synthesize(ctx: SynthesisContext, directory: Path) -> StageResult:
+    rtl = ctx.input(SynthesizableRtl)
+    sources = rtl.synthesis_sources(ctx)
+    outputs = ctx.write_outputs(
+        {BackendOutput.NETLIST: directory / "synthesis" / "netlist.v"},
+        rtl=sources.files,
+        include_dirs=sources.incdirs,
+        defines=sources.defines,
+        vlibs=sources.vlibs,
+        liberty=ctx.physical.liberty,
+        lef=ctx.physical.lef,
+        backend_scripts=ctx.tcl_scripts,
+    )
+    return StageResult(outputs, {"requires_scan_tcl": rtl.has_scan})
 
 
-class RouteStage(StubStage):
-    """Produce layout and a routed netlist from synthesis and scan Tcl."""
-
-    recipe = RouteRecipe
-
+class PnRContext(StubContext):
     def input_metadata(self) -> dict[str, JSON]:
         return self.physical.summary(self.physical.liberty, self.physical.lef, self.physical.gds)
 
-    @property
-    def netlist(self) -> Path:
-        return self.upstream_package(NetlistPackage).netlist
 
-    @property
-    def scan_tcl(self) -> Path:
-        return self.upstream_package(ScanTclPackage).scan_tcl
+def require_plain(package: StagePackage) -> None:
+    if isinstance(package, NetlistPackage) and package.requires_scan_tcl:
+        raise Conflict(f"{package.ref} has requires_scan_tcl=true. Use pnr-with-scan")
 
-    def run(self, directory: Path) -> dict[OutputKind, Path]:
-        component = self.primary_ref.package_name
-        outputs: dict[OutputKind, Path] = {
-            BackendOutput.GDS: directory / f"{component}.gds",
-            BackendOutput.LIBERTY: directory / f"{component}.lib",
-            BackendOutput.LEF: directory / f"{component}.lef",
-            BackendOutput.ROUTED_NETLIST: directory / "routed.v",
-            BackendOutput.ATPG_SIMULATION_DATA: directory / "atpg-sim-input.json",
-        }
-        return self.write_outputs(
-            outputs,
-            netlist=self.netlist,
-            scan_tcl=self.scan_tcl,
-            liberty=self.physical.liberty,
-            lef=self.physical.lef,
-            gds=self.physical.gds,
-            backend_scripts=self.tcl_scripts,
-        )
+
+def place_and_route(ctx: PnRContext, directory: Path) -> StageResult:
+    return _implement(ctx, directory, scan=None)
+
+
+def place_and_route_with_scan(ctx: PnRContext, directory: Path) -> StageResult:
+    return _implement(ctx, directory, scan=ctx.input(ScanTclPackage).scan_tcl)
+
+
+def _implement(ctx: PnRContext, directory: Path, *, scan: Path | None) -> StageResult:
+    component = ctx.primary_ref.package_name
+    outputs: dict[OutputKind, Path] = {
+        BackendOutput.GDS: directory / f"{component}.gds",
+        BackendOutput.LIBERTY: directory / f"{component}.lib",
+        BackendOutput.LEF: directory / f"{component}.lef",
+        BackendOutput.ROUTED_NETLIST: directory / "routed.v",
+    }
+    if scan is not None:
+        outputs[BackendOutput.ATPG_SIMULATION_DATA] = directory / "atpg-sim-input.json"
+    ctx.write_outputs(
+        outputs,
+        netlist=ctx.input(NetlistPackage).netlist,
+        liberty=ctx.physical.liberty,
+        lef=ctx.physical.lef,
+        gds=ctx.physical.gds,
+        backend_scripts=ctx.tcl_scripts,
+        **({"scan_tcl": scan} if scan is not None else {}),
+    )
+    return StageResult(outputs)
+
+
+Synthesis = Stage(
+    name="synth",
+    inputs=(SynthesizableRtl,),
+    context=SynthesisContext,
+    run=synthesize,
+    result=NetlistPackage,
+)
+PnR = Stage(
+    name="pnr",
+    inputs=(NetlistPackage,),
+    context=PnRContext,
+    run=place_and_route,
+    result=BackendResultPackage,
+    check_input=require_plain,
+)
+PnRWithScan = Stage(
+    name="pnr-with-scan",
+    inputs=(NetlistPackage, ScanTclPackage),
+    context=PnRContext,
+    run=place_and_route_with_scan,
+    result=BackendResultPackageWithScan,
+    check_input=require_scan,
+)

@@ -3,90 +3,71 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, TypeVar
 
 from ..._internal.publication.declarations import stage_references
 from ..._internal.publication.inputs import PackageInput
 from ..errors import InvalidPackage
 from ..records import JSON
 from ..stages.component import stage_key, validate_inputs
-from .component import ComponentRecipe
 from .package import PackageRecipe
 
 if TYPE_CHECKING:
-    from ..runtime import StagePackage
+    from ..runtime import Stage
+    from .component import ComponentRecipe
 
 
-@dataclass(frozen=True)
-class _Alternatives:
-    recipes: tuple[type[ComponentRecipe | StageRecipe], ...]
-
-
-def one_of(*recipes: type[ComponentRecipe | StageRecipe]) -> _Alternatives:
-    """Require exactly one of these upstream recipes."""
-    if not recipes or len(recipes) == 1:
-        raise InvalidPackage("one_of requires at least two input recipes")
-    return _Alternatives(recipes)
+Key = TypeVar("Key", bound="Stage | str")
 
 
 class StageRecipe(PackageRecipe):
-    """A flow binds a stage key and naming rule. Projects supply input versions."""
+    """Bind the flow definition to the project's explicit upstream versions."""
 
-    inputs: ClassVar[tuple[type[ComponentRecipe | StageRecipe] | _Alternatives, ...]] = ()
-    result: ClassVar[type[StagePackage]]
+    definition: ClassVar[Stage]
+    component_recipe: ClassVar[type[ComponentRecipe]]
     component: ClassVar[str] = ""
     stage: ClassVar[str] = ""
     schema_version: ClassVar[str | None] = None
     primary_stage: ClassVar[str] = "primary"
-    upstream: ClassVar[Mapping[str, str]] = {}
+    upstream: ClassVar[Mapping[Stage | str, str]] = {}
 
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
-        if hasattr(cls, "result"):
-            if "stage" in vars(cls) or "schema_version" in vars(cls):
-                raise InvalidPackage("Declare stage and schema_version on the result package only")
-            cls.stage = cls.result.stage
-            cls.schema_version = cls.result.schema_version
+        if not hasattr(cls, "definition"):
+            return
+        from ..runtime import StagePackage
+
+        if "stage" in vars(cls) or "schema_version" in vars(cls):
+            raise InvalidPackage(
+                "Declare identity on the stage and schema on the result package only"
+            )
+        if not issubclass(cls.definition.result, StagePackage):
+            raise InvalidPackage("A downstream result must be a StagePackage")
+        cls.stage = cls.definition.name
+        cls.schema_version = cls.definition.result.schema_version
+        cls.primary_stage = cls.component_recipe.primary_stage.name
 
     @classmethod
-    def input_types(cls) -> tuple[dict[str, type[ComponentRecipe | StageRecipe]], ...]:
-        """Map each required input slot to its permitted recipe types."""
-        groups = []
-        seen: set[str] = set()
-        for item in cls.inputs:
-            choices = item.recipes if isinstance(item, _Alternatives) else (item,)
-            group = {}
-            for recipe in choices:
-                name = stage_key(
-                    recipe.stage if issubclass(recipe, StageRecipe) else cls.primary_stage
-                )
-                if not name or name in seen:
-                    raise InvalidPackage(f"Duplicate or empty input {name!r} for {cls.stage}")
-                seen.add(name)
-                group[name] = recipe
-            groups.append(group)
-        return tuple(groups)
+    def bind_inputs(cls, upstream: Mapping[Key, object]) -> dict[str, Stage]:
+        """Check the supplied edges before any Conan dependency resolution."""
+        producers = cls.component_recipe.producers()
+        groups = cls.definition.providers(producers)
+        chosen = {stage_key(key) for key in upstream}
+        if len(chosen) != len(upstream):
+            raise InvalidPackage(f"Duplicate upstream for {cls.stage}")
+        validate_inputs(cls.stage, groups, chosen)
+        return {stage.name: stage for stage in producers if stage.name in chosen}
 
     @classmethod
-    def bind_inputs(
-        cls, upstream: Mapping[str, object]
-    ) -> dict[str, type[ComponentRecipe | StageRecipe]]:
-        """Match one declared recipe per slot to the project's selected inputs."""
-        groups = cls.input_types()
-        validate_inputs(
-            stage_key(cls.stage), tuple(tuple(group) for group in groups), upstream.keys()
-        )
-        return {key: recipe for group in groups for key, recipe in group.items() if key in upstream}
-
-    @staticmethod
-    def package_name(component: str, stage: str) -> str:
+    def package_name(cls, component: str, stage: str) -> str:
         """Override once per flow and use the same rule for result selection."""
+        if hasattr(cls, "component_recipe"):
+            return cls.component_recipe.package_name(component, stage)
         return component + "-" + stage
 
     def _prepare_recipe(self) -> None:
         super()._prepare_recipe()
-        if self.inputs:
+        if hasattr(self, "definition"):
             self.bind_inputs(self.upstream)
         self.name, self.version, self.upstream_refs = stage_references(self)
 

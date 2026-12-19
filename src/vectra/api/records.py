@@ -60,6 +60,7 @@ class Record:
         schema_version: str | None = None,
         component: str | None = None,
         stage_constraints: Mapping[str, Mapping[str, str]] | None = None,
+        dependency_finals: Mapping[str, str] | None = None,
         stage_lock: StageLock | None = None,
         lineage: StagePins | None = None,
         selected_stages: Mapping[str, StagePins] | None = None,
@@ -78,6 +79,7 @@ class Record:
         self.stage_constraints = frozendict(
             {name: frozendict(stages) for name, stages in (stage_constraints or {}).items()}
         )
+        self.dependency_finals = frozendict(dependency_finals or {})
         self.stage_lock = stage_lock
         self._lineage = lineage
         self._selected_stages = frozendict(selected_stages or {})
@@ -174,6 +176,7 @@ class Record:
             self.component,
             self.lineage,
             self.selected_stages,
+            self.dependency_finals,
             self.stage_constraints,
             self.stage_lock,
         ) == (
@@ -183,6 +186,7 @@ class Record:
             other.component,
             other.lineage,
             other.selected_stages,
+            other.dependency_finals,
             other.stage_constraints,
             other.stage_lock,
         )
@@ -245,7 +249,11 @@ class Record:
 
         result.update(
             stage_metadata(
-                self.lineage, self.selected_stages, self.stage_constraints, self.stage_lock
+                self.lineage,
+                self.selected_stages,
+                self.stage_constraints,
+                self.stage_lock,
+                finals=self.dependency_finals,
             )
         )
         if self._files is not None:

@@ -33,7 +33,7 @@ def is_rtl_model_package(record: Record) -> bool:
     if record.component_kind in (ComponentKind.TECHLIB, ComponentKind.COMPILED_MEMORY):
         return True
     return (
-        record.component_kind is ComponentKind.SOFT_IP
+        record.component_kind in (ComponentKind.SOFT_IP, ComponentKind.HARD_MACRO)
         and (record.is_editable or not record.has_source)
         and PACKAGED_SOURCES_MANIFEST in record.file_names
     )

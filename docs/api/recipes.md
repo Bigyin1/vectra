@@ -2,7 +2,7 @@
 
 [API reference](README.md) · [Choosing a recipe](../flow-design.md#choose-a-recipe) · [Tool contexts](runtime.md)
 
-Import the recipe bases and `one_of` from `vectra.api.recipes`. Define the
+Import the recipe bases from `vectra.api.recipes`. Define the
 flow's reusable types in Python. A project's `conanfile.py` subclasses a
 type and supplies the package coordinates and concrete dependencies.
 
@@ -22,9 +22,11 @@ class Vectors(ComponentRecipe):
 ```
 
 - `component_kind` is optional. `requires_packages` lists shared requirements.
-- `stage_recipes()` returns the available stage recipe classes. Set
-  `final_stage` to the key of the result consumers should select. Its empty
-  default keeps a primary-only dependency out of the stage plan.
+- `primary_stage` identifies the stage producing this package. List downstream
+  `Stage` objects in `stages` and the selectable handoffs in `final_stages`.
+  Primary-only components need no stage declarations.
+- `dependency_finals` maps dependency names to the chosen final stage
+  object or its name. A single available final is implicit.
 - `stage_constraints` maps dependency names to required stage versions.
   `stage_lockfile` is the path to `components.lock` beside the primary recipe.
 - `stage_inputs(catalog)` returns primary dependency references and their
@@ -70,28 +72,20 @@ See [RTL inputs](rtl.md) and [source paths](../rtl/sources-yaml.md#paths-and-inc
 
 ## StageRecipe
 
-A stage publishes a result of one component. The typed recipe's `result`
-is a [StagePackage](runtime.md#stagepackage) class that supplies `stage` and
-`schema_version`. A recipe without a typed result declares both directly,
-for example `stage = "scan"` and `schema_version = "1.0"`.
+A typed recipe binds a [Stage](runtime.md#stage) to a project. The flow
+sets `component_recipe` to the owning component's recipe class and
+`definition` to the stage object. The project supplies these fields.
 
 | Declaration | Purpose |
 | --- | --- |
-| `inputs` | Required slots, each accepting a primary or earlier stage recipe type |
-| `primary_stage` | Key in `upstream` for the package with the primary role. Set it to `"rtl"` for an RTL input. The API default is `"primary"`. |
 | `component` | Full Conan name of the owning primary |
-| `upstream` | Input keys mapped to specific versions, optionally including recipe revisions |
-| `requires_packages` | Additional private packages used by this stage |
+| `upstream` | Stage objects or names mapped to exact versions, optionally including recipe revisions |
+| `requires_packages` | Private packages used by the stage code |
 
-`input_types()` returns the choices for each input slot. `bind_inputs(upstream)`
-validates the chosen keys and returns the corresponding recipe types.
-`upstream_refs` holds the resolved recipe coordinates for the declared versions.
-Override `package_name(component, stage)` consistently across a flow to change
-the default `<component>-<stage>` naming rule.
+`bind_inputs(upstream)` checks the declared contracts and returns the selected
+producers keyed by stage name. Each input must have exactly one supplier.
+`upstream_refs` holds the corresponding Conan references. Override
+`package_name(component, stage)` on the component recipe to change the default
+`<component>-<stage>` naming rule for both publication and selection.
 
-## one_of
-
-`one_of(*recipes)` groups two or more alternatives into one required slot.
-For example, `inputs = (one_of(RtlRecipe, PreparedRecipe),)` requires
-the project to choose one of the two in `upstream`. Other slots remain
-required. See the [stage example](../advanced/stages.md).
+See the [stage example](../advanced/stages.md) for a complete declaration.

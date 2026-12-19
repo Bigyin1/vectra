@@ -11,7 +11,7 @@ from ..components.physical import PhysicalInputs
 from .reports import StageReport, input_summary
 
 
-class StubStage(StageContext):
+class StubContext(StageContext):
     """Provide shared inputs on demand and write receipts for the example tool."""
 
     @cached_property
@@ -32,7 +32,7 @@ class StubStage(StageContext):
         outputs: dict[OutputKind, Path],
         **tool_inputs: Path | tuple[Path | str, ...] | PhysicalFiles,
     ) -> dict[OutputKind, Path]:
-        report = StageReport(self.recipe.stage)
+        report = StageReport(self.definition.name)
         for name, value in tool_inputs.items():
             report.add(name, value)
         report.write(outputs.values())
@@ -41,7 +41,7 @@ class StubStage(StageContext):
     def describe_inputs(self) -> dict[str, JSON]:
         """Inspect the inputs without running the stage."""
         return {
-            "stage": self.recipe.stage,
+            "stage": self.definition.name,
             "rtl_anchor": str(self.primary_ref),
             "upstream": {
                 key: input_summary(package.ref, package.files)

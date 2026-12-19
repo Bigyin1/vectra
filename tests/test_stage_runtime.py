@@ -1,15 +1,25 @@
 """Exercise the public stage runtime without importing the example flow."""
 
+from dataclasses import replace
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
 from tests.helpers import locked_recipe
 from tests.sandbox import Sandbox
 from vectra.api.errors import Conflict, InvalidPackage
-from vectra.api.recipes import ComponentRecipe, PackageRecipe, StageRecipe, one_of
+from vectra.api.recipes import ComponentRecipe, PackageRecipe, StageRecipe
 from vectra.api.records import Record, Ref
-from vectra.api.runtime import OutputKind, RecipeContext, StageContext, StagePackage, run_stage
+from vectra.api.runtime import (
+    OutputKind,
+    RecipeContext,
+    Stage,
+    StageContext,
+    StagePackage,
+    StageResult,
+    run_stage,
+)
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 
@@ -20,37 +30,37 @@ class ReportFile(OutputKind):
 
 
 class Report(StagePackage):
-    stage = "report"
     schema_version = "1.0"
     required_outputs = frozenset({ReportFile.SUMMARY, ReportFile.ARCHIVE})
     external_outputs = frozenset({ReportFile.ARCHIVE})
 
 
-class Document(ComponentRecipe):
-    final_stage = "report"
+def build_report(ctx: StageContext, directory: Path) -> StageResult:
+    source = ctx.input(Record).files["input.txt"]
+    summary = directory / "result.txt"
+    summary.write_text(source.read_text().upper())
+    return StageResult(
+        {
+            ReportFile.SUMMARY: summary,
+            ReportFile.ARCHIVE: ctx.lockfile.parent / "nfs/result.txt",
+        }
+    )
 
-    @classmethod
-    def stage_recipes(cls) -> tuple[type[StageRecipe], ...]:
-        return (ReportRecipe,)
+
+REPORT = Stage(
+    name="report", inputs=(Record,), result=Report, context=StageContext, run=build_report
+)
+
+
+class Document(ComponentRecipe):
+    primary_stage = Stage(name="source", result=Record, context=RecipeContext)
+    final_stages = (REPORT,)
+    stages: ClassVar[tuple[Stage, ...]] = (REPORT,)
 
 
 class ReportRecipe(StageRecipe):
-    primary_stage = "source"
-    result = Report
-    inputs = (Document,)
-
-
-class ReportStage(StageContext):
-    recipe = ReportRecipe
-
-    def run(self, directory: Path) -> dict[OutputKind, Path]:
-        source = self.upstream_package(Record).files["input.txt"]
-        summary = directory / "result.txt"
-        summary.write_text(source.read_text().upper())
-        return {
-            ReportFile.SUMMARY: summary,
-            ReportFile.ARCHIVE: self.lockfile.parent / "nfs/result.txt",
-        }
+    component_recipe = Document
+    definition = REPORT
 
 
 @pytest.mark.conan_remote
@@ -77,7 +87,8 @@ class Recipe(ReportRecipe):
     upstream = {"source": "1.0"}
 """)
     recipe = locked_recipe(env.catalog, path)
-    context = ReportStage.from_recipe(env.catalog, recipe)
+    assert isinstance(recipe, ReportRecipe)
+    context = StageContext.from_recipe(env.catalog, recipe)
     assert context.primary_ref == release.ref
     assert context.upstream["source"].ref == release.ref
     assert context.inherited_stages == {}
@@ -85,14 +96,14 @@ class Recipe(ReportRecipe):
     assert not context.stage_plan.components
     assert context._graph.topological_refs == (release.ref,)
     with pytest.raises(InvalidPackage, match="Expected one upstream Report"):
-        context.upstream_package(Report)
+        context.input(Report)
 
-    local = run_stage(env.catalog, recipe, ReportStage)
-    assert isinstance(local, dict)
-    assert local[ReportFile.SUMMARY].is_relative_to(tmp_path / ".build")
-    assert local[ReportFile.SUMMARY].read_text() == "DRAFT"
+    local = run_stage(env.catalog, recipe)
+    assert isinstance(local, StageResult)
+    assert local.outputs[ReportFile.SUMMARY].is_relative_to(tmp_path / ".build")
+    assert local.outputs[ReportFile.SUMMARY].read_text() == "DRAFT"
 
-    published = run_stage(env.catalog, recipe, ReportStage, publish=True)
+    published = run_stage(env.catalog, recipe, publish=True)
     assert isinstance(published, Record)
     report = _read_dependency(env)
     assert report.ref == published.ref
@@ -111,33 +122,27 @@ class Recipe(ReportRecipe):
 
 
 class Review(Report):
-    stage = "review"
+    pass
+
+
+REVIEW = Stage(name="review", inputs=(Report,), result=Review, context=StageContext)
 
 
 class ReviewRecipe(StageRecipe):
-    primary_stage = "source"
-    inputs = (ReportRecipe,)
-    result = Review
-
-
-class ReviewStage(ReportStage):
-    recipe = ReviewRecipe
+    component_recipe = Document
+    definition = REVIEW
 
 
 def _check_new_graph(env: Sandbox, report: Report) -> None:
     class Prepare(Report):
-        stage = "prepare"
+        pass
 
-    class PrepareRecipe(StageRecipe):
-        primary_stage = "source"
-        inputs = (Document,)
-        result = Prepare
-
+    prepare = Stage(name="prepare", inputs=(Record,), result=Prepare, context=StageContext)
+    changed = replace(REPORT, inputs=(Prepare,))
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(
-            Document, "stage_recipes", classmethod(lambda _cls: (PrepareRecipe, ReportRecipe))
-        )
-        patch.setattr(ReportRecipe, "inputs", (PrepareRecipe,))
+        patch.setattr(Document, "stages", (prepare, changed))
+        patch.setattr(Document, "final_stages", (changed,))
+        patch.setattr(ReportRecipe, "definition", changed)
         assert _read_dependency(env).ref == report.ref
         with pytest.raises(InvalidPackage, match=r"requires upstream stages.*prepare"):
             ReportRecipe.bind_inputs({"source": "1.0"})
@@ -147,7 +152,8 @@ def _check_schema_upgrade(env: Sandbox) -> None:
     # Publish a newer release alongside the compatible 1.0 report.
     path = env.root / "v2/conanfile.py"
     path.parent.mkdir()
-    path.write_text("""from tests.test_stage_runtime import Report, ReportRecipe
+    path.write_text("""from dataclasses import replace
+from tests.test_stage_runtime import REPORT, Report, ReportRecipe
 
 class ReportV2(Report):
     schema_version = "2.0"
@@ -156,7 +162,7 @@ class Recipe(ReportRecipe):
     component = "docs"
     version = "2.0"
     upstream = {"source": "1.0"}
-    result = ReportV2
+    definition = replace(REPORT, result=ReportV2)
 """)
     recipe = locked_recipe(env.catalog, path)
     published = recipe.publish(env.catalog, payload={"outputs": {}})
@@ -176,7 +182,7 @@ class Recipe(ReviewRecipe):
 """)
     downstream = locked_recipe(env.catalog, review)
     with pytest.raises(InvalidPackage, match=expected):
-        ReviewStage.from_recipe(env.catalog, downstream)
+        REVIEW.create_context(env.catalog, downstream)
 
     workspace = Workspace(env.catalog, env.root / "workspace/conanws.yml")
     workspace.add(path.parent)
@@ -201,18 +207,19 @@ class Recipe(Document):
 
 
 def _check_changed_lock(env: Sandbox, recipe: PackageRecipe) -> None:
-    class ChangingLock(ReportStage):
-        def run(self, directory: Path) -> dict[OutputKind, Path]:
-            outputs = super().run(directory)
-            self.lockfile.write_text("{}")
-            return outputs
+    def change_lock(ctx: StageContext, directory: Path) -> StageResult:
+        outputs = build_report(ctx, directory)
+        ctx.lockfile.write_text("{}")
+        return outputs
 
-    with pytest.raises(Conflict, match=r"conan\.lock changed"):
-        run_stage(env.catalog, recipe, ChangingLock, publish=True)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(ReportRecipe, "definition", replace(REPORT, run=change_lock))
+        with pytest.raises(Conflict, match=r"conan\.lock changed"):
+            run_stage(env.catalog, recipe, publish=True)
 
 
-def test_stage_identity_comes_from_the_result() -> None:
-    assert ReportRecipe.stage == Report.stage
+def test_stage_identity_and_result_schema() -> None:
+    assert ReportRecipe.stage == REPORT.name
     assert ReportRecipe.schema_version == Report.schema_version
     with pytest.raises(InvalidPackage, match="result package only"):
 
@@ -272,11 +279,8 @@ def test_schema_is_declared_on_the_result_class() -> None:
 
 
 def test_stage_rejects_duplicate_inputs() -> None:
-    class Broken(StageRecipe):
-        inputs = (ComponentRecipe, ComponentRecipe)
-
     with pytest.raises(InvalidPackage, match="Duplicate"):
-        Broken.input_types()
+        replace(REPORT, inputs=(Record, Record))
 
 
 def _read_dependency(env: Sandbox, *, pinned: bool = False) -> Report:
@@ -301,9 +305,7 @@ class Board(ComponentRecipe):
 
 def test_flow_extension_keeps_the_same_final_result() -> None:
     class Extended(Document):
-        @classmethod
-        def stage_recipes(cls) -> tuple[type[StageRecipe], ...]:
-            return (*super().stage_recipes(), ReviewRecipe)
+        stages = (*Document.stages, REVIEW)
 
     from vectra.api.stages import ComponentStages
 
@@ -311,5 +313,25 @@ def test_flow_extension_keeps_the_same_final_result() -> None:
     assert request.graph == {"report": (), "review": ("report",)}
     assert request.targets == ("report",)
     assert request.ancestors["review"] == {"report"}
-    with pytest.raises(InvalidPackage, match="at least two"):
-        one_of(ReportRecipe)
+
+
+def test_flow_extension_allows_a_new_provider() -> None:
+    class Prepared(Report):
+        pass
+
+    prepare = Stage(name="prepare", inputs=(Record,), result=Prepared, context=StageContext)
+
+    class Extended(Document):
+        stages = (*Document.stages, prepare, REVIEW)
+
+    class ExtendedReview(StageRecipe):
+        component_recipe = Extended
+        definition = REVIEW
+
+    assert ExtendedReview.bind_inputs({prepare: "1.0"}) == {"prepare": prepare}
+    assert ExtendedReview.bind_inputs({REPORT: "2.0"}) == {"report": REPORT}
+    with pytest.raises(InvalidPackage, match="report or prepare"):
+        ExtendedReview.bind_inputs({REPORT: "1.0", prepare: "1.0"})
+    with pytest.raises(InvalidPackage, match="Duplicate upstream"):
+        duplicate: dict[Stage | str, str] = {REPORT: "1.0", "report": "1.0"}
+        ExtendedReview.bind_inputs(duplicate)

@@ -9,11 +9,15 @@ Use `components.lock` on the consuming primary to reuse the same results across 
 
 ## Define the available stages
 
-Declare `final_stage` and return the available recipe types from the
-dependency's primary recipe. Vectra uses those types from the Conan graph
-to derive the stage names, input alternatives and package coordinates.
-A verification stage that consumes the final result does not participate
-in its selection.
+Declare `primary_stage`, `stages` and `final_stages` on the component recipe.
+A final stage identifies a coherent set of results for a consumer.
+Later verification or reporting stages can run independently.
+
+The stub macro offers `final_stages = (PnR, PnRWithScan)`. The consuming
+primary chooses one per component in `dependency_finals`. With a single
+available final, the choice is implicit. Ordinary RTL-only tools can run
+without choosing a physical result. A missing choice among multiple finals
+stops stage selection and lock creation.
 
 For example, `context.stage_plan.components["demo-cpu"].graph` shows the
 possible direct inputs of each CPU stage.
@@ -49,7 +53,8 @@ class SoC(HardMacro.PrimaryRecipe):
     name = "demo-soc"
     version = "1.0"
     requires_packages = ("demo-cpu/1.0",)
-    stage_constraints = {"demo-cpu": {HardMacro.Stage.DFT_RTL: "1.1"}}
+    dependency_finals = {"demo-cpu": HardMacro.PnRWithScan}
+    stage_constraints = {"demo-cpu": {HardMacro.DftInsertion.name: "1.1"}}
 ```
 
 Without a snapshot or an inherited selection, Vectra chooses the newest
@@ -116,17 +121,25 @@ stages:
   dft-rtl: demo-cpu-dft-rtl/1.1#abc:123#def
   synth: demo-cpu-synth/2.1#abc:123#def
   scan-tcl: null
-  route: null
+  pnr-with-scan: null
 ```
 
-A null entry records a pending result. Until synthesis is published, the
+A null entry records a pending result. The selected final key is present even
+when its result is missing. Vectra only compares versions within that stage.
+To change the final, update `dependency_finals` and run
+`stage-lock --refresh --component demo-cpu`.
+
+While the final is pending, the stub flow checks `requires_scan_tcl` on
+netlist candidates using Conan metadata. A newer non-scan synthesis cannot
+fill the synthesis slot for PnRWithScan. An incompatible explicit pin fails.
+Until synthesis is published, the
 lock leaves the choice of RTL or DFT-RTL open unless the primary explicitly
 pins DFT. A synthesis result built directly from RTL adds no DFT entry.
 `stage-lock --update` fills gaps while preserving previous selections.
 
 ### Across repositories
 
-Publishing embeds the primary's constraints and snapshot. Downstream
+Publishing embeds the primary's final choices, constraints and snapshot. Downstream
 contexts merge the exact choices inherited through all direct inputs.
 `run_stage` records results requested during execution when publishing,
 including selections made without a primary snapshot.

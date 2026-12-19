@@ -2,9 +2,10 @@
 
 from pathlib import Path
 
-from vectra.api.runtime import OutputKind, StagePackage
+from vectra.api.rtl import RtlTarget, SourceList
+from vectra.api.runtime import OutputKind, StageContext, StagePackage
 
-from ..hard_macro.stages import Stage
+from ..rtl.stages import SynthesizableRtl
 
 
 class DftOutput(OutputKind):
@@ -15,10 +16,13 @@ class DftOutput(OutputKind):
     VECTORS = "vectors"
 
 
-class DftRtlPackage(StagePackage):
+class DftRtlPackage(StagePackage, SynthesizableRtl):
     schema_version = "1.0"
-    stage = Stage.DFT_RTL
+    has_scan = True
     required_outputs = frozenset({DftOutput.DFT_RTL})
+
+    def synthesis_sources(self, _context: StageContext) -> SourceList:
+        return SourceList(files=(self.rtl,), target=RtlTarget.SYNTH)
 
     @property
     def rtl(self) -> Path:
@@ -27,7 +31,6 @@ class DftRtlPackage(StagePackage):
 
 class ScanTclPackage(StagePackage):
     schema_version = "1.0"
-    stage = Stage.SCAN_TCL
     required_outputs = frozenset({DftOutput.SCAN_TCL})
 
     @property
@@ -37,7 +40,6 @@ class ScanTclPackage(StagePackage):
 
 class DftSimulationPackage(StagePackage):
     schema_version = "1.0"
-    stage = Stage.DFT_SIM
     required_outputs = frozenset({DftOutput.VECTORS})
 
     @property

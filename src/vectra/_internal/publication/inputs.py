@@ -43,6 +43,7 @@ class PackageInput:
     schema_version: str | None = None
     upstream: Mapping[str, Ref] = field(default_factory=dict)
     stage_constraints: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    dependency_finals: Mapping[str, str] = field(default_factory=dict)
     stage_lock: StageLock | None = None
     lineage: StagePins | None = None
     selected_stages: Mapping[str, StagePins] = field(default_factory=dict)
@@ -79,6 +80,7 @@ class PackageInput:
                 self.stage_constraints,
                 self.stage_lock,
                 primary=self.primary,
+                finals=self.dependency_finals,
             )
         )
         if packaged:

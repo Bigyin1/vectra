@@ -7,13 +7,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
 from ..._internal.publication.inputs import PackageInput
+from ..errors import InvalidPackage
 from ..records import JSON, ComponentKind, Ref
+from ..stages.component import stage_key
 from .package import PackageRecipe
 
 if TYPE_CHECKING:
     from ..._internal.packages.graph import Graph
     from ..catalog import Catalog
-    from .stage import StageRecipe
+    from ..runtime import Stage
 
 
 class ComponentRecipe(PackageRecipe):
@@ -21,12 +23,27 @@ class ComponentRecipe(PackageRecipe):
 
     component_kind: ClassVar[ComponentKind | None] = None
     stage_constraints: ClassVar[Mapping[str, Mapping[str, str]]] = {}
-    final_stage: ClassVar[str] = ""
+    primary_stage: ClassVar[Stage]
+    stages: ClassVar[tuple[Stage, ...]] = ()
+    final_stages: ClassVar[tuple[Stage, ...]] = ()
+    dependency_finals: ClassVar[Mapping[str, Stage | str]] = {}
 
     @classmethod
-    def stage_recipes(cls) -> tuple[type[StageRecipe], ...]:
-        """Return the recipe types available for this component, including side stages."""
-        return ()
+    def producers(cls) -> tuple[Stage, ...]:
+        """Return all producers that a project can explicitly reference."""
+        if not hasattr(cls, "primary_stage"):
+            raise InvalidPackage(f"Missing primary_stage on {cls.__name__}")
+        stages = (cls.primary_stage, *cls.stages)
+        if len({s.name for s in stages}) != len(stages):
+            raise InvalidPackage(f"Duplicate stage in {cls.__name__}")
+        if set(cls.final_stages) - set(cls.stages):
+            raise InvalidPackage(f"Unknown final stage in {cls.__name__}")
+        return stages
+
+    @staticmethod
+    def package_name(component: str, stage: str) -> str:
+        """Use the same package naming policy for production and selection."""
+        return component + "-" + stage
 
     @staticmethod
     def _component_refs(graph: Graph) -> tuple[Ref, ...]:
@@ -38,6 +55,9 @@ class ComponentRecipe(PackageRecipe):
         record.primary = True
         record.component_kind = self.component_kind
         record.stage_constraints = self.stage_constraints
+        record.dependency_finals = {
+            name: stage_key(stage) for name, stage in self.dependency_finals.items()
+        }
         return record
 
     @property

@@ -32,7 +32,8 @@ def _inputs(recipe: StageRecipe, result: str) -> dict[str, Ref]:
     component = recipe.component
     inputs = {}
     used = {component, result}
-    for key, value in recipe.upstream.items():
+    for provider, value in recipe.upstream.items():
+        key = stage_key(provider)
         package = (
             component
             if key == recipe.primary_stage

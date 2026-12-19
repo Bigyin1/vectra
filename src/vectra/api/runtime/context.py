@@ -13,7 +13,6 @@ from ..recipes import ComponentRecipe
 from ..records import Ref
 from ..rtl import RtlPackage
 from ..stages import ComponentStages, StageLock, StagePins, StagePlan
-from ..stages.component import stage_key
 from .outputs import StagePackage
 
 if TYPE_CHECKING:
@@ -67,17 +66,19 @@ class RecipeContext:
         """Use the working primary's lock or its published snapshot and inherited pins."""
         owner = self._graph.record if isinstance(self.primary, Ref) else self.primary
         constraints = owner.stage_constraints
+        finals = owner.dependency_finals
         components = {
             ref.package_name: ComponentStages.from_recipe(
                 type(recipe),
                 ref,
                 self._graph.package_id(ref),
                 constraints.get(ref.package_name, {}),
+                final=finals.get(ref.package_name),
             )
             for ref, recipe in self._components.items()
-            if recipe.final_stage
+            if recipe.final_stages
         }
-        if unknown := constraints.keys() - components.keys():
+        if unknown := (constraints.keys() | finals.keys()) - components.keys():
             raise InvalidPackage(f"Unknown component selections: {sorted(unknown)}")
         if isinstance(owner, ComponentRecipe):
             return StagePlan(components, owner.stage_lockfile)
@@ -101,19 +102,29 @@ class RecipeContext:
                     missing.setdefault(kind, []).append(ref)
         for kind, refs in missing.items():
             self._load(kind, tuple(refs))
-        # Each cache entry is constructed by the package type in its key.
-        return tuple(cast(PackageT, self._packages[key]) for key in matches)
+        # Each entry is an instance of the requested type or a concrete subtype.
+        packages = (cast(PackageT, self._packages[key]) for key in matches)
+        return tuple({(item.ref, type(item)): item for item in packages}.values())
 
     def _load(self, kind: type[PackageT], refs: tuple[Ref, ...]) -> None:
         if issubclass(kind, StagePackage):
             for ref in refs:
-                name = ref.package_name
-                if name not in self.selected_stages:
-                    self.selected_stages[name] = self.stage_plan.resolve_component(
-                        self.catalog, name
-                    )
-                record = self.selected_stages[name].result(self.catalog, stage_key(kind.stage))
-                self._packages[ref, kind] = kind(record)
+                self._packages[ref, kind] = self._stage_result(ref, kind)
         else:
             for record in kind._records(self._graph, refs):
                 self._packages[record.ref, kind] = kind(record)
+
+    def _stage_result(self, ref: Ref, kind: type[StagePackage]) -> StagePackage:
+        name = ref.package_name
+        if name not in self.selected_stages:
+            self.selected_stages[name] = self.stage_plan.resolve_component(self.catalog, name)
+        pins = self.selected_stages[name]
+        stage = self.stage_plan.components[name].producer(kind, pins)
+        if not issubclass(stage.result, StagePackage):
+            raise InvalidPackage(f"Invalid result for {stage.name}")
+        cached = self._packages.get((ref, stage.result))
+        if isinstance(cached, StagePackage):
+            return cached
+        package = stage.wrap(pins.result(self.catalog, stage.name))
+        self._packages[ref, type(package)] = package
+        return package

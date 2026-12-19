@@ -7,7 +7,7 @@ from dataclasses import replace
 
 from ...api.errors import Conflict, InvalidPackage
 from ...api.records import Record, Ref
-from ...api.stages import StagePins
+from ...api.stages import StageLock, StagePins
 from ...api.stages.lock import merge_pins
 from ..packages.graph import Graph
 from .inputs import PackageInput
@@ -24,7 +24,7 @@ def pin_dependencies(
     if record.selected_stages and not record.upstream:
         raise InvalidPackage("Only downstream stages can report consumed stage results")
     resolved = _pin_inputs(graph, declared, dependencies)
-    if record.stage_lock is not None or record.stage_constraints:
+    if record.stage_lock is not None or record.stage_constraints or record.dependency_finals:
         _check_primary(record, graph)
     if record.upstream and graph is not None:
         record = upstream_history(record, graph)
@@ -83,6 +83,9 @@ def _check_inherited(owner: Record, selections: Mapping[str, StagePins]) -> None
             locked = owner.stage_lock.components.get(name)
             if locked is None or locked.pins().merge(selected) != locked.pins():
                 raise Conflict(f"Stage selection for {name} conflicts with components.lock")
+        final = owner.dependency_finals.get(name)
+        if final and final not in selected.stages:
+            raise Conflict(f"Expected {final} for {name}, got {sorted(selected.stages)}")
         selected.check_versions(owner.stage_constraints.get(name, {}))
 
 
@@ -93,7 +96,7 @@ def _primary_names(graph: Graph | None) -> set[str]:
 
 def _check_primary(record: PackageInput, graph: Graph | None) -> None:
     known = _primary_names(graph)
-    unknown = record.stage_constraints.keys() - known
+    unknown = (record.stage_constraints.keys() | record.dependency_finals.keys()) - known
     if unknown:
         raise InvalidPackage(f"Unknown components in stage_constraints: {sorted(unknown)}")
     if record.stage_lock is None:
@@ -102,6 +105,16 @@ def _check_primary(record: PackageInput, graph: Graph | None) -> None:
     if components.keys() - known:
         raise InvalidPackage("Unexpected components in components.lock")
     _check_components(graph, {name: item.pins() for name, item in components.items()})
+    _check_choices(record, record.stage_lock)
+
+
+def _check_choices(record: PackageInput, lock: StageLock) -> None:
+    components = lock.components
+    for name, final in record.dependency_finals.items():
+        if name not in components or final not in components[name].stages:
+            raise Conflict(
+                f"Missing {final} for {name} in components.lock. Run stage-lock --refresh"
+            )
     for name, constraints in record.stage_constraints.items():
         if name not in components or constraints.keys() - components[name].stages.keys():
             raise Conflict(f"Missing selection for {name} in components.lock")

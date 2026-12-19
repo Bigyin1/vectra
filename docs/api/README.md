@@ -9,8 +9,8 @@ the relevant arguments and what the caller gets back.
 | --- | --- | --- |
 | Read or fetch a package | `vectra.api.catalog`, `vectra.api.records` | [Catalog, Ref, Record](catalog.md) |
 | Use a local checkout or handle failures | `vectra.api.workspace`, `vectra.api.errors` | [Workspace](catalog.md#workspace), [CatalogError](catalog.md#errors) |
-| Define a component or stage | `vectra.api.recipes` | [PackageRecipe, ComponentRecipe, RtlRecipe, StageRecipe, one_of](recipes.md) |
-| Run a tool and publish its outputs | `vectra.api.runtime` | [RecipeContext, RtlContext, StageContext, StagePackage, run_stage](runtime.md) |
+| Define a component or stage | `vectra.api.recipes` | [PackageRecipe, ComponentRecipe, RtlRecipe, StageRecipe](recipes.md) |
+| Run a tool and publish its outputs | `vectra.api.runtime` | [RecipeContext, RtlContext, Stage, StageContext, StagePackage, StageResult, run_stage](runtime.md) |
 | Choose compatible stage results | `vectra.api.stages` | [ComponentStages, StagePlan, StagePins, LockedStages, StageLock](stages.md) |
 | Assemble compiler inputs | `vectra.api.rtl` | [source_list, testbench_sources, RtlPackage, SourceList](rtl.md) |
 | Order packages or check a design | `vectra.api.slang` | [sort_packages, run_slang, SlangReport](rtl.md#slang) |
@@ -21,7 +21,7 @@ the relevant arguments and what the caller gets back.
 ## From a recipe to a tool
 
 The example reads a working stage recipe and runs a tool defined by the
-flow. The caller supplies the stage class and the path to its `conanfile.py`.
+flow. The project recipe identifies the stage.
 The recipe directory needs a matching `conan.lock`.
 
 ```python
@@ -29,14 +29,14 @@ from pathlib import Path
 
 from vectra.api.catalog import Catalog
 from vectra.api.records import Record
-from vectra.api.runtime import OutputKind, StageContext, run_stage
+from vectra.api.runtime import StageResult, run_stage
 
 
-def run_local(path: Path, tool: type[StageContext]) -> dict[OutputKind, Path] | Record:
+def run_local(path: Path) -> StageResult | Record:
     catalog = Catalog()
     recipe = catalog.read_recipe(path)
-    return run_stage(catalog, recipe, tool)
+    return run_stage(catalog, recipe)
 ```
 
-For the tool class, see the [complete stage example](../advanced/stages.md#define-the-recipe-and-tool).
+For the transformation, see the [complete stage example](../advanced/stages.md#define-the-recipe-and-tool).
 For a command that needs only RTL inputs, start with [source_list](rtl.md#source_list).
