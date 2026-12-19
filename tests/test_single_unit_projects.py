@@ -4,10 +4,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from vectra_rtl._internal.model import SourceOrderBlock
+from vectra_rtl.slang import run_slang, sort_packages
 
 from tests.rtl_corpus.projects import resolve
-from vectra._internal.rtl.model import SourceOrderBlock
-from vectra.api.slang import run_slang, sort_packages
 
 
 @pytest.fixture(autouse=True)
@@ -163,7 +163,7 @@ def test_inactive_package_name_and_class_scope_do_not_constrain_order(tmp_path: 
 
 
 def test_sparse_pipeline_keeps_symlink_paths_and_macro_precedence(tmp_path: Path) -> None:
-    from vectra._internal.rtl.model import SourceLayout, SourceOrderBlock
+    from vectra_rtl._internal.model import SourceLayout, SourceOrderBlock
 
     inputs = resolve(tmp_path, "soft-unit", "typed", size=8)
     directory = tmp_path / "links"

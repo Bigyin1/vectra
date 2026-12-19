@@ -7,13 +7,14 @@ from shutil import which
 from subprocess import run
 
 import pytest
+from vectra_rtl import SourceList, source_list
+from vectra_rtl.config import RtlConfig
+from vectra_rtl.slang import run_slang, sort_packages
 
-from tests.helpers import MANUAL_ORDER, locked_recipe
+from tests.helpers import locked_recipe
 from tests.rtl_corpus.projects import materialize, resolve
+from tests.rtl_helpers import MANUAL_ORDER
 from vectra.api.catalog import Catalog
-from vectra.api.config import VectraConfig
-from vectra.api.rtl import SourceList, source_list
-from vectra.api.slang import run_slang, sort_packages
 from vectra.testing.configuration import configured_home
 
 pytestmark = pytest.mark.rtl_corpus
@@ -78,7 +79,7 @@ def test_acquisition_pipeline_single_unit(
 def test_order_nearly_separable_packet_router(tmp_path: Path) -> None:
     root = tmp_path / "packet-router"
     path = materialize("packet-router", root)
-    config = VectraConfig.load(root / "vectra.yaml")
+    config = RtlConfig.load(root / "vectra.yaml")
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
     raw = source_list(catalog, recipe, target="synth", config=MANUAL_ORDER)

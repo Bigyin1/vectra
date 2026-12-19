@@ -44,11 +44,11 @@ lists skip the sorter.
 In Python, pass the root configuration explicitly when you need the original order.
 
 ```python
-from vectra.api.config import VectraConfig
-from vectra.api.rtl import source_list
-from vectra.api.slang import sort_packages
+from vectra_rtl.config import RtlConfig
+from vectra_rtl import source_list
+from vectra_rtl.slang import sort_packages
 
-manual = VectraConfig(sort_packages=False)
+manual = RtlConfig(sort_packages=False)
 inputs = source_list(catalog, recipe, config=manual)
 ordered = sort_packages(inputs)
 ```

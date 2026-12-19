@@ -44,26 +44,24 @@ def upstream_history(record: PackageInput, graph: Graph) -> PackageInput:
     upstream = parents.values()
     if any(parent.is_editable for parent in upstream):
         return replace(record, selected_stages=selections)
-    primary, kind = _common_primary(upstream)
+    primary = _common_primary(upstream)
     pins = StagePins(primary=str(primary), package_id=graph.package_id(primary), stages={})
     for name, parent in parents.items():
         if parent.ref != primary:
             pins = pins.merge(_history(parent, name, graph))
     if selections:
         _check_selections(graph, primary, selections)
-    return replace(
-        record, primary_ref=primary, component_kind=kind, lineage=pins, selected_stages=selections
-    )
+    return replace(record, primary_ref=primary, lineage=pins, selected_stages=selections)
 
 
-def _common_primary(upstream: Iterable[Record]) -> tuple[Ref, str | None]:
-    lineages = {(parent.primary_ref, parent._metadata.component_kind) for parent in upstream}
+def _common_primary(upstream: Iterable[Record]) -> Ref:
+    lineages = {parent.primary_ref for parent in upstream}
     if len(lineages) != 1:
         raise InvalidPackage("Upstream stages must identify one exact primary release")
-    ((primary, kind),) = lineages
+    (primary,) = lineages
     if primary is None:
         raise InvalidPackage("Every upstream requires a published primary release")
-    return primary, kind
+    return primary
 
 
 def _check_selections(graph: Graph, primary: Ref, selections: Mapping[str, StagePins]) -> None:

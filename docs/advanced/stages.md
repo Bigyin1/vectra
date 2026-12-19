@@ -15,10 +15,11 @@ records the synthesis inputs of a design.
 ```python
 from pathlib import Path
 
-from vectra.api.recipes import RtlRecipe, StageRecipe
-from vectra.api.rtl import RtlPackage
+from vectra.api.recipes import StageRecipe
+from vectra_rtl.recipes import RtlRecipe
+from vectra_rtl import RtlPackage
+from vectra_rtl.context import RtlContext, primary_sources
 from vectra.api.runtime import (
-    RtlContext,
     Stage,
     StageContext,
     StagePackage,
@@ -32,7 +33,7 @@ class Manifest(StagePackage):
 
 
 def write_manifest(ctx: StageContext, directory: Path) -> StageResult:
-    sources = ctx.primary_sources(target="synth")
+    sources = primary_sources(ctx, target="synth")
     path = directory / "sources.txt"
     path.write_text("\n".join(map(str, sources.files)), encoding="utf-8")
     return StageResult({"sources": path})
@@ -96,7 +97,7 @@ dependencies and publishing prepared files never invoke the generator.
 
 ## Version a result
 
-Each `StagePackage` declares its own `schema_version` as a quoted `"major.minor"`
+Each typed primary (`Package`) and downstream result (`StagePackage`) declares its own `schema_version` as a quoted `"major.minor"`
 string. Conan versions identify releases. Several releases can share a format.
 
 - Increment the minor version when adding an optional field or artifact.
@@ -107,7 +108,16 @@ string. Conan versions identify releases. Several releases can share a format.
 
 Publication stores `vectra.schema_version` in the exported `conandata.yml`.
 Publish a new release for any stage result that lacks this field.
-Primary packages and standalone resources do not require it.
+A primary that exposes a raw `Record` and an untyped standalone resource can
+omit this field. A format mismatch stops the selected read, including a
+locked read. Vectra never substitutes an older result. A new stage graph
+does not invalidate existing data by itself.
+
+An interface such as `PhysicalLayout` describes which operations a tool
+needs. Its implementations can use different formats. For example, a
+memory primary can use schema `1.0` and PnR schema `2.0` while both expose
+`gds`. Each concrete reader checks the version of its own record.
+See [RTL migration](../../addons/rtl/README.md#upgrading-a-flow).
 
 ## Connect stages in a project
 

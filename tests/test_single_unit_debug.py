@@ -5,9 +5,9 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from vectra_rtl.slang import run_slang, sort_packages
 
 from tests.rtl_corpus.projects import resolve
-from vectra.api.slang import run_slang, sort_packages
 
 
 @pytest.fixture(autouse=True)

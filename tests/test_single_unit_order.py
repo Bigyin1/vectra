@@ -5,14 +5,15 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from vectra_rtl import SourceList, source_list
+from vectra_rtl._internal.slang.compilation import CompiledInputs
+from vectra_rtl.slang import run_slang, sort_packages
 
 from tests.fixture_git import write_files
-from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
-from vectra._internal.rtl.slang.compilation import CompiledInputs
+from tests.helpers import locked_recipe, write_rtl_recipe
+from tests.rtl_helpers import MANUAL_ORDER
 from vectra.api.catalog import Catalog
 from vectra.api.records import Ref
-from vectra.api.rtl import SourceList, source_list
-from vectra.api.slang import run_slang, sort_packages
 from vectra.testing.configuration import configured_home
 
 
@@ -117,9 +118,8 @@ def _loaded(compiled: CompiledInputs) -> set[Path]:
 
 def test_order_reuses_explicit_library_units_and_their_headers(tmp_path: Path) -> None:
     from pyslang.driver import Driver
-
-    from vectra._internal.rtl.slang.debug import include_events
-    from vectra._internal.rtl.slang.driver import compile_sources
+    from vectra_rtl._internal.slang.debug import include_events
+    from vectra_rtl._internal.slang.driver import compile_sources
 
     files = write_files(
         tmp_path,
@@ -158,8 +158,7 @@ def test_order_repeats_directory_lookup_with_fresh_driver(
     tmp_path: Path, *, with_explicit: bool
 ) -> None:
     from pyslang.driver import Driver
-
-    from vectra._internal.rtl.slang.driver import compile_sources
+    from vectra_rtl._internal.slang.driver import compile_sources
 
     files = write_files(
         tmp_path,

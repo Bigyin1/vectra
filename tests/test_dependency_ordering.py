@@ -6,20 +6,21 @@ import pytest
 import typer
 import yaml  # type: ignore[import-untyped]
 from typer.testing import CliRunner
+from vectra_rtl import source_list
+from vectra_rtl.cli import ConfigOption, add_slang_command
+from vectra_rtl.config import RtlConfig
+from vectra_rtl.slang import run_slang, sort_packages
 
 from tests.fixture_git import git_repository, git_upstream, write_files
-from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
+from tests.helpers import locked_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
+from tests.rtl_helpers import MANUAL_ORDER
 from vectra.api.catalog import Catalog
-from vectra.api.config import VectraConfig
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
-from vectra.api.rtl import source_list
-from vectra.api.slang import run_slang, sort_packages
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
-from vectra.tools.cli import ConfigOption, add_slang_command
 
 _FILES = "filesets: {rtl: {add: ['*.sv']}}\ntargets: {default: {filesets: [rtl]}}\n"
 _LIB = '    requires_packages = ("ip.library/1.0",)\n'
@@ -57,7 +58,7 @@ def test_root_controls_package_order_for_all_components(
     path = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
     recipe = locked_recipe(catalog, path)
-    config = VectraConfig(sort_packages=enabled)
+    config = RtlConfig(sort_packages=enabled)
     sorted_files = (library / "width.sv", library / "leaf.sv", root / "top.sv")
     expected = (
         sorted_files if enabled else (library / "leaf.sv", library / "width.sv", root / "top.sv")
@@ -91,7 +92,7 @@ def test_root_packages_ignores_dependency_configuration(
     path = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
     recipe = locked_recipe(catalog, path)
-    config = VectraConfig()
+    config = RtlConfig()
     leaf, words, top = library / "leaf.sv", library / "words.sv", root / "top.sv"
     assert source_list(catalog, recipe, "top", config=config).files == (words, leaf, top)
 
@@ -132,7 +133,7 @@ def test_manual_root_preserves_every_transitive_group(
     root = tmp_path / "root"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires_packages = ("ip.middle/1.0",)\n')
     write_files(root, {"sources.yaml": _FILES, "top.sv": "module top; middle u(); endmodule\n"})
-    config = VectraConfig(sort_packages=False)
+    config = RtlConfig(sort_packages=False)
     result = source_list(catalog, locked_recipe(catalog, path), "top", config=config)
     assert result.files == (
         library / "leaf.sv",
@@ -176,7 +177,7 @@ def test_root_controls_published_dependency_ordering(
     root = tmp_path / "root"
     consumer = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
-    config = VectraConfig(sort_packages=False)
+    config = RtlConfig(sort_packages=False)
     result = source_list(reader, locked_recipe(reader, consumer), "top", config=config)
     assert result.incdirs == (result.files[0].parent / "inc",)
     assert [item.name for item in result.files] == ["leaf.sv", "width.sv", "top.sv"]
@@ -213,9 +214,7 @@ def test_check_uses_the_generated_dependency_order(
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
     cfg = tmp_path / "vectra.yaml"
     cfg.write_text(f"sort_packages: {enabled}\nslang: {{report: {tmp_path}/slang.yaml}}\n")
-    inputs = source_list(
-        catalog, locked_recipe(catalog, path), "top", config=VectraConfig.load(cfg)
-    )
+    inputs = source_list(catalog, locked_recipe(catalog, path), "top", config=RtlConfig.load(cfg))
     report = run_slang(inputs)
     app = _cli(catalog)
 
@@ -314,7 +313,7 @@ def test_local_diagnostics_keep_dependency_failure_status(
     recipe = locked_recipe(catalog, path)
     cfg = tmp_path / "vectra.yaml"
     cfg.write_text("log_level: debug\nslang: {local_only: true, warnings: true}\n")
-    api = run_slang(source_list(catalog, recipe, "top", config=VectraConfig.load(cfg)))
+    api = run_slang(source_list(catalog, recipe, "top", config=RtlConfig.load(cfg)))
     assert api.failed and len(api.issues) == 4 + local_errors
     assert {i.component for i in api.visible_issues} == {"ip.top/1.0"}
     output = tmp_path / "report.yaml"

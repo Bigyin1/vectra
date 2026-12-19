@@ -23,7 +23,7 @@ uv run --frozen ruff check .
 uv run --frozen ruff format --check .
 uv run --frozen mypy
 uv run --frozen pytest
-uv build
+uv build --all-packages
 ```
 
 Tests use separate Conan homes and temporary servers on local ports. CI
@@ -92,8 +92,8 @@ excludes the `rtl_corpus` marker. To use checkouts in another directory, set
 ## Core code map
 
 Flow code imports `Catalog`, `Workspace`, records and recipes from the
-corresponding `vectra.api` modules. Keep importing `PackageRecipe` and
-`RtlRecipe` from `vectra.api.recipes` in checked-in Conan recipes.
+corresponding `vectra.api` modules. Import `PackageRecipe` from `vectra.api.recipes` and
+`RtlRecipe` from `vectra_rtl.recipes` in checked-in Conan recipes.
 
 Follow a request through these packages under `src/vectra`.
 
@@ -103,14 +103,14 @@ Follow a request through these packages under `src/vectra`.
   return metadata alone, fetch files or locate a recipe inside a Git checkout.
   Graph lookups use the version as part of the key and check any requested
   revision against Conan's selection.
-- `api/recipes` defines package, primary, RTL and stage recipe types.
+- `api/recipes` defines package, primary and stage recipe types.
   `_internal/publication` pins inputs, checks the upstream release and
   snapshots declared artifacts for export and upload.
 - `api/runtime` provides tool contexts, typed outputs and stage execution.
   `_internal/stages` selects compatible results and manages stage snapshots.
 - `tools/cli.py` exports the reusable Typer commands. `tools/common` holds
   shared options and context managers. `tools/conan` handles locks, trees
-  and workspaces. `tools/rtl` handles initialization, completion and checks.
+  and workspaces.
 - `testing/server.py` owns the temporary registry process.
   `testing/configuration.py` prepares isolated client homes and profiles.
   The stub flow exercises these APIs as an external consumer.
@@ -118,11 +118,16 @@ Follow a request through these packages under `src/vectra`.
 
 ## RTL code map
 
-Flow authors use `vectra.api.rtl` to collect a `SourceList` and
-`vectra.api.slang` to sort packages or check a design in either compilation
+The uv workspace includes `addons/rtl`. The development group installs it
+alongside the core. `addons/rtl/src/vectra_rtl/tools` implements RTL project
+initialization, completion and checks. The core wheel can run the stage
+runtime tests without this add-on.
+
+Flow authors use `vectra_rtl` to collect a `SourceList` and
+`vectra_rtl.slang` to sort packages or check a design in either compilation
 mode. See [package sorting](rtl/compilation.md) and [validation](rtl/slang.md#python-api).
 
-Inside `vectra._internal.rtl`, follow the inputs through these modules.
+Inside `vectra_rtl._internal`, follow the inputs through these modules.
 
 - `sources` reads one component's manifest, selects File Set cases and expands
   paths. Shell completion uses this layer without resolving a Conan graph.
@@ -146,7 +151,7 @@ uv run --frozen python - <<'PY'
 import json
 from pathlib import Path
 
-from vectra._internal.rtl.sources.manifest import SourcesManifest
+from vectra_rtl._internal.sources.manifest import SourcesManifest
 
 schema = json.dumps(SourcesManifest.model_json_schema(), indent=2)
 Path("schemas/sources.schema.json").write_text(schema + "\n", encoding="utf-8")

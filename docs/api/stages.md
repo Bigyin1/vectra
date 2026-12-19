@@ -41,14 +41,14 @@ from vectra_stub_flow import HardMacro
 context = catalog.context(owner)
 cpu = context.components["demo-cpu"]
 layout = cpu.result(HardMacro.PnRWithScan)  # BackendResultPackageWithScan
-netlist = cpu.result(HardMacro.Synthesis)   # NetlistPackage
+netlist = cpu.result(HardMacro.Synthesis)  # NetlistPackage
 atpg = layout.atpg_simulation_data
 path = netlist.netlist
 ```
 
 `cpu.result(stage)` accepts a downstream `Stage[T]` and returns `T` after
 checking the producer and format. The string form `cpu.result("synth")`
-returns the same object with the broader static type `StagePackage`.
+returns the same object with the broader static type `Record | Package`.
 Use `cpu.primary` to read the component's primary record. Use [components.all()](runtime.md#recipecontext) to request a type
 across components. Both calls reuse the same selection and cached packages.
 A stage that is pending or absent from the selected history raises an error.

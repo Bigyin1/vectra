@@ -5,12 +5,13 @@
 ## Configuration and logging
 
 `vectra.api.config.VectraConfig()` supplies defaults. Use `VectraConfig.load(path)`
-to read a specific YAML file. Pass the resulting object to `source_list` or
-`RtlContext`. Flow-specific top-level settings are available through `model_extra`.
+to read a specific YAML file. For `source_list` or `RtlContext`, use the subclass
+`vectra_rtl.config.RtlConfig`. Flow-specific top-level settings are available through `model_extra`.
 
-| Type in `vectra.api.config` | Settings |
+| Type | Settings |
 | --- | --- |
-| `VectraConfig` | `sort_packages`, `single_unit`, `auto_incdirs`, `tool_cwd`, `log_level`, `log_file`, `slang`, `diagnostics` |
+| `VectraConfig` | `log_level`, `log_file`, `diagnostics` |
+| `RtlConfig` | Adds `sort_packages`, `single_unit`, `auto_incdirs`, `tool_cwd`, `slang` |
 | `SlangOptions` | `timescale`, `compat_vcs`, `warnings`, `local_only`, `args`, `report` |
 | `DiagnosticsOptions` | `max_items`, `max_errors`, `file_links` |
 | `LogLevel` | `QUIET`, `WARNING`, `STATUS`, `DEBUG` |
@@ -35,7 +36,10 @@ Call `load_project()` in a directory with a Vectra `conanfile.py`.
 
 ## CLI registration
 
-Install `vectra[cli]` and import the helpers from `vectra.tools.cli`.
+Install `vectra[cli]` for the general helpers in `vectra.tools.cli`.
+For RTL projects install `vectra-rtl[cli]` and import the initialization,
+Slang and completion helpers, `rtl_command`, `ConfigOption` and `vectra_config`
+from `vectra_rtl.cli`. This pair of configuration helpers returns `RtlConfig`.
 The registration functions add commands to the supplied Typer application.
 The [CLI guide](../advanced/cli.md) shows a complete application.
 
@@ -65,7 +69,7 @@ zero-argument factory.
 - `ConfigOption`, `LogLevelOption` and `LogFileOption` are Typer annotations.
   `vectra_config(ctx)` returns the effective `VectraConfig` for a command.
 - `RecipeOption` selects the recipe file. The CLI annotation `RtlTarget`
-  provides `--target` and `-t`. The enum in `vectra.api.rtl` defines the
+  provides `--target` and `-t`. The enum in `vectra_rtl` defines the
   standard target names.
 - `RtlTop` provides a positional top with completion. For context-dependent
   completion use `Annotated[str | None, rtl_top_argument(context_factory)]`.

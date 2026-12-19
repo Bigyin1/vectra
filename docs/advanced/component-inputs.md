@@ -14,11 +14,11 @@ its layout in `component_results`. The stage asks for the package types it
 needs and reads the relevant files through their properties.
 
 ```python
-from vectra_stub_flow.be.packages import BackendResultPackage, NetlistPackage
-from vectra_stub_flow.packages import CompiledMemoryPackage
+from vectra_stub_flow.be.packages import NetlistPackage
+from vectra_stub_flow.packages import PhysicalLayout
 
 soc_netlist = context.upstream.one(NetlistPackage).netlist
-layouts = context.components.all(BackendResultPackage, CompiledMemoryPackage)
+layouts = context.components.all(PhysicalLayout)
 liberty = [package.liberty for package in layouts]
 lef = [package.lef for package in layouts]
 gds = [package.gds for package in layouts]
@@ -94,15 +94,21 @@ through its upstream inputs.
 
 ```python
 from vectra_stub_flow.packages import CompiledMemoryPackage, TechnologyLibrary
+from vectra_rtl import source_list
 
 libraries = context.components.all(TechnologyLibrary)
 memories = context.components.all(CompiledMemoryPackage)
 
 for library in libraries:
     liberty, lef, gds = library.liberty, library.lef, library.gds
-    models = library.sources(context.catalog, "demo_inverter", target="verif")
+    models = source_list(context.catalog, library.ref, "demo_inverter", target="verif")
 ```
 
-Memory packages provide the same properties.
+The technology library has its own `technology` stage, `TechnologyLibrary`
+package and schema version. Its recipe uses the add-on to expose models to RTL
+consumers. A request for `RtlPackage` does not select the library. Reading
+the physical views requires no model checkout.
+
+Memory packages provide the same physical properties.
 `memory.sources(context.catalog, target="verif")` returns the verification inputs for
 the logical top recorded at publication.

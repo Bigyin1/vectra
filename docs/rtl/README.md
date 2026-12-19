@@ -61,12 +61,12 @@ Run this in the same project directory.
 from pathlib import Path
 
 from vectra.api.catalog import Catalog
-from vectra.api.config import VectraConfig
-from vectra.api.rtl import source_list
+from vectra_rtl.config import RtlConfig
+from vectra_rtl import source_list
 
 catalog = Catalog()
 recipe = catalog.read_recipe()
-config = VectraConfig.load(Path("vectra.yaml"))
+config = RtlConfig.load(Path("vectra.yaml"))
 inputs = source_list(catalog, recipe, "counter", config=config)
 print(inputs.files)
 ```

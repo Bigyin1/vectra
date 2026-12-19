@@ -4,17 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar
+from typing import ClassVar
 
 from ..._internal.packages.metadata import result_schema
 from ..errors import InvalidPackage
-from ..records import Record, Ref
-
-if TYPE_CHECKING:
-    from ..recipes import ComponentRecipe
+from ..package import Package
+from ..records import Record
 
 
-class StagePackage:
+class StagePackage(Package):
     """A tool stage result with typed access to its published files."""
 
     schema_version: ClassVar[str]
@@ -26,21 +24,13 @@ class StagePackage:
         result_schema(getattr(cls, "schema_version", None), cls.__name__)
 
     def __init__(self, record: Record) -> None:
-        published = record.schema_version
-        if record.stage is None or published is None:
+        if record.stage is None:
             raise InvalidPackage(f"{record.ref} is not a stage result")
+        super().__init__(record)
         self.stage = record.stage
-        major = self.schema_version.partition(".")[0]
-        if published.partition(".")[0] != major:
-            raise InvalidPackage(
-                f"Incompatible result schema for {record.ref} (stage {record.stage}): "
-                f"published {published}, {type(self).__name__} supports {major}.x"
-            )
         primary = record.primary_ref
         if primary is None:
             raise InvalidPackage(f"{record.ref} is missing the primary reference")
-        self.published_schema_version = published
-        self._record = record
         self.primary_ref = primary
         payload = record.payload
         if not isinstance(payload, Mapping):
@@ -64,18 +54,6 @@ class StagePackage:
                     raise InvalidPackage(f"External output {role!r} requires an absolute path")
             elif not path.expanduser().is_file():
                 raise InvalidPackage(f"Output {role!r} is not a regular file: {path}")
-
-    @classmethod
-    def _matches(cls, recipe: ComponentRecipe) -> bool:
-        return any(issubclass(stage.result, cls) for stage in recipe.stages)
-
-    @property
-    def ref(self) -> Ref:
-        return self._record.ref
-
-    @property
-    def files(self) -> Mapping[str, Path]:
-        return self._record.files
 
     def has_output(self, kind: str) -> bool:
         """Check the published role and file name without accessing storage."""

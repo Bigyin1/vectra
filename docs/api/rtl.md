@@ -4,7 +4,7 @@
 
 ## source_list
 
-`vectra.api.rtl.source_list(catalog, project, top=None, *, target=None, context=BuildContext(), exclude_macros=False, config=None)`
+`vectra_rtl.source_list(catalog, project, top=None, *, target=None, context=BuildContext(), exclude_macros=False, config=None)`
 prepares a `SourceList` for a tool. Pass a working RTL recipe with its
 `conan.lock` or a published `Ref`. The top overrides the suggested tops.
 An omitted target selects `default`. An undeclared standard target falls
@@ -13,8 +13,8 @@ back to the local default while retaining the requested mode for dependencies.
 ```python
 from vectra.api.catalog import Catalog
 from vectra.api.records import Ref
-from vectra.api.rtl import BuildContext, source_list
-from vectra.api.slang import SlangReport, run_slang
+from vectra_rtl import BuildContext, source_list
+from vectra_rtl.slang import SlangReport, run_slang
 
 
 def check_release(catalog: Catalog, ref: Ref, top: str) -> SlangReport:
@@ -71,7 +71,7 @@ See [compilation rules](../rtl/compilation.md) and [model handling](../rtl/varia
 
 ## Slang
 
-Import the following functions and result types from `vectra.api.slang`.
+Import the following functions and result types from `vectra_rtl.slang`.
 
 - `sort_packages(sources)` returns a `SourceList` with active SystemVerilog
   package files first in each file set, sorted by package dependencies.

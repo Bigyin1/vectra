@@ -98,12 +98,13 @@ classDiagram
     direction TB
     PackageRecipe <|-- ComponentRecipe
     PackageRecipe <|-- StageRecipe
-    ComponentRecipe <|-- RtlRecipe
+    ComponentRecipe <|-- RtlModelsRecipe
+    RtlModelsRecipe <|-- RtlRecipe
     PackageRecipe : requires_packages
     PackageRecipe : publish()
     ComponentRecipe : component_results
     ComponentRecipe : stages
-    RtlRecipe : source_variables_hook()
+    RtlModelsRecipe : source_variables_hook()
     StageRecipe --> Stage : definition
     Stage : inputs
     StageRecipe : upstream
@@ -115,6 +116,7 @@ classDiagram
 | --- | --- |
 | `PackageRecipe` | Standalone resources such as shared Tcl scripts |
 | `ComponentRecipe` | A primary package that declares dependency results and an optional `components.lock` |
+| `RtlModelsRecipe` | A component with its own result type that also supplies HDL models |
 | `RtlRecipe` | A primary with `sources.yaml` and RTL inputs, soft IP by default |
 | `StageRecipe` | A result of a specific stage of one component |
 

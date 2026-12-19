@@ -12,15 +12,15 @@ from typing_extensions import TypeVar
 
 from ... import timed
 from ..errors import InvalidPackage
+from ..package import Package
 from ..records import JSON, Record
-from ..rtl import RtlPackage
 from .outputs import StagePackage
 
 if TYPE_CHECKING:
     from .context import RecipeContext
 
 
-InputPackage: TypeAlias = Record | RtlPackage | StagePackage
+InputPackage: TypeAlias = Record | Package
 ResultT_co = TypeVar("ResultT_co", bound=InputPackage, default=InputPackage, covariant=True)
 
 

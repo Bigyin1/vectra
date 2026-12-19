@@ -5,8 +5,9 @@ from pathlib import Path
 import pytest
 from typer import Typer
 from typer.testing import CliRunner
+from vectra_rtl.cli import RtlInitContext, add_init_rtl_project_command
 
-from vectra.tools.cli import RtlInitContext, add_init_rtl_project_command, add_lock_command
+from vectra.tools.cli import add_lock_command
 
 
 @pytest.fixture

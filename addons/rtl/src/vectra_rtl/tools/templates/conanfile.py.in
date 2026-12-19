@@ -1,0 +1,13 @@
+from vectra_rtl.recipes import RtlRecipe
+
+
+class Recipe(RtlRecipe):
+    # A Git-backed soft IP. Keep the same name when publishing new versions.
+    name = "$name"
+    version = "$version"
+
+    # Use exact versions. Run the flow's lock command after editing this list.
+    # requires_packages = (
+    #     "stdlib/1.0",
+    #     "sram-256x32/2.0",
+    # )

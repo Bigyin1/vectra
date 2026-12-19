@@ -1,6 +1,8 @@
 """Compose team-owned stages and bind them to Conan recipes."""
 
-from vectra.api.recipes import RtlRecipe, StageRecipe
+from vectra_rtl.recipes import RtlRecipe
+
+from vectra.api.recipes import StageRecipe
 
 from ..be.stages import PnR, PnRWithScan, Synthesis
 from ..dft.stages import DftInsertion, DftSimulation, ScanTcl

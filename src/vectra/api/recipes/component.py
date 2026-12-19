@@ -46,8 +46,19 @@ class ComponentRecipe(PackageRecipe):
         return tuple(record.ref for record in graph.dependencies() if record.is_primary)
 
     def _publication_input(self, payload: JSON = None) -> PackageInput:
+        from ..._internal.packages.metadata import result_schema
+        from ..package import Package
+        from ..runtime.outputs import StagePackage
+
         record = super()._publication_input(payload)
         record.primary = True
+        if hasattr(self, "primary_stage") and issubclass(self.primary_stage.result, Package):
+            result = self.primary_stage.result
+            if issubclass(result, StagePackage):
+                raise InvalidPackage("A primary result cannot be a StagePackage")
+            record.schema_version = result_schema(
+                getattr(result, "schema_version", None), result.__name__
+            )
         record.component_results = self._requested_results()
         return record
 

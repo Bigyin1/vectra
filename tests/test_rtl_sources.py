@@ -9,18 +9,19 @@ from subprocess import CalledProcessError
 from unittest.mock import patch
 
 import pytest
+import vectra_rtl as rtl
+from vectra_rtl._internal.sources.manifest import SourcesManifest
+from vectra_rtl.config import RtlConfig
+from vectra_rtl.recipes import RtlRecipe
+from vectra_rtl.slang import run_slang
 
 from tests.fixture_git import git_repository, git_upstream, write_files
-from tests.helpers import MANUAL_ORDER, locked_recipe, rtl_recipe, write_rtl_recipe
+from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
+from tests.rtl_helpers import MANUAL_ORDER
 from tests.sandbox import Sandbox
-from vectra._internal.rtl.sources.manifest import SourcesManifest
-from vectra.api import rtl
 from vectra.api.catalog import Catalog
-from vectra.api.config import VectraConfig
 from vectra.api.errors import InvalidPackage
-from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
-from vectra.api.slang import run_slang
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -97,7 +98,7 @@ def test_unreadable_source_directory_warns_at_default_level(
     project: tuple[Catalog, RtlRecipe], caplog: pytest.LogCaptureFixture
 ) -> None:
     catalog, recipe = project
-    with patch("vectra._internal.rtl.sources.paths.scandir", side_effect=PermissionError("denied")):
+    with patch("vectra_rtl._internal.sources.paths.scandir", side_effect=PermissionError("denied")):
         rtl.source_list(catalog, recipe, target="synth")
     assert str(recipe.lockfile.parent / "rtl") in caplog.text
     assert "denied" in caplog.text
@@ -434,7 +435,7 @@ def test_sorting_in_a_workspace_keeps_each_dependency_together(
     workspace.add(library)
     monkeypatch.chdir(workspace.path.parent)
     recipe = locked_recipe(catalog, path)
-    config = VectraConfig(sort_packages=True)
+    config = RtlConfig(sort_packages=True)
     result = rtl.source_list(catalog, recipe, "top", config=config)
     assert result.files == (
         library / "words.sv",
@@ -557,7 +558,7 @@ targets: {default: {filesets: [rtl], tops: [top]}}
         catalog,
         locked_recipe(catalog, path),
         context=rtl.BuildContext(eda_vendor="cadence"),
-        config=VectraConfig.model_validate({"auto_incdirs": True}),
+        config=RtlConfig.model_validate({"auto_incdirs": True}),
     )
     assert inputs.files == (
         tech / "helper.sv",
@@ -640,7 +641,7 @@ targets: {default: {filesets: [rtl], tops: [top]}}
         patch("pyslang.driver.Driver", track_driver),
         patch.object(Path, "open", autospec=True, side_effect=Path.open) as opened,
     ):
-        inputs = rtl.source_list(catalog, recipe, config=VectraConfig(auto_incdirs=True))
+        inputs = rtl.source_list(catalog, recipe, config=RtlConfig(auto_incdirs=True))
         report = run_slang(inputs)
     assert inputs.files == (
         tech / "secure.v",
@@ -1689,7 +1690,7 @@ targets: {default: {filesets: [rtl, a, b, unknown]}}
         },
     )
     recipe = locked_recipe(catalog, path)
-    config = VectraConfig(single_unit=single_unit)
+    config = RtlConfig(single_unit=single_unit)
     with patch("pyslang.driver.Driver", side_effect=Driver) as driver:
         one = rtl.source_list(catalog, recipe, "one", config=config)
         two = rtl.source_list(catalog, recipe, "two", config=config)
@@ -1879,7 +1880,6 @@ def test_conan_options_select_model_binaries_and_sources(  # noqa: PLR0914 - Two
             "conanfile.py": rtl_recipe(
                 ref,
                 """\
-    component_kind = 'techlib'
     options = {"tracks": ["7", "9"]}
     default_options = {"tracks": "7"}
 """,
@@ -2286,7 +2286,7 @@ def test_generation_accepts_top_parameters_supplied_by_the_tool(tmp_path: Path) 
             "unused.sv": "module unused; endmodule\n",
         },
     )
-    config = VectraConfig()
+    config = RtlConfig()
     inputs = rtl.source_list(catalog, locked_recipe(catalog, path), config=config)
     assert inputs.tops == ("fifo",)
     assert len(inputs.files) == 2

@@ -211,7 +211,7 @@ def test_external_ci_recipe_is_readable(conan_catalog: Catalog, tmp_path: Path) 
     assert tuple(sorted(graph.edges)) == ((graph.record.ref, rtl.ref),)
 
 
-@pytest.mark.parametrize("damage", ["missing", "invalid-yaml", "invalid-kind", "invalid-path"])
+@pytest.mark.parametrize("damage", ["missing", "invalid-yaml", "invalid-schema", "invalid-path"])
 def test_corrupt_recipe_is_an_error(conan_catalog: Catalog, damage: str) -> None:
     rtl, be = (
         record(),
@@ -223,8 +223,8 @@ def test_corrupt_recipe_is_an_error(conan_catalog: Catalog, damage: str) -> None
     data = yaml.safe_load(path.read_text())
     if damage == "missing":
         del data["vectra"]
-    elif damage == "invalid-kind":
-        data["vectra"]["component_kind"] = "unknown-kind"
+    elif damage == "invalid-schema":
+        data["vectra"]["schema_version"] = "broken"
     else:
         data["vectra"]["files"] = ["../escape"]
     path.write_text("invalid: [" if damage == "invalid-yaml" else yaml.safe_dump(data))

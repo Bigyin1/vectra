@@ -3,9 +3,10 @@
 from functools import cached_property
 from pathlib import Path
 
+from vectra_rtl import SourceList
+
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import JSON
-from vectra.api.rtl import SourceList
 from vectra.api.runtime import Stage, StagePackage, StageResult
 
 from ..be.packages import BackendOutput, BackendResultPackageWithScan, NetlistPackage, require_scan

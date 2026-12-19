@@ -8,10 +8,10 @@ from unittest.mock import patch
 
 import pytest
 from pytest_benchmark.fixture import BenchmarkFixture
+from vectra_rtl import SourceList
+from vectra_rtl.slang import run_slang, sort_packages
 
 from tests.rtl_corpus.projects import resolve
-from vectra.api.rtl import SourceList
-from vectra.api.slang import run_slang, sort_packages
 
 pytestmark = pytest.mark.performance
 

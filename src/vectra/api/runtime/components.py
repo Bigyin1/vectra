@@ -8,19 +8,18 @@ from typing import TYPE_CHECKING, TypeVar, cast, overload
 
 from ..._internal.stages.component import stage_key
 from ..errors import InvalidPackage
-from ..rtl import RtlPackage
-from .outputs import StagePackage
+from ..package import Package
+from ..records import Record
+from .definition import InputPackage, Stage
 
 if TYPE_CHECKING:
-    from ..._internal.stages import StagePins
     from ..recipes import ComponentRecipe
-    from ..records import Record, Ref
+    from ..records import Ref
     from .context import RecipeContext
-    from .definition import Stage
 
 
-ResultT = TypeVar("ResultT", bound=StagePackage)
-PackageT = TypeVar("PackageT", bound=RtlPackage | StagePackage)
+ResultT = TypeVar("ResultT", bound=InputPackage)
+PackageT = TypeVar("PackageT")
 
 
 @dataclass(frozen=True)
@@ -30,7 +29,7 @@ class Component:
     ref: Ref
     _context: RecipeContext = field(repr=False)
     _recipe: ComponentRecipe = field(repr=False)
-    _results: dict[str, StagePackage] = field(default_factory=dict, init=False, repr=False)
+    _results: dict[str, InputPackage] = field(default_factory=dict, init=False, repr=False)
 
     @property
     def primary(self) -> Record:
@@ -41,32 +40,55 @@ class Component:
     def result(self, stage: Stage[ResultT]) -> ResultT: ...
 
     @overload
-    def result(self, stage: str) -> StagePackage: ...
+    def result(self, stage: str) -> InputPackage: ...
 
-    def result(self, stage: Stage | str) -> StagePackage:
-        """Fetch a named result or predecessor, using the command's component selection."""
+    def result(self, stage: Stage | str) -> InputPackage:
+        """Fetch the primary or a selected downstream stage by name."""
         name = stage_key(stage)
+        producer = self._producer(name)
+        if not isinstance(stage, str):
+            stage._check_result_type(producer.result)
+        if name not in self._results:
+            self._results[name] = self._load(producer)
+        return self._results[name]
+
+    def _producer(self, name: str) -> Stage:
+        primary = getattr(self._recipe, "primary_stage", None)
+        if primary is not None and primary.name == name:
+            return self._recipe.primary_stage
         component = self.ref.package_name
         request = self._context._stage_plan.request(component)
         producer = request.definitions.get(name)
         if producer is None:
             raise InvalidPackage(f"Unknown stage {name!r} for {component}")
-        if not isinstance(stage, str):
-            stage._check_result_type(producer.result)
-        return self._load(producer, self._context._pins(component))
+        return producer
 
-    def _by_type(self, kind: type[StagePackage]) -> StagePackage:
+    def _load(self, stage: Stage) -> InputPackage:
+        if stage is getattr(self._recipe, "primary_stage", None):
+            if issubclass(stage.result, Package):
+                if stage.result.with_sources:
+                    self._context.graph.get((self.ref,), with_sources=True)
+                result: Package = stage.result(self.primary)
+                return result
+            return self.primary
         name = self.ref.package_name
-        request = self._context._stage_plan.request(name)
         pins = self._context._pins(name)
-        return self._load(request.producer(kind, pins), pins)
+        package = stage._wrap(pins.result(self._context.catalog, stage.name))
+        self._context._selected_stages[name] = pins
+        return package
 
-    def _load(self, stage: Stage, pins: StagePins) -> StagePackage:
-        if stage.name not in self._results:
-            record = pins.result(self._context.catalog, stage.name)
-            self._results[stage.name] = stage._wrap(record)
-            self._context._selected_stages[self.ref.package_name] = pins
-        return self._results[stage.name]
+    def _match(self, kind: type) -> Stage | None:
+        """An explicit downstream request takes precedence over the primary."""
+        primary: Stage | None = getattr(self._recipe, "primary_stage", None)
+        if primary and not issubclass(primary.result, kind):
+            primary = None
+        if not any(issubclass(s.result, kind) for s in self._recipe.stages):
+            return primary
+        name = self.ref.package_name
+        plan = self._context._stage_plan
+        if primary and name not in plan.components:
+            return primary
+        return plan.request(name).producer(kind, self._context._pins(name), primary)
 
 
 class Components(Mapping[str, Component]):
@@ -75,7 +97,6 @@ class Components(Mapping[str, Component]):
     def __init__(self, context: RecipeContext, items: Mapping[str, Component]) -> None:
         self._context = context
         self._items = items
-        self._packages: dict[tuple[Ref, type], RtlPackage | StagePackage] = {}
 
     def __getitem__(self, name: str) -> Component:
         return self._items[name]
@@ -88,25 +109,16 @@ class Components(Mapping[str, Component]):
 
     def all(self, package_type: type[PackageT], *others: type[PackageT]) -> tuple[PackageT, ...]:
         """Collect in graph order, batching source checkouts and deduplicating concrete results."""
-        matches = []
-        missing: dict[type[PackageT], list[Ref]] = {}
+        matches: dict[tuple[Ref, str], tuple[Component, Stage]] = {}
+        sources = []
         for component in self.values():
             for kind in (package_type, *others):
-                if not kind._matches(component._recipe):
+                stage = component._match(kind)
+                if stage is None:
                     continue
-                key = component.ref, kind
-                matches.append(key)
-                if key not in self._packages:
-                    missing.setdefault(kind, []).append(component.ref)
-        for kind, refs in missing.items():
-            self._load(kind, tuple(refs))
-        packages = (cast(PackageT, self._packages[key]) for key in matches)
-        return tuple({(item.ref, type(item)): item for item in packages}.values())
-
-    def _load(self, kind: type[PackageT], refs: tuple[Ref, ...]) -> None:
-        if issubclass(kind, StagePackage):
-            for ref in refs:
-                self._packages[ref, kind] = self[ref.package_name]._by_type(kind)
-        else:
-            for record in kind._records(self._context._graph, refs):
-                self._packages[record.ref, kind] = kind(record)
+                matches[component.ref, stage.name] = (component, stage)
+                if issubclass(stage.result, Package) and stage.result.with_sources:
+                    sources.append(component.ref)
+        if sources:
+            self._context.graph.get(tuple(sources), with_sources=True)
+        return tuple(cast(PackageT, item.result(stage)) for item, stage in matches.values())

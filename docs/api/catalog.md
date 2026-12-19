@@ -27,7 +27,8 @@ remote name to select a registry. See [Conan profiles](../cli.md#selecting-conan
 | Call | Result |
 | --- | --- |
 | `read_recipe(path="conanfile.py")` | Loads a local `PackageRecipe` through Conan. Pass the file path. |
-| `context(recipe, *, expected=None, build_context=None, config=None)` | Prepares a [tool context](runtime.md#open-a-tool-context) for a recipe or a primary `Ref`. Only working RTL recipes accept `build_context` and `config`. |
+| `context(recipe, *, expected=None, **options)` | Prepares a [tool context](runtime.md#open-a-tool-context) for a recipe or a primary `Ref`. Options go to a working primary's context constructor. |
+| `resolve(project, *, lockfile=None)` | Returns a reusable `Graph`. A working recipe uses its own lockfile. A reference accepts a consumer lockfile. |
 | `info(ref)` | Returns a metadata-only `Record`. A version-only primary reference selects the latest available revision. |
 | `get(ref)` | Fetches package files. Accepts a `Ref`, a recipe reference string or a full binary reference string. |
 | `get(ref, with_sources=True)` | Also obtains the declared Git checkout. Pass a recipe reference for this operation. |
@@ -61,7 +62,7 @@ the record to that class. External files retain their declared absolute paths.
 | `files`, `source` | Available paths keyed by artifact name, and the optional local checkout |
 | `is_primary`, `primary_ref`, `component`, `stage` | Component ownership and stage identity, where applicable |
 | `component_results` | Results requested by the primary |
-| `schema_version` | Published [result format](../advanced/stages.md#version-a-result) for a downstream stage, otherwise `None` |
+| `schema_version` | Published [result format](../advanced/stages.md#version-a-result) for a typed primary or downstream result, otherwise `None` |
 
 For the package with the primary role, `is_primary` is true, `primary_ref`
 equals `ref` and `stage` is `None`. A downstream result carries its stage

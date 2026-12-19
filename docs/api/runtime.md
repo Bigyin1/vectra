@@ -35,7 +35,8 @@ context type to get typed access to flow-specific methods.
 
 ## RecipeContext
 
-All contexts expose `catalog`, `primary` and `components`. The primary is the
+All contexts expose `catalog`, `primary`, `graph` and `components`. Use
+`ctx.graph` to share Conan resolution and fetched files across tool queries. The primary is the
 working component recipe or a reference to its release. The read-only
 `components` mapping uses Conan package names. It includes direct component
 dependencies. An RTL primary also exposes macros reached through soft IP
@@ -45,14 +46,18 @@ up to each macro boundary.
   or listing component names needs no stage artifacts.
 - `cpu.primary` fetches the primary package's artifact record without
   requesting a source checkout.
+- `cpu.result(HardMacro.RTL)` returns a typed primary with its declared
+  source checkout policy.
 - [`cpu.result(HardMacro.Synthesis)`](stages.md#read-a-named-result) returns
   a `NetlistPackage` from the selected history. The string form
-  `cpu.result("synth")` has the static type `StagePackage`.
-- `ctx.components.all(PackageType, *others)` collects matching RTL packages
+  `cpu.result("synth")` has the static type `Record | Package`.
+- `ctx.components.all(PackageType, *others)` collects matching primary packages
   and stage results in component order. No matches give an empty tuple.
   An unavailable result of a matching component raises an error. For stage
   packages, Vectra prefers an explicit request and then considers its
-  published predecessors.
+  published predecessors and the primary. Multiple matching producers for one
+  component require a named stage. For example, a tool can request
+  `ctx.components.all(PhysicalLayout)` across memories and PnR results.
 
 Named and typed lookups share the selection and fetched results for this
 invocation. A downstream context also honors the selections of its own
@@ -60,9 +65,9 @@ upstream stages.
 
 ## RtlContext
 
-For a working RTL recipe, use
+Import `RtlContext` from `vectra_rtl.context`. For a working RTL recipe, use
 `catalog.context(recipe, expected=RtlContext, build_context=options, config=settings)`.
-Omitting the two settings uses `BuildContext()` and `VectraConfig()`.
+Omitting the two settings uses `BuildContext()` and `RtlConfig()`.
 
 | Call | Returns |
 | --- | --- |
@@ -75,7 +80,7 @@ Omitting the two settings uses `BuildContext()` and `VectraConfig()`.
 `Stage(name, result, context, inputs=(), run=None, check_input=None)` describes
 a producer. Each input is a class or an abstract interface. A project
 chooses one upstream stage per input in its recipe. Subclasses satisfy
-the same contract. The primary stage can use `Record` or an RTL wrapper
+the same contract. The primary stage can use `Record` or a `Package` subclass
 as its result. Downstream stages produce `StagePackage` subclasses.
 
 The type checker infers `Stage[T]` from `result=T`. For example, the stub
@@ -102,13 +107,23 @@ and development commands can share the same context.
 | --- | --- |
 | `primary_ref`, `lockfile` | Owning release and the stage recipe's Conan lock |
 | `upstream[HardMacro.Synthesis]` | Direct predecessor with the declared `NetlistPackage` type |
-| `upstream["synth"]` | Direct predecessor by name. Its static type is the union of `Record`, `RtlPackage` and `StagePackage`. |
+| `upstream["synth"]` | Direct predecessor by name. Its static type is `Record | Package`. |
 | `upstream.one(PackageType)` | Exactly one predecessor matching the type or contract. Raises `InvalidPackage` on zero or multiple matches. |
-| `primary_sources(*, target, exclude_macros=False)` | Prepared RTL inputs when the stage has a direct `RtlPackage` predecessor |
 | `private["backend-scripts"]` | Private package record keyed by Conan name. Only packages required by this stage appear here. |
 | `components` | Dependencies of the owning primary, as in [RecipeContext](#recipecontext) |
 | `publish(result)` | Publish an existing `StageResult` from this context after validating required files and the original lock. The transformation does not run again. |
 | `input_metadata()` | Optional flow-defined description for input inspection, empty by default |
+
+For a direct RTL input, call `vectra_rtl.context.primary_sources(ctx, target="synth")`
+to reuse this graph.
+
+## Package
+
+Subclass `vectra.api.runtime.Package` for a typed primary. Declare
+`schema_version` and set `with_sources = True` when the wrapper requires a
+checkout. Use `ref`, `payload`, `files`, `source` and `file(name)` to read the package.
+The [version rules](../advanced/stages.md#version-a-result) also apply to
+downstream results.
 
 ## StagePackage
 

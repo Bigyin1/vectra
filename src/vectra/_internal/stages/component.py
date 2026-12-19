@@ -69,12 +69,14 @@ class ComponentStages:
             if not isinstance(version, str) or Ref(f"{self.packages[stage]}/{version}").revision:
                 raise InvalidPackage(f"Expected a stage version for {stage}, got {version}")
 
-    def producer(self, kind: type, pins: StagePins) -> Stage:
+    def producer(self, kind: type, pins: StagePins, primary: Stage | None = None) -> Stage:
         """Prefer explicitly requested results to matching predecessors."""
         choices = [s for s in self.definitions.values() if issubclass(s.result, kind)]
-        matches = [s for s in choices if s.name in self.results] or [
-            s for s in choices if s.name in pins.stages
-        ]
+        matches = [s for s in choices if s.name in self.results]
+        if not matches:
+            matches = [s for s in choices if s.name in pins.stages]
+            if primary is not None:
+                matches.insert(0, primary)
         if not matches:
             names = " or ".join(s.name for s in choices)
             raise InvalidPackage(f"Missing stage {names} for {self.primary}")

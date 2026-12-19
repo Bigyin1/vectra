@@ -13,6 +13,8 @@ import typer
 import yaml  # type: ignore[import-untyped]
 from conan.api.output import LEVEL_WARNING, ConanOutput  # type: ignore[import-untyped]
 from typer.testing import CliRunner, Result
+from vectra_rtl import BuildContext
+from vectra_rtl.cli import ConfigOption, RtlTarget, RtlTop, add_slang_command, rtl_top_argument
 
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_git import git_commit, write_files
@@ -26,22 +28,16 @@ from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.recipes import ComponentRecipe
 from vectra.api.records import Record, Ref
-from vectra.api.rtl import BuildContext
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import (
-    ConfigOption,
     LogFileOption,
     LogLevelOption,
     RecipeOption,
-    RtlTarget,
-    RtlTop,
     add_lock_command,
-    add_slang_command,
     add_stage_commands,
     add_tree_command,
     create_workspace_app,
-    rtl_top_argument,
 )
 
 runner = CliRunner()

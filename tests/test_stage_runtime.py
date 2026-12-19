@@ -12,14 +12,12 @@ from tests.helpers import locked_recipe
 from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
 from vectra.api.catalog import Catalog
-from vectra.api.config import VectraConfig
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.recipes import ComponentRecipe, PackageRecipe, StageRecipe
 from vectra.api.records import Record, Ref
-from vectra.api.rtl import BuildContext
 from vectra.api.runtime import (
+    Package,
     RecipeContext,
-    RtlContext,
     Stage,
     StageContext,
     StagePackage,
@@ -29,6 +27,10 @@ from vectra.api.runtime import (
 from vectra.api.runtime.stage import Upstream
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
+
+
+class DocumentContext(RecipeContext):
+    pass
 
 
 class ReportFile:
@@ -137,8 +139,11 @@ class ReviewRecipe(StageRecipe):
 def _check_stage_inputs(
     catalog: Catalog, recipe: StageRecipe, release: Record, private: Record
 ) -> None:
-    with trace_operations() as trace, pytest.raises(InvalidPackage, match="Expected RtlContext"):
-        catalog.context(recipe, expected=RtlContext)
+    with (
+        trace_operations() as trace,
+        pytest.raises(InvalidPackage, match="Expected DocumentContext"),
+    ):
+        catalog.context(recipe, expected=DocumentContext)
     assert not trace.commands
     context = catalog.context(recipe, expected=StageContext)
     assert context.primary_ref == release.ref
@@ -376,7 +381,7 @@ class Board(ComponentRecipe):
     (report,) = context.components.all(Report)
     docs = context.components["docs"]
     typed = assert_type(docs.result(REPORT), Report)
-    named = assert_type(docs.result("report"), StagePackage)
+    named = assert_type(docs.result("report"), Record | Package)
     assert typed is named is report
     with pytest.raises(InvalidPackage, match="Unknown stage"):
         docs.result("typo")
@@ -442,33 +447,106 @@ def test_stage_roles_are_strings(tmp_path: Path) -> None:
         StageResult({"": tmp_path})
 
 
-class CustomRtlContext(RtlContext):
-    pass
+class SourcePackage(Package):
+    schema_version = "1.3"
+
+
+SOURCE = Stage("source", SourcePackage, RecipeContext)
+
+
+class TypedDocument(ComponentRecipe):
+    primary_stage = SOURCE
 
 
 @pytest.mark.conan_remote
-def test_context_uses_flow_type_and_tool_options(catalog: Catalog, tmp_path: Path) -> None:
-    path = tmp_path / "conanfile.py"
-    path.write_text("""from tests.test_stage_runtime import CustomRtlContext
-from vectra.api.recipes import RtlRecipe
-from vectra.api.rtl import RtlPackage
-from vectra.api.runtime import Stage
+def test_typed_primary_producer(catalog: Catalog, tmp_path: Path) -> None:
+    primary = tmp_path / "conanfile.py"
+    (tmp_path / "input.txt").write_text("draft")
+    primary.write_text("""from tests.test_stage_runtime import TypedDocument
 
-class Recipe(RtlRecipe):
-    name = "cpu"
+class Recipe(TypedDocument):
+    name = "document"
     version = "1.0"
-    primary_stage = Stage("rtl", RtlPackage, CustomRtlContext)
+    artifacts = {"input.txt": "input.txt"}
 """)
-    recipe = catalog.read_recipe(path)
-    options = BuildContext(vendor="example")
-    config = VectraConfig(sort_packages=False)
-    with trace_operations() as trace:
-        context = catalog.context(recipe, expected=RtlContext, build_context=options, config=config)
-        assert isinstance(context, CustomRtlContext)
-        assert context.primary is recipe
-        assert context.build_context is options
-        assert context.config is config
-        assert isinstance(catalog.context(recipe), CustomRtlContext)
-        with pytest.raises(InvalidPackage, match="working RTL recipe"):
-            catalog.context(Ref("cpu/1.0"), build_context=options)
-    assert not trace.commands
+    published = locked_recipe(catalog, primary).publish(catalog)
+    assert published.schema_version == "1.3"
+    path = tmp_path / "consumer/conanfile.py"
+    path.parent.mkdir()
+    path.write_text("""from vectra.api.recipes import ComponentRecipe
+
+class Recipe(ComponentRecipe):
+    name = "reader"
+    version = "1.0"
+    requires_packages = ("document/1.0",)
+""")
+    context = catalog.context(locked_recipe(catalog, path))
+    dependency = context.components["document"]
+    typed = assert_type(dependency.result(SOURCE), SourcePackage)
+    assert typed is dependency.result("source")
+    assert context.components.all(SourcePackage) == (typed,)
+    assert typed.file("input.txt").read_text() == "draft"
+    assert context.graph.info(published.ref).schema_version == typed.published_schema_version
+    with pytest.raises(InvalidPackage, match="returns SourcePackage, expected Report"):
+        dependency.result(replace(REPORT, name="source"))
+
+
+def test_invalid_primary_result(catalog: Catalog, tmp_path: Path) -> None:
+    path = tmp_path / "conanfile.py"
+    path.write_text("""from tests.test_stage_runtime import REPORT
+from vectra.api.recipes import ComponentRecipe
+
+class Recipe(ComponentRecipe):
+    name = "docs"
+    version = "1.0"
+    primary_stage = REPORT
+""")
+    from vectra.api.errors import CatalogError
+
+    with pytest.raises(CatalogError, match="A primary result cannot be a StagePackage"):
+        catalog.read_recipe(path)
+
+
+def test_primary_schema_compatibility() -> None:
+    ref = Ref("document/1.0")
+    for version in ("1.0", "1.9"):
+        source = SourcePackage(Record(ref, {"edition": 2}, primary=True, schema_version=version))
+        assert source.payload == {"edition": 2}
+        assert source.published_schema_version == version
+        with pytest.raises(InvalidPackage, match="does not provide appendix"):
+            source.file("appendix")
+    with pytest.raises(InvalidPackage, match="Missing schema_version"):
+        SourcePackage(Record(ref, primary=True))
+    with pytest.raises(InvalidPackage, match=r"published 2.0.*supports 1\.x"):
+        SourcePackage(Record(ref, primary=True, schema_version="2.0"))
+
+
+def test_primary_and_predecessor_sharing_an_interface_require_a_choice() -> None:
+    from vectra._internal.stages import ComponentStages, StagePins
+
+    class Shared:
+        pass
+
+    class Index(StagePackage, Shared):
+        schema_version = "2.0"
+
+    class Draft(SourcePackage, Shared):
+        pass
+
+    source = Stage("source", Draft, RecipeContext)
+    index = Stage("index", Index, StageContext)
+    final = Stage("final", Report, StageContext)
+
+    class Extended(TypedDocument):
+        primary_stage = source
+        stages = (index, final)
+
+    ref = Ref("document/1.0#aaa")
+    pins = StagePins(
+        primary=str(ref), package_id="123", stages={"index": "document-index/1.0#bbb:123#ccc"}
+    )
+    request = ComponentStages.from_recipe(Extended, ref, "123", {"final": "latest"})
+    assert request.producer(SourcePackage, pins, source) is source
+    assert request.producer(Package, pins, source) is final
+    with pytest.raises(InvalidPackage, match="Ambiguous"):
+        request.producer(Shared, pins, source)

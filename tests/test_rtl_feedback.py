@@ -9,6 +9,7 @@ import yaml  # type: ignore[import-untyped]
 from conan.api.output import ConanOutput  # type: ignore[import-untyped]
 from rich.text import Text
 from typer.testing import CliRunner, Result
+from vectra_rtl.cli import ConfigOption, add_slang_command
 
 from tests.fixture_git import write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
@@ -17,12 +18,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.records import Ref
 from vectra.testing.configuration import configured_home
-from vectra.tools.cli import (
-    ConfigOption,
-    LogFileOption,
-    LogLevelOption,
-    add_slang_command,
-)
+from vectra.tools.cli import LogFileOption, LogLevelOption
 
 
 def _invoke(

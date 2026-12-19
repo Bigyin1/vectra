@@ -7,19 +7,19 @@ from sys import modules
 from unittest.mock import patch
 
 import pytest
-
-from vectra._internal.rtl.model import OmittedFileset, SourceLayout
-from vectra._internal.rtl.slang.driver import compile_sources
-from vectra._internal.rtl.slang.snapshot import package_changes
-from vectra.api.config import SlangOptions
-from vectra.api.errors import InvalidPackage
-from vectra.api.records import Ref
-from vectra.api.rtl import SourceList
-from vectra.api.slang import (
+from vectra_rtl import SourceList
+from vectra_rtl._internal.model import OmittedFileset, SourceLayout
+from vectra_rtl._internal.slang.driver import compile_sources
+from vectra_rtl._internal.slang.snapshot import package_changes
+from vectra_rtl.config import SlangOptions
+from vectra_rtl.slang import (
     SlangReport,
     run_slang,
     sort_packages,
 )
+
+from vectra.api.errors import InvalidPackage
+from vectra.api.records import Ref
 
 
 @pytest.fixture(autouse=True)

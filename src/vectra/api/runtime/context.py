@@ -30,11 +30,16 @@ class RecipeContext:
     @cached_property
     def _graph(self) -> Graph:
         if isinstance(self.primary, Ref):
-            graph = Graph(self.catalog, self.primary)
+            graph = self.catalog.resolve(self.primary)
             if not graph.record.is_primary:
                 raise InvalidPackage(f"Expected a primary package, got {self.primary}")
             return graph
-        return self.primary._resolve(self.catalog)
+        return self.catalog.resolve(self.primary)
+
+    @property
+    def graph(self) -> Graph:
+        """The resolved primary graph shared by tools in this invocation."""
+        return self._graph
 
     @property
     def _inherited_stages(self) -> Mapping[str, StagePins]:
@@ -84,7 +89,11 @@ class RecipeContext:
             snapshot = StageLock._load_if_present(self._primary_recipe.stage_lockfile)
         return StagePlan(components, inherited=self._inherited_stages, snapshot=snapshot)
 
+    @cached_property
+    def _resolved_stages(self) -> dict[str, StagePins]:
+        return {}
+
     def _pins(self, name: str) -> StagePins:
-        return self._selected_stages.get(name) or self._stage_plan.resolve_component(
-            self.catalog, name
-        )
+        if name not in self._resolved_stages:
+            self._resolved_stages[name] = self._stage_plan.resolve_component(self.catalog, name)
+        return self._resolved_stages[name]

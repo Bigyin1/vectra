@@ -92,10 +92,10 @@ def _stage_recipe(
 
 def test_primary_serves_its_own_result_with_only_its_archive_downloaded(env: Sandbox) -> None:
     tech = env.package(Ref("demo.techlib/1.0"), files={"tech.lef": "technology"})
-    tech.component_kind = "techlib"
+    tech.primary = True
     library = env.publish(tech)
     memory = env.package(Ref("demo.sram-256x32/1.0"), files={"memory.gds": "layout"})
-    memory.component_kind = "compiled-memory"
+    memory.primary = True
     published = env.publish(memory, dependencies=(library.ref,))
 
     consumer = env.new_catalog()
@@ -103,7 +103,7 @@ def test_primary_serves_its_own_result_with_only_its_archive_downloaded(env: San
         result = consumer.get_result(published.ref, published.ref)
 
     assert result.ref == result.primary_ref == published.ref
-    assert result.to_dict()["component_kind"] == "compiled-memory"
+    assert "component_kind" not in result.to_dict()
     assert result.files["memory.gds"].read_text() == "layout"
     assert trace.package_downloads == 1
     assert trace.source_clones == 0
@@ -112,7 +112,7 @@ def test_primary_serves_its_own_result_with_only_its_archive_downloaded(env: San
 
 
 def test_components_can_release_a_new_version_and_add_stages_later(env: Sandbox) -> None:
-    first = env.publish(PackageInput(_CPU, component_kind="hard-macro"))
+    first = env.publish(PackageInput(_CPU, primary=True))
     old_result = _stage_recipe(env, "old-synth", _NETLIST, upstream={"rtl": _CPU}).publish(
         env.catalog
     )
@@ -129,9 +129,7 @@ def test_components_can_release_a_new_version_and_add_stages_later(env: Sandbox)
     assert fetched.files["cpu.gds"].read_text() == "GDS layout"
 
     assert env.catalog.get(_CPU).ref == first.ref
-    second = env.publish(
-        PackageInput(Ref("demo.cpu/2.0"), {"edition": 2}, component_kind="hard-macro")
-    )
+    second = env.publish(PackageInput(Ref("demo.cpu/2.0"), {"edition": 2}, primary=True))
     new_ref = Ref("demo.cpu.be.netlist/2.0")
     new_result = _stage_recipe(env, "new-synth", new_ref, upstream={"rtl": second.ref})
     assert (
@@ -188,8 +186,8 @@ def test_rtl_revisions_keep_dft_and_backend_bound_to_their_original_rtl(env: San
 def test_upstream_stages_share_one_primary_despite_other_component_dependencies(
     env: Sandbox,
 ) -> None:
-    library = env.publish(PackageInput(Ref("demo.techlib/1.0"), component_kind="techlib"))
-    main = env.publish(PackageInput(_CPU, component_kind="hard-macro"), dependencies=(library.ref,))
+    library = env.publish(PackageInput(Ref("demo.techlib/1.0"), primary=True))
+    main = env.publish(PackageInput(_CPU, primary=True), dependencies=(library.ref,))
     scripts = env.publish(PackageInput(Ref("demo.backend-scripts/1.0")))
     netlist = _stage_recipe(env, "synth", _NETLIST, upstream={"rtl": main.ref}).publish(env.catalog)
     scan_ref = Ref("demo.cpu.dft.scan/1.0")
@@ -222,7 +220,7 @@ def test_upstream_stages_share_one_primary_despite_other_component_dependencies(
                 stages={"synth": str(incompatible.binary_ref)},
             )
         )
-    assert result.to_dict()["component_kind"] == "hard-macro"
+    assert "component_kind" not in result.to_dict()
     assert consumer.info(main.ref).primary_ref == main.ref
     with pytest.raises(NotFound):
         consumer.get_result(library.ref, Ref("demo.techlib.be.result/1.0"))
@@ -301,7 +299,7 @@ def test_route_rejects_different_versions_of_the_same_synth(env: Sandbox) -> Non
 
 
 def test_ordinary_dependency_is_not_component_lineage(env: Sandbox) -> None:
-    main = env.publish(PackageInput(_CPU, component_kind="hard-macro"))
+    main = env.publish(PackageInput(_CPU, primary=True))
     unrelated = env.publish(PackageInput(_NETLIST), dependencies=(main.ref,))
     consumer = env.new_catalog()
 
@@ -315,7 +313,7 @@ def test_ordinary_dependency_is_not_component_lineage(env: Sandbox) -> None:
 
 
 def test_stage_publication_pins_private_inputs(env: Sandbox) -> None:
-    primary = env.publish(PackageInput(_CPU, component_kind="hard-macro"))
+    primary = env.publish(PackageInput(_CPU, primary=True))
     scripts = Ref("demo.backend-scripts/1.0")
     original = env.publish(PackageInput(scripts, {"edition": 1}))
     recipe = _stage_recipe(
@@ -334,7 +332,7 @@ def test_stage_publication_pins_private_inputs(env: Sandbox) -> None:
 
 
 def test_stage_publication_allows_retry_and_rejects_a_different_result(env: Sandbox) -> None:
-    main = env.publish(PackageInput(_CPU, component_kind="hard-macro"))
+    main = env.publish(PackageInput(_CPU, primary=True))
     recipe = _stage_recipe(env, "synth", _NETLIST, upstream={"rtl": main.ref})
     first = recipe.publish(env.catalog)
     other = env.new_catalog()
@@ -355,11 +353,10 @@ def test_stage_publication_allows_retry_and_rejects_a_different_result(env: Sand
 
 
 def test_reader_rejects_ambiguous_results_already_in_registry(env: Sandbox) -> None:
-    main = env.publish(PackageInput(_CPU, component_kind="hard-macro"))
+    main = env.publish(PackageInput(_CPU, primary=True))
     recipe = _stage_recipe(env, "synth", _NETLIST, upstream={"rtl": main.ref})
     first = recipe.publish(env.catalog)
     duplicate = env.package(_NETLIST, files={"stage.txt": "duplicate"})
-    duplicate.component_kind = "hard-macro"
     duplicate.primary_ref = main.ref
     duplicate.component = main.ref.package_name
     duplicate.stage = "synth"
@@ -390,8 +387,8 @@ def test_reader_rejects_ambiguous_results_already_in_registry(env: Sandbox) -> N
 def test_publication_rejects_an_upstream_from_another_component(
     env: Sandbox, *, mix_inputs: bool
 ) -> None:
-    cpu = env.publish(PackageInput(_CPU, component_kind="hard-macro"))
-    dma = env.publish(PackageInput(Ref("demo.dma/1.0"), component_kind="hard-macro"))
+    cpu = env.publish(PackageInput(_CPU, primary=True))
+    dma = env.publish(PackageInput(Ref("demo.dma/1.0"), primary=True))
     upstream = {"dma": dma.ref}
     if mix_inputs:
         upstream["cpu"] = cpu.ref
@@ -407,7 +404,7 @@ def test_publication_rejects_an_upstream_from_another_component(
 def test_publication_requires_immutable_inputs_even_with_an_exact_revision(
     env: Sandbox, monkeypatch: pytest.MonkeyPatch, *, downstream: bool
 ) -> None:
-    primary = env.publish(PackageInput(_CPU, component_kind="hard-macro"))
+    primary = env.publish(PackageInput(_CPU, primary=True))
     if downstream:
         recipe = _stage_recipe(env, "synth", _NETLIST, upstream={"rtl": primary.ref})
     else:
@@ -432,10 +429,8 @@ def test_publication_rejects_an_editable_transitive_input(
     env: Sandbox, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     technology = Ref("demo.techlib/1.0")
-    library = env.publish(PackageInput(technology, component_kind="techlib"))
-    primary = env.publish(
-        PackageInput(_CPU, component_kind="hard-macro"), dependencies=(library.ref,)
-    )
+    library = env.publish(PackageInput(technology, primary=True))
+    primary = env.publish(PackageInput(_CPU, primary=True), dependencies=(library.ref,))
     recipe = _stage_recipe(env, "synth", _NETLIST, upstream={"rtl": primary.ref})
     working = write_rtl_recipe(env.root / "technology", technology)
     workspace = Workspace(env.catalog, env.root / "workspace/conanws.yml")
@@ -451,7 +446,7 @@ def test_exact_result_lookup_never_returns_an_editable_package(
 ) -> None:
     coordinates = Ref("demo.sram/1.0")
     release = env.package(coordinates, files={"result.txt": "published"})
-    release.component_kind = "compiled-memory"
+    release.primary = True
     published = env.publish(release)
     working = write_rtl_recipe(
         env.root / "working",
@@ -471,7 +466,7 @@ def test_exact_result_lookup_never_returns_an_editable_package(
 
 
 def test_result_recipe_requires_a_published_binary(env: Sandbox) -> None:
-    primary = env.publish(PackageInput(_CPU, component_kind="hard-macro"))
+    primary = env.publish(PackageInput(_CPU, primary=True))
     path = env.root / "recipe-only"
     result = env.package(_NETLIST, files={"stage.txt": "netlist"})
     result.primary_ref = primary.ref
@@ -485,14 +480,13 @@ def test_result_recipe_requires_a_published_binary(env: Sandbox) -> None:
 
 
 def test_external_result_verifies_binary_identity_without_fetching_archive(env: Sandbox) -> None:
-    primary = env.publish(PackageInput(_CPU, component_kind="hard-macro"))
+    primary = env.publish(PackageInput(_CPU, primary=True))
     result_ref = Ref("demo.cpu.be.result/1.0")
     layout = env.root / "shared" / "cpu.gds"
     local_result = PackageInput(
         result_ref,
         files={"gds": layout},
         external_names=frozenset({"gds"}),
-        component_kind="hard-macro",
         primary_ref=primary.ref,
         component=primary.ref.package_name,
         stage="route",
@@ -510,7 +504,7 @@ def test_external_result_verifies_binary_identity_without_fetching_archive(env: 
 
 
 def test_direct_lookup_rejects_multiple_binaries_for_one_recipe(env: Sandbox) -> None:
-    primary = env.publish(PackageInput(_CPU, component_kind="hard-macro"))
+    primary = env.publish(PackageInput(_CPU, primary=True))
     result = env.package(_NETLIST, files={"netlist": "first"})
     result.primary_ref = primary.ref
     result.component = primary.ref.package_name
@@ -526,7 +520,7 @@ def test_direct_lookup_rejects_multiple_binaries_for_one_recipe(env: Sandbox) ->
 
 
 def test_flow_specific_stages_and_immutable_history(env: Sandbox) -> None:
-    rtl = env.publish(PackageInput(_CPU, component_kind="hard-macro"))
+    rtl = env.publish(PackageInput(_CPU, primary=True))
     prep = Ref("demo.cpu.verification.instrument/2.0")
     first = _stage_recipe(env, "prep", prep, upstream={"rtl": rtl.ref}).publish(env.catalog)
     assert first._metadata.lineage is not None
@@ -559,7 +553,7 @@ def test_flow_specific_stages_and_immutable_history(env: Sandbox) -> None:
 
 
 def test_multiple_results_share_exact_predecessors(env: Sandbox) -> None:
-    root = env.publish(PackageInput(_CPU, component_kind="hard-macro"))
+    root = env.publish(PackageInput(_CPU, primary=True))
     first = _stage_recipe(env, "first", _NETLIST, upstream={"rtl": root.ref}).publish(env.catalog)
     assert first._metadata.lineage
     for name in ("route", "scan"):
@@ -694,7 +688,7 @@ def test_unreadable_component_lock_is_not_treated_as_missing(tmp_path: Path) -> 
 
 
 def test_matching_versions_require_explicit_selection(env: Sandbox) -> None:
-    rtl = env.publish(PackageInput(_CPU, component_kind="hard-macro"))
+    rtl = env.publish(PackageInput(_CPU, primary=True))
     releases = []
     for version in ("1.0", "1.0.0"):
         ref = Ref(f"demo.cpu.be.netlist/{version}")
@@ -756,9 +750,9 @@ class CPU(ComponentRecipe):
 
 
 def test_publish_rejects_mismatched_child_configuration(env: Sandbox) -> None:
-    cpu = env.publish(PackageInput(_CPU, component_kind="hard-macro"))
+    cpu = env.publish(PackageInput(_CPU, primary=True))
     soc = env.publish(
-        PackageInput(Ref("demo.soc/1.0"), component_kind="hard-macro"),
+        PackageInput(Ref("demo.soc/1.0"), primary=True),
         dependencies=(cpu.ref,),
     )
     synth = _stage_recipe(
