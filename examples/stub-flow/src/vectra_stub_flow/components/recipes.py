@@ -7,7 +7,6 @@ from typing import ClassVar
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import RtlRecipe
-from vectra.api.records import ComponentKind
 
 
 class PhysicalView(str, Enum):
@@ -64,10 +63,10 @@ class PhysicalComponentRecipe(RtlRecipe):
 class TechnologyLibraryRecipe(PhysicalComponentRecipe):
     """Publish technology models and their physical views as one component."""
 
-    component_kind = ComponentKind.TECHLIB
+    component_kind = "techlib"
 
 
 class CompiledMemoryRecipe(PhysicalComponentRecipe):
     """Publish one compiled memory configuration with a fixed RTL top."""
 
-    component_kind = ComponentKind.COMPILED_MEMORY
+    component_kind = "compiled-memory"

@@ -4,7 +4,7 @@ from functools import cached_property
 from pathlib import Path
 
 from vectra.api.records import JSON
-from vectra.api.runtime import OutputKind, StageContext
+from vectra.api.runtime import StageContext
 
 from ..components.packages import PhysicalFiles
 from ..components.physical import PhysicalInputs
@@ -29,9 +29,9 @@ class StubContext(StageContext):
 
     def write_outputs(
         self,
-        outputs: dict[OutputKind, Path],
+        outputs: dict[str, Path],
         **tool_inputs: Path | tuple[Path | str, ...] | PhysicalFiles,
-    ) -> dict[OutputKind, Path]:
+    ) -> dict[str, Path]:
         report = StageReport(self.definition.name)
         for name, value in tool_inputs.items():
             report.add(name, value)

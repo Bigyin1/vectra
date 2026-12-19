@@ -44,7 +44,7 @@ The [CLI guide](../advanced/cli.md) shows a complete application.
 | `add_init_rtl_project_command(app, name="init", post_init=None)` | Create starter files and call an optional flow hook |
 | `add_lock_command(app)` | Register `lock` for a recipe's Conan lockfile |
 | `add_tree_command(app)` | Register `tree` for the dependency graph |
-| `add_stage_commands(app, plan_factory=...)` | Register `stages` and `stage-lock`. The optional factory takes `(ctx, catalog, path)` and returns a `StagePlan`. |
+| `add_stage_commands(app, recipe_factory=...)` | Register `stages` and `stage-lock`. The optional factory takes `(ctx, catalog, path)` and returns a `ComponentRecipe`. |
 | `add_slang_command(app, context_factory=...)` | Register `slang`. The optional factory takes a Typer context and returns a `BuildContext`. |
 | `create_workspace_app(catalog_factory=Catalog)` | Return a Typer group to mount with `app.add_typer` |
 

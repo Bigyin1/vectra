@@ -4,7 +4,7 @@ from pathlib import Path
 
 from vectra.api.errors import Conflict
 from vectra.api.records import JSON
-from vectra.api.runtime import OutputKind, Stage, StagePackage, StageResult
+from vectra.api.runtime import Stage, StagePackage, StageResult
 
 from ..common.stage import StubContext
 from ..dft.packages import ScanTclPackage
@@ -59,7 +59,7 @@ def place_and_route_with_scan(ctx: PnRContext, directory: Path) -> StageResult:
 
 def _implement(ctx: PnRContext, directory: Path, *, scan: Path | None) -> StageResult:
     component = ctx.primary_ref.package_name
-    outputs: dict[OutputKind, Path] = {
+    outputs: dict[str, Path] = {
         BackendOutput.GDS: directory / f"{component}.gds",
         BackendOutput.LIBERTY: directory / f"{component}.lib",
         BackendOutput.LEF: directory / f"{component}.lef",

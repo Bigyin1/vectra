@@ -67,7 +67,7 @@ See [compilation rules](../rtl/compilation.md) and [model handling](../rtl/varia
 - `sources(catalog, module=None, *, target=None, context=BuildContext(), exclude_macros=False, lockfile=None, config=None)`
   prepares this release's source list. Use `lockfile` to apply a consumer's lock.
 - `dependencies(catalog, *, kind, lockfile=None)` retrieves direct dependencies
-  matching a `ComponentKind` and returns a tuple of records.
+  matching a [string RTL kind](recipes.md#rtlrecipe) and returns a tuple of records.
 
 ## Slang
 

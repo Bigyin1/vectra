@@ -21,15 +21,15 @@ class Vectors(ComponentRecipe):
     artifacts = {"smoke.hex": "vectors/smoke.hex"}
 ```
 
-- `component_kind` is optional. `requires_packages` lists shared requirements.
+- `requires_packages` lists shared requirements.
 - `primary_stage` identifies the stage producing this package. List downstream
   `Stage` objects in `stages`. Primary-only components need no stage declarations.
 - `component_results` maps each dependency name to stages and versions.
   Use `Stage` objects or names as keys and exact version strings or `"latest"`
-  as values. `requested_results()` returns the mapping with string keys.
+  as values.
   `stage_lockfile` is the path to `components.lock` beside the primary recipe.
-- `stage_inputs(catalog)` returns primary dependency references and their
-  Conan package IDs without fetching artifacts.
+- [`lock_components(catalog)`](stages.md) creates or validates that snapshot without
+  fetching artifact archives.
 
 ## PackageRecipe
 
@@ -54,16 +54,21 @@ def publish_vectors(catalog: Catalog, recipe: PackageRecipe, path: Path) -> Reco
     return recipe.publish(catalog, files={"smoke.hex": path})
 ```
 
-`publish(catalog, *, files=None, payload=None, external_names=None, dependencies=None, selected_stages=None)`
+`publish(catalog, *, files=None, payload=None, external_names=None)`
 publishes prepared outputs and returns a `Record`. Omit `files` to use the
 recipe's artifacts. For supplied files, pass external names explicitly and
-use absolute paths on shared storage. `dependencies` checks the exact input
-references against the locked graph. `selected_stages` records results used
-by a downstream stage. [run_stage](runtime.md#run_stage) handles both for a tool.
+use absolute paths on shared storage. This operation is for a primary or
+standalone package. For downstream stages use [StageContext.publish](runtime.md#stagecontext)
+or [run_stage](runtime.md#run_stage). The context records the exact inputs used.
 
 ## RtlRecipe
 
-This primary tracks Git sources by default. Override
+This primary tracks Git sources by default. Its RTL-specific `component_kind`
+defaults to `"soft-ip"`. Use `"hard-macro"` or `"compiled-memory"` for a
+macro with one fixed design top, or `"techlib"` for technology models.
+A generic `ComponentRecipe` needs no RTL classification.
+
+Override
 `source_variables_hook(self, root)` to return a mapping of variable names
 to strings for that component's `sources.yaml`. The hook receives the manifest
 directory and its values take precedence over environment variables.
@@ -81,9 +86,8 @@ sets `component_recipe` to the owning component's recipe class and
 | `upstream` | Stage objects or names mapped to exact versions, optionally including recipe revisions |
 | `requires_packages` | Private packages used by the stage code |
 
-`bind_inputs(upstream)` checks the declared contracts and returns the selected
-producers keyed by stage name. Each input must have exactly one supplier.
-`upstream_refs` holds the corresponding Conan references. Override
+Vectra checks the contracts when loading the project recipe. Each input must
+have exactly one supplier. Override
 `package_name(component, stage)` on the component recipe to change the default
 `<component>-<stage>` naming rule for both publication and selection.
 

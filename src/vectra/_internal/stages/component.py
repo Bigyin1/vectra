@@ -9,15 +9,13 @@ from typing import TYPE_CHECKING
 
 from typing_extensions import Self
 
-from ..._internal.packages.references import Ref
-from ..errors import InvalidPackage
-from .lock import LockedStages, StagePins
+from ...api.errors import InvalidPackage
+from ..packages.references import Ref
+from .lock import StagePins
 
 if TYPE_CHECKING:
-    from ..catalog import Catalog
-    from ..recipes import ComponentRecipe
-    from ..records import Record
-    from ..runtime import Stage
+    from ...api.recipes import ComponentRecipe
+    from ...api.runtime import Stage
 
 
 InputGroups = tuple[tuple[str, ...], ...]
@@ -26,7 +24,7 @@ InputGroups = tuple[tuple[str, ...], ...]
 def stage_key(name: str | Stage) -> str:
     """Use a string enum's value also on Python 3.10."""
     if not isinstance(name, str):
-        from ..runtime import Stage
+        from ...api.runtime import Stage
 
         if not isinstance(name, Stage):
             raise InvalidPackage(f"Expected a stage or stage name, got {name!r}")
@@ -99,24 +97,9 @@ class ComponentStages:
         if len(matches) != 1:
             raise InvalidPackage(
                 f"Ambiguous {kind.__name__} for {self.primary}: {[s.name for s in matches]}. "
-                "Select a specific stage with ComponentStages.result()"
+                "Select a specific stage with RecipeContext.result()"
             )
         return matches[0]
-
-    def result(
-        self,
-        catalog: Catalog,
-        stage: str | Stage | None = None,
-        *,
-        lock: LockedStages | None = None,
-    ) -> Record:
-        """Fetch one requested result or a specific published predecessor."""
-        if stage is None:
-            if len(self.results) != 1:
-                raise InvalidPackage(f"Specify a stage for {self.primary}: {list(self.results)}")
-            stage = next(iter(self.results))
-        pins = catalog.resolve_stages(self, lock=lock, partial=True)
-        return pins.result(catalog, stage_key(stage))
 
     def _check_packages(self) -> None:
         if len(set(self.packages.values())) != len(self.packages):

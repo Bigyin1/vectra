@@ -11,8 +11,8 @@ from ...api.errors import InvalidPackage
 from .references import Ref
 
 if TYPE_CHECKING:
-    from ...api.records import JSON, ComponentKind
-    from ...api.stages import StageLock, StagePins
+    from ...api.records import JSON
+    from ..stages import StageLock, StagePins
 
 
 def validate_lineage(
@@ -53,24 +53,32 @@ def result_schema(value: object, owner: object) -> str:
 
 
 def component_metadata(
-    kind: ComponentKind | None, component: str | None, stage: str | None, schema_version: str | None
+    kind: str | None, component: str | None, stage: str | None, schema_version: str | None
 ) -> dict[str, JSON]:
     result: dict[str, JSON] = {}
     if kind is not None:
-        result["component_kind"] = kind.value
+        result["component_kind"] = kind
     if stage is not None:
         result.update(stage=stage, component=component)
         result["schema_version"] = result_schema(schema_version, f"{component} ({stage})")
     return result
 
 
+def validate_artifact_name(name: str, *, external: bool = False) -> None:
+    path = Path(name)
+    if path.is_absolute() or not path.parts or ".." in path.parts or str(path) != name:
+        if external:
+            raise InvalidPackage(f"Invalid external artifact name: {name!r}")
+        raise InvalidPackage(
+            f"Artifact would escape the package directory or alias a file: {name!r}"
+        )
+
+
 def validate_external_files(files: Mapping[str, Path], embedded: Iterable[str]) -> None:
     if files.keys() & embedded:
         raise InvalidPackage("An artifact name cannot be both packaged and external")
     for name, path in files.items():
-        artifact = Path(name)
-        if artifact.is_absolute() or not artifact.parts or ".." in artifact.parts:
-            raise InvalidPackage(f"Invalid external artifact name: {name!r}")
+        validate_artifact_name(name, external=True)
         if not isinstance(path, Path) or not path.is_absolute():
             raise InvalidPackage(f"External artifact {name!r} requires an absolute path")
 

@@ -7,12 +7,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..errors import Conflict, InvalidPackage
+from ...api.errors import Conflict, InvalidPackage
 from .component import ComponentStages
 from .lock import LockedStages, StageLock, StagePins
+from .resolver import StageResolver
 
 if TYPE_CHECKING:
-    from ..catalog import Catalog
+    from ...api.catalog import Catalog
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,15 @@ class StagePlan:
         lock = StageLock._load_if_present(self.path) if self.path is not None else self.snapshot
         if lock is None:
             return {}
+        return self._entries(lock, exact=exact)
+
+    def validate_snapshot(self, catalog: Catalog, snapshot: StageLock) -> None:
+        """Check the exact snapshot being published without selecting any new versions."""
+        entries = self._entries(snapshot, exact=True)
+        for name, request in self.components.items():
+            StageResolver(catalog, request).freeze(entries[name], update=False)
+
+    def _entries(self, lock: StageLock, *, exact: bool) -> Mapping[str, LockedStages]:
         if self.components.keys() - lock.components.keys() or (
             exact and lock.components.keys() != self.components.keys()
         ):
@@ -48,10 +58,13 @@ class StagePlan:
             name: self._resolve_one(catalog, name, locked.get(name)) for name in self.components
         }
 
-    def resolve_component(self, catalog: Catalog, name: str) -> StagePins:
-        """Resolve only the component requested by a tool."""
+    def request(self, name: str) -> ComponentStages:
         if name not in self.components:
             raise InvalidPackage(f"Declare results for {name} in the primary component_results")
+        return self.components[name]
+
+    def resolve_component(self, catalog: Catalog, name: str) -> StagePins:
+        """Resolve only the component requested by a tool."""
         return self._resolve_one(catalog, name, self.locked(exact=False).get(name), partial=True)
 
     def _resolve_one(
@@ -62,8 +75,8 @@ class StagePlan:
             fixed = locked.pins()
             if fixed != fixed.merge(inherited):
                 raise Conflict(f"Upstream uses results outside components.lock for {name}")
-        return catalog.resolve_stages(
-            self.components[name], lock=locked or inherited, partial=partial
+        return StageResolver(catalog, self.request(name)).resolve(
+            locked or inherited, partial=partial
         )
 
     def _refresh_component(self, catalog: Catalog, name: str) -> StageLock:
@@ -73,7 +86,7 @@ class StagePlan:
         if name not in self.components:
             raise InvalidPackage(f"Unknown component {name}")
         components = self.locked()
-        resolver = catalog._stage_resolver(self.components[name])
+        resolver = StageResolver(catalog, self.components[name])
         selected = resolver.refresh(components[name])
         return StageLock(components={**components, name: selected})
 
@@ -97,7 +110,7 @@ class StagePlan:
         locked = {} if refresh else self.locked()
         return StageLock(
             components={
-                name: catalog._stage_resolver(request).freeze(locked.get(name), update=update)
+                name: StageResolver(catalog, request).freeze(locked.get(name), update=update)
                 for name, request in self.components.items()
             }
         )

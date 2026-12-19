@@ -1,7 +1,6 @@
 """Compose team-owned stages and bind them to Conan recipes."""
 
 from vectra.api.recipes import RtlRecipe, StageRecipe
-from vectra.api.records import ComponentKind
 
 from ..be.stages import PnR, PnRWithScan, Synthesis
 from ..dft.stages import DftInsertion, DftSimulation, ScanTcl
@@ -9,7 +8,7 @@ from ..rtl.stages import RTL
 
 
 class PrimaryRecipe(RtlRecipe):
-    component_kind = ComponentKind.HARD_MACRO
+    component_kind = "hard-macro"
     primary_stage = RTL
     stages = (DftInsertion, Synthesis, ScanTcl, PnR, PnRWithScan, DftSimulation)
 

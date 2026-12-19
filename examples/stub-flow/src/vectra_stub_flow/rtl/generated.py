@@ -2,13 +2,9 @@
 
 from pathlib import Path
 
-from vectra.api.runtime import OutputKind, RtlContext, Stage, StageResult
+from vectra.api.runtime import RtlContext, Stage, StageResult
 
 from .stages import DesignRtlPackage
-
-
-class GeneratedFile(OutputKind):
-    REGISTER = "rtl/register.sv"
 
 
 def generate_register(context: RtlContext, directory: Path) -> StageResult:
@@ -21,7 +17,7 @@ def generate_register(context: RtlContext, directory: Path) -> StageResult:
         "  always_ff @(posedge clk) q <= d;\n"
         "endmodule\n"
     )
-    return StageResult({GeneratedFile.REGISTER: output})
+    return StageResult({"rtl/register.sv": output})
 
 
 GeneratedRTL = Stage(name="rtl", context=RtlContext, run=generate_register, result=DesignRtlPackage)

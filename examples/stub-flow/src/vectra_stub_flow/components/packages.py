@@ -7,19 +7,19 @@ from pathlib import Path
 from typing import ClassVar
 
 from vectra.api.errors import InvalidPackage
-from vectra.api.records import ComponentKind, Record
+from vectra.api.records import Record
 from vectra.api.rtl import RtlPackage
 
 
 class _PhysicalPackage(RtlPackage):
     """Use a component's RTL model and physical views through the same object."""
 
-    kind: ClassVar[ComponentKind]
+    kind: ClassVar[str]
 
     def __init__(self, record: Record) -> None:
-        if record.component_kind is not self.kind:
-            raise InvalidPackage(f"{record.ref} is not a {self.kind.value} component")
         super().__init__(record)
+        if self.component_kind != self.kind:
+            raise InvalidPackage(f"{record.ref} is not a {self.kind} component")
 
     @property
     def liberty(self) -> Path:
@@ -44,13 +44,13 @@ class _PhysicalPackage(RtlPackage):
 class TechnologyLibrary(_PhysicalPackage):
     """Technology data consumed explicitly by tool stages."""
 
-    kind = ComponentKind.TECHLIB
+    kind = "techlib"
 
 
 class CompiledMemoryPackage(_PhysicalPackage):
     """One compiled memory configuration with its own physical views."""
 
-    kind = ComponentKind.COMPILED_MEMORY
+    kind = "compiled-memory"
 
 
 @dataclass(frozen=True)

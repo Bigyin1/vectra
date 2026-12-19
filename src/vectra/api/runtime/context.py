@@ -8,15 +8,18 @@ from functools import cached_property
 from typing import TYPE_CHECKING, TypeVar, cast
 
 from ..._internal.packages.graph import Graph
+from ..._internal.stages import ComponentStages, StageLock, StagePins
+from ..._internal.stages.component import stage_key
+from ..._internal.stages.selection import StagePlan
 from ..errors import InvalidPackage
 from ..recipes import ComponentRecipe
 from ..records import Ref
 from ..rtl import RtlPackage
-from ..stages import ComponentStages, StageLock, StagePins, StagePlan
 from .outputs import StagePackage
 
 if TYPE_CHECKING:
     from ..catalog import Catalog
+    from .definition import Stage
 
 
 PackageT = TypeVar("PackageT", bound=RtlPackage | StagePackage)
@@ -28,7 +31,10 @@ class RecipeContext:
 
     catalog: Catalog
     primary: ComponentRecipe | Ref
-    selected_stages: dict[str, StagePins] = field(default_factory=dict, init=False)
+    _selected_stages: dict[str, StagePins] = field(default_factory=dict, init=False, repr=False)
+    _results: dict[tuple[str, str], StagePackage] = field(
+        default_factory=dict, init=False, repr=False
+    )
     _packages: dict[tuple[Ref, type], RtlPackage | StagePackage] = field(
         default_factory=dict, init=False, repr=False
     )
@@ -40,7 +46,7 @@ class RecipeContext:
         return self.primary._resolve(self.catalog)
 
     @property
-    def inherited_stages(self) -> Mapping[str, StagePins]:
+    def _inherited_stages(self) -> Mapping[str, StagePins]:
         return {}
 
     @cached_property
@@ -62,12 +68,12 @@ class RecipeContext:
         return result
 
     @cached_property
-    def stage_plan(self) -> StagePlan:
+    def _stage_plan(self) -> StagePlan:
         """Use the working primary's lock or its published snapshot and inherited pins."""
         results = (
             self._graph.record.component_results
             if isinstance(self.primary, Ref)
-            else self.primary.requested_results()
+            else self.primary._requested_results()
         )
         components = {
             ref.package_name: ComponentStages.from_recipe(
@@ -81,10 +87,10 @@ class RecipeContext:
         if not isinstance(self.primary, Ref):
             return StagePlan(components, self.primary.stage_lockfile)
         owner = self._graph.record
-        snapshot = owner.stage_lock
+        snapshot = owner._stage_lock
         if owner.is_editable and self._primary_recipe is not None:
             snapshot = StageLock._load_if_present(self._primary_recipe.stage_lockfile)
-        return StagePlan(components, inherited=self.inherited_stages, snapshot=snapshot)
+        return StagePlan(components, inherited=self._inherited_stages, snapshot=snapshot)
 
     def dependencies(
         self, package_type: type[PackageT], *others: type[PackageT]
@@ -113,18 +119,29 @@ class RecipeContext:
             for record in kind._records(self._graph, refs):
                 self._packages[record.ref, kind] = kind(record)
 
-    def _stage_result(self, ref: Ref, kind: type[StagePackage]) -> StagePackage:
-        name = ref.package_name
-        pins = self.selected_stages.get(name) or self.stage_plan.resolve_component(
+    def _pins(self, name: str) -> StagePins:
+        return self._selected_stages.get(name) or self._stage_plan.resolve_component(
             self.catalog, name
         )
-        stage = self.stage_plan.components[name].producer(kind, pins)
-        if not issubclass(stage.result, StagePackage):
-            raise InvalidPackage(f"Invalid result for {stage.name}")
-        cached = self._packages.get((ref, stage.result))
-        if isinstance(cached, StagePackage):
-            return cached
-        package = stage.wrap(pins.result(self.catalog, stage.name))
-        self.selected_stages[name] = pins
-        self._packages[ref, type(package)] = package
-        return package
+
+    def result(self, component: str, stage: Stage | str) -> StagePackage:
+        """Read a named result or predecessor from the same history used by dependencies()."""
+        name = stage_key(stage)
+        request = self._stage_plan.request(component)
+        producer = request.definitions.get(name)
+        if producer is None:
+            raise InvalidPackage(f"Unknown stage {name!r} for {component}")
+        return self._load_result(component, producer, self._pins(component))
+
+    def _stage_result(self, ref: Ref, kind: type[StagePackage]) -> StagePackage:
+        name = ref.package_name
+        pins = self._pins(name)
+        stage = self._stage_plan.components[name].producer(kind, pins)
+        return self._load_result(name, stage, pins)
+
+    def _load_result(self, name: str, stage: Stage, pins: StagePins) -> StagePackage:
+        key = name, stage.name
+        if key not in self._results:
+            self._results[key] = stage._wrap(pins.result(self.catalog, stage.name))
+            self._selected_stages[name] = pins
+        return self._results[key]

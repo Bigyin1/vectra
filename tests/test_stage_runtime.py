@@ -13,7 +13,6 @@ from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.recipes import ComponentRecipe, PackageRecipe, StageRecipe
 from vectra.api.records import Record, Ref
 from vectra.api.runtime import (
-    OutputKind,
     RecipeContext,
     Stage,
     StageContext,
@@ -25,7 +24,7 @@ from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 
 
-class ReportFile(OutputKind):
+class ReportFile:
     SUMMARY = "summary"
     ARCHIVE = "archive"
 
@@ -88,12 +87,11 @@ class Recipe(ReportRecipe):
 """)
     recipe = locked_recipe(env.catalog, path)
     assert isinstance(recipe, ReportRecipe)
-    context = StageContext.from_recipe(env.catalog, recipe)
+    context = REPORT.create_context(env.catalog, recipe)
+    assert isinstance(context, StageContext)
     assert context.primary_ref == release.ref
     assert context.upstream["source"].ref == release.ref
-    assert context.inherited_stages == {}
     assert [item.ref for item in context.stage_dependencies] == [private.ref]
-    assert not context.stage_plan.components
     assert context._graph.topological_refs == (release.ref,)
     with pytest.raises(InvalidPackage, match="Expected one upstream Report"):
         context.input(Report)
@@ -147,9 +145,11 @@ class Board(ComponentRecipe):
     recipe = locked_recipe(env.catalog, path)
     assert isinstance(recipe, ComponentRecipe)
     context = RecipeContext(env.catalog, recipe)
-    assert context.stage_plan.freeze(env.catalog).components == {}
+    assert context._stage_plan.freeze(env.catalog).components == {}
     with pytest.raises(InvalidPackage, match="component_results"):
         context.dependencies(Report)
+    with pytest.raises(InvalidPackage, match="component_results"):
+        context.result("docs", REPORT)
 
 
 def _check_new_graph(env: Sandbox, report: Report) -> None:
@@ -163,7 +163,7 @@ def _check_new_graph(env: Sandbox, report: Report) -> None:
         patch.setattr(ReportRecipe, "definition", changed)
         assert _read_dependency(env).ref == report.ref
         with pytest.raises(InvalidPackage, match=r"requires upstream stages.*prepare"):
-            ReportRecipe.bind_inputs({"source": "1.0"})
+            ReportRecipe._bind_inputs({"source": "1.0"})
 
 
 def _check_schema_upgrade(env: Sandbox) -> None:
@@ -183,7 +183,16 @@ class Recipe(ReportRecipe):
     definition = replace(REPORT, result=ReportV2)
 """)
     recipe = locked_recipe(env.catalog, path)
-    published = recipe.publish(env.catalog, payload={"outputs": {}})
+    assert isinstance(recipe, StageRecipe)
+    with pytest.raises(InvalidPackage, match=r"StageContext\.publish"):
+        recipe.publish(env.catalog, payload={"outputs": {}})
+    context = recipe.definition.create_context(env.catalog, recipe)
+    assert isinstance(context, StageContext)
+    with pytest.raises(InvalidPackage, match="missing outputs: archive, summary"):
+        context.publish(StageResult({}))
+    with pytest.raises(InvalidPackage, match="reserves the outputs"):
+        context.publish(StageResult({}, {"outputs": {}}))
+    published = context.publish(build_report(context, path.parent))
     assert published.schema_version == "2.0"
     expected = r"docs-report/2\.0.*published 2\.0.*Report supports 1\.x"
     for pinned in (False, True):
@@ -237,8 +246,8 @@ def _check_changed_lock(env: Sandbox, recipe: PackageRecipe) -> None:
 
 
 def test_stage_identity_and_result_schema() -> None:
-    assert ReportRecipe.stage == REPORT.name
-    assert ReportRecipe.schema_version == Report.schema_version
+    assert ReportRecipe.definition is REPORT
+    assert REPORT.result is Report
     with pytest.raises(InvalidPackage, match="result package only"):
 
         class Conflicting(ReportRecipe):
@@ -317,8 +326,11 @@ class Board(ComponentRecipe):
     assert isinstance(recipe, ComponentRecipe)
     context = RecipeContext(catalog, recipe)
     if pinned:
-        context.stage_plan.freeze(catalog).save(recipe.stage_lockfile)
+        recipe.lock_components(catalog)
     (report,) = context.dependencies(Report)
+    assert context.result("docs", REPORT) is context.result("docs", "report") is report
+    with pytest.raises(InvalidPackage, match="Unknown stage"):
+        context.result("docs", "typo")
     return report
 
 
@@ -326,7 +338,7 @@ def test_flow_extension_keeps_the_requested_result() -> None:
     class Extended(Document):
         stages = (*Document.stages, REVIEW)
 
-    from vectra.api.stages import ComponentStages
+    from vectra._internal.stages import ComponentStages
 
     request = ComponentStages.from_recipe(
         Extended, Ref("docs/1.0#abc"), "123", {"report": "latest"}
@@ -342,7 +354,7 @@ def test_result_names_must_be_unique_after_normalization() -> None:
         }
 
     with pytest.raises(InvalidPackage, match="Duplicate result"):
-        Consumer.requested_results()
+        Consumer._requested_results()
 
 
 def test_flow_extension_allows_a_new_provider() -> None:
@@ -358,10 +370,22 @@ def test_flow_extension_allows_a_new_provider() -> None:
         component_recipe = Extended
         definition = REVIEW
 
-    assert ExtendedReview.bind_inputs({prepare: "1.0"}) == {"prepare": prepare}
-    assert ExtendedReview.bind_inputs({REPORT: "2.0"}) == {"report": REPORT}
+    assert ExtendedReview._bind_inputs({prepare: "1.0"}) == {"prepare": prepare}
+    assert ExtendedReview._bind_inputs({REPORT: "2.0"}) == {"report": REPORT}
     with pytest.raises(InvalidPackage, match="report or prepare"):
-        ExtendedReview.bind_inputs({REPORT: "1.0", prepare: "1.0"})
+        ExtendedReview._bind_inputs({REPORT: "1.0", prepare: "1.0"})
     with pytest.raises(InvalidPackage, match="Duplicate upstream"):
         duplicate: dict[Stage | str, str] = {REPORT: "1.0", "report": "1.0"}
-        ExtendedReview.bind_inputs(duplicate)
+        ExtendedReview._bind_inputs(duplicate)
+
+
+def test_stage_roles_are_strings(tmp_path: Path) -> None:
+    from enum import Enum
+
+    class Role(str, Enum):
+        SUMMARY = "summary"
+
+    assert Report(_report_record("1.0")).has_output(Role.SUMMARY)
+    assert Report(_report_record("1.0")).has_output("summary")
+    with pytest.raises(InvalidPackage, match="non-empty string"):
+        StageResult({"": tmp_path})

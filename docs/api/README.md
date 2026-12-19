@@ -11,7 +11,7 @@ the relevant arguments and what the caller gets back.
 | Use a local checkout or handle failures | `vectra.api.workspace`, `vectra.api.errors` | [Workspace](catalog.md#workspace), [CatalogError](catalog.md#errors) |
 | Define a component or stage | `vectra.api.recipes` | [PackageRecipe, ComponentRecipe, RtlRecipe, StageRecipe](recipes.md) |
 | Run a tool and publish its outputs | `vectra.api.runtime` | [RecipeContext, RtlContext, Stage, StageContext, StagePackage, StageResult, run_stage](runtime.md) |
-| Choose compatible stage results | `vectra.api.stages` | [ComponentStages, StagePlan, StagePins, LockedStages, StageLock](stages.md) |
+| Select and lock dependency results | `vectra.api.recipes`, `vectra.api.runtime` | [lock_components, result](stages.md) |
 | Assemble compiler inputs | `vectra.api.rtl` | [source_list, testbench_sources, RtlPackage, SourceList](rtl.md) |
 | Order packages or check a design | `vectra.api.slang` | [sort_packages, run_slang, SlangReport](rtl.md#slang) |
 | Configure a run and record timings | `vectra.api.config`, `vectra` | [VectraConfig, get_logger, timed](tools.md) |

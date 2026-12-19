@@ -4,12 +4,12 @@ from pathlib import Path
 from typing import TypeAlias
 
 from vectra.api.errors import Conflict, InvalidPackage
-from vectra.api.runtime import OutputKind, StagePackage
+from vectra.api.runtime import StagePackage
 
 from ..components.packages import CompiledMemoryPackage
 
 
-class BackendOutput(OutputKind):
+class BackendOutput:
     """File roles in the BE results."""
 
     NETLIST = "netlist"

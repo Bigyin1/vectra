@@ -79,13 +79,13 @@ def test_local_source_is_captured_once_outside_payload(packages: Catalog, checko
     artifacts = packages.get(record.ref)
     assert artifacts.source is None
     assert artifacts.files == {}
-    fetched = packages.get_with_sources(record.ref)
+    fetched = packages.get(record.ref, with_sources=True)
     assert fetched.source is not None
     assert _commit(fetched.source) == _commit(checkout)
     assert (fetched.source / "cpu.sv").read_text() == "module cpu; endmodule\n"
     assert fetched.source.is_relative_to(packages._client.home)
     shutil.rmtree(checkout)
-    assert packages.get_with_sources(record.ref).source == fetched.source
+    assert packages.get(record.ref, with_sources=True).source == fetched.source
     assert json.loads(json.dumps(record.to_dict(), allow_nan=False))["has_source"] is True
     assert "source" not in record.to_dict()
 
@@ -100,12 +100,12 @@ def test_pinned_source_round_trip_uses_conan_scm(checkout: Path, *, catalog: Cat
     assert set(data["vectra"]) == {"payload"}
     assert data["scm"]["commit"] == _commit(checkout)
     assert str(checkout) not in (folder / "conanfile.py").read_text()
-    fetched = catalog.get_with_sources(record.ref)
+    fetched = catalog.get(record.ref, with_sources=True)
     assert fetched.source is not None
     assert (fetched.source / "cpu.sv").is_file()
     changed = publish(catalog, FIXTURE_RECIPE, local_record(description), seed=True)
     assert changed.ref != record.ref
-    assert catalog.get_with_sources(record.ref).source == fetched.source
+    assert catalog.get(record.ref, with_sources=True).source == fetched.source
 
 
 def test_dirty_source_fails_before_publication(checkout: Path, *, catalog: Catalog) -> None:
@@ -141,7 +141,7 @@ def test_copy_cannot_escape_package_directory(packages: Catalog, tmp_path: Path,
     assert not registry_refs(packages)
 
 
-@pytest.mark.parametrize("problem", ["missing", "directory", "overlap"])
+@pytest.mark.parametrize("problem", ["missing", "directory", "overlap", "alias"])
 def test_invalid_artifact_inputs_do_not_publish(
     packages: Catalog, tmp_path: Path, problem: str
 ) -> None:
@@ -155,6 +155,8 @@ def test_invalid_artifact_inputs_do_not_publish(
         files = {"a": tmp_path}
     elif problem == "overlap":
         files["a/b"] = artifact
+    elif problem == "alias":
+        files["./a"] = artifact
     with pytest.raises(InvalidPackage) as caught:
         record = publish(packages, FIXTURE_RECIPE, local_record(record, files=files))
     if problem == "missing":
@@ -201,7 +203,7 @@ def test_source_is_not_in_binary_and_requires_git_on_first_retrieval(
     assert result.source is None
     assert result.files == {}
     with pytest.raises(CatalogError):
-        packages.get_with_sources(record.ref)
+        packages.get(record.ref, with_sources=True)
 
 
 def _commit(checkout: Path) -> str:
@@ -235,7 +237,7 @@ def test_recipe_declares_requires_and_conandata_tracks_scm(
     assert Graph(catalog, parent.ref).dependencies() == (dependency,)
     assert data["requires"] == [str(dependency.ref)]
     assert (recipe.directory / "conanfile.py").read_bytes() == FIXTURE_RECIPE.read_bytes()
-    assert catalog.get_with_sources(parent.ref).source is not None
+    assert catalog.get(parent.ref, with_sources=True).source is not None
 
 
 def test_native_conandata_requirements_can_be_inspected(catalog: Catalog, tmp_path: Path) -> None:
@@ -286,7 +288,7 @@ def test_conan_reports_missing_scm_coordinates_when_sources_are_requested(
     data_path.write_text(yaml.safe_dump(data))
     assert catalog.get(record.ref) == record
     with pytest.raises(CatalogError, match="Could not retrieve package contents") as error:
-        catalog.get_with_sources(record.ref)
+        catalog.get(record.ref, with_sources=True)
     assert str(record.ref) in str(error.value)
     assert "KeyError: 'url'" in str(error.value)
     assert error.value.__cause__ is not None
@@ -325,5 +327,5 @@ def test_exported_recipe_omits_publisher_paths_and_has_stable_revision(
     assert stored.has_source and git_origin.is_dir()
     shutil.rmtree(checkout)
     shutil.rmtree(relocated)
-    fetched = catalog.get_with_sources(ref)
+    fetched = catalog.get(ref, with_sources=True)
     assert fetched.source is not None and (fetched.source / "cpu.sv").is_file()

@@ -9,17 +9,13 @@ from typing import cast
 import yaml  # type: ignore[import-untyped]
 
 from ...api.errors import CatalogError, InvalidPackage
-from ...api.records import ComponentKind, Record, Ref
-from ...api.stages import StageLock, StagePins
+from ...api.records import Record, Ref
 from ..conan.types import NativePackage
+from ..rtl.model import rtl_kind
+from ..stages import StageLock, StagePins
+from .metadata import validate_artifact_name
 from .references import from_conan_reference
 from .repository import Repository
-
-
-def _validate_packaged_name(name: str) -> None:
-    path = Path(name)
-    if path.is_absolute() or ".." in path.parts or not path.parts:
-        raise InvalidPackage("Artifact would escape the package directory")
 
 
 class StoredRecipe:
@@ -73,18 +69,18 @@ class StoredRecipe:
         return Record(
             expected,
             value["payload"],
-            component_kind=component_kind,
+            _component_kind=component_kind,
             primary_ref=primary_ref,
-            lineage=StagePins.model_validate(value["lineage"]) if "lineage" in value else None,
+            _lineage=StagePins.model_validate(value["lineage"]) if "lineage" in value else None,
             primary=value.get("primary", False),
             stage=value.get("stage"),
             schema_version=value.get("schema_version"),
             component=value.get("component"),
             component_results=value.get("component_results", {}),
-            stage_lock=StageLock.model_validate(value["stage_lock"])
+            _stage_lock=StageLock.model_validate(value["stage_lock"])
             if "stage_lock" in value
             else None,
-            selected_stages={
+            _selected_stages={
                 name: StagePins.model_validate(item)
                 for name, item in value.get("selected_stages", {}).items()
             },
@@ -95,13 +91,13 @@ class StoredRecipe:
         )
 
     @staticmethod
-    def _read_lineage(value: Mapping[str, object]) -> tuple[ComponentKind | None, Ref | None]:
+    def _read_lineage(value: Mapping[str, object]) -> tuple[str | None, Ref | None]:
         kind = value.get("component_kind")
         primary = value.get("primary_ref")
         if primary is not None and not isinstance(primary, str):
             raise ValueError("Primary package reference must be a string")
         return (
-            ComponentKind(kind) if kind is not None else None,
+            rtl_kind(kind) if kind is not None else None,
             Ref(primary) if primary is not None else None,
         )
 
@@ -110,7 +106,7 @@ class StoredRecipe:
         if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
             raise ValueError("Package files must be a list of stored names")
         for name in names:
-            _validate_packaged_name(name)
+            validate_artifact_name(name)
         return tuple(names)
 
     @staticmethod

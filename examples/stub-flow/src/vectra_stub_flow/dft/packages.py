@@ -3,12 +3,12 @@
 from pathlib import Path
 
 from vectra.api.rtl import RtlTarget, SourceList
-from vectra.api.runtime import OutputKind, StageContext, StagePackage
+from vectra.api.runtime import StageContext, StagePackage
 
 from ..rtl.stages import SynthesizableRtl
 
 
-class DftOutput(OutputKind):
+class DftOutput:
     """File roles in the DFT results."""
 
     DFT_RTL = "dft-rtl"

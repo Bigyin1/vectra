@@ -100,7 +100,6 @@ def rtl_recipe(ref: Ref, fields: str = "") -> str:
     """Write small standalone recipe declarations for inline RTL fixtures."""
     return (
         "from vectra.api.recipes import RtlRecipe\n"
-        "from vectra.api.records import ComponentKind\n"
         "\n"
         "class Recipe(RtlRecipe):\n"
         f"    name = {ref.package_name!r}\n"

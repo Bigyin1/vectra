@@ -18,7 +18,6 @@ from pathlib import Path
 from vectra.api.recipes import RtlRecipe, StageRecipe
 from vectra.api.rtl import RtlPackage
 from vectra.api.runtime import (
-    OutputKind,
     RtlContext,
     Stage,
     StageContext,
@@ -27,20 +26,16 @@ from vectra.api.runtime import (
 )
 
 
-class Files(OutputKind):
-    SOURCES = "sources"
-
-
 class Manifest(StagePackage):
     schema_version = "1.0"
-    required_outputs = frozenset({Files.SOURCES})
+    required_outputs = frozenset({"sources"})
 
 
 def write_manifest(ctx: StageContext, directory: Path) -> StageResult:
     sources = ctx.primary_sources(target="synth")
     path = directory / "sources.txt"
     path.write_text("\n".join(map(str, sources.files)), encoding="utf-8")
-    return StageResult({Files.SOURCES: path})
+    return StageResult({"sources": path})
 
 
 RTL = Stage(name="rtl", context=RtlContext, result=RtlPackage)
@@ -79,8 +74,8 @@ changing synthesis.
   developer tool. The CLI controls which tool runs.
 - `run_stage(catalog, recipe)` returns a local `StageResult` under `.build`.
 - `run_stage(catalog, recipe, publish=True)` runs the transformation and
-  publishes validated files. Use `ManifestStage.wrap(record)` to check
-  stage identity and read the concrete result.
+  publishes validated files. A tool with an existing `StageContext` can
+  also call `ctx.publish(result)` for files it has already produced.
 
 ## Generated RTL
 
@@ -92,8 +87,7 @@ reads a width and generates SystemVerilog. The project sets
 
 ```python
 generated = run_stage(catalog, recipe)
-files = {role.value: path for role, path in generated.outputs.items()}
-release = recipe.publish(catalog, files=files)
+release = recipe.publish(catalog, files=generated.outputs)
 ```
 
 Include any handwritten HDL and headers in the supplied files under
@@ -119,7 +113,7 @@ Primary packages and standalone resources do not require it.
 
 The stub flow groups its [hard macro recipes](../../examples/stub-flow/src/vectra_stub_flow/hard_macro/recipes.py)
 and stage identifiers under `HardMacro`. Its primary recipe extends
-`RtlRecipe` and sets `component_kind = ComponentKind.HARD_MACRO`.
+`RtlRecipe` and sets `component_kind = "hard-macro"`.
 Hard macros and compiled memories declare one logical top across synthesis,
 FPGA and verification targets in `sources.yaml`.
 
@@ -180,15 +174,24 @@ Release a new stage version to replace a published result.
 ## Publishing and local development
 
 Use `run_stage(..., publish=True)` to run the stage and publish its validated
-outputs. For prepared files, call `PackageRecipe.publish()` directly. Serialize
-publishing jobs for the same release because the registry check and upload
-are separate operations.
+outputs. If the flow runs the tool itself, create the context before running
+it and publish the prepared result through that same context.
 
-Small outputs can be stored in the Conan package. To reference an output on
-shared storage such as NFS, pass its absolute path in `PackageRecipe.publish()`
-under `files` and mark its published name in `external_names`. Both storage modes expose a path
-through `Record.files`. Publish external files under release-specific paths so
-a previously published reference continues to identify the same artifact.
+```python
+ctx = ManifestStage.create_context(catalog, recipe)
+assert isinstance(ctx, StageContext)
+result = write_manifest(ctx, directory)
+release = ctx.publish(result)
+```
+
+Both paths check the output contract and record the selected inputs.
+Serialize publication jobs for the same release because the registry check
+and upload are separate operations.
+
+To retain a shared path such as an NFS file, declare the role in the result
+class's `external_outputs` and supply an absolute path in `StageResult.outputs`.
+Use release-specific paths so an older reference continues to identify the
+same artifact. Both storage modes expose a path through `Record.files`.
 
 Use a [workspace](../cli.md#workspace-commands) to test local inputs.
 The [stub flow](stub-run.md) shows the publication sequence.

@@ -8,26 +8,39 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeAlias, TypeVar
 
+from frozendict import frozendict
 from typing_extensions import Self
 
 from ..._internal.packages.graph import Graph
+from ..._internal.publication.dependencies import upstream_history
+from ..._internal.publication.inputs import PackageInput
+from ..._internal.stages import StagePins
 from ..errors import InvalidPackage
 from ..recipes import StageRecipe
 from ..records import JSON, Record, Ref
 from ..rtl import BuildContext, RtlPackage, SourceList
 from ..rtl.sources import _prepared_sources
-from ..stages import StagePins
-from ..stages.lock import merge_pins
 from .context import RecipeContext
 from .definition import Stage
 from .outputs import StagePackage
 
 if TYPE_CHECKING:
     from ..catalog import Catalog
+    from .definition import StageResult
 
 
 InputPackage: TypeAlias = Record | RtlPackage | StagePackage
 PackageT = TypeVar("PackageT")
+
+
+@dataclass(frozen=True)
+class _StageRun:
+    """The recipe, graph and verified metadata captured before invoking a tool."""
+
+    recipe: StageRecipe
+    graph: Graph
+    record: PackageInput
+    lock: bytes | None
 
 
 @dataclass(frozen=True)
@@ -39,29 +52,30 @@ class StageContext(RecipeContext):
     upstream: Mapping[str, InputPackage]
     stage_dependencies: tuple[Record, ...]
     lockfile: Path
-    _stage_graph: Graph | None = field(default=None, kw_only=True, repr=False, compare=False)
+    _run: _StageRun | None = field(default=None, kw_only=True, repr=False, compare=False)
 
     @cached_property
     def _graph(self) -> Graph:
-        if self._stage_graph is None:
+        if self._run is None:
             return Graph(self.catalog, self.primary_ref, lockfile=self.lockfile)
-        return self._stage_graph.for_component(self.primary_ref)
+        return self._run.graph.for_component(self.primary_ref)
 
     @property
     def primary_ref(self) -> Ref:
         return self.primary
 
     @classmethod
-    def from_recipe(cls, catalog: Catalog, recipe: StageRecipe) -> Self:
+    def _from_recipe(cls, catalog: Catalog, recipe: StageRecipe) -> Self:
         """Resolve the declared upstream and private dependencies once, without running a tool."""
         if cls is not recipe.definition.context:
             raise InvalidPackage(f"Expected context {recipe.definition.context.__name__}")
-        parents = recipe.bind_inputs(recipe.upstream_refs)
+        lock = recipe.lockfile.read_bytes() if recipe.lockfile.is_file() else None
         graph = recipe._resolve(catalog)
+        record = upstream_history(recipe._publication_input(), graph)
         dependencies = recipe._dependency_packages(graph)
         upstream = {
             name: _wrap(parent, dependencies[recipe.upstream_refs[name]], recipe.definition)
-            for name, parent in parents.items()
+            for name, parent in recipe._parents.items()
         }
         roots = {
             package.primary_ref if isinstance(package, StagePackage) else package.ref
@@ -73,12 +87,18 @@ class StageContext(RecipeContext):
         return cls(
             catalog,
             roots.pop(),
-            upstream,
+            frozendict(upstream),
             private,
             recipe.lockfile,
             definition=recipe.definition,
-            _stage_graph=graph,
+            _run=_StageRun(recipe, graph, record, lock),
         )
+
+    def publish(self, result: StageResult) -> Record:
+        """Publish prepared files against the inputs resolved for this context."""
+        from .execution import _publish_stage
+
+        return _publish_stage(self, result)
 
     def input(self, package_type: type[PackageT]) -> PackageT:
         """Get the input matching a declared parent type."""
@@ -90,13 +110,8 @@ class StageContext(RecipeContext):
         return matches[0]
 
     @property
-    def inherited_stages(self) -> Mapping[str, StagePins]:
-        """Merge implementation choices already fixed by the upstream stages."""
-        inherited: dict[str, StagePins] = {}
-        for package in self.upstream.values():
-            if isinstance(package, StagePackage):
-                inherited = merge_pins(inherited, package.selected_stages)
-        return inherited
+    def _inherited_stages(self) -> Mapping[str, StagePins]:
+        return self._run.record.selected_stages if self._run else {}
 
     def primary_sources(self, *, target: str, exclude_macros: bool = False) -> SourceList:
         """Read a direct RTL input using the same graph as its physical dependencies."""
@@ -119,7 +134,7 @@ class StageContext(RecipeContext):
 
 def _wrap(parent: Stage, record: Record, consumer: Stage) -> InputPackage:
     if issubclass(parent.result, StagePackage):
-        package = parent.wrap(record)
+        package = parent._wrap(record)
         if consumer.check_input:
             consumer.check_input(package)
         return package

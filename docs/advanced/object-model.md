@@ -53,10 +53,11 @@ classDiagram
     StubContext <|-- SynthesisContext
     StubContext <|-- PnRContext
     RecipeContext : dependencies()
-    RecipeContext : stage_plan
+    RecipeContext : result()
     RtlContext : sources()
     RtlContext : testbench_sources()
     StageContext : input()
+    StageContext : publish()
     StubContext : physical
     StubContext : tcl_scripts
 ```
@@ -121,24 +122,21 @@ See the [stage guide](stages.md) for the API.
 
 ## Selecting stage results for a dependency
 
-When the SoC PnR stage requests the CPU result, its context
-uses a [`StagePlan`](../api/stages.md#stageplan).
-Each `ComponentStages` instance lists the requested results and package names for one dependency.
+The SoC primary declares which CPU results to use. Its tools can ask for
+the published layout by stage name or request all matching packages by type.
 
 ```mermaid
 classDiagram
-    direction TB
-    RecipeContext --> StagePlan : stage_plan
-    StagePlan --> ComponentStages : components
-    StagePlan ..> Catalog : selects through
-    Catalog ..> StageResolver : creates per request
-    StagePlan ..> StagePins : resolve_component()
-    StagePlan ..> StageLock : freeze()
-    StageLock --> LockedStages : components
-    LockedStages ..> StagePins : pins()
+    direction LR
+    ComponentRecipe : component_results
+    ComponentRecipe : lock_components()
+    RecipeContext --> ComponentRecipe : primary
+    RecipeContext --> Catalog : fetches through
+    RecipeContext ..> StagePackage : result()
+    StageContext --|> RecipeContext
+    StageContext ..> Record : publish()
 ```
 
-`StagePins` identifies the selected binaries for one component. A `StageLock`
-can cover several components. Each `LockedStages` entry can also mark
-unavailable results as pending. See [stage selection](selection.md) for how
-the primary saves and updates `components.lock`.
+The primary saves selections in `components.lock`. A downstream stage records
+the actual inputs it used. See [the API](../api/stages.md) and
+[selection rules](selection.md) for pending results and updates.

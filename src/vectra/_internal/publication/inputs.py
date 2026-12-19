@@ -9,21 +9,18 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import cast
 
 from ...api.errors import Conflict, InvalidPackage
 from ...api.records import JSON, Ref
-from ...api.stages import StageLock, StagePins
 from ..packages.metadata import (
     component_metadata,
     stage_metadata,
+    validate_artifact_name,
     validate_external_files,
     validate_lineage,
 )
-from ..packages.recipe import _validate_packaged_name
-
-if TYPE_CHECKING:
-    from ...api.records import ComponentKind
+from ..stages import StageLock, StagePins
 
 
 @dataclass
@@ -35,7 +32,7 @@ class PackageInput:
     source: Path | None = None
     files: dict[str, Path] = field(default_factory=dict)
     external_names: frozenset[str] = frozenset()
-    component_kind: ComponentKind | None = None
+    component_kind: str | None = None
     primary_ref: Ref | None = None
     primary: bool = False
     component: str | None = None
@@ -99,8 +96,6 @@ class Publication:
         self.requirements = tuple(sorted(requirements))
         self.metadata = record._metadata()
         self.files = record._packaged_files
-        for name in self.files:
-            _validate_packaged_name(name)
         self._file_stamps = {name: _file_stamp(path) for name, path in self.files.items()}
 
     def copy_files(self, directory: Path) -> None:
@@ -148,11 +143,13 @@ def publishing(publication: Publication) -> Iterator[None]:
 
 def _prepare(record: PackageInput) -> PackageInput:
     files: dict[str, Path] = {}
-    for name, path in record._packaged_files.items():
+    packaged = record._packaged_files
+    for name, path in packaged.items():
+        validate_artifact_name(name)
         local = _local_path(path)
         if not local.is_file():
             raise InvalidPackage(f"Artifact is not a regular file: {path}")
-        if any(name.startswith(other + "/") or other.startswith(name + "/") for other in files):
+        if any(str(parent) in packaged for parent in Path(name).parents):
             raise InvalidPackage("Artifact paths cannot overlap")
         files[name] = local
     source = record.source

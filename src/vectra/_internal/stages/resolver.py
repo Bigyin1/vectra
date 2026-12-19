@@ -12,10 +12,10 @@ from conan.tools.scm import Version  # type: ignore[import-untyped]
 
 from ...api.errors import Conflict, InvalidPackage, NotFound
 from ...api.records import Ref
-from ...api.stages import ComponentStages, LockedStages, StagePins
-from ...api.stages.lock import stage_ref
 from ..conan.registry import list_packages, require_binary
-from .lookup import StoredPackage
+from ..packages.lookup import MissingRecipe, StoredPackage
+from .component import ComponentStages
+from .lock import LockedStages, StagePins, stage_ref
 
 if TYPE_CHECKING:
     from ...api.catalog import Catalog
@@ -57,9 +57,9 @@ class StageResolver:
             )
         if record.stage != name:
             raise InvalidPackage(f"{record.ref} is not a {name} result")
-        if record.lineage is None:
+        if record._lineage is None:
             raise InvalidPackage(f"Missing stage lineage for {record.ref}")
-        history = self.root.merge(record.lineage)
+        history = self.root.merge(record._lineage)
         with _unique_release():
             binary = pinned or package.binary(recipe)
         return history.with_stage(name, binary)
@@ -84,9 +84,10 @@ class StageResolver:
     def _select(self, stage: str, version: str) -> StagePins | None:
         if version != "latest":
             ref = Ref(f"{self.request.packages[stage]}/{version}")
-            if not list_packages(self.catalog._client, f"{ref}#*"):
+            try:
+                return self._read(stage, ref)
+            except MissingRecipe:
                 return None
-            return self._read(stage, ref)
         for _, group in groupby(self.versions(stage), key=_version):
             choices = (self._candidate(stage, ref) for ref in group)
             matches = [choice for _, choice, _ in choices if choice is not None]
@@ -138,7 +139,9 @@ class StageResolver:
         pins.check_versions(self.request.results)
         return pins
 
-    def resolve(self, lock: StagePins | LockedStages | None, *, partial: bool = False) -> StagePins:
+    def resolve(
+        self, lock: StagePins | LockedStages | None = None, *, partial: bool = False
+    ) -> StagePins:
         pins = self._verify(lock) if lock is not None else self._select_missing(self.root)
         if not partial:
             for stage in self.request.results.keys() - pins.stages.keys():

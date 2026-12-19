@@ -29,9 +29,8 @@ remote name to select a registry. See [Conan profiles](../cli.md#selecting-conan
 | `read_recipe(path="conanfile.py")` | Loads a local `PackageRecipe` through Conan. Pass the file path. |
 | `info(ref)` | Returns a metadata-only `Record`. A version-only primary reference selects the latest available revision. |
 | `get(ref)` | Fetches package files. Accepts a `Ref`, a recipe reference string or a full binary reference string. |
-| `get_with_sources(ref)` | Also obtains the Git checkout when the recipe declares one. |
+| `get(ref, with_sources=True)` | Also obtains the declared Git checkout. Pass a recipe reference for this operation. |
 | `get_result(primary_ref, result_ref)` | Retrieves a named result after checking its relationship to an exact primary revision. Both arguments are `Ref` objects. |
-| `resolve_stages(request, *, lock=None, partial=False)` | Selects compatible [StagePins](stages.md#stagepins) for one `ComponentStages` request. Accepts existing pins or a `LockedStages` snapshot. Set `partial=True` to return available results when others are pending. |
 
 ## Ref
 
@@ -55,18 +54,19 @@ Use `file_names` to inspect available artifacts before fetching the package.
 | `payload`, `file_names`, `has_source` | Flow-defined `JSON` data, declared artifact names and source availability |
 | `files`, `source` | Available paths keyed by artifact name, and the optional local checkout |
 | `is_primary`, `primary_ref`, `component`, `stage` | Component ownership and stage identity, where applicable |
-| `component_results`, `stage_lock` | Selection policy and optional snapshot published by the primary |
+| `component_results` | Results requested by the primary |
 | `schema_version` | Published [result format](../advanced/stages.md#version-a-result) for a downstream stage, otherwise `None` |
-| `lineage`, `selected_stages` | Predecessors of this result and selections made for other components |
 
 For the package with the primary role, `is_primary` is true, `primary_ref`
 equals `ref` and `stage` is `None`. A downstream result carries its stage
 key in `stage` and identifies its owner through `primary_ref`.
 
-`to_dict()` includes local paths when available. `JSON` is the recursive
-type alias for payload values. The optional `component_kind` uses
-`ComponentKind`. Its `is_macro` property controls RTL macro handling.
-Generic components may leave the kind unset.
+`to_dict()` includes local paths when available. It exposes the published
+snapshot (`stage_lock`), predecessor history (`lineage`) and dependency
+selections (`selected_stages`) when present. Use [a context](stages.md)
+for typed access to the selected results. `JSON` is the recursive
+type alias for payload values. RTL-specific classification is available
+on [RtlPackage](rtl.md#rtlpackage).
 
 ## Workspace
 

@@ -146,7 +146,7 @@ def test_workspace_and_its_packages_can_move(
     workspace = Workspace(catalog, moved / "project/conanws.yml")
     monkeypatch.chdir(workspace.path.parent)
     assert workspace.members == {ref: moved / "cpu"}
-    assert catalog.get_with_sources(ref).source == moved / "cpu"
+    assert catalog.get(ref, with_sources=True).source == moved / "cpu"
 
 
 def test_local_consumer_gets_editable_dependencies_automatically(

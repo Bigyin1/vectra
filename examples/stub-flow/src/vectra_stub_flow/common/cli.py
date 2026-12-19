@@ -62,19 +62,18 @@ class StageCommand:
     def run(self, stage: Stage, *, publish: bool) -> None:
         with recipe_command(self.ctx, self.path) as (catalog, recipe):
             if not isinstance(recipe, StageRecipe) or recipe.definition is not stage:
-                raise InvalidPackage(
-                    f"Expected stage {stage.name!r}, got {getattr(recipe, 'stage', None)!r}"
-                )
+                name = recipe.definition.name if isinstance(recipe, StageRecipe) else None
+                raise InvalidPackage(f"Expected stage {stage.name!r}, got {name!r}")
             result = run_stage(catalog, recipe, publish=publish)
             if isinstance(result, Record):
                 typer.echo(json.dumps(result.to_dict()))
             else:
-                outputs = {key.value: str(path) for key, path in result.outputs.items()}
+                outputs = {key: str(path) for key, path in result.outputs.items()}
                 typer.echo(json.dumps({"stage": stage.name, "outputs": outputs}))
 
     def lint(self, *stages: Stage) -> None:
         with recipe_command(self.ctx, self.path) as (catalog, recipe):
-            name = recipe.stage if isinstance(recipe, StageRecipe) else None
+            name = recipe.definition.name if isinstance(recipe, StageRecipe) else None
             if not isinstance(recipe, StageRecipe) or recipe.definition not in stages:
                 raise InvalidPackage(f"Stage {name!r} is not available in this CLI")
             context = recipe.definition.create_context(catalog, recipe)

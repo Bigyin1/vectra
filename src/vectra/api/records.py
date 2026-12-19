@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from copy import copy
-from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeAlias
 
@@ -19,28 +18,13 @@ from .._internal.packages.metadata import (
     validate_lineage,
 )
 from .._internal.packages.references import Ref
-from .errors import InvalidPackage
 
 if TYPE_CHECKING:
-    from .stages import StageLock, StagePins
+    from .._internal.stages import StageLock, StagePins
 
 JSON: TypeAlias = (
     bool | int | float | str | Mapping[str, "JSON"] | list["JSON"] | tuple["JSON", ...] | None
 )
-
-
-class ComponentKind(str, Enum):
-    """Kinds of primary hardware component packages."""
-
-    SOFT_IP = "soft-ip"
-    HARD_MACRO = "hard-macro"
-    TECHLIB = "techlib"
-    COMPILED_MEMORY = "compiled-memory"
-
-    @property
-    def is_macro(self) -> bool:
-        """Whether the component supplies a fixed physical implementation."""
-        return self in (ComponentKind.HARD_MACRO, ComponentKind.COMPILED_MEMORY)
 
 
 class Record:
@@ -53,34 +37,32 @@ class Record:
         *,
         file_names: tuple[str, ...] = (),
         has_source: bool = False,
-        component_kind: ComponentKind | None = None,
+        _component_kind: str | None = None,
         primary_ref: Ref | None = None,
         primary: bool = False,
         stage: str | None = None,
         schema_version: str | None = None,
         component: str | None = None,
         component_results: Mapping[str, Mapping[str, str]] | None = None,
-        stage_lock: StageLock | None = None,
-        lineage: StagePins | None = None,
-        selected_stages: Mapping[str, StagePins] | None = None,
+        _stage_lock: StageLock | None = None,
+        _lineage: StagePins | None = None,
+        _selected_stages: Mapping[str, StagePins] | None = None,
         _external_files: Mapping[str, Path] | None = None,
         _is_editable: bool = False,
     ) -> None:
-        if component_kind is not None and not isinstance(component_kind, ComponentKind):
-            raise InvalidPackage("Expected a ComponentKind")
         validate_lineage(ref, primary_ref, primary=primary, stage=stage, component=component)
         self._stage = stage
         self.schema_version = result_schema(schema_version, ref) if stage is not None else None
         self._component = component
-        self._component_kind = component_kind
+        self._component_kind = _component_kind
         self._primary_ref = primary_ref
-        self._primary = primary or (component_kind is not None and stage is None)
+        self._primary = primary or (_component_kind is not None and stage is None)
         self.component_results = frozendict(
             {name: frozendict(stages) for name, stages in (component_results or {}).items()}
         )
-        self.stage_lock = stage_lock
-        self._lineage = lineage
-        self._selected_stages = frozendict(selected_stages or {})
+        self._stage_lock = _stage_lock
+        self._lineage = _lineage
+        self._selected_stages = frozendict(_selected_stages or {})
         self._ref = ref
         self._payload: JSON = deepfreeze(json.loads(json.dumps(payload, allow_nan=False)))
         self._packaged_names = tuple(sorted(file_names))
@@ -104,27 +86,12 @@ class Record:
         return self.ref.package_name if self.is_primary else self._component
 
     @property
-    def lineage(self) -> StagePins | None:
-        """Exact primary configuration and earlier results used by this stage."""
-        return self._lineage
-
-    @property
-    def selected_stages(self) -> Mapping[str, StagePins]:
-        """Child implementations frozen by this stage and its parents."""
-        return self._selected_stages
-
-    @property
     def ref(self) -> Ref:
         return self._ref
 
     @property
     def payload(self) -> JSON:
         return self._payload
-
-    @property
-    def component_kind(self) -> ComponentKind | None:
-        """Kind of the component that owns this package, when declared."""
-        return self._component_kind
 
     @property
     def primary_ref(self) -> Ref | None:
@@ -149,43 +116,29 @@ class Record:
     def __repr__(self) -> str:
         return f"{type(self).__name__}(ref={self.ref!r})"
 
-    def _identity(
-        self,
-    ) -> tuple[
-        Ref, JSON, tuple[str, ...], bool, Mapping[str, Path], ComponentKind | None, Ref | None
-    ]:
+    def _identity(self) -> tuple[object, ...]:
+        """Local checkouts and materialization do not change a release's identity."""
         return (
             self.ref,
             self.payload,
             self.file_names,
             self.has_source,
             self._external_files,
-            self.component_kind,
+            self._component_kind,
             self.primary_ref,
+            self.stage,
+            self.schema_version,
+            self.component,
+            self._lineage,
+            self._selected_stages,
+            self.component_results,
+            self._stage_lock,
         )
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Record):
             return NotImplemented
-        return (
-            self._identity(),
-            self.stage,
-            self.schema_version,
-            self.component,
-            self.lineage,
-            self.selected_stages,
-            self.component_results,
-            self.stage_lock,
-        ) == (
-            other._identity(),
-            other.stage,
-            other.schema_version,
-            other.component,
-            other.lineage,
-            other.selected_stages,
-            other.component_results,
-            other.stage_lock,
-        )
+        return self._identity() == other._identity()
 
     __hash__ = None  # type: ignore[assignment]
 
@@ -238,17 +191,19 @@ class Record:
             "has_source": self.has_source,
         }
         result.update(
-            component_metadata(self.component_kind, self.component, self.stage, self.schema_version)
+            component_metadata(
+                self._component_kind, self.component, self.stage, self.schema_version
+            )
         )
         if self.primary_ref is not None:
             result["primary_ref"] = self.primary_ref.to_dict()
 
         result.update(
             stage_metadata(
-                self.lineage,
-                self.selected_stages,
+                self._lineage,
+                self._selected_stages,
                 self.component_results,
-                self.stage_lock,
+                self._stage_lock,
             )
         )
         if self._files is not None:
@@ -263,7 +218,6 @@ class Record:
 
 __all__ = [
     "JSON",
-    "ComponentKind",
     "Record",
     "Ref",
 ]

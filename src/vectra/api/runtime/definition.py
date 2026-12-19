@@ -12,7 +12,7 @@ from ... import timed
 from ..errors import InvalidPackage
 from ..records import JSON, Record
 from ..rtl import RtlPackage
-from .outputs import OutputKind, StagePackage
+from .outputs import StagePackage
 
 if TYPE_CHECKING:
     from ..catalog import Catalog
@@ -24,8 +24,12 @@ if TYPE_CHECKING:
 class StageResult:
     """Files produced by a tool and result-specific JSON metadata."""
 
-    outputs: Mapping[OutputKind, Path]
+    outputs: Mapping[str, Path]
     metadata: Mapping[str, JSON] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if any(not isinstance(key, str) or not key for key in self.outputs):
+            raise InvalidPackage("Stage outputs require non-empty string roles")
 
 
 @dataclass(frozen=True, eq=False)
@@ -43,7 +47,7 @@ class Stage:
         if not self.name or len(set(self.inputs)) != len(self.inputs):
             raise InvalidPackage(f"Duplicate input or empty stage name for {self.name!r}")
 
-    def providers(self, stages: tuple[Stage, ...]) -> tuple[tuple[str, ...], ...]:
+    def _providers(self, stages: tuple[Stage, ...]) -> tuple[tuple[str, ...], ...]:
         """Find eligible suppliers for each input, leaving selection to the recipe."""
         groups = []
         for contract in self.inputs:
@@ -55,7 +59,7 @@ class Stage:
             groups.append(choices)
         return tuple(groups)
 
-    def wrap(self, record: Record) -> StagePackage:
+    def _wrap(self, record: Record) -> StagePackage:
         """Check the concrete producer identity before checking its schema."""
         if record.stage != self.name or not issubclass(self.result, StagePackage):
             raise InvalidPackage(f"{record.ref} is not a result of stage {self.name!r}")
@@ -73,13 +77,12 @@ class Stage:
             and recipe.definition is self
             and issubclass(self.context, StageContext)
         ):
-            return self.context.from_recipe(catalog, recipe)
-        raise InvalidPackage(
-            f"Expected stage {self.name!r}, got {getattr(recipe, 'stage', None)!r}"
-        )
+            return self.context._from_recipe(catalog, recipe)
+        actual = recipe.definition.name if isinstance(recipe, StageRecipe) else None
+        raise InvalidPackage(f"Expected stage {self.name!r}, got {actual!r}")
 
-    def execute(self, context: RecipeContext, directory: Path) -> StageResult:
-        """Run the transformation and validate the concrete output contract."""
+    def _transform(self, context: RecipeContext, directory: Path) -> StageResult:
+        """Run the transformation in its declared context."""
         from .stage import StageContext
 
         if isinstance(context, StageContext) and context.definition is not self:
@@ -87,9 +90,10 @@ class Stage:
         if self.run is None or not isinstance(context, self.context):
             raise InvalidPackage(f"Cannot execute {self.name} with {type(context).__name__}")
         with timed(f"Running {self.name} in {directory}", logger=logging.getLogger(__name__)):
-            produced = self.run(context, directory)
-            if "outputs" in produced.metadata:
-                raise InvalidPackage("Stage metadata reserves the outputs key")
-            if issubclass(self.result, StagePackage):
-                self.result.validate_outputs(self.name, produced.outputs)
-            return produced
+            return self.run(context, directory)
+
+    def _validate_result(self, result: StageResult) -> None:
+        if "outputs" in result.metadata:
+            raise InvalidPackage("Stage metadata reserves the outputs key")
+        if issubclass(self.result, StagePackage):
+            self.result._validate_outputs(self.name, result.outputs)

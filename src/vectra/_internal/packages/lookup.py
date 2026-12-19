@@ -15,6 +15,10 @@ if TYPE_CHECKING:
     from ...api.catalog import Catalog
 
 
+class MissingRecipe(NotFound):
+    """The requested revision has not been published yet."""
+
+
 class StoredPackage:
     """Look up one package in the Conan registry or active workspace."""
 
@@ -35,7 +39,7 @@ class StoredPackage:
             registry.list_packages(self._client, f"{reference}#latest") if multiple else revisions
         )
         if not candidates:
-            raise NotFound(self.ref)
+            raise MissingRecipe(self.ref)
         recipe = self._load_recipe(next(iter(candidates)))
         if multiple and not recipe.record.is_primary:
             raise Conflict(f"Multiple published recipe revisions for {self.ref}")

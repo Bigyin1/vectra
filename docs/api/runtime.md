@@ -17,11 +17,9 @@ component release. It places no requirement on the name of the first stage.
   or a `StagePackage` subclass. No matches give an empty tuple. An unavailable
   result of a matching component raises an error. For stage packages,
   Vectra prefers a matching explicit request, then looks at its published
-  predecessors. If several results match, select one by name through
-  [StagePins.result](stages.md#stagepins).
-- `stage_plan` covers the dependencies listed in `component_results`.
-  `selected_stages` records the choices made so far. `inherited_stages`
-  contains choices carried by earlier results, if any.
+  predecessors.
+- [`result(component, stage)`](stages.md#read-a-named-result) returns a specific
+  stage from the same history. Use this when multiple stages produce the same type.
 - A generic primary exposes its direct component dependencies. An RTL
   primary also exposes macros reached through soft IP up to each macro boundary.
 
@@ -46,13 +44,10 @@ as its result. Downstream stages produce `StagePackage` subclasses.
 
 - `stage.create_context(catalog, recipe)` resolves the selected inputs and
   validates the recipe. A flow can give this context to any development tool.
-- `stage.execute(context, directory)` calls the transformation and validates
-  its output files against the declared result type.
-- `stage.wrap(record)` checks producer identity and constructs the concrete
-  downstream result. A request for a base class retains this concrete type.
-- `check_input(package)` optionally checks each downstream input's metadata.
-  It can run during partial lock selection, where files are unavailable.
-  Raise `Conflict` for an unsuitable input and `InvalidPackage` for malformed data.
+- [`run_stage(catalog, recipe)`](#run_stage) runs and validates the transformation.
+- `check_input(package)` optionally checks each downstream input when the
+  tool context is created. Raise `Conflict` for an unsuitable input and
+  `InvalidPackage` for malformed data.
 
 ## StageContext
 
@@ -67,31 +62,28 @@ and development commands can share the same context.
 | `primary_sources(*, target, exclude_macros=False)` | Prepared RTL inputs when the stage has a direct `RtlPackage` predecessor |
 | `stage_dependencies` | Private package records, such as placement scripts |
 | `dependencies(...)` | Other components declared through the owning primary |
+| `publish(result)` | Publish an existing `StageResult` from this context after validating required files and the original lock. The transformation does not run again. |
 | `input_metadata()` | Optional flow-defined description for input inspection, empty by default |
 
 ## StagePackage
 
-Define output roles with a string enum derived from `OutputKind`. Set
+Use non-empty strings for output roles. The flow may define its own string constants. Set
 `schema_version` and `required_outputs` on the wrapper. Add roles to `external_outputs`
 when publication should retain absolute paths on shared storage. The stage definition owns the stage key.
 
 ```python
 from pathlib import Path
 
-from vectra.api.runtime import OutputKind, StagePackage
-
-
-class LayoutFile(OutputKind):
-    GDS = "gds"
+from vectra.api.runtime import StagePackage
 
 
 class Layout(StagePackage):
     schema_version = "1.0"
-    required_outputs = frozenset({LayoutFile.GDS})
+    required_outputs = frozenset({"gds"})
 
     @property
     def gds(self) -> Path:
-        return self.file(LayoutFile.GDS)
+        return self.file("gds")
 ```
 
 `Layout(record)` checks the primary reference and
@@ -104,12 +96,12 @@ The concrete class version applies to the whole package, including inherited rol
 `has_output(kind)` checks the published role and file name using metadata
 alone. `file(kind)` returns the local or shared path and raises `InvalidPackage`
 if the requested output is unavailable. `files` exposes paths by published name.
-`ref`, `primary_ref` and `selected_stages` describe the result's provenance.
+`ref` and `primary_ref` identify the result and its owning release.
 
 ## StageResult
 
 Return `StageResult(outputs, metadata={})` from the transformation. Map
-`OutputKind` roles to paths in `outputs`. Additional JSON fields such as
+role names to paths in `outputs`. Additional JSON fields such as
 `requires_scan_tcl` are stored beside the reserved `outputs` key in the
 published payload. Typed wrappers expose that mapping as `metadata`.
 

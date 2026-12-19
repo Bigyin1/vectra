@@ -21,11 +21,12 @@ from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
 from vectra import get_logger, timed
 from vectra._internal.publication import PackageInput
+from vectra._internal.stages import StageLock
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
+from vectra.api.recipes import ComponentRecipe
 from vectra.api.records import Record, Ref
 from vectra.api.rtl import BuildContext
-from vectra.api.stages import StageLock, StagePlan
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import (
@@ -565,7 +566,7 @@ def test_dotted_editable_names_are_quiet_during_workspace_reads(
     assert "Name containing special chars" not in result.stderr
 
     capsys.readouterr()
-    assert catalog.get_with_sources(ref).is_editable
+    assert catalog.get(ref, with_sources=True).is_editable
     assert "Name containing special chars" not in capsys.readouterr().err
     assert ConanOutput.get_output_level() == LEVEL_WARNING
 
@@ -666,7 +667,7 @@ def test_cli_opens_two_nested_recipes_in_one_checkout(
         first.ref.without_revision(): synth,
         second.ref.without_revision(): route,
     }
-    installed = catalog.get_with_sources(second.ref)
+    installed = catalog.get(second.ref, with_sources=True)
     assert installed.source is not None
     assert (installed.source / "route/conanfile.py").is_file()
 
@@ -940,18 +941,23 @@ def test_custom_bench_patterns_match_cli_and_completion(
         assert _complete(app, (*args, "")) == expected
 
 
-def test_flow_supplies_stage_plan_without_an_rtl_recipe(catalog: Catalog, tmp_path: Path) -> None:
+def test_flow_supplies_primary_without_an_rtl_recipe(catalog: Catalog, tmp_path: Path) -> None:
     app = typer.Typer()
     recipe = tmp_path / "conanfile.py"
-    recipe.touch()
+    recipe.write_text(
+        "from vectra.api.recipes import ComponentRecipe\n"
+        "class Primary(ComponentRecipe):\n    name = 'docs'\n    version = '1.0'\n"
+    )
     output = tmp_path / "components.lock"
 
-    def plan(_ctx: typer.Context, selected: Catalog, path: Path) -> StagePlan:
+    def primary(_ctx: typer.Context, selected: Catalog, path: Path) -> ComponentRecipe:
         assert selected is catalog
         assert path == recipe
-        return StagePlan({}, output)
+        owner = locked_recipe(selected, path)
+        assert isinstance(owner, ComponentRecipe)
+        return owner
 
-    add_stage_commands(app, plan_factory=plan, catalog_factory=lambda _: catalog)
+    add_stage_commands(app, recipe_factory=primary, catalog_factory=lambda _: catalog)
     result = runner.invoke(app, ["stage-lock", "--recipe", str(recipe)])
     assert result.exit_code == 0, result.output
     assert StageLock.load(output).components == {}
