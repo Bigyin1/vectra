@@ -49,12 +49,26 @@ Use the values in their supplied order.
 | Fields | Use |
 | --- | --- |
 | `files`, `package_files` | Compile the ordered files once. The second tuple identifies files declaring SystemVerilog packages within the list. |
+| `soft_ip_files` | Compilation paths from selected soft IP dependencies in tool order, including transitive dependencies. Excludes the current component and model packages. |
 | `incdirs`, `defines`, `vlibs` | Include directories, preprocessor definitions and Verilog library files or directories |
 | `target`, `tops`, `context` | The selected mode, elaboration roots and flow options |
 | `single_unit`, `tool_cwd`, `slang` | Compilation mode, include search base and Slang settings |
 | `macros`, `macro_inputs` | With `exclude_macros=True`, references to excluded macro branches and their `MacroInput(kind, package_id)` metadata |
 | `excluded_files`, `blackboxes` | Explicit exclusions and module names or patterns used for validation |
 | `encrypted_files`, `encrypted_vlibs`, `blackbox_files`, `blackbox_vlibs` | Inputs retained for the real tool and skipped during analysis |
+
+For a working RTL component, use the existing `RtlContext` to collect
+only soft IP files up to the macro boundaries.
+
+```python
+inputs = ctx.sources(target="synth", exclude_macros=True)
+files = inputs.soft_ip_files
+```
+
+A downstream stage with a direct RTL input can call
+`vectra_rtl.context.primary_sources(ctx, target="synth", exclude_macros=True)`
+and use the same property. The tuple is a subset of `inputs.files`.
+Include directories, defines and Verilog libraries belong to the full input list.
 
 See [compilation rules](../rtl/compilation.md) and [model handling](../rtl/variants.md).
 

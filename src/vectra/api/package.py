@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, ClassVar, Literal
+from itertools import chain
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from .errors import InvalidPackage
+from .fields import Artifact, Metadata
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from .records import JSON, Record, Ref
+    from .runtime import StageResult
 
 
 class GitSources:
@@ -44,36 +46,58 @@ class Package:
     _source_policy: ClassVar[Literal["none", "optional", "required"]] = "none"
     required_outputs: ClassVar[frozenset[str]] = frozenset()
     external_outputs: ClassVar[frozenset[str]] = frozenset()
-    required_metadata: ClassVar[Mapping[str, type]] = {}
+    _artifacts: ClassVar[Mapping[str, str]] = {}
+    _metadata_fields: ClassVar[Mapping[str, Metadata[Any]]] = {}
 
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
-        fields: dict[str, type] = {}
-        for base in (*cls.__bases__, cls):
-            if not issubclass(base, Package):
-                continue
-            cls.required_outputs |= base.required_outputs
-            cls.external_outputs |= base.external_outputs
-            for name, kind in base.required_metadata.items():
-                if name == "outputs" or fields.setdefault(name, kind) is not kind:
-                    raise InvalidPackage(f"Invalid metadata declaration for {name!r}")
-        cls.required_metadata = fields
+        artifacts: dict[str, str] = {}
+        external: set[str] = set()
+        fields: dict[str, Metadata[Any]] = {}
+        members = (vars(base).items() for base in reversed(cls.__mro__))
+        for name, value in chain.from_iterable(members):
+            if isinstance(value, Artifact):
+                value._check_declaration(name, artifacts.get(name))
+                artifacts[name] = value.role
+                if value.external:
+                    external.add(value.role)
+            elif isinstance(value, Metadata):
+                value._check_declaration(fields.get(name))
+                fields[name] = value
+        cls._artifacts = artifacts
+        cls._metadata_fields = fields
+        cls.required_outputs = frozenset(artifacts.values()).union(
+            *(vars(base).get("required_outputs", ()) for base in cls.__mro__)
+        )
+        cls.external_outputs = frozenset(external).union(
+            *(vars(base).get("external_outputs", ()) for base in cls.__mro__)
+        )
+        if len(set(artifacts.values())) != len(artifacts) or fields.keys() & artifacts.keys():
+            raise InvalidPackage(f"Conflicting package fields on {cls.__name__}")
+
+    @classmethod
+    def create(cls, **values: object) -> StageResult:
+        """Prepare a result from declared Python fields and validate it before publication."""
+        from .runtime import StageResult
+
+        unknown = values.keys() - cls._artifacts.keys() - cls._metadata_fields.keys()
+        if unknown:
+            raise InvalidPackage(f"Unknown fields on {cls.__name__}: {sorted(unknown)}")
+        outputs: dict[str, Path] = {}
+        for name, role in cls._artifacts.items():
+            value = values.get(name)
+            if not isinstance(value, Path):
+                raise InvalidPackage(f"Artifact {name!r} requires a Path")
+            outputs[role] = value
+        metadata = {
+            name: field.read(values, cls.__name__) for name, field in cls._metadata_fields.items()
+        }
+        return StageResult(outputs, metadata, _package=cls)
 
     @classmethod
     def _validate_metadata(cls, stage: str, metadata: JSON) -> None:
-        for name, kind in cls.required_metadata.items():
-            if not isinstance(metadata, Mapping) or name not in metadata:
-                raise InvalidPackage(f"Stage {stage!r} is missing metadata {name!r}")
-            if type(metadata[name]) is not kind:
-                raise InvalidPackage(f"Stage {stage!r} metadata {name!r} requires {kind.__name__}")
-
-    def _check_contract(self, contract: type) -> None:
-        if (
-            contract is not type(self)
-            and issubclass(contract, Package)
-            and hasattr(contract, "schema_version")
-        ):
-            contract.check_schema(self._record)
+        for field in cls._metadata_fields.values():
+            field.read(metadata, stage)
 
     @property
     def primary_ref(self) -> Ref:
@@ -87,6 +111,13 @@ class Package:
         if self._source_policy == "required" and not record.has_source:
             raise InvalidPackage(f"Missing Git sources for {record.ref}")
         self._record = record
+        self.stage = record.stage
+        self._roles: Mapping[str, object] | None = None
+        if self._artifacts and isinstance(record.payload, Mapping) and "outputs" in record.payload:
+            roles = record.payload["outputs"]
+            if not isinstance(roles, Mapping):
+                raise InvalidPackage(f"{record.ref} has invalid output metadata")
+            self._roles = roles
         self.published_schema_version = record.schema_version
 
     @classmethod
@@ -132,8 +163,19 @@ class Package:
     def files(self) -> Mapping[str, Path]:
         return self._record.files
 
+    def _filename(self, name: str) -> str | None:
+        if self._roles is None:
+            return name
+        value = self._roles.get(name)
+        return value if isinstance(value, str) else None
+
+    def has_output(self, name: str) -> bool:
+        """Check the artifact using metadata without fetching any files."""
+        return self._filename(name) in self._record.file_names
+
     def file(self, name: str) -> Path:
-        """Read a required artifact by its published filename."""
-        if name not in self.files:
+        """Read a declared artifact role or a published filename."""
+        filename = self._filename(name)
+        if filename is None or filename not in self.files:
             raise InvalidPackage(f"Package {self.ref} does not provide {name}")
-        return self.files[name]
+        return self.files[filename]

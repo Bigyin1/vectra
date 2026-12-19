@@ -7,9 +7,8 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, TypeVar, cast, overload
 
 from ..errors import InvalidPackage
-from ..package import Package
 from ..records import Record
-from .definition import InputPackage, Stage
+from .definition import InputPackage, Stage, check_contract
 
 if TYPE_CHECKING:
     from ..recipes import ComponentRecipe
@@ -112,8 +111,7 @@ class Components(Mapping[str, Component]):
         packages = {}
         for item, producer, contract in matches:
             package = item.result(producer)
-            if isinstance(package, Package):
-                package._check_contract(contract)
+            check_contract(package, contract)
             packages[item.ref, producer.name] = cast(PackageT, package)
         return tuple(packages.values())
 

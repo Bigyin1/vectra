@@ -167,18 +167,19 @@ retrieve a published result from a client with a separate cache.
 ```python
 from pathlib import Path
 
+from vectra.api.runtime import StageContext
 from vectra.testing import environment
 
 
 def test_published_artifact(tmp_path: Path, recipe_path: Path) -> None:
     with environment(tmp_path) as env:
         recipe = env.catalog.read_recipe(recipe_path)
-        published = recipe.publish(env.catalog)
+        published = env.catalog.context(recipe, expected=StageContext).publish()
 
         downloaded = env.new_catalog().get(published.ref)
         assert downloaded.files["cpu.gds"].is_file()
 ```
 
-The `recipe_path` fixture supplies your checked-in recipe and its adjacent
+The `recipe_path` fixture supplies a stage recipe with declared files and no transformation and its adjacent
 `conan.lock`. Prepare any dependencies and output files before publishing.
 [Multi-repository integration test](../tests/test_stub_flow.py)

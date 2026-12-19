@@ -193,6 +193,9 @@ def _source_layout(
     omitted = tuple(item for block in blocks for item in block._layout.omitted_filesets)
     return SourceLayout(
         groups=_merge_source_order(blocks),
+        soft_ip_refs=frozenset(
+            ref for ref, selection in selections.items() if ref != root and selection.soft_ip
+        ),
         omitted_filesets=omitted,
         omission_guards=tuple(
             partial(item.manifest.skipped_omission_roots, item.paths, item.configuration.filesets)

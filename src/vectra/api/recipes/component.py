@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, ClassVar
 from ..._internal.publication.inputs import PackageInput
 from ..._internal.stages.component import stage_map
 from ..errors import InvalidPackage
-from ..records import JSON, Ref
+from ..records import Ref
 from .stage import StageRecipe
 
 if TYPE_CHECKING:
@@ -43,11 +43,13 @@ class ComponentRecipe(StageRecipe):
         """Components visible to tools working on this primary."""
         return tuple(record.ref for record in graph.dependencies() if record.is_primary)
 
-    def _publication_input(self, payload: JSON = None) -> PackageInput:
-        record = super()._publication_input(payload)
+    def _bind_stage(self) -> None:
+        if self.upstream or self.definition.inputs:
+            raise InvalidPackage("A primary stage cannot have upstream inputs")
+
+    def _identify_stage(self, record: PackageInput) -> None:
         record.primary = True
         record.component_results = self._requested_results()
-        return record
 
     @classmethod
     def _requested_results(cls) -> dict[str, dict[str, str]]:
@@ -68,22 +70,17 @@ class ComponentRecipe(StageRecipe):
     def stage_lockfile(self) -> Path:
         return Path(self.recipe_folder) / "components.lock"
 
-    def _publication_graph(
-        self, catalog: Catalog, record: PackageInput, *, context: StageContext | None = None
-    ) -> Graph | None:
+    def _primary_graph(self, context: StageContext, record: PackageInput) -> Graph | None:
         from ..._internal.stages import StageLock
 
         snapshot = StageLock._load_if_present(self.stage_lockfile)
         if not record.component_results and snapshot is None:
-            if context is not None and self._references:
-                return context.graph
-            return super()._publication_graph(catalog, record)
-        invocation = context or catalog.context(self)
-        plan = invocation._stage_plan
+            return context.graph if self._references else None
+        plan = context._stage_plan
         if snapshot is not None:
-            plan.validate_snapshot(catalog, snapshot)
+            plan.validate_snapshot(context.catalog, snapshot)
             record.stage_lock = snapshot
-        return invocation.graph
+        return context.graph
 
     def lock_components(
         self,

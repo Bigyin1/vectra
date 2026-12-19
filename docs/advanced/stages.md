@@ -19,24 +19,19 @@ from vectra.api.recipes import StageRecipe
 from vectra_rtl.recipes import RtlRecipe
 from vectra_rtl import RtlPackage
 from vectra_rtl.context import RtlContext, primary_sources
-from vectra.api.runtime import (
-    Stage,
-    StageContext,
-    StagePackage,
-    StageResult,
-)
+from vectra.api.runtime import Artifact, Package, Stage, StageContext, StageResult
 
 
-class Manifest(StagePackage):
+class Manifest(Package):
     schema_version = "1.0"
-    required_outputs = frozenset({"sources"})
+    sources = Artifact()
 
 
 def write_manifest(ctx: StageContext, directory: Path) -> StageResult:
     sources = primary_sources(ctx, target="synth")
     path = directory / "sources.txt"
     path.write_text("\n".join(map(str, sources.files)), encoding="utf-8")
-    return StageResult({"sources": path})
+    return Manifest.create(sources=path)
 
 
 RTL = Stage(name="rtl", context=RtlContext, result=RtlPackage)
@@ -102,7 +97,7 @@ dependencies and publishing prepared files never invoke the generator.
 
 ## Version a result
 
-Every typed result (`Package` or `StagePackage`) declares its own `schema_version` as a quoted `"major.minor"`
+Every typed result (`Package`) declares its own `schema_version` as a quoted `"major.minor"`
 string. Conan versions identify releases. Several releases can share a format.
 
 - Increment the minor version when adding an optional field or artifact.
@@ -202,8 +197,8 @@ Both paths check the output contract and record the selected inputs.
 Serialize publication jobs for the same release because the registry check
 and upload are separate operations.
 
-To retain a shared path such as an NFS file, declare the role in the result
-class's `external_outputs` and supply an absolute path in `StageResult.outputs`.
+To retain a shared path such as an NFS file, declare the field with
+`Artifact(external=True)` and supply an absolute path.
 Use release-specific paths so an older reference continues to identify the
 same artifact. Both storage modes expose a path through `Record.files`.
 

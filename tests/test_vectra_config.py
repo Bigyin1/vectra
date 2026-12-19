@@ -635,7 +635,7 @@ class Recipe(RtlRecipe):
     with trace_operations() as trace:
         context = catalog.context(recipe, expected=RtlContext, build_context=options, config=config)
         assert isinstance(context, CustomRtlContext)
-        assert context.primary is recipe
+        assert context.recipe is recipe
         assert context.build_context is options
         assert context.config is config
         assert isinstance(catalog.context(recipe), CustomRtlContext)

@@ -18,6 +18,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage, NotFound
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import JSON, Record, Ref
+from vectra.api.runtime import StageContext
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
@@ -91,7 +92,7 @@ targets:
     local = source_list(catalog, recipe, target="sim")
     assert local.tops == ("macro_tb",) and local.files == (macro / "tb.sv",)
     assert resolve_benches(catalog, recipe)["macro_tb"].files == (macro / "tb.sv",)
-    published = recipe.publish(catalog)
+    published = catalog.context(recipe, expected=StageContext).publish()
     rtl = RtlPackage(catalog.info(published.ref))
     assert rtl.ref == published.ref and rtl.source is None
     assert rtl.component_kind == "hard-macro"
@@ -177,7 +178,9 @@ targets:
     )
     for project in (macro, soft):
         git_upstream(project, tmp_path / f"{project.name}.git")
-        locked_recipe(catalog, project / "conanfile.py", commit=True).publish(catalog)
+        catalog.context(
+            locked_recipe(catalog, project / "conanfile.py", commit=True), expected=StageContext
+        ).publish()
 
     consumer = tmp_path / "consumer"
     recipe_path = write_rtl_recipe(
@@ -277,6 +280,7 @@ def test_source_list_cuts_macro_branches_and_keeps_shared_modules(
         "top.sv",
         "unrelated.sv",
     )
+    assert abstract.soft_ip_files == (abstract.files[0],)
     assert abstract.tops == ("soc",)
     assert not abstract.defines and abstract.macros == (macro,)
     assert not any(call.args[1].get(str(macro)) for call in fetch.call_args_list)
@@ -294,6 +298,7 @@ def test_source_list_cuts_macro_branches_and_keeps_shared_modules(
         "top.sv",
         "unrelated.sv",
     )
+    assert full.soft_ip_files == abstract.soft_ip_files
     assert full.defines == ("MACRO_DETAIL",)
 
 

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar, overload
@@ -16,11 +16,10 @@ from ..._internal.publication.dependencies import upstream_history
 from ..._internal.publication.inputs import PackageInput
 from ..._internal.stages import StagePins
 from ..errors import InvalidPackage
-from ..package import Package
 from ..recipes import ComponentRecipe, StageRecipe
 from ..records import JSON, Record, Ref
 from .context import RecipeContext
-from .definition import InputPackage, Stage
+from .definition import InputPackage, Stage, check_contract
 
 if TYPE_CHECKING:
     from ..catalog import Catalog
@@ -55,8 +54,7 @@ class Upstream(frozendict[str, InputPackage]):
                 f"Expected one upstream {package_type.__name__}, found {len(matches)}"
             )
         package = matches[0]
-        if isinstance(package, Package):
-            package._check_contract(package_type)
+        check_contract(package, package_type)
         return package
 
 
@@ -67,22 +65,19 @@ class StageContext(RecipeContext):
     recipe: StageRecipe
     definition: Stage
     upstream: Upstream = field(default_factory=Upstream)
+    _origin: object = field(default_factory=object, init=False, repr=False, compare=False)
     _inputs: PackageInput | None = field(default=None, repr=False)
     _resolved: Graph | None = field(default=None, repr=False)
     _lock: bytes | None = field(default=None, repr=False)
 
     @property
     def is_primary(self) -> bool:
-        return isinstance(self.recipe, ComponentRecipe)
+        return self._working_primary is not None
 
     @property
     def ref(self) -> Ref:
         """Coordinates of the result being produced."""
         return self.recipe._package_ref
-
-    @property
-    def primary_ref(self) -> Ref:
-        return self.primary if isinstance(self.primary, Ref) else self.primary._package_ref
 
     @property
     def recipe_dir(self) -> Path:
@@ -121,28 +116,31 @@ class StageContext(RecipeContext):
     def _from_recipe(cls, catalog: Catalog, recipe: StageRecipe, **options: object) -> Self:
         """Capture a working invocation without running a transformation."""
         lock = recipe.lockfile.read_bytes() if recipe.lockfile.is_file() else None
-        if isinstance(recipe, ComponentRecipe):
-            return cls(
-                catalog,
-                recipe,
-                recipe=recipe,
-                definition=recipe.definition,
-                upstream=Upstream(),
-                _inputs=None,
-                _resolved=None,
-                _lock=lock,
-                **options,
+        working = recipe if isinstance(recipe, ComponentRecipe) else None
+        graph = record = None
+        upstream = Upstream()
+        if working is not None:
+            primary = working._package_ref
+        else:
+            graph = recipe._resolve(catalog)
+            record = upstream_history(recipe._publication_input(), graph)
+            upstream = Upstream(
+                {stage.name: _load(recipe, graph, stage) for stage in recipe.upstream}
             )
-        graph = recipe._resolve(catalog)
-        record = upstream_history(recipe._publication_input(), graph)
-        upstream = Upstream({stage.name: _load(recipe, graph, stage) for stage in recipe.upstream})
-        roots = {item.primary_ref for item in upstream.values()}
-        primary = next(iter(roots), None)
-        if primary is None or len(roots) != 1:
-            raise InvalidPackage("Stage inputs must share one primary release")
+            for contract in recipe.definition.inputs:
+                upstream.one(contract)
+            if recipe.definition.check_input:
+                for package in upstream.values():
+                    recipe.definition.check_input(package)
+            roots = {item.primary_ref for item in upstream.values()}
+            primary_ref = next(iter(roots), None)
+            if primary_ref is None or len(roots) != 1:
+                raise InvalidPackage("Stage inputs must share one primary release")
+            primary = primary_ref
         return cls(
             catalog,
             primary,
+            _working_primary=working,
             recipe=recipe,
             upstream=upstream,
             definition=recipe.definition,
@@ -163,8 +161,13 @@ class StageContext(RecipeContext):
         else:
             directory.mkdir(parents=True, exist_ok=True)
         result = self.definition._transform(self, directory)
+        self._check_result(result)
+        return replace(result, _origin=self._origin)
+
+    def _check_result(self, result: StageResult) -> None:
+        if result._origin is not None and result._origin is not self._origin:
+            raise InvalidPackage("Publish this result through the context that ran the stage")
         self.definition._validate_result(result)
-        return result
 
     def publish(self, result: StageResult | None = None) -> Record:
         """Publish prepared files against the inputs resolved for this context."""
@@ -187,6 +190,4 @@ def _load(recipe: StageRecipe, graph: Graph, stage: Stage) -> InputPackage:
     producer = primary if stage.name == primary.name else stage
     package: InputPackage = producer._load(graph, ref)
     stage._check_reader(package)
-    if recipe.definition.check_input:
-        recipe.definition.check_input(package)
     return package

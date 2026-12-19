@@ -3,25 +3,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.runtime import StageContext
+from vectra_rtl import BuildContext, RtlTarget, SourceList
 from vectra_rtl.config import RtlConfig
+from vectra_rtl.sources import _prepared_sources
 
 from .packages import RtlPackage
-
-if TYPE_CHECKING:
-    from vectra_rtl.recipes import RtlRecipe
-from vectra_rtl import BuildContext, RtlTarget, SourceList
-from vectra_rtl.sources import _prepared_sources
 
 
 @dataclass(frozen=True)
 class RtlContext(StageContext):
     """Inputs available to every tool in a working RTL project."""
 
-    primary: RtlRecipe
     build_context: BuildContext = field(default_factory=BuildContext)
     config: RtlConfig = field(default_factory=RtlConfig)
 
@@ -31,7 +26,7 @@ class RtlContext(StageContext):
         """Prepare the chosen target without resolving physical results."""
         return _prepared_sources(
             self.catalog,
-            self.primary,
+            self.recipe if self.is_primary else self.primary_ref,
             module,
             target,
             context=self.build_context,
@@ -48,7 +43,7 @@ class RtlContext(StageContext):
             raise InvalidPackage("Testbench target cannot be None. Omit target to use 'sim'.")
         inputs = self.sources(module, target=target)
         if not inputs.tops:
-            raise InvalidPackage(f"Select a testbench top for {self.primary._package_ref}")
+            raise InvalidPackage(f"Select a testbench top for {self.primary_ref}")
         return {name: replace(inputs, tops=(name,)) for name in inputs.tops}
 
 

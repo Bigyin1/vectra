@@ -16,6 +16,7 @@ from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
+from vectra.api.runtime import StageContext
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
 
@@ -297,7 +298,9 @@ def test_discovery_from_a_published_checkout(catalog: Catalog, tmp_path: Path) -
         },
     )
     git_upstream(root, tmp_path / "library.git")
-    record = locked_recipe(catalog, root / "conanfile.py", commit=True).publish(catalog)
+    record = catalog.context(
+        locked_recipe(catalog, root / "conanfile.py", commit=True), expected=StageContext
+    ).publish()
     inputs = RtlPackage(catalog.info(record.ref)).sources(catalog, config=_AUTO)
     assert inputs.incdirs[-1] == inputs.files[0].parent.parent / "platform"
     assert not run_slang(inputs).diagnostics

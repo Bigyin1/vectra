@@ -22,6 +22,10 @@ class PhysicalLayout(ABC):
 
     @property
     @abstractmethod
+    def primary_ref(self) -> Ref: ...
+
+    @property
+    @abstractmethod
     def liberty(self) -> Path: ...
 
     @property

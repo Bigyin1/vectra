@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from vectra.api.records import JSON
-from vectra.api.runtime import RecipeContext, StagePackage
+from vectra.api.runtime import RecipeContext
 
 from ..common.reports import input_summary
 from .packages import PhysicalFiles, PhysicalLayout, TechnologyLibrary
@@ -53,8 +53,7 @@ class PhysicalInputs:
         """List only the macro files consumed by this tool."""
         macros: dict[str, JSON] = {}
         for index, macro in enumerate(self.macros):
-            primary = macro.primary_ref if isinstance(macro, StagePackage) else macro.ref
-            macros[primary.package_name] = input_summary(
+            macros[macro.primary_ref.package_name] = input_summary(
                 macro.ref, (view.macros[index].name for view in views)
             )
         return {"macros": macros}

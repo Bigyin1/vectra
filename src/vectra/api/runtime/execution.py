@@ -11,11 +11,9 @@ from typing import TYPE_CHECKING, Literal, overload
 from ..._internal.conan.lockfile import validate_release_lockfile
 from ..._internal.stages.lock import merge_selections
 from ..errors import Conflict, InvalidPackage
-from ..package import Package
-from ..recipes import ComponentRecipe, PackageRecipe
+from ..recipes import PackageRecipe
 from ..records import Record
 from .definition import StageResult
-from .outputs import StagePackage
 from .stage import StageContext
 
 if TYPE_CHECKING:
@@ -54,9 +52,9 @@ def run_stage(
     with TemporaryDirectory(prefix="vectra-stage-") as temporary:
         directory = Path(temporary)
         result = context.run(directory)
+        external = _external_roles(context, result)
         if any(
-            path.resolve().is_relative_to(directory.resolve())
-            for path in _external(context, result)
+            result.outputs[key].resolve().is_relative_to(directory.resolve()) for key in external
         ):
             raise InvalidPackage(
                 "External outputs must be stored outside the stage's temporary directory"
@@ -64,11 +62,11 @@ def run_stage(
         return context.publish(result)
 
 
-def _external(context: StageContext, result: StageResult) -> tuple[Path, ...]:
-    reader = context.definition.result
-    if not issubclass(reader, Package):
-        return ()
-    return tuple(path for role, path in result.outputs.items() if role in reader.external_outputs)
+def _external_roles(context: StageContext, result: StageResult) -> frozenset[str]:
+    return (
+        context.definition._reader.external_outputs.intersection(result.outputs)
+        | result.external_outputs
+    )
 
 
 def _stage_outputs(
@@ -79,14 +77,19 @@ def _stage_outputs(
         kind: kind + "/" + path.name if qualify else path.name for kind, path in outputs.items()
     }
     files = {roles[kind]: path for kind, path in outputs.items()}
-    external_names = frozenset(roles[kind] for kind in external if kind in outputs)
+    external_names = frozenset(roles[kind] for kind in external)
     return roles, files, external_names
 
 
 def _validate_publication(context: StageContext, result: StageResult | None) -> None:
     recipe = context.recipe
     if result is not None:
-        context.definition._validate_result(result)
+        context._check_result(result)
+    elif context.definition.run is not None:
+        raise InvalidPackage(
+            f"Stage {context.definition.name!r} has a transformation. "
+            "Pass a prepared result to ctx.publish(result)"
+        )
     if not recipe.lockfile.is_file() or recipe.lockfile.read_bytes() != context._lock:
         raise Conflict(f"{recipe.lockfile} changed during the stage. Run the stage again.")
     validate_release_lockfile(recipe.lockfile)
@@ -95,14 +98,14 @@ def _validate_publication(context: StageContext, result: StageResult | None) -> 
 def _publish_stage(context: StageContext, result: StageResult | None) -> Record:
     _validate_publication(context, result)
     recipe = context.recipe
-    if isinstance(recipe, ComponentRecipe):
-        if recipe.definition is not context.definition:
-            raise InvalidPackage("The primary stage changed during the run")
+    if recipe.definition is not context.definition:
+        raise InvalidPackage("The stage changed during the run")
+    if context._working_primary is not None:
         record = recipe._publication_input()
-        graph = recipe._publication_graph(context.catalog, record, context=context)
+        graph = context._working_primary._primary_graph(context, record)
         requirements = None
     else:
-        if context._inputs is None or recipe.definition is not context.definition:
+        if context._inputs is None:
             raise InvalidPackage("Publish with a context created by the stage recipe")
         record = replace(context._inputs)
         graph = context._resolved
@@ -119,14 +122,13 @@ def _publish_stage(context: StageContext, result: StageResult | None) -> Record:
 
 def _prepare_result(context: StageContext, record: PackageInput, result: StageResult) -> None:
     recipe = context.recipe
-    reader = context.definition.result
-    external = reader.external_outputs if issubclass(reader, Package) else frozenset()
-    if issubclass(reader, StagePackage):
+    external = _external_roles(context, result)
+    if context.definition._reader._artifacts:
         roles, files, external_names = _stage_outputs(result.outputs, external)
         payload = {**result.metadata, "outputs": roles}
     else:
         files = dict(result.outputs)
-        external_names = external.intersection(files)
+        external_names = external
         payload = dict(result.metadata)
     record.payload = recipe._package_payload(payload or None)
     recipe._set_publication_files(record, files, external_names)

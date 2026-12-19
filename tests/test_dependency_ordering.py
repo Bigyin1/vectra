@@ -9,15 +9,16 @@ from typer.testing import CliRunner
 from vectra_rtl import source_list
 from vectra_rtl.cli import ConfigOption, add_slang_command
 from vectra_rtl.config import RtlConfig
+from vectra_rtl.context import RtlContext
 from vectra_rtl.slang import run_slang, sort_packages
 
 from tests.fixture_git import git_repository, git_upstream, write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
-from tests.rtl_helpers import MANUAL_ORDER
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
+from vectra.api.runtime import StageContext
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -63,9 +64,10 @@ def test_root_controls_package_order_for_all_components(
     expected = (
         sorted_files if enabled else (library / "leaf.sv", library / "width.sv", root / "top.sv")
     )
-    assert source_list(catalog, recipe, "top", config=config).files == expected
-    raw = source_list(catalog, recipe, "top", config=MANUAL_ORDER)
-    assert sort_packages(raw).files == sorted_files
+    inputs = catalog.context(recipe, expected=RtlContext, config=config).sources("top", target=None)
+    assert inputs.files == expected
+    assert inputs.soft_ip_files == expected[:-1]
+    assert sort_packages(inputs).files == sorted_files
     (root / "top.sv").write_text("module top; leaf dut(); logic [`ROOT_WIDTH:0] a; endmodule\n")
     (root / "width.sv").write_text("`define ROOT_WIDTH 3\n")
     resolved = source_list(catalog, recipe, "top", config=config)
@@ -143,6 +145,7 @@ def test_manual_root_preserves_every_transitive_group(
         middle / "words.sv",
         root / "top.sv",
     )
+    assert result.soft_ip_files == result.files[:-1]
     assert not result.incdirs
     assert not Path("ignored.log").exists()
     assert not Path(".vectra/reports").exists()
@@ -172,13 +175,14 @@ def test_root_controls_published_dependency_ordering(
     if checkout:
         git_repository(library)
         git_upstream(library, tmp_path / "library.git")
-    locked_recipe(catalog, path, commit=checkout).publish(catalog)
+    catalog.context(locked_recipe(catalog, path, commit=checkout), expected=StageContext).publish()
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     root = tmp_path / "root"
     consumer = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
     config = RtlConfig(sort_packages=False)
     result = source_list(reader, locked_recipe(reader, consumer), "top", config=config)
+    assert result.soft_ip_files == result.files[:2]
     assert result.incdirs == (result.files[0].parent / "inc",)
     assert [item.name for item in result.files] == ["leaf.sv", "width.sv", "top.sv"]
     assert [item.name for item in sort_packages(result).files] == ["width.sv", "leaf.sv", "top.sv"]

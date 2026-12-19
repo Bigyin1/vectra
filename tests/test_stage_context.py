@@ -1,9 +1,7 @@
 """A primary and a downstream stage can share one transformation and result type."""
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import ClassVar
 
 import pytest
 from typing_extensions import assert_type
@@ -15,26 +13,27 @@ from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.recipes import ComponentRecipe, StageRecipe
 from vectra.api.records import Record, Ref
 from vectra.api.runtime import (
+    Artifact,
     GitSources,
+    Metadata,
     Package,
     Stage,
     StageContext,
-    StagePackage,
     StageResult,
     run_stage,
 )
 from vectra.api.workspace import Workspace
 
 
-class Document(StagePackage):
+class Document(Package):
     schema_version = "1.0"
-    required_outputs = frozenset({"text"})
-    required_metadata: ClassVar[Mapping[str, type]] = {"pages": int}
+    text = Artifact()
+    pages = Metadata(int)
 
 
 class Indexed(Document):
-    required_outputs = frozenset({"index"})
-    required_metadata: ClassVar[Mapping[str, type]] = {"format": str}
+    index = Artifact()
+    format = Metadata(str)
 
 
 @dataclass(frozen=True)
@@ -45,7 +44,7 @@ class RenderContext(StageContext):
 def render(ctx: RenderContext, directory: Path) -> StageResult:
     output = directory / "document.txt"
     output.write_text(ctx.title)
-    return StageResult({"text": output}, {"pages": 1})
+    return Document.create(text=output, pages=1)
 
 
 def check_document(package: Record | Package) -> None:
@@ -113,9 +112,12 @@ def test_same_stage_api_for_both_roles(catalog: Catalog, tmp_path: Path) -> None
     assert ctx.options == {"style": "bold"}
     result = assert_type(ctx.run(), StageResult)
     assert result.outputs["text"].read_text() == "First edition"
+    other = catalog.context(project, expected=RenderContext)
+    with pytest.raises(InvalidPackage, match="context that ran"):
+        other.publish(result)
     primary = ctx.publish(result)
-    assert Document(primary).metadata["pages"] == 1
-    assert Document(primary).file("text").read_text() == "First edition"
+    assert assert_type(Document(primary).pages, int) == 1
+    assert assert_type(Document(primary).text, Path).read_text() == "First edition"
 
     recipe = locked_recipe(catalog, _recipe(tmp_path, "copy", _COPY))
     copy = catalog.context(recipe, expected=RenderContext, title="Reprint")
@@ -123,6 +125,10 @@ def test_same_stage_api_for_both_roles(catalog: Catalog, tmp_path: Path) -> None
     assert copy.ref == Ref("book-copy/1.0") and copy.primary_ref == primary.ref
     assert copy.options == {"color": "True"}
     assert copy.upstream[SOURCE].file("text").read_text() == "First edition"
+    with pytest.raises(InvalidPackage, match="context that ran"):
+        copy.publish(result)
+    with pytest.raises(InvalidPackage, match="prepared result"):
+        copy.publish()
     release = copy.publish(copy.run())
     assert Document(release).file("text").read_text() == "Reprint"
 
@@ -131,9 +137,9 @@ def test_same_stage_api_for_both_roles(catalog: Catalog, tmp_path: Path) -> None
 def test_primary_publishes_only_validated_outputs(catalog: Catalog, tmp_path: Path) -> None:
     recipe = locked_recipe(catalog, _recipe(tmp_path, "project", _PROJECT))
     ctx = catalog.context(recipe, expected=StageContext)
-    with pytest.raises(InvalidPackage, match="missing outputs: text"):
+    with pytest.raises(InvalidPackage, match=r"StageContext\.publish"):
         recipe.publish(catalog)
-    with pytest.raises(InvalidPackage, match="missing outputs: text"):
+    with pytest.raises(InvalidPackage, match="prepared result"):
         ctx.publish()
     result = ctx.run()
     with pytest.raises(InvalidPackage, match="missing metadata"):
@@ -155,13 +161,19 @@ def test_misplaced_definition_cannot_silently_publish_an_identity() -> None:
 
 
 def test_inherited_result_fields(tmp_path: Path) -> None:
-    assert Indexed.required_metadata == {"pages": int, "format": str}
+    with pytest.raises(InvalidPackage, match="missing metadata"):
+        Indexed.create(text=tmp_path, index=tmp_path, pages=1)
     assert Indexed.required_outputs == {"text", "index"}
     assert Document.required_outputs == {"text"}
+    with pytest.raises(InvalidPackage, match="inherited artifact"):
+
+        class Renamed(Document):
+            text = Artifact("renamed")
+
     with pytest.raises(InvalidPackage, match="Invalid metadata declaration"):
 
         class Broken(Document):
-            required_metadata: ClassVar[Mapping[str, type]] = {"pages": str}
+            pages = Metadata(str)  # type: ignore[assignment]  # Intentional incompatible override.
 
     with pytest.raises(InvalidPackage, match="missing outputs: text"):
         Indexed._validate_outputs("index", {"index": tmp_path})
@@ -235,7 +247,9 @@ def test_declared_stage_outputs_need_no_transformation(catalog: Catalog, tmp_pat
         tmp_path,
         "copy",
         _COPY
-        + """    artifacts = {"text": "source.txt"}
+        + """    from dataclasses import replace
+    definition = replace(COPY, run=None)
+    artifacts = {"text": "source.txt"}
     payload = {"pages": 2}
 """,
     )
@@ -243,7 +257,7 @@ def test_declared_stage_outputs_need_no_transformation(catalog: Catalog, tmp_pat
     copy = catalog.context(locked_recipe(catalog, path), expected=StageContext)
     release = Document(copy.publish())
     assert release.file("text").read_text() == "prepared"
-    assert release.metadata["pages"] == 2
+    assert release.pages == 2
 
 
 class NamedFiles(Package):
@@ -266,8 +280,10 @@ def test_downstream_named_files_and_primary_check(catalog: Catalog, tmp_path: Pa
     )
     recipe = locked_recipe(catalog, path)
     copy = catalog.context(recipe, expected=RenderContext, title="Named files")
-    named = NamedFiles(copy.publish(copy.run()))
-    assert named.file("text").read_text() == "Named files"
+    with pytest.raises(InvalidPackage, match="Expected NamedFiles"):
+        copy.run()
+    named = NamedFiles(copy.publish(StageResult({"text": path}, {"pages": 1})))
+    assert named.file("text").read_text() == path.read_text()
     assert named.payload == {"pages": 1}
 
     path = _recipe(
@@ -285,3 +301,68 @@ def test_downstream_named_files_and_primary_check(catalog: Catalog, tmp_path: Pa
     invalid = locked_recipe(catalog, path)
     with pytest.raises(InvalidPackage, match=r"Rejected input book/1\.0"):
         catalog.context(invalid)
+
+
+class DocumentV2(Document):
+    schema_version = "2.0"
+
+
+class NewOwner(ComponentRecipe):
+    definition = Stage("source", DocumentV2, StageContext)
+
+
+@pytest.mark.conan_remote
+def test_input_major_checked_before_tools(catalog: Catalog, tmp_path: Path) -> None:
+    primary = _recipe(
+        tmp_path,
+        "new",
+        """from tests.test_stage_context import NewOwner
+
+class Primary(NewOwner):
+    name = "book"
+    version = "1.0"
+""",
+    )
+    recipe = locked_recipe(catalog, primary)
+    ctx = catalog.context(recipe, expected=StageContext)
+    ctx.publish(DocumentV2.create(text=primary, pages=2))
+    consumer = _recipe(
+        tmp_path,
+        "consumer",
+        """from tests.test_stage_context import NewOwner, COPY
+from vectra.api.recipes import StageRecipe
+
+class Consumer(StageRecipe):
+    component = "book"
+    component_recipe = NewOwner
+    definition = COPY
+    upstream = {NewOwner.definition: "1.0"}
+""",
+    )
+    stage = locked_recipe(catalog, consumer)
+    with pytest.raises(InvalidPackage, match=r"Document supports 1\.x"):
+        catalog.context(stage)
+
+
+def test_declarative_result_contract(tmp_path: Path) -> None:
+    class Summary(Package):
+        schema_version = "1.1"
+        source = Artifact("source-file", external=True)
+        passed = Metadata(bool)
+
+    path = tmp_path / "report.txt"
+    result = Summary.create(source=path, passed=True)
+    assert result.outputs == {"source-file": path}
+    assert result.metadata == {"passed": True}
+    assert Summary.external_outputs == {"source-file"}
+    with pytest.raises(InvalidPackage, match="Unknown fields"):
+        Summary.create(source=path, typo=True)
+    with pytest.raises(InvalidPackage, match="requires a Path"):
+        Summary.create(source="report.txt", passed=True)
+    with pytest.raises(InvalidPackage, match="requires bool"):
+        Summary.create(source=path, passed=1)
+    old = Summary(Record(Ref("summary/1.0"), primary=True, schema_version="1.0"))
+    with pytest.raises(InvalidPackage, match="missing metadata"):
+        _ = old.passed
+    with pytest.raises(InvalidPackage, match="does not provide source-file"):
+        _ = old.source

@@ -1,9 +1,7 @@
 """Published results of synthesis and physical implementation."""
 
-from pathlib import Path
-
-from vectra.api.errors import Conflict, InvalidPackage
-from vectra.api.runtime import StagePackage
+from vectra.api.errors import Conflict
+from vectra.api.runtime import Artifact, Metadata, Package
 
 from ..components.packages import PhysicalLayout
 
@@ -19,58 +17,23 @@ class BackendOutput:
     ATPG_SIMULATION_DATA = "atpg-simulation-data"
 
 
-class NetlistPackage(StagePackage):
+class NetlistPackage(Package):
     schema_version = "2.0"
-    required_outputs = frozenset({BackendOutput.NETLIST})
-
-    @property
-    def requires_scan_tcl(self) -> bool:
-        value = self.metadata.get("requires_scan_tcl")
-        if not isinstance(value, bool):
-            raise InvalidPackage(f"Expected boolean requires_scan_tcl for {self.ref}")
-        return value
-
-    @property
-    def netlist(self) -> Path:
-        return self.file(BackendOutput.NETLIST)
+    netlist = Artifact()
+    requires_scan_tcl = Metadata(bool)
 
 
-class BackendResultPackage(StagePackage, PhysicalLayout):
+class BackendResultPackage(Package, PhysicalLayout):
     schema_version = "2.0"
-    required_outputs = frozenset(
-        {
-            BackendOutput.GDS,
-            BackendOutput.LIBERTY,
-            BackendOutput.LEF,
-            BackendOutput.ROUTED_NETLIST,
-        }
-    )
-
-    @property
-    def gds(self) -> Path:
-        return self.file(BackendOutput.GDS)
-
-    @property
-    def liberty(self) -> Path:
-        return self.file(BackendOutput.LIBERTY)
-
-    @property
-    def lef(self) -> Path:
-        return self.file(BackendOutput.LEF)
-
-    @property
-    def routed_netlist(self) -> Path:
-        return self.file(BackendOutput.ROUTED_NETLIST)
+    gds = Artifact()
+    liberty = Artifact()
+    lef = Artifact()
+    routed_netlist = Artifact(BackendOutput.ROUTED_NETLIST)
 
 
 class BackendResultPackageWithScan(BackendResultPackage):
     schema_version = "2.0"
-    required_outputs = frozenset({BackendOutput.ATPG_SIMULATION_DATA})
-
-    @property
-    def atpg_simulation_data(self) -> Path:
-        """Backend handoff data for ATPG vector simulation."""
-        return self.file(BackendOutput.ATPG_SIMULATION_DATA)
+    atpg_simulation_data = Artifact(BackendOutput.ATPG_SIMULATION_DATA)
 
 
 def require_scan(package: object) -> None:

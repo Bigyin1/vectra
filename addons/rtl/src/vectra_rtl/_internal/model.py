@@ -114,6 +114,7 @@ class SourceLayout:
     """Provenance before package sorting, shared by all top selections."""
 
     groups: tuple[SourceOrderBlock, ...] = ()
+    soft_ip_refs: frozenset[Ref] = frozenset()
     top_scopes: tuple[TopScope, ...] = ()
     library_owners: tuple[tuple[Path, Ref], ...] = ()
     omitted_filesets: tuple[OmittedFileset, ...] = ()
@@ -204,6 +205,17 @@ class SourceList:
         if conflict := next(filter(self._skipped_by_pyslang, self._analysis_files), None):
             raise InvalidPackage(f"Skipped library also selected by ordinary add: {conflict}")
         self._check_library_overlap()
+
+    @cached_property
+    def soft_ip_files(self) -> tuple[Path, ...]:
+        """Compilation paths of selected soft IP dependencies in final tool order."""
+        owned = {
+            path
+            for group in self._layout.groups
+            if group.component in self._layout.soft_ip_refs
+            for path in group.files
+        }
+        return tuple(path for path in self.files if path in owned)
 
     def _check_library_overlap(self) -> None:
         visible = set(self._analysis_vlibs)

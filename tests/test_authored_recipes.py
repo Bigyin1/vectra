@@ -18,6 +18,7 @@ from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage
 from vectra.api.records import Ref
+from vectra.api.runtime import StageContext
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -79,7 +80,7 @@ targets:
     assert isinstance(recipe, RtlRecipe)
     with patch.object(catalog._client, "run", wraps=catalog._client.run) as commands:
         assert source_list(catalog, recipe, target="synth").files == (project / "design.sv",)
-        record = recipe.publish(catalog)
+        record = catalog.context(recipe, expected=StageContext).publish()
     assert [
         call.args[4] for call in commands.call_args_list if call.args[:2] == ("graph", "info")
     ] == [str(project / "conanfile.py")]

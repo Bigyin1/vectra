@@ -26,6 +26,14 @@ InputPackage: TypeAlias = Record | Package
 ResultT_co = TypeVar("ResultT_co", bound=InputPackage, default=InputPackage, covariant=True)
 
 
+def check_contract(package: InputPackage, contract: type) -> None:
+    """A versioned base reader may require a different major from its producer."""
+    if contract is type(package) or not issubclass(contract, Package):
+        return
+    if isinstance(package, Package) and hasattr(contract, "schema_version"):
+        contract.check_schema(package._record)
+
+
 # Lookup by result type erases the invocation context of a producer.
 ContextT = TypeVar("ContextT", bound="StageContext", default=Any)
 
@@ -37,7 +45,13 @@ class StageResult:
     outputs: Mapping[str, Path]
     metadata: Mapping[str, JSON] = field(default_factory=dict)
 
+    external_outputs: frozenset[str] = field(default=frozenset(), kw_only=True)
+    _origin: object | None = field(default=None, repr=False, compare=False, kw_only=True)
+    _package: type[Package] | None = field(default=None, repr=False, kw_only=True)
+
     def __post_init__(self) -> None:
+        if self.external_outputs - self.outputs.keys():
+            raise InvalidPackage("External outputs must be declared in the result")
         if any(not isinstance(key, str) or not key for key in self.outputs):
             raise InvalidPackage("Stage outputs require non-empty string roles")
 
@@ -56,6 +70,7 @@ class Stage(Generic[ResultT_co, ContextT]):
     def __post_init__(self) -> None:
         from .stage import StageContext
 
+        self._schema_version()
         if not issubclass(self.context, StageContext):
             raise InvalidPackage(f"Stage {self.name!r} requires a StageContext subclass")
         if not self.name or len(set(self.inputs)) != len(self.inputs):
@@ -84,16 +99,27 @@ class Stage(Generic[ResultT_co, ContextT]):
 
     def _check_reader(self, package: InputPackage) -> None:
         self._check_result_type(type(package))
-        if isinstance(package, Package):
-            package._check_contract(self.result)
+        check_contract(package, self.result)
+
+    def _schema_version(self) -> str | None:
+        from ..._internal.packages.metadata import result_schema
+
+        if self.result is Record:
+            return None
+        return result_schema(getattr(self.result, "schema_version", None), self.result.__name__)
+
+    @property
+    def _reader(self) -> type[Package]:
+        """The raw identity stage has no extra file or metadata constraints."""
+        return self.result if issubclass(self.result, Package) else Package
 
     @property
     def _requires_sources(self) -> bool:
-        return issubclass(self.result, Package) and self.result._source_policy == "required"
+        return self._reader._source_policy == "required"
 
     @property
     def _with_sources(self) -> bool:
-        return issubclass(self.result, Package) and self.result._source_policy != "none"
+        return self._reader._source_policy != "none"
 
     def _load(self, graph: Graph, ref: Ref) -> InputPackage:
         """Read a direct input or component primary under the result's source policy."""
@@ -124,15 +150,13 @@ class Stage(Generic[ResultT_co, ContextT]):
 
     def _validate_declared(self, record: PackageInput) -> None:
         """Publish the files declared in the recipe with their original names."""
-        from .outputs import StagePackage
-
         reader = self.result
         if not issubclass(reader, Package):
             return
         record.external_names |= reader.external_outputs.intersection(record.files)
         reader._validate_outputs(self.name, record.files, external=record.external_names)
         reader._validate_metadata(self.name, record.payload)
-        if issubclass(reader, StagePackage):
+        if reader._artifacts:
             if record.payload is not None and not isinstance(record.payload, Mapping):
                 raise InvalidPackage(f"Stage {self.name!r} requires an object payload")
             roles = {name: name for name in record.files}
@@ -141,6 +165,8 @@ class Stage(Generic[ResultT_co, ContextT]):
     def _validate_result(self, result: StageResult) -> None:
         if "outputs" in result.metadata:
             raise InvalidPackage("Stage metadata reserves the outputs key")
-        reader = self.result if issubclass(self.result, Package) else Package
-        reader._validate_outputs(self.name, result.outputs)
+        reader = self._reader
+        if result._package is not None and result._package is not reader:
+            raise InvalidPackage(f"Expected {reader.__name__}, got {result._package.__name__}")
+        reader._validate_outputs(self.name, result.outputs, external=result.external_outputs)
         reader._validate_metadata(self.name, result.metadata)

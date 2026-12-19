@@ -61,9 +61,10 @@ def publish_vectors(catalog: Catalog, recipe: PackageRecipe, path: Path) -> Reco
 `publish(catalog, *, files=None, payload=None, external_names=None)`
 publishes prepared outputs and returns a `Record`. Omit `files` to use the
 recipe's artifacts. For supplied files, pass external names explicitly and
-use absolute paths on shared storage. This operation is for a primary or
-standalone package. For transformed results of either role use [StageContext.publish](runtime.md#stagecontext)
-or [run_stage](runtime.md#run_stage). The context records the exact inputs used.
+use absolute paths on shared storage. Only standalone resources use this method.
+Publish all stages, including the primary, through
+[StageContext.publish](runtime.md#stagecontext) or [run_stage](runtime.md#run_stage).
+The context records the exact inputs used.
 
 ## RtlModelsRecipe
 

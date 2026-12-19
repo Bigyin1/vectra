@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, ClassVar
 
-from ..._internal.packages.metadata import result_schema
 from ..._internal.publication.declarations import stage_references
 from ..._internal.publication.inputs import PackageInput
 from ..._internal.stages.component import stage_map
@@ -52,32 +51,28 @@ class StageRecipe(PackageRecipe):
         return parents
 
     def _prepare_recipe(self) -> None:
-        from .component import ComponentRecipe
-
         super()._prepare_recipe()
-        if isinstance(self, ComponentRecipe):
-            if self.upstream or self.definition.inputs:
-                raise InvalidPackage("A primary stage cannot have upstream inputs")
-            return
         if not hasattr(self, "definition"):
             raise InvalidPackage("A stage recipe needs a Stage definition")
+        self._bind_stage()
+
+    def _bind_stage(self) -> None:
         self._bind_inputs(self.upstream)
         self.name, self.version, self.upstream_refs = stage_references(self)
 
     def _publication_input(self, payload: JSON = None) -> PackageInput:
-        from ..package import Package
-        from .component import ComponentRecipe
+        from pathlib import Path
 
-        result = self.definition.result
         record = super()._publication_input(payload)
-        if issubclass(result, Package):
-            record.schema_version = result_schema(
-                getattr(result, "schema_version", None), result.__name__
-            )
-        if not isinstance(self, ComponentRecipe):
-            if not issubclass(result, Package):
-                raise InvalidPackage("A downstream result must be a Package")
-            record.component = self.component
-            record.stage = self.definition.name
-            record.upstream = self.upstream_refs
+        if self.definition._requires_sources:
+            record.source = Path(self.recipe_folder)
+        record.schema_version = self.definition._schema_version()
+        self._identify_stage(record)
         return record
+
+    def _identify_stage(self, record: PackageInput) -> None:
+        if record.schema_version is None:
+            raise InvalidPackage("A downstream result must be a Package")
+        record.component = self.component
+        record.stage = self.definition.name
+        record.upstream = self.upstream_refs

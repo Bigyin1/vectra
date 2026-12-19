@@ -81,7 +81,7 @@ def publish(ctx: typer.Context, path: RecipePath = _ROOT_RECIPE) -> None:
     with recipe_command(ctx, path) as (catalog, recipe), timed("Publishing component package"):
         if not isinstance(recipe, RtlModelsRecipe):
             raise InvalidPackage(f"{path} must declare a component with RTL inputs")
-        result = recipe.publish(catalog)
+        result = catalog.context(recipe).publish()
         typer.echo(json.dumps(result.to_dict()))
 
 

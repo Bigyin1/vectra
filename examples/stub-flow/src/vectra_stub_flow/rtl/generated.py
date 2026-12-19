@@ -22,4 +22,8 @@ def generate_register(context: RtlContext, directory: Path) -> StageResult:
     return StageResult({"rtl/register.sv": output})
 
 
-GeneratedRTL = Stage(name="rtl", context=RtlContext, run=generate_register, result=DesignRtlPackage)
+class GeneratedDesign(DesignRtlPackage):
+    required_outputs = frozenset({"rtl/register.sv"})
+
+
+GeneratedRTL = Stage(name="rtl", context=RtlContext, run=generate_register, result=GeneratedDesign)

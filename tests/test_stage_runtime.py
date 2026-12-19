@@ -17,12 +17,12 @@ from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.recipes import ComponentRecipe, PackageRecipe, StageRecipe
 from vectra.api.records import Record, Ref
 from vectra.api.runtime import (
+    Artifact,
     GitSources,
     Package,
     RecipeContext,
     Stage,
     StageContext,
-    StagePackage,
     StageResult,
     run_stage,
 )
@@ -40,10 +40,10 @@ class ReportFile:
     ARCHIVE = "archive"
 
 
-class Report(StagePackage):
+class Report(Package):
     schema_version = "1.0"
-    required_outputs = frozenset({ReportFile.SUMMARY, ReportFile.ARCHIVE})
-    external_outputs = frozenset({ReportFile.ARCHIVE})
+    summary = Artifact()
+    archive = Artifact(external=True)
 
 
 def build_report(ctx: StageContext, directory: Path) -> StageResult:
@@ -85,7 +85,9 @@ class Recipe(Document):
     version = "1.0"
     artifacts = {"input.txt": "input.txt"}
 """)
-    release = locked_recipe(env.catalog, primary).publish(env.catalog)
+    release = env.catalog.context(
+        locked_recipe(env.catalog, primary), expected=StageContext
+    ).publish()
     private = _publish_tools(env, tmp_path)
     path = tmp_path / "conanfile.py"
     path.write_text("""from tests.test_stage_runtime import ReportRecipe, Document
@@ -261,7 +263,7 @@ class Recipe(Document):
     name = "tools"
     version = "1.0"
 """)
-    return locked_recipe(env.catalog, tools).publish(env.catalog)
+    return env.catalog.context(locked_recipe(env.catalog, tools), expected=StageContext).publish()
 
 
 def _check_changed_lock(env: Sandbox, recipe: PackageRecipe) -> None:
@@ -346,8 +348,10 @@ def test_new_major_rejects_an_older_result() -> None:
 def test_schema_is_declared_on_the_result_class() -> None:
     with pytest.raises(InvalidPackage, match="Missing schema_version"):
 
-        class Missing(StagePackage):
-            stage = "missing"
+        class Missing(Package):
+            pass
+
+        Stage("missing", Missing, StageContext)
 
     with pytest.raises(InvalidPackage, match="result package only"):
 
@@ -459,7 +463,7 @@ class Recipe(TypedDocument):
     version = "1.0"
     artifacts = {"input.txt": "input.txt"}
 """)
-    published = locked_recipe(catalog, primary).publish(catalog)
+    published = catalog.context(locked_recipe(catalog, primary), expected=StageContext).publish()
     assert published.schema_version == "1.3"
     path = tmp_path / "consumer/conanfile.py"
     path.parent.mkdir()
@@ -570,7 +574,9 @@ class Recipe(GitRecipe):
         },
     )
     git_upstream(project, tmp_path / "origin.git")
-    release = locked_recipe(env.catalog, project / "conanfile.py", commit=True).publish(env.catalog)
+    release = env.catalog.context(
+        locked_recipe(env.catalog, project / "conanfile.py", commit=True), expected=StageContext
+    ).publish()
     tool = tmp_path / "extension/conanfile.py"
     tool.parent.mkdir()
     tool.write_text("""
@@ -650,7 +656,7 @@ def test_checkout_visibility_depends_on_the_result_contract(tmp_path: Path) -> N
         GitDocument(Record(Ref("docs/1.0"), primary=True, schema_version="2.0"))
 
 
-class PublishedSources(StagePackage):
+class PublishedSources(Package):
     schema_version = "1.0"
     sources = GitSources()
 

@@ -23,7 +23,7 @@ from vectra._internal.stages.selection import StagePlan
 from vectra.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
 from vectra.api.recipes import ComponentRecipe
 from vectra.api.records import Ref
-from vectra.api.runtime import RecipeContext, StagePackage
+from vectra.api.runtime import Package, RecipeContext, StageContext
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 
@@ -154,14 +154,14 @@ def test_rtl_revisions_keep_dft_and_backend_bound_to_their_original_rtl(env: San
     )
     git_upstream(root, env.root / "rtl.git")
     rtl = locked_recipe(env.catalog, path, commit=True)
-    first = rtl.publish(env.catalog)
+    first = env.catalog.context(rtl, expected=StageContext).publish()
     dft = Ref("demo.cpu.dft.insert/1.0")
     insertion = _stage_recipe(env, "insertion", dft, upstream={"rtl": _CPU})
     old_dft = insertion.publish(env.catalog)
     old_be = _stage_recipe(env, "synth", _NETLIST, upstream={"dft": dft}).publish(env.catalog)
 
     git_commit(root, {"cpu.sv": updated}, push=True)
-    second = rtl.publish(env.catalog)
+    second = env.catalog.context(rtl, expected=StageContext).publish()
     consumer = env.new_catalog()
     assert first.ref != second.ref
     assert set(registry_refs(consumer, f"{_CPU}#*")) == {first.ref, second.ref}
@@ -421,7 +421,10 @@ def test_publication_requires_immutable_inputs_even_with_an_exact_revision(
     selected = recipe.dependency_packages(env.catalog)[primary.ref]
     assert selected.is_editable and selected.ref == primary.ref
     with pytest.raises(InvalidPackage, match="Publication cannot use editable input"):
-        recipe.publish(env.catalog)
+        if downstream:
+            recipe.publish(env.catalog)
+        else:
+            env.catalog.context(recipe, expected=StageContext).publish()
 
 
 def test_publication_rejects_an_editable_transitive_input(
@@ -585,7 +588,7 @@ def test_multiple_results_share_exact_predecessors(env: Sandbox) -> None:
 
 
 def test_published_layout_survives_flow_changes(env: Sandbox) -> None:
-    root = _generic_recipe(env, "design").publish(env.catalog)
+    root = env.catalog.context(_generic_recipe(env, "design"), expected=StageContext).publish()
     synth = _stage_recipe(
         env, "synth", Ref("demo.design.impl.netlist/1.0"), upstream={"rtl": root.ref}
     ).publish(env.catalog)
@@ -729,7 +732,7 @@ class CPU(ComponentRecipe):
     components = []
     for width in ("32", "64"):
         profile.write_text(default + f"\n[options]\ndemo.cpu/*:width={width}\n")
-        rtl = recipe.publish(env.catalog)
+        rtl = env.catalog.context(recipe, expected=StageContext).publish()
         result = Ref(f"demo.cpu.impl.output/1.{width}")
         record = _stage_recipe(env, width, result, upstream={"rtl": rtl.ref}).publish(env.catalog)
         assert record._metadata.lineage
@@ -777,22 +780,25 @@ def _generic_recipe(env: Sandbox, name: str, body: str = "") -> ComponentRecipe:
 
 
 def _library_owner(env: Sandbox) -> ComponentRecipe:
-    root = _generic_recipe(
-        env,
-        "library",
-        """
+    root = env.catalog.context(
+        _generic_recipe(
+            env,
+            "library",
+            """
     @staticmethod
     def package_name(component, stage):
         return {"generate": "demo.library.lib.generate", "qualify": "demo.library.qa.result"}[stage]
 """,
-    ).publish(env.catalog)
+        ),
+        expected=StageContext,
+    ).publish()
     assert root.primary_ref == root.ref and "component_kind" not in root.to_dict()
     return _generic_recipe(
         env,
         "board",
         "    requires_packages = ('demo.library/1.0',)\n"
-        """    from vectra.api.runtime import Stage, StageContext, StagePackage
-    class Result(StagePackage):
+        """    from vectra.api.runtime import Stage, StageContext, Package
+    class Result(Package):
         schema_version = "1.0"
     Generate = Stage("generate", Result, StageContext)
     qualify = Stage("qualify", Result, StageContext)
@@ -822,7 +828,7 @@ def test_locked_tool_only_requires_the_requested_archive(env: Sandbox) -> None:
     assert trace.package_downloads == 1
     with pytest.raises(NotFound):
         context.components["demo.library"].result("generate")
-    for operation in (owner.lock_components, owner.publish):
+    for operation in (owner.lock_components, lambda client: client.context(owner).publish()):
         with pytest.raises(NotFound, match="Missing published binary"):
             operation(env.catalog)
 
@@ -857,7 +863,7 @@ def _check_invalid_snapshot(env: Sandbox, owner: ComponentRecipe, first: StageLo
     data = first.model_dump(mode="json")
     data["components"]["demo.library"]["stages"]["typo"] = None
     StageLock.model_validate(data).save(owner.stage_lockfile)
-    for operation in (owner.publish, owner.lock_components):
+    for operation in (lambda client: client.context(owner).publish(), owner.lock_components):
         with pytest.raises(Conflict, match="Stage set changed"):
             operation(env.catalog)
 
@@ -872,7 +878,7 @@ def _check_inherited_subset(env: Sandbox, plan: StagePlan, pins: StagePins) -> N
 def _check_pending(
     env: Sandbox, plan: StagePlan, owner: ComponentRecipe, component: ComponentStages
 ) -> None:
-    published = owner.publish(env.catalog)
+    published = env.catalog.context(owner, expected=StageContext).publish()
     reader = env.new_catalog()
     with trace_operations() as trace:
         record = reader.info(published.ref)
@@ -898,8 +904,8 @@ def _check_pending(
 
 def _check_named_results(context: RecipeContext, generated: Ref, qualified: Ref) -> None:
     library = context.components["demo.library"]
-    with pytest.raises(InvalidPackage, match="Ambiguous StagePackage"):
-        context.components.all(StagePackage)
+    with pytest.raises(InvalidPackage, match="Ambiguous Package"):
+        context.components.all(Package)
     assert library.result("generate").ref == generated
     assert library.result("qualify").ref == qualified
     assert library.result("generate").files["stage.txt"].read_text() == "generate"
@@ -907,7 +913,7 @@ def _check_named_results(context: RecipeContext, generated: Ref, qualified: Ref)
 
 
 def _check_completion(env: Sandbox, owner: ComponentRecipe, plan: StagePlan, ref: Ref) -> None:
-    old = owner.publish(env.catalog)
+    old = env.catalog.context(owner, expected=StageContext).publish()
     final = _stage_recipe(
         env, "qualify", Ref("demo.library.qa.result/3.0"), upstream={"generate": ref}
     ).publish(env.catalog)
@@ -916,7 +922,7 @@ def _check_completion(env: Sandbox, owner: ComponentRecipe, plan: StagePlan, ref
     updated = plan.freeze(env.catalog, update=True)
     assert updated.components["demo.library"].stages["qualify"] == final.binary_ref
     updated.save(owner.stage_lockfile)
-    new = owner.publish(env.catalog)
+    new = env.catalog.context(owner, expected=StageContext).publish()
     _check_named_results(env.catalog.context(owner), ref, final.ref)
     assert old.ref != new.ref
     reader = env.new_catalog()
@@ -943,8 +949,8 @@ def _check_completion(env: Sandbox, owner: ComponentRecipe, plan: StagePlan, ref
 
 
 def test_targeted_refresh_preserves_other_components_and_fixed_inputs(env: Sandbox) -> None:
-    left = _generic_recipe(env, "left").publish(env.catalog)
-    right = _generic_recipe(env, "right").publish(env.catalog)
+    left = env.catalog.context(_generic_recipe(env, "left"), expected=StageContext).publish()
+    right = env.catalog.context(_generic_recipe(env, "right"), expected=StageContext).publish()
     owner = _generic_recipe(
         env, "owner", "    requires_packages = ('demo.left/1.0', 'demo.right/1.0')\n"
     )
@@ -988,7 +994,7 @@ def test_targeted_refresh_preserves_other_components_and_fixed_inputs(env: Sandb
 
 
 def test_pending_result_does_not_predict_upstream(env: Sandbox) -> None:
-    root = _generic_recipe(env, "design").publish(env.catalog)
+    root = env.catalog.context(_generic_recipe(env, "design"), expected=StageContext).publish()
     first = _stage_recipe(
         env, "first", Ref("demo.design.impl.netlist/1.0"), upstream={"rtl": root.ref}
     ).publish(env.catalog)

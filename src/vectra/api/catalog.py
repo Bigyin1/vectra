@@ -102,15 +102,17 @@ class Catalog:
         **options: object,
     ) -> RecipeContext:
         """Open one tool invocation, optionally checking the flow's context type."""
-        from .runtime import RecipeContext, StageContext
+        from .runtime import RecipeContext
 
         if isinstance(recipe, StageRecipe):
-            stage = _context_class(recipe, StageContext, expected)
+            stage: type[StageContext] = recipe.definition.context
+            _check_context(stage, expected)
             return stage._from_recipe(self, recipe, **options)
         if isinstance(recipe, Ref):
             if options:
                 raise InvalidPackage("Context options require a working stage recipe")
-            return _context_class(recipe, RecipeContext, expected)(self, recipe)
+            _check_context(RecipeContext, expected)
+            return RecipeContext(self, recipe)
         raise InvalidPackage("Expected a component or stage recipe or a primary reference")
 
     def resolve(self, project: PackageRecipe | Ref, *, lockfile: Path | None = None) -> Graph:
@@ -126,20 +128,9 @@ class Catalog:
         return StoredPackage(self, ref)
 
 
-def _context_class(
-    recipe: StageRecipe | Ref,
-    base: type[ContextT],
-    expected: type[RecipeContext] | None,
-) -> type[ContextT]:
-    """Fail before Conan resolution if the flow or tool requires a different context."""
-    cls: type[RecipeContext] = base
-    if isinstance(recipe, StageRecipe):
-        cls = recipe.definition.context
-    if not issubclass(cls, base):
-        raise InvalidPackage(f"Expected {base.__name__}, got {cls.__name__}")
+def _check_context(cls: type[RecipeContext], expected: type[RecipeContext] | None) -> None:
     if expected is not None and not issubclass(cls, expected):
         raise InvalidPackage(f"Expected {expected.__name__}, got {cls.__name__}")
-    return cls
 
 
 __all__ = ["Catalog", "Graph"]

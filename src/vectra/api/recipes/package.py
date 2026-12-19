@@ -56,15 +56,10 @@ class PackageRecipe(ConanHooks):
         return {name: directory / path for name, path in self._artifact_paths().items()}
 
     def _publication_input(self, payload: JSON = None) -> PackageInput:
-        from .stage import StageRecipe
-
-        include_git = self.track_sources or (
-            isinstance(self, StageRecipe) and self.definition._requires_sources
-        )
         return PackageInput(
             self._package_ref,
             self._package_payload(payload),
-            source=Path(self.recipe_folder) if include_git else None,
+            source=Path(self.recipe_folder) if self.track_sources else None,
             files=self._declared_files(),
             external_names=self.external_names,
         )
@@ -97,24 +92,20 @@ class PackageRecipe(ConanHooks):
         payload: JSON = None,
         external_names: frozenset[str] | None = None,
     ) -> Record:
-        """Publish a primary or standalone package using its locked inputs."""
-        from .component import ComponentRecipe
+        """Publish a standalone resource using its locked inputs."""
         from .stage import StageRecipe
 
-        if isinstance(self, StageRecipe) and not isinstance(self, ComponentRecipe):
-            raise InvalidPackage("Publish stage outputs using StageContext.publish(result)")
+        if isinstance(self, StageRecipe):
+            raise InvalidPackage(
+                "Publish stages using StageContext.publish(result) or ctx.publish()"
+            )
         record = self._publication_input(payload)
         if external_names is None:
             external_names = self.external_names if files is None else frozenset()
         self._set_publication_files(record, files, external_names)
-        if isinstance(self, ComponentRecipe):
-            self.definition._validate_declared(record)
         validate_release_lockfile(self.lockfile)
-        graph = self._publication_graph(catalog, record)
+        graph = self._resolve(catalog) if self._references else None
         return self._publish(catalog, record, graph, None)
-
-    def _publication_graph(self, catalog: Catalog, _record: PackageInput) -> Graph | None:
-        return self._resolve(catalog) if self._references else None
 
     def _publish(
         self,

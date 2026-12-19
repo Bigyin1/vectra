@@ -37,7 +37,9 @@ def synthesize(ctx: SynthesisContext, directory: Path) -> StageResult:
         lef=ctx.physical.lef,
         backend_scripts=ctx.tcl_scripts,
     )
-    return StageResult(outputs, {"requires_scan_tcl": rtl.has_scan})
+    return NetlistPackage.create(
+        netlist=outputs[BackendOutput.NETLIST], requires_scan_tcl=rtl.has_scan
+    )
 
 
 class PnRContext(StubContext):

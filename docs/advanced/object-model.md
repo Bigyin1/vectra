@@ -79,26 +79,25 @@ directly, as in the [minimal stage example](stages.md#define-the-recipe-and-tool
 
 ## Package wrappers
 
-Both [`RtlPackage`](../../addons/rtl/src/vectra_rtl/packages.py) and
-[`StagePackage`](../../src/vectra/api/runtime/outputs.py) wrap a
+[`Package`](../../src/vectra/api/package.py) wraps a
 [`Record`](../../src/vectra/api/records.py) from the catalog.
-The stub flow specializes each wrapper according to where the files come from.
+The RTL add-on specializes it as [`RtlPackage`](../../addons/rtl/src/vectra_rtl/packages.py).
+Other stages can declare their own artifact and metadata fields.
 
 ```mermaid
 classDiagram
     direction LR
     Package --> Record : wraps
     Package <|-- RtlPackage
-    Package <|-- StagePackage
     PhysicalLayout <|.. CompiledMemoryPackage
     PhysicalLayout <|.. BackendResultPackage
     Package <|-- _PhysicalPackage
     RtlPackage <|-- CompiledMemoryPackage
     _PhysicalPackage <|-- TechnologyLibrary
     _PhysicalPackage <|-- CompiledMemoryPackage
-    StagePackage <|-- NetlistPackage
-    StagePackage <|-- BackendResultPackage
-    StagePackage <|-- DftRtlPackage
+    Package <|-- NetlistPackage
+    Package <|-- BackendResultPackage
+    Package <|-- DftRtlPackage
     BackendResultPackage <|-- BackendResultPackageWithScan
     SynthesizableRtl <|.. DesignRtlPackage
     SynthesizableRtl <|.. DftRtlPackage

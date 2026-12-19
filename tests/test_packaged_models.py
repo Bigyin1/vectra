@@ -18,7 +18,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import Ref
-from vectra.api.runtime import Package
+from vectra.api.runtime import Package, StageContext, StageResult
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 
@@ -67,9 +67,10 @@ targets: {{default: {{filesets: [rtl]}}}}
 
     recipe = locked_recipe(catalog, path)
     external = {"rtl/stdcells.sv": shared / "stdcells.sv", "stdcells.gds": shared / "stdcells.gds"}
-    return recipe.publish(
-        catalog, files={**recipe._declared_files(), **external}, external_names=frozenset(external)
-    ).ref
+    result = StageResult(
+        {**recipe._declared_files(), **external}, external_outputs=frozenset(external)
+    )
+    return catalog.context(recipe, expected=StageContext).publish(result).ref
 
 
 @pytest.mark.conan_remote
@@ -112,6 +113,7 @@ def test_external_library_models_participate_in_the_source_list(
         shared / "stdcells.sv",
         root / "top.sv",
     )
+    assert sources.soft_ip_files == ()
     assert sources.incdirs == (shared / "include",)
     assert sources.macros == ()
 
@@ -173,6 +175,7 @@ def _check_rtl_fetches(reader: Catalog, project: PackageRecipe, *, editable: boo
     if editable:
         expected.add("local.sv")
     assert {path.name for path in sources.files} == expected
+    assert {path.name for path in sources.soft_ip_files} == expected - {"top.sv", "cells.sv"}
     assert cold.source_clones == 1
     assert warm.source_clones == warm.recipe_downloads == warm.package_downloads == 0
     for trace in (cold, warm):
@@ -203,10 +206,11 @@ def test_technology_library_models_can_come_from_git(
     gds = write_files(tmp_path / "nfs", {"layout.gds": "layout"})["layout.gds"]
     locked_recipe(catalog, path)
     git_upstream(git_repository(checkout), tmp_path / "origin.git")
-    published = catalog.read_recipe(path).publish(
-        catalog,
-        files={"timing.lib": directory / "timing.lib", "layout.gds": gds},
-        external_names=frozenset({"layout.gds"}),
+    published = catalog.context(catalog.read_recipe(path), expected=StageContext).publish(
+        StageResult(
+            {"timing.lib": directory / "timing.lib", "layout.gds": gds},
+            external_outputs=frozenset({"layout.gds"}),
+        )
     )
     git_commit(checkout, {"technology/rtl/cells.sv": "module edited; endmodule\n"}, push=True)
 
@@ -264,7 +268,7 @@ def test_primary_pins_its_technology_library_from_its_lockfile(
     newer = publish(catalog, FIXTURE_RECIPE, library).ref
     assert original != newer
 
-    primary = recipe.publish(catalog)
+    primary = catalog.context(recipe, expected=StageContext).publish()
 
     rtl = RtlPackage(primary)
     assert tuple(record.ref for record in rtl.dependencies(catalog, kind="models")) == (original,)
@@ -331,27 +335,34 @@ targets:
     defines: [MEMORY_SYNTH]
     tops: [memory]
 """)
-    recipe = locked_recipe(catalog, path)
+    ctx = catalog.context(locked_recipe(catalog, path), expected=StageContext)
     files = {"rtl/memory.sv": model}
     other_manifest = tmp_path / "other.yaml"
     other_manifest.write_text("targets: {synth: {tops: [other]}}\n")
     with pytest.raises(
         InvalidPackage, match=r"Publication must use the declared rtl/sources\.yaml"
     ):
-        recipe.publish(
-            catalog,
-            files={**files, "rtl/sources.yaml": other_manifest},
-            external_names=frozenset(files),
+        ctx.publish(
+            StageResult(
+                {**files, "rtl/sources.yaml": other_manifest},
+                external_outputs=frozenset(files),
+            )
         )
     with pytest.raises(InvalidPackage, match=r"rtl/sources\.yaml must be included"):
-        recipe.publish(catalog, files=files, external_names=frozenset({*files, "rtl/sources.yaml"}))
+        ctx.publish(
+            StageResult(
+                {**files, "rtl/sources.yaml": manifest},
+                external_outputs=frozenset({*files, "rtl/sources.yaml"}),
+            )
+        )
 
-    published = recipe.publish(catalog, files=files, external_names=frozenset(files))
+    published = ctx.publish(StageResult(files, external_outputs=frozenset(files)))
     assert files == {"rtl/memory.sv": model}
     assert set(published.file_names) == {"rtl/memory.sv", "rtl/sources.yaml"}
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     sources = RtlPackage(reader.info(published.ref)).sources(reader, target="synth")
     assert sources.files == (model,)
+    assert sources.soft_ip_files == ()
     assert sources.tops == ("memory",)
     assert sources.defines == ("MEMORY_SYNTH",)
     assert sources.incdirs == (compiled,)
@@ -390,7 +401,7 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
             )
         },
     )
-    published = locked_recipe(catalog, path).publish(catalog)
+    published = catalog.context(locked_recipe(catalog, path), expected=StageContext).publish()
     assert published.file_names == ("rtl/sources.yaml",)
     assert not published.has_source
 
@@ -453,7 +464,7 @@ class Models(RtlRecipe):
         "filesets: {rtl: {add: [cell.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
     )
     (tmp_path / "cell.sv").write_text("module cell_model; endmodule")
-    package = locked_recipe(catalog, path).publish(catalog)
+    package = catalog.context(locked_recipe(catalog, path), expected=StageContext).publish()
     assert package.schema_version == "2.1"
     with pytest.raises(InvalidPackage, match=r"RtlPackage supports 1\.x"):
         RtlPackage(package)
@@ -469,7 +480,7 @@ class Models(RtlRecipe):
 def test_physical_only_library_contributes_no_models(catalog: Catalog, tmp_path: Path) -> None:
     library = _library_recipe(tmp_path / "lib", "    artifacts = {'cells.lef': 'cells.lef'}")
     (library.parent / "cells.lef").write_text("abstract")
-    locked_recipe(catalog, library).publish(catalog)
+    catalog.context(locked_recipe(catalog, library), expected=StageContext).publish()
     root = tmp_path / "consumer"
     path = write_rtl_recipe(
         root, Ref("demo.test/1.0"), '    requires_packages = ("demo.techlib/1.0",)\n'

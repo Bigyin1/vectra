@@ -18,7 +18,7 @@ from vectra.api.records import Record, Ref
 from vectra_rtl.config import _dependency_auto_incdirs
 from vectra_rtl.recipes import RtlModelsRecipe
 
-from ..metadata import is_macro_primary, is_rtl_model_package, read_rtl_metadata
+from ..metadata import is_macro_primary, is_rtl_model_package, read_rtl_metadata, rtl_kind_of
 from ..model import (
     BuildContext,
     OmittedFileset,
@@ -76,6 +76,7 @@ def declared_sources(graph: Graph, record: Record, target: str | None) -> Compon
         models,
         recipe,
         fixed_top,
+        soft_ip=rtl_kind_of(record) == "soft-ip",
         auto_incdirs=None
         if record.ref == graph.root_ref
         else _dependency_auto_incdirs(config_path),
@@ -103,6 +104,7 @@ class ComponentSources:
     fixed_top: str | None = None
     overrides: tuple[TargetOverride, ...] = ()
     auto_incdirs: bool | None = None
+    soft_ip: bool = False
 
     @cached_property
     def configuration(self) -> SelectedTarget:

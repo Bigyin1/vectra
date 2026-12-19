@@ -22,6 +22,7 @@ from tests.sandbox import Sandbox
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
+from vectra.api.runtime import StageContext
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -1910,13 +1911,13 @@ targets: {verif: {filesets: [models]}}
     context = rtl.BuildContext(eda_vendor="custom")
     local = rtl.source_list(publisher, recipe, target="verif", context=context)
     assert [file.name for file in local.files] == ["7t.sv", "custom.sv"]
-    first = recipe.publish(publisher)
+    first = publisher.context(recipe, expected=StageContext).publish()
     first = publisher.get_result(first.ref, ref)
 
     profile.write_text(initial_profile + "\n[options]\nip.cells/*:tracks=9\n")
     local = rtl.source_list(publisher, recipe, target="verif", context=context)
     assert [file.name for file in local.files] == ["9t.sv", "custom.sv"]
-    assert recipe.publish(publisher).ref == first.ref
+    assert publisher.context(recipe, expected=StageContext).publish().ref == first.ref
     second = publisher.get_result(first.ref, ref)
     assert first.binary_ref is not None
     assert second.binary_ref is not None and second.binary_ref != first.binary_ref

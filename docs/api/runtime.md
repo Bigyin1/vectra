@@ -36,10 +36,11 @@ context type to get typed access to flow-specific methods.
 
 ## RecipeContext
 
-All contexts expose `catalog`, `primary`, `graph` and `components`. Use
-`ctx.graph` to share Conan resolution and fetched files across tool queries. The primary is the
-working component recipe or a reference to its release. The read-only
-`components` mapping uses Conan package names. It includes direct component
+All contexts expose `catalog`, `primary_ref`, `graph` and `components`.
+`primary_ref` always identifies the owning component. Working stages also
+expose `ctx.recipe`. Use `ctx.graph` to share Conan resolution and fetched
+files across tool queries. The read-only `components` mapping uses Conan
+package names. It includes direct component
 dependencies. An RTL primary also exposes macros reached through soft IP
 up to each macro boundary.
 
@@ -74,15 +75,15 @@ Omitting the two settings uses `BuildContext()` and `RtlConfig()`.
 | --- | --- |
 | `sources(module=None, *, target, exclude_macros=False)` | One [SourceList](rtl.md#sourcelist). Pass `target=None` for the default. |
 | `testbench_sources(module=None, *, target="sim")` | A mapping from local testbench top to inputs for that top |
-| `publish()` | The published primary `Record`. The flow schedules its checks separately. |
+| `publish()` | Publish an identity stage. For generated RTL, supply the prepared result. |
 
 ## Stage
 
 `Stage(name, result, context, inputs=(), run=None, check_input=None)` describes
 a producer. Each input is a class or an abstract interface. A project
 chooses one upstream stage per input in its recipe. Subclasses satisfy
-the same contract. Both roles can produce a `Package` with named files or a
-`StagePackage` with named artifact roles. An untyped primary may return
+the same contract. A `Package` can expose published file names or named
+artifact roles. An untyped primary may return
 a raw `Record`. Only downstream stages declare predecessors in `inputs`.
 
 The type checker infers `Stage[ResultT, ContextT]` from `result` and `context`.
@@ -97,8 +98,10 @@ Vectra looks up the stage by name and checks that its result is an instance
 of the declared type or a subclass. An incompatible stage with the same name
 raises `InvalidPackage`. Explicit stage lookups also check the requested
 reader's schema major, including when a cached result is a subclass.
-The same major check applies to `upstream.one(T)` and `components.all(T)`
-when T is a versioned package class. Shared interfaces use the concrete producer's schema.
+Vectra checks the major of each versioned input when opening the context,
+before calling `check_input` or running tools. The same rule applies to
+`upstream.one(T)` and `components.all(T)`. Shared interfaces use the
+concrete producer's schema.
 
 - [`run_stage(catalog, recipe)`](#run_stage) runs and validates the transformation.
 - `check_input(package)` optionally checks each direct input, including a primary, when the
@@ -126,6 +129,10 @@ result = ctx.run()
 release = ctx.publish(result)
 ```
 
+A result from `ctx.run()` belongs to that invocation. Publish it through
+the same context, even when another context has the same recipe. A tool
+can also supply a result it prepared itself. Publication never runs a tool.
+
 A tool can inspect `ctx` without calling either method. Flow-specific settings
 such as `threads` belong to this invocation. Conan resolves the package options.
 
@@ -142,7 +149,7 @@ such as `threads` belong to this invocation. Conan resolves the package options.
 | `components` | Dependencies of the owning primary, as in [RecipeContext](#recipecontext) |
 | `run(directory=None)` | Run and validate a transformation in the given directory or a fresh directory under `.build`. |
 | `publish(result)` | Publish prepared files and metadata, preserving the input selections and checking the original lock. |
-| `publish()` | Publish the recipe's declared artifacts and payload directly. Neither publication call runs the transformation. |
+| `publish()` | Publish declared artifacts and payload for a stage without a transformation. |
 | `input_metadata()` | Optional flow-defined description for input inspection, empty by default |
 
 For a direct RTL input, call `vectra_rtl.context.primary_sources(ctx, target="synth")`
@@ -150,20 +157,50 @@ to reuse this graph.
 
 ## Package
 
-Subclass `vectra.api.runtime.Package` for a result keyed by published file names. Declare
-`schema_version`. Use `ref`, `payload`, `files` and `file(name)` to read the
-published result. The [version rules](../advanced/stages.md#version-a-result)
-also apply to downstream results.
+A `Package` wraps a published `Record`. Declare a `schema_version` and the
+fields a tool can read. A subclass inherits its parent's fields.
+
+```python
+from pathlib import Path
+from vectra.api.runtime import Artifact, Metadata, Package
+
+
+class Layout(Package):
+    schema_version = "1.1"
+    gds = Artifact()
+    area = Metadata(float)
+
+
+result = Layout.create(gds=Path("chip.gds"), area=42.0)
+release = ctx.publish(result)
+layout = Layout(release)
+gds: Path = layout.gds
+area: float = layout.area
+```
+
+`Artifact()` uses the field name as its role. Set an alias with
+`Artifact("routed-netlist")` or use `external=True` for an absolute path
+on shared storage. `Metadata` accepts `str`, `int`, `bool` and `float`.
+`create()` checks keyword names and values at runtime. Local execution
+and publication validate required files and metadata. Reading a compatible
+older minor checks each field on access. See [version rules](../advanced/stages.md#version-a-result).
+
+`ref` and `primary_ref` identify the package and its owning release.
+`published_schema_version` gives the stored format. `has_output(role)`
+checks availability without downloading files. `file(role)` returns a
+path. `files` and `payload` expose the published names and JSON metadata.
+For a result using file names directly, list mandatory paths in
+`required_outputs` and read each with `file(name)`.
 
 ## GitSources
 
 Declare a checkout as a field on any primary or downstream result class.
 
 ```python
-from vectra.api.runtime import GitSources, StagePackage
+from vectra.api.runtime import GitSources, Package
 
 
-class Scripts(StagePackage):
+class Scripts(Package):
     schema_version = "1.0"
     sources = GitSources()
 ```
@@ -184,54 +221,18 @@ for development. This alone adds no field to its result. Developers can
 open the stage with `workspace.open(ref)` or explicitly inspect the raw
 record using `catalog.get(ref, with_sources=True)`.
 
-## StagePackage
-
-Use non-empty strings for output roles. The flow may define its own string constants. Set
-`schema_version` and `required_outputs` on the wrapper. Add roles to `external_outputs`
-when publication should retain absolute paths on shared storage. The stage definition owns the stage key.
-
-```python
-from pathlib import Path
-
-from vectra.api.runtime import StagePackage
-
-
-class Layout(StagePackage):
-    schema_version = "1.0"
-    required_outputs = frozenset({"gds"})
-
-    @property
-    def gds(self) -> Path:
-        return self.file("gds")
-```
-
-`Layout(record)` checks the primary reference and
-[format compatibility](../advanced/stages.md#version-a-result).
-`published_schema_version` is the producer's version. `schema_version` is
-the wrapper's expected format. Their major versions must match. A concrete
-subclass adds roles by declaring only its additional `required_outputs`.
-Required roles, external roles and required metadata accumulate across base classes.
-For example, `required_metadata = {"pages": int}` requires an integer in the
-producer's metadata. A missing field or wrong type fails local execution and
-publication. Reads of compatible older results still check individual fields
-when the tool asks for them.
-
-`has_output(kind)` checks the published role and file name using metadata
-alone. `file(kind)` returns the local or shared path and raises `InvalidPackage`
-if the requested output is unavailable. `files` exposes paths by published name.
-`ref` and `primary_ref` identify the result and its owning release.
-
 ## StageResult
 
-Return `StageResult(outputs, metadata={})` from the transformation. Map
-role names to paths in `outputs`. Additional JSON fields such as
-`pages` are stored beside the reserved `outputs` key in the
-published payload. Typed wrappers expose that mapping as `metadata`.
+`Package.create(...)` returns a `StageResult`. For dynamic file lists, return
+`StageResult(outputs, metadata={}, external_outputs=frozenset())` directly.
+`outputs` maps roles or published names to paths. `external_outputs` selects
+absolute paths to retain on shared storage. The payload key `outputs` is
+reserved for the mapping from artifact roles to published names.
 
 ## run_stage
 
 `run_stage(catalog, recipe, *, publish=False)` selects the recipe's stage
-and returns a `StageResult` in a new directory under `.build`. A shared
+and returns a local-only `StageResult` in a new directory under `.build`. A shared
 storage output can point elsewhere. For both primary and downstream
 transformations, local outputs must be regular files. Declare required
 roles in `required_outputs` and absolute shared paths in `external_outputs`

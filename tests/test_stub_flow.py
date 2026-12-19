@@ -41,6 +41,7 @@ from vectra._internal.stages.selection import StagePlan
 from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.records import Record, Ref
+from vectra.api.runtime import StageContext
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -1874,7 +1875,7 @@ def test_direct_synthesis_chooses_rtl_without_pinning_dft(
     catalog = Catalog(home)
     for project in ("stdlib", "cpu"):
         path = projects / project / "rtl/conanfile.py"
-        locked_recipe(catalog, path, commit=True).publish(catalog)
+        catalog.context(locked_recipe(catalog, path, commit=True), expected=StageContext).publish()
     cpu = projects / "cpu"
     dft = cpu / "dft/dft-rtl/conanfile.py"
     _commit_stage_lock(stub_clis["dft"], home, dft)
@@ -2065,7 +2066,7 @@ def test_scan_metadata_is_a_producer_contract() -> None:
             with pytest.raises(Conflict, match="requires_scan_tcl=false"):
                 macro.ScanTcl.check_input(netlist)
         else:
-            with pytest.raises(InvalidPackage, match="boolean requires_scan_tcl"):
+            with pytest.raises(InvalidPackage, match=r"requires_scan_tcl.*requires bool"):
                 macro.PnR.check_input(netlist)
 
     missing = Record(
@@ -2085,7 +2086,7 @@ def test_scan_metadata_is_a_producer_contract() -> None:
 def test_generated_primary_only_runs_explicitly(catalog: Catalog, tmp_path: Path) -> None:
     from vectra_rtl import source_list
 
-    from vectra.api.runtime import StageResult, run_stage
+    from vectra.api.runtime import StageResult
 
     path = tmp_path / "conanfile.py"
     path.write_text("""from vectra_stub_flow import HardMacro
@@ -2106,10 +2107,15 @@ class Generated(HardMacro.PrimaryRecipe):
     recipe = locked_recipe(catalog, path)
     width = tmp_path / "width.txt"
     width.write_text("8")
-    result = run_stage(catalog, recipe)
+    ctx = catalog.context(recipe, expected=StageContext)
+    with pytest.raises(InvalidPackage, match="prepared result"):
+        ctx.publish()
+    with pytest.raises(InvalidPackage, match=r"register\.sv"):
+        ctx.publish(StageResult({}))
+    result = ctx.run()
     assert isinstance(result, StageResult)
     width.write_text("invalid if run twice")
-    release = recipe.publish(catalog, files=result.outputs)
+    release = ctx.publish(result)
     assert set(release.file_names) == {"rtl/sources.yaml", "rtl/register.sv"}
     (generated,) = source_list(catalog, release.ref, target="synth").files
     assert "logic [7:0] d" in generated.read_text()

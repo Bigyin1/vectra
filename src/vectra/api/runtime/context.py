@@ -26,17 +26,16 @@ class RecipeContext:
     """Share one resolved primary graph across tools and stage lookups."""
 
     catalog: Catalog
-    primary: ComponentRecipe | Ref
+    primary_ref: Ref
+    _working_primary: ComponentRecipe | None = field(default=None, kw_only=True, repr=False)
     _selected_stages: dict[str, StagePins] = field(default_factory=dict, init=False, repr=False)
 
     @cached_property
     def _graph(self) -> Graph:
-        if isinstance(self.primary, Ref):
-            graph = self.catalog.resolve(self.primary)
-            if not graph.record.is_primary:
-                raise InvalidPackage(f"Expected a primary package, got {self.primary}")
-            return graph
-        return self.catalog.resolve(self.primary)
+        graph = self.catalog.resolve(self.primary_ref)
+        if not graph.record.is_primary:
+            raise InvalidPackage(f"Expected a primary package, got {self.primary_ref}")
+        return graph
 
     @property
     def graph(self) -> Graph:
@@ -49,8 +48,8 @@ class RecipeContext:
 
     @cached_property
     def _primary_recipe(self) -> ComponentRecipe | None:
-        if isinstance(self.primary, ComponentRecipe):
-            return self.primary
+        if self._working_primary is not None:
+            return self._working_primary
         recipe = self._graph.loaded_recipe(self._graph.root_ref)
         return recipe if isinstance(recipe, ComponentRecipe) else None
 
@@ -73,8 +72,8 @@ class RecipeContext:
         """Use the working primary's lock or its published snapshot and inherited pins."""
         results = (
             self._graph.record.component_results
-            if isinstance(self.primary, Ref)
-            else self.primary._requested_results()
+            if self._working_primary is None
+            else self._working_primary._requested_results()
         )
         components = {
             name: ComponentStages.from_recipe(
@@ -85,8 +84,8 @@ class RecipeContext:
         }
         if unknown := results.keys() - components.keys():
             raise InvalidPackage(f"Unknown component selections: {sorted(unknown)}")
-        if not isinstance(self.primary, Ref):
-            return StagePlan(components, self.primary.stage_lockfile)
+        if self._working_primary is not None:
+            return StagePlan(components, self._working_primary.stage_lockfile)
         owner = self._graph.record
         snapshot = owner._metadata.stage_lock
         if owner.is_editable and self._primary_recipe is not None:

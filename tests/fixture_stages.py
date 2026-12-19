@@ -11,7 +11,7 @@ from vectra._internal.stages.lock import merge_selections
 from vectra.api.catalog import Catalog
 from vectra.api.recipes import ComponentRecipe, StageRecipe
 from vectra.api.records import JSON, Record, Ref
-from vectra.api.runtime import Stage, StageContext, StagePackage
+from vectra.api.runtime import Package, Stage, StageContext
 
 
 class RegistryStage(StageRecipe):
@@ -39,9 +39,7 @@ def registry_stage(
     name: str, primary: str, packages: dict[str, str], versions: dict[str, str]
 ) -> type[RegistryStage]:
     def make_stage(key: str) -> Stage:
-        result = type(
-            key, (StagePackage,), {"schema_version": "1.0", "required_outputs": frozenset()}
-        )
+        result = type(key, (Package,), {"schema_version": "1.0", "required_outputs": frozenset()})
         return Stage(key, result, StageContext)
 
     class Owner(ComponentRecipe):
