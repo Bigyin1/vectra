@@ -1,7 +1,7 @@
 from vectra_stub_flow import HardMacro
 
 
-class Recipe(HardMacro.PrimaryRecipe):
+class Recipe(HardMacro.RtlRecipe):
     name = "demo-soc"
     version = "1.0"
     component_results = {"demo-cpu": {HardMacro.PnR: "latest"}}

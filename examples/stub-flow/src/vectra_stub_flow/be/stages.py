@@ -4,6 +4,7 @@ from pathlib import Path
 
 from vectra_rtl import SourceList
 from vectra_rtl.context import primary_sources
+from vectra_rtl.recipes import RTL
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import JSON
@@ -11,7 +12,6 @@ from vectra.api.runtime import Stage, StageResult
 
 from ..common.stage import StubContext
 from ..dft.stages import DftInsertion, ScanTcl
-from ..rtl.stages import RTL
 from .packages import BackendOutput, BackendResultPackage, NetlistPackage
 
 

@@ -12,20 +12,21 @@ from tests.fixture_git import git_repository, git_upstream
 from tests.helpers import locked_recipe
 from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
+from vectra._internal.stages.component import requested_results
 from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
-from vectra.api.recipes import ComponentRecipe, PackageRecipe, StageRecipe
+from vectra.api.recipes import Component, PackageRecipe, StageRecipe
 from vectra.api.records import Record, Ref
 from vectra.api.runtime import (
     Artifact,
     GitSources,
     Package,
-    RecipeContext,
     Stage,
     StageContext,
     StageResult,
-    run_stage,
 )
+from vectra.api.runtime.context import RecipeContext
+from vectra.api.runtime.execution import run_stage
 from vectra.api.runtime.stage import Upstream
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
@@ -47,7 +48,7 @@ class Report(Package):
 
 
 def build_report(ctx: StageContext, directory: Path) -> StageResult:
-    source = ctx.upstream[Document.definition].files["input.txt"]
+    source = ctx.upstream[SOURCE_DOCUMENT].files["input.txt"]
     summary = directory / "result.txt"
     summary.write_text(source.read_text().upper())
     return StageResult(
@@ -61,13 +62,16 @@ def build_report(ctx: StageContext, directory: Path) -> StageResult:
 REPORT = Stage(name="report", result=Report, context=StageContext, run=build_report)
 
 
-class Document(ComponentRecipe):
-    definition: ClassVar[Stage[Record]] = Stage("source", Record, StageContext)
+SOURCE_DOCUMENT = Stage("source", Record, StageContext)
+
+
+class Document(StageRecipe):
+    component_type = Component(primary=SOURCE_DOCUMENT)
 
 
 class ReportRecipe(StageRecipe):
-    component_recipe = Document
-    definition = REPORT
+    component_type = Document.component_type
+    stage = REPORT
 
 
 @pytest.mark.conan_remote
@@ -93,7 +97,7 @@ class Recipe(Document):
 class Recipe(ReportRecipe):
     component = "docs"
     requires_packages = ("tools/1.0",)
-    upstream = {Document.definition: "1.0"}
+    upstream = {Document.stage: "1.0"}
 """)
     recipe = locked_recipe(env.catalog, path)
     assert isinstance(recipe, ReportRecipe)
@@ -132,8 +136,8 @@ REVIEW = Stage(name="review", result=Review, context=StageContext)
 
 
 class ReviewRecipe(StageRecipe):
-    component_recipe = Document
-    definition = REVIEW
+    component_type = Document.component_type
+    stage = REVIEW
 
 
 def _check_stage_inputs(
@@ -147,7 +151,7 @@ def _check_stage_inputs(
     assert not trace.commands
     context = catalog.context(recipe, expected=StageContext)
     assert context.primary_ref == release.ref
-    source = assert_type(context.upstream[Document.definition], Record)
+    source = assert_type(context.upstream[SOURCE_DOCUMENT], Record)
     assert source.ref == release.ref
     assert source is context.upstream["source"]
     assert tuple(context.private) == ("tools",)
@@ -163,17 +167,17 @@ def _check_stage_inputs(
 def _check_primary_only(env: Sandbox) -> None:
     path = env.root / "primary-only/conanfile.py"
     path.parent.mkdir()
-    path.write_text("""from vectra.api.recipes import ComponentRecipe
+    path.write_text("""from tests.fixture_stages import IdentityRecipe
 
-class Board(ComponentRecipe):
+class Board(IdentityRecipe):
     name = "board"
     version = "1.0"
     requires_packages = ("docs/1.0",)
 """)
     recipe = locked_recipe(env.catalog, path)
-    assert isinstance(recipe, ComponentRecipe)
+    assert isinstance(recipe, StageRecipe)
     context = assert_type(env.catalog.context(recipe), StageContext)
-    assert context.is_primary and context.definition.result is Record
+    assert context.is_primary and context.stage.result is Record
     assert tuple(context.components) == ("docs",)
     docs = context.components["docs"]
     assert docs.ref.package_name == "docs"
@@ -181,7 +185,8 @@ class Board(ComponentRecipe):
     assert docs.primary.files["input.txt"].read_text() == "draft"
     assert context.components.get("unknown") is None
     assert context._stage_plan.freeze(env.catalog).components == {}
-    assert docs.result() is docs.result(Document.definition)
+    assert docs.result() is docs.result(Document.stage)
+    assert docs.primary_stage is docs.final_stage is SOURCE_DOCUMENT
     with pytest.raises(InvalidPackage, match="component_results"):
         context.components["docs"].result(REPORT)
 
@@ -199,8 +204,8 @@ class ReportV2(Report):
 class Recipe(ReportRecipe):
     component = "docs"
     version = "2.0"
-    upstream = {Document.definition: "1.0"}
-    definition = replace(REPORT, result=ReportV2)
+    upstream = {Document.stage: "1.0"}
+    stage = replace(REPORT, result=ReportV2)
 """)
     recipe = locked_recipe(env.catalog, path)
     assert isinstance(recipe, StageRecipe)
@@ -269,18 +274,18 @@ def _check_changed_lock(env: Sandbox, recipe: PackageRecipe) -> None:
         return outputs
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(ReportRecipe, "definition", replace(REPORT, run=change_lock))
+        patch.setattr(ReportRecipe, "stage", replace(REPORT, run=change_lock))
         with pytest.raises(Conflict, match=r"conan\.lock changed"):
             run_stage(env.catalog, recipe, publish=True)
 
 
 def test_stage_identity_and_result_schema() -> None:
-    assert ReportRecipe.definition is REPORT
+    assert ReportRecipe.stage is REPORT
     assert REPORT.result is Report
-    with pytest.raises(InvalidPackage, match="result package only"):
-
-        class Conflicting(ReportRecipe):
-            stage = "another"
+    with pytest.raises(InvalidPackage, match="Component object"):
+        type("Conflicting", (ReportRecipe,), {"component_type": Document})
+    with pytest.raises(InvalidPackage, match="Stage object"):
+        type("Conflicting", (ReportRecipe,), {"stage": "another"})
 
 
 def _report_record(version: str | None) -> Record:
@@ -351,19 +356,19 @@ def test_schema_is_declared_on_the_result_class() -> None:
 
 def test_component_has_one_final_stage() -> None:
     with pytest.raises(InvalidPackage, match="single Stage"):
-        type("Invalid", (Document,), {"final_stage": (REPORT, REVIEW)})
+        Component(primary=Document.stage, final=(REPORT, REVIEW))  # type: ignore[arg-type]  # Intentional invalid endpoint.
     with pytest.raises(InvalidPackage, match="reuse the primary name"):
-        type("Invalid", (Document,), {"final_stage": replace(REPORT, name="source")})
+        Component(primary=Document.stage, final=replace(REPORT, name="source"))
     with pytest.raises(InvalidPackage, match="typed Package"):
-        type("Invalid", (Document,), {"final_stage": replace(Document.definition, name="other")})
+        Component(primary=Document.stage, final=replace(Document.stage, name="other"))
 
 
 def _read_dependency(env: Sandbox, *, pinned: bool = False) -> Report:
     path = env.root / "board/conanfile.py"
     path.parent.mkdir(exist_ok=True)
-    path.write_text("""from vectra.api.recipes import ComponentRecipe
+    path.write_text("""from tests.fixture_stages import IdentityRecipe
 
-class Board(ComponentRecipe):
+class Board(IdentityRecipe):
     name = "board"
     version = "1.0"
     requires_packages = ("docs/1.0",)
@@ -372,29 +377,29 @@ class Board(ComponentRecipe):
 """)
     catalog = env.new_catalog()
     recipe = locked_recipe(catalog, path)
-    assert isinstance(recipe, ComponentRecipe)
+    assert isinstance(recipe, StageRecipe)
     context = catalog.context(recipe)
     if pinned:
         recipe.lock_components(catalog)
     docs = context.components["docs"]
     typed = assert_type(docs.result(REPORT), Report)
-    named = assert_type(docs.result("report"), Record | Package)
-    assert typed is named
-    with pytest.raises(InvalidPackage, match="Unknown stage"):
-        docs.result("typo")
+    assert docs.selected_stages == {"source", "report"}
+    assert typed is docs.result(REPORT)
+    with pytest.raises(InvalidPackage, match="Selected stages: report, source"):
+        docs.result(REVIEW)
     with pytest.raises(InvalidPackage, match="returns Report, expected Review"):
         docs.result(replace(REVIEW, name="report"))
     return typed
 
 
 def test_result_names_must_be_unique_after_normalization() -> None:
-    class Consumer(ComponentRecipe):
+    class Consumer(StageRecipe):
         component_results: ClassVar[Mapping[str, Mapping[Stage, str]]] = {
             "docs": {REPORT: "latest", replace(REPORT): "1.0"}
         }
 
     with pytest.raises(InvalidPackage, match="Duplicate result"):
-        Consumer._requested_results()
+        requested_results(Consumer.component_results)
 
 
 def test_duplicate_upstream_names() -> None:
@@ -422,8 +427,8 @@ class SourcePackage(Package):
 SOURCE = Stage("source", SourcePackage, StageContext)
 
 
-class TypedDocument(ComponentRecipe):
-    definition = SOURCE
+class TypedDocument(StageRecipe):
+    component_type = Component(primary=SOURCE)
 
 
 @pytest.mark.conan_remote
@@ -441,9 +446,9 @@ class Recipe(TypedDocument):
     assert published.schema_version == "1.3"
     path = tmp_path / "consumer/conanfile.py"
     path.parent.mkdir()
-    path.write_text("""from vectra.api.recipes import ComponentRecipe
+    path.write_text("""from tests.fixture_stages import IdentityRecipe
 
-class Recipe(ComponentRecipe):
+class Recipe(IdentityRecipe):
     name = "reader"
     version = "1.0"
     requires_packages = ("document/1.0",)
@@ -451,7 +456,7 @@ class Recipe(ComponentRecipe):
     context = catalog.context(locked_recipe(catalog, path))
     dependency = context.components["document"]
     typed = assert_type(dependency.result(SOURCE), SourcePackage)
-    assert typed is dependency.result("source")
+    assert dependency.selected_stages == {"source"}
     assert dependency.result() is typed
     assert typed.file("input.txt").read_text() == "draft"
     assert context.graph.info(published.ref).schema_version == typed.published_schema_version
@@ -462,9 +467,9 @@ class Recipe(ComponentRecipe):
 def test_primary_refuses_upstream_inputs(catalog: Catalog, tmp_path: Path) -> None:
     path = tmp_path / "conanfile.py"
     path.write_text("""from tests.test_stage_runtime import REPORT
-from vectra.api.recipes import ComponentRecipe
+from tests.fixture_stages import IdentityRecipe
 
-class Recipe(ComponentRecipe):
+class Recipe(IdentityRecipe):
     name = "docs"
     version = "1.0"
     upstream = {REPORT: "1.0"}
@@ -497,7 +502,8 @@ def build(ctx, folder):
 class Recipe(TypedDocument):
     name = "document"
     version = "1.0"
-    definition = replace(SOURCE, run=build)
+    from vectra.api.recipes import Component
+    component_type = Component(primary=replace(SOURCE, run=build))
 """)
     recipe = locked_recipe(catalog, path)
     with pytest.raises(InvalidPackage, match=r"not a regular file.*missing.txt"):
@@ -512,8 +518,8 @@ class GitDocument(SourcePackage):
 GIT_SOURCE = Stage("source", GitDocument, StageContext)
 
 
-class GitRecipe(ComponentRecipe):
-    definition = GIT_SOURCE
+class GitRecipe(StageRecipe):
+    component_type = Component(primary=GIT_SOURCE)
 
 
 @pytest.mark.conan_remote
@@ -543,8 +549,8 @@ from vectra.api.runtime import Stage, StageContext
 from vectra.api.recipes import StageRecipe
 
 class Recipe(StageRecipe):
-    definition = Stage("extra", Report, StageContext)
-    component_recipe = GitRecipe
+    stage = Stage("extra", Report, StageContext)
+    component_type = GitRecipe.component_type
     component = "docs"
     upstream = {GIT_SOURCE: "1.0"}
 """)
@@ -562,9 +568,9 @@ class Recipe(StageRecipe):
 def _check_git_dependency(client: Catalog, tmp_path: Path) -> None:
     board = tmp_path / "board/conanfile.py"
     board.parent.mkdir()
-    board.write_text("""from vectra.api.recipes import ComponentRecipe
+    board.write_text("""from tests.fixture_stages import IdentityRecipe
 
-class Recipe(ComponentRecipe):
+class Recipe(IdentityRecipe):
     name = "board"
     version = "1.0"
     requires_packages = ("docs/1.0",)
@@ -583,15 +589,15 @@ def test_duplicate_and_invalid_providers() -> None:
     with pytest.raises(InvalidPackage, match="returns Record, expected Report"):
         ReviewRecipe._bind_inputs({replace(REPORT, name="source"): "1.0"})
     with pytest.raises(InvalidPackage, match="Expected a downstream"):
-        ReviewRecipe._bind_inputs({replace(Document.definition, name="stray"): "1.0"})
+        ReviewRecipe._bind_inputs({replace(Document.stage, name="stray"): "1.0"})
     with pytest.raises(InvalidPackage, match="Expected downstream"):
 
-        class InvalidOwner(ComponentRecipe):
+        class InvalidOwner(StageRecipe):
             component_results: ClassVar[Mapping[str, Mapping[Stage, str]]] = {
-                "docs": {Document.definition: "1.0"}
+                "docs": {SOURCE_DOCUMENT: "1.0"}
             }
 
-        InvalidOwner._requested_results()
+        requested_results(InvalidOwner.component_results)
 
 
 def test_checkout_visibility_depends_on_the_result_contract(tmp_path: Path) -> None:
@@ -631,9 +637,9 @@ from vectra.api.recipes import StageRecipe
 
 class Recipe(StageRecipe):
     component = "tools"
-    component_recipe = Document
-    definition = PUBLISHED_SOURCES
-    upstream = {Document.definition: "1.0"}
+    component_type = Document.component_type
+    stage = PUBLISHED_SOURCES
+    upstream = {Document.stage: "1.0"}
 """,
         },
     )
@@ -667,16 +673,16 @@ def _read_pinned_git_result(client: Catalog, root: Path, release: Record) -> Non
     path = root / "consumer/conanfile.py"
     path.parent.mkdir()
     path.write_text("""from tests.test_stage_runtime import PUBLISHED_SOURCES
-from vectra.api.recipes import ComponentRecipe
+from tests.fixture_stages import IdentityRecipe
 
-class Consumer(ComponentRecipe):
+class Consumer(IdentityRecipe):
     name = "consumer"
     version = "1.0"
     requires_packages = ("tools/1.0",)
     component_results = {"tools": {PUBLISHED_SOURCES: "latest"}}
 """)
     recipe = locked_recipe(client, path)
-    assert isinstance(recipe, ComponentRecipe)
+    assert isinstance(recipe, StageRecipe)
     with trace_operations() as trace:
         recipe.lock_components(client)
     assert not trace.source_clones
@@ -699,8 +705,8 @@ from vectra.api.runtime import Stage, StageContext
 
 class Check(StageRecipe):
     component = "tools"
-    component_recipe = Document
-    definition = Stage("check", PublishedSources, StageContext)
+    component_type = Document.component_type
+    stage = Stage("check", PublishedSources, StageContext)
     upstream = {PUBLISHED_SOURCES: "1.0"}
 """)
     context = client.context(locked_recipe(client, path), expected=StageContext)

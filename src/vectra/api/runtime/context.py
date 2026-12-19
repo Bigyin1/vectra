@@ -9,13 +9,13 @@ from typing import TYPE_CHECKING
 
 from ..._internal.packages.graph import Graph
 from ..._internal.stages import ComponentStages, StageLock, StagePins
-from ..._internal.stages.component import stage_map
+from ..._internal.stages.component import requested_results
 from ..._internal.stages.lock import merge_selections
 from ..._internal.stages.selection import StagePlan
 from ..errors import InvalidPackage
-from ..recipes import ComponentRecipe
+from ..recipes import StageRecipe
 from ..records import Ref
-from .components import Component, Components
+from .components import Components, Dependency
 
 if TYPE_CHECKING:
     from ..catalog import Catalog
@@ -27,7 +27,7 @@ class RecipeContext:
 
     catalog: Catalog
     primary_ref: Ref
-    _working_primary: ComponentRecipe | None = field(default=None, kw_only=True, repr=False)
+    _working_primary: StageRecipe | None = field(default=None, kw_only=True, repr=False)
     _selected_stages: dict[str, StagePins] = field(default_factory=dict, init=False, repr=False)
 
     @cached_property
@@ -47,35 +47,24 @@ class RecipeContext:
         return {}
 
     @cached_property
-    def _primary_recipe(self) -> ComponentRecipe | None:
-        if self._working_primary is not None:
-            return self._working_primary
-        recipe = self._graph.loaded_recipe(self._graph.root_ref)
-        return recipe if isinstance(recipe, ComponentRecipe) else None
-
-    @cached_property
     def components(self) -> Components:
         """Dependencies of the owning primary, in graph order, keyed by package name."""
         graph = self._graph
-        owner = type(self._primary_recipe) if self._primary_recipe is not None else ComponentRecipe
         result = {}
         roots = (item.ref for item in graph.dependencies())
         for record in graph.walk(roots, include=lambda item: item.is_primary):
             ref = record.ref
             recipe = graph.loaded_recipe(ref)
-            if isinstance(recipe, ComponentRecipe):
-                requests = owner.component_results.get(ref.package_name, {})
-                requested = stage_map(requests, f"result for {ref.package_name}")
-                result[ref.package_name] = Component(ref, self, recipe, requested)
+            if isinstance(recipe, StageRecipe) and recipe.is_primary:
+                result[ref.package_name] = Dependency(ref, self, recipe.component_type)
         return Components(self, result)
 
-    @cached_property
-    def _stage_plan(self) -> StagePlan:
-        """Use the working primary's lock or its published snapshot and inherited pins."""
+    def _component_requests(self) -> dict[str, ComponentStages]:
+        """Add default final results only at the first multi-stage boundary."""
         declared = (
             self._graph.record.component_results
             if self._working_primary is None
-            else self._working_primary._requested_results()
+            else requested_results(self._working_primary.component_results)
         )
         results = {name: dict(stages) for name, stages in declared.items()}
         for item in self.components.topological(stop_at=_has_final):
@@ -84,32 +73,31 @@ class RecipeContext:
                     item.final_stage.name, "latest"
                 )
         components = {
-            name: ComponentStages.from_recipe(
-                type(item._recipe), item.ref, self._graph.package_id(item.ref), results[name]
+            name: ComponentStages.from_component(
+                item.component_type, item.ref, self._graph.package_id(item.ref), results[name]
             )
             for name, item in self.components.items()
             if name in results
         }
         if unknown := results.keys() - components.keys():
             raise InvalidPackage(f"Unknown component selections: {sorted(unknown)}")
+        return components
+
+    @cached_property
+    def _stage_plan(self) -> StagePlan:
+        """Use the working primary's lock or its published snapshot and inherited pins."""
+        components = self._component_requests()
         if self._working_primary is not None:
             return StagePlan(components, self._working_primary.stage_lockfile)
         owner = self._graph.record
         snapshot = owner._metadata.stage_lock
-        if owner.is_editable and self._primary_recipe is not None:
-            snapshot = StageLock._load_if_present(self._primary_recipe.stage_lockfile)
+        if owner.is_editable:
+            recipe = self._graph.loaded_recipe(owner.ref)
+            if isinstance(recipe, StageRecipe) and recipe.is_primary:
+                snapshot = StageLock._load_if_present(recipe.stage_lockfile)
         inherited = merge_selections(owner._metadata.selected_stages, self._inherited_stages)
         return StagePlan(components, inherited=inherited, snapshot=snapshot)
 
-    @cached_property
-    def _resolved_stages(self) -> dict[str, StagePins]:
-        return {}
 
-    def _pins(self, name: str) -> StagePins:
-        if name not in self._resolved_stages:
-            self._resolved_stages[name] = self._stage_plan.resolve_component(self.catalog, name)
-        return self._resolved_stages[name]
-
-
-def _has_final(component: Component) -> bool:
+def _has_final(component: Dependency) -> bool:
     return component.final_stage is not component.primary_stage

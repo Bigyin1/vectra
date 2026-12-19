@@ -6,12 +6,12 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from vectra.api.records import JSON
-from vectra.api.runtime import RecipeContext
+from vectra.api.runtime.context import RecipeContext
 
 from ..be.packages import BackendResultPackage
 from ..common.reports import input_summary
 from .packages import CompiledMemoryPackage, PhysicalFiles, TechnologyLibrary
-from .recipes import CompiledMemoryRecipe, TechnologyLibraryRecipe
+from .recipes import Memory, Technology
 
 
 @dataclass(frozen=True)
@@ -25,24 +25,22 @@ class PhysicalInputs:
         """Read only macros at the current implementation boundary."""
         from ..be.stages import PnR
 
-        memory = CompiledMemoryRecipe.definition
         layouts: list[BackendResultPackage | CompiledMemoryPackage] = []
         for component in self.context.components.topological(
-            stop_at=lambda item: item.final_stage in (PnR, memory)
+            stop_at=lambda item: item.final_stage in (PnR, Memory)
         ):
             if component.final_stage is PnR:
                 layouts.append(component.result(PnR))
-            elif component.primary_stage is memory:
-                layouts.append(component.result(memory))
+            elif component.primary_stage is Memory:
+                layouts.append(component.result(Memory))
         return tuple(layouts)
 
     @cached_property
     def libraries(self) -> tuple[TechnologyLibrary, ...]:
-        technology = TechnologyLibraryRecipe.definition
         return tuple(
-            item.result(technology)
+            item.result(Technology)
             for item in self.context.components.direct
-            if item.primary_stage is technology
+            if item.primary_stage is Technology
         )
 
     @property

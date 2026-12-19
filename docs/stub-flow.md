@@ -67,8 +67,10 @@ memory pins the technology revision used to compile it.
 
 The CPU and SoC recipes import `HardMacro` from `vectra_stub_flow`.
 Their [RTL recipes](../examples/stub-flow/projects/cpu/rtl/conanfile.py)
-inherit from `HardMacro.PrimaryRecipe`. Each downstream recipe uses the
-same namespace for its base class and its `upstream` keys.
+inherit from `HardMacro.RtlRecipe`, which uses the component's primary stage.
+The other recipes inherit from `HardMacro.StageRecipe` and select a stage,
+for example `stage = HardMacro.Synthesis`. Both bases share
+`HardMacro.component`.
 
 The `synth` recipe selects either `HardMacro.RTL` or `HardMacro.DftInsertion`.
 Both routes produce a netlist for [PnR](../examples/stub-flow/projects/cpu/backend/pnr/conanfile.py).

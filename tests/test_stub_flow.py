@@ -152,12 +152,17 @@ def test_hard_macro_recipes_share_stage_identifiers(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     soc = _EXAMPLE / "projects/soc"
     primary = catalog.read_recipe(soc / "rtl/conanfile.py")
-    assert isinstance(primary, hard_macro.PrimaryRecipe)
+    assert isinstance(primary, hard_macro.RtlRecipe)
     assert primary.component_kind == "hard-macro"
+    assert primary.is_primary and primary.stage is hard_macro.RTL
 
     recipe = catalog.read_recipe(soc / "backend/pnr/conanfile.py")
-    assert isinstance(recipe, hard_macro.PnRRecipe)
-    assert recipe.definition is primary.final_stage is hard_macro.PnR
+    assert isinstance(recipe, hard_macro.StageRecipe)
+    assert primary.component_type is recipe.component_type is hard_macro.component
+    assert recipe.stage is primary.component_type.final is hard_macro.PnR
+    assert not recipe.is_primary
+    with pytest.raises(InvalidPackage, match="Only a primary"):
+        recipe.lock_components(catalog)
     synth, scan_tcl = recipe.upstream
     assert synth is hard_macro.Synthesis
     assert scan_tcl is hard_macro.ScanTcl
@@ -1000,7 +1005,7 @@ def _check_component_lock(reader: Catalog, projects: Path, rtl_ref: Ref) -> None
     assert technology.ref == reader.info(_TECHLIB).ref
     assert technology.ref in locked
     assert technology.liberty.name == "techlib.lib"
-    assert technology is context.components["techlib"].result("technology")
+    assert context.components["techlib"].selected_stages == {"technology"}
     assert tuple(
         path.name
         for path in source_list(reader, technology.ref, "demo_inverter", target="synth").files
@@ -1218,7 +1223,7 @@ def test_scan_tcl_stage_runs_with_typed_netlist_input(tmp_path: Path) -> None:
         rtl,
         upstream=Upstream({"synth": backend.NetlistPackage(record)}),
         recipe=catalog.read_recipe(_EXAMPLE / "projects/cpu/dft/scan-tcl/conanfile.py"),
-        definition=stage,
+        stage=stage,
     )
     synth = import_module("vectra_stub_flow").HardMacro.Synthesis
     assert context.upstream[synth].netlist == netlist
@@ -1867,11 +1872,13 @@ def _check_direct_history(context: RtlContext) -> None:
     with trace_operations() as trace:
         macro = import_module("vectra_stub_flow").HardMacro
         cpu = context.components["demo-cpu"]
+        assert cpu.selected_stages == {"rtl", "synth", "pnr"}
+        assert trace.package_downloads == 0
+        assert "demo-cpu" not in context._selected_stages
         netlist = cpu.result(macro.Synthesis)
         count = len(trace.commands)
         assert cpu.result(macro.Synthesis) is netlist
-        with pytest.raises(InvalidPackage, match="Pass a Stage object"):
-            cpu.result("synth")
+        assert cpu.selected_stages == {"rtl", "synth", "pnr"}
         assert len(trace.commands) == count
     assert trace.package_downloads == 1
     layout = cpu.result(macro.PnR)
@@ -1884,7 +1891,9 @@ def _check_direct_history(context: RtlContext) -> None:
         "cpu.sv",
         "util.sv",
     }
-    with pytest.raises(InvalidPackage, match="Missing stage dft-rtl"):
+    with pytest.raises(
+        InvalidPackage, match=r"Missing stage dft-rtl.*Selected stages: pnr, rtl, synth"
+    ):
         context.components["demo-cpu"].result(macro.DftInsertion)
 
 
@@ -1920,7 +1929,7 @@ def test_stage_rejects_unsuitable_inputs(
     context = definition.context(
         catalog,
         primary,
-        definition=definition,
+        stage=definition,
         recipe=catalog.read_recipe(_EXAMPLE / "projects/cpu/rtl/conanfile.py"),
         upstream=Upstream(
             {
@@ -1969,10 +1978,11 @@ def test_generated_primary_only_runs_explicitly(catalog: Catalog, tmp_path: Path
     path.write_text("""from vectra_stub_flow import HardMacro
 from vectra_stub_flow.rtl.generated import GeneratedRTL
 
-class Generated(HardMacro.PrimaryRecipe):
+class Generated(HardMacro.RtlRecipe):
     name = "generated-macro"
     version = "1.0"
-    definition = GeneratedRTL
+    from vectra.api.recipes import Component
+    component_type = Component(primary=GeneratedRTL, final=HardMacro.PnR)
     track_sources = False
 """)
     rtl = tmp_path / "rtl"

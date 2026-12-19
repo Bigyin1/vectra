@@ -40,7 +40,8 @@ from vectra_rtl.recipes import RtlModelsRecipe
 class Recipe(RtlModelsRecipe):
     name = "demo.techlib"
     version = "1.0"
-    definition = Stage("technology", Technology, StageContext)
+    from vectra.api.recipes import Component
+    component_type = Component(primary=Stage("technology", Technology, StageContext))
 """
         + fields
     )
@@ -456,7 +457,8 @@ class Models(RtlRecipe):
     name = "custom-models"
     version = "1.0"
     track_sources = False
-    definition = Stage("rtl", CustomModels, RtlContext)
+    from vectra.api.recipes import Component
+    component_type = Component(primary=Stage("rtl", CustomModels, RtlContext))
     artifacts = {"rtl/cell.sv": "cell.sv"}
 """)
     (tmp_path / "rtl").mkdir()

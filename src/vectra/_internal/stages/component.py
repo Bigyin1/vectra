@@ -12,7 +12,7 @@ from ...api.errors import InvalidPackage
 from ..packages.references import Ref
 
 if TYPE_CHECKING:
-    from ...api.recipes import ComponentRecipe
+    from ...api.recipes import Component
     from ...api.runtime import Stage
 
 
@@ -30,6 +30,21 @@ def stage_map(stages: Iterable[Stage], label: str) -> dict[str, Stage]:
     return result
 
 
+def requested_results(requests: Mapping[str, Mapping[Stage, str]]) -> dict[str, dict[str, str]]:
+    """Store result requests by stage name without serializing the flow."""
+    from ...api.package import Package
+
+    result = {}
+    for name, stages in requests.items():
+        if not stages:
+            raise InvalidPackage(f"Specify at least one result for {name}")
+        definitions = stage_map(stages, f"result for {name}")
+        if any(not issubclass(stage.result, Package) for stage in stages):
+            raise InvalidPackage(f"Expected downstream stages in component_results for {name}")
+        result[name] = {key: stages[stage] for key, stage in definitions.items()}
+    return result
+
+
 @dataclass(frozen=True)
 class ComponentStages:
     """Explicit requests for results of one exact primary configuration."""
@@ -40,21 +55,21 @@ class ComponentStages:
     results: Mapping[str, str]
 
     @classmethod
-    def from_recipe(
+    def from_component(
         cls,
-        recipe: type[ComponentRecipe],
+        component: Component,
         ref: Ref,
         package_id: str,
         results: Mapping[str, str],
     ) -> Self:
         """Map result names to published packages without reconstructing the producer graph."""
-        primary = getattr(recipe, "definition", None)
-        if primary and primary.name in results:
+        primary = component.primary
+        if primary.name in results:
             raise InvalidPackage(f"Primary stage {primary.name!r} cannot be a downstream result")
         return cls(
             ref,
             package_id,
-            {key: recipe.package_name(ref.package_name, key) for key in results},
+            {key: component.package_name(ref.package_name, key) for key in results},
             results,
         )
 

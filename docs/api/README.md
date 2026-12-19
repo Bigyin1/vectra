@@ -9,9 +9,9 @@ the relevant arguments and what the caller gets back.
 | --- | --- | --- |
 | Read or fetch a package | `vectra.api.catalog`, `vectra.api.records` | [Catalog, Ref, Record](catalog.md) |
 | Use a local checkout or handle failures | `vectra.api.workspace`, `vectra.api.errors` | [Workspace](catalog.md#workspace), [CatalogError](catalog.md#errors) |
-| Define a component or stage | `vectra.api.recipes`, `vectra_rtl.recipes` | [PackageRecipe, ComponentRecipe, RtlRecipe, StageRecipe](recipes.md) |
-| Run a tool and publish its outputs | `vectra.api.runtime`, `vectra_rtl.context` | [Artifact, GitSources, Metadata, Package, RecipeContext, RtlContext, Stage, StageContext, StageResult, run_stage](runtime.md) |
-| Select and lock dependency results | `vectra.api.recipes`, `vectra.api.runtime` | [lock_components, result](stages.md) |
+| Define a component or stage | `vectra.api.recipes`, `vectra_rtl.recipes` | [Component, StageRecipe, RtlRecipe, PackageRecipe](recipes.md) |
+| Run a tool and publish its outputs | `vectra.api.runtime`, `vectra_rtl.context` | [Stage, StageContext, RtlContext, Package, Artifact, GitSources, Metadata, StageResult](runtime.md) |
+| Select and lock dependency results | `vectra.api.recipes`, `vectra.api.runtime` | [lock_components, selected_stages, result](stages.md) |
 | Assemble compiler inputs | `vectra_rtl` | [source_list, testbench_sources, RtlPackage, SourceList](rtl.md) |
 | Order packages or check a design | `vectra_rtl.slang` | [sort_packages, run_slang, SlangReport](rtl.md#slang) |
 | Configure a run and record timings | `vectra.api.config`, `vectra` | [VectraConfig, get_logger, timed](tools.md) |

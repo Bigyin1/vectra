@@ -14,7 +14,7 @@ from ..._internal.stages.resolver import StageResolver
 from ..._internal.stages.selection import StagePlan
 from ...api.catalog import Catalog
 from ...api.errors import InvalidPackage
-from ...api.recipes import ComponentRecipe
+from ...api.recipes import StageRecipe
 from ..common.context import catalog_for_context, command_errors
 from ..common.options import RecipeOption
 
@@ -59,17 +59,17 @@ def _history(node: Tree, pins: Mapping[str, str], stage: str, *, verbose: bool) 
             node.add(Text(upstream if verbose else f"{name}/{stage_ref(upstream).version}"))
 
 
-def _component_recipe(_ctx: typer.Context, catalog: Catalog, path: Path) -> ComponentRecipe:
+def _primary_recipe(_ctx: typer.Context, catalog: Catalog, path: Path) -> StageRecipe:
     recipe = catalog.read_recipe(path)
-    if not isinstance(recipe, ComponentRecipe):
-        raise InvalidPackage(f"{path} must inherit from ComponentRecipe")
+    if not isinstance(recipe, StageRecipe) or not recipe.is_primary:
+        raise InvalidPackage(f"{path} must declare a primary stage")
     return recipe
 
 
 def add_stage_commands(
     app: typer.Typer,
     *,
-    recipe_factory: Callable[[typer.Context, Catalog, Path], ComponentRecipe] = _component_recipe,
+    recipe_factory: Callable[[typer.Context, Catalog, Path], StageRecipe] = _primary_recipe,
     catalog_factory: Callable[[typer.Context], Catalog] = catalog_for_context,
 ) -> None:
     """Register stage-lock and stages for a flow-defined primary recipe."""

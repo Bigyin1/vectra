@@ -90,35 +90,35 @@ gets the netlist that produced a specific layout.
 
 ## Choose a recipe
 
-In this class diagram the hollow triangle points to the base class.
-`ComponentRecipe` specializes `StageRecipe` for the primary role.
-Both use `definition` to bind a stage to the project.
+Use `Component(primary=RTL, final=PnR)` to describe a type of design.
+A recipe with `component_type` set to that object defaults to RTL. The
+project selects other stages explicitly, such as `stage = Synthesis`.
+Only the endpoints belong to the component declaration. The project
+recipes supply the edges, including any side branches.
+
+In this diagram hollow triangles point to base classes.
 
 ```mermaid
 classDiagram
     direction TB
-    StageRecipe <|-- ComponentRecipe
     PackageRecipe <|-- StageRecipe
-    ComponentRecipe <|-- RtlModelsRecipe
+    StageRecipe <|-- RtlModelsRecipe
     RtlModelsRecipe <|-- RtlRecipe
-    PackageRecipe : requires_packages
-    PackageRecipe : publish()
-    ComponentRecipe : component_results
-    RtlModelsRecipe : source_variables_hook()
-    StageRecipe --> Stage : definition
-    Stage : inputs
+    StageRecipe --> Component : component_type
+    Component --> Stage : primary and final
+    StageRecipe --> Stage : stage
     StageRecipe : upstream
+    StageRecipe : component_results
     Stage : result
     Stage : run()
 ```
 
 | Recipe base | Use |
 | --- | --- |
-| `PackageRecipe` | Standalone resources such as shared Tcl scripts |
-| `ComponentRecipe` | A primary package that declares dependency results and an optional `components.lock` |
+| `StageRecipe` | Any stage, including the primary that owns shared dependencies and an optional `components.lock` |
 | `RtlModelsRecipe` | A component with its own result type that also supplies HDL models |
 | `RtlRecipe` | A primary with `sources.yaml` and RTL inputs, soft IP by default |
-| `StageRecipe` | A result of a specific stage of one component |
+| `PackageRecipe` | Standalone resources such as shared Tcl scripts |
 
 The primary's full Conan name identifies the component. Names such as
 `fifo`, `demo-cpu` and `acme.ip.cpu` work the same way. A repository can

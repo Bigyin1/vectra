@@ -30,13 +30,10 @@ class PackageRecipe(ConanHooks):
     upstream_refs: Mapping[str, Ref] = {}
 
     def _prepare_recipe(self) -> None:
-        from .component import ComponentRecipe
-        from .stage import StageRecipe
-
-        if not isinstance(self, StageRecipe) and getattr(self, "upstream", None):
+        if getattr(self, "upstream", None):
             raise InvalidPackage("Only a StageRecipe can declare upstream")
-        if not isinstance(self, ComponentRecipe) and getattr(self, "component_results", None):
-            raise InvalidPackage("Only a ComponentRecipe can declare component_results")
+        if getattr(self, "component_results", None):
+            raise InvalidPackage("Only a primary stage can declare component_results")
 
     @property
     def _package_ref(self) -> Ref:

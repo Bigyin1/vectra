@@ -55,9 +55,10 @@ The controller illustrates three kinds of **dependencies**.
   the Tcl scripts.
 
 Each component has one **final stage**. For a single-stage component the
-primary serves both roles. A flow can set `final_stage = PnR` on a controller's
-primary recipe to make its layout the default result. Each published layout
-identifies the exact synthesis result and other inputs used to produce it.
+primary serves both roles. A flow declares `Component(primary=RTL, final=PnR)`
+to make the layout the default result. Each project chooses the actual path
+through the recipes' `upstream` inputs. Each published layout identifies
+the exact synthesis result and other inputs used to produce it.
 
 ### Branches within a component
 

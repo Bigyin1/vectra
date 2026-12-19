@@ -21,9 +21,10 @@ from vectra._internal.stages.lock import merge_selections
 from vectra._internal.stages.resolver import StageResolver
 from vectra._internal.stages.selection import StagePlan
 from vectra.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
-from vectra.api.recipes import ComponentRecipe
+from vectra.api.recipes import StageRecipe
 from vectra.api.records import Ref
-from vectra.api.runtime import RecipeContext, StageContext
+from vectra.api.runtime import Package, Stage, StageContext
+from vectra.api.runtime.context import RecipeContext
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 
@@ -718,9 +719,9 @@ def test_option_specific_histories(env: Sandbox) -> None:
     root = env.root / "configurable"
     root.mkdir(parents=True)
     path = root / "conanfile.py"
-    path.write_text("""from vectra.api.recipes import ComponentRecipe, StageRecipe
+    path.write_text("""from tests.fixture_stages import IdentityRecipe
 
-class CPU(ComponentRecipe):
+class CPU(IdentityRecipe):
     name="demo.cpu"
     version="1.0"
     options={"width":["32","64"]}
@@ -765,22 +766,26 @@ def test_publish_rejects_mismatched_child_configuration(env: Sandbox) -> None:
         synth.publish(env.catalog, selected_stages={"demo.cpu": wrong})
 
 
-def _generic_recipe(env: Sandbox, name: str, body: str = "") -> ComponentRecipe:
+def _generic_recipe(env: Sandbox, name: str, body: str = "") -> StageRecipe:
     path = env.root / name / "conanfile.py"
     path.parent.mkdir(parents=True)
     path.write_text(
-        "from vectra.api.recipes import ComponentRecipe\n"
-        "class Primary(ComponentRecipe):\n"
+        "from tests.fixture_stages import IdentityRecipe\n"
+        "from vectra.api.recipes import Component\n"
+        "class Primary(IdentityRecipe):\n"
         f"    name = 'demo.{name}'\n"
         "    version = '1.0'\n" + body
     )
     primary = locked_recipe(env.catalog, path)
-    assert isinstance(primary, ComponentRecipe)
+    assert isinstance(primary, StageRecipe)
     return primary
 
 
 def test_component_boundary_preserves_shared_paths(env: Sandbox) -> None:
-    final = "    from tests.test_stage_runtime import REPORT as final_stage\n"
+    final = (
+        "    from tests.test_stage_runtime import REPORT\n"
+        "    component_type = Component(primary=IdentityRecipe.stage, final=REPORT)\n"
+    )
     for name, body in (
         ("shared", final),
         ("inner", final),
@@ -807,7 +812,15 @@ def test_component_boundary_preserves_shared_paths(env: Sandbox) -> None:
     assert set(context._stage_plan.components) == {"demo.macro", "demo.shared"}
 
 
-def _library_owner(env: Sandbox) -> ComponentRecipe:
+class LibraryResult(Package):
+    schema_version = "1.0"
+
+
+GENERATE = Stage("generate", LibraryResult, StageContext)
+QUALIFY = Stage("qualify", LibraryResult, StageContext)
+
+
+def _library_owner(env: Sandbox) -> StageRecipe:
     root = env.catalog.context(
         _generic_recipe(
             env,
@@ -816,6 +829,7 @@ def _library_owner(env: Sandbox) -> ComponentRecipe:
     @staticmethod
     def package_name(component, stage):
         return {"generate": "demo.library.lib.generate", "qualify": "demo.library.qa.result"}[stage]
+    component_type = Component(primary=IdentityRecipe.stage, package_name=package_name)
 """,
         ),
         expected=StageContext,
@@ -825,12 +839,8 @@ def _library_owner(env: Sandbox) -> ComponentRecipe:
         env,
         "board",
         "    requires_packages = ('demo.library/1.0',)\n"
-        """    from vectra.api.runtime import Stage, StageContext, Package
-    class Result(Package):
-        schema_version = "1.0"
-    Generate = Stage("generate", Result, StageContext)
-    qualify = Stage("qualify", Result, StageContext)
-    component_results = {"demo.library": {Generate: "1.0", qualify: "latest"}}
+        """    from tests.test_component_results import GENERATE, QUALIFY
+    component_results = {"demo.library": {GENERATE: "1.0", QUALIFY: "latest"}}
 """,
     )
 
@@ -852,10 +862,10 @@ def test_locked_tool_only_requires_the_requested_archive(env: Sandbox) -> None:
     reader = env.new_catalog()
     context = reader.context(owner)
     with trace_operations() as trace:
-        assert context.components["demo.library"].result("qualify").ref == report.ref
+        assert context.components["demo.library"].result(QUALIFY).ref == report.ref
     assert trace.package_downloads == 1
     with pytest.raises(NotFound):
-        context.components["demo.library"].result("generate")
+        context.components["demo.library"].result(GENERATE)
     for operation in (owner.lock_components, lambda client: client.context(owner).publish()):
         with pytest.raises(NotFound, match="Missing published binary"):
             operation(env.catalog)
@@ -887,7 +897,7 @@ def test_partial_primary_lock_survives_publication(env: Sandbox) -> None:
     _check_completion(env, owner, plan, generated.ref)
 
 
-def _check_invalid_snapshot(env: Sandbox, owner: ComponentRecipe, first: StageLock) -> None:
+def _check_invalid_snapshot(env: Sandbox, owner: StageRecipe, first: StageLock) -> None:
     data = first.model_dump(mode="json")
     data["components"]["demo.library"]["stages"]["typo"] = None
     StageLock.model_validate(data).save(owner.stage_lockfile)
@@ -904,14 +914,17 @@ def _check_inherited_subset(env: Sandbox, plan: StagePlan, pins: StagePins) -> N
 
 
 def _check_pending(
-    env: Sandbox, plan: StagePlan, owner: ComponentRecipe, component: ComponentStages
+    env: Sandbox, plan: StagePlan, owner: StageRecipe, component: ComponentStages
 ) -> None:
     published = env.catalog.context(owner, expected=StageContext).publish()
     reader = env.new_catalog()
     with trace_operations() as trace:
         record = reader.info(published.ref)
+        assert reader.context(published.ref).components["demo.library"].selected_stages == {
+            "identity"
+        }
     assert trace.package_downloads == 0 and trace.source_clones == 0
-    assert record.component_results == owner._requested_results()
+    assert record.component_results == {"demo.library": {"generate": "1.0", "qualify": "latest"}}
     assert record._metadata.stage_lock == StageLock.load(owner.stage_lockfile)
     downstream = StagePlan({"demo.library": component}, snapshot=record._metadata.stage_lock)
     with pytest.raises(InvalidPackage, match="cannot override"):
@@ -932,13 +945,13 @@ def _check_pending(
 
 def _check_named_results(context: RecipeContext, generated: Ref, qualified: Ref) -> None:
     library = context.components["demo.library"]
-    assert library.result("generate").ref == generated
-    assert library.result("qualify").ref == qualified
-    assert library.result("generate").files["stage.txt"].read_text() == "generate"
-    assert library.result("qualify").files["stage.txt"].read_text() == "qualify"
+    assert library.result(GENERATE).ref == generated
+    assert library.result(QUALIFY).ref == qualified
+    assert library.result(GENERATE).files["stage.txt"].read_text() == "generate"
+    assert library.result(QUALIFY).files["stage.txt"].read_text() == "qualify"
 
 
-def _check_completion(env: Sandbox, owner: ComponentRecipe, plan: StagePlan, ref: Ref) -> None:
+def _check_completion(env: Sandbox, owner: StageRecipe, plan: StagePlan, ref: Ref) -> None:
     old = env.catalog.context(owner, expected=StageContext).publish()
     final = _stage_recipe(
         env, "qualify", Ref("demo.library.qa.result/3.0"), upstream={"generate": ref}
@@ -952,20 +965,26 @@ def _check_completion(env: Sandbox, owner: ComponentRecipe, plan: StagePlan, ref
     _check_named_results(env.catalog.context(owner), ref, final.ref)
     assert old.ref != new.ref
     reader = env.new_catalog()
-    current = reader.info(new.ref)
-    assert current._metadata.stage_lock == updated
+    assert reader.info(new.ref)._metadata.stage_lock == updated
     original = reader.info(old.ref)
     assert (
         original._metadata.stage_lock
         and original._metadata.stage_lock.components["demo.library"].stages["qualify"] is None
     )
-    pins = {"demo.library": reader.context(new.ref)._pins("demo.library")}
-    assert pins["demo.library"].result(reader, "qualify").ref == final.ref
+    context = reader.context(new.ref)
+    library = context.components["demo.library"]
+    assert library.selected_stages == {"identity", "generate", "qualify"}
+    assert library.result(QUALIFY).ref == final.ref
     stage = _stage_recipe(
         env, "board-stage", Ref("demo.board.test.report/2.0"), upstream={"board": new.ref}
     )
-    assert stage.publish(env.catalog, selected_stages=pins)._metadata.selected_stages == pins
-    with pytest.raises(CatalogError, match="Only a ComponentRecipe"):
+    assert (
+        stage.publish(
+            env.catalog, selected_stages=context._selected_stages
+        )._metadata.selected_stages
+        == context._selected_stages
+    )
+    with pytest.raises(CatalogError, match="Only a primary stage"):
         stage_file = stage.lockfile.with_name("conanfile.py")
         stage_file.write_text(
             stage_file.read_text()

@@ -4,11 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import ClassVar
 
 from vectra.api.config import CONFIG_FILENAME
 from vectra.api.errors import InvalidPackage
-from vectra.api.recipes import ComponentRecipe
+from vectra.api.recipes import Component, StageRecipe
 from vectra.api.recipes.package import PackageInput
 from vectra.api.records import JSON
 from vectra.api.runtime import Package, Stage
@@ -20,7 +19,7 @@ from .context import RtlContext
 from .packages import RtlPackage
 
 
-class RtlModelsRecipe(ComponentRecipe):
+class RtlModelsRecipe(StageRecipe):
     """Expose optional RTL models from a component with its own primary package."""
 
     component_kind = "models"
@@ -72,9 +71,9 @@ class RtlModelsRecipe(ComponentRecipe):
 
     @classmethod
     def _model_package(cls) -> type[Package]:
-        if not issubclass(cls.definition.result, Package):
+        if not issubclass(cls.stage.result, Package):
             raise InvalidPackage("RTL models require a stage definition with a typed Package")
-        return cls.definition.result
+        return cls.stage.result
 
     def _package_payload(self, payload: JSON = None) -> dict[str, JSON]:
         self._model_package()
@@ -91,17 +90,20 @@ class RtlModelsRecipe(ComponentRecipe):
         return fields
 
 
+RTL = Stage("rtl", RtlPackage, RtlContext)
+
+
 class RtlRecipe(RtlModelsRecipe):
     """Publish a Git-backed RTL project with optional typed RTL metadata."""
 
     track_sources = True
     component_kind = "soft-ip"
 
-    definition: ClassVar[Stage[RtlPackage, RtlContext]] = Stage("rtl", RtlPackage, RtlContext)
+    component_type = Component(primary=RTL)
 
     def _package_payload(self, payload: JSON = None) -> dict[str, JSON]:
         fields = super()._package_payload(payload)
-        if self.component_kind == "models" or not issubclass(self.definition.result, RtlPackage):
+        if self.component_kind == "models" or not issubclass(self.stage.result, RtlPackage):
             raise InvalidPackage("Use RtlModelsRecipe for models in a non-RTL package")
         if self.component_kind in MACRO_KINDS:
             fields["rtl"] = {"top": self._release_top()}

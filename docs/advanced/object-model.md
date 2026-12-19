@@ -11,32 +11,31 @@ use each other. The diagrams use selected classes from the stub flow.
 
 ## Recipes
 
-In the [Vectra recipe hierarchy](../flow-design.md#choose-a-recipe),
-`ComponentRecipe` is a stage recipe with the primary role. The stub flow
-uses `RtlRecipe` for design RTL and compiled memories. A technology library
-uses `RtlModelsRecipe` to contribute models to RTL tools. Its DFT and backend recipes share `ToolRecipe`.
+A [component declaration](../api/recipes.md#component) connects two endpoints.
+The [stub flow](../../examples/stub-flow/src/vectra_stub_flow/hard_macro/recipes.py)
+binds both recipe bases to the same `HardMacro.component`. The [SoC primary](../../examples/stub-flow/projects/soc/rtl/conanfile.py)
+inherits `HardMacro.RtlRecipe`, which defaults to RTL. Its [PnR recipe](../../examples/stub-flow/projects/soc/backend/pnr/conanfile.py)
+inherits `HardMacro.StageRecipe` and sets `stage = HardMacro.PnR`.
 
 ```mermaid
 classDiagram
     direction LR
-    StageRecipe <|-- ComponentRecipe
-    ComponentRecipe <|-- RtlModelsRecipe
-    RtlRecipe <|-- PrimaryRecipe
+    class MacroRTL["HardMacro.RtlRecipe"]
+    class MacroStage["HardMacro.StageRecipe"]
+    PackageRecipe <|-- StageRecipe
+    StageRecipe <|-- RtlModelsRecipe
     RtlModelsRecipe <|-- RtlRecipe
-    RtlModelsRecipe <|-- PhysicalComponentRecipe
-    RtlRecipe <|-- CompiledMemoryRecipe
-    PhysicalComponentRecipe <|-- CompiledMemoryRecipe
-    PhysicalComponentRecipe <|-- TechnologyLibraryRecipe
-    StageRecipe <|-- ToolRecipe
-    ToolRecipe <|-- DftInsertionRecipe
-    ToolRecipe <|-- SynthesisRecipe
-    ToolRecipe <|-- PnRRecipe
+    RtlRecipe <|-- MacroRTL
+    StageRecipe <|-- MacroStage
+    MacroRTL --> Component : component_type
+    MacroStage --> Component : component_type
+    Component --> RTL : primary
+    Component --> PnR : final
 ```
 
-`HardMacro` is a Python namespace. The [SoC primary](../../examples/stub-flow/projects/soc/rtl/conanfile.py)
-inherits `HardMacro.PrimaryRecipe`. Its [PnR recipe](../../examples/stub-flow/projects/soc/backend/pnr/conanfile.py)
-inherits `HardMacro.PnRRecipe`. The [flow](../../examples/stub-flow/src/vectra_stub_flow/hard_macro/recipes.py)
-sets PnR as the final stage. The project selects their versions.
+A technology library can inherit `RtlModelsRecipe` to expose HDL alongside
+its own physical data. Both a technology library and a compiled memory
+can use their primary as the default result.
 
 ## Tool contexts
 
@@ -109,8 +108,8 @@ use one PnR stage with optional Scan Tcl.
 ```mermaid
 classDiagram
     direction LR
-    PrimaryRecipe --> PnR : final_stage
-    PnRRecipe --> PnR : definition
+    Component --> PnR : final
+    StageRecipe --> PnR : stage
     PnR --> NetlistPackage : input
     PnR --> ScanTclPackage : optional
     PnR --> BackendResultPackage : result
@@ -126,17 +125,18 @@ Tools can request the CPU final or a specific stage in its history.
 ```mermaid
 classDiagram
     direction LR
-    ComponentRecipe : final_stage
-    ComponentRecipe : component_results
-    ComponentRecipe : lock_components()
-    RecipeContext --> ComponentRecipe : primary
+    StageRecipe : component_results
+    StageRecipe : lock_components()
+    StageContext --> StageRecipe : recipe
     Catalog ..> RecipeContext : context()
     RecipeContext --> Components : components
     Components : direct
     Components : topological()
-    Components --> Component : by package name
-    Component : dependencies
-    Component ..> Package : result()
+    Components --> Dependency : by package name
+    Dependency --> Component : component_type
+    Dependency : dependencies
+    Dependency : selected_stages
+    Dependency ..> Package : result()
     StageContext --|> RecipeContext
     StageContext ..> Record : publish()
 ```

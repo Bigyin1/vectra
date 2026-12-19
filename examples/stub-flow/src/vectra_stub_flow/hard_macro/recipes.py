@@ -1,40 +1,21 @@
-"""Compose team-owned stages and bind them to Conan recipes."""
+"""Bind the flow's primary and downstream recipes to one component."""
 
-from vectra_rtl.recipes import RtlRecipe
+from vectra_rtl.recipes import RTL
+from vectra_rtl.recipes import RtlRecipe as BaseRtlRecipe
 
-from vectra.api.recipes import StageRecipe
+from vectra.api.recipes import Component
+from vectra.api.recipes import StageRecipe as BaseStageRecipe
 
-from ..be.stages import PnR, Synthesis
-from ..dft.stages import DftInsertion, DftSimulation, ScanTcl
-from ..rtl.stages import RTL
+from ..be.stages import PnR
+
+component = Component(primary=RTL, final=PnR)
 
 
-class PrimaryRecipe(RtlRecipe):
+class RtlRecipe(BaseRtlRecipe):
+    component_type = component
     component_kind = "hard-macro"
-    definition = RTL
-    final_stage = PnR
 
 
-class ToolRecipe(StageRecipe):
-    component_recipe = PrimaryRecipe
+class StageRecipe(BaseStageRecipe):
+    component_type = component
     track_sources = True
-
-
-class DftInsertionRecipe(ToolRecipe):
-    definition = DftInsertion
-
-
-class SynthesisRecipe(ToolRecipe):
-    definition = Synthesis
-
-
-class ScanTclRecipe(ToolRecipe):
-    definition = ScanTcl
-
-
-class PnRRecipe(ToolRecipe):
-    definition = PnR
-
-
-class DftSimulationRecipe(ToolRecipe):
-    definition = DftSimulation

@@ -6,33 +6,72 @@ Import the recipe bases from `vectra.api.recipes`. Define the
 flow's reusable types in Python. A project's `conanfile.py` subclasses a
 type and supplies the package coordinates and concrete dependencies.
 
-## ComponentRecipe
+## Component
 
-A primary package can expose files directly. This example publishes test
-vectors from the recipe directory and needs no downstream stage.
+A flow declares the primary stage and, optionally, one final stage.
+Intermediate stages and side branches can live in independent Python
+packages. A project connects them through `upstream`.
 
 ```python
-from vectra.api.recipes import ComponentRecipe
+from vectra.api.recipes import Component
+from vectra_rtl.recipes import RTL
+from vectra_stub_flow.be.stages import PnR
+
+design = Component(primary=RTL, final=PnR)
+```
+
+By default a downstream package is named `<component>-<stage>`. Pass
+`package_name=your_function` to apply the same naming rule during
+publication, upstream resolution and dependency selection. The function
+takes the component name and the stage name and returns a Conan name.
+
+## StageRecipe
+
+Set `component_type` to the flow's `Component`. The recipe defaults to
+its primary stage. A primary owns the component name, version and shared
+dependencies. A single-stage component also uses that result as its final.
+
+```python
+from vectra.api.recipes import Component, StageRecipe
+from vectra.api.records import Record
+from vectra.api.runtime import Stage, StageContext
 
 
-class Vectors(ComponentRecipe):
+class Vectors(StageRecipe):
+    component_type = Component(primary=Stage("vectors", Record, StageContext))
     name = "controller-vectors"
     version = "1.0"
     artifacts = {"smoke.hex": "vectors/smoke.hex"}
 ```
 
-- `requires_packages` lists shared requirements.
-- `ComponentRecipe` extends `StageRecipe` and marks the primary role. Set
-  `definition` to a `Stage` for either role. Omitting it on a primary gives
-  `Stage("identity", Record, StageContext)`. Use `ctx.publish()` to publish
-  its declared artifacts directly. It has no transformation to run.
-- `final_stage` selects one default result. Omitting it uses the primary stage.
-- `component_results` maps each dependency name to stages and versions.
-  Use `Stage` objects as keys and exact version strings or `"latest"`
-  as values.
-  `stage_lockfile` is the path to `components.lock` beside the primary recipe.
-- [`lock_components(catalog)`](stages.md) creates or validates that snapshot without
-  fetching artifact archives.
+Publish these declared files with `ctx.publish()`. A primary that generates
+files can supply a [transformation](../advanced/stages.md#generated-rtl).
+
+For a downstream recipe, select the stage explicitly. The same synthesis
+result can feed either PnR or a scan script generator.
+
+```python
+from vectra_stub_flow import HardMacro
+
+
+class Recipe(HardMacro.StageRecipe):
+    stage = HardMacro.PnR
+    component = "demo-cpu"
+    version = "3.0"
+    upstream = {HardMacro.Synthesis: "2.1"}
+```
+
+| Declaration | Purpose |
+| --- | --- |
+| `stage` | Concrete stage object. Defaults to `component_type.primary` when declaring a component type. |
+| `component` | Conan name of the owning primary for a downstream stage |
+| `upstream` | Direct predecessors mapped to exact versions, optionally including recipe revisions |
+| `requires_packages` | Shared components or private resources on a primary, private resources on other stages |
+| `component_results` | Primary-only requests mapping dependency names to stages and versions or `"latest"` |
+
+Use `StageContext.validate_inputs()` for flow-specific rules. Only a primary
+can call [`lock_components(catalog)`](stages.md). Its `stage_lockfile` points
+to `components.lock` beside the recipe.
 
 ## PackageRecipe
 
@@ -79,13 +118,13 @@ and keep `sources.yaml` alongside the recipe. A technology library is
 ## RtlRecipe
 
 Import `RtlRecipe` from `vectra_rtl.recipes`. It supplies a default
-`Stage("rtl", RtlPackage, RtlContext)`. Override `definition` to use a
-specialized result type or context.
+`Stage("rtl", RtlPackage, RtlContext)`. To use a specialized result or context, set
+`component_type = Component(primary=CustomRTL)`.
 
 This primary tracks Git sources by default. Its RTL-specific `component_kind`
 defaults to `"soft-ip"`. Use `"hard-macro"` or `"compiled-memory"` for a
 macro with one fixed design top.
-A generic `ComponentRecipe` needs no RTL classification.
+The RTL classification belongs to the add-on.
 
 Override
 `source_variables_hook(self, root)` to return a mapping of variable names
@@ -93,20 +132,13 @@ to strings for that component's `sources.yaml`. The hook receives the manifest
 directory and its values take precedence over environment variables.
 See [RTL inputs](rtl.md) and [source paths](../rtl/sources-yaml.md#paths-and-include-directories).
 
-## StageRecipe
+## Migrating a flow
 
-A typed recipe binds a [Stage](runtime.md#stage) to a project. The flow
-sets `component_recipe` to the owning component's recipe class and
-`definition` to the stage object. The project supplies these fields.
+Define one `Component` per component type. Set `component_type` on your
+recipe bases and use `stage` on downstream recipes. Update tools to read
+`ctx.stage` and pass stage objects to `dependency.result(...)`.
 
-| Declaration | Purpose |
-| --- | --- |
-| `component` | Full Conan name of the owning primary |
-| `upstream` | Stage objects mapped to exact versions, optionally including recipe revisions |
-| `requires_packages` | Private packages used by the stage code |
-
-Use `StageContext.validate_inputs()` to check the selected inputs. Override
-`package_name(component, stage)` on the component recipe to change the default
-`<component>-<stage>` naming rule for both publication and selection.
-
-See the [stage example](../advanced/stages.md) for a complete declaration.
+The lock and publication metadata formats are unchanged. Conan still loads
+the Python imports in an exported recipe. Keep the matching flow environment
+for releases that depend on removed imports, or republish their recipes and
+refresh affected dependency locks.

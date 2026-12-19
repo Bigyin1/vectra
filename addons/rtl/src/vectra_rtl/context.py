@@ -49,7 +49,7 @@ def primary_sources(
     context: StageContext, *, target: str, exclude_macros: bool = False
 ) -> SourceList:
     """Resolve the direct RTL input on the tool's existing component graph."""
-    primary = context.recipe.component_recipe.definition
+    primary = context.recipe.component_type.primary
     if primary.name not in context.upstream:
         raise InvalidPackage(f"Expected a direct upstream input from {primary.name!r}")
     rtl = context.upstream[primary]

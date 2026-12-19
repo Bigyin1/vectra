@@ -15,10 +15,10 @@ records the synthesis inputs of a design.
 ```python
 from pathlib import Path
 
-from vectra.api.recipes import StageRecipe
-from vectra_rtl.recipes import RtlRecipe
-from vectra_rtl import RtlPackage
-from vectra_rtl.context import RtlContext, primary_sources
+from vectra.api.recipes import Component, StageRecipe
+from vectra.api.runtime.execution import run_stage
+from vectra_rtl.recipes import RTL, RtlRecipe
+from vectra_rtl.context import primary_sources
 from vectra.api.runtime import Artifact, Package, Stage, StageContext, StageResult
 
 
@@ -34,7 +34,6 @@ def write_manifest(ctx: StageContext, directory: Path) -> StageResult:
     return Manifest.create(sources=path)
 
 
-RTL = Stage(name="rtl", context=RtlContext, result=RtlPackage)
 ManifestStage = Stage(
     name="manifest",
     context=StageContext,
@@ -43,14 +42,16 @@ ManifestStage = Stage(
 )
 
 
+design = Component(primary=RTL, final=ManifestStage)
+
+
 class DesignRecipe(RtlRecipe):
-    definition = RTL
-    final_stage = ManifestStage
+    component_type = design
 
 
 class ManifestRecipe(StageRecipe):
-    component_recipe = DesignRecipe
-    definition = ManifestStage
+    component_type = design
+    stage = ManifestStage
 ```
 
 The project's recipe inherits `ManifestRecipe` and supplies `component` and
@@ -69,12 +70,12 @@ the selected stage through `ctx.upstream[stage]`.
 ## Generated RTL
 
 A primary uses the same `Stage`, `StageContext` and result types as its successors.
-Inheriting from `ComponentRecipe` marks its role. It owns the component dependencies
+The flow sets `Component(primary=...)`. It owns the component dependencies
 and has no predecessors inside that component. A Git-backed primary can expose
 its sources directly. A primary stage
 can also transform inputs. The [register example](../../examples/stub-flow/src/vectra_stub_flow/rtl/generated.py)
 reads a width and generates SystemVerilog. The project sets
-`definition = GeneratedRTL` and `track_sources = False`, supplies
+`component_type = Component(primary=GeneratedRTL)` and `track_sources = False`, supplies
 `width.txt` and declares the register in `rtl/sources.yaml`.
 
 ```python
@@ -125,7 +126,8 @@ that same synthesis release. Plain PnR takes only the netlist.
 from vectra_stub_flow import HardMacro
 
 
-class Recipe(HardMacro.PnRRecipe):
+class Recipe(HardMacro.StageRecipe):
+    stage = HardMacro.PnR
     component = "demo-cpu"
     version = "3.2"
     upstream = {
@@ -134,8 +136,8 @@ class Recipe(HardMacro.PnRRecipe):
     }
 ```
 
-The recipe above publishes `demo-cpu-pnr/3.2`. Override the static method
-`package_name(component, stage)` on the component recipe to change
+The recipe above publishes `demo-cpu-pnr/3.2`. Pass a naming function
+as `Component(primary=RTL, final=PnR, package_name=your_function)` to change
 the default `<component>-<stage>` convention. Vectra applies this rule to both upstream references and stage selection. Primary inputs use the component
 name directly. All stage names must resolve to distinct packages.
 

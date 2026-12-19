@@ -112,8 +112,8 @@ class Stage(Generic[ResultT_co, ContextT]):
 
     def _transform(self, context: ContextT, directory: Path) -> StageResult:
         """Run the transformation in its declared context."""
-        if context.definition is not self:
-            raise InvalidPackage(f"Expected context for {self.name}, got {context.definition.name}")
+        if context.stage is not self:
+            raise InvalidPackage(f"Expected context for {self.name}, got {context.stage.name}")
         if self.run is None or not isinstance(context, self.context):
             raise InvalidPackage(f"Cannot execute {self.name} with {type(context).__name__}")
         with timed(f"Running {self.name} in {directory}", logger=logging.getLogger(__name__)):

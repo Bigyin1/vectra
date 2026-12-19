@@ -1,76 +1,113 @@
-"""Typed inputs and results of a flow stage."""
+"""Bind a stage to one component release and its concrete inputs."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
 from ..._internal.publication.declarations import stage_references
 from ..._internal.publication.inputs import PackageInput
-from ..._internal.stages.component import stage_map
+from ..._internal.stages.component import requested_results, stage_map
 from ..errors import InvalidPackage
+from ..package import Package
 from ..records import JSON
+from .component import Component
 from .package import PackageRecipe
 
 if TYPE_CHECKING:
+    from ..catalog import Catalog
     from ..runtime import Stage
-    from .component import ComponentRecipe
 
 
 class StageRecipe(PackageRecipe):
-    """Bind a stage definition to a project and its concrete inputs."""
+    """Bind a component to its primary by default or select another stage explicitly."""
 
-    definition: ClassVar[Stage]
-    component_recipe: ClassVar[type[ComponentRecipe]]
+    stage: ClassVar[Stage]
+    component_type: ClassVar[Component]
     component: ClassVar[str] = ""
     upstream: ClassVar[Mapping[Stage, str]] = {}
+    component_results: ClassVar[Mapping[str, Mapping[Stage, str]]] = {}
 
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
-        if "stage" in vars(cls) or "schema_version" in vars(cls):
-            raise InvalidPackage(
-                "Declare identity on the stage and schema on the result package only"
-            )
+        from ..runtime import Stage
+
+        if "stage" in vars(cls) and not isinstance(cls.stage, Stage):
+            raise InvalidPackage("Declare a Stage object on the recipe")
+        if "schema_version" in vars(cls):
+            raise InvalidPackage("Declare schema_version on the result package only")
+        if "component_type" in vars(cls):
+            if not isinstance(cls.component_type, Component):
+                raise InvalidPackage("Declare a Component object as component_type")
+            if "stage" not in vars(cls):
+                cls.stage = cls.component_type.primary
+
+    @property
+    def is_primary(self) -> bool:
+        """The flow assigns the primary role by selecting the stage itself."""
+        return self.stage is self.component_type.primary
 
     @classmethod
-    def _bind_inputs(cls, upstream: Mapping[Stage, object]) -> dict[str, Stage]:
-        """Check the supplied edges before any Conan dependency resolution."""
-        from ..package import Package
-
+    def _bind_inputs(cls, upstream: Mapping[Stage, object]) -> None:
         parents = stage_map(upstream, "upstream")
-        primary = cls.component_recipe.definition
-        if cls.definition.name in parents or cls.definition.name == primary.name:
-            raise InvalidPackage(f"Duplicate stage {cls.definition.name!r} in upstream or primary")
-        if primary.name in parents:
-            parents[primary.name]._check_result_type(primary.result)
+        primary = cls.component_type.primary
+        if cls.stage.name in parents or cls.stage.name == primary.name:
+            raise InvalidPackage(f"Duplicate stage {cls.stage.name!r} in upstream or primary")
         for stage in parents.values():
-            if stage.name != primary.name and not issubclass(stage.result, Package):
+            if stage.name == primary.name:
+                stage._check_result_type(primary.result)
+            elif not issubclass(stage.result, Package):
                 raise InvalidPackage(f"Expected a downstream result for {stage.name!r}")
-        return parents
 
     def _prepare_recipe(self) -> None:
-        super()._prepare_recipe()
-        if not hasattr(self, "definition"):
-            raise InvalidPackage("A stage recipe needs a Stage definition")
-        self._bind_stage()
-
-    def _bind_stage(self) -> None:
+        if not hasattr(self, "component_type"):
+            raise InvalidPackage("A stage recipe needs a component_type")
+        if self.is_primary:
+            if self.upstream:
+                raise InvalidPackage("A primary stage cannot have upstream inputs")
+            if self.component:
+                raise InvalidPackage("Use name to identify a primary package")
+            return
+        if self.component_results:
+            raise InvalidPackage("Only a primary stage can declare component_results")
         self._bind_inputs(self.upstream)
         self.name, self.version, self.upstream_refs = stage_references(self)
 
     def _publication_input(self, payload: JSON = None) -> PackageInput:
-        from pathlib import Path
-
         record = super()._publication_input(payload)
-        if self.definition._requires_sources:
+        if self.stage._requires_sources:
             record.source = Path(self.recipe_folder)
-        record.schema_version = self.definition._schema_version()
-        self._identify_stage(record)
+        record.schema_version = self.stage._schema_version()
+        if self.is_primary:
+            record.primary = True
+            record.component_results = requested_results(self.component_results)
+        else:
+            if record.schema_version is None:
+                raise InvalidPackage("A downstream result must be a Package")
+            record.component = self.component
+            record.stage = self.stage.name
+            record.upstream = self.upstream_refs
         return record
 
-    def _identify_stage(self, record: PackageInput) -> None:
-        if record.schema_version is None:
-            raise InvalidPackage("A downstream result must be a Package")
-        record.component = self.component
-        record.stage = self.definition.name
-        record.upstream = self.upstream_refs
+    @property
+    def stage_lockfile(self) -> Path:
+        if not self.is_primary:
+            raise InvalidPackage("Only a primary stage can own components.lock")
+        return Path(self.recipe_folder) / "components.lock"
+
+    def lock_components(
+        self,
+        catalog: Catalog,
+        *,
+        update: bool = False,
+        refresh: bool = False,
+        component: str | None = None,
+    ) -> Path:
+        """Freeze results, fill missing requests or explicitly refresh a selection."""
+        path = self.stage_lockfile
+        plan = catalog.context(self)._stage_plan
+        lock = plan.freeze(catalog, update=update, refresh=refresh, component=component)
+        if update or refresh or not path.exists():
+            lock.save(path)
+        return path

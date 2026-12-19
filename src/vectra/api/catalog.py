@@ -15,7 +15,8 @@ from .recipes import PackageRecipe, StageRecipe
 from .records import Record, Ref
 
 if TYPE_CHECKING:
-    from .runtime import RecipeContext, StageContext
+    from .runtime import StageContext
+    from .runtime.context import RecipeContext
 
 ContextT = TypeVar("ContextT", bound="RecipeContext")
 
@@ -102,10 +103,10 @@ class Catalog:
         **options: object,
     ) -> RecipeContext:
         """Open one tool invocation, optionally checking the flow's context type."""
-        from .runtime import RecipeContext
+        from .runtime.context import RecipeContext
 
         if isinstance(recipe, StageRecipe):
-            stage: type[StageContext] = recipe.definition.context
+            stage: type[StageContext] = recipe.stage.context
             _check_context(stage, expected)
             return stage._from_recipe(self, recipe, **options)
         if isinstance(recipe, Ref):

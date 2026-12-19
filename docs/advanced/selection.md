@@ -9,7 +9,7 @@ Use `components.lock` on the consuming primary to reuse the same results across 
 
 ## Request results from a dependency
 
-A component with a separate `final_stage` supplies that result by default.
+A component with a separate final stage supplies that result by default.
 Selection follows each path through single-stage dependencies and stops
 at the first such component. Reading only primary sources requires no
 published final. The consuming primary can override a version or add a
@@ -19,7 +19,7 @@ separate request through `component_results`.
 from vectra_stub_flow import HardMacro
 
 
-class SoC(HardMacro.PrimaryRecipe):
+class SoC(HardMacro.RtlRecipe):
     name = "demo-soc"
     version = "1.0"
     requires_packages = ("demo-cpu/1.0",)

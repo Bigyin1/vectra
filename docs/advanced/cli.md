@@ -111,7 +111,7 @@ to use the same CLI log level. The flow defines tool calls such as `lint` and `s
 
 Register `add_stage_commands(app)` to use a component primary's stage plan.
 For another component type, pass `recipe_factory=` with a function that
-takes the Typer context, catalog and recipe path and returns a `ComponentRecipe`.
+takes the Typer context, catalog and recipe path and returns a primary `StageRecipe`.
 
 ## Use the same context in a custom command
 

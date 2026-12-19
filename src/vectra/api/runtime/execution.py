@@ -17,6 +17,7 @@ from .definition import StageResult
 from .stage import StageContext
 
 if TYPE_CHECKING:
+    from ..._internal.packages.graph import Graph
     from ..._internal.publication.inputs import PackageInput
     from ..catalog import Catalog
 
@@ -64,7 +65,7 @@ def run_stage(
 
 def _external_roles(context: StageContext, result: StageResult) -> frozenset[str]:
     return (
-        context.definition._reader.external_outputs.intersection(result.outputs)
+        context.stage._reader.external_outputs.intersection(result.outputs)
         | result.external_outputs
     )
 
@@ -85,9 +86,9 @@ def _validate_publication(context: StageContext, result: StageResult | None) -> 
     recipe = context.recipe
     if result is not None:
         context._check_result(result)
-    elif context.definition.run is not None:
+    elif context.stage.run is not None:
         raise InvalidPackage(
-            f"Stage {context.definition.name!r} has a transformation. "
+            f"Stage {context.stage.name!r} has a transformation. "
             "Pass a prepared result to ctx.publish(result)"
         )
     if not recipe.lockfile.is_file() or recipe.lockfile.read_bytes() != context._lock:
@@ -95,14 +96,28 @@ def _validate_publication(context: StageContext, result: StageResult | None) -> 
     validate_release_lockfile(recipe.lockfile)
 
 
+def _primary_graph(context: StageContext, record: PackageInput) -> Graph | None:
+    from ..._internal.stages import StageLock
+
+    recipe = context.recipe
+    snapshot = StageLock._load_if_present(recipe.stage_lockfile)
+    if not record.component_results and snapshot is None:
+        return context.graph if recipe._references else None
+    plan = context._stage_plan
+    if snapshot is not None:
+        plan.validate_snapshot(context.catalog, snapshot)
+        record.stage_lock = snapshot
+    return context.graph
+
+
 def _publish_stage(context: StageContext, result: StageResult | None) -> Record:
     _validate_publication(context, result)
     recipe = context.recipe
-    if recipe.definition is not context.definition:
+    if recipe.stage is not context.stage:
         raise InvalidPackage("The stage changed during the run")
     if context._working_primary is not None:
         record = recipe._publication_input()
-        graph = context._working_primary._primary_graph(context, record)
+        graph = _primary_graph(context, record)
         requirements = None
     else:
         if context._inputs is None:
@@ -113,7 +128,7 @@ def _publish_stage(context: StageContext, result: StageResult | None) -> Record:
             package.ref for package in (*context.upstream.values(), *context.private.values())
         )
     if result is None:
-        context.definition._validate_declared(record)
+        context.stage._validate_declared(record)
     else:
         _prepare_result(context, record, result)
     record.selected_stages = merge_selections(record.selected_stages, context._selected_stages)
@@ -123,7 +138,7 @@ def _publish_stage(context: StageContext, result: StageResult | None) -> Record:
 def _prepare_result(context: StageContext, record: PackageInput, result: StageResult) -> None:
     recipe = context.recipe
     external = _external_roles(context, result)
-    if context.definition._reader._artifacts:
+    if context.stage._reader._artifacts:
         roles, files, external_names = _stage_outputs(result.outputs, external)
         payload = {**result.metadata, "outputs": roles}
     else:

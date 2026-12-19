@@ -10,7 +10,7 @@ from tests.fixture_git import git_repository
 from tests.helpers import locked_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
-from vectra.api.recipes import ComponentRecipe, StageRecipe
+from vectra.api.recipes import Component, StageRecipe
 from vectra.api.records import Record, Ref
 from vectra.api.runtime import (
     Artifact,
@@ -20,8 +20,8 @@ from vectra.api.runtime import (
     Stage,
     StageContext,
     StageResult,
-    run_stage,
 )
+from vectra.api.runtime.execution import run_stage
 from vectra.api.workspace import Workspace
 
 
@@ -58,8 +58,8 @@ COPY = Stage("copy", Document, CopyContext, run=render)
 CHECK = Stage("check", Document, StageContext)
 
 
-class Owner(ComponentRecipe):
-    definition = SOURCE
+class Owner(StageRecipe):
+    component_type = Component(primary=SOURCE)
 
 
 def _recipe(root: Path, folder: str, text: str) -> Path:
@@ -82,8 +82,8 @@ from vectra.api.recipes import StageRecipe
 
 class Copy(StageRecipe):
     component = "book"
-    component_recipe = Owner
-    definition = COPY
+    component_type = Owner.component_type
+    stage = COPY
     upstream = {SOURCE: "1.0"}
     options = {"color": [True, False]}
     default_options = {"color": True}
@@ -93,8 +93,8 @@ from vectra.api.recipes import StageRecipe
 
 class Check(StageRecipe):
     component = "book"
-    component_recipe = Owner
-    definition = CHECK
+    component_type = Owner.component_type
+    stage = CHECK
     upstream = {COPY: "1.0"}
 """
 
@@ -103,7 +103,7 @@ class Check(StageRecipe):
 def test_same_stage_api_for_both_roles(catalog: Catalog, tmp_path: Path) -> None:
     project = locked_recipe(catalog, _recipe(tmp_path, "project", _PROJECT))
     ctx = catalog.context(project, expected=RenderContext, title="First edition")
-    assert isinstance(project, StageRecipe) and project.definition is SOURCE
+    assert isinstance(project, StageRecipe) and project.stage is SOURCE
     assert ctx.recipe is project and ctx.is_primary
     assert ctx.ref == ctx.primary_ref == Ref("book/1.0")
     assert not ctx.upstream
@@ -152,11 +152,22 @@ def test_primary_publishes_only_validated_outputs(catalog: Catalog, tmp_path: Pa
         ctx.publish(result)
 
 
-def test_misplaced_definition_cannot_silently_publish_an_identity() -> None:
-    with pytest.raises(InvalidPackage, match="Set definition"):
+def test_missing_component_cannot_silently_publish_an_identity(
+    catalog: Catalog, tmp_path: Path
+) -> None:
+    from vectra.api.errors import CatalogError
 
-        class WrongDeclaration(ComponentRecipe):
-            primary_stage = SOURCE
+    path = _recipe(
+        tmp_path,
+        "empty",
+        """from vectra.api.recipes import StageRecipe
+class Recipe(StageRecipe):
+    name = "empty"
+    version = "1.0"
+""",
+    )
+    with pytest.raises(CatalogError, match="needs a component_type"):
+        catalog.read_recipe(path)
 
 
 def test_inherited_result_fields(tmp_path: Path) -> None:
@@ -217,7 +228,9 @@ def test_primary_keeps_selected_component_results(catalog: Catalog, tmp_path: Pa
         _recipe(
             tmp_path,
             "project",
-            _PROJECT + "    from tests.test_stage_context import COPY as final_stage\n",
+            _PROJECT + "    from vectra.api.recipes import Component\n"
+            "    from tests.test_stage_context import COPY, SOURCE\n"
+            "    component_type = Component(primary=SOURCE, final=COPY)\n",
         ),
     )
     run_stage(catalog, project, publish=True)
@@ -237,6 +250,8 @@ class Consumer(Owner):
     ctx = catalog.context(locked_recipe(catalog, consumer), expected=StageContext)
     book = ctx.components["book"]
     assert book.final_stage is COPY
+    assert book.selected_stages == {"source", "copy"}
+    assert not ctx._selected_stages
     assert book.result() is book.result(COPY)
     assert book.result().ref == first.ref
     assert book.result(SOURCE).ref == book.ref
@@ -257,7 +272,7 @@ def test_declared_stage_outputs_need_no_transformation(catalog: Catalog, tmp_pat
         "copy",
         _COPY
         + """    from dataclasses import replace
-    definition = replace(COPY, run=None)
+    stage = replace(COPY, run=None)
     artifacts = {"text": "source.txt"}
     payload = {"pages": 2}
 """,
@@ -284,7 +299,7 @@ def test_downstream_named_files_and_primary_check(catalog: Catalog, tmp_path: Pa
         _COPY
         + """    from dataclasses import replace
     from tests.test_stage_context import NamedFiles
-    definition = replace(COPY, result=NamedFiles)
+    stage = replace(COPY, result=NamedFiles)
 """,
     )
     recipe = locked_recipe(catalog, path)
@@ -305,7 +320,7 @@ def test_downstream_named_files_and_primary_check(catalog: Catalog, tmp_path: Pa
         def validate_inputs(self):
             from vectra.api.errors import InvalidPackage
             raise InvalidPackage(f"Rejected input {self.upstream['source'].ref}")
-    definition = replace(COPY, context=Reject)
+    stage = replace(COPY, context=Reject)
 """,
     )
     invalid = locked_recipe(catalog, path)

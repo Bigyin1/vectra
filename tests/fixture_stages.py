@@ -8,9 +8,13 @@ from vectra._internal.publication.dependencies import upstream_history
 from vectra._internal.stages import StagePins
 from vectra._internal.stages.lock import merge_selections
 from vectra.api.catalog import Catalog
-from vectra.api.recipes import ComponentRecipe, StageRecipe
+from vectra.api.recipes import Component, StageRecipe
 from vectra.api.records import JSON, Record, Ref
 from vectra.api.runtime import Package, Stage, StageContext
+
+
+class IdentityRecipe(StageRecipe):
+    component_type = Component(primary=Stage("identity", Record, StageContext))
 
 
 class RegistryStage(StageRecipe):
@@ -41,20 +45,17 @@ def registry_stage(
         result = type(key, (Package,), {"schema_version": "1.0", "required_outputs": frozenset()})
         return Stage(key, result, StageContext)
 
-    class Owner(ComponentRecipe):
-        definition = Stage(primary, Record, StageContext)
+    def package_name(_component: str, stage: str) -> str:
+        return packages[stage]
 
-        @staticmethod
-        def package_name(_component: str, stage: str) -> str:
-            return packages[stage]
-
-    providers = {key: Owner.definition if key == primary else make_stage(key) for key in packages}
+    owner = Component(primary=Stage(primary, Record, StageContext), package_name=package_name)
+    providers = {key: owner.primary if key == primary else make_stage(key) for key in packages}
 
     class Producer(RegistryStage):
-        component_recipe = Owner
+        component_type = owner
         upstream: ClassVar[Mapping[Stage, str]] = {
             providers[key]: version for key, version in versions.items()
         }
-        definition = make_stage(name)
+        stage = make_stage(name)
 
     return Producer

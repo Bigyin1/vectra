@@ -16,7 +16,7 @@ from ..._internal.publication.dependencies import upstream_history
 from ..._internal.publication.inputs import PackageInput
 from ..._internal.stages import StagePins
 from ..errors import InvalidPackage
-from ..recipes import ComponentRecipe, StageRecipe
+from ..recipes import StageRecipe
 from ..records import JSON, Record, Ref
 from .components import PrivatePackages
 from .context import RecipeContext
@@ -52,7 +52,7 @@ class StageContext(RecipeContext):
     """Inputs and execution of one working stage, including a component's primary."""
 
     recipe: StageRecipe
-    definition: Stage
+    stage: Stage
     upstream: Upstream = field(default_factory=Upstream)
     _origin: object = field(default_factory=object, init=False, repr=False, compare=False)
     _inputs: PackageInput | None = field(default=None, repr=False)
@@ -101,7 +101,7 @@ class StageContext(RecipeContext):
     def _from_recipe(cls, catalog: Catalog, recipe: StageRecipe, **options: object) -> Self:
         """Capture a working invocation without running a transformation."""
         lock = recipe.lockfile.read_bytes() if recipe.lockfile.is_file() else None
-        working = recipe if isinstance(recipe, ComponentRecipe) else None
+        working = recipe if recipe.is_primary else None
         graph = record = None
         upstream = Upstream()
         if working is not None:
@@ -126,7 +126,7 @@ class StageContext(RecipeContext):
             _working_primary=working,
             recipe=recipe,
             upstream=upstream,
-            definition=recipe.definition,
+            stage=recipe.stage,
             _inputs=record,
             _resolved=graph,
             _lock=lock,
@@ -146,17 +146,17 @@ class StageContext(RecipeContext):
         if directory is None:
             root = self.recipe_dir / ".build"
             root.mkdir(parents=True, exist_ok=True)
-            directory = Path(mkdtemp(prefix=f"{self.definition.name}-", dir=root))
+            directory = Path(mkdtemp(prefix=f"{self.stage.name}-", dir=root))
         else:
             directory.mkdir(parents=True, exist_ok=True)
-        result = self.definition._transform(self, directory)
+        result = self.stage._transform(self, directory)
         self._check_result(result)
         return replace(result, _origin=self._origin)
 
     def _check_result(self, result: StageResult) -> None:
         if result._origin is not None and result._origin is not self._origin:
             raise InvalidPackage("Publish this result through the context that ran the stage")
-        self.definition._validate_result(result)
+        self.stage._validate_result(result)
 
     def publish(self, result: StageResult | None = None) -> Record:
         """Publish prepared files against the inputs resolved for this context."""

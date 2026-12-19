@@ -26,7 +26,7 @@ from vectra._internal.publication import PackageInput
 from vectra._internal.stages import StageLock
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
-from vectra.api.recipes import ComponentRecipe
+from vectra.api.recipes import StageRecipe
 from vectra.api.records import Record, Ref
 from vectra.api.runtime import StageContext
 from vectra.api.workspace import Workspace
@@ -937,16 +937,16 @@ def test_flow_supplies_primary_without_an_rtl_recipe(catalog: Catalog, tmp_path:
     app = typer.Typer()
     recipe = tmp_path / "conanfile.py"
     recipe.write_text(
-        "from vectra.api.recipes import ComponentRecipe\n"
-        "class Primary(ComponentRecipe):\n    name = 'docs'\n    version = '1.0'\n"
+        "from tests.fixture_stages import IdentityRecipe\n"
+        "class Primary(IdentityRecipe):\n    name = 'docs'\n    version = '1.0'\n"
     )
     output = tmp_path / "components.lock"
 
-    def primary(_ctx: typer.Context, selected: Catalog, path: Path) -> ComponentRecipe:
+    def primary(_ctx: typer.Context, selected: Catalog, path: Path) -> StageRecipe:
         assert selected is catalog
         assert path == recipe
         owner = locked_recipe(selected, path)
-        assert isinstance(owner, ComponentRecipe)
+        assert isinstance(owner, StageRecipe)
         return owner
 
     add_stage_commands(app, recipe_factory=primary, catalog_factory=lambda _: catalog)

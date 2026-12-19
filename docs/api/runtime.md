@@ -6,8 +6,8 @@
 
 Use `catalog.context(recipe)` once per tool invocation. The recipe selects
 the flow's context class. Opening a context prepares inputs without running
-the transformation or publishing anything. Every stage recipe uses `definition`.
-Inheriting from `ComponentRecipe` marks the primary role.
+the transformation or publishing anything. A recipe uses its component’s primary
+stage unless it explicitly selects another stage.
 
 ```python
 from vectra.api.catalog import Catalog
@@ -29,13 +29,13 @@ context type to get typed access to flow-specific methods.
 
 | Input to `catalog.context` | Context |
 | --- | --- |
-| Working `ComponentRecipe` | The declared context, with `StageContext` as the default for an identity stage |
 | Working `RtlRecipe` | `RtlContext` or the flow's subclass |
 | Working `StageRecipe` | The stage's declared `StageContext` subclass or `StageContext` itself |
 | Published primary `Ref` | `RecipeContext` for inspecting that release's dependencies |
 
 ## RecipeContext
 
+Import `RecipeContext` from `vectra.api.runtime.context` for type annotations.
 All contexts expose `catalog`, `primary_ref`, `graph` and `components`.
 `primary_ref` always identifies the owning component. Working stages also
 expose `ctx.recipe`. Use `ctx.graph` to share Conan resolution and fetched
@@ -51,10 +51,12 @@ package names and includes transitive dependencies.
 - `cpu = ctx.components["demo-cpu"]` selects a component without fetching files.
   `cpu.primary` fetches its raw artifact record without a checkout.
 - `cpu.result()` reads its final result. Pass `HardMacro.RTL` for the typed
-  primary, or [`HardMacro.Synthesis`](stages.md#read-a-named-result) for
+  primary, or [`HardMacro.Synthesis`](stages.md#read-a-stage-result) for
   the netlist from the selected history.
+- `cpu.selected_stages` lists the selected stage names, including the primary,
+  without downloading artifacts.
 
-Named and typed lookups share the selection and fetched results for this
+Repeated queries share the selection and fetched results for this
 invocation. A downstream context also honors the selections of its own
 upstream stages.
 
@@ -119,7 +121,7 @@ such as `threads` belong to this invocation. Conan resolves the package options.
 
 | Member | Scope |
 | --- | --- |
-| `recipe`, `recipe_dir` | Working recipe and directory containing its `conanfile.py` |
+| `stage`, `recipe`, `recipe_dir` | Selected stage, working recipe and directory containing its `conanfile.py` |
 | `ref`, `options` | Current stage coordinates and its resolved Conan options |
 | `is_primary` | Whether the stage owns the component. Its `upstream` is then empty. |
 | `primary_ref`, `lockfile` | Owning release and the stage recipe's Conan lock |
@@ -211,6 +213,8 @@ absolute paths to retain on shared storage. The payload key `outputs` is
 reserved for the mapping from artifact roles to published names.
 
 ## run_stage
+
+Import `run_stage` from `vectra.api.runtime.execution`.
 
 `run_stage(catalog, recipe, *, publish=False)` selects the recipe's stage
 and returns a local-only `StageResult` in a new directory under `.build`. A shared

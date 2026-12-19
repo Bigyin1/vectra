@@ -30,7 +30,7 @@ declare a separate package type. The stub technology library uses
 views belong to `TechnologyLibrary`. The add-on resolves models through
 `source_list(catalog, library.ref)`.
 
-The flow's `definition.result` selects the reader for source resolution. For instance, a technology library
+The flow's `stage.result` selects the reader for source resolution. For instance, a technology library
 may declare format `2.1` while ordinary RTL stays at `1.0`. Use the specialized
 reader for that package. Loading it through the generic `1.x` reader fails.
 

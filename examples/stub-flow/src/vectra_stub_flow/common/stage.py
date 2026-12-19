@@ -32,7 +32,7 @@ class StubContext(StageContext):
         outputs: dict[str, Path],
         **tool_inputs: Path | tuple[Path | str, ...] | PhysicalFiles,
     ) -> dict[str, Path]:
-        report = StageReport(self.definition.name)
+        report = StageReport(self.stage.name)
         for name, value in tool_inputs.items():
             report.add(name, value)
         report.write(outputs.values())
@@ -41,7 +41,7 @@ class StubContext(StageContext):
     def describe_inputs(self) -> dict[str, JSON]:
         """Inspect the inputs without running the stage."""
         return {
-            "stage": self.definition.name,
+            "stage": self.stage.name,
             "rtl_anchor": str(self.primary_ref),
             "upstream": {
                 key: input_summary(package.ref, package.files)
