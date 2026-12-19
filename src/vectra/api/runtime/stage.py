@@ -16,26 +16,27 @@ from ..._internal.publication.dependencies import upstream_history
 from ..._internal.publication.inputs import PackageInput
 from ..._internal.stages import StagePins
 from ..errors import InvalidPackage
+from ..package import Package
 from ..recipes import StageRecipe
 from ..records import JSON, Record, Ref
 from .components import PrivatePackages
 from .context import RecipeContext
-from .definition import InputPackage, Stage
+from .definition import Stage
 
 if TYPE_CHECKING:
     from ..catalog import Catalog
     from .definition import StageResult
 
 
-ResultT = TypeVar("ResultT", bound=InputPackage)
+ResultT = TypeVar("ResultT", bound=Package)
 DefaultT = TypeVar("DefaultT", default=None)
 
 
-class Upstream(Mapping[str | Stage, InputPackage]):
+class Upstream(Mapping[str | Stage, Package]):
     """Direct inputs keyed by producer name or a typed stage."""
 
-    def __init__(self, inputs: Mapping[str, InputPackage] | None = None) -> None:
-        self._inputs: Mapping[str, InputPackage] = frozendict(inputs or {})
+    def __init__(self, inputs: Mapping[str, Package] | None = None) -> None:
+        self._inputs: Mapping[str, Package] = frozendict(inputs or {})
 
     def __iter__(self) -> Iterator[str]:
         return iter(self._inputs)
@@ -43,7 +44,7 @@ class Upstream(Mapping[str | Stage, InputPackage]):
     def __len__(self) -> int:
         return len(self._inputs)
 
-    def items(self) -> ItemsView[str, InputPackage]:
+    def items(self) -> ItemsView[str, Package]:
         return self._inputs.items()
 
     def keys(self) -> KeysView[str]:
@@ -53,9 +54,9 @@ class Upstream(Mapping[str | Stage, InputPackage]):
     def __getitem__(self, key: Stage[ResultT]) -> ResultT: ...
 
     @overload
-    def __getitem__(self, key: str) -> InputPackage: ...
+    def __getitem__(self, key: str) -> Package: ...
 
-    def __getitem__(self, key: Stage | str) -> InputPackage:
+    def __getitem__(self, key: Stage | str) -> Package:
         if not isinstance(key, Stage):
             return self._inputs[key]
         package = self._inputs[key.name]
@@ -66,11 +67,11 @@ class Upstream(Mapping[str | Stage, InputPackage]):
     def get(self, key: Stage[ResultT], default: DefaultT = ..., /) -> ResultT | DefaultT: ...
 
     @overload
-    def get(self, key: str | Stage, default: DefaultT = ..., /) -> InputPackage | DefaultT: ...
+    def get(self, key: str | Stage, default: DefaultT = ..., /) -> Package | DefaultT: ...
 
     def get(
         self, key: Stage | str, default: DefaultT | None = None, /
-    ) -> InputPackage | DefaultT | None:
+    ) -> Package | DefaultT | None:
         return super().get(key, default)
 
 

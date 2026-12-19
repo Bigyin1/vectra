@@ -90,7 +90,7 @@ dependencies and publishing prepared files never invoke the generator.
 
 ## Version a result
 
-Every typed result (`Package`) declares its own `schema_version` as a quoted `"major.minor"`
+Every stage result (`Package`) declares its own `schema_version` as a quoted `"major.minor"`
 string. Conan versions identify releases. Several releases can share a format.
 
 - Increment the minor version when adding an optional field or artifact.
@@ -101,8 +101,8 @@ string. Conan versions identify releases. Several releases can share a format.
 
 Publication stores `vectra.schema_version` in the exported `conandata.yml`.
 Publish a new release for any stage result that lacks this field.
-A primary that exposes a raw `Record` and an untyped standalone resource can
-omit this field. A format mismatch stops the selected read, including a
+This includes primary stages that publish files directly. Standalone resources
+can omit the version. A format mismatch stops the selected read, including a
 locked read. Vectra never substitutes an older result. A new stage graph
 does not invalidate existing data by itself.
 

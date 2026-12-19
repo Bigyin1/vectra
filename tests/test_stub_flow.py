@@ -1915,28 +1915,34 @@ def test_stage_rejects_unsuitable_inputs(
     macro = import_module("vectra_stub_flow").HardMacro
     definition = getattr(macro, stage)
     primary = Ref("demo-cpu/1.0#aaa")
-    inputs = {
-        key: Record(
-            Ref(f"demo-cpu-{key}/1.0"),
-            stage=key,
-            primary_ref=primary,
-            component="demo-cpu",
-            schema_version="2.0",
-        )
-        for key in keys
-    }
+    producers = {s.name: s for s in (macro.RTL, macro.DftInsertion, macro.ScanTcl, macro.PnR)}
+    inputs = {}
+    for key in keys:
+        result = producers[key].result
+        if key == "rtl":
+            record = Record(
+                primary,
+                {"rtl_kind": "hard-macro"},
+                primary=True,
+                has_source=True,
+                schema_version=result.schema_version,
+            )
+        else:
+            record = Record(
+                Ref(f"demo-cpu-{key}/1.0"),
+                stage=key,
+                primary_ref=primary,
+                component="demo-cpu",
+                schema_version=result.schema_version,
+            )
+        inputs[key] = result(record)
     catalog = Catalog(configured_home(tmp_path / "conan"))
     context = definition.context(
         catalog,
         primary,
         stage=definition,
         recipe=catalog.read_recipe(_EXAMPLE / "projects/cpu/rtl/conanfile.py"),
-        upstream=Upstream(
-            {
-                key: macro.PnR._wrap(value) if key == "pnr" else value
-                for key, value in inputs.items()
-            }
-        ),
+        upstream=Upstream(inputs),
     )
     with pytest.raises(InvalidPackage, match=message):
         context.validate_inputs()

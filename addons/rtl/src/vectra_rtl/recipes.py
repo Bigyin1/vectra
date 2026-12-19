@@ -10,7 +10,7 @@ from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import Component, StageRecipe
 from vectra.api.recipes.package import PackageInput
 from vectra.api.records import JSON
-from vectra.api.runtime import Package, Stage
+from vectra.api.runtime import Stage
 from vectra_rtl._internal.model import MACRO_KINDS, RtlTarget, rtl_kind
 from vectra_rtl._internal.sources.manifest import SourcesManifest
 from vectra_rtl._internal.sources.paths import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
@@ -69,14 +69,7 @@ class RtlModelsRecipe(StageRecipe):
                 raise InvalidPackage(f"{name} must be included in the Conan package")
             record.files[name] = manifest
 
-    @classmethod
-    def _model_package(cls) -> type[Package]:
-        if not issubclass(cls.stage.result, Package):
-            raise InvalidPackage("RTL models require a stage definition with a typed Package")
-        return cls.stage.result
-
     def _package_payload(self, payload: JSON = None) -> dict[str, JSON]:
-        self._model_package()
         data = super()._package_payload(payload)
         if data is not None and not isinstance(data, Mapping):
             raise InvalidPackage("An RTL recipe requires an object payload")

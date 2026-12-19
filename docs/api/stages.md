@@ -49,7 +49,7 @@ path = netlist.netlist
 ```
 
 Use `cpu.result()` for the default final result. The static type is
-`Record | Package`. Passing a concrete `Stage[T]` returns `T`. Use the
+`Package`. Passing a concrete `Stage[T]` returns `T`. Use the
 stage object for every explicit query.
 
 `cpu.selected_stages` returns the names in the

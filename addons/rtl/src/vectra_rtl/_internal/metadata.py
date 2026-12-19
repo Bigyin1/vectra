@@ -23,7 +23,7 @@ def check_rtl_schema(graph: Graph, record: Record) -> None:
 
     recipe = graph.loaded_recipe(record.ref)
     if isinstance(recipe, RtlModelsRecipe):
-        recipe._model_package().check_schema(record)
+        recipe.stage.result.check_schema(record)
     elif rtl_kind_of(record) is not None:
         RtlPackage.check_schema(record)
 

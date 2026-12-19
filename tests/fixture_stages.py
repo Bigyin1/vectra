@@ -13,8 +13,12 @@ from vectra.api.records import JSON, Record, Ref
 from vectra.api.runtime import Package, Stage, StageContext
 
 
+class IdentityPackage(Package):
+    schema_version = "1.0"
+
+
 class IdentityRecipe(StageRecipe):
-    component_type = Component(primary=Stage("identity", Record, StageContext))
+    component_type = Component(primary=Stage("identity", IdentityPackage, StageContext))
 
 
 class RegistryStage(StageRecipe):
@@ -48,7 +52,9 @@ def registry_stage(
     def package_name(_component: str, stage: str) -> str:
         return packages[stage]
 
-    owner = Component(primary=Stage(primary, Record, StageContext), package_name=package_name)
+    owner = Component(
+        primary=Stage(primary, IdentityPackage, StageContext), package_name=package_name
+    )
     providers = {key: owner.primary if key == primary else make_stage(key) for key in packages}
 
     class Producer(RegistryStage):

@@ -6,24 +6,23 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Generic, TypeAlias
+from typing import TYPE_CHECKING, Any, Generic
 
 from typing_extensions import TypeVar
 
 from ... import timed
 from ..errors import InvalidPackage
 from ..package import Package
-from ..records import JSON, Record
+from ..records import JSON
 
 if TYPE_CHECKING:
     from ..._internal.packages.graph import Graph
     from ..._internal.publication.inputs import PackageInput
-    from ..records import Ref
+    from ..records import Record, Ref
     from .stage import StageContext
 
 
-InputPackage: TypeAlias = Record | Package
-ResultT_co = TypeVar("ResultT_co", bound=InputPackage, default=InputPackage, covariant=True)
+ResultT_co = TypeVar("ResultT_co", bound=Package, default=Package, covariant=True)
 
 
 ContextT = TypeVar("ContextT", bound="StageContext", default=Any)
@@ -65,34 +64,29 @@ class Stage(Generic[ResultT_co, ContextT]):
         if not self.name:
             raise InvalidPackage("Empty stage name")
 
-    def _check_result_type(self, actual: type[InputPackage]) -> None:
+    def _check_result_type(self, actual: type[Package]) -> None:
         """A stage with the same name in another flow can have a different result."""
         if actual is not self.result:
             raise InvalidPackage(
                 f"Stage {self.name!r} returns {actual.__name__}, expected {self.result.__name__}"
             )
 
-    def _schema_version(self) -> str | None:
+    def _schema_version(self) -> str:
         from ..._internal.packages.metadata import result_schema
 
-        if self.result is Record:
-            return None
+        if not isinstance(self.result, type) or not issubclass(self.result, Package):
+            raise InvalidPackage(f"Stage {self.name!r} requires a Package subclass")
         return result_schema(getattr(self.result, "schema_version", None), self.result.__name__)
 
     @property
-    def _reader(self) -> type[Package]:
-        """The raw identity stage has no extra file or metadata constraints."""
-        return self.result if issubclass(self.result, Package) else Package
-
-    @property
     def _requires_sources(self) -> bool:
-        return self._reader._source_policy == "required"
+        return self.result._source_policy == "required"
 
     @property
     def _with_sources(self) -> bool:
-        return self._reader._source_policy != "none"
+        return self.result._source_policy != "none"
 
-    def _load(self, graph: Graph, ref: Ref) -> InputPackage:
+    def _load(self, graph: Graph, ref: Ref) -> Package:
         """Read a direct input or component primary under the result's source policy."""
         if self._with_sources and graph.info(ref).has_source:
             record = graph.get((ref,), with_sources=True)[0]
@@ -102,11 +96,11 @@ class Stage(Generic[ResultT_co, ContextT]):
             return self._wrap(record)
         if not record.is_primary:
             raise InvalidPackage(f"Expected primary input for {self.name}, got {ref}")
-        return self.result(record) if issubclass(self.result, Package) else record
+        return self.result(record)
 
     def _wrap(self, record: Record) -> Package:
         """Check the concrete producer identity before checking its schema."""
-        if record.stage != self.name or not issubclass(self.result, Package):
+        if record.stage != self.name:
             raise InvalidPackage(f"{record.ref} is not a result of stage {self.name!r}")
         return self.result(record)
 
@@ -122,8 +116,6 @@ class Stage(Generic[ResultT_co, ContextT]):
     def _validate_declared(self, record: PackageInput) -> None:
         """Publish the files declared in the recipe with their original names."""
         reader = self.result
-        if not issubclass(reader, Package):
-            return
         record.external_names |= reader.external_outputs.intersection(record.files)
         reader._validate_outputs(self.name, record.files, external=record.external_names)
         reader._validate_metadata(self.name, record.payload)
@@ -136,7 +128,7 @@ class Stage(Generic[ResultT_co, ContextT]):
     def _validate_result(self, result: StageResult) -> None:
         if "outputs" in result.metadata:
             raise InvalidPackage("Stage metadata reserves the outputs key")
-        reader = self._reader
+        reader = self.result
         if result._package is not None and result._package is not reader:
             raise InvalidPackage(f"Expected {reader.__name__}, got {result._package.__name__}")
         reader._validate_outputs(self.name, result.outputs, external=result.external_outputs)

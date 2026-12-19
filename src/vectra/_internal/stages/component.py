@@ -32,15 +32,12 @@ def stage_map(stages: Iterable[Stage], label: str) -> dict[str, Stage]:
 
 def requested_results(requests: Mapping[str, Mapping[Stage, str]]) -> dict[str, dict[str, str]]:
     """Store result requests by stage name without serializing the flow."""
-    from ...api.package import Package
 
     result = {}
     for name, stages in requests.items():
         if not stages:
             raise InvalidPackage(f"Specify at least one result for {name}")
         definitions = stage_map(stages, f"result for {name}")
-        if any(not issubclass(stage.result, Package) for stage in stages):
-            raise InvalidPackage(f"Expected downstream stages in component_results for {name}")
         result[name] = {key: stages[stage] for key, stage in definitions.items()}
     return result
 

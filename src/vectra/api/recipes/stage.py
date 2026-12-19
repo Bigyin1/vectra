@@ -10,7 +10,6 @@ from ..._internal.publication.declarations import stage_references
 from ..._internal.publication.inputs import PackageInput
 from ..._internal.stages.component import requested_results, stage_map
 from ..errors import InvalidPackage
-from ..package import Package
 from ..records import JSON
 from .component import Component
 from .package import PackageRecipe
@@ -54,11 +53,8 @@ class StageRecipe(PackageRecipe):
         primary = cls.component_type.primary
         if cls.stage.name in parents or cls.stage.name == primary.name:
             raise InvalidPackage(f"Duplicate stage {cls.stage.name!r} in upstream or primary")
-        for stage in parents.values():
-            if stage.name == primary.name:
-                stage._check_result_type(primary.result)
-            elif not issubclass(stage.result, Package):
-                raise InvalidPackage(f"Expected a downstream result for {stage.name!r}")
+        if primary.name in parents:
+            parents[primary.name]._check_result_type(primary.result)
 
     def _prepare_recipe(self) -> None:
         if not hasattr(self, "component_type"):
@@ -83,8 +79,6 @@ class StageRecipe(PackageRecipe):
             record.primary = True
             record.component_results = requested_results(self.component_results)
         else:
-            if record.schema_version is None:
-                raise InvalidPackage("A downstream result must be a Package")
             record.component = self.component
             record.stage = self.stage.name
             record.upstream = self.upstream_refs

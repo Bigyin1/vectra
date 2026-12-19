@@ -77,8 +77,9 @@ Omitting the two settings uses `BuildContext()` and `RtlConfig()`.
 ## Stage
 
 `Stage(name, result, context, run=None)` describes a producer. Its recipe
-selects direct predecessors in `upstream`. The stage returns a concrete
-`Package` or, for an untyped primary, a raw `Record`.
+selects direct predecessors in `upstream`. Every stage, including an identity
+primary, declares a `Package` subclass with a `schema_version`. A package
+that only needs named files can use the inherited `files` mapping.
 
 The type checker infers `Stage[ResultT, ContextT]` from `result` and `context`.
 For example, the stub flow's `HardMacro.Synthesis` has type
@@ -130,7 +131,7 @@ such as `threads` belong to this invocation. Conan resolves the package options.
 | `upstream[HardMacro.Synthesis]` | Direct predecessor with the declared `NetlistPackage` type |
 | `upstream.get(HardMacro.ScanTcl)` | Optional direct predecessor. Returns the typed package or the supplied default (implicitly `None`). |
 | `HardMacro.ScanTcl in ctx.upstream` | Check whether this direct predecessor is present. |
-| `upstream["synth"]` | Direct predecessor by name. Its static type is `Record \| Package`. |
+| `upstream["synth"]` | Direct predecessor by name. Its static type is `Package`. |
 | `private.direct`, `private.topological()` | Direct private records or all reachable private records in dependency order. Publication records only direct requirements. |
 | `private["backend-scripts"]` | Private package record keyed by Conan name. For a primary this includes standalone resources. Component dependencies are available through `components`. |
 | `components` | Dependencies of the owning primary, as in [RecipeContext](#recipecontext) |
@@ -148,8 +149,10 @@ to reuse this graph.
 
 ## Package
 
-A `Package` wraps a published `Record`. Declare a `schema_version` and the
-fields a tool can read. A subclass inherits its parent's fields.
+A `Package` gives tools typed access to a stage result. The catalog and
+publication APIs use [Record](catalog.md#record) for storage metadata.
+Both `ctx.upstream` and `ctx.components[name].result()` return packages.
+A subclass inherits its parent's fields.
 
 ```python
 from pathlib import Path

@@ -8,8 +8,9 @@ from functools import cached_property
 from typing import TYPE_CHECKING, TypeVar, overload
 
 from ..errors import InvalidPackage
+from ..package import Package
 from ..records import Record
-from .definition import InputPackage, Stage
+from .definition import Stage
 
 if TYPE_CHECKING:
     from ..._internal.packages.graph import Graph
@@ -19,7 +20,7 @@ if TYPE_CHECKING:
     from .context import RecipeContext
 
 
-ResultT = TypeVar("ResultT", bound=InputPackage)
+ResultT = TypeVar("ResultT", bound=Package)
 
 
 @dataclass(frozen=True)
@@ -29,7 +30,7 @@ class Dependency:
     ref: Ref
     _context: RecipeContext = field(repr=False)
     _component_type: Component = field(repr=False)
-    _results: dict[str, InputPackage] = field(default_factory=dict, init=False, repr=False)
+    _results: dict[str, Package] = field(default_factory=dict, init=False, repr=False)
 
     @property
     def primary_stage(self) -> Stage:
@@ -62,9 +63,9 @@ class Dependency:
     def result(self, stage: Stage[ResultT]) -> ResultT: ...
 
     @overload
-    def result(self, stage: None = None) -> InputPackage: ...
+    def result(self, stage: None = None) -> Package: ...
 
-    def result(self, stage: Stage | None = None) -> InputPackage:
+    def result(self, stage: Stage | None = None) -> Package:
         """Read the default result or a concrete stage from the same history."""
         if stage is None:
             stage = self.final_stage
@@ -81,10 +82,9 @@ class Dependency:
         stage._check_result_type(type(package))
         return package
 
-    def _load(self, stage: Stage) -> InputPackage:
+    def _load(self, stage: Stage) -> Package:
         if stage is self.primary_stage:
-            primary: InputPackage = stage._load(self._context.graph, self.ref)
-            return primary
+            return stage._load(self._context.graph, self.ref)
         name = self.ref.package_name
         pins = self._pins
         if pins is None or stage.name not in pins.stages:

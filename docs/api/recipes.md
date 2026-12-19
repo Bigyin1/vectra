@@ -33,12 +33,16 @@ dependencies. A single-stage component also uses that result as its final.
 
 ```python
 from vectra.api.recipes import Component, StageRecipe
-from vectra.api.records import Record
-from vectra.api.runtime import Stage, StageContext
+from vectra.api.runtime import Artifact, Package, Stage, StageContext
+
+
+class VectorFiles(Package):
+    schema_version = "1.0"
+    smoke = Artifact("smoke.hex")
 
 
 class Vectors(StageRecipe):
-    component_type = Component(primary=Stage("vectors", Record, StageContext))
+    component_type = Component(primary=Stage("vectors", VectorFiles, StageContext))
     name = "controller-vectors"
     version = "1.0"
     artifacts = {"smoke.hex": "vectors/smoke.hex"}

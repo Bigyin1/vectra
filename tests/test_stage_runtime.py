@@ -9,6 +9,7 @@ import pytest
 from typing_extensions import assert_type
 
 from tests.fixture_git import git_repository, git_upstream
+from tests.fixture_stages import IdentityPackage
 from tests.helpers import locked_recipe
 from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
@@ -62,7 +63,7 @@ def build_report(ctx: StageContext, directory: Path) -> StageResult:
 REPORT = Stage(name="report", result=Report, context=StageContext, run=build_report)
 
 
-SOURCE_DOCUMENT = Stage("source", Record, StageContext)
+SOURCE_DOCUMENT = Stage("source", IdentityPackage, StageContext)
 
 
 class Document(StageRecipe):
@@ -151,8 +152,9 @@ def _check_stage_inputs(
     assert not trace.commands
     context = catalog.context(recipe, expected=StageContext)
     assert context.primary_ref == release.ref
-    source = assert_type(context.upstream[SOURCE_DOCUMENT], Record)
+    source = assert_type(context.upstream[SOURCE_DOCUMENT], IdentityPackage)
     assert source.ref == release.ref
+    assert source.published_schema_version == release.schema_version == "1.0"
     assert SOURCE_DOCUMENT in context.upstream
     assert context.upstream.get(SOURCE_DOCUMENT) is source is context.upstream["source"]
     assert tuple(context.private) == ("tools",)
@@ -178,16 +180,16 @@ class Board(IdentityRecipe):
     recipe = locked_recipe(env.catalog, path)
     assert isinstance(recipe, StageRecipe)
     context = assert_type(env.catalog.context(recipe), StageContext)
-    assert context.is_primary and context.stage.result is Record
+    assert context.is_primary and context.stage.result is IdentityPackage
     assert tuple(context.components) == ("docs",)
     docs = context.components["docs"]
     assert docs.ref.package_name == "docs"
-    source = assert_type(docs.result(SOURCE_DOCUMENT), Record)
+    source = assert_type(docs.result(SOURCE_DOCUMENT), IdentityPackage)
     assert source.ref == docs.ref
     assert source.files["input.txt"].read_text() == "draft"
     assert context.components.get("unknown") is None
     assert context._stage_plan.freeze(env.catalog).components == {}
-    assert docs.result() is source
+    assert assert_type(docs.result(), Package) is source
     assert docs.primary_stage is docs.final_stage is SOURCE_DOCUMENT
     with pytest.raises(InvalidPackage, match="component_results"):
         context.components["docs"].result(REPORT)
@@ -307,7 +309,7 @@ def test_upstream_stage_preserves_the_declared_result_type() -> None:
     inputs = Upstream({"report": report})
     assert_type(REPORT, Stage[Report, StageContext])
     typed = assert_type(inputs[REPORT], Report)
-    assert typed is inputs["report"] is report
+    assert typed is assert_type(inputs["report"], Package) is report
     assert inputs[replace(REPORT)] is report
     with pytest.raises(InvalidPackage, match="returns Report, expected Review"):
         _ = inputs[replace(REVIEW, name="report")]
@@ -324,7 +326,7 @@ def test_upstream_optional_inputs_accept_stages_and_names() -> None:
     assert list(inputs.items()) == [("report", report)]
     assert assert_type(inputs.get(REPORT), Report | None) is report
     assert assert_type(inputs.get(REPORT, "missing"), Report | str) is report
-    assert assert_type(inputs.get("report"), Record | Package | None) is report
+    assert assert_type(inputs.get("report"), Package | None) is report
     assert inputs.get(replace(REPORT)) is inputs.get("report") is report
     assert inputs.get(REVIEW) is inputs.get("review") is None
     assert inputs.get(REVIEW, report) is inputs.get("review", report) is report
@@ -367,6 +369,9 @@ def test_new_major_rejects_an_older_result() -> None:
 
 
 def test_schema_is_declared_on_the_result_class() -> None:
+    with pytest.raises(InvalidPackage, match="requires a Package subclass"):
+        Stage("raw", Record, StageContext)  # type: ignore[type-var]
+
     with pytest.raises(InvalidPackage, match="Missing schema_version"):
 
         class Missing(Package):
@@ -385,8 +390,6 @@ def test_component_has_one_final_stage() -> None:
         Component(primary=Document.stage, final=(REPORT, REVIEW))  # type: ignore[arg-type]  # Intentional invalid endpoint.
     with pytest.raises(InvalidPackage, match="reuse the primary name"):
         Component(primary=Document.stage, final=replace(REPORT, name="source"))
-    with pytest.raises(InvalidPackage, match="typed Package"):
-        Component(primary=Document.stage, final=replace(Document.stage, name="other"))
 
 
 def _read_dependency(env: Sandbox, *, pinned: bool = False) -> Report:
@@ -612,18 +615,8 @@ class Recipe(IdentityRecipe):
 def test_duplicate_and_invalid_providers() -> None:
     with pytest.raises(InvalidPackage, match="Duplicate stage"):
         ReviewRecipe._bind_inputs({REVIEW: "1.0"})
-    with pytest.raises(InvalidPackage, match="returns Record, expected Report"):
+    with pytest.raises(InvalidPackage, match="returns IdentityPackage, expected Report"):
         ReviewRecipe._bind_inputs({replace(REPORT, name="source"): "1.0"})
-    with pytest.raises(InvalidPackage, match="Expected a downstream"):
-        ReviewRecipe._bind_inputs({replace(Document.stage, name="stray"): "1.0"})
-    with pytest.raises(InvalidPackage, match="Expected downstream"):
-
-        class InvalidOwner(StageRecipe):
-            component_results: ClassVar[Mapping[str, Mapping[Stage, str]]] = {
-                "docs": {SOURCE_DOCUMENT: "1.0"}
-            }
-
-        requested_results(InvalidOwner.component_results)
 
 
 def test_checkout_visibility_depends_on_the_result_contract(tmp_path: Path) -> None:

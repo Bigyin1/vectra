@@ -65,8 +65,7 @@ def run_stage(
 
 def _external_roles(context: StageContext, result: StageResult) -> frozenset[str]:
     return (
-        context.stage._reader.external_outputs.intersection(result.outputs)
-        | result.external_outputs
+        context.stage.result.external_outputs.intersection(result.outputs) | result.external_outputs
     )
 
 
@@ -124,8 +123,8 @@ def _publish_stage(context: StageContext, result: StageResult | None) -> Record:
             raise InvalidPackage("Publish with a context created by the stage recipe")
         record = replace(context._inputs)
         graph = context._resolved
-        requirements = tuple(
-            package.ref for package in (*context.upstream.values(), *context.private.values())
+        requirements = tuple(package.ref for package in context.upstream.values()) + tuple(
+            resource.ref for resource in context.private.values()
         )
     if result is None:
         context.stage._validate_declared(record)
@@ -138,7 +137,7 @@ def _publish_stage(context: StageContext, result: StageResult | None) -> Record:
 def _prepare_result(context: StageContext, record: PackageInput, result: StageResult) -> None:
     recipe = context.recipe
     external = _external_roles(context, result)
-    if context.stage._reader._artifacts:
+    if context.stage.result._artifacts:
         roles, files, external_names = _stage_outputs(result.outputs, external)
         payload = {**result.metadata, "outputs": roles}
     else:

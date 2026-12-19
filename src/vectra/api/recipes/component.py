@@ -35,5 +35,3 @@ class Component:
             raise InvalidPackage("Declare a single Stage as final")
         if self.final.name == self.primary.name:
             raise InvalidPackage("A distinct final stage cannot reuse the primary name")
-        if self.final._schema_version() is None:
-            raise InvalidPackage("A downstream final stage requires a typed Package")
