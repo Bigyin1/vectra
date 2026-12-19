@@ -11,6 +11,7 @@ import pytest
 import typer
 from requests.exceptions import ConnectionError as HttpConnectionError
 from typer.testing import CliRunner
+from vectra_rtl.cli import add_slang_command
 
 from tests.helpers import write_rtl_recipe
 from vectra.api.catalog import Catalog
@@ -18,7 +19,7 @@ from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
-from vectra.tools.cli import add_lock_command, add_slang_command
+from vectra.tools.cli import add_lock_command
 
 
 def _lock_app(catalog: Catalog) -> typer.Typer:

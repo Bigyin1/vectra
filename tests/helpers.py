@@ -12,11 +12,8 @@ from tests.fixture_publication import create_lockfile
 from tests.graph_helpers import Graph
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
-from vectra.api.config import VectraConfig
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import JSON, Record, Ref
-
-MANUAL_ORDER = VectraConfig(sort_packages=False)
 
 
 class ProjectTypeId(str, Enum):
@@ -99,7 +96,7 @@ def local_record(
 def rtl_recipe(ref: Ref, fields: str = "") -> str:
     """Write small standalone recipe declarations for inline RTL fixtures."""
     return (
-        "from vectra.api.recipes import RtlRecipe\n"
+        "from vectra_rtl.recipes import RtlRecipe\n"
         "\n"
         "class Recipe(RtlRecipe):\n"
         f"    name = {ref.package_name!r}\n"

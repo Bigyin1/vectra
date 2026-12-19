@@ -7,15 +7,14 @@ from typing import TYPE_CHECKING, TypeVar, overload
 
 from .._internal.conan.client import ConanClient
 from .._internal.conan.registry import require_binary
+from .._internal.packages.graph import Graph as Graph
 from .._internal.packages.lookup import StoredPackage
 from .._internal.packages.references import binary_recipe
 from .errors import InvalidPackage
-from .recipes import ComponentRecipe, PackageRecipe, RtlRecipe, StageRecipe
+from .recipes import ComponentRecipe, PackageRecipe, StageRecipe
 from .records import Record, Ref
 
 if TYPE_CHECKING:
-    from .config import VectraConfig
-    from .rtl import BuildContext
     from .runtime import RecipeContext
 
 ContextT = TypeVar("ContextT", bound="RecipeContext")
@@ -77,8 +76,7 @@ class Catalog:
         recipe: PackageRecipe | Ref,
         *,
         expected: type[ContextT],
-        build_context: BuildContext | None = None,
-        config: VectraConfig | None = None,
+        **options: object,
     ) -> ContextT: ...
 
     @overload
@@ -86,8 +84,8 @@ class Catalog:
         self,
         recipe: PackageRecipe | Ref,
         *,
-        build_context: BuildContext | None = None,
-        config: VectraConfig | None = None,
+        expected: None = None,
+        **options: object,
     ) -> RecipeContext: ...
 
     def context(
@@ -95,29 +93,31 @@ class Catalog:
         recipe: PackageRecipe | Ref,
         *,
         expected: type[RecipeContext] | None = None,
-        build_context: BuildContext | None = None,
-        config: VectraConfig | None = None,
+        **options: object,
     ) -> RecipeContext:
         """Open one tool invocation, optionally checking the flow's context type."""
-        from .config import VectraConfig
-        from .rtl import BuildContext
-        from .runtime import RecipeContext, RtlContext, StageContext
+        from .runtime import RecipeContext, StageContext
 
-        if isinstance(recipe, RtlRecipe):
-            rtl = _context_class(recipe, RtlContext, expected)
-            options = build_context if build_context is not None else BuildContext()
-            return rtl(self, recipe, build_context=options, config=config or VectraConfig())
-        if build_context is not None or config is not None:
-            raise InvalidPackage("build_context and config require a working RTL recipe")
+        if options and not isinstance(recipe, ComponentRecipe):
+            raise InvalidPackage("Context options require a working component recipe")
         if isinstance(recipe, StageRecipe):
             stage = _context_class(recipe, StageContext, expected)
             return stage._from_recipe(self, recipe)
         if isinstance(recipe, (ComponentRecipe, Ref)):
             primary = _context_class(recipe, RecipeContext, expected)
-            if issubclass(primary, (StageContext, RtlContext)):
+            if issubclass(primary, StageContext):
                 raise InvalidPackage(f"Invalid primary context {primary.__name__}")
-            return primary(self, recipe)
+            return primary(self, recipe, **options)
         raise InvalidPackage("Expected a component or stage recipe or a primary reference")
+
+    def resolve(self, project: PackageRecipe | Ref, *, lockfile: Path | None = None) -> Graph:
+        """Resolve a local recipe or a reference once for a set of tool queries."""
+
+        if isinstance(project, Ref):
+            return Graph(self, project, lockfile=lockfile)
+        if lockfile is not None:
+            raise InvalidPackage("A working recipe uses its own lockfile")
+        return project._resolve(self)
 
     def _package(self, ref: Ref) -> StoredPackage:
         return StoredPackage(self, ref)
@@ -141,4 +141,4 @@ def _context_class(
     return cls
 
 
-__all__ = ["Catalog"]
+__all__ = ["Catalog", "Graph"]

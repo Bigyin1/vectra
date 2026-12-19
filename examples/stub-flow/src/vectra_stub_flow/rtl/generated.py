@@ -2,7 +2,9 @@
 
 from pathlib import Path
 
-from vectra.api.runtime import RtlContext, Stage, StageResult
+from vectra_rtl.context import RtlContext
+
+from vectra.api.runtime import Stage, StageResult
 
 from .stages import DesignRtlPackage
 

@@ -17,6 +17,8 @@ from requests import PreparedRequest, Response, Session
 from rich.text import Text
 from typer import Typer
 from typer.testing import CliRunner
+from vectra_rtl import RtlMetadata, RtlPackage, source_list
+from vectra_rtl.context import RtlContext
 
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_git import (
@@ -39,8 +41,6 @@ from vectra._internal.stages.selection import StagePlan
 from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.records import Record, Ref
-from vectra.api.rtl import RtlMetadata, RtlPackage
-from vectra.api.runtime import RtlContext
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -409,7 +409,13 @@ def test_rtl_cli_names_the_failed_checkout_in_a_batch(
         return publish(
             catalog,
             FIXTURE_RECIPE,
-            PackageInput(Ref(f"{name}/1.0"), source=root, component_kind="soft-ip"),
+            PackageInput(
+                Ref(f"{name}/1.0"),
+                source=root,
+                primary=True,
+                schema_version="1.0",
+                payload={"rtl_kind": "soft-ip"},
+            ),
         )
 
     dependency("demo.good")
@@ -1000,11 +1006,15 @@ def _check_component_lock(reader: Catalog, projects: Path, rtl_ref: Ref) -> None
     locked = {Ref(reference.partition("%")[0]) for reference in lockfile["requires"]}
     context = reader.context(rtl_ref)
     (technology,) = context.components.all(packages.TechnologyLibrary)
+    assert not isinstance(technology, RtlPackage)
+    assert technology not in context.components.all(RtlPackage)
     assert technology.ref == reader.info(_TECHLIB).ref
     assert technology.ref in locked
     assert technology.liberty.name == "techlib.lib"
+    assert technology is context.components["techlib"].result("technology")
     assert tuple(
-        path.name for path in technology.sources(reader, "demo_inverter", target="synth").files
+        path.name
+        for path in source_list(reader, technology.ref, "demo_inverter", target="synth").files
     ) == ("stdcells.sv",)
 
     memories = context.components.all(packages.CompiledMemoryPackage)
@@ -1131,12 +1141,12 @@ class Recipe(TechnologyLibraryRecipe):
     }
     library = import_module("vectra_stub_flow.packages").TechnologyLibrary(record)
     if shared_storage:
-        assert library.sources(reader, "cells", target="synth").files == (
+        assert source_list(reader, library.ref, "cells", target="synth").files == (
             gds.parent / "cells.sv",
             gds.parent / "a_support.sv",
         )
     else:
-        assert library.sources(reader, "cells", target="synth").files == (
+        assert source_list(reader, library.ref, "cells", target="synth").files == (
             record.files["rtl/cells.sv"],
         )
     assert library.liberty.read_text() == "timing.lib"
@@ -1845,7 +1855,7 @@ def test_direct_synthesis_chooses_rtl_without_pinning_dft(
     tmp_path: Path,
     repositories: tuple[str, ...],
 ) -> None:
-    from vectra.api.recipes import RtlRecipe
+    from vectra_rtl.recipes import RtlRecipe
 
     env = Sandbox(conan_server, tmp_path / "direct")
     projects = env.load_projects(_EXAMPLE / "projects", repositories=repositories)
@@ -1948,6 +1958,8 @@ def _check_rtl_dependency_cache(context: RtlContext, rtl: Path) -> None:
     relative = rtl.relative_to(git_root(rtl))
     with trace_operations() as trace:
         (cpu,) = context.components.all(RtlPackage)
+        rtl_stage = import_module("vectra_stub_flow").HardMacro.RTL
+        assert context.components["demo-cpu"].result(rtl_stage) is cpu
         assert cpu.source and (cpu.source / relative / "cpu.sv").is_file()
         assert context.components.all(RtlPackage) == (cpu,)
         assert not context._selected_stages
@@ -2042,7 +2054,8 @@ def test_scan_metadata_is_a_producer_contract() -> None:
 @pytest.mark.conan_remote
 @pytest.mark.usefixtures("stub_clis")
 def test_generated_primary_only_runs_explicitly(catalog: Catalog, tmp_path: Path) -> None:
-    from vectra.api.rtl import source_list
+    from vectra_rtl import source_list
+
     from vectra.api.runtime import StageResult, run_stage
 
     path = tmp_path / "conanfile.py"
@@ -2077,7 +2090,7 @@ def _check_explicit_results(apps: dict[str, Typer], sandbox: Sandbox, home: Path
     """Resolve each requested stage independently for the same primary."""
     from dataclasses import replace
 
-    from vectra.api.recipes import RtlRecipe
+    from vectra_rtl.recipes import RtlRecipe
 
     _publish_direct_route(apps, home, sandbox.projects / "cpu")
     path = write_rtl_recipe(

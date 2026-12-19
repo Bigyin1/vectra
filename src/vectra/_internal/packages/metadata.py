@@ -25,7 +25,6 @@ class PackageMetadata(BaseModel):
     files: tuple[str, ...] = ()
     external_files: Mapping[str, Path] = {}
     primary: StrictBool = False
-    component_kind: str | None = None
     primary_ref: str | None = None
     component: str | None = None
     stage: str | None = None
@@ -51,6 +50,8 @@ class PackageMetadata(BaseModel):
                 raise InvalidPackage(f"{ref} belongs to {self.component}, got upstream {primary}")
         if self.stage is not None or self.component is not None:
             self._validate_stage(ref)
+        elif self.schema_version is not None:
+            result_schema(self.schema_version, ref)
         self._validate_external_files()
 
     def _validate_external_files(self) -> None:
@@ -75,7 +76,7 @@ def result_schema(value: object, owner: object) -> str:
     """Require an explicit major.minor string, including the minor zero."""
     if value is None:
         raise InvalidPackage(
-            f"Missing schema_version for {owner}. Declare it and publish a new stage release."
+            f"Missing schema_version for {owner}. Declare it and publish a new release."
         )
     if not isinstance(value, str) or not re.fullmatch(
         r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", value

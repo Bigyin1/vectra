@@ -9,23 +9,21 @@ import typer
 import yaml  # type: ignore[import-untyped]
 from rich.text import Text
 from typer.testing import CliRunner
+from vectra_rtl import BuildContext, source_list
+from vectra_rtl.cli import ConfigOption, add_slang_command, vectra_config
+from vectra_rtl.config import RtlConfig
+from vectra_rtl.context import RtlContext
+from vectra_rtl.slang import run_slang
 
 from tests.fixture_git import write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
+from tests.operation_trace import trace_operations
 from tests.rtl_corpus.projects import materialize
 from vectra.api.catalog import Catalog
-from vectra.api.config import VectraConfig
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
-from vectra.api.rtl import BuildContext, source_list
-from vectra.api.slang import run_slang
 from vectra.testing.configuration import configured_home
-from vectra.tools.cli import (
-    ConfigOption,
-    LogFileOption,
-    add_slang_command,
-    vectra_config,
-)
+from vectra.tools.cli import LogFileOption
 
 
 @pytest.mark.parametrize("scale", ["1ps/1ns", "2ns/1ps", "bogus"])
@@ -33,7 +31,7 @@ def test_invalid_timescale_names_the_config_setting(tmp_path: Path, scale: str) 
     path = tmp_path / "vectra.yaml"
     path.write_text(f"slang: {{timescale: {scale}}}\n")
     with pytest.raises(InvalidPackage, match="timescale"):
-        VectraConfig.load(path)
+        RtlConfig.load(path)
 
 
 def test_slang_can_require_explicit_timescales(tmp_path: Path) -> None:
@@ -186,7 +184,7 @@ def test_flow_log_file_keeps_package_warnings_visible_without_handlers(
     logger = logging.getLogger("vectra")
     monkeypatch.setattr(logger, "propagate", False)
     monkeypatch.setattr(logger, "handlers", [])
-    source_list(catalog, recipe, config=VectraConfig(log_file=log))
+    source_list(catalog, recipe, config=RtlConfig(log_file=log))
     assert "changes active syntax" in capsys.readouterr().err
     assert "changes active syntax" in log.read_text()
     assert not logger.handlers
@@ -342,7 +340,7 @@ def test_compilation_mode_survives_package_moves(tmp_path: Path) -> None:
     assert "missing_cell" in str(run_slang(shared).diagnostics)
     settings = tmp_path / "vectra.yaml"
     settings.write_text("single_unit: false\nsort_packages: true\n")
-    separate = source_list(catalog, recipe, config=VectraConfig.load(settings))
+    separate = source_list(catalog, recipe, config=RtlConfig.load(settings))
     assert not separate.single_unit
     assert [file.name for file in separate.files] == ["words.sv", "defs.sv", "top.sv", "unused.sv"]
     assert not run_slang(separate).diagnostics
@@ -496,7 +494,7 @@ def test_slang_settings_and_cli_report_are_independent_of_source_generation(tmp_
     )
     (tmp_path / "vectra.yaml").write_text(settings)
 
-    config = VectraConfig.load(tmp_path / "vectra.yaml")
+    config = RtlConfig.load(tmp_path / "vectra.yaml")
     normal = source_list(catalog, recipe)
     assert [issue.code for issue in run_slang(normal).issues] == ["UnknownModule"]
     inputs = source_list(catalog, recipe, config=config)
@@ -522,7 +520,7 @@ def test_slang_args_cannot_replace_the_selected_inputs(tmp_path: Path, flag: str
     cfg = tmp_path / "vectra.yaml"
     cfg.write_text(f"slang: {{args: ['{flag}']}}\n")
     with pytest.raises(InvalidPackage, match="Unsupported Slang option"):
-        VectraConfig.load(cfg)
+        RtlConfig.load(cfg)
 
 
 @pytest.mark.parametrize("sort_packages", [False, True])
@@ -544,7 +542,7 @@ def test_vcs_compatibility_applies_to_top_selection_and_check(
     )
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
-    manual = VectraConfig(tool_cwd=None, sort_packages=sort_packages)
+    manual = RtlConfig(tool_cwd=None, sort_packages=sort_packages)
     assert not manual.slang.compat_vcs
     with pytest.raises(InvalidPackage, match="No RTL declarations for 'tb_fifo'"):
         source_list(catalog, recipe, target="sim", config=manual)
@@ -567,7 +565,7 @@ def test_invalid_compat_vcs_configuration(tmp_path: Path, options: str) -> None:
     cfg = tmp_path / "vectra.yaml"
     cfg.write_text(f"slang: {{{options}}}\n")
     with pytest.raises(InvalidPackage, match="compat_vcs"):
-        VectraConfig.load(cfg)
+        RtlConfig.load(cfg)
 
 
 def test_vcs_include_order_also_applies_to_omitted_models(tmp_path: Path) -> None:
@@ -612,3 +610,35 @@ def test_slang_exit_code_and_report_follow_driver_severity(tmp_path: Path) -> No
     unit = yaml.safe_load(report.read_text())
     assert unit["status"] == "passed"
     assert [issue["code"] for issue in unit["design_warnings"]] == ["IndexOOB"]
+
+
+class CustomRtlContext(RtlContext):
+    pass
+
+
+@pytest.mark.conan_remote
+def test_context_uses_flow_type_and_tool_options(catalog: Catalog, tmp_path: Path) -> None:
+    path = tmp_path / "conanfile.py"
+    path.write_text("""from tests.test_vectra_config import CustomRtlContext
+from vectra_rtl.recipes import RtlRecipe
+from vectra_rtl import RtlPackage
+from vectra.api.runtime import Stage
+
+class Recipe(RtlRecipe):
+    name = "cpu"
+    version = "1.0"
+    primary_stage = Stage("rtl", RtlPackage, CustomRtlContext)
+""")
+    recipe = catalog.read_recipe(path)
+    options = BuildContext(vendor="example")
+    config = RtlConfig(sort_packages=False)
+    with trace_operations() as trace:
+        context = catalog.context(recipe, expected=RtlContext, build_context=options, config=config)
+        assert isinstance(context, CustomRtlContext)
+        assert context.primary is recipe
+        assert context.build_context is options
+        assert context.config is config
+        assert isinstance(catalog.context(recipe), CustomRtlContext)
+        with pytest.raises(InvalidPackage, match="working component recipe"):
+            catalog.context(Ref("cpu/1.0"), build_context=options)
+    assert not trace.commands

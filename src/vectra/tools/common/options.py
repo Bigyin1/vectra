@@ -70,14 +70,16 @@ LogLevelOption = Annotated[
 ]
 
 
-def _load_vectra_config(ctx: typer.Context, path: Path | None) -> Path | None:
+def load_config_option(
+    ctx: typer.Context, path: Path | None, model: type[VectraConfig]
+) -> Path | None:
     if ctx.resilient_parsing:
         return path
     selected = Path(CONFIG_FILENAME) if path is None else path
     if path is None and not selected.exists():
         return None
     try:
-        config = VectraConfig.load(selected)
+        config = model.load(selected)
     except InvalidPackage as error:
         raise typer.BadParameter(str(error), param_hint="--config") from error
     if _LOG_FILE_KEY not in ctx.meta and config.log_file is not None:
@@ -87,6 +89,10 @@ def _load_vectra_config(ctx: typer.Context, path: Path | None) -> Path | None:
     if _LOG_LEVEL_KEY not in ctx.meta:
         ctx.with_resource(_vectra_log_level(config.log_level or LogLevel.WARNING))
     return path
+
+
+def _load_vectra_config(ctx: typer.Context, path: Path | None) -> Path | None:
+    return load_config_option(ctx, path, VectraConfig)
 
 
 ConfigOption = Annotated[

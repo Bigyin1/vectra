@@ -66,7 +66,7 @@ Keep the Conan profile or the recipe defaults that select component options
 with the flow configuration. The Conan lockfile pins recipe revisions.
 
 ```python
-from vectra.api.rtl import BuildContext, source_list
+from vectra_rtl import BuildContext, source_list
 
 context = BuildContext(eda_vendor="cadence", simulation_mode="gate")
 sources = source_list(catalog, recipe, target="verif", context=context)

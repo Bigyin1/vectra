@@ -12,7 +12,6 @@ from ...api.errors import CatalogError, InvalidPackage
 from ...api.records import Record, Ref
 from ..conan.client import ConanClient
 from ..conan.types import NativePackage
-from ..rtl.model import rtl_kind
 from .metadata import PackageMetadata, validate_artifact_name
 from .references import from_conan_reference
 from .repository import Repository
@@ -66,8 +65,6 @@ class StoredRecipe:
         if any(name in value for name in ("source", "source_path", "scm")):
             raise ValueError("Git source must be stored in Conan SCM metadata")
         metadata = PackageMetadata.model_validate(value)
-        if metadata.component_kind is not None:
-            rtl_kind(metadata.component_kind)
         for name in metadata.files:
             validate_artifact_name(name)
         return Record(

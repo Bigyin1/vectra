@@ -14,7 +14,7 @@ from ..._internal.stages.selection import StagePlan
 from ...api.catalog import Catalog
 from ...api.errors import InvalidPackage
 from ...api.recipes import ComponentRecipe
-from ..common.context import catalog_for_context, command_errors, read_rtl_recipe
+from ..common.context import catalog_for_context, command_errors
 from ..common.options import RecipeOption
 
 
@@ -54,14 +54,17 @@ def _branches(
             nodes[binary] = parent.add(Text(label + mark))
 
 
-def _rtl_recipe(_ctx: typer.Context, catalog: Catalog, path: Path) -> ComponentRecipe:
-    return read_rtl_recipe(catalog, path)
+def _component_recipe(_ctx: typer.Context, catalog: Catalog, path: Path) -> ComponentRecipe:
+    recipe = catalog.read_recipe(path)
+    if not isinstance(recipe, ComponentRecipe):
+        raise InvalidPackage(f"{path} must inherit from ComponentRecipe")
+    return recipe
 
 
 def add_stage_commands(
     app: typer.Typer,
     *,
-    recipe_factory: Callable[[typer.Context, Catalog, Path], ComponentRecipe] = _rtl_recipe,
+    recipe_factory: Callable[[typer.Context, Catalog, Path], ComponentRecipe] = _component_recipe,
     catalog_factory: Callable[[typer.Context], Catalog] = catalog_for_context,
 ) -> None:
     """Register stage-lock and stages for a flow-defined primary recipe."""

@@ -2,8 +2,10 @@
 
 from abc import ABC, abstractmethod
 
-from vectra.api.rtl import RtlPackage, RtlTarget, SourceList
-from vectra.api.runtime import RtlContext, Stage, StageContext
+from vectra_rtl import RtlPackage, RtlTarget, SourceList
+from vectra_rtl.context import RtlContext, primary_sources
+
+from vectra.api.runtime import Stage, StageContext
 
 
 class SynthesizableRtl(ABC):
@@ -18,7 +20,7 @@ class SynthesizableRtl(ABC):
 
 class DesignRtlPackage(RtlPackage, SynthesizableRtl):
     def synthesis_sources(self, context: StageContext) -> SourceList:
-        return context.primary_sources(target=RtlTarget.SYNTH, exclude_macros=True)
+        return primary_sources(context, target=RtlTarget.SYNTH, exclude_macros=True)
 
 
 RTL = Stage(name="rtl", context=RtlContext, result=DesignRtlPackage)

@@ -13,14 +13,16 @@ use each other. The diagrams use selected classes from the stub flow.
 
 The [Vectra recipe hierarchy](../flow-design.md#choose-a-recipe) gives
 the flow separate bases for a component and its stages. The stub flow
-extends `RtlRecipe` for components that supply HDL, including memories and
-technology libraries. Its DFT and backend recipes share `ToolRecipe`.
+uses `RtlRecipe` for design RTL and compiled memories. A technology library
+uses `RtlModelsRecipe` to contribute models to RTL tools. Its DFT and backend recipes share `ToolRecipe`.
 
 ```mermaid
 classDiagram
     direction LR
     RtlRecipe <|-- PrimaryRecipe
-    RtlRecipe <|-- PhysicalComponentRecipe
+    RtlModelsRecipe <|-- RtlRecipe
+    RtlModelsRecipe <|-- PhysicalComponentRecipe
+    RtlRecipe <|-- CompiledMemoryRecipe
     PhysicalComponentRecipe <|-- CompiledMemoryRecipe
     PhysicalComponentRecipe <|-- TechnologyLibraryRecipe
     StageRecipe <|-- ToolRecipe
@@ -39,7 +41,7 @@ declares which inputs the PnR stage accepts. The project selects their versions.
 
 [`RecipeContext`](../../src/vectra/api/runtime/context.py) provides access to
 other components through the [`components` mapping](../api/runtime.md#recipecontext).
-[`RtlContext`](../../src/vectra/api/runtime/rtl.py) prepares RTL tool inputs.
+[`RtlContext`](../../addons/rtl/src/vectra_rtl/context.py) prepares RTL tool inputs.
 [`StageContext`](../../src/vectra/api/runtime/stage.py) also resolves
 earlier stages of the current component.
 
@@ -73,7 +75,7 @@ directly, as in the [minimal stage example](stages.md#define-the-recipe-and-tool
 
 ## Package wrappers
 
-Both [`RtlPackage`](../../src/vectra/api/rtl/package.py) and
+Both [`RtlPackage`](../../addons/rtl/src/vectra_rtl/packages.py) and
 [`StagePackage`](../../src/vectra/api/runtime/outputs.py) wrap a
 [`Record`](../../src/vectra/api/records.py) from the catalog.
 The stub flow specializes each wrapper according to where the files come from.
@@ -81,9 +83,13 @@ The stub flow specializes each wrapper according to where the files come from.
 ```mermaid
 classDiagram
     direction LR
-    RtlPackage --> Record : wraps
-    StagePackage --> Record : wraps
-    RtlPackage <|-- _PhysicalPackage
+    Package --> Record : wraps
+    Package <|-- RtlPackage
+    Package <|-- StagePackage
+    PhysicalLayout <|.. CompiledMemoryPackage
+    PhysicalLayout <|.. BackendResultPackage
+    Package <|-- _PhysicalPackage
+    RtlPackage <|-- CompiledMemoryPackage
     _PhysicalPackage <|-- TechnologyLibrary
     _PhysicalPackage <|-- CompiledMemoryPackage
     StagePackage <|-- NetlistPackage
@@ -135,8 +141,8 @@ classDiagram
     Catalog ..> RecipeContext : context()
     RecipeContext --> Components : components
     Components --> Component : by package name
-    Components ..> StagePackage : all()
-    Component ..> StagePackage : result()
+    Components ..> Package : all()
+    Component ..> Package : result()
     StageContext --|> RecipeContext
     StageContext ..> Record : publish()
 ```

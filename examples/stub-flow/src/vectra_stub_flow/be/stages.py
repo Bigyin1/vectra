@@ -24,7 +24,8 @@ class SynthesisContext(StubContext):
 
 
 def synthesize(ctx: SynthesisContext, directory: Path) -> StageResult:
-    rtl = ctx.upstream.one(SynthesizableRtl)
+    # The abstract input contract is used only for an isinstance check.
+    rtl = ctx.upstream.one(SynthesizableRtl)  # type: ignore[type-abstract]
     sources = rtl.synthesis_sources(ctx)
     outputs = ctx.write_outputs(
         {BackendOutput.NETLIST: directory / "synthesis" / "netlist.v"},

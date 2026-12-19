@@ -1,4 +1,4 @@
-from vectra.api.recipes import RtlRecipe
+from vectra_rtl.recipes import RtlRecipe
 
 
 class Recipe(RtlRecipe):

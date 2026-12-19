@@ -2,24 +2,41 @@
 
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
-from typing import ClassVar
+
+from vectra_rtl import RtlPackage
 
 from vectra.api.errors import InvalidPackage
-from vectra.api.records import Record
-from vectra.api.rtl import RtlPackage
+from vectra.api.records import Record, Ref
+from vectra.api.runtime import Package
 
 
-class _PhysicalPackage(RtlPackage):
-    """Use a component's RTL model and physical views through the same object."""
+class PhysicalLayout(ABC):
+    """Physical views shared by compiled memories and implementation results."""
 
-    kind: ClassVar[str]
+    @property
+    @abstractmethod
+    def ref(self) -> Ref: ...
 
-    def __init__(self, record: Record) -> None:
-        super().__init__(record)
-        if self.component_kind != self.kind:
-            raise InvalidPackage(f"{record.ref} is not a {self.kind} component")
+    @property
+    @abstractmethod
+    def liberty(self) -> Path: ...
+
+    @property
+    @abstractmethod
+    def lef(self) -> Path: ...
+
+    @property
+    @abstractmethod
+    def gds(self) -> Path: ...
+
+
+class _PhysicalPackage(Package):
+    """Read physical views published in a package or linked from shared storage."""
+
+    with_sources = False
 
     @property
     def liberty(self) -> Path:
@@ -44,13 +61,16 @@ class _PhysicalPackage(RtlPackage):
 class TechnologyLibrary(_PhysicalPackage):
     """Technology data consumed explicitly by tool stages."""
 
-    kind = "techlib"
+    schema_version = "1.0"
 
 
-class CompiledMemoryPackage(_PhysicalPackage):
+class CompiledMemoryPackage(_PhysicalPackage, RtlPackage, PhysicalLayout):
     """One compiled memory configuration with its own physical views."""
 
-    kind = "compiled-memory"
+    def __init__(self, record: Record) -> None:
+        super().__init__(record)
+        if self.component_kind != "compiled-memory":
+            raise InvalidPackage(f"{record.ref} is not a compiled-memory component")
 
 
 @dataclass(frozen=True)

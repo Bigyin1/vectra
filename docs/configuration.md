@@ -52,7 +52,7 @@ my_flow:
   simulator: xcelium
 ```
 
-Read these fields through `config.model_extra` after `VectraConfig.load(path)`
+Read these fields through `config.model_extra` after `vectra_rtl.config.RtlConfig.load(path)`
 or `vectra_config(ctx)`. The flow validates its own settings. Vectra still
 rejects unknown fields inside `diagnostics` and `slang`.
 A misspelled top-level key is treated as a flow setting.

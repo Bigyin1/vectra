@@ -5,6 +5,8 @@ from unittest.mock import patch
 
 import pytest
 import yaml  # type: ignore[import-untyped]
+from vectra_rtl import RtlMetadata, RtlPackage, source_list
+from vectra_rtl.recipes import RtlRecipe
 
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_git import git_repository, git_upstream
@@ -15,15 +17,13 @@ from tests.sandbox import Sandbox
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage
-from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
-from vectra.api.rtl import RtlMetadata, RtlPackage, source_list
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
 _RTL = """\
-from vectra.api.recipes import RtlRecipe
+from vectra_rtl.recipes import RtlRecipe
 
 
 class Design(RtlRecipe):

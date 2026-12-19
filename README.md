@@ -13,6 +13,11 @@ example, Vectra supplies the RTL sources and libraries for synthesis. Your
 flow chooses the synthesis tool, applies constraints, runs the tool and
 identifies the resulting netlist for Vectra to publish.
 
+The core package, `vectra`, provides recipes, dependency resolution and stage
+execution. The optional [`vectra-rtl` add-on](addons/rtl/README.md) provides
+RTL packages, source lists and Slang checks. Flows that only exchange other
+artifacts can install the core on its own.
+
 The same flow can use published dependencies in CI and local Git checkouts
 during development, whether the recipes live in one repository or several.
 
@@ -129,7 +134,7 @@ inherit these dependencies. The controller's RTL package identifies the
 entire component, including its later results.
 
 ```python
-from vectra.api.recipes import RtlRecipe
+from vectra_rtl.recipes import RtlRecipe
 
 
 class System(RtlRecipe):

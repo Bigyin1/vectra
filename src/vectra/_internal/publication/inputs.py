@@ -25,7 +25,6 @@ class PackageInput:
     source: Path | None = None
     files: dict[str, Path] = field(default_factory=dict)
     external_names: frozenset[str] = frozenset()
-    component_kind: str | None = None
     primary_ref: Ref | None = None
     primary: bool = False
     component: str | None = None
@@ -49,7 +48,6 @@ class PackageInput:
             files=tuple(sorted(self._packaged_files)),
             external_files={name: self.files[name] for name in self.external_names},
             primary=self.primary,
-            component_kind=self.component_kind,
             primary_ref=str(self.primary_ref) if self.primary_ref else None,
             stage=self.stage,
             component=self.component,

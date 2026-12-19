@@ -2,7 +2,8 @@
 
 from pathlib import Path
 
-from vectra.api.rtl import RtlTarget, SourceList
+from vectra_rtl import RtlTarget, SourceList
+
 from vectra.api.runtime import StageContext, StagePackage
 
 from ..rtl.stages import SynthesizableRtl

@@ -10,7 +10,7 @@ from ..._internal.conan.lockfile import validate_release_lockfile
 from ..._internal.packages.graph import Graph
 from ..._internal.publication.dependencies import pin_dependencies, upstream_history
 from ..._internal.publication.hooks import ConanHooks
-from ..._internal.publication.inputs import PackageInput
+from ..._internal.publication.inputs import PackageInput as PackageInput
 from ..._internal.publication.release import publish
 from ..errors import InvalidPackage
 from ..records import JSON, Record, Ref

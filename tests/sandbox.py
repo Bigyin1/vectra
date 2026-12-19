@@ -52,7 +52,14 @@ class Sandbox(TestEnvironment):
             git_upstream(source, directory / "upstream.git")
         paths = write_files(directory / "artifacts", files or {})
         kind = "soft-ip" if sources and "sources.yaml" in sources else None
-        return PackageInput(ref, source=source, files=paths, component_kind=kind)
+        return PackageInput(
+            ref,
+            source=source,
+            files=paths,
+            primary=kind is not None,
+            payload={"rtl_kind": kind} if kind else None,
+            schema_version="1.0" if kind else None,
+        )
 
     def ref(
         self,

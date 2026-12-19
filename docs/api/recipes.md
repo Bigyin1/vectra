@@ -61,11 +61,24 @@ use absolute paths on shared storage. This operation is for a primary or
 standalone package. For downstream stages use [StageContext.publish](runtime.md#stagecontext)
 or [run_stage](runtime.md#run_stage). The context records the exact inputs used.
 
+## RtlModelsRecipe
+
+Use `vectra_rtl.recipes.RtlModelsRecipe` for a component that contributes
+models alongside other artifacts. Declare a primary stage with its own
+`Package` subclass. With `track_sources = False`, publish model files under
+`rtl/` or supply `rtl/sources.yaml`. For models in Git set `track_sources = True`
+and keep `sources.yaml` alongside the recipe. A technology library is
+[one example](../advanced/component-inputs.md#using-technology-and-sram-packages-in-a-stage).
+
 ## RtlRecipe
+
+Import `RtlRecipe` from `vectra_rtl.recipes`. It supplies a default
+`Stage("rtl", RtlPackage, RtlContext)`. Override `primary_stage` to use a
+specialized result type or context.
 
 This primary tracks Git sources by default. Its RTL-specific `component_kind`
 defaults to `"soft-ip"`. Use `"hard-macro"` or `"compiled-memory"` for a
-macro with one fixed design top, or `"techlib"` for technology models.
+macro with one fixed design top.
 A generic `ComponentRecipe` needs no RTL classification.
 
 Override

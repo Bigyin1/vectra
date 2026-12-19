@@ -8,21 +8,26 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
-
-from vectra import timed
-from vectra.api.rtl import BuildContext
-from vectra.api.rtl import RtlTarget as TargetName
-from vectra.tools.cli import (
+from vectra_rtl import BuildContext
+from vectra_rtl import RtlTarget as TargetName
+from vectra_rtl.cli import (
     ConfigOption,
-    LogFileOption,
-    LogLevelOption,
-    RecipeOption,
     RtlTarget,
     add_init_rtl_project_command,
     add_slang_command,
-    add_stage_commands,
     rtl_command,
     rtl_top_argument,
+)
+from vectra_rtl.recipes import RtlModelsRecipe
+
+from vectra import timed
+from vectra.api.errors import InvalidPackage
+from vectra.tools.cli import (
+    LogFileOption,
+    LogLevelOption,
+    RecipeOption,
+    add_stage_commands,
+    recipe_command,
 )
 
 from ..common.cli import RecipePath, configure_team, team_app
@@ -73,11 +78,10 @@ add_slang_command(app, context_factory=_build_context)
 @app.command()
 def publish(ctx: typer.Context, path: RecipePath = _ROOT_RECIPE) -> None:
     """Publish the RTL, technology library or compiled memory recipe."""
-    with (
-        rtl_command(ctx, path, build_context=_build_context(ctx)) as context,
-        timed("Publishing component package"),
-    ):
-        result = context.publish()
+    with recipe_command(ctx, path) as (catalog, recipe), timed("Publishing component package"):
+        if not isinstance(recipe, RtlModelsRecipe):
+            raise InvalidPackage(f"{path} must declare a component with RTL inputs")
+        result = recipe.publish(catalog)
         typer.echo(json.dumps(result.to_dict()))
 
 

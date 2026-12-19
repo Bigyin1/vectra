@@ -13,16 +13,17 @@ from typing import cast
 
 import pytest
 import yaml  # type: ignore[import-untyped]
+from vectra_rtl import SourceList, source_list
+from vectra_rtl.config import RtlConfig
+from vectra_rtl.recipes import RtlRecipe
+from vectra_rtl.slang import run_slang, sort_packages
 
 from tests.fixture_git import git_repository, git_upstream
-from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
+from tests.helpers import locked_recipe, write_rtl_recipe
+from tests.rtl_helpers import MANUAL_ORDER
 from vectra.api.catalog import Catalog
-from vectra.api.config import VectraConfig
 from vectra.api.errors import InvalidPackage
-from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
-from vectra.api.rtl import SourceList, source_list
-from vectra.api.slang import run_slang, sort_packages
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
@@ -169,7 +170,7 @@ def test_veer_eh1_single_unit_rtl_corpus(rtl_corpus: Path, verilator: str, tmp_p
 
     assert inputs.files[0] == config / "common_defines.vh"
     assert project / "design/include/veer_types.sv" in inputs.package_files
-    for settings in (MANUAL_ORDER, VectraConfig()):
+    for settings in (MANUAL_ORDER, RtlConfig()):
         assert source_list(catalog, recipe, target="sim", config=settings) == inputs
 
     ordered = sort_packages(inputs)

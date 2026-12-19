@@ -2,7 +2,7 @@
 
 [Flow development](README.md) · [Command reference](../cli.md) · [Python helpers](../api/tools.md#cli-registration)
 
-Install `vectra[cli]` in the flow environment. Register only the commands
+Install `vectra-rtl[cli]` in the flow environment. Register only the commands
 your flow uses. This example includes an initialization hook, a simulation
 mode and commands for a multi-stage project.
 
@@ -16,18 +16,20 @@ from pathlib import Path
 import typer
 
 from vectra.api.catalog import Catalog
-from vectra.api.rtl import BuildContext
+from vectra_rtl import BuildContext
 from vectra.tools.cli import (
-    ConfigOption,
     LogFileOption,
     LogLevelOption,
-    RtlInitContext,
-    add_slang_command,
     add_stage_commands,
-    add_init_rtl_project_command,
     add_lock_command,
     add_tree_command,
     create_workspace_app,
+)
+from vectra_rtl.cli import (
+    ConfigOption,
+    RtlInitContext,
+    add_slang_command,
+    add_init_rtl_project_command,
 )
 
 app = typer.Typer(no_args_is_help=True)
@@ -99,15 +101,15 @@ The flow's Typer options define choices and defaults. Here Typer exposes
 `--simulation-mode rtl|gate` as a group option. The context factory supplies
 the same value to `slang` and its top completion. In your own
 commands, pass that context and `config=vectra_config(ctx)` to `source_list`.
-Both `ConfigOption` and `vectra_config` are available in `vectra.tools.cli`. Use
+Both `ConfigOption` and `vectra_config` are available in `vectra_rtl.cli`. Use
 `Annotated[str | None, rtl_top_argument(build_context)]` for context-aware
 completion, or use `RtlTop` for the empty context.
 
-Use `RecipeOption` and `RtlTarget` from `vectra.tools.cli` to share these
+Use `RecipeOption` from `vectra.tools.cli` and `RtlTarget` from `vectra_rtl.cli` to share these
 options in your commands. Create flow loggers with `vectra.get_logger(__name__)`
 to use the same CLI log level. The flow defines tool calls such as `lint` and `simulate`.
 
-Register `add_stage_commands(app)` to use the RTL primary's stage plan.
+Register `add_stage_commands(app)` to use a component primary's stage plan.
 For another component type, pass `recipe_factory=` with a function that
 takes the Typer context, catalog and recipe path and returns a `ComponentRecipe`.
 
@@ -117,7 +119,8 @@ Use `rtl_command` to share catalog selection, configuration and error handling
 with built-in commands. The example uses the `build_context` function above.
 
 ```python
-from vectra.tools.cli import RecipeOption, RtlTarget, rtl_command
+from vectra.tools.cli import RecipeOption
+from vectra_rtl.cli import RtlTarget, rtl_command
 
 
 @app.command()

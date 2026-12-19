@@ -104,9 +104,7 @@ class Record:
     @property
     def is_primary(self) -> bool:
         """Only primary packages may publish a new revision of a component version."""
-        return self._metadata.primary or (
-            self._metadata.component_kind is not None and self.stage is None
-        )
+        return self._metadata.primary
 
     @property
     def file_names(self) -> tuple[str, ...]:

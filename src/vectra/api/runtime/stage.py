@@ -16,10 +16,9 @@ from ..._internal.publication.dependencies import upstream_history
 from ..._internal.publication.inputs import PackageInput
 from ..._internal.stages import StagePins
 from ..errors import InvalidPackage
+from ..package import Package
 from ..recipes import StageRecipe
 from ..records import JSON, Record, Ref
-from ..rtl import BuildContext, RtlPackage, SourceList
-from ..rtl.sources import _prepared_sources
 from .context import RecipeContext
 from .definition import InputPackage, Stage
 from .outputs import StagePackage
@@ -83,7 +82,7 @@ class StageContext(RecipeContext):
     @cached_property
     def _graph(self) -> Graph:
         if self._run is None:
-            return Graph(self.catalog, self.primary_ref, lockfile=self.lockfile)
+            return self.catalog.resolve(self.primary_ref, lockfile=self.lockfile)
         return self._run.graph.for_component(self.primary_ref)
 
     @property
@@ -128,20 +127,6 @@ class StageContext(RecipeContext):
     def _inherited_stages(self) -> Mapping[str, StagePins]:
         return self._run.record.selected_stages if self._run else {}
 
-    def primary_sources(self, *, target: str, exclude_macros: bool = False) -> SourceList:
-        """Read a direct RTL input using the same graph as its physical dependencies."""
-        rtl = self.upstream.one(RtlPackage)
-        return _prepared_sources(
-            self.catalog,
-            rtl.ref,
-            None,
-            target,
-            context=BuildContext(),
-            config=None,
-            exclude_macros=exclude_macros,
-            graph=self._graph,
-        )
-
     def input_metadata(self) -> dict[str, JSON]:
         """Optional flow-specific information for inspecting inputs without running the stage."""
         return {}
@@ -155,6 +140,6 @@ def _wrap(parent: Stage, record: Record, consumer: Stage) -> InputPackage:
         return package
     if not record.is_primary:
         raise InvalidPackage(f"Expected primary input for {parent.name}, got {record.ref}")
-    if issubclass(parent.result, RtlPackage):
+    if issubclass(parent.result, Package):
         return parent.result(record)
     return record

@@ -8,9 +8,8 @@ from functools import cached_property
 from vectra.api.records import JSON
 from vectra.api.runtime import RecipeContext, StagePackage
 
-from ..be.packages import BackendResultPackage, MacroLayout
 from ..common.reports import input_summary
-from .packages import CompiledMemoryPackage, PhysicalFiles, TechnologyLibrary
+from .packages import PhysicalFiles, PhysicalLayout, TechnologyLibrary
 
 
 @dataclass(frozen=True)
@@ -20,9 +19,10 @@ class PhysicalInputs:
     context: RecipeContext
 
     @cached_property
-    def macros(self) -> tuple[MacroLayout, ...]:
+    def macros(self) -> tuple[PhysicalLayout, ...]:
         """Lint can request only these layouts without loading the technology views."""
-        return self.context.components.all(BackendResultPackage, CompiledMemoryPackage)
+        # This query matches existing packages and never instantiates the abstract layout.
+        return self.context.components.all(PhysicalLayout)  # type: ignore[type-abstract]
 
     @cached_property
     def libraries(self) -> tuple[TechnologyLibrary, ...]:

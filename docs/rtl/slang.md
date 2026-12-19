@@ -111,7 +111,7 @@ diagnostics internally. Vectra skips formatting compiler warnings and
 keeps its own package ordering advice. Set `slang.warnings: true`
 in `vectra.yaml` to enable `-Wextra`, including width truncation warnings.
 For a manually constructed
-`SourceList`, pass `slang=SlangOptions(warnings=True)` from `vectra.api.config`.
+`SourceList`, pass `slang=SlangOptions(warnings=True)` from `vectra_rtl.config`.
 
 A missing module is allowed if it is a known black box or belongs to an
 unselected File Set. Explicitly excluding a required module with `exclude`
@@ -120,7 +120,7 @@ still causes an error.
 ## Python API
 
 ```python
-from vectra.api.slang import run_slang
+from vectra_rtl.slang import run_slang
 
 report = run_slang(inputs)
 for issue in report.visible_issues:

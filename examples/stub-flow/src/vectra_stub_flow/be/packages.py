@@ -1,12 +1,11 @@
 """Published results of synthesis and physical implementation."""
 
 from pathlib import Path
-from typing import TypeAlias
 
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.runtime import StagePackage
 
-from ..components.packages import CompiledMemoryPackage
+from ..components.packages import PhysicalLayout
 
 
 class BackendOutput:
@@ -36,7 +35,7 @@ class NetlistPackage(StagePackage):
         return self.file(BackendOutput.NETLIST)
 
 
-class BackendResultPackage(StagePackage):
+class BackendResultPackage(StagePackage, PhysicalLayout):
     schema_version = "2.0"
     required_outputs = frozenset(
         {
@@ -72,9 +71,6 @@ class BackendResultPackageWithScan(BackendResultPackage):
     def atpg_simulation_data(self) -> Path:
         """Backend handoff data for ATPG vector simulation."""
         return self.file(BackendOutput.ATPG_SIMULATION_DATA)
-
-
-MacroLayout: TypeAlias = BackendResultPackage | CompiledMemoryPackage
 
 
 def require_scan(package: StagePackage) -> None:

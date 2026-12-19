@@ -5,21 +5,21 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from vectra_rtl import RtlPackage, source_list
+from vectra_rtl import testbench_sources as resolve_benches
+from vectra_rtl.config import RtlConfig
+from vectra_rtl.recipes import RtlRecipe
+from vectra_rtl.slang import run_slang
 
 from tests.fixture_git import git_repository, git_upstream, write_files
 from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
 from vectra.api.catalog import Catalog
-from vectra.api.config import VectraConfig
 from vectra.api.errors import InvalidPackage
-from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
-from vectra.api.rtl import RtlPackage, source_list
-from vectra.api.rtl import testbench_sources as resolve_benches
-from vectra.api.slang import run_slang
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
 
-_AUTO = VectraConfig(auto_incdirs=True)
+_AUTO = RtlConfig(auto_incdirs=True)
 _MANIFEST = """\
 filesets:
   rtl: {add: ["rtl/*.sv"], incdirs: [manual]}
@@ -48,7 +48,7 @@ targets: {default: {filesets: [rtl], tops: [top]}}
     )
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
-    with patch("vectra._internal.rtl.sources.paths.scandir", wraps=os.scandir) as scans:
+    with patch("vectra_rtl._internal.sources.paths.scandir", wraps=os.scandir) as scans:
         result = source_list(catalog, recipe, config=_AUTO)
     assert result.files == (root / "rtl/top.sv",)
     assert result.incdirs == (root / "skipped/inc",)
@@ -74,7 +74,7 @@ def test_guarded_includes_keep_all_discovered_directories(tmp_path: Path) -> Non
     )
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
-    cfg = VectraConfig.model_validate(
+    cfg = RtlConfig.model_validate(
         {
             "auto_incdirs": True,
             "tool_cwd": tmp_path,
@@ -112,7 +112,7 @@ def test_discovery_scans_the_package_without_compiling_headers(tmp_path: Path) -
     assert manual.incdirs == (root / "manual",)
     config_path = root / "vectra.yaml"
     config_path.write_text("auto_incdirs: true\nsort_packages: false\n")
-    inputs = source_list(catalog, recipe, config=VectraConfig.load(config_path))
+    inputs = source_list(catalog, recipe, config=RtlConfig.load(config_path))
     assert inputs.files == manual.files == (root / "rtl/top.sv",)
     assert inputs.incdirs == tuple(
         root / name for name in ("manual", "board/nested", "config", "misc", "types")
@@ -144,7 +144,7 @@ def test_auto_search_prefers_tool_workdir_then_explicit_paths(
     )
     if use_cwd:
         (work / "pick.svh").write_text("`define PICK logic\n")
-    config = VectraConfig.model_validate(
+    config = RtlConfig.model_validate(
         {
             "auto_incdirs": True,
         }
@@ -174,7 +174,7 @@ def test_tool_workdir_controls_nested_includes_and_top_discovery(tmp_path: Path)
     work = tmp_path / "simulation"
     write_files(work, {"choose.h": '`include "body.vh"\n'})
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    config = VectraConfig(tool_cwd=work)
+    config = RtlConfig(tool_cwd=work)
     inputs = source_list(catalog, locked_recipe(catalog, path), config=config)
     assert inputs.incdirs == (root / "manual",)
     assert not run_slang(inputs).diagnostics
@@ -196,7 +196,7 @@ def test_discovery_retains_source_directory_for_a_local_header(tmp_path: Path) -
     recipe = locked_recipe(catalog, path)
     with pytest.raises(InvalidPackage, match="No RTL declarations"):
         source_list(catalog, recipe)
-    native = source_list(catalog, recipe, config=VectraConfig(tool_cwd=None))
+    native = source_list(catalog, recipe, config=RtlConfig(tool_cwd=None))
     assert not run_slang(native).diagnostics
     inputs = source_list(catalog, recipe, config=_AUTO)
     assert inputs.incdirs == (root / "manual", root / "rtl")
@@ -266,8 +266,8 @@ def test_dependency_can_override_discovery_without_affecting_children(
     workspace.add(dep)
     monkeypatch.chdir(workspace.path.parent)
     recipe = locked_recipe(catalog, root / "conanfile.py")
-    config = VectraConfig.model_validate({"auto_incdirs": not enabled})
-    with patch("vectra._internal.rtl.sources.paths.scandir", wraps=os.scandir) as scans:
+    config = RtlConfig.model_validate({"auto_incdirs": not enabled})
+    with patch("vectra_rtl._internal.sources.paths.scandir", wraps=os.scandir) as scans:
         result = source_list(catalog, recipe, "top", config=config)
     expected = [dep] if enabled else [leaf, root]
     assert result.incdirs == (
