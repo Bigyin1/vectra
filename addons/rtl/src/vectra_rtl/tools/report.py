@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from dataclasses import asdict
-from itertools import islice
 from time import perf_counter
 from typing import TYPE_CHECKING
 from uuid import uuid4
@@ -40,7 +39,7 @@ def _source_groups(inputs: SourceList) -> list[dict[str, object]]:
     ]
 
 
-def _details(inputs: SourceList, trace: SlangRun, limit: int | None) -> dict[str, object]:
+def _details(inputs: SourceList, trace: SlangRun, *, verbose: bool) -> dict[str, object]:
     data: dict[str, object] = {
         "target": inputs.target,
         "tops": list(inputs.tops),
@@ -52,66 +51,50 @@ def _details(inputs: SourceList, trace: SlangRun, limit: int | None) -> dict[str
         "context": dict(inputs.context),
         "auto_incdirs": inputs._layout.auto_incdirs,
         "defines": list(inputs.defines),
-        "input_files": list(map(str, inputs.files)),
         "blackbox_files": list(map(str, inputs.blackbox_files)),
         "blackbox_vlibs": list(map(str, inputs.blackbox_vlibs)),
-        "source_groups": _source_groups(inputs),
+        "suppressed_modules": trace.suppressed,
     }
-    output, compiled = trace.output, trace.compiled
-    if output is None or compiled is None:
-        return data
-
-    data.update(
-        statistics={
-            "files": len(output.files),
-            "package_files": len(output.package_files),
-            "incdirs": len(output.incdirs),
-            "vlibs": len(output.vlibs),
-        },
-        output_files=list(map(str, output.files)),
-        package_files=list(map(str, output.package_files)),
-    )
-    changes = (
-        {"file": str(path), "from": old, "to": new, "reason": reason}
-        for path, old, new, reason in debug.moves(inputs.files, output)
-    )
-    for key, records in (("package_moves", changes), ("includes", debug.include_events(compiled))):
-        data[key] = list(islice(records, limit))
-        data[f"{key}_omitted"] = sum(1 for _ in records)
-    data["suppressed_modules"] = trace.suppressed
+    if trace.output is not None:
+        data["output_files"] = list(map(str, trace.output.files))
+    if verbose and trace.output is not None and trace.compiled is not None:
+        data["source_groups"] = _source_groups(inputs)
+        data["package_moves"] = [
+            {"file": str(path), "from": old, "to": new, "reason": reason}
+            for path, old, new, reason in debug.moves(inputs.files, trace.output)
+        ]
+        data["includes"] = list(debug.include_events(trace.compiled))
     return data
 
 
-def _diagnostic_fields(
-    report: SlangReport,
-    *,
-    warning_limit: int | None = None,
-    pyslang_warnings: bool = False,
-) -> dict[str, object]:
-    result: dict[str, object] = {"rollup": report.rollup}
-    for group in ("order_errors", "design_errors"):
-        result[group] = [i.record() for i in report.visible_issues if i.group == group]
-    groups = ("order_warnings", "design_warnings") if pyslang_warnings else ("order_warnings",)
-    for group in groups:
-        warnings = [i for i in report.visible_issues if i.group == group]
-        shown = warnings[:warning_limit]
-        result[group] = [i.record() for i in shown]
-        result[f"{group}_omitted"] = len(warnings) - len(shown)
-    return result
+def _diagnostic_fields(report: SlangReport, warning_limit: int | None) -> dict[str, object]:
+    diagnostics = []
+    warnings = 0
+    for issue in report.visible_issues:
+        if issue.severity == "warning":
+            warnings += 1
+            if warning_limit is not None and warnings > warning_limit:
+                continue
+        diagnostics.append(issue.record())
+    return {
+        "summary": asdict(report.totals),
+        "diagnostics": diagnostics,
+        "warnings_omitted": 0 if warning_limit is None else max(0, warnings - warning_limit),
+    }
 
 
 def write_report(
     path: Path, config: VectraConfig, trace: SlangRun, report: SlangReport, *, options: SlangOptions
 ) -> None:
     """Write a fresh result for successful and failed checks alike."""
-    limit = None if config.log_level == LogLevel.DEBUG else config.diagnostics.max_items
+    verbose = config.log_level == LogLevel.DEBUG
     data = {
         "status": "failed" if report.failed else "passed",
         "run_id": uuid4().hex,
         "started_at": trace.started_at,
         "generated_at": utc_now(),
         "elapsed_ms": round((perf_counter() - trace.start) * 1000, 3),
-        **_diagnostic_fields(report, warning_limit=limit, pyslang_warnings=options.warnings),
+        **_diagnostic_fields(report, None if verbose else config.diagnostics.max_items),
         "timescale": options.timescale,
         "tool_cwd": str(options.tool_cwd) if options.tool_cwd else None,
         "options": {
@@ -121,7 +104,7 @@ def write_report(
         },
     }
     if trace.inputs is not None:
-        data.update(_details(trace.inputs, trace, limit))
+        data.update(_details(trace.inputs, trace, verbose=verbose))
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", encoding="utf-8") as stream:

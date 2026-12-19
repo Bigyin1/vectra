@@ -165,16 +165,21 @@ def moves(before: tuple[Path, ...], ordered: SourceList) -> Iterator[tuple[Path,
 def include_events(compiled: CompiledInputs) -> Iterator[dict[str, object]]:
     """Record the final preprocessor pass, including skipped and missing headers."""
     manager = compiled.driver.sourceManager
-    # Guarded includes can have an empty metadata buffer but still have a lookup site.
+    # With a parser callback, even a skipped include can have a nonempty buffer ID.
     buffers = {
-        site: buffer for buffer in compiled.buffers if (site := manager.getIncludedFrom(buffer))
+        site: buffer
+        for buffer in compiled.include_activity
+        if (site := manager.getIncludedFrom(buffer))
     }
     for tree in compiled.model.getSyntaxTrees():
         for include in tree.getIncludeDirectives():
             site = include.syntax.sourceRange.start
             origin = manager.getFileLoc(site)
             buffer = include.buffer.id or buffers.get(site)
-            yield _include_event(manager, origin, include, buffer)
+            loaded = (
+                compiled.include_activity.get(buffer, bool(include.buffer.id)) if buffer else False
+            )
+            yield _include_event(manager, origin, include, buffer, loaded=loaded)
 
 
 def _include_root(manager: SourceManager, buffer: BufferID, name: Path) -> Path | None:
@@ -189,6 +194,8 @@ def _include_event(
     origin: SourceLocation,
     include: IncludeMetadata,
     buffer: BufferID | None,
+    *,
+    loaded: bool,
 ) -> dict[str, object]:
     source = manager.getFullPath(origin.buffer)
     name = Path(include.path)
@@ -199,7 +206,7 @@ def _include_event(
         "status": "missing",
     }
     if buffer:
-        event["status"] = "loaded" if include.buffer.id else "skipped"
+        event["status"] = "loaded" if loaded else "skipped"
         event["resolved"] = str(manager.getFullPath(buffer))
         if not name.is_absolute() and (root := _include_root(manager, buffer, name)):
             event["directory"] = str(root)

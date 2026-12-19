@@ -1,6 +1,6 @@
 """Bounded human-readable presentation for slang."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from pathlib import Path
 from textwrap import indent
@@ -17,7 +17,7 @@ from vectra.tools.common.options import RecipeOption
 from vectra_rtl import BuildContext, SourceList
 from vectra_rtl._internal.ordering import prepare_inputs
 from vectra_rtl._internal.resolution.resolver import resolve_sources
-from vectra_rtl._internal.slang.diagnostics import Rollup, RtlDiagnostic, SlangReport
+from vectra_rtl._internal.slang.diagnostics import Counts, RtlDiagnostic, SlangReport
 from vectra_rtl._internal.slang.options import SlangOptions
 from vectra_rtl._internal.slang.pipeline import check_sources
 from vectra_rtl._internal.slang.timing import slang_run, timed
@@ -110,23 +110,29 @@ def _details(report: SlangReport, *, verbose: bool) -> None:
             typer.echo(f"  ... (+{omitted} more {items[0].severity} {noun})", err=True)
 
 
-def _repeated_errors(rollup: Rollup) -> None:
-    repeated = [
-        (code, message, count)
-        for (severity, code, message), count in rollup.causes.most_common()
-        if severity == "error" and count > 1
-    ]
-    if repeated:
-        typer.echo("  Repeated errors", err=True)
-        for code, message, count in repeated[: item_limit()]:
+def _repeated_errors(report: SlangReport) -> None:
+    causes = Counter(
+        (item.code, item.message) for item in report.visible_issues if item.severity == "error"
+    )
+    if not any(count > 1 for count in causes.values()):
+        return
+    typer.echo("  Repeated errors", err=True)
+    for (code, message), count in causes.most_common(item_limit()):
+        if count > 1:
             typer.echo(f"    {count} x {code}  {message}", err=True)
 
 
 def _summary(report: SlangReport) -> None:
-    rollup = report._summary
-    typer.echo(f"Summary  errors={rollup.total.errors}  warnings={rollup.total.warnings}", err=True)
-    for origin, counts in rollup.origins.items():
-        if counts.errors + counts.warnings == 0:
+    total = report.totals
+    typer.echo(f"Summary  errors={total.errors}  warnings={total.warnings}", err=True)
+    for origin in ("local", "inherited", "unknown"):
+        counts = Counts()
+        components: dict[str | None, Counts] = defaultdict(Counts)
+        for issue in report.issues:
+            if issue.origin == origin:
+                counts.add(issue)
+                components[issue.component].add(issue)
+        if not components:
             continue
         if report.local_only and origin == "inherited":
             typer.echo(
@@ -136,16 +142,21 @@ def _summary(report: SlangReport) -> None:
             )
             continue
         typer.echo(f"  {origin}  errors={counts.errors}  warnings={counts.warnings}", err=True)
-        rows = [(ref, c) for (ref, key), c in rollup.components.items() if key == origin]
-        rows.sort(key=lambda row: (row[1].errors, row[1].warnings), reverse=True)
-        for ref, count in rows[: item_limit()]:
-            typer.echo(
-                f"    {ref or 'unattributed'}  errors={count.errors}  warnings={count.warnings}",
-                err=True,
-            )
-        if len(rows) > item_limit():
-            typer.echo(f"    ... (+{len(rows) - item_limit()} more components)", err=True)
-    _repeated_errors(rollup)
+        _show_components(components)
+    _repeated_errors(report)
+
+
+def _show_components(components: dict[str | None, Counts]) -> None:
+    rows = sorted(
+        components.items(), key=lambda row: (row[1].errors, row[1].warnings), reverse=True
+    )
+    for ref, count in rows[: item_limit()]:
+        typer.echo(
+            f"    {ref or 'unattributed'}  errors={count.errors}  warnings={count.warnings}",
+            err=True,
+        )
+    if len(rows) > item_limit():
+        typer.echo(f"    ... (+{len(rows) - item_limit()} more components)", err=True)
 
 
 def show_check(report: SlangReport, *, single_unit: bool, verbose: bool) -> None:

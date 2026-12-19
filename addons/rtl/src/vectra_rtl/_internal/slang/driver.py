@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("vectra.api.slang")
 
 
-def _parse_sources(arguments: list[str]) -> Driver:
+def _configure_driver(arguments: list[str]) -> Driver:
     try:
         from pyslang import VersionInfo
         from pyslang.driver import CommandLineOptions, Driver
@@ -47,11 +47,10 @@ def _parse_sources(arguments: list[str]) -> Driver:
     # Vectra renders selected diagnostics itself, using this driver's severity settings.
     driver.diagEngine.clearClients()
     driver.diagEngine.setErrorLimit(0)
-    _load_inputs(driver)
     return driver
 
 
-def _load_inputs(driver: Driver) -> None:
+def _load_inputs(driver: Driver) -> dict[BufferID, bool]:
     manager = driver.sourceManager
     includes: dict[BufferID, bool] = {}
     trace = log.isEnabledFor(logging.DEBUG)
@@ -65,6 +64,7 @@ def _load_inputs(driver: Driver) -> None:
         raise InvalidPackage(f"PySlang could not load RTL sources:\n{details}")
     if trace:
         debug.includes(manager, includes)
+    return includes
 
 
 def _arguments(
@@ -111,12 +111,13 @@ def compile_sources(sources: SourceList, options: SlangOptions) -> CompiledInput
     """Compile the prepared inputs once."""
     files = _resolve_files(sources._analysis_files)
     owners = dict(zip(files, sources._analysis_files, strict=True))
-    driver = _parse_sources(_arguments(sources, files, options))
+    driver = _configure_driver(_arguments(sources, files, options))
+    includes = _load_inputs(driver)
     return CompiledInputs(
         driver,
         driver.createCompilation(),
         owners,
-        driver.sourceManager.getAllBuffers(),
+        includes,
         sources,
         options,
     )

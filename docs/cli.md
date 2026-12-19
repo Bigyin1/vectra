@@ -102,7 +102,8 @@ vectra-stub-rtl --log-level debug --log-file vectra.log slang -t synth
 
 Progress and diagnostics go to stderr. `--log-file` appends a copy without
 ANSI colors. Search for `Resolve RTL components` or `slang start`,
-then fold the indented sections in your editor. The Slang report lists package moves.
+then fold the indented sections in your editor. At `debug` level, the
+[Slang report](rtl/slang.md#slang-report) also lists package moves and include events.
 
 With a log file, VS Code can open locations such as
 `file:///work/rtl/top.sv#L12,7` using Cmd+click or Ctrl+click. Set

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import TYPE_CHECKING, Literal
@@ -42,6 +41,7 @@ class RtlDiagnostic:
     def record(self) -> dict[str, object]:
         """Serialize without snippets, ANSI formatting or terminal links."""
         data: dict[str, object] = {
+            "severity": self.severity,
             "code": self.code,
             "message": self.message,
             "file": self.file,
@@ -117,41 +117,6 @@ class Counts:
         else:
             self.warnings += 1
 
-    def record(self) -> dict[str, int]:
-        return {"errors": self.errors, "warnings": self.warnings}
-
-
-class Rollup:
-    """Count all occurrences before any display limits are applied."""
-
-    def __init__(self, report: SlangReport) -> None:
-        self.total = Counts()
-        self.origins = {name: Counts() for name in ("local", "inherited", "unknown")}
-        self.components: dict[tuple[str | None, Origin], Counts] = {}
-        self.causes: Counter[tuple[str, str, str]] = Counter()
-        for issue in report.issues:
-            self.total.add(issue)
-            self.origins[issue.origin].add(issue)
-        for issue in report.visible_issues:
-            self.components.setdefault((issue.component, issue.origin), Counts()).add(issue)
-            # Width and type warnings often differ only in operands. Summarize them by code.
-            message = "" if issue.group == "design_warnings" else issue.message
-            self.causes[issue.severity, issue.code, message] += 1
-
-    def record(self) -> dict[str, object]:
-        return {
-            **self.total.record(),
-            "by_origin": {key: counts.record() for key, counts in self.origins.items()},
-            "by_component": [
-                {"component": ref, "origin": origin, **counts.record()}
-                for (ref, origin), counts in self.components.items()
-            ],
-            "by_cause": [
-                {"severity": severity, "code": code, "message": message or None, "count": count}
-                for (severity, code, message), count in self.causes.most_common()
-            ],
-        }
-
 
 @dataclass(frozen=True)
 class SlangReport:
@@ -168,17 +133,16 @@ class SlangReport:
         return tuple(i for i in self.issues if i.origin != "inherited")
 
     @cached_property
-    def _summary(self) -> Rollup:
-        return Rollup(self)
+    def totals(self) -> Counts:
+        """Count all findings, including hidden dependency diagnostics."""
+        counts = Counts()
+        for issue in self.issues:
+            counts.add(issue)
+        return counts
 
     @property
     def failed(self) -> bool:
-        return self._summary.total.errors > 0
-
-    @property
-    def rollup(self) -> dict[str, object]:
-        """Count all diagnostics, with component and cause details for visible issues."""
-        return self._summary.record()
+        return self.totals.errors > 0
 
     def _render(self, group: Group) -> tuple[str, ...]:
         return tuple(i.rendered or i.message for i in self.issues if i.group == group)

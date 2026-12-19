@@ -46,7 +46,32 @@ direct includes so Slang does not parse their contents.
 ## Slang report
 
 The check writes `.vectra/reports/slang.yaml` by default. Choose a different
-path with `-o` or `--output`. The report includes status, timings, input
-groups, package moves, suppressed modules and diagnostic counts by component.
-Errors fail the command. Compiler warnings are opt-in. The shared
-[diagnostic settings](../configuration.md#diagnostics) limit verbose sections.
+path with `-o` or `--output`. The report records the selected target, tops,
+options, ordered files, suppressed modules and timings.
+
+Each finding has its own entry in `diagnostics`. Repeated errors keep their
+individual locations. Only the terminal groups repeated messages.
+
+```yaml
+status: failed
+summary: {errors: 1, warnings: 0}
+diagnostics:
+  - severity: error
+    code: UnknownModule
+    message: "unknown module 'fifo'"
+    file: /project/rtl/top.sv
+    line: 12
+    column: 3
+    component: demo/1.0
+    origin: local
+warnings_omitted: 0
+```
+
+`summary` and the exit status cover the entire check, including diagnostics
+hidden by `--local-only`. The report keeps all visible errors. With `--warnings`,
+[diagnostics.max_items](../configuration.md#diagnostics) limits the total number
+of visible warnings saved. `warnings_omitted` counts those beyond this limit.
+
+With `--log-level debug`, the report keeps all visible warnings and adds File Set
+boundaries, package moves and include events. Use `--warnings` to enable
+compiler warnings at any log level.

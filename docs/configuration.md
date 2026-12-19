@@ -47,8 +47,9 @@ A misspelled top-level key is treated as a flow setting.
 
 | Setting | Effect |
 | --- | --- |
-| `diagnostics.max_items` | Bounds previews, examples per error group and selected [report lists](rtl/slang.md#slang-report). |
+| `diagnostics.max_items` | Bounds previews, examples per error group and warnings in the [Slang report](rtl/slang.md#slang-report). |
 | `diagnostics.max_errors` | Limits displayed error groups, starting with input and ordering errors. `null` shows all. Raw compiler previews and API exceptions count individual errors. |
 | `diagnostics.file_links` | Enables or disables editor links. `null` lets Vectra choose based on file logging. |
-Both numeric limits require positive integers when set. Repeated errors
-count once per group. Rollups retain all occurrences.
+
+Both numeric limits require positive integers when set. Repeated errors count
+once per console group. The Slang report preserves each visible error.

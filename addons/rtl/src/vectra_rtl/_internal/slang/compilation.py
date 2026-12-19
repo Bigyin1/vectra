@@ -200,7 +200,7 @@ class CompiledInputs:
     driver: Driver
     model: Compilation
     owners: dict[Path, Path]
-    buffers: list[BufferID]
+    include_activity: dict[BufferID, bool]
     sources: SourceList
     options: SlangOptions
 

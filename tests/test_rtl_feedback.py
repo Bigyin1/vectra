@@ -152,8 +152,9 @@ def test_conan_colors_stay_in_terminal_only(tmp_path: Path) -> None:
     assert "conan: ERROR: Failed to load the graph\n" in saved
     assert "Missing profile" in saved and "Run conan profile detect" in saved
     data = yaml.safe_load(report.read_text())
-    assert data["order_errors"][0]["message"] == "Missing profile\nRun conan profile detect"
-    assert data["rollup"]["by_cause"][0]["message"] == data["order_errors"][0]["message"]
+    assert data["diagnostics"][0]["message"] == "Missing profile\nRun conan profile detect"
+    assert data["summary"] == {"errors": 1, "warnings": 0}
+    assert "\x1b" not in report.read_text()
 
 
 def test_model_globs_match_only_unknown_module_names(tmp_path: Path) -> None:
@@ -185,8 +186,8 @@ def test_model_globs_match_only_unknown_module_names(tmp_path: Path) -> None:
     assert report["suppressed_modules"] == dict.fromkeys(
         ["sram_16x8", "rom_A", "cell3", "fixed"], "blackbox"
     )
-    assert not report["design_errors"]
-    errors = report["order_errors"]
+    errors = report["diagnostics"]
+    assert {issue["code"] for issue in errors} == {"UnknownModule"}
     assert len(errors) == 4
     for name in ("SRAM_16x8", "rom_AB", "cell9", "not_fixed"):
         assert any(f"unknown module '{name}'" in item["message"] for item in errors)
@@ -223,6 +224,7 @@ def test_slang_reports_each_syntax_error_and_continues_elaboration(tmp_path: Pat
     result = _invoke(tmp_path, f"module top;\n{declarations}missing u();\nendmodule\n")
     assert result.exit_code == 1
     report = yaml.safe_load((tmp_path / "reports/slang.yaml").read_text())
-    assert {issue["line"] for issue in report["design_errors"]} == set(range(2, 62))
-    assert [issue["code"] for issue in report["order_errors"]] == ["UnknownModule"]
-    assert report["rollup"]["errors"] == 61
+    issues = report["diagnostics"]
+    assert {issue["line"] for issue in issues} == set(range(2, 63))
+    assert any(issue["code"] == "UnknownModule" for issue in issues)
+    assert report["summary"]["errors"] == len(issues) == 61

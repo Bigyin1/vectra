@@ -114,7 +114,7 @@ def test_limits_only_shorten_displayed_errors(tmp_path: Path) -> None:
     assert "(+1 more error group)" in result.stderr
     unit = yaml.safe_load((tmp_path / "slang.yaml").read_text())
     assert unit["status"] == "failed"
-    assert len(unit["order_errors"]) == unit["rollup"]["errors"] == 2
+    assert len(unit["diagnostics"]) == unit["summary"]["errors"] == 2
     text = log.read_text()
     assert "(+1 more)" in text and "file://" in text
     assert f"run_id={unit['run_id']}" in text and "slang.yaml" in text
@@ -240,7 +240,9 @@ targets:
     )
     catalog = Catalog(configured_home(tmp_path / "conan"))
     locked_recipe(catalog, path)
-    unit = _slang_report(catalog, path, tmp_path, "{}", "--local-includes", "-t", "synth")
+    unit = _slang_report(
+        catalog, path, tmp_path, "log_level: debug", "--local-includes", "-t", "synth"
+    )
     assert [(item["fileset"], item["add"]) for item in unit["source_groups"]] == [
         ("spares", ["spare.sv"]),
         ("rtl", ["rtl/a_words.svh", "rtl/*.sv*", "rtl", "top.sv"]),
@@ -315,7 +317,7 @@ def test_report_replaces_previous_success_on_input_errors(tmp_path: Path) -> Non
     assert result.exit_code == 1
     unit = yaml.safe_load(report.read_text())
     assert unit["status"] == "failed"
-    assert "No RTL declarations" in unit["order_errors"][0]["message"]
+    assert "No RTL declarations" in unit["diagnostics"][0]["message"]
     (root / "pp.sv").write_text('`include "missing.svh"\n')
     result = CliRunner().invoke(app, args)
     assert result.exit_code == 1
@@ -326,8 +328,8 @@ def test_report_replaces_previous_success_on_input_errors(tmp_path: Path) -> Non
     failed = yaml.safe_load(report.read_text())
     assert failed["run_id"] != unit["run_id"]
     assert failed["status"] == "failed"
-    assert "pp.sv" in failed["order_errors"][0]["message"]
-    assert failed["rollup"]["errors"] == 1
+    assert "pp.sv" in failed["diagnostics"][0]["message"]
+    assert failed["summary"]["errors"] == 1
 
 
 def test_compilation_mode_survives_package_moves(tmp_path: Path) -> None:
@@ -357,7 +359,7 @@ def test_compilation_mode_survives_package_moves(tmp_path: Path) -> None:
     assert not check_sources(separate).diagnostics
 
 
-def test_unit_report_bounds_each_section_and_debug_restores_all(tmp_path: Path) -> None:
+def test_slang_report_keeps_all_errors_and_only_traces_inputs_in_debug(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("demo.bounds/1.0"))
@@ -387,14 +389,17 @@ def test_unit_report_bounds_each_section_and_debug_restores_all(tmp_path: Path) 
         for level in ("warning", "debug")
     ]
     limited, full = reports
-    assert limited["rollup"] == full["rollup"]
-    assert limited["order_errors"] == full["order_errors"]
-    assert len(limited["order_errors"]) >= 2
-    for key in ("includes", "package_moves", "design_warnings"):
-        assert len(full[key]) > 1, key
-        assert limited[key] == full[key][:1]
-        assert limited[f"{key}_omitted"] == len(full[key]) - 1
-        assert full[f"{key}_omitted"] == 0
+    assert limited["summary"] == full["summary"]
+    errors = [item for item in full["diagnostics"] if item["severity"] == "error"]
+    assert len(errors) >= 2
+    assert [item for item in limited["diagnostics"] if item["severity"] == "error"] == errors
+    assert len(limited["diagnostics"]) == len(errors) + 1
+    assert limited["warnings_omitted"] == len(full["diagnostics"]) - len(limited["diagnostics"])
+    assert full["warnings_omitted"] == 0
+    assert limited["output_files"] == full["output_files"]
+    for key in ("includes", "package_moves", "source_groups"):
+        assert key not in limited
+        assert full[key]
 
 
 def _width_check(tmp_path: Path) -> tuple[typer.Typer, list[str]]:
@@ -437,8 +442,8 @@ def test_compiler_warnings_are_opt_in_even_with_debug_logs(tmp_path: Path, level
     assert result.exit_code == 0 and "truncates" not in result.stderr
     assert "Summary  errors=0  warnings=0" in result.stderr
     unit = yaml.safe_load((tmp_path / "slang.yaml").read_text())
-    assert unit["rollup"]["warnings"] == 0
-    assert "design_warnings" not in unit
+    assert unit["summary"]["warnings"] == 0
+    assert unit["diagnostics"] == []
 
 
 def test_design_warning_display_is_bounded_but_totals_are_complete(tmp_path: Path) -> None:
@@ -451,15 +456,15 @@ def test_design_warning_display_is_bounded_but_totals_are_complete(tmp_path: Pat
     assert result.exit_code == 0 and "truncates" not in result.stderr
     assert "Summary  errors=0  warnings=2" in result.stderr
     unit = yaml.safe_load((tmp_path / "slang.yaml").read_text())
-    assert unit["rollup"]["warnings"] == 2
-    assert unit["design_warnings_omitted"] == len(unit["design_warnings"]) == 1
+    assert unit["summary"]["warnings"] == 2
+    assert unit["warnings_omitted"] == len(unit["diagnostics"]) == 1
     cfg.write_text(config + "log_level: debug\n")
     debug = CliRunner().invoke(app, args)
     assert debug.exit_code == 0 and "truncates" in debug.stderr
     full = yaml.safe_load((tmp_path / "slang.yaml").read_text())
-    assert full["rollup"] == unit["rollup"]
-    assert full["design_warnings_omitted"] == 0
-    assert len(full["design_warnings"]) == 2
+    assert full["summary"] == unit["summary"]
+    assert full["warnings_omitted"] == 0
+    assert len(full["diagnostics"]) == 2
 
 
 def test_slang_settings_and_cli_report_are_independent_of_source_generation(tmp_path: Path) -> None:
@@ -535,7 +540,7 @@ def test_vcs_compatibility_applies_to_top_selection_and_check(
     set_options(root, sort_packages=sort_packages)
     assert source_list(catalog, recipe, target="sim").tops == ("tb_fifo",)
     report = _slang_report(
-        catalog, path, tmp_path, "{}", "--local-includes", "--compat-vcs", "-t", "sim"
+        catalog, path, tmp_path, "log_level: debug", "--local-includes", "--compat-vcs", "-t", "sim"
     )
     assert report["status"] == "passed"
     assert report["tops"] == ["tb_fifo"]
@@ -576,14 +581,14 @@ def test_slang_exit_code_and_report_follow_driver_severity(tmp_path: Path) -> No
     assert "error:" in result.stderr
     unit = yaml.safe_load(report.read_text())
     assert unit["status"] == "failed"
-    assert [issue["code"] for issue in unit["design_errors"]] == ["IndexOOB"]
+    assert [(i["severity"], i["code"]) for i in unit["diagnostics"]] == [("error", "IndexOOB")]
 
     args.extend(["--warnings", "--compat-vcs"])
     result = CliRunner().invoke(app, args)
     assert result.exit_code == 0, result.output
     unit = yaml.safe_load(report.read_text())
     assert unit["status"] == "passed"
-    assert [issue["code"] for issue in unit["design_warnings"]] == ["IndexOOB"]
+    assert [(i["severity"], i["code"]) for i in unit["diagnostics"]] == [("warning", "IndexOOB")]
 
 
 class CustomRtlContext(RtlContext):

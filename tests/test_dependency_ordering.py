@@ -205,15 +205,13 @@ def test_check_uses_the_generated_dependency_order(
     checked = yaml.safe_load((tmp_path / "slang.yaml").read_text())
     assert checked["status"] == ("failed" if report.failed else "passed")
     assert checked["output_files"] == list(map(str, inputs.files))
-    assert checked["order_errors"] == [
-        item.record() for item in report.issues if item.group == "order_errors"
-    ]
-    assert checked["rollup"] == report.rollup
+    assert checked["diagnostics"] == [item.record() for item in report.issues]
+    assert checked["summary"]["errors"] == report.totals.errors
     assert checked["options"]["sort_packages"] is enabled
     assert not report.design_errors
 
 
-def test_check_rolls_up_local_and_inherited_causes(
+def test_check_groups_only_console_diagnostics(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     library = tmp_path / "library"
@@ -241,21 +239,19 @@ def test_check_rolls_up_local_and_inherited_causes(
     )
     assert result.exit_code == 1 and not result.stdout
     report = yaml.safe_load((tmp_path / "slang.yaml").read_text())
-    summary = report["rollup"]
-    assert summary["errors"] == 4, result.stderr
-    assert summary["by_origin"]["local"]["errors"] == 2
-    assert summary["by_origin"]["inherited"]["errors"] == 2
-    assert {row["component"]: row["errors"] for row in summary["by_component"]} == {
-        "ip.library/1.0": 2,
-        "ip.top/1.0": 2,
-    }
-    assert summary["by_cause"][0]["count"] == 3
-    assert summary["by_cause"][0]["code"] == "UnknownModule"
-    inherited = [e for e in report["order_errors"] if e["origin"] == "inherited"]
+    assert report["summary"] == {"errors": 4, "warnings": 0}
+    assert "rollup" not in report
+    issues = report["diagnostics"]
+    assert len(issues) == 4
+    assert all(item["severity"] == "error" for item in issues)
+    assert sum(item["code"] == "UnknownModule" for item in issues) == 3
+    inherited = [e for e in issues if e["origin"] == "inherited"]
+    assert {e["component"] for e in inherited} == {"ip.library/1.0"}
     assert {e["line"] for e in inherited} == {1, 2}
     assert all(e["file"] == str(library / "parts.svh") and e["column"] == 1 for e in inherited)
-    assert report["design_errors"][0]["component"] == "ip.top/1.0"
-    assert "module top;" not in report["design_errors"][0]["message"]
+    (design_error,) = [item for item in issues if item["code"] == "UndeclaredIdentifier"]
+    assert design_error["component"] == "ip.top/1.0"
+    assert "module top;" not in design_error["message"]
     assert "UnknownModule x 2" in result.stderr
     assert "3 x UnknownModule" in result.stderr
     assert "Summary  errors=4" in result.stderr
@@ -317,16 +313,15 @@ def test_local_diagnostics_keep_dependency_failure_status(
     assert "root_short" in result.stderr
     report = yaml.safe_load(output.read_text())
     assert report["status"] == "failed"
-    assert report["rollup"] == api.rollup
-    assert report["rollup"]["by_origin"]["inherited"] == {"errors": 2, "warnings": 1}
-    assert [row["component"] for row in report["rollup"]["by_component"]] == ["ip.top/1.0"]
+    assert report["summary"] == {"errors": 2 + local_errors, "warnings": 2}
+    assert report["diagnostics"] == [issue.record() for issue in api.visible_issues]
     assert "dep_missing" not in output.read_text()
-    assert len(report["order_errors"]) == int(local_errors)
-    assert [i["origin"] for i in report["design_warnings"]] == ["local"]
+    assert [i["severity"] for i in report["diagnostics"]].count("error") == int(local_errors)
+    assert [i["origin"] for i in report["diagnostics"] if i["severity"] == "warning"] == ["local"]
 
     result = CliRunner().invoke(_cli(catalog), [*args, "--all-packages"])
     assert result.exit_code == 1 and "dep_missing" in result.stderr
-    assert len(yaml.safe_load(output.read_text())["design_warnings"]) == 2
+    assert yaml.safe_load(output.read_text())["diagnostics"] == [i.record() for i in api.issues]
 
 
 def test_local_flag_hides_only_inherited_warnings(
@@ -357,8 +352,8 @@ def test_local_flag_hides_only_inherited_warnings(
     assert "Hidden dependency diagnostics  errors=0  warnings=1" in result.stderr
     report = yaml.safe_load(output.read_text())
     assert report["options"]["local_only"] is True
-    assert report["design_warnings"] == []
-    assert report["rollup"]["by_cause"] == []
+    assert report["diagnostics"] == []
+    assert report["summary"] == {"errors": 0, "warnings": 1}
 
 
 def test_workspace_dependencies_use_their_own_testbench_patterns(
