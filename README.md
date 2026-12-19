@@ -13,6 +13,11 @@ example, Vectra supplies the RTL sources and libraries for synthesis. Your
 flow chooses the synthesis tool, applies constraints, runs the tool and
 identifies the resulting netlist for Vectra to publish.
 
+The core package, `vectra`, provides recipes, dependency resolution and stage
+execution. The optional [`vectra-rtl` add-on](addons/rtl/README.md) provides
+RTL packages, source lists and Slang checks. Flows that only exchange other
+artifacts can install the core on its own.
+
 The same flow can use published dependencies in CI and local Git checkouts
 during development, whether the recipes live in one repository or several.
 
@@ -49,9 +54,11 @@ The controller illustrates three kinds of **dependencies**.
   its own Python script package and uses the netlist without inheriting
   the Tcl scripts.
 
-A component can consist of just its primary package. For a multi-stage
-component, the flow designates a **final result** for consumers. Here PnR
-combines placement, clock tree synthesis and routing to produce the layout.
+Each component has one **final stage**. For a single-stage component the
+primary serves both roles. A flow declares `Component(primary=RTL, final=PnR)`
+to make the layout the default result. Each project chooses the actual path
+through the recipes' `upstream` inputs. Each published layout identifies
+the exact synthesis result and other inputs used to produce it.
 
 ### Branches within a component
 
@@ -127,27 +134,33 @@ inherit these dependencies. The controller's RTL package identifies the
 entire component, including its later results.
 
 ```python
-from vectra.api.recipes import RtlRecipe
+from vectra_rtl.recipes import RtlRecipe
+from vectra_stub_flow import HardMacro
 
 
 class System(RtlRecipe):
     name = "demo-system"
     version = "1.0"
     requires_packages = ("controller/1.0", "irq-router/1.0", "sram-256x32/1.0")
+    component_results = {"controller": {HardMacro.PnR: "3.2"}}
 ```
+
+The SoC pins controller PnR 3.2. Omitting `component_results` selects the latest
+final result for this controller release unless a lock or inherited choice
+already fixes it. A tool can also request a side branch explicitly.
 
 Here, simulation is a development tool for the SoC RTL stage. It can
 run with the controller RTL before the controller layout is ready.
 SoC PnR later reads LEF and GDS from the controller's PnR package. The SRAM
 supplies both its simulation model and physical views in one package.
 
-Each tool requests the [package type](docs/api/runtime.md#recipecontext)
+Each tool requests the [stage result](docs/api/runtime.md#recipecontext)
 it needs. Vectra can retrieve a single result without downloading every
 package in the graph. Tools receive paths whether the files came from Conan
 or live on shared storage such as NFS.
 
 See [where dependencies belong](docs/flow-design.md#where-dependencies-belong)
-and [how to pin stage results](docs/advanced/selection.md#pin-stage-results-with-vectralock).
+and [how to pin stage results](docs/advanced/selection.md#pin-stage-results-with-componentslock).
 
 ## Build a flow in Python
 

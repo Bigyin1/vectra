@@ -40,7 +40,7 @@ def test_add_directory_needs_no_git_cache_or_remote(
         assert workspace.members == {ref: directory}
         monkeypatch.chdir(workspace.path.parent)
         graph = Graph(catalog, ref)
-        editable = graph.get_with_sources()[0]
+        editable = graph.get(with_sources=True)[0]
         assert editable.is_editable and editable.source == directory
         assert not (directory / ".git").exists()
         assert not (directory / "record.json").exists()
@@ -69,9 +69,9 @@ def test_native_recipe_reads_project_edits_without_sync(
     with patch("requests.sessions.Session.send", side_effect=AssertionError("Network")):
         graph = Graph(catalog, cpu)
         assert graph.requirements == (util,)
-        assert graph.record.payload == {"changed": True}
-        assert tuple(r.ref for r in graph.get_with_sources()) == (util, cpu)
-    assert old.requirements == () and old.record.payload is None
+        assert graph.record.payload == {"changed": True, "rtl_kind": "soft-ip"}
+        assert tuple(r.ref for r in graph.get(with_sources=True)) == (util, cpu)
+    assert old.requirements == () and old.record.payload == {"rtl_kind": "soft-ip"}
 
 
 def test_local_source_and_missing_artifact_paths_come_from_recipe(
@@ -84,7 +84,7 @@ def test_local_source_and_missing_artifact_paths_come_from_recipe(
     workspace.add(directory)
     monkeypatch.chdir(workspace.path.parent)
     graph = Graph(catalog, ref)
-    editable = graph.get_with_sources()[0]
+    editable = graph.get(with_sources=True)[0]
     artifact = directory / "build/timing/result.lib"
     assert editable.source == directory and editable.files == {"cpu.lib": artifact}
     assert not artifact.exists()
@@ -146,7 +146,7 @@ def test_workspace_and_its_packages_can_move(
     workspace = Workspace(catalog, moved / "project/conanws.yml")
     monkeypatch.chdir(workspace.path.parent)
     assert workspace.members == {ref: moved / "cpu"}
-    assert catalog.get_with_sources(ref).source == moved / "cpu"
+    assert catalog.get(ref, with_sources=True).source == moved / "cpu"
 
 
 def test_local_consumer_gets_editable_dependencies_automatically(
@@ -159,7 +159,7 @@ def test_local_consumer_gets_editable_dependencies_automatically(
     monkeypatch.chdir(workspace.path.parent)
     root = PackageInput(Ref("soc.top/1.0"))
     graph = Graph(catalog, root, dependencies=(ref,))
-    assert graph.get_with_sources()[0].source == directory
+    assert graph.get(with_sources=True)[0].source == directory
 
 
 def test_workspace_requires_a_checked_in_recipe(catalog: Catalog, tmp_path: Path) -> None:
@@ -187,6 +187,6 @@ def test_short_name_with_underscore_is_native_editable(
     assert workspace.members == {ref: directory}
     monkeypatch.chdir(workspace.path.parent)
     graph = Graph(catalog, PackageInput(Ref("soc.top/1.0")), dependencies=(ref,))
-    installed = graph.get_with_sources()[0]
+    installed = graph.get(with_sources=True)[0]
     assert installed.ref == ref and installed.source == directory
     assert installed.is_editable

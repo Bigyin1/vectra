@@ -1,13 +1,9 @@
 """Published results of DFT insertion, scan Tcl and vector simulation."""
 
-from pathlib import Path
-
-from vectra.api.runtime import OutputKind, StagePackage
-
-from ..hard_macro.stages import Stage
+from vectra.api.runtime import Artifact, Package
 
 
-class DftOutput(OutputKind):
+class DftOutput:
     """File roles in the DFT results."""
 
     DFT_RTL = "dft-rtl"
@@ -15,28 +11,16 @@ class DftOutput(OutputKind):
     VECTORS = "vectors"
 
 
-class DftRtlPackage(StagePackage):
-    stage = Stage.DFT_RTL
-    required_outputs = frozenset({DftOutput.DFT_RTL})
-
-    @property
-    def rtl(self) -> Path:
-        return self.file(DftOutput.DFT_RTL)
+class DftRtlPackage(Package):
+    schema_version = "1.0"
+    rtl = Artifact(DftOutput.DFT_RTL)
 
 
-class ScanTclPackage(StagePackage):
-    stage = Stage.SCAN_TCL
-    required_outputs = frozenset({DftOutput.SCAN_TCL})
-
-    @property
-    def scan_tcl(self) -> Path:
-        return self.file(DftOutput.SCAN_TCL)
+class ScanTclPackage(Package):
+    schema_version = "1.0"
+    scan_tcl = Artifact(DftOutput.SCAN_TCL)
 
 
-class DftSimulationPackage(StagePackage):
-    stage = Stage.DFT_SIM
-    required_outputs = frozenset({DftOutput.VECTORS})
-
-    @property
-    def vectors(self) -> Path:
-        return self.file(DftOutput.VECTORS)
+class DftSimulationPackage(Package):
+    schema_version = "1.0"
+    vectors = Artifact()

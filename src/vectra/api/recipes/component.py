@@ -1,54 +1,37 @@
-"""Primary releases and constraints on dependency implementations."""
+"""Flow-owned component declarations, independent of individual releases."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-from ..._internal.publication.inputs import PackageInput
-from ..records import JSON, ComponentKind, Ref
-from .package import PackageRecipe
+from ..errors import InvalidPackage
 
 if TYPE_CHECKING:
-    from ..._internal.packages.graph import Graph
-    from ..catalog import Catalog
-    from .stage import StageRecipe
+    from ..runtime import Stage
 
 
-class ComponentRecipe(PackageRecipe):
-    """Primary component that owns the optional lock of its dependencies' stages."""
+def _package_name(component: str, stage: str) -> str:
+    return f"{component}-{stage}"
 
-    component_kind: ClassVar[ComponentKind | None] = None
-    stage_constraints: ClassVar[Mapping[str, Mapping[str, str]]] = {}
-    final_stage: ClassVar[str] = ""
 
-    @classmethod
-    def stage_recipes(cls) -> tuple[type[StageRecipe], ...]:
-        """Return the recipe types available for this component, including side stages."""
-        return ()
+@dataclass(frozen=True, kw_only=True)
+class Component:
+    """Identify a component's endpoints and name its downstream Conan packages."""
 
-    @staticmethod
-    def _component_refs(graph: Graph) -> tuple[Ref, ...]:
-        """Components visible to tools working on this primary."""
-        return tuple(record.ref for record in graph.dependencies() if record.is_primary)
+    primary: Stage
+    final: Stage | None = None
+    package_name: Callable[[str, str], str] = _package_name
 
-    def _publication_input(self, payload: JSON = None) -> PackageInput:
-        record = super()._publication_input(payload)
-        record.primary = True
-        record.component_kind = self.component_kind
-        record.stage_constraints = self.stage_constraints
-        return record
+    def __post_init__(self) -> None:
+        from ..runtime import Stage
 
-    @property
-    def stage_lockfile(self) -> Path:
-        return Path(self.recipe_folder) / "vectra.lock"
-
-    def stage_inputs(self, catalog: Catalog) -> dict[Ref, str]:
-        """Primary dependencies and package IDs, without fetching artifacts."""
-        graph = self._resolve(catalog)
-        return {
-            item.ref: graph.package_id(item.ref)
-            for item in graph.records
-            if item.is_primary and item.ref != graph.root_ref
-        }
+        if not isinstance(self.primary, Stage):
+            raise InvalidPackage("Declare a single Stage as primary")
+        if self.final is None or self.final is self.primary:
+            return
+        if not isinstance(self.final, Stage):
+            raise InvalidPackage("Declare a single Stage as final")
+        if self.final.name == self.primary.name:
+            raise InvalidPackage("A distinct final stage cannot reuse the primary name")

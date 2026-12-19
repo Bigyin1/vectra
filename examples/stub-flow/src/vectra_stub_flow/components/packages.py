@@ -4,22 +4,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import ClassVar
+
+from vectra_rtl import RtlPackage
 
 from vectra.api.errors import InvalidPackage
-from vectra.api.records import ComponentKind, Record
-from vectra.api.rtl import RtlPackage
+from vectra.api.records import Record
+from vectra.api.runtime import Package
 
 
-class _PhysicalPackage(RtlPackage):
-    """Use a component's RTL model and physical views through the same object."""
-
-    kind: ClassVar[ComponentKind]
-
-    def __init__(self, record: Record) -> None:
-        if record.component_kind is not self.kind:
-            raise InvalidPackage(f"{record.ref} is not a {self.kind.value} component")
-        super().__init__(record)
+class _PhysicalPackage(Package):
+    """Read physical views published in a package or linked from shared storage."""
 
     @property
     def liberty(self) -> Path:
@@ -44,13 +38,16 @@ class _PhysicalPackage(RtlPackage):
 class TechnologyLibrary(_PhysicalPackage):
     """Technology data consumed explicitly by tool stages."""
 
-    kind = ComponentKind.TECHLIB
+    schema_version = "1.0"
 
 
-class CompiledMemoryPackage(_PhysicalPackage):
+class CompiledMemoryPackage(_PhysicalPackage, RtlPackage):
     """One compiled memory configuration with its own physical views."""
 
-    kind = ComponentKind.COMPILED_MEMORY
+    def __init__(self, record: Record) -> None:
+        super().__init__(record)
+        if self.component_kind != "compiled-memory":
+            raise InvalidPackage(f"{record.ref} is not a compiled-memory component")
 
 
 @dataclass(frozen=True)

@@ -5,31 +5,30 @@ from __future__ import annotations
 import typer
 
 from ..common.cli import Publish, RecipePath, StageCommand, team_app
-from ..hard_macro import Stage
-from .stages import DftInsertionStage, DftSimulationStage, ScanTclStage
+from .stages import DftInsertion, DftSimulation, ScanTcl
 
 app = team_app("Run DFT insertion, scan Tcl and vector simulation.")
 
 
-@app.command(Stage.DFT_RTL.value)
+@app.command(DftInsertion.name)
 def dft_rtl(ctx: typer.Context, path: RecipePath, *, publish: Publish = False) -> None:
     """Run dft-rtl."""
-    StageCommand(ctx, path).run(DftInsertionStage, publish=publish)
+    StageCommand(ctx, path).run(DftInsertion, publish=publish)
 
 
-@app.command(Stage.SCAN_TCL.value)
+@app.command(ScanTcl.name)
 def scan_tcl(ctx: typer.Context, path: RecipePath, *, publish: Publish = False) -> None:
     """Run scan-tcl."""
-    StageCommand(ctx, path).run(ScanTclStage, publish=publish)
+    StageCommand(ctx, path).run(ScanTcl, publish=publish)
 
 
-@app.command(Stage.DFT_SIM.value)
+@app.command(DftSimulation.name)
 def dft_sim(ctx: typer.Context, path: RecipePath, *, publish: Publish = False) -> None:
     """Run dft-sim."""
-    StageCommand(ctx, path).run(DftSimulationStage, publish=publish)
+    StageCommand(ctx, path).run(DftSimulation, publish=publish)
 
 
 @app.command()
 def lint(ctx: typer.Context, path: RecipePath) -> None:
     """Check the inputs of a DFT stage."""
-    StageCommand(ctx, path).lint(DftInsertionStage, ScanTclStage, DftSimulationStage)
+    StageCommand(ctx, path).lint(DftInsertion, ScanTcl, DftSimulation)

@@ -2,7 +2,7 @@
 
 [Flow development](README.md) · [Recipe bases](../flow-design.md#choose-a-recipe) · [SoC example](../stub-flow.md)
 
-A **recipe** declares the inputs and result type. A **context** resolves
+A **stage** declares its context, transformation and result type. A **recipe** selects providers and versions. A **context** resolves
 inputs for a tool. A **package wrapper** gives consumers typed access to
 the published files.
 
@@ -11,83 +11,88 @@ use each other. The diagrams use selected classes from the stub flow.
 
 ## Recipes
 
-The [Vectra recipe hierarchy](../flow-design.md#choose-a-recipe) gives
-the flow separate bases for a component and its stages. The stub flow
-extends `RtlRecipe` for components that supply HDL, including memories and
-technology libraries. Its DFT and backend recipes share `ToolRecipe`.
+A [component declaration](../api/recipes.md#component) connects two endpoints.
+The [stub flow](../../examples/stub-flow/src/vectra_stub_flow/hard_macro/recipes.py)
+binds both recipe bases to the same `HardMacro.component`. The [SoC primary](../../examples/stub-flow/projects/soc/rtl/conanfile.py)
+inherits `HardMacro.RtlRecipe`, which defaults to RTL. Its [PnR recipe](../../examples/stub-flow/projects/soc/backend/pnr/conanfile.py)
+inherits `HardMacro.StageRecipe` and sets `stage = HardMacro.PnR`.
 
 ```mermaid
 classDiagram
     direction LR
-    RtlRecipe <|-- PrimaryRecipe
-    RtlRecipe <|-- PhysicalComponentRecipe
-    PhysicalComponentRecipe <|-- CompiledMemoryRecipe
-    PhysicalComponentRecipe <|-- TechnologyLibraryRecipe
-    StageRecipe <|-- ToolRecipe
-    ToolRecipe <|-- DftInsertionRecipe
-    ToolRecipe <|-- SynthesisRecipe
-    ToolRecipe <|-- RouteRecipe
+    class MacroRTL["HardMacro.RtlRecipe"]
+    class MacroStage["HardMacro.StageRecipe"]
+    PackageRecipe <|-- StageRecipe
+    StageRecipe <|-- RtlModelsRecipe
+    RtlModelsRecipe <|-- RtlRecipe
+    RtlRecipe <|-- MacroRTL
+    StageRecipe <|-- MacroStage
+    MacroRTL --> Component : component_type
+    MacroStage --> Component : component_type
+    Component --> RTL : primary
+    Component --> PnR : final
 ```
 
-`HardMacro` is a Python namespace. The [SoC primary](../../examples/stub-flow/projects/soc/rtl/conanfile.py)
-inherits `HardMacro.PrimaryRecipe`. Its [PnR recipe](../../examples/stub-flow/projects/soc/backend/route/conanfile.py)
-inherits `HardMacro.RouteRecipe`. The [flow](../../examples/stub-flow/src/vectra_stub_flow/hard_macro/recipes.py)
-declares which inputs the PnR stage accepts. The project selects their versions.
+A technology library can inherit `RtlModelsRecipe` to expose HDL alongside
+its own physical data. Both a technology library and a compiled memory
+can use their primary as the default result.
 
 ## Tool contexts
 
 [`RecipeContext`](../../src/vectra/api/runtime/context.py) provides access to
-other components through `dependencies()`.
-[`RtlContext`](../../src/vectra/api/runtime/rtl.py) prepares RTL tool inputs.
-[`StageContext`](../../src/vectra/api/runtime/stage.py) also resolves
-earlier stages of the current component and validates tool outputs.
+other components through the [`components` mapping](../api/runtime.md#recipecontext).
+[`RtlContext`](../../addons/rtl/src/vectra_rtl/context.py) prepares RTL tool inputs.
+[`StageContext`](../../src/vectra/api/runtime/stage.py) runs and publishes either role.
+Downstream stages also resolve earlier results of the current component.
 
 ```mermaid
 classDiagram
     direction TB
-    RecipeContext <|-- RtlContext
+    StageContext <|-- RtlContext
     RecipeContext <|-- StageContext
-    StageContext <|-- StubStage
-    StubStage <|-- DftInsertionStage
-    StubStage <|-- SynthesisStage
-    StubStage <|-- RouteStage
-    RecipeContext : dependencies()
-    RecipeContext : stage_plan
+    StageContext <|-- StubContext
+    StubContext <|-- DftInsertionContext
+    StubContext <|-- SynthesisContext
+    StubContext <|-- PnRContext
+    RecipeContext : components
     RtlContext : sources()
-    RtlContext : testbench_sources()
-    StageContext : upstream_package()
-    StageContext : execute()
+    StageContext : upstream
+    StageContext : private
+    StageContext : is_primary
     StageContext : run()
-    StubStage : physical
-    StubStage : tcl_scripts
+    StageContext : publish()
+    StubContext : physical
+    StubContext : tcl_scripts
 ```
 
-`StageContext` uses the primary's part of the stage graph for `dependencies()`.
-A stage's private packages are available separately in `stage_dependencies`.
-An RTL primary also exposes macro dependencies reached through soft IP.
+`catalog.context(recipe)` builds the context declared by the flow.
+`StageContext` separates direct predecessors in `upstream` from the stage's
+own script packages in `private`. The primary determines `components`.
+The mapping includes components reached through other components.
 
-The stub flow adds shared tool inputs in [`StubStage`](../../examples/stub-flow/src/vectra_stub_flow/common/stage.py).
-Each concrete stage implements `run()`. A flow can also extend `StageContext`
+The stub flow adds shared tool inputs in [`StubContext`](../../examples/stub-flow/src/vectra_stub_flow/common/stage.py).
+The stage passes its context to the transformation function. A flow can also extend `StageContext`
 directly, as in the [minimal stage example](stages.md#define-the-recipe-and-tool).
 
 ## Package wrappers
 
-Both [`RtlPackage`](../../src/vectra/api/rtl/package.py) and
-[`StagePackage`](../../src/vectra/api/runtime/outputs.py) wrap a
+[`Package`](../../src/vectra/api/package.py) wraps a
 [`Record`](../../src/vectra/api/records.py) from the catalog.
-The stub flow specializes each wrapper according to where the files come from.
+The RTL add-on specializes it as [`RtlPackage`](../../addons/rtl/src/vectra_rtl/packages.py).
+Other stages can declare their own artifact and metadata fields.
 
 ```mermaid
 classDiagram
     direction LR
-    RtlPackage --> Record : wraps
-    StagePackage --> Record : wraps
-    RtlPackage <|-- _PhysicalPackage
+    Package --> Record : wraps
+    Package <|-- RtlPackage
+    Package <|-- _PhysicalPackage
+    RtlPackage <|-- CompiledMemoryPackage
     _PhysicalPackage <|-- TechnologyLibrary
     _PhysicalPackage <|-- CompiledMemoryPackage
-    StagePackage <|-- NetlistPackage
-    StagePackage <|-- BackendResultPackage
-    StagePackage <|-- DftRtlPackage
+    Package <|-- NetlistPackage
+    Package <|-- BackendResultPackage
+    Package <|-- DftRtlPackage
 ```
 
 In the [SoC PnR example](component-inputs.md), `CompiledMemoryPackage`
@@ -96,46 +101,47 @@ the CPU PnR package. The stage can read `package.gds` from either wrapper.
 
 ## How the PnR stage connects the classes
 
-The [PnR stage](../../examples/stub-flow/src/vectra_stub_flow/be/stages.py)
-sets `RouteStage.recipe` to `RouteRecipe`. That recipe names two required input
-types and one result type. `BackendResultPackage.stage` supplies the stage key.
+The [backend declarations](../../examples/stub-flow/src/vectra_stub_flow/be/stages.py)
+use one PnR stage with optional Scan Tcl.
 
 ```mermaid
 classDiagram
     direction LR
-    RouteStage --> RouteRecipe : recipe
-    RouteRecipe --> SynthesisRecipe : inputs
-    RouteRecipe --> ScanTclRecipe : inputs
-    SynthesisRecipe --> NetlistPackage : result
-    ScanTclRecipe --> ScanTclPackage : result
-    RouteRecipe --> BackendResultPackage : result
+    Component --> PnR : final
+    StageRecipe --> PnR : stage
+    PnR --> NetlistPackage : input
+    PnR --> ScanTclPackage : optional
+    PnR --> BackendResultPackage : result
+    DftSimulation --> BackendResultPackage : requires ATPG data
 ```
 
-`RouteStage.run()` returns paths keyed by output role. With publication
-enabled, `run_stage()` publishes those files and returns a `Record`.
-A consumer wraps that record in `BackendResultPackage` to read the routed
-netlist, Liberty, LEF or GDS. See the [stage guide](stages.md) for the API.
+See the [stage guide](stages.md) for the API.
 
 ## Selecting stage results for a dependency
 
-When the SoC PnR stage requests the CPU result, its context
-uses a [`StagePlan`](../api/stages.md#stageplan).
-Each `ComponentStages` instance describes the possible stages of one dependency.
+Tools can request the CPU final or a specific stage in its history.
 
 ```mermaid
 classDiagram
-    direction TB
-    RecipeContext --> StagePlan : stage_plan
-    StagePlan --> ComponentStages : components
-    StagePlan ..> Catalog : selects through
-    Catalog ..> StageResolver : creates per request
-    StagePlan ..> StagePins : resolve_component()
-    StagePlan ..> StageLock : freeze()
-    StageLock --> LockedStages : components
-    LockedStages ..> StagePins : pins()
+    direction LR
+    StageRecipe : component_results
+    StageRecipe : lock_components()
+    StageContext --> StageRecipe : recipe
+    Catalog ..> RecipeContext : context()
+    RecipeContext --> Components : components
+    Components : direct
+    Components : topological()
+    Components --> Dependency : by package name
+    Dependency : ref
+    Dependency : primary_stage
+    Dependency : final_stage
+    Dependency : dependencies
+    Dependency : selected_stages
+    Dependency : result()
+    StageContext --|> RecipeContext
+    StageContext ..> Record : publish()
 ```
 
-`StagePins` identifies the selected binaries for one component. A `StageLock`
-can cover several components. Each `LockedStages` entry can also mark
-unavailable results as pending. See [stage selection](selection.md) for how
-the primary saves and updates `vectra.lock`.
+The primary saves selections in `components.lock`. A downstream stage records
+the actual inputs it used. See [the API](../api/stages.md) and
+[selection rules](selection.md) for pending results and updates.

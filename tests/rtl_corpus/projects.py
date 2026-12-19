@@ -11,11 +11,12 @@ from string import Formatter
 
 import yaml  # type: ignore[import-untyped]
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from vectra_rtl import SourceList, source_list
 
-from tests.helpers import MANUAL_ORDER, locked_recipe, write_rtl_recipe
+from tests.helpers import locked_recipe, write_rtl_recipe
+from tests.rtl_helpers import set_options
 from vectra.api.catalog import Catalog
 from vectra.api.records import Ref
-from vectra.api.rtl import SourceList, source_list
 from vectra.testing.configuration import configured_home
 
 _PROJECTS = Path(__file__).parent / "single_unit"
@@ -77,8 +78,9 @@ def resolve(
 ) -> SourceList:
     """Prepare a fresh project and resolve its inputs before any timing starts."""
     path = materialize(name, tmp_path / name, size=size)
+    set_options(path.parent, sort_packages=False)
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    return source_list(catalog, locked_recipe(catalog, path), target=target, config=MANUAL_ORDER)
+    return source_list(catalog, locked_recipe(catalog, path), target=target)
 
 
 if __name__ == "__main__":

@@ -1,53 +1,21 @@
-"""Primary and downstream Conan recipes for a hard macro."""
+"""Bind the flow's primary and downstream recipes to one component."""
 
-from vectra.api.recipes import RtlRecipe, StageRecipe, one_of
-from vectra.api.records import ComponentKind
+from vectra_rtl.recipes import RTL
+from vectra_rtl.recipes import RtlRecipe as BaseRtlRecipe
 
-from ..be.packages import BackendResultPackage, NetlistPackage
-from ..dft.packages import DftRtlPackage, DftSimulationPackage, ScanTclPackage
-from .stages import Stage
+from vectra.api.recipes import Component
+from vectra.api.recipes import StageRecipe as BaseStageRecipe
 
+from ..be.stages import PnR
 
-class PrimaryRecipe(RtlRecipe):
-    component_kind = ComponentKind.HARD_MACRO
-    final_stage = Stage.ROUTE
-
-    @classmethod
-    def stage_recipes(cls) -> tuple[type[StageRecipe], ...]:
-        return (
-            DftInsertionRecipe,
-            SynthesisRecipe,
-            ScanTclRecipe,
-            RouteRecipe,
-            DftSimulationRecipe,
-        )
+component = Component(primary=RTL, final=PnR)
 
 
-class ToolRecipe(StageRecipe):
-    primary_stage = Stage.RTL
+class RtlRecipe(BaseRtlRecipe):
+    component_type = component
+    component_kind = "hard-macro"
+
+
+class StageRecipe(BaseStageRecipe):
+    component_type = component
     track_sources = True
-
-
-class DftInsertionRecipe(ToolRecipe):
-    inputs = (PrimaryRecipe,)
-    result = DftRtlPackage
-
-
-class SynthesisRecipe(ToolRecipe):
-    inputs = (one_of(PrimaryRecipe, DftInsertionRecipe),)
-    result = NetlistPackage
-
-
-class ScanTclRecipe(ToolRecipe):
-    inputs = (SynthesisRecipe,)
-    result = ScanTclPackage
-
-
-class RouteRecipe(ToolRecipe):
-    inputs = (SynthesisRecipe, ScanTclRecipe)
-    result = BackendResultPackage
-
-
-class DftSimulationRecipe(ToolRecipe):
-    inputs = (RouteRecipe,)
-    result = DftSimulationPackage

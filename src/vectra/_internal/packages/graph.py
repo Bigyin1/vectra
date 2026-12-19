@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable, Iterable
 from copy import copy
 from pathlib import Path
 from time import perf_counter
@@ -99,12 +100,13 @@ class Graph:
         if working:
             native.validate_root(ref)
         self._resolved_refs = {ref._logical: ref for ref in self._recipes}
+        self._validate_stage_graph()
+        self._bind_working_stages()
         self._fetched = {
             ref: recipe.installed(native.package(ref), with_sources=True)
             for ref, recipe in self._recipes.items()
             if recipe.is_editable
         }
-        self._validate_stage_graph()
         if not self._fetched:
             return
 
@@ -114,6 +116,19 @@ class Graph:
             for record in self._fetched.values()
         ):
             raise InvalidPackage("Working package sources point into package storage")
+
+    def _bind_working_stages(self) -> None:
+        """Resolve local owners from the upstream edges without inventing published pins."""
+        for recipe in self._recipes.values():
+            record = recipe.record
+            if not recipe.is_editable or record.stage is None:
+                continue
+            owners = {
+                self.info(Ref(value)).primary_ref for value in record._metadata.upstream.values()
+            }
+            if len(owners) != 1 or None in owners:
+                raise InvalidPackage(f"Cannot identify one primary for editable {record.ref}")
+            record._working_primary = owners.pop()
 
     def for_component(self, ref: Ref) -> Graph:
         """Scope lookups to a primary and its Conan inputs, sharing the run's fetched files."""
@@ -216,15 +231,31 @@ class Graph:
             )
         )
 
+    def walk(
+        self,
+        roots: Iterable[Ref],
+        *,
+        include: Callable[[Record], bool] | None = None,
+        stop_at: Callable[[Record], bool] | None = None,
+    ) -> tuple[Record, ...]:
+        """Follow reachable edges in consumer order, then return dependencies first."""
+        visible = {self.resolve_ref(ref) for ref in roots}
+        result = []
+        for ref in self.consumers_first:
+            if ref not in visible:
+                continue
+            record = self.info(ref)
+            if include and not include(record):
+                continue
+            result.append(record)
+            if stop_at and stop_at(record):
+                continue
+            visible.update(child.ref for child in self.dependencies(ref))
+        return tuple(reversed(result))
+
     @property
     def consumers_first(self) -> tuple[Ref, ...]:
         return tuple(dict.fromkeys((self.root_ref, *reversed(self.topological_refs))))
-
-    def get(self, refs: tuple[Ref, ...] | None = None) -> tuple[Record, ...]:
-        return self._fetch(self.topological_refs if refs is None else refs, with_sources=False)
-
-    def get_with_sources(self, refs: tuple[Ref, ...] | None = None) -> tuple[Record, ...]:
-        return self._fetch(self.topological_refs if refs is None else refs, with_sources=True)
 
     @property
     def topological_refs(self) -> tuple[Ref, ...]:
@@ -235,23 +266,29 @@ class Graph:
         selected = self.root_ref if ref is None else self.resolve_ref(ref)
         recipe = self._recipes[selected]
         if selected not in self._fetched:
-            if recipe.record._packaged_names:
+            if recipe.record._metadata.files:
                 binary = self._native.binary_reference(selected)
-                record = recipe.artifact(self._client.download_binary(binary), binary)
+                record = recipe.fetch_binary(self._client, binary)
             else:
                 record = recipe.record._with_contents()
             self._fetched[selected] = record
         return self._fetched[selected]
 
-    def _fetch(self, refs: tuple[Ref, ...], *, with_sources: bool) -> tuple[Record, ...]:
+    def get(
+        self, refs: tuple[Ref, ...] | None = None, *, with_sources: bool = False
+    ) -> tuple[Record, ...]:
+        """Install each requested package once, batching any required source checkouts."""
+        if refs is None:
+            refs = self.topological_refs
         selected = tuple(dict.fromkeys(self.resolve_ref(ref) for ref in refs))
         ready = {}
         required = []
         for ref in selected:
-            if not self._needs_fetch(ref, with_sources=with_sources):
+            cached = self._fetched.get(ref)
+            if cached and (not with_sources or not cached.has_source or cached.source is not None):
                 continue
             recipe = self._recipes[ref]
-            if recipe.record._packaged_names or (with_sources and recipe.has_source):
+            if recipe.record._metadata.files or (with_sources and recipe.has_source):
                 required.append(recipe)
             else:
                 ready[ref] = recipe.record._with_contents()
@@ -268,12 +305,6 @@ class Graph:
         if ref.revision is not None and resolved.revision != ref.revision:
             raise InvalidPackage(f"Revision is not part of this graph: {ref}")
         return resolved
-
-    def _needs_fetch(self, ref: Ref, *, with_sources: bool) -> bool:
-        record = self._fetched.get(ref)
-        if record is None:
-            return True
-        return with_sources and record.has_source and record.source is None
 
     def _install(self, recipes: list[StoredRecipe], with_sources: bool) -> tuple[Record, ...]:
         selected = {recipe.record.ref for recipe in recipes if with_sources and recipe.has_source}

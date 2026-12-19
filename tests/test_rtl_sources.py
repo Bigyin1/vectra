@@ -9,18 +9,20 @@ from subprocess import CalledProcessError
 from unittest.mock import patch
 
 import pytest
+import vectra_rtl as rtl
+from vectra_rtl._internal.slang.pipeline import check_sources
+from vectra_rtl._internal.sources.manifest import SourcesManifest
+from vectra_rtl.recipes import RtlRecipe
 
 from tests.fixture_git import git_repository, git_upstream, write_files
-from tests.helpers import MANUAL_ORDER, locked_recipe, rtl_recipe, write_rtl_recipe
+from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
+from tests.rtl_helpers import set_options
 from tests.sandbox import Sandbox
-from vectra._internal.rtl.sources.manifest import SourcesManifest
-from vectra.api import rtl
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
 from vectra.api.errors import InvalidPackage
-from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
-from vectra.api.slang import run_slang
+from vectra.api.runtime import StageContext
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -97,7 +99,7 @@ def test_unreadable_source_directory_warns_at_default_level(
     project: tuple[Catalog, RtlRecipe], caplog: pytest.LogCaptureFixture
 ) -> None:
     catalog, recipe = project
-    with patch("vectra._internal.rtl.sources.paths.scandir", side_effect=PermissionError("denied")):
+    with patch("vectra_rtl._internal.sources.paths.scandir", side_effect=PermissionError("denied")):
         rtl.source_list(catalog, recipe, target="synth")
     assert str(recipe.lockfile.parent / "rtl") in caplog.text
     assert "denied" in caplog.text
@@ -118,8 +120,8 @@ def test_common_sources_include_the_full_candidate_set(project: tuple[Catalog, R
     )
     assert common.defines == ("COMMON",)
     assert common.tops == ()
-    with pytest.raises(InvalidPackage, match="No RTL declarations for 'any_top'"):
-        rtl.source_list(catalog, recipe, "any_top", target="synth")
+    arbitrary = rtl.source_list(catalog, recipe, "any_top", target="synth")
+    assert check_sources(arbitrary).issues[0].code == "MissingTop"
     overridden = rtl.source_list(catalog, recipe, "implementation", target="synth")
     assert overridden.tops == ("implementation",)
     assert overridden.files == common.files
@@ -129,7 +131,8 @@ def test_single_unit_preserves_order_and_tracks_omitted_sources(
     project: tuple[Catalog, RtlRecipe],
 ) -> None:
     catalog, recipe = project
-    design = rtl.source_list(catalog, recipe, target="synth", config=MANUAL_ORDER)
+    set_options(recipe.lockfile.parent, sort_packages=False)
+    design = rtl.source_list(catalog, recipe, target="synth")
     assert tuple(path.name for path in design.files) == (
         "a_pkg.sv",
         "z_pkg.sv",
@@ -148,13 +151,12 @@ def test_single_unit_preserves_order_and_tracks_omitted_sources(
         "unrelated.sv",
     )
 
-    benches = rtl.testbench_sources(catalog, recipe, config=MANUAL_ORDER)
-    assert set(benches) == {"tb_a", "tb_b"}
-    for inputs in benches.values():
-        assert set(inputs.excluded_files) == {
-            recipe.lockfile.parent / path
-            for path in ("rtl/implementation.sv", "pkg/a_pkg.sv", "tb/unused.sv")
-        }
+    sim = rtl.source_list(catalog, recipe, target="sim")
+    assert set(sim.tops) == {"tb_a", "tb_b"}
+    assert set(sim.excluded_files) == {
+        recipe.lockfile.parent / path
+        for path in ("rtl/implementation.sv", "pkg/a_pkg.sv", "tb/unused.sv")
+    }
 
 
 def test_single_unit_tracks_only_selected_files_excluded_by_glob_or_directory(
@@ -183,7 +185,7 @@ targets:
             "libs/kept.v": "module kept_library; endmodule\n",
         },
     )
-    inputs = rtl.source_list(catalog, locked_recipe(catalog, path), config=MANUAL_ORDER)
+    inputs = rtl.source_list(catalog, locked_recipe(catalog, path))
     assert inputs.files == (root / "rtl/top.sv",)
     assert inputs.vlibs == (root / "libs/kept.v",)
     assert set(inputs.excluded_files) == {
@@ -224,7 +226,7 @@ targets:
         },
     )
     recipe = locked_recipe(catalog, path)
-    inputs = rtl.source_list(catalog, recipe, target="synth", config=MANUAL_ORDER)
+    inputs = rtl.source_list(catalog, recipe, target="synth")
     assert inputs.files == (root / "rtl/top.sv",)
     model = root / "models/memory.sv"
     if accepted:
@@ -235,7 +237,7 @@ targets:
         assert inputs.excluded_files == (model,)
 
     with caplog.at_level(logging.DEBUG, logger="vectra"):
-        report = run_slang(inputs)
+        report = check_sources(inputs)
 
     expected = ("misspelled",) if accepted else ("memory_model", "misspelled")
     assert len(report.diagnostics) == len(expected)
@@ -272,14 +274,14 @@ targets:
         },
     )
     recipe = locked_recipe(catalog, path)
-    inputs = rtl.source_list(catalog, recipe, target="synth", config=MANUAL_ORDER)
+    inputs = rtl.source_list(catalog, recipe, target="synth")
 
     assert inputs.files == (root / "rtl/top.sv",)
     assert not inputs.excluded_files
     (omission,) = inputs._layout.omitted_filesets
     assert (omission.name, omission.files) == ("models", (root / "models/memory.sv",))
     with pytest.raises(InvalidPackage, match="VECTRA_TEST_OMITTED_LIBRARY"):
-        rtl.source_list(catalog, recipe, target="sim", config=MANUAL_ORDER)
+        rtl.source_list(catalog, recipe, target="sim")
 
 
 def test_missing_module_lookup_defers_globs_and_stops_at_first_definition(
@@ -315,7 +317,7 @@ targets:
         inputs = rtl.source_list(catalog, recipe)
     monkeypatch.delenv("VECTRA_MODELS")
     with patch.object(SyntaxTree, "fromFile", wraps=SyntaxTree.fromFile) as parse:
-        assert not run_slang(inputs).diagnostics
+        assert not check_sources(inputs).diagnostics
     assert [call.args[0] for call in parse.call_args_list] == [str(root / "memory/a.sv")]
 
 
@@ -351,10 +353,12 @@ targets:
     )
     recipe = locked_recipe(catalog, path)
     context = rtl.BuildContext(model="gate")
-    inputs = rtl.source_list(catalog, recipe, context=context, config=MANUAL_ORDER)
+    set_options(path.parent, sort_packages=False)
+    inputs = rtl.source_list(catalog, recipe, context=context)
     assert [tuple(p.name for p in block.files) for block in inputs._layout.groups] == [
         ("a.svh", "b.svh", "extra.sv", "top.sv", "words.sv"),
     ]
+    set_options(root, sort_packages=True)
     ordered = rtl.source_list(catalog, recipe, context=context)
     assert ordered._layout.groups == inputs._layout.groups
     assert ordered.files == (root / "words.sv", *inputs.files[:-1])
@@ -395,7 +399,7 @@ def test_single_unit_keeps_first_component_ownership_after_deduplication(
     workspace = Workspace(catalog, tmp_path / "workspace/conanws.yml")
     workspace.add(library)
     monkeypatch.chdir(workspace.path.parent)
-    inputs = rtl.source_list(catalog, locked_recipe(catalog, path), config=MANUAL_ORDER)
+    inputs = rtl.source_list(catalog, locked_recipe(catalog, path))
     assert inputs.files == (shared, library / "library.sv", root / "top.sv")
     assert [block.files for block in inputs._layout.groups] == [
         (shared, library / "library.sv"),
@@ -434,7 +438,7 @@ def test_sorting_in_a_workspace_keeps_each_dependency_together(
     workspace.add(library)
     monkeypatch.chdir(workspace.path.parent)
     recipe = locked_recipe(catalog, path)
-    config = VectraConfig(sort_packages=True)
+    config = VectraConfig()
     result = rtl.source_list(catalog, recipe, "top", config=config)
     assert result.files == (
         library / "words.sv",
@@ -444,7 +448,6 @@ def test_sorting_in_a_workspace_keeps_each_dependency_together(
     )
 
 
-@pytest.mark.parametrize("kind", ["blackbox", "encrypted"])
 @pytest.mark.parametrize(
     ("selected", "model_inputs"),
     [
@@ -460,7 +463,7 @@ def test_sorting_in_a_workspace_keeps_each_dependency_together(
     ],
 )
 def test_omission_lookup_never_reads_excluded_or_unselected_skipped_models(
-    tmp_path: Path, selected: str, model_inputs: str, kind: str
+    tmp_path: Path, selected: str, model_inputs: str
 ) -> None:
     from pyslang.syntax import SyntaxTree
 
@@ -473,7 +476,7 @@ def test_omission_lookup_never_reads_excluded_or_unselected_skipped_models(
             "sources.yaml": f"""\
 filesets:
   rtl: {{add: [top.sv, vendor/secret.v, public.v], exclude: [vendor, public.v]}}
-  cells: {{{kind}: true, {model_inputs}}}
+  cells: {{blackbox: true, {model_inputs}}}
   models: {{add: [stub.sv, vendor/other.v]}}
 targets:
   default: {{filesets: [{selected}], tops: [top]}}
@@ -488,7 +491,7 @@ targets:
     recipe = locked_recipe(catalog, path)
     with patch.object(SyntaxTree, "fromFile", wraps=SyntaxTree.fromFile) as reader:
         inputs = rtl.source_list(catalog, recipe)
-        report = run_slang(inputs)
+        report = check_sources(inputs)
     assert {Path(call.args[0]) for call in reader.call_args_list} == {
         root / "stub.sv",
         root / "public.v",
@@ -497,7 +500,7 @@ targets:
     assert "unknown module 'excluded'" in report.diagnostics[0]
 
 
-def test_encrypted_filesets_protect_only_the_owning_component(
+def test_blackbox_filesets_protect_only_the_owning_component(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
@@ -516,7 +519,7 @@ filesets:
     incdirs: [explicit]
     vlibs: [open.v]
   secure:
-    encrypted: true
+    blackbox: true
     modules: [secure, memory]
     select:
       - context: eda_vendor
@@ -542,7 +545,8 @@ targets: {default: {filesets: [cells, secure, helpers]}}
         root,
         {
             "sources.yaml": """\
-filesets: {rtl: {add: ['*.sv'], vlibs: [unused.v]}}
+auto_incdirs: true
+filesets: {rtl: {add: ["*.sv"], vlibs: [unused.v]}}
 targets: {default: {filesets: [rtl], tops: [top]}}
 """,
             "top.sv": "module top; secure a(); memory b(); endmodule\n",
@@ -557,7 +561,6 @@ targets: {default: {filesets: [rtl], tops: [top]}}
         catalog,
         locked_recipe(catalog, path),
         context=rtl.BuildContext(eda_vendor="cadence"),
-        config=VectraConfig.model_validate({"auto_incdirs": True}),
     )
     assert inputs.files == (
         tech / "helper.sv",
@@ -571,11 +574,11 @@ targets: {default: {filesets: [rtl], tops: [top]}}
         tech / "helpers",
         root / "unused.v",
     )
-    assert inputs.encrypted_files == (tech / "secure.v",)
-    assert inputs.encrypted_vlibs == (tech / "encrypted",)
+    assert inputs.blackbox_files == (tech / "secure.v",)
+    assert inputs.blackbox_vlibs == (tech / "encrypted",)
     assert inputs.incdirs == (tech / "explicit", tech / "discovered", root / "unused")
     assert inputs.blackboxes == ("secure", "memory")
-    assert not run_slang(inputs).diagnostics
+    assert not check_sources(inputs).diagnostics
 
 
 def test_sorting_never_loads_encrypted_models_without_module_names(
@@ -595,7 +598,7 @@ def test_sorting_never_loads_encrypted_models_without_module_names(
             "sources.yaml": """\
 filesets:
   rtl:
-    encrypted: true
+    blackbox: true
     add: [secure.v]
     vlibs: [bundle.v, encrypted]
   models: {add: [encrypted]}
@@ -629,6 +632,7 @@ targets: {default: {filesets: [rtl], tops: [top]}}
         tech / "encrypted/memory.v",
         tech / "encrypted/defs.svh",
     )
+    set_options(root, auto_incdirs=True)
     drivers: list[Driver] = []
 
     def track_driver() -> Driver:
@@ -640,16 +644,16 @@ targets: {default: {filesets: [rtl], tops: [top]}}
         patch("pyslang.driver.Driver", track_driver),
         patch.object(Path, "open", autospec=True, side_effect=Path.open) as opened,
     ):
-        inputs = rtl.source_list(catalog, recipe, config=VectraConfig(auto_incdirs=True))
-        report = run_slang(inputs)
+        inputs = rtl.source_list(catalog, recipe)
+        report = check_sources(inputs)
     assert inputs.files == (
         tech / "secure.v",
         root / "types.sv",
         root / "top.sv",
         root / "unused.sv",
     )
-    assert inputs.encrypted_files == (tech / "secure.v",)
-    assert inputs.vlibs == inputs.encrypted_vlibs == (tech / "bundle.v", tech / "encrypted")
+    assert inputs.blackbox_files == (tech / "secure.v",)
+    assert inputs.vlibs == inputs.blackbox_vlibs == (tech / "bundle.v", tech / "encrypted")
     assert inputs.blackboxes == ()
     assert inputs.incdirs == (tech / "encrypted", root / "public")
     assert [issue.code for issue in report.issues] == ["UnknownModule", "UnknownModule"]
@@ -716,9 +720,8 @@ targets: {{synth: {{filesets: [rtl]}}}}
             "headers/top.svh": "",
         },
     )
-    sources = rtl.source_list(
-        catalog, locked_recipe(catalog, path), "top", target="synth", config=MANUAL_ORDER
-    )
+    set_options(root, sort_packages=False)
+    sources = rtl.source_list(catalog, locked_recipe(catalog, path), "top", target="synth")
     relative = root.resolve()
     assert tuple(p.relative_to(relative).as_posix() for p in sources.files) == (
         "rtl/z_init.vh",
@@ -828,8 +831,7 @@ targets:
     sim = rtl.source_list(catalog, recipe, target="sim")
     assert sim.files == (*common.files, root / "tb/options.svh")
     assert sim.incdirs == ()
-    benches = rtl.testbench_sources(catalog, recipe, module="top")
-    assert benches["top"].files == sim.files
+    assert rtl.source_list(catalog, recipe, "top", target="sim").files == sim.files
 
 
 def test_package_sorting_respects_interleaved_header_filesets(tmp_path: Path) -> None:
@@ -851,7 +853,7 @@ targets: {synth: {filesets: [config, packages, declarations, rtl]}}
             "types.svh": "typedef consumer::word_t alias_t;\n",
             "defs.svh": "`define DEPTH 8\n",
             "independent.sv": "package independent; localparam int N = `DEPTH; endpackage\n",
-            "consumer.sv": "package consumer; typedef base::base_t word_t; endpackage\n",
+            "consumer.sv": "package consumer; import base::*; typedef base_t word_t; endpackage\n",
             "base.sv": "package base; typedef logic [`WIDTH-1:0] base_t; endpackage\n",
             "top.sv": "module top; alias_t value; endmodule\n",
             "helper.sv": "module helper; endmodule\n",
@@ -893,7 +895,7 @@ targets: {synth: {filesets: [prelude, rtl]}}
             "aliases.svh": "typedef consumer::word_t alias_t;\n",
             "top.sv": "module top; import consumer::*; alias_t value; endmodule\n",
             "independent.sv": "package independent; endpackage\n",
-            "consumer.sv": "package consumer; typedef base::base_t word_t; endpackage\n",
+            "consumer.sv": "package consumer; import base::*; typedef base_t word_t; endpackage\n",
             "base.sv": "package base; typedef logic [`WIDTH-1:0] base_t; endpackage\n",
         },
     )
@@ -937,11 +939,9 @@ def test_target_edits_sources_and_can_provide_multiple_tops(
     assert sim.tops == ("tb_b", "tb_a")
     assert sim.defines == ("COMMON", "SIM")
 
-    benches = rtl.testbench_sources(catalog, recipe)
-    assert tuple(benches) == ("tb_b", "tb_a")
-    assert tuple(sources.tops for sources in benches.values()) == (("tb_b",), ("tb_a",))
-    assert all(sources.files == sim.files for sources in benches.values())
-    assert tuple(rtl.testbench_sources(catalog, recipe, "tb_a")) == ("tb_a",)
+    one = rtl.source_list(catalog, recipe, "tb_a", target="sim")
+    assert one.tops == ("tb_a",)
+    assert one.files == sim.files
 
 
 def test_target_replacement_controls_discovered_packages(
@@ -974,14 +974,20 @@ def test_simulation_discovers_tops_from_testbench_filenames(tmp_path: Path) -> N
 filesets:
   rtl: {add: [rtl], exclude: [rtl/build]}
   models: {add: [models]}
-  testbench: {add: [tb, testbench]}
+  benches: {add: [tb], exclude: [tb/tb_excluded.sv]}
+  extra: {add: [testbench, tb/tb_smoke.sv]}
 targets:
   synth: {filesets: [rtl]}
   verif: {filesets: [rtl, models]}
-  sim: {filesets: [rtl, models, testbench]}
+  sim: {filesets: [rtl, models, benches, extra], tops: {from: [benches, extra]}}
+  custom:
+    filesets: [rtl, benches, extra]
+    tops: {from: [extra, benches], patterns: ['clock_*', '*_smoke', 'design']}
 """,
             "rtl/design.sv": "module core_design; endmodule",
             "models/behavior.sv": "module behavior; endmodule",
+            "tb/tb.sv": "module tb; endmodule",
+            "tb/tb_excluded.sv": "module tb_excluded; endmodule",
             "tb/tb_empty.sv": "module tb_empty; endmodule\n",
             "tb/tb_smoke.sv": "module helper; endmodule\nmodule tb_smoke; endmodule",
             "testbench/clock_TB.v": "module clock_test; endmodule\nmodule clock_TB; endmodule",
@@ -997,39 +1003,27 @@ targets:
         "design.sv",
         "behavior.sv",
     ]
-    benches = rtl.testbench_sources(catalog, recipe)
-    assert tuple(benches) == ("tb_empty", "tb_smoke", "clock_TB")
-    manifest = root / "sources.yaml"
-    original = manifest.read_text()
-    manifest.write_text("testbench_patterns: ['clock_*', '*_smoke', 'design']\n" + original)
-    assert tuple(rtl.testbench_sources(catalog, recipe)) == ("tb_smoke", "clock_TB")
-    manifest.write_text("testbench_patterns: []\n" + original)
-    assert not rtl.source_list(catalog, recipe, target="sim").tops
-    assert [path.name for path in benches["clock_TB"].files] == [
+    sim = rtl.source_list(catalog, recipe, target="sim")
+    assert sim.tops == ("tb", "tb_empty", "tb_smoke", "clock_TB")
+    custom = rtl.source_list(catalog, recipe, target="custom")
+    assert custom.tops == ("clock_TB", "tb_smoke")
+    assert [path.name for path in sim.files] == [
         "design.sv",
         "behavior.sv",
         "support.sv",
+        "tb.sv",
         "tb_empty.sv",
         "tb_smoke.sv",
         "clock_TB.v",
     ]
 
-    manifest.write_text(
-        original.replace(
-            "sim: {filesets: [rtl, models, testbench]}",
-            "sim: {filesets: [rtl, models, testbench], tops: []}",
-        )
-    )
-    with pytest.raises(InvalidPackage, match="Select a testbench top"):
-        rtl.testbench_sources(catalog, recipe)
-    assert tuple(rtl.testbench_sources(catalog, recipe, "clock_test")) == ("clock_test",)
-    with pytest.raises(InvalidPackage, match="No RTL declarations for 'wrong'"):
-        rtl.testbench_sources(catalog, recipe, "wrong")
-    with pytest.raises(InvalidPackage, match="Testbench target cannot be None"):
-        rtl.testbench_sources(catalog, recipe, "clock_test", target=None)  # type: ignore[arg-type]
+    explicit = rtl.source_list(catalog, recipe, "clock_test", target="sim")
+    assert explicit.tops == ("clock_test",)
+    assert explicit.files == sim.files
+    assert check_sources(rtl.source_list(catalog, recipe, "wrong", target="sim")).failed
 
 
-def test_custom_filesets_control_top_discovery(tmp_path: Path) -> None:
+def test_only_listed_filesets_contribute_tops(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
@@ -1039,22 +1033,31 @@ def test_custom_filesets_control_top_discovery(tmp_path: Path) -> None:
             "sources.yaml": """\
 filesets:
   rtl: {add: [design]}
-  suites: {add: [suites], discover_tops: true}
-  testbench: {add: [tb], discover_tops: false}
+  suites: {add: [suites, tb_decl.svh], vlibs: [tb_lib.v]}
+  testbench: {add: [tb]}
+  models: {add: [tb_model.sv], blackbox: true}
 targets:
-  custom: {filesets: [rtl, suites, testbench]}
+  default: {filesets: [testbench]}
+  custom: {filesets: [rtl, suites, testbench, models], tops: {from: [suites, models]}}
 """,
             "design/chip.sv": "module chip; endmodule",
+            "tb_decl.svh": "",
+            "tb_lib.v": "module tb_lib; endmodule",
+            "tb_model.sv": "module tb_model; endmodule",
             "suites/tb_first.sv": "module tb_first; endmodule",
             "tb/tb_ignored.sv": "module tb_ignored; endmodule",
         },
     )
-    sources = rtl.source_list(catalog, locked_recipe(catalog, path), target="custom")
+    recipe = locked_recipe(catalog, path)
+    assert not rtl.source_list(catalog, recipe).tops
+    sources = rtl.source_list(catalog, recipe, target="custom")
     assert sources.tops == ("tb_first",)
     assert tuple(path.name for path in sources.files) == (
         "chip.sv",
         "tb_first.sv",
+        "tb_decl.svh",
         "tb_ignored.sv",
+        "tb_model.sv",
     )
 
 
@@ -1088,8 +1091,11 @@ endprogram
     recipe = locked_recipe(catalog, path)
     assert isinstance(recipe, RtlRecipe)
     assert rtl.source_list(catalog, recipe, target="synth").tops == ("core_design",)
-    with pytest.raises(InvalidPackage, match="No RTL declarations for 'core_design', 'unused'"):
-        rtl.testbench_sources(catalog, recipe)
+    sim = rtl.source_list(catalog, recipe, target="sim")
+    assert {top for top in sim.tops if check_sources(replace(sim, tops=(top,))).failed} == {
+        "core_design",
+        "unused",
+    }
 
 
 def test_declared_tops_in_headers_but_not_verilog_libraries(tmp_path: Path) -> None:
@@ -1119,11 +1125,9 @@ targets:
     recipe = locked_recipe(catalog, path)
     assert isinstance(recipe, RtlRecipe)
     sources = rtl.source_list(catalog, recipe, target="sim")
-    with pytest.raises(InvalidPackage, match="No RTL declarations for 'bundled', 'model'"):
-        rtl.source_list(catalog, recipe, target="synth")
+    assert check_sources(rtl.source_list(catalog, recipe, target="synth")).failed
     assert sources.tops == ("selected", "included")
     assert sources.files == (root / "wrapper.sv", root / "selected.svh")
-    assert tuple(rtl.testbench_sources(catalog, recipe)) == sources.tops
 
 
 def test_conflicting_defines_warn_and_preserve_tool_arguments(
@@ -1269,7 +1273,9 @@ endpackage
     assert root / "include" in sources.incdirs
 
 
-def test_package_order_cycle_identifies_the_files(tmp_path: Path) -> None:
+def test_package_order_cycle_identifies_the_files(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("ip.top/1.0"))
@@ -1283,10 +1289,9 @@ def test_package_order_cycle_identifies_the_files(tmp_path: Path) -> None:
             "second.sv": "package second; import first::*; endpackage\n",
         },
     )
-    with pytest.raises(InvalidPackage, match="Cycle in package order") as error:
-        rtl.source_list(catalog, locked_recipe(catalog, path), target="synth")
-    assert "first.sv" in str(error.value)
-    assert "second.sv" in str(error.value)
+    inputs = rtl.source_list(catalog, locked_recipe(catalog, path), target="synth")
+    assert inputs.files == (root / "first.sv", root / "second.sv")
+    assert "first.sv" in caplog.text and "second.sv" in caplog.text
 
 
 def test_distinct_compilation_paths_can_share_filenames(
@@ -1536,7 +1541,7 @@ def test_encrypted_directory_and_glob_respect_exclusions_in_manual_order(tmp_pat
             "sources.yaml": """\
 filesets:
   closed:
-    encrypted: true
+    blackbox: true
     add: [vendor]
     vlibs: ['libs/*.v']
     exclude: [vendor/drop.v, libs/drop.v]
@@ -1553,11 +1558,11 @@ targets:
         },
     )
     recipe = locked_recipe(catalog, path)
-    inputs = rtl.source_list(catalog, recipe, config=MANUAL_ORDER)
+    inputs = rtl.source_list(catalog, recipe)
     assert inputs.package_files == (root / "public.sv",)
     closed = rtl.source_list(catalog, recipe, target="synth")
-    assert closed.files == inputs.encrypted_files == (root / "vendor/keep.v",)
-    assert closed.vlibs == inputs.encrypted_vlibs == (root / "libs/keep.v",)
+    assert closed.files == inputs.blackbox_files == (root / "vendor/keep.v",)
+    assert closed.vlibs == inputs.blackbox_vlibs == (root / "libs/keep.v",)
 
 
 def test_unselected_encrypted_models_are_never_inspected(tmp_path: Path) -> None:
@@ -1570,7 +1575,7 @@ def test_unselected_encrypted_models_are_never_inspected(tmp_path: Path) -> None
             "sources.yaml": """\
 filesets:
   rtl: {add: [top.sv]}
-  vendor: {encrypted: true, add: [cell.v], modules: [vendor_cell]}
+  vendor: {blackbox: true, add: [cell.v], modules: [vendor_cell]}
 targets: {default: {filesets: [rtl], tops: [top]}}
 """,
             "cell.v": "module vendor_cell; endmodule",
@@ -1578,9 +1583,9 @@ targets: {default: {filesets: [rtl], tops: [top]}}
         },
     )
     inputs = rtl.source_list(catalog, locked_recipe(catalog, path))
-    assert not inputs.encrypted_files
+    assert not inputs.blackbox_files
     assert not inputs.blackboxes
-    assert [issue.code for issue in run_slang(inputs).issues] == ["UnknownModule"]
+    assert [issue.code for issue in check_sources(inputs).issues] == ["UnknownModule"]
 
 
 def test_leaf_models_skip_compilation_and_keep_ordinary_rtl(
@@ -1642,7 +1647,7 @@ targets: {default: {filesets: [rtl, ram], tops: [ram_1]}}
 
     with patch("pyslang.driver.Driver", track_driver):
         inputs = rtl.source_list(catalog, recipe)
-        assert not run_slang(inputs).diagnostics
+        assert not check_sources(inputs).diagnostics
     assert inputs.files == (
         memory / "unused.sv",
         memory / "models/one.sv",
@@ -1652,13 +1657,11 @@ targets: {default: {filesets: [rtl, ram], tops: [ram_1]}}
     assert inputs.blackbox_files == (memory / "models/one.sv",)
     assert inputs.blackbox_vlibs == inputs.vlibs == (memory / "lib.v", memory / "cells")
     assert inputs.incdirs == (memory / "include",)
-    assert not inputs.encrypted_vlibs and not inputs.encrypted_files
     assert drivers
     for driver in drivers:
         for name in ("models/one.sv", "lib.v", "cells/ram_3.v"):
             assert not driver.sourceManager.isCached(str(memory / name))
-    with pytest.raises(InvalidPackage, match="No RTL declarations for 'ram_1'"):
-        rtl.source_list(catalog, recipe, "ram_1")
+    assert check_sources(rtl.source_list(catalog, recipe, "ram_1")).failed
 
 
 @pytest.mark.parametrize("single_unit", [True, False])
@@ -1689,11 +1692,12 @@ targets: {default: {filesets: [rtl, a, b, unknown]}}
         },
     )
     recipe = locked_recipe(catalog, path)
-    config = VectraConfig(single_unit=single_unit)
+    set_options(root, single_unit=single_unit)
+    config = VectraConfig()
     with patch("pyslang.driver.Driver", side_effect=Driver) as driver:
         one = rtl.source_list(catalog, recipe, "one", config=config)
         two = rtl.source_list(catalog, recipe, "two", config=config)
-    assert driver.call_count == 2
+    driver.assert_not_called()
     assert (
         one.files
         == two.files
@@ -1703,33 +1707,8 @@ targets: {default: {filesets: [rtl, a, b, unknown]}}
     assert one.blackboxes == two.blackboxes == ("sram_*", "extra", "rom")
     assert one.vlibs == two.vlibs == (root / "lib.v", root / "cells")
     assert one.blackbox_vlibs == two.blackbox_vlibs == one.vlibs
-    assert not run_slang(one).diagnostics
-    assert not run_slang(two).diagnostics
-
-
-def test_blackbox_and_encrypted_models_can_coexist(tmp_path: Path) -> None:
-    catalog = Catalog(configured_home(tmp_path / "conan"))
-    root = tmp_path / "ip"
-    path = write_rtl_recipe(root, Ref("ip.top/1.0"))
-    write_files(
-        root,
-        {
-            "sources.yaml": """\
-filesets:
-  rtl: {add: [top.sv]}
-  secure: {encrypted: true, add: [protected.v], modules: ['hidden*']}
-  private: {blackbox: true, add: [local.v], modules: [local_ram]}
-targets: {default: {filesets: [rtl, secure, private], tops: [top]}}
-""",
-            "top.sv": "module top; endmodule\n",
-            "protected.v": "invalid",
-            "local.v": "invalid",
-        },
-    )
-    inputs = rtl.source_list(catalog, locked_recipe(catalog, path))
-    assert inputs.blackboxes == ("hidden*", "local_ram")
-    assert inputs.encrypted_files == (root / "protected.v",)
-    assert inputs.blackbox_files == (root / "local.v",)
+    assert not check_sources(one).diagnostics
+    assert not check_sources(two).diagnostics
 
 
 def test_blackbox_with_no_names_keeps_unknown_module_errors(tmp_path: Path) -> None:
@@ -1752,18 +1731,18 @@ targets: {default: {filesets: [rtl, cells, dropped], tops: [top]}}
     )
     inputs = rtl.source_list(catalog, locked_recipe(catalog, path))
     assert not inputs.blackboxes
-    assert [issue.code for issue in run_slang(inputs).issues] == ["UnknownModule"]
+    assert [issue.code for issue in check_sources(inputs).issues] == ["UnknownModule"]
 
 
-def test_cannot_mark_one_fileset_both_encrypted_and_blackbox(tmp_path: Path) -> None:
-    (tmp_path / "sources.yaml").write_text("filesets: {ram: {blackbox: true, encrypted: true}}")
-    with pytest.raises(InvalidPackage, match="either encrypted: true or blackbox: true"):
+def test_encrypted_setting_is_rejected(tmp_path: Path) -> None:
+    (tmp_path / "sources.yaml").write_text("filesets: {ram: {encrypted: true}}")
+    with pytest.raises(InvalidPackage, match="encrypted"):
         SourcesManifest.load(tmp_path)
 
 
 def test_modules_require_a_skipped_fileset(tmp_path: Path) -> None:
     (tmp_path / "sources.yaml").write_text("filesets: {rtl: {modules: [secret]}}")
-    with pytest.raises(InvalidPackage, match="modules requires encrypted: true"):
+    with pytest.raises(InvalidPackage, match="modules requires blackbox: true"):
         SourcesManifest.load(tmp_path)
 
 
@@ -1879,7 +1858,6 @@ def test_conan_options_select_model_binaries_and_sources(  # noqa: PLR0914 - Two
             "conanfile.py": rtl_recipe(
                 ref,
                 """\
-    component_kind = ComponentKind.TECHLIB
     options = {"tracks": ["7", "9"]}
     default_options = {"tracks": "7"}
 """,
@@ -1910,13 +1888,13 @@ targets: {verif: {filesets: [models]}}
     context = rtl.BuildContext(eda_vendor="custom")
     local = rtl.source_list(publisher, recipe, target="verif", context=context)
     assert [file.name for file in local.files] == ["7t.sv", "custom.sv"]
-    first = recipe.publish(publisher)
+    first = publisher.context(recipe, expected=StageContext).publish()
     first = publisher.get_result(first.ref, ref)
 
     profile.write_text(initial_profile + "\n[options]\nip.cells/*:tracks=9\n")
     local = rtl.source_list(publisher, recipe, target="verif", context=context)
     assert [file.name for file in local.files] == ["9t.sv", "custom.sv"]
-    assert recipe.publish(publisher).ref == first.ref
+    assert publisher.context(recipe, expected=StageContext).publish().ref == first.ref
     second = publisher.get_result(first.ref, ref)
     assert first.binary_ref is not None
     assert second.binary_ref is not None and second.binary_ref != first.binary_ref
@@ -2015,6 +1993,7 @@ targets:
   default:
     defines: [TEST]
     filesets: [rtl, testbench]
+    tops: {from: [testbench]}
     dependency_targets: {ip.mid: board}
   lint: {filesets: [rtl]}
   synth: {filesets: [rtl]}
@@ -2145,7 +2124,7 @@ def test_declared_targets_have_independent_settings() -> None:
     sim = manifest.select("sim")
     assert sim.filesets == ("models",)
     assert sim.definition.defines == []
-    assert sim.definition.tops is None
+    assert sim.definition.tops == []
     assert sim.definition.dependency_targets == {}
     assert sim.dependency_default == "verif"
     assert manifest.select("custom").filesets == ()
@@ -2155,12 +2134,6 @@ def test_declared_targets_have_independent_settings() -> None:
     assert fallback.filesets == ("rtl",)
     assert fallback.definition.defines == ["BASE"]
     assert fallback.dependency_default == "verif"
-
-
-def test_rejects_target_inheritance(tmp_path: Path) -> None:
-    (tmp_path / "sources.yaml").write_text("targets: {board: {extends: default}}\n")
-    with pytest.raises(InvalidPackage, match=r"extends.*\n.*Extra inputs"):
-        SourcesManifest.load(tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -2290,8 +2263,7 @@ def test_generation_accepts_top_parameters_supplied_by_the_tool(tmp_path: Path) 
     inputs = rtl.source_list(catalog, locked_recipe(catalog, path), config=config)
     assert inputs.tops == ("fifo",)
     assert len(inputs.files) == 2
-    with pytest.raises(InvalidPackage, match=r"Cannot elaborate RTL top 'fifo'.*parameters"):
-        run_slang(inputs)
+    assert check_sources(inputs).issues[0].code == "TopElaboration"
 
 
 def test_macro_benches_share_preprocessing_and_ordering(tmp_path: Path) -> None:
@@ -2312,13 +2284,11 @@ def test_macro_benches_share_preprocessing_and_ordering(tmp_path: Path) -> None:
     recipe = locked_recipe(catalog, path)
     assert isinstance(recipe, RtlRecipe)
     with patch("pyslang.driver.Driver", wraps=Driver) as driver:
-        benches = rtl.testbench_sources(catalog, recipe)
-    assert driver.call_count == 1
-    assert tuple(benches) == ("one", "two")
-    for top, inputs in benches.items():
-        assert inputs.tops == (top,)
-        assert inputs.files == (root / "lib.sv", root / "bench.sv")
-        assert not run_slang(inputs).diagnostics
+        inputs = rtl.source_list(catalog, recipe, target="sim")
+    driver.assert_not_called()
+    assert inputs.tops == ("one", "two")
+    assert inputs.files == (root / "lib.sv", root / "bench.sv")
+    assert not check_sources(inputs).diagnostics
 
 
 def test_active_tops_belong_to_their_own_workspace_components(
@@ -2350,20 +2320,35 @@ def test_active_tops_belong_to_their_own_workspace_components(
     monkeypatch.chdir(workspace.path.parent)
     recipe = locked_recipe(catalog, path)
     inputs = rtl.source_list(catalog, recipe, "main")
-    assert not run_slang(inputs).diagnostics
-    with pytest.raises(InvalidPackage, match=r"No RTL declarations for 'helper'.*ip\.top"):
-        run_slang(replace(inputs, tops=("helper",)))
+    assert not check_sources(inputs).diagnostics
+    issue = check_sources(replace(inputs, tops=("helper",))).issues[0]
+    assert issue.code == "MissingTop" and issue.origin == "local"
     (root / "sources.yaml").write_text(
         manifest.replace("top.sv", f"top.sv, {dependency / 'lib.sv'}")
     )
     assert rtl.source_list(catalog, recipe, "helper").tops == ("helper",)
     (root / "sources.yaml").write_text(manifest.replace("ENABLE", "OFFLINE"))
-    with pytest.raises(InvalidPackage, match=r"No RTL declarations for 'helper'.*ip\.lib"):
-        rtl.source_list(catalog, recipe)
+    issue = check_sources(rtl.source_list(catalog, recipe, "main")).issues[0]
+    assert issue.code == "MissingTop" and issue.origin == "inherited"
 
 
-@pytest.mark.parametrize("invalid", ["tb_*", "[' ']", "[42]"])
-def test_invalid_testbench_patterns_in_sources_manifest(tmp_path: Path, invalid: str) -> None:
-    (tmp_path / "sources.yaml").write_text(f"testbench_patterns: {invalid}\n")
-    with pytest.raises(InvalidPackage, match="testbench_patterns"):
+@pytest.mark.parametrize(
+    ("discovery", "message"),
+    [
+        ("{from: [other]}", "sim.tops.from.*other"),
+        ("{from: [unknown]}", "sim.tops.from.*unknown"),
+        ("{from: []}", "from"),
+        ("{from: tb}", "from"),
+        ("{patterns: ['tb_*']}", "from"),
+        ("{from: [tb], patterns: tb_*}", "patterns"),
+        ("{from: [tb], patterns: [' ']}", "patterns"),
+        ("{from: [tb], patterns: [42]}", "patterns"),
+    ],
+)
+def test_invalid_top_discovery(tmp_path: Path, discovery: str, message: str) -> None:
+    (tmp_path / "sources.yaml").write_text(
+        "filesets: {tb: {}, other: {}}\ntargets:\n  sim:\n    filesets: [tb]\n"
+        f"    tops: {discovery}\n"
+    )
+    with pytest.raises(InvalidPackage, match=message):
         SourcesManifest.load(tmp_path)

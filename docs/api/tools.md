@@ -5,13 +5,11 @@
 ## Configuration and logging
 
 `vectra.api.config.VectraConfig()` supplies defaults. Use `VectraConfig.load(path)`
-to read a specific YAML file. Pass the resulting object to `source_list` or
-`RtlContext`. Flow-specific top-level settings are available through `model_extra`.
+to read a specific YAML file. Flow-specific top-level settings are available through `model_extra`.
 
-| Type in `vectra.api.config` | Settings |
+| Type | Settings |
 | --- | --- |
-| `VectraConfig` | `sort_packages`, `single_unit`, `auto_incdirs`, `tool_cwd`, `log_level`, `log_file`, `slang`, `diagnostics` |
-| `SlangOptions` | `timescale`, `compat_vcs`, `warnings`, `local_only`, `args`, `report` |
+| `VectraConfig` | `log_level`, `log_file`, `diagnostics` |
 | `DiagnosticsOptions` | `max_items`, `max_errors`, `file_links` |
 | `LogLevel` | `QUIET`, `WARNING`, `STATUS`, `DEBUG` |
 
@@ -35,7 +33,10 @@ Call `load_project()` in a directory with a Vectra `conanfile.py`.
 
 ## CLI registration
 
-Install `vectra[cli]` and import the helpers from `vectra.tools.cli`.
+Install `vectra[cli]` for the general helpers in `vectra.tools.cli`.
+For RTL projects install `vectra-rtl[cli]` and import the initialization,
+Slang and completion helpers, `rtl_command`, `ConfigOption` and `vectra_config`
+from `vectra_rtl.cli`. Install `vectra-rtl[slang]` to run the optional check.
 The registration functions add commands to the supplied Typer application.
 The [CLI guide](../advanced/cli.md) shows a complete application.
 
@@ -44,7 +45,7 @@ The [CLI guide](../advanced/cli.md) shows a complete application.
 | `add_init_rtl_project_command(app, name="init", post_init=None)` | Create starter files and call an optional flow hook |
 | `add_lock_command(app)` | Register `lock` for a recipe's Conan lockfile |
 | `add_tree_command(app)` | Register `tree` for the dependency graph |
-| `add_stage_commands(app, plan_factory=...)` | Register `stages` and `stage-lock`. The optional factory takes `(ctx, catalog, path)` and returns a `StagePlan`. |
+| `add_stage_commands(app, recipe_factory=...)` | Register `stages` and `stage-lock`. The optional factory takes `(ctx, catalog, path)` and returns a primary `StageRecipe`. |
 | `add_slang_command(app, context_factory=...)` | Register `slang`. The optional factory takes a Typer context and returns a `BuildContext`. |
 | `create_workspace_app(catalog_factory=Catalog)` | Return a Typer group to mount with `app.add_typer` |
 
@@ -65,10 +66,13 @@ zero-argument factory.
 - `ConfigOption`, `LogLevelOption` and `LogFileOption` are Typer annotations.
   `vectra_config(ctx)` returns the effective `VectraConfig` for a command.
 - `RecipeOption` selects the recipe file. The CLI annotation `RtlTarget`
-  provides `--target` and `-t`. The enum in `vectra.api.rtl` defines the
+  provides `--target` and `-t`. The enum in `vectra_rtl` defines the
   standard target names.
 - `RtlTop` provides a positional top with completion. For context-dependent
   completion use `Annotated[str | None, rtl_top_argument(context_factory)]`.
+  Pass `require_declared_target=True` to the argument factory to suppress
+  top suggestions from a fallback target. The command itself checks
+  `inputs.target` against the requested target before launching the tool.
 
 ## Testing
 

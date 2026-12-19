@@ -67,16 +67,18 @@ memory pins the technology revision used to compile it.
 
 The CPU and SoC recipes import `HardMacro` from `vectra_stub_flow`.
 Their [RTL recipes](../examples/stub-flow/projects/cpu/rtl/conanfile.py)
-inherit from `HardMacro.PrimaryRecipe`. Each downstream recipe uses the
-same namespace for its base class and its `HardMacro.Stage` input keys.
+inherit from `HardMacro.RtlRecipe`, which uses the component's primary stage.
+The other recipes inherit from `HardMacro.StageRecipe` and select a stage,
+for example `stage = HardMacro.Synthesis`. Both bases share
+`HardMacro.component`.
 
-The stub flow groups physical implementation steps such as placement,
-clock tree synthesis (CTS) and routing into one PnR stage. Its CLI command
-and stage key are both `route`. The [PnR recipe](../examples/stub-flow/projects/cpu/backend/route-alt/conanfile.py)
-specifies both the synthesis netlist version and the scan Tcl version.
-DFT simulation uses the routed netlist and the ATPG simulation data from the
-backend result. The dotted path skips DFT insertion. Each synthesis
-recipe selects exactly one path.
+The `synth` recipe selects either `HardMacro.RTL` or `HardMacro.DftInsertion`.
+Both routes produce a netlist for [PnR](../examples/stub-flow/projects/cpu/backend/pnr/conanfile.py).
+PnR is the final stage. Its recipe can additionally select a Scan Tcl
+script made from that same netlist. Only this combination produces ATPG data.
+The netlist format is `3.0` because synthesis no longer records a mandatory
+scan policy. The PnR format is `2.1`. Its new ATPG artifact is optional, so
+a layout in format `2.0` remains readable. DFT simulation requires the artifact.
 
 ```mermaid
 ---
@@ -92,35 +94,37 @@ flowchart TD
     dft_rtl["DFT · dft-rtl<br/>dft.sv"]
     synth["BE · synth<br/>netlist.v"]
     scan["DFT · scan-tcl<br/>scan.tcl"]
-    route["BE · PnR<br/>GDS, Liberty, LEF<br/>routed.v and ATPG data"]
+    layout["BE · pnr<br/>Layout and optional ATPG data"]
     sim["DFT · dft-sim<br/>vectors.json"]
 
-    rtl --> dft_rtl --> synth --> scan --> route --> sim
-    rtl -.-> synth
-    synth --> route
+    rtl --> dft_rtl --> synth
+    rtl --> synth
+    synth --> layout
+    synth --> scan -. optional .-> layout
+    layout -->|requires ATPG| sim
 
     classDef rtlStage fill:#dbeafe,stroke:#2563eb,color:#172554
     classDef dftStage fill:#ede9fe,stroke:#7c3aed,color:#2e1065
     classDef beStage fill:#dcfce7,stroke:#15803d,color:#052e16
     class rtl rtlStage
     class dft_rtl,scan,sim dftStage
-    class synth,route beStage
+    class synth,layout beStage
 ```
 
-The CPU PnR package is the final result selected by the SoC. DFT simulation
+The SoC requests the CPU PnR package. DFT simulation
 can publish a separate verification result without changing that selection.
 
 ## CPU branches
 
 The example has three branches from the same CPU RTL. Publish the recipes in
 each row from left to right, creating and committing the `conan.lock` beside
-each recipe first. Use the same CLI stage names for the `-alt` and `-rtl` directories.
+each recipe first. For synthesis use `synth` in all three branches.
 
 | Branch | DFT insertion | Synthesis | Scan Tcl | PnR |
 | --- | --- | --- | --- | --- |
-| Original | `dft/dft-rtl` 1.0 | `backend/synth` 1.0 | `dft/scan-tcl` 1.0 | `backend/route` 1.0 |
-| Alternative | `dft/dft-rtl-alt` 1.1 | `backend/synth-alt` 2.1 | `dft/scan-tcl-alt` 1.2 | `backend/route-alt` 3.2 |
-| Direct RTL | — | `backend/synth-rtl` 4.0 | `dft/scan-tcl-rtl` 4.0 | `backend/route-rtl` 4.0 |
+| Original | `dft/dft-rtl` 1.0 | `backend/synth` 1.0 | `dft/scan-tcl` 1.0 | `backend/pnr` 1.0 |
+| Alternative | `dft/dft-rtl-alt` 1.1 | `backend/synth-alt` 2.1 | `dft/scan-tcl-alt` 1.2 | `backend/pnr-alt` 3.2 |
+| Direct RTL | — | `backend/synth-rtl` 4.0 | — | `backend/pnr-rtl` 4.0 |
 
 ```mermaid
 ---
@@ -138,33 +142,31 @@ flowchart LR
     cpu --> e["DFT 1.1"] --> f["Synth 2.1"]
     f --> g["Scan 1.2"] --> h["PnR 3.2"]
     f --> h
-    cpu --> i["Synth 4.0"] --> j["Scan 4.0"] --> k["PnR 4.0"]
-    i --> k
+    cpu --> i["Synth 4.0"] --> k["PnR 4.0"]
 ```
 
 From the SoC RTL checkout, run `vectra-stub-rtl stages demo-cpu` to see the
-branches. With all three published and no lock or constraints, the flow
-selects PnR 4.0. Its [synthesis recipe](../examples/stub-flow/projects/cpu/backend/synth-rtl/conanfile.py)
-takes the primary RTL directly and collects its synthesis sources. To use the first
-branch, add this attribute to the SoC RTL recipe.
+branches. With all three published and no lock, `"latest"` resolves to PnR 4.0.
+To select the first branch with scan inputs,
+set this field in the SoC primary recipe.
 
 ```python
-stage_constraints = {"demo-cpu": {HardMacro.Stage.DFT_RTL: "1.0"}}
+component_results = {"demo-cpu": {HardMacro.PnR: "1.0"}}
 ```
 
 ```sh
 vectra-stub-rtl stage-lock
-vectra-stub-rtl stages demo-cpu --verbose
+vectra-stub-rtl stages demo-cpu --selected --verbose
 ```
 
-Commit `vectra.lock` alongside the primary recipe and publish it. The backend
+Commit `components.lock` alongside the primary recipe and publish it. The backend
 reads the snapshot from that primary revision through its own upstream graph.
 Ordinary RTL simulation and lint skip branch selection.
 
 The flow derives the CPU branch from the inputs to PnR. DFT simulation
 runs after PnR and is outside this selection. If the PnR result is still
-pending, the snapshot contains `route: null`. Use `stage-lock --update`
-when it becomes available. To switch branches, adjust the primary constraints
+pending, the snapshot contains `pnr: null`. Use `stage-lock --update`
+when it becomes available. To switch branches, edit `component_results`
 and run `stage-lock --refresh --component demo-cpu`. Republish the SoC primary
 and update the upstream Conan locks before publishing new SoC stage results.
 
@@ -176,8 +178,8 @@ and updates across repositories.
 The RTL CLI passes an `RtlContext` to [RtlChecks](../examples/stub-flow/src/vectra_stub_flow/rtl/checks.py)
 for lint and simulation. BE and DFT keep explicit Typer commands and use
 [StageCommand](../examples/stub-flow/src/vectra_stub_flow/common/cli.py) to
-inspect inputs or run a stage. Each tool extends
-[StubStage](../examples/stub-flow/src/vectra_stub_flow/common/stage.py), which
+inspect inputs or run a stage. These commands share
+[StubContext](../examples/stub-flow/src/vectra_stub_flow/common/stage.py), which
 adds Tcl scripts, physical inputs and JSON receipts to Vectra's
 [`StageContext`](advanced/stages.md).
 

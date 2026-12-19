@@ -6,11 +6,12 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from vectra.api.records import JSON
-from vectra.api.runtime import RecipeContext, StagePackage
+from vectra.api.runtime.context import RecipeContext
 
-from ..be.packages import BackendResultPackage, MacroLayout
+from ..be.packages import BackendResultPackage
 from ..common.reports import input_summary
 from .packages import CompiledMemoryPackage, PhysicalFiles, TechnologyLibrary
+from .recipes import Memory, Technology
 
 
 @dataclass(frozen=True)
@@ -20,13 +21,27 @@ class PhysicalInputs:
     context: RecipeContext
 
     @cached_property
-    def macros(self) -> tuple[MacroLayout, ...]:
-        """Lint can request only these layouts without loading the technology views."""
-        return self.context.dependencies(BackendResultPackage, CompiledMemoryPackage)
+    def macros(self) -> tuple[BackendResultPackage | CompiledMemoryPackage, ...]:
+        """Read only macros at the current implementation boundary."""
+        from ..be.stages import PnR
+
+        layouts: list[BackendResultPackage | CompiledMemoryPackage] = []
+        for component in self.context.components.topological(
+            stop_at=lambda item: item.final_stage in (PnR, Memory)
+        ):
+            if component.final_stage is PnR:
+                layouts.append(component.result(PnR))
+            elif component.primary_stage is Memory:
+                layouts.append(component.result(Memory))
+        return tuple(layouts)
 
     @cached_property
     def libraries(self) -> tuple[TechnologyLibrary, ...]:
-        return self.context.dependencies(TechnologyLibrary)
+        return tuple(
+            item.result(Technology)
+            for item in self.context.components.direct
+            if item.primary_stage is Technology
+        )
 
     @property
     def liberty(self) -> PhysicalFiles:
@@ -53,8 +68,7 @@ class PhysicalInputs:
         """List only the macro files consumed by this tool."""
         macros: dict[str, JSON] = {}
         for index, macro in enumerate(self.macros):
-            primary = macro.primary_ref if isinstance(macro, StagePackage) else macro.ref
-            macros[primary.package_name] = input_summary(
+            macros[macro.primary_ref.package_name] = input_summary(
                 macro.ref, (view.macros[index].name for view in views)
             )
         return {"macros": macros}

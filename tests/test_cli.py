@@ -13,34 +13,33 @@ import typer
 import yaml  # type: ignore[import-untyped]
 from conan.api.output import LEVEL_WARNING, ConanOutput  # type: ignore[import-untyped]
 from typer.testing import CliRunner, Result
+from vectra_rtl import BuildContext
+from vectra_rtl.cli import ConfigOption, RtlTarget, RtlTop, add_slang_command, rtl_top_argument
 
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_git import git_commit, write_files
 from tests.fixture_publication import export_recipe, publish
 from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
+from tests.rtl_helpers import set_options
 from vectra import get_logger, timed
 from vectra._internal.publication import PackageInput
+from vectra._internal.stages import StageLock
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
+from vectra.api.recipes import StageRecipe
 from vectra.api.records import Record, Ref
-from vectra.api.rtl import BuildContext
-from vectra.api.stages import StageLock, StagePlan
+from vectra.api.runtime import StageContext
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import (
-    ConfigOption,
     LogFileOption,
     LogLevelOption,
     RecipeOption,
-    RtlTarget,
-    RtlTop,
     add_lock_command,
-    add_slang_command,
     add_stage_commands,
     add_tree_command,
     create_workspace_app,
-    rtl_top_argument,
 )
 
 runner = CliRunner()
@@ -96,19 +95,8 @@ def test_flow_timer_reports_stopped_stage_and_preserves_error(
 @pytest.mark.parametrize(
     ("contents", "message"),
     [
-        ("single_unit: {sort_packages: true}\n", "single_unit"),
-        ("sort_packages: packages\n", "sort_packages"),
-        ("ordering: none\n", "ordering"),
-        ("narrow: true\n", "narrow"),
-        ("reports: {}\n", "reports"),
-        ("timescale: null\n", "timescale"),
         ("diagnostics: {max_errors: 0}\n", "max_errors"),
         ("diagnostics: {max_items: false}\n", "max_items"),
-        ("slang: {unknown: true}\n", "unknown"),
-        ("slang: {local_only: 'false'}\n", "local_only"),
-        ("log_level: debug\nlog_level: status\n", "duplicate key"),
-        ("diagnostics: {unknown: true}\n", "unknown"),
-        ("single_unit: 1\n", "single_unit"),
         ("my_flow: {}\nmy_flow: {}\n", "duplicate key"),
     ],
 )
@@ -221,7 +209,6 @@ def test_flow_resolves_and_completes_tops_with_its_own_context(
             "sources.yaml": """\
 filesets:
   suites:
-    discover_tops: true
     select:
       - context: simulation_model
         cases:
@@ -229,7 +216,7 @@ filesets:
           behavioral: {add: [tb_behavioral.sv]}
           gate: {add: [tb_gate.sv]}
 targets:
-  custom: {filesets: [suites]}
+  custom: {filesets: [suites], tops: {from: [suites]}}
 """,
             "tb_behavioral.sv": "module tb_behavioral; endmodule\n",
             "tb_default.sv": "module tb_default; endmodule\n",
@@ -285,7 +272,7 @@ filesets:
   testbench: {add: [tb_wrong.sv]}
 targets:
   default: {filesets: [rtl]}
-  sim: {filesets: [testbench]}
+  sim: {filesets: [testbench], tops: {from: [testbench]}}
   broken: {filesets: [rtl], tops: [top, typo]}
   enabled: {filesets: [rtl], defines: [FEATURE], tops: [gated]}
 """,
@@ -298,8 +285,7 @@ targets:
         },
     )
     locked_recipe(catalog, recipe)
-    config = project / "vectra.yaml"
-    config.write_text(f"sort_packages: {enabled}\nslang: {{report: {tmp_path}/slang.yaml}}\n")
+    set_options(project, sort_packages=enabled)
     app = typer.Typer()
 
     @app.callback()
@@ -310,7 +296,7 @@ targets:
 
     def invoke(command: str, *args: str) -> Result:
         return runner.invoke(
-            app, ["--config", str(config), command, "--recipe", str(recipe), *args]
+            app, [command, "--recipe", str(recipe), "-o", str(tmp_path / "slang.yaml"), *args]
         )
 
     no_top = invoke("slang")
@@ -495,7 +481,7 @@ def test_tree_shows_resolved_options_and_expands_shared_subtrees_once(
         '    options = {"tracks": [7, 9], "layout": ["compact", "wide"]}\n'
         '    default_options = {"tracks": 7, "layout": "compact"}\n',
     )
-    shared = locked_recipe(catalog, shared_path).publish(catalog)
+    shared = catalog.context(locked_recipe(catalog, shared_path), expected=StageContext).publish()
     left, right = (
         publish(
             catalog,
@@ -565,7 +551,7 @@ def test_dotted_editable_names_are_quiet_during_workspace_reads(
     assert "Name containing special chars" not in result.stderr
 
     capsys.readouterr()
-    assert catalog.get_with_sources(ref).is_editable
+    assert catalog.get(ref, with_sources=True).is_editable
     assert "Name containing special chars" not in capsys.readouterr().err
     assert ConanOutput.get_output_level() == LEVEL_WARNING
 
@@ -591,7 +577,9 @@ def test_cli_workspace_lifecycle_preserves_working_copy(
     assert git_origin.is_dir()
     path = checkout / "conanfile.py"
     git_commit(checkout, {path.name: rtl_recipe(Ref("soc.cpu/1.0"))}, push=True)
-    record = locked_recipe(catalog, path, commit=True).publish(catalog)
+    record = catalog.context(
+        locked_recipe(catalog, path, commit=True), expected=StageContext
+    ).publish()
     app = typer.Typer()
     app.add_typer(create_workspace_app(catalog_factory=lambda: catalog), name="workspace")
     project = tmp_path / "project with spaces"
@@ -666,7 +654,7 @@ def test_cli_opens_two_nested_recipes_in_one_checkout(
         first.ref.without_revision(): synth,
         second.ref.without_revision(): route,
     }
-    installed = catalog.get_with_sources(second.ref)
+    installed = catalog.get(second.ref, with_sources=True)
     assert installed.source is not None
     assert (installed.source / "route/conanfile.py").is_file()
 
@@ -745,30 +733,11 @@ def _unit_check(tmp_path: Path, inputs: dict[str, str], *groups: list[str]) -> R
     )
 
 
-@pytest.mark.parametrize("use", ["import words::*;", "words::word_t f;"])
-def test_check_rejects_late_package_across_filesets(tmp_path: Path, use: str) -> None:
+def test_check_groups_missing_module_and_design_diagnostics(tmp_path: Path) -> None:
     result = _unit_check(
         tmp_path,
         {
-            "top.sv": f"module top; {use} endmodule\n",
-            "defs.svh": "package words; typedef int word_t; endpackage\n",
-        },
-        ["top.sv"],
-        ["defs.svh"],
-    )
-    assert result.exit_code == 1, (result.output, result.exception)
-    assert "File order and input errors" in result.stderr
-    assert "package 'words' before its declaration" in result.stderr
-    assert "top.sv:1" in result.stderr and "defs.svh:1" in result.stderr
-    assert "sources.yaml" in result.stderr
-    assert "Design errors" not in result.stderr
-
-
-def test_check_groups_late_import_and_design_diagnostics(tmp_path: Path) -> None:
-    result = _unit_check(
-        tmp_path,
-        {
-            "top.sv": "module top; import words::*; logic [3:0] a; logic [7:0] b; assign a=b; "
+            "top.sv": "module top; missing u(); logic [3:0] a; logic [7:0] b; assign a=b; "
             "int x = not_declared; endmodule\n",
             "defs.sv": "package words; endpackage\n",
         },
@@ -778,61 +747,8 @@ def test_check_groups_late_import_and_design_diagnostics(tmp_path: Path) -> None
     assert result.exit_code == 1, (result.output, result.exception)
     assert "Design warnings" not in result.stderr and "truncates" not in result.stderr
     order, design = result.stderr.split("Design errors")
-    assert "File order and input errors" in order and "before its declaration" in order
+    assert "File order and input errors" in order and "UnknownModule" in order
     assert "undeclared identifier 'not_declared'" in design
-
-
-def test_check_preserves_package_move_warning_without_width_noise(tmp_path: Path) -> None:
-    result = _unit_check(
-        tmp_path,
-        {
-            "pre.svh": "`timescale 1ns/1ps\n",
-            "a_top.sv": "`timescale 1ps/1ps\nmodule top; import words::*; "
-            "logic [3:0] a; logic [7:0] b; assign a=b; endmodule\n",
-            "z_words.sv": "package words; localparam time DELAY = 1ns; endpackage\n",
-        },
-        ["pre.svh"],
-        ["*.sv"],
-    )
-    assert result.exit_code == 0, (result.output, result.exception)
-    assert "Single-unit compilation passed" in result.stdout
-    assert "File order and input warnings" in result.stderr
-    assert "changed compiler settings for package words" in result.stderr
-    assert "timescale from 1ps / 1ps to 1ns / 1ps" in result.stderr
-    assert "Design warnings" not in result.stderr and "truncates" not in result.stderr
-
-
-def test_check_explains_same_input_and_included_declarations(tmp_path: Path) -> None:
-    result = _unit_check(
-        tmp_path,
-        {
-            "top.sv": 'module top; import words::*; endmodule\n`include "defs.svh"\n',
-            "defs.svh": "package words; endpackage\n",
-        },
-        ["top.sv"],
-    )
-    assert result.exit_code == 1, (result.output, result.exception)
-    assert "Move the declaration or its include" in result.stderr
-    assert "defs.svh:1" in result.stderr and "top.sv:1" in result.stderr
-
-
-def test_check_lists_each_late_package_and_ignores_disabled_imports(tmp_path: Path) -> None:
-    result = _unit_check(
-        tmp_path,
-        {
-            "top.sv": "module top;\n`ifdef OFF\nimport spare::*;\n`endif\n"
-            "import first::*; import second::*; first::word_t x; endmodule\n",
-            "first.sv": "package first; typedef int word_t; endpackage\n",
-            "second.sv": "package second; endpackage\n",
-            "spare.sv": "package spare; endpackage\n",
-        },
-        ["top.sv"],
-        ["*.sv"],
-    )
-    assert result.exit_code == 1, (result.output, result.exception)
-    assert result.stderr.count("before its declaration") == 2
-    assert "first.sv" in result.stderr and "second.sv" in result.stderr
-    assert "spare.sv" not in result.stderr
 
 
 def test_check_suggests_moving_the_input_that_includes_a_late_macro(tmp_path: Path) -> None:
@@ -907,14 +823,14 @@ def test_custom_bench_patterns_match_cli_and_completion(
     write_files(
         tmp_path,
         {
-            "sources.yaml": "testbench_patterns: ['*_test', 'CHECK??']\n"
-            "filesets: {testbench: {add: [tb]}}\n"
-            "targets: {sim: {filesets: [testbench]}, "
+            "sources.yaml": "filesets: {testbench: {add: [tb]}}\n"
+            "targets: {sim: {filesets: [testbench], "
+            "tops: {from: [testbench], patterns: ['*_test', 'CHECK??']}}, "
             "fixed: {filesets: [testbench], tops: [tb_a]}}\n",
             "tb/tb_a.sv": "module tb_a; endmodule\n",
             "tb/Bus_Test.sv": "module Bus_Test; endmodule\n",
             "tb/check01.v": "module check01; endmodule\n",
-            "custom.yaml": "sort_packages: false\n",
+            "custom.yaml": "log_level: warning\n",
         },
     )
     locked_recipe(catalog, recipe)
@@ -940,18 +856,23 @@ def test_custom_bench_patterns_match_cli_and_completion(
         assert _complete(app, (*args, "")) == expected
 
 
-def test_flow_supplies_stage_plan_without_an_rtl_recipe(catalog: Catalog, tmp_path: Path) -> None:
+def test_flow_supplies_primary_without_an_rtl_recipe(catalog: Catalog, tmp_path: Path) -> None:
     app = typer.Typer()
     recipe = tmp_path / "conanfile.py"
-    recipe.touch()
-    output = tmp_path / "vectra.lock"
+    recipe.write_text(
+        "from tests.fixture_stages import IdentityRecipe\n"
+        "class Primary(IdentityRecipe):\n    name = 'docs'\n    version = '1.0'\n"
+    )
+    output = tmp_path / "components.lock"
 
-    def plan(_ctx: typer.Context, selected: Catalog, path: Path) -> StagePlan:
+    def primary(_ctx: typer.Context, selected: Catalog, path: Path) -> StageRecipe:
         assert selected is catalog
         assert path == recipe
-        return StagePlan({}, output)
+        owner = locked_recipe(selected, path)
+        assert isinstance(owner, StageRecipe)
+        return owner
 
-    add_stage_commands(app, plan_factory=plan, catalog_factory=lambda _: catalog)
+    add_stage_commands(app, recipe_factory=primary, catalog_factory=lambda _: catalog)
     result = runner.invoke(app, ["stage-lock", "--recipe", str(recipe)])
     assert result.exit_code == 0, result.output
     assert StageLock.load(output).components == {}

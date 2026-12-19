@@ -9,21 +9,11 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
 
 from ...api.errors import Conflict, InvalidPackage
 from ...api.records import JSON, Ref
-from ...api.stages import StageLock, StagePins
-from ..packages.metadata import (
-    component_metadata,
-    stage_metadata,
-    validate_external_files,
-    validate_lineage,
-)
-from ..packages.recipe import _validate_packaged_name
-
-if TYPE_CHECKING:
-    from ...api.records import ComponentKind
+from ..packages.metadata import PackageMetadata, validate_artifact_name
+from ..stages import StageLock, StagePins
 
 
 @dataclass
@@ -35,13 +25,13 @@ class PackageInput:
     source: Path | None = None
     files: dict[str, Path] = field(default_factory=dict)
     external_names: frozenset[str] = frozenset()
-    component_kind: ComponentKind | None = None
     primary_ref: Ref | None = None
     primary: bool = False
     component: str | None = None
     stage: str | None = None
+    schema_version: str | None = None
     upstream: Mapping[str, Ref] = field(default_factory=dict)
-    stage_constraints: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    component_results: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
     stage_lock: StageLock | None = None
     lineage: StagePins | None = None
     selected_stages: Mapping[str, StagePins] = field(default_factory=dict)
@@ -53,36 +43,23 @@ class PackageInput:
     def _metadata(self) -> dict[str, JSON]:
         if self.external_names - self.files.keys():
             raise InvalidPackage("External artifact names refer to undeclared files")
-        packaged = self._packaged_files
-        external = {name: self.files[name] for name in self.external_names}
-        validate_external_files(external, packaged)
-        validate_lineage(
-            self.ref,
-            self.primary_ref,
+        metadata = PackageMetadata(
+            payload=json.loads(json.dumps(self.payload, sort_keys=True, allow_nan=False)),
+            files=tuple(sorted(self._packaged_files)),
+            external_files={name: self.files[name] for name in self.external_names},
             primary=self.primary,
+            primary_ref=str(self.primary_ref) if self.primary_ref else None,
             stage=self.stage,
             component=self.component,
+            schema_version=self.schema_version,
+            upstream={key: str(ref) for key, ref in self.upstream.items()},
+            component_results=self.component_results,
+            stage_lock=self.stage_lock,
+            lineage=self.lineage,
+            selected_stages=self.selected_stages,
         )
-        value: dict[str, JSON] = {"payload": self.payload}
-        value.update(component_metadata(self.component_kind, self.component, self.stage))
-        if self.upstream:
-            value["upstream"] = {key: str(ref) for key, ref in self.upstream.items()}
-        if self.primary_ref is not None:
-            value["primary_ref"] = str(self.primary_ref)
-        value.update(
-            stage_metadata(
-                self.lineage,
-                self.selected_stages,
-                self.stage_constraints,
-                self.stage_lock,
-                primary=self.primary,
-            )
-        )
-        if packaged:
-            value["files"] = tuple(sorted(packaged))
-        if external:
-            value["external_files"] = {name: str(path) for name, path in external.items()}
-        return cast(dict[str, JSON], json.loads(json.dumps(value, sort_keys=True, allow_nan=False)))
+        metadata.validate_for(self.ref)
+        return metadata.export()
 
 
 class Publication:
@@ -96,8 +73,6 @@ class Publication:
         self.requirements = tuple(sorted(requirements))
         self.metadata = record._metadata()
         self.files = record._packaged_files
-        for name in self.files:
-            _validate_packaged_name(name)
         self._file_stamps = {name: _file_stamp(path) for name, path in self.files.items()}
 
     def copy_files(self, directory: Path) -> None:
@@ -145,11 +120,13 @@ def publishing(publication: Publication) -> Iterator[None]:
 
 def _prepare(record: PackageInput) -> PackageInput:
     files: dict[str, Path] = {}
-    for name, path in record._packaged_files.items():
+    packaged = record._packaged_files
+    for name, path in packaged.items():
+        validate_artifact_name(name)
         local = _local_path(path)
         if not local.is_file():
             raise InvalidPackage(f"Artifact is not a regular file: {path}")
-        if any(name.startswith(other + "/") or other.startswith(name + "/") for other in files):
+        if any(str(parent) in packaged for parent in Path(name).parents):
             raise InvalidPackage("Artifact paths cannot overlap")
         files[name] = local
     source = record.source

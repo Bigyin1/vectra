@@ -6,17 +6,16 @@ from typing import TYPE_CHECKING
 
 from ...api.errors import InvalidPackage
 from ...api.records import Ref
-from ...api.stages.component import stage_key
 
 if TYPE_CHECKING:
     from ...api.recipes import StageRecipe
 
 
 def stage_references(recipe: StageRecipe) -> tuple[str, str, dict[str, Ref]]:
-    component, stage = recipe.component, recipe.stage
-    if not component or not stage or stage == recipe.primary_stage or not recipe.upstream:
+    component, stage = recipe.component, recipe.stage.name
+    if not component or not recipe.upstream:
         raise InvalidPackage("A stage requires a component, a distinct stage and upstream inputs")
-    result = recipe.package_name(component, stage_key(stage))
+    result = recipe.component_type.package_name(component, stage)
     if recipe.name is not None and recipe.name != result:
         raise InvalidPackage(f"Expected stage package {result}, got {recipe.name}")
     inputs = _inputs(recipe, result)
@@ -30,15 +29,15 @@ def stage_references(recipe: StageRecipe) -> tuple[str, str, dict[str, Ref]]:
 
 def _inputs(recipe: StageRecipe, result: str) -> dict[str, Ref]:
     component = recipe.component
+    primary = recipe.component_type.primary.name
     inputs = {}
     used = {component, result}
-    for key, value in recipe.upstream.items():
+    for provider, value in recipe.upstream.items():
+        key = provider.name
         package = (
-            component
-            if key == recipe.primary_stage
-            else recipe.package_name(component, stage_key(key))
+            component if key == primary else recipe.component_type.package_name(component, key)
         )
-        if not key or (key != recipe.primary_stage and package in used):
+        if not key or (key != primary and package in used):
             raise InvalidPackage(f"Duplicate or invalid stage package {package} for {key}")
         used.add(package)
         if not isinstance(value, str):

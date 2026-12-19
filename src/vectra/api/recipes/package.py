@@ -8,13 +8,12 @@ from typing import TYPE_CHECKING, ClassVar
 
 from ..._internal.conan.lockfile import validate_release_lockfile
 from ..._internal.packages.graph import Graph
-from ..._internal.publication.dependencies import check_history, pin_dependencies
+from ..._internal.publication.dependencies import pin_dependencies, upstream_history
 from ..._internal.publication.hooks import ConanHooks
-from ..._internal.publication.inputs import PackageInput
+from ..._internal.publication.inputs import PackageInput as PackageInput
 from ..._internal.publication.release import publish
 from ..errors import InvalidPackage
 from ..records import JSON, Record, Ref
-from ..stages import StagePins
 
 if TYPE_CHECKING:
     from ..catalog import Catalog
@@ -31,13 +30,10 @@ class PackageRecipe(ConanHooks):
     upstream_refs: Mapping[str, Ref] = {}
 
     def _prepare_recipe(self) -> None:
-        from .component import ComponentRecipe
-        from .stage import StageRecipe
-
-        if not isinstance(self, StageRecipe) and getattr(self, "upstream", None):
+        if getattr(self, "upstream", None):
             raise InvalidPackage("Only a StageRecipe can declare upstream")
-        if not isinstance(self, ComponentRecipe) and getattr(self, "stage_constraints", None):
-            raise InvalidPackage("Only a ComponentRecipe can declare stage_constraints")
+        if getattr(self, "component_results", None):
+            raise InvalidPackage("Only a primary stage can declare component_results")
 
     @property
     def _package_ref(self) -> Ref:
@@ -72,11 +68,12 @@ class PackageRecipe(ConanHooks):
         """Resolve the locked graph and fetch artifacts only for direct inputs."""
         if not self._references:
             return {}
-        return self._dependency_packages(self._resolve(catalog))
+        graph = self._resolve(catalog)
+        if self.upstream_refs:
+            upstream_history(self._publication_input(), graph)
+        return self._dependency_packages(graph)
 
     def _dependency_packages(self, graph: Graph) -> dict[Ref, Record]:
-        if self.upstream_refs:
-            check_history(self.upstream_refs, graph)
         return {ref: graph.artifact(ref) for ref in self._references}
 
     @property
@@ -84,30 +81,28 @@ class PackageRecipe(ConanHooks):
         """The checked-in Conan lockfile alongside the recipe."""
         return Path(self.recipe_folder) / "conan.lock"
 
-    def publish(  # noqa: PLR0913 - Separate named publication inputs.
+    def publish(
         self,
         catalog: Catalog,
         *,
         files: Mapping[str, Path] | None = None,
         payload: JSON = None,
         external_names: frozenset[str] | None = None,
-        dependencies: tuple[Ref, ...] | None = None,
-        selected_stages: Mapping[str, StagePins] | None = None,
     ) -> Record:
-        """Publish the declared files or the supplied outputs with their resolved inputs.
+        """Publish a standalone resource using its locked inputs."""
+        from .stage import StageRecipe
 
-        Names in ``external_names`` point to files on shared storage. Pass the
-        exact references used by the tool to check them against the lockfile.
-        Packaged RTL retains its declared source manifest with supplied outputs.
-        """
+        if isinstance(self, StageRecipe):
+            raise InvalidPackage(
+                "Publish stages using StageContext.publish(result) or ctx.publish()"
+            )
         record = self._publication_input(payload)
-        record.selected_stages = selected_stages or {}
         if external_names is None:
             external_names = self.external_names if files is None else frozenset()
         self._set_publication_files(record, files, external_names)
         validate_release_lockfile(self.lockfile)
         graph = self._resolve(catalog) if self._references else None
-        return self._publish(catalog, record, graph, dependencies)
+        return self._publish(catalog, record, graph, None)
 
     def _publish(
         self,
@@ -116,13 +111,14 @@ class PackageRecipe(ConanHooks):
         graph: Graph | None,
         dependencies: tuple[Ref, ...] | None,
     ) -> Record:
-        record, requirements = pin_dependencies(
+        requirements = pin_dependencies(
             record,
             graph,
             self._references,
             dependencies=dependencies,
-            stage_lockfile=self.lockfile.with_name("vectra.lock"),
         )
+        for pins in record.selected_stages.values():
+            pins.require_binaries(catalog)
         return publish(
             catalog,
             Path(self.recipe_folder) / "conanfile.py",

@@ -16,7 +16,14 @@ jobs:
       - run: uv run --frozen ruff check .
       - run: uv run --frozen ruff format --check .
       - run: uv run --frozen mypy
-      - run: uv build
+      - run: uv build --all-packages
+      - name: Test the core wheel without the RTL add-on
+        run: |
+          uv venv .core-test
+          uv export --frozen --all-packages --no-emit-workspace --no-hashes > .core-test/constraints.txt
+          uv pip install --python .core-test/bin/python -c .core-test/constraints.txt dist/vectra-*.whl pytest conan-server dulwich
+          .core-test/bin/python -c "from importlib.util import find_spec; assert find_spec('vectra_rtl') is None and find_spec('pyslang') is None"
+          .core-test/bin/python -m pytest -o addopts="" tests/test_stage_runtime.py tests/test_stage_context.py
   integration:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -26,7 +33,7 @@ jobs:
         with:
           version: "0.13.4"
       - run: uv sync --frozen
-      - run: uv run --frozen pytest --cov=vectra --cov-fail-under=95
+      - run: uv run --frozen pytest --cov=vectra --cov=vectra_rtl --cov-fail-under=95
   rtl-corpus:
     runs-on: ubuntu-latest
     timeout-minutes: 10

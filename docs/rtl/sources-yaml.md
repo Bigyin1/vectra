@@ -7,6 +7,14 @@ recipe or under `rtl/` for packaged models. Conan resolves component
 versions and options. The manifest selects which files each component
 contributes to a tool invocation.
 
+## Compilation settings
+
+| Root key | Default | Scope |
+| --- | --- | --- |
+| `sort_packages` | `true` | [Order package files by import](compilation.md#sort-packages-only) within each File Set across the design |
+| `single_unit` | `true` | One compilation unit for the design |
+| `auto_incdirs` | `false` | [Discover header directories](compilation.md#include-search) per component. Dependencies can override the root value. |
+
 ## Targets and File Sets
 
 A **File Set** groups related inputs, such as models or testbenches.
@@ -26,7 +34,10 @@ targets:
   default: {filesets: [rtl], tops: [soc]}
   synth: {filesets: [rtl], tops: [soc]}
   verif: {filesets: [rtl, models], tops: [soc]}
-  sim: {filesets: [rtl, models, testbench], defines: [SIMULATION]}
+  sim:
+    filesets: [rtl, models, testbench]
+    defines: [SIMULATION]
+    tops: {from: [testbench]}
   sim-trace:
     filesets: [rtl, models, testbench]
     defines: [SIMULATION]
@@ -42,26 +53,40 @@ from the manifest. An unknown custom target is an error.
 
 ## Testbench discovery
 
-When the target omits `tops`, Vectra discovers testbenches in the `testbench`
-File Set and other File Sets with `discover_tops: true`. By default, it
-matches `tb`, `tb_*` and `*_tb` against the filename without its directory or
-extension. Matching ignores case and preserves the spelling of the top.
-
-Each component sets its own `testbench_patterns` at the top level of
-`sources.yaml`. The list replaces the defaults for that component only.
-This example finds `Bus_Test.sv` and `check01.v` in `tb/`.
+Use `tops: [fifo_tb, uart_tb]` for explicit names or `tops: {from: [tb]}`
+to discover tops in a File Set. Each target controls its own search.
+Omitting `tops` or setting `tops: []` selects no tops. File Set names have
+no special meaning.
 
 ```yaml
-testbench_patterns: ["*_test", "check??"]
 filesets:
-  testbench: {add: [tb]}
+  rtl: {add: [rtl]}
+  tb: {add: [tb], exclude: [tb/tb_helpers.sv]}
+  extra: {add: [checks]}
 targets:
-  sim: {filesets: [testbench]}
+  sim:
+    filesets: [rtl, tb, extra]
+    tops:
+      from: [tb, extra]
+      patterns: ["*_test", "check??"]
 ```
 
-An empty pattern list disables discovery for this component. Explicit
-`tops` take priority, including `tops: []` to disable it for one target.
-Use explicit tops when module names differ from filenames.
+This example finds `Bus_Test.sv` and `check01.v`. Every File Set in `from`
+must belong to the target. Vectra matches the stems of selected `.sv` and
+`.v` files after applying `select` and `exclude`. It skips headers, libraries
+and blackbox File Sets. Names follow the order of `from`, then file order,
+with duplicates removed. The compilation order still follows `filesets`.
+
+The default patterns are `tb`, `tb_*` and `*_tb`. Matching ignores case
+and preserves the spelling of the filename. Use explicit tops when module
+names differ from filenames. A positional top overrides either form and
+keeps the same files and defines.
+
+In the stub flow, `simulate` selects all local tops in `sim`. Use
+`simulate fifo_tb` for one run or `simulate -t sim-trace` for another
+configuration. Simulation requires a declared target and at least one top.
+If the project only declares `default`, select it explicitly with `-t default`.
+Dependency tops never become simulation runs for the root project.
 
 ## Dependency targets
 
@@ -145,7 +170,7 @@ values that override environment variables for that component.
 Declare `incdirs` on selected File Sets or their matching cases. By default
 these are the only include directories Vectra passes to the tool. To also
 search the whole tree of each selected RTL package, enable
-[`auto_incdirs`](compilation.md#include-search) in `vectra.yaml`.
+[`auto_incdirs`](compilation.md#include-search) in `sources.yaml`.
 For an include such as `"bus/defs.svh"`, declare the parent of `bus` in
 `incdirs` if it contains no headers of its own.
 
@@ -155,8 +180,7 @@ from matching cases. To exclude specific library files, list files or a glob
 such as `vendor/*.v`. When a directory is passed as one entry, the EDA tool
 searches that entire directory.
 
-See [conditional inputs and models](variants.md) for `select`, `blackbox`
-and `encrypted` examples.
+See [conditional inputs and models](variants.md) for `select` and `blackbox` examples.
 
 ## Compilation order and tops
 
@@ -188,15 +212,13 @@ ordering policy for all dependencies.
 ### Design tops
 
 Declare design tops in `targets.<mode>.tops`. A hard macro or compiled memory
-publishes one logical design top across the resolved `synth`, `fpga`, and
-`verif` settings. Local simulation tops can be different. Libraries can omit
-tops. A positional top replaces the target's suggestions for that run.
-Vectra checks active module and program declarations after preprocessing
-and package ordering, including with `sort_packages: false`. Each selected top
-must belong to the component that selected it. An included or macro-generated
-declaration counts toward the input that introduced it. Source generation
-allows the tool to supply required parameters. The separate
-[validation step](slang.md#validation-rules) needs parameter defaults.
+publishes one explicitly named design top across the resolved `synth`,
+`fpga`, and `verif` settings. Filename discovery does not supply a release top.
+Local simulation tops can be different. Libraries can omit tops.
+A positional top replaces the target's suggestions for that run.
+Source generation selects top names without inspecting HDL declarations.
+The [optional Slang check](slang.md#validation-rules) validates ownership
+and elaboration using the final list.
 
 Use `vlibs` for instance lookup. To use a readable library model as a top, list
 the file explicitly in `add` and select the name in `tops`. Vectra never

@@ -7,12 +7,9 @@ present. Select a different file with `--config PATH` before the subcommand.
 Explicit `--log-level` and `--log-file` options take precedence regardless
 of argument order. Relative paths start at the working directory.
 
-Commit `vectra.yaml` alongside `conanfile.py` to share the project's defaults.
-`--config` selects the root configuration for this run. Its
-[ordering policy](rtl/compilation.md#sort-packages-only) applies to every dependency.
-Each component declares its own File Sets in `sources.yaml`. Dependencies
-can override [header discovery](rtl/compilation.md#include-search) for their own
-files using `auto_incdirs` in `vectra.yaml` alongside `conanfile.py`.
+The [RTL source manifest](rtl/sources-yaml.md) controls file selection,
+compilation mode, package ordering and include discovery. A project can
+omit `vectra.yaml` when it uses the default logging and flow settings.
 
 ## Defaults
 
@@ -25,17 +22,6 @@ diagnostics:
   max_items: 12
   max_errors: null
   file_links: null
-auto_incdirs: false
-tool_cwd: .
-single_unit: true
-sort_packages: true
-slang:
-  timescale: 1ns/1ps
-  warnings: false
-  local_only: false
-  compat_vcs: false
-  args: []
-  report: .vectra/reports/slang.yaml
 ```
 
 The CLI mirrors stderr to `log_file`. The Python API appends Vectra
@@ -52,27 +38,18 @@ my_flow:
   simulator: xcelium
 ```
 
-Read these fields through `config.model_extra` after `VectraConfig.load(path)`
+Read these fields through `config.model_extra` after `vectra.api.config.VectraConfig.load(path)`
 or `vectra_config(ctx)`. The flow validates its own settings. Vectra still
-rejects unknown fields inside `diagnostics` and `slang`.
+rejects unknown fields inside `diagnostics`.
 A misspelled top-level key is treated as a flow setting.
 
 ## Diagnostics
 
 | Setting | Effect |
 | --- | --- |
-| `diagnostics.max_items` | Bounds previews, examples per error group and selected [report lists](rtl/slang.md#slang-report). |
+| `diagnostics.max_items` | Bounds previews, examples per error group and warnings in the [Slang report](rtl/slang.md#slang-report). |
 | `diagnostics.max_errors` | Limits displayed error groups, starting with input and ordering errors. `null` shows all. Raw compiler previews and API exceptions count individual errors. |
 | `diagnostics.file_links` | Enables or disables editor links. `null` lets Vectra choose based on file logging. |
-| `slang.warnings` | Enables compiler warnings independently of the log level. Package ordering warnings are separate. |
-| `slang.local_only` | [Hides dependency diagnostics](rtl/slang.md#run-the-check). Dependency errors still fail the check. |
 
-Both numeric limits require positive integers when set. Repeated errors
-count once per group. Totals and the Python API retain all occurrences.
-
-## RTL settings
-
-- [Compilation](rtl/compilation.md) explains `single_unit`, `sort_packages`,
-  `auto_incdirs`, `tool_cwd` and `slang.timescale`.
-- [Slang](rtl/slang.md#compiler-options) covers `slang.compat_vcs` and
-  `slang.args`. Use `slang.report` to set the CLI report path.
+Both numeric limits require positive integers when set. Repeated errors count
+once per console group. The Slang report preserves each visible error.

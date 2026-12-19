@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 import yaml  # type: ignore[import-untyped]
+from vectra_rtl import RtlPackage, source_list
+from vectra_rtl._internal.slang.pipeline import check_sources
 
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_git import git_commit, git_repository, git_upstream, write_files
@@ -16,20 +18,41 @@ from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.recipes import PackageRecipe
-from vectra.api.records import ComponentKind, Ref
-from vectra.api.rtl import RtlPackage, source_list
+from vectra.api.records import Ref
+from vectra.api.runtime import Package, StageContext, StageResult
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 
 _TECH = Ref("demo.techlib/1.0")
 
 
+class Technology(Package):
+    schema_version = "2.1"
+
+
+def _library_recipe(directory: Path, fields: str) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "conanfile.py"
+    path.write_text(
+        """from tests.test_packaged_models import Technology
+from vectra.api.runtime import StageContext, Stage
+from vectra_rtl.recipes import RtlModelsRecipe
+
+class Recipe(RtlModelsRecipe):
+    name = "demo.techlib"
+    version = "1.0"
+    from vectra.api.recipes import Component
+    component_type = Component(primary=Stage("technology", Technology, StageContext))
+"""
+        + fields
+    )
+    return path
+
+
 def _publish_techlib(catalog: Catalog, directory: Path, shared: Path) -> Ref:
-    path = write_rtl_recipe(
+    path = _library_recipe(
         directory,
-        _TECH,
         "    track_sources = False\n"
-        "    component_kind = ComponentKind.TECHLIB\n"
         "    artifacts = {\n"
         "        'rtl/support.sv': 'rtl/support.sv',\n"
         "    }\n",
@@ -46,9 +69,10 @@ targets: {{default: {{filesets: [rtl]}}}}
 
     recipe = locked_recipe(catalog, path)
     external = {"rtl/stdcells.sv": shared / "stdcells.sv", "stdcells.gds": shared / "stdcells.gds"}
-    return recipe.publish(
-        catalog, files={**recipe._declared_files(), **external}, external_names=frozenset(external)
-    ).ref
+    result = StageResult(
+        {**recipe._declared_files(), **external}, external_outputs=frozenset(external)
+    )
+    return catalog.context(recipe, expected=StageContext).publish(result).ref
 
 
 @pytest.mark.conan_remote
@@ -78,7 +102,9 @@ def test_external_library_models_participate_in_the_source_list(
     )
     project = locked_recipe(reader, path)
     package = reader.get_result(techlib, techlib.without_revision())
-    assert RtlPackage(package).component_kind is ComponentKind.TECHLIB
+    assert Technology(package).published_schema_version == "2.1"
+    with pytest.raises(InvalidPackage, match="not an RTL source package"):
+        RtlPackage(package)
     assert package.source is None
     assert package.files["rtl/stdcells.sv"] == shared / "stdcells.sv"
     assert package.files["stdcells.gds"] == shared / "stdcells.gds"
@@ -89,6 +115,7 @@ def test_external_library_models_participate_in_the_source_list(
         shared / "stdcells.sv",
         root / "top.sv",
     )
+    assert sources.soft_ip_files == ()
     assert sources.incdirs == (shared / "include",)
     assert sources.macros == ()
 
@@ -114,7 +141,9 @@ def test_rtl_batches_git_sources_and_packaged_models(
         )
     )
     library = env.package(_TECH, files={"rtl/cells.sv": "module cells; endmodule\n"})
-    library.component_kind = ComponentKind.TECHLIB
+    library.primary = True
+    library.schema_version = "1.0"
+    library.payload = {"rtl_kind": "models"}
     env.publish(library)
 
     requirements: tuple[str, ...] = (str(soft.ref.without_revision()), str(_TECH))
@@ -148,6 +177,7 @@ def _check_rtl_fetches(reader: Catalog, project: PackageRecipe, *, editable: boo
     if editable:
         expected.add("local.sv")
     assert {path.name for path in sources.files} == expected
+    assert {path.name for path in sources.soft_ip_files} == expected - {"top.sv", "cells.sv"}
     assert cold.source_clones == 1
     assert warm.source_clones == warm.recipe_downloads == warm.package_downloads == 0
     for trace in (cold, warm):
@@ -160,11 +190,9 @@ def test_technology_library_models_can_come_from_git(
 ) -> None:
     checkout = tmp_path / "checkout"
     directory = checkout / "technology"
-    path = write_rtl_recipe(
+    path = _library_recipe(
         directory,
-        _TECH,
-        "    component_kind = ComponentKind.TECHLIB\n"
-        "    artifacts = {'timing.lib': 'timing.lib'}\n",
+        "    track_sources = True\n    artifacts = {'timing.lib': 'timing.lib'}\n",
     )
     model = "module cells; endmodule\n"
     write_files(
@@ -180,10 +208,11 @@ def test_technology_library_models_can_come_from_git(
     gds = write_files(tmp_path / "nfs", {"layout.gds": "layout"})["layout.gds"]
     locked_recipe(catalog, path)
     git_upstream(git_repository(checkout), tmp_path / "origin.git")
-    published = catalog.read_recipe(path).publish(
-        catalog,
-        files={"timing.lib": directory / "timing.lib", "layout.gds": gds},
-        external_names=frozenset({"layout.gds"}),
+    published = catalog.context(catalog.read_recipe(path), expected=StageContext).publish(
+        StageResult(
+            {"timing.lib": directory / "timing.lib", "layout.gds": gds},
+            external_outputs=frozenset({"layout.gds"}),
+        )
     )
     git_commit(checkout, {"technology/rtl/cells.sv": "module edited; endmodule\n"}, push=True)
 
@@ -194,7 +223,7 @@ def test_technology_library_models_can_come_from_git(
     assert record.files["layout.gds"] == gds
     assert "rtl/cells.sv" not in record.file_names
 
-    (source,) = RtlPackage(record).sources(reader, target="synth").files
+    (source,) = source_list(reader, record.ref, target="synth").files
     assert source.is_relative_to(reader._client.home)
     assert source.read_text() == model
 
@@ -210,12 +239,12 @@ def test_technology_library_models_can_come_from_git(
     [
         pytest.param(
             "demo.soc/1.0",
-            "    component_kind = ComponentKind.HARD_MACRO\n",
+            "    component_kind = 'hard-macro'\n",
             id="rtl",
         ),
         pytest.param(
             "demo.sram/1.0",
-            "    track_sources = False\n    component_kind = ComponentKind.COMPILED_MEMORY\n",
+            "    track_sources = False\n    component_kind = 'compiled-memory'\n",
             id="memory",
         ),
     ],
@@ -229,25 +258,22 @@ def test_primary_pins_its_technology_library_from_its_lockfile(
         Ref(coordinates),
         fields + "    requires_packages = ('demo.techlib/1.0',)\n",
     )
-    source_dir = path.parent / "rtl" if "COMPILED_MEMORY" in fields else path.parent
+    source_dir = path.parent / "rtl" if "compiled-memory" in fields else path.parent
     source_dir.mkdir(exist_ok=True)
     (source_dir / "sources.yaml").write_text("targets: {synth: {tops: [design]}}\n")
     recipe = locked_recipe(catalog, path)
     if recipe.track_sources:
         git_upstream(git_repository(path.parent), tmp_path / "origin.git")
-    library = PackageInput(Ref("demo.techlib/2.0"), component_kind=ComponentKind.TECHLIB)
+    library = PackageInput(
+        Ref("demo.techlib/2.0"), primary=True, schema_version="1.0", payload={"rtl_kind": "models"}
+    )
     newer = publish(catalog, FIXTURE_RECIPE, library).ref
     assert original != newer
 
-    for dependencies in ((), (original, Ref("demo.undeclared/1.0"))):
-        with pytest.raises(InvalidPackage, match="must publish its declared dependencies"):
-            recipe.publish(catalog, dependencies=dependencies)
-    primary = recipe.publish(catalog)
+    primary = catalog.context(recipe, expected=StageContext).publish()
 
     rtl = RtlPackage(primary)
-    assert tuple(
-        record.ref for record in rtl.dependencies(catalog, kind=ComponentKind.TECHLIB)
-    ) == (original,)
+    assert tuple(record.ref for record in rtl.dependencies(catalog, kind="models")) == (original,)
     with pytest.raises(Conflict):
         Graph(
             catalog,
@@ -263,15 +289,19 @@ def test_component_dependencies_download_only_matching_packages(
     env = Sandbox(conan_server, tmp_path / "selective-dependencies", namespace="demo")
     data = env.publish(env.package(Ref("demo.data/1.0"), files={"data.txt": "dependency"}))
     library = env.package(_TECH, files={"technology.lef": "library"})
-    library.component_kind = ComponentKind.TECHLIB
+    library.primary = True
+    library.schema_version = "1.0"
+    library.payload = {"rtl_kind": "models"}
     technology = env.publish(library, dependencies=(data.ref,))
     design = env.package(Ref("demo.soc/1.0"), sources={"soc.sv": "module soc; endmodule\n"})
-    design.component_kind = ComponentKind.HARD_MACRO
+    design.primary = True
+    design.schema_version = "1.0"
+    design.payload = {"rtl_kind": "hard-macro"}
     soc = env.publish(design, dependencies=(technology.ref,))
     reader = env.new_catalog()
 
     with trace_operations() as trace:
-        (selected,) = RtlPackage(soc).dependencies(reader, kind=ComponentKind.TECHLIB)
+        (selected,) = RtlPackage(soc).dependencies(reader, kind="models")
 
     assert selected.ref == technology.ref
     assert selected.files["technology.lef"].read_text() == "library"
@@ -293,7 +323,7 @@ def test_external_memory_model_with_a_manifest(
         tmp_path / "memory",
         Ref("demo.memory/1.0"),
         "    track_sources = False\n"
-        "    component_kind = ComponentKind.COMPILED_MEMORY\n"
+        "    component_kind = 'compiled-memory'\n"
         "    artifacts = {'report.txt': 'report.txt'}\n",
     )
     (path.parent / "report.txt").write_text("Optional publication output")
@@ -307,34 +337,42 @@ targets:
     defines: [MEMORY_SYNTH]
     tops: [memory]
 """)
-    recipe = locked_recipe(catalog, path)
+    ctx = catalog.context(locked_recipe(catalog, path), expected=StageContext)
     files = {"rtl/memory.sv": model}
     other_manifest = tmp_path / "other.yaml"
     other_manifest.write_text("targets: {synth: {tops: [other]}}\n")
     with pytest.raises(
         InvalidPackage, match=r"Publication must use the declared rtl/sources\.yaml"
     ):
-        recipe.publish(
-            catalog,
-            files={**files, "rtl/sources.yaml": other_manifest},
-            external_names=frozenset(files),
+        ctx.publish(
+            StageResult(
+                {**files, "rtl/sources.yaml": other_manifest},
+                external_outputs=frozenset(files),
+            )
         )
     with pytest.raises(InvalidPackage, match=r"rtl/sources\.yaml must be included"):
-        recipe.publish(catalog, files=files, external_names=frozenset({*files, "rtl/sources.yaml"}))
+        ctx.publish(
+            StageResult(
+                {**files, "rtl/sources.yaml": manifest},
+                external_outputs=frozenset({*files, "rtl/sources.yaml"}),
+            )
+        )
 
-    published = recipe.publish(catalog, files=files, external_names=frozenset(files))
+    published = ctx.publish(StageResult(files, external_outputs=frozenset(files)))
     assert files == {"rtl/memory.sv": model}
     assert set(published.file_names) == {"rtl/memory.sv", "rtl/sources.yaml"}
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     sources = RtlPackage(reader.info(published.ref)).sources(reader, target="synth")
     assert sources.files == (model,)
+    assert sources.soft_ip_files == ()
     assert sources.tops == ("memory",)
     assert sources.defines == ("MEMORY_SYNTH",)
     assert sources.incdirs == (compiled,)
 
     model.write_text("module other; endmodule\n")
-    with pytest.raises(InvalidPackage, match="No RTL declarations for 'memory'"):
-        RtlPackage(reader.info(published.ref)).sources(reader, target="synth")
+    sources = RtlPackage(reader.info(published.ref)).sources(reader, target="synth")
+    assert sources.tops == ("memory",)
+    assert check_sources(sources).issues[0].code == "MissingTop"
 
 
 @pytest.mark.conan_remote
@@ -366,7 +404,7 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
             )
         },
     )
-    published = locked_recipe(catalog, path).publish(catalog)
+    published = catalog.context(locked_recipe(catalog, path), expected=StageContext).publish()
     assert published.file_names == ("rtl/sources.yaml",)
     assert not published.has_source
 
@@ -403,3 +441,63 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
     monkeypatch.chdir(workspace.path.parent)
     recipe = locked_recipe(reader, path)
     assert source_list(reader, recipe, "top", target="synth").vlibs == sources.vlibs
+
+
+class CustomModels(RtlPackage):
+    schema_version = "2.1"
+
+
+@pytest.mark.conan_remote
+def test_rtl_package_uses_flow_schema_for_model_sources(catalog: Catalog, tmp_path: Path) -> None:
+    path = tmp_path / "conanfile.py"
+    path.write_text("""from tests.test_packaged_models import CustomModels
+from vectra.api.runtime import Stage
+from vectra_rtl.context import RtlContext
+from vectra_rtl.recipes import RtlRecipe
+
+class Models(RtlRecipe):
+    name = "custom-models"
+    version = "1.0"
+    track_sources = False
+    from vectra.api.recipes import Component
+    component_type = Component(primary=Stage("rtl", CustomModels, RtlContext))
+    artifacts = {"rtl/cell.sv": "cell.sv"}
+""")
+    (tmp_path / "rtl").mkdir()
+    (tmp_path / "rtl/sources.yaml").write_text(
+        "filesets: {rtl: {add: [cell.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
+    )
+    (tmp_path / "cell.sv").write_text("module cell_model; endmodule")
+    package = catalog.context(locked_recipe(catalog, path), expected=StageContext).publish()
+    assert package.schema_version == "2.1"
+    with pytest.raises(InvalidPackage, match=r"RtlPackage supports 1\.x"):
+        RtlPackage(package)
+    models = CustomModels(package)
+    assert models.sources(catalog).files[0].name == "cell.sv"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(CustomModels, "schema_version", "3.0")
+        with pytest.raises(InvalidPackage, match=r"CustomModels supports 3\.x"):
+            source_list(catalog, package.ref)
+
+
+@pytest.mark.conan_remote
+def test_physical_only_library_contributes_no_models(catalog: Catalog, tmp_path: Path) -> None:
+    library = _library_recipe(tmp_path / "lib", "    artifacts = {'cells.lef': 'cells.lef'}")
+    (library.parent / "cells.lef").write_text("abstract")
+    catalog.context(locked_recipe(catalog, library), expected=StageContext).publish()
+    root = tmp_path / "consumer"
+    path = write_rtl_recipe(
+        root, Ref("demo.test/1.0"), '    requires_packages = ("demo.techlib/1.0",)\n'
+    )
+    (root / "top.sv").write_text("module top; endmodule")
+    (root / "sources.yaml").write_text(
+        "filesets: {rtl: {add: [top.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
+    )
+    project = locked_recipe(catalog, path)
+    assert source_list(catalog, project).files == (root / "top.sv",)
+    context = catalog.context(project)
+    (component,) = context.components.direct
+    technology = component.result()
+    assert isinstance(technology, Technology)
+    assert technology.file("cells.lef").read_text() == "abstract"
+    assert technology.published_schema_version == "2.1"

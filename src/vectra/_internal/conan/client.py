@@ -102,6 +102,7 @@ class ConanClient(ConanCommands):
         *,
         lockfile: Path | None = None,
         options: tuple[str, ...] = (),
+        pinned: bool = False,
     ) -> NativeGraph:
         """Install selected references without generating consumer files."""
         source_args = tuple(
@@ -109,22 +110,21 @@ class ConanClient(ConanCommands):
             for reference, enabled in sources.items()
             for argument in ("--conf:host", f"{reference}:tools.build:download_source={enabled}")
         )
-        result = cast(
-            Mapping[str, object],
-            self.run(
-                "install",
-                *_require_args(requires),
-                "--lockfile",
-                str(lockfile) if lockfile is not None else "",
-                "--build=never",
-                "--conf:host",
-                "*:tools.build:download_source=False",
-                *source_args,
-                "--envs-generation=false",
-                *(flag for option in options for flag in ("-o:h", option)),
-                *self.source_args,
-            ),
+        arguments = (
+            "install",
+            *_require_args(requires),
+            "--lockfile",
+            str(lockfile) if lockfile is not None else "",
+            "--build=never",
+            "--conf:host",
+            "*:tools.build:download_source=False",
+            *source_args,
+            "--envs-generation=false",
+            *(flag for option in options for flag in ("-o:h", option)),
+            *self.source_args,
         )
+        output = self.run(*arguments, workspace=False) if pinned else self.run(*arguments)
+        result = cast(Mapping[str, object], output)
         return cast(NativeGraph, result["graph"])
 
     def upload(self, reference: str) -> None:

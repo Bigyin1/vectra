@@ -1,6 +1,5 @@
 """CLI feedback under partial failures, retries and repeated diagnostics."""
 
-import base64
 from pathlib import Path
 
 import pytest
@@ -9,6 +8,7 @@ import yaml  # type: ignore[import-untyped]
 from conan.api.output import ConanOutput  # type: ignore[import-untyped]
 from rich.text import Text
 from typer.testing import CliRunner, Result
+from vectra_rtl.cli import ConfigOption, add_slang_command
 
 from tests.fixture_git import write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
@@ -17,12 +17,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.records import Ref
 from vectra.testing.configuration import configured_home
-from vectra.tools.cli import (
-    ConfigOption,
-    LogFileOption,
-    LogLevelOption,
-    add_slang_command,
-)
+from vectra.tools.cli import LogFileOption, LogLevelOption
 
 
 def _invoke(
@@ -49,7 +44,7 @@ def _invoke(
     )
     locked_recipe(catalog, recipe)
     cfg = root / "vectra.yaml"
-    cfg.write_text(f"slang: {{report: {root}/reports/slang.yaml}}\n" + settings)
+    cfg.write_text(settings or "{}")
     app = typer.Typer()
 
     @app.callback()
@@ -57,13 +52,24 @@ def _invoke(
         pass
 
     add_slang_command(app, catalog_factory=lambda _: catalog)
-    return CliRunner().invoke(app, ["--config", str(cfg), "slang", "--recipe", str(recipe)])
+    return CliRunner().invoke(
+        app,
+        [
+            "--config",
+            str(cfg),
+            "slang",
+            "--recipe",
+            str(recipe),
+            "-o",
+            str(root / "reports/slang.yaml"),
+        ],
+    )
 
 
 @pytest.mark.parametrize("valid", [True, False])
 def test_unwritable_report_preserves_the_check_result(tmp_path: Path, *, valid: bool) -> None:
     reports = tmp_path / "reports"
-    (reports / "slang.yaml").mkdir(parents=True)
+    reports.write_text("blocked")
     rtl = "module top; endmodule\n" if valid else "module top; missing u(); endmodule\n"
     result = _invoke(tmp_path, rtl, settings="log_level: quiet\n")
     assert result.exit_code == 1
@@ -146,12 +152,12 @@ def test_conan_colors_stay_in_terminal_only(tmp_path: Path) -> None:
     assert "conan: ERROR: Failed to load the graph\n" in saved
     assert "Missing profile" in saved and "Run conan profile detect" in saved
     data = yaml.safe_load(report.read_text())
-    assert data["order_errors"][0]["message"] == "Missing profile\nRun conan profile detect"
-    assert data["rollup"]["by_cause"][0]["message"] == data["order_errors"][0]["message"]
+    assert data["diagnostics"][0]["message"] == "Missing profile\nRun conan profile detect"
+    assert data["summary"] == {"errors": 1, "warnings": 0}
+    assert "\x1b" not in report.read_text()
 
 
-@pytest.mark.parametrize("kind", ["blackbox", "encrypted"])
-def test_model_globs_match_only_unknown_module_names(tmp_path: Path, kind: str) -> None:
+def test_model_globs_match_only_unknown_module_names(tmp_path: Path) -> None:
     root = tmp_path / "project"
     write_files(
         root,
@@ -168,7 +174,7 @@ def test_model_globs_match_only_unknown_module_names(tmp_path: Path, kind: str) 
         filesets={
             "rtl": {"add": ["top.sv"]},
             "mem": {
-                kind: True,
+                "blackbox": True,
                 "modules": ["sram_*", "rom_?", "cell[1-4]", "fixed"],
                 "add": ["ram.v"],
                 "vlibs": ["lib", "vendor.v"],
@@ -180,13 +186,13 @@ def test_model_globs_match_only_unknown_module_names(tmp_path: Path, kind: str) 
     assert report["suppressed_modules"] == dict.fromkeys(
         ["sram_16x8", "rom_A", "cell3", "fixed"], "blackbox"
     )
-    assert not report["design_errors"]
-    errors = report["order_errors"]
+    errors = report["diagnostics"]
+    assert {issue["code"] for issue in errors} == {"UnknownModule"}
     assert len(errors) == 4
     for name in ("SRAM_16x8", "rom_AB", "cell9", "not_fixed"):
         assert any(f"unknown module '{name}'" in item["message"] for item in errors)
-    assert report[f"{kind}_files"] == [str(root / "ram.v")]
-    assert report[f"{kind}_vlibs"] == report["vlibs"]
+    assert report["blackbox_files"] == [str(root / "ram.v")]
+    assert report["blackbox_vlibs"] == report["vlibs"]
     assert report["vlibs"] == [str(root / "lib"), str(root / "vendor.v")]
 
 
@@ -213,54 +219,12 @@ def test_blackbox_report_retains_all_selected_models(tmp_path: Path) -> None:
     assert report["blackbox_vlibs"] == [str(root / "cells")]
 
 
-def test_encrypted_fileset_visible_in_tool_inputs_and_check_report(tmp_path: Path) -> None:
-    write_files(
-        tmp_path / "project",
-        {"cells.v": "module bad; int a = ; endmodule\n", "bundle.v": "invalid"},
-    )
-    result = _invoke(
-        tmp_path,
-        "module top; vendor_cell m(); endmodule\n",
-        filesets={
-            "rtl": {"add": ["top.sv"]},
-            "cells": {
-                "encrypted": True,
-                "modules": ["vendor_cell"],
-                "add": ["cells.v"],
-                "vlibs": ["bundle.v"],
-            },
-        },
-        settings="log_level: status\n",
-    )
-    assert result.exit_code == 0, result.stderr
-    assert " encrypted files=1, libraries=1" in result.stderr
+def test_slang_reports_each_syntax_error_and_continues_elaboration(tmp_path: Path) -> None:
+    declarations = "".join(f"wire w{i} = ;\n" for i in range(60))
+    result = _invoke(tmp_path, f"module top;\n{declarations}missing u();\nendmodule\n")
+    assert result.exit_code == 1
     report = yaml.safe_load((tmp_path / "reports/slang.yaml").read_text())
-    assert report["suppressed_modules"] == {"vendor_cell": "blackbox"}
-    assert report["encrypted_vlibs"] == report["vlibs"]
-    assert report["vlibs"] == [str(tmp_path / "project/bundle.v")]
-    assert report["encrypted_files"] == [str(tmp_path / "project/cells.v")]
-
-
-def test_base64_library_reports_one_limit_without_printing_data(tmp_path: Path) -> None:
-    encoded = base64.encodebytes(bytes(range(256)) * 32).decode("ascii")
-    write_files(tmp_path / "project", {"vendor.v": encoded})
-    result = _invoke(
-        tmp_path,
-        "module top; vendor u(); endmodule\n",
-        filesets={"rtl": {"add": ["top.sv"], "vlibs": ["vendor.v"]}},
-        settings="log_level: debug\n",
-    )
-    assert result.exit_code == 1, result.stderr
-    assert "vendor.v" in result.stderr
-    assert result.stderr.count("Possible encrypted model") == 1
-    assert "Base64" in result.stderr and "encrypted: true" in result.stderr
-    text = (tmp_path / "reports/slang.yaml").read_text()
-    assert encoded[:48] not in result.stderr + text
-    report = yaml.safe_load(text)
-    (issue,) = report["order_errors"]
-    assert issue["code"] == "ParseErrorLimit"
-    assert issue["file"].endswith("vendor.v")
-    assert issue["component"] == "demo.feedback/1.0"
-    assert issue["occurrences"] == report["rollup"]["errors"] >= 50
-    assert "encrypted: true" in issue["hint"]
-    assert report["vlibs"] == [str(tmp_path / "project/vendor.v")]
+    issues = report["diagnostics"]
+    assert {issue["line"] for issue in issues} == set(range(2, 63))
+    assert any(issue["code"] == "UnknownModule" for issue in issues)
+    assert report["summary"]["errors"] == len(issues) == 61

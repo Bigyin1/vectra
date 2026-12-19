@@ -1,96 +1,61 @@
-# Stage selection and locks
+# Selecting dependency results
 
-[API reference](README.md) · [Selection guide](../advanced/selection.md) · [Contexts](runtime.md)
+[API reference](README.md) · [Selection rules](../advanced/selection.md)
 
-Import these types from `vectra.api.stages`. A flow describes possible
-connections between stages. A published result records the connections
-actually used. A consumer can save that choice for later runs.
+The [primary recipe](recipes.md#stagerecipe) owns `components.lock`.
+Selection follows single-stage dependencies to the first component with
+a separate final stage on each path. The default request is that final
+stage at `"latest"`. Use `component_results` to pin it or request other results.
 
-## StagePlan
-
-Use `context.stage_plan` for a plan derived from the resolved dependencies.
-`components` maps primary package names to [ComponentStages](#componentstages).
-A component whose primary already provides all its artifacts needs no entry.
+## Lock the requested results
 
 ```python
-from vectra.api.records import Record
-from vectra.api.runtime import RecipeContext
+from vectra.api.catalog import Catalog
+from vectra.api.recipes import StageRecipe
 
-
-def fetch_result(context: RecipeContext, component: str, stage: str) -> Record:
-    plan = context.stage_plan
-    pins = plan.resolve_component(context.catalog, component)
-    return pins.result(context.catalog, stage)
+catalog = Catalog()
+owner = catalog.read_recipe("conanfile.py")
+assert isinstance(owner, StageRecipe) and owner.is_primary
+path = owner.lock_components(catalog)
 ```
 
-`resolve_component(catalog, name)` selects one dependency's history.
-`resolve(catalog)` returns a dictionary of selections for the entire plan.
-Selection reads metadata. `pins.result` retrieves the chosen binary.
-
-`StagePlan(components, path=None, inherited={}, snapshot=None)` supports
-a local primary with a lock path or a published primary with an embedded
-snapshot and inherited pins. A downstream stage cannot supply a local
-override. `locked(exact=True)` checks the component set and returns lock
-entries, or an empty mapping when there is no snapshot. With `exact=False`
-the stored snapshot may include additional components.
-
-### Saving a snapshot
-
-`freeze(catalog, *, update=False, refresh=False, component=None)` requires
-a local primary path. It returns a `StageLock`. Write it explicitly with
-`lock.save(recipe.stage_lockfile)`.
-
-| Arguments | Effect |
+| Call | Effect |
 | --- | --- |
-| Defaults | Create a selection or validate the current snapshot |
-| `update=True` | Fill pending results while retaining existing pins |
-| `refresh=True` | Choose again under the current version constraints |
-| `refresh=True, component="controller"` | Replace just this branch with a completed result for the same primary revision and package ID |
+| `owner.lock_components(catalog)` | Create a snapshot or validate the existing one without rewriting it |
+| `owner.lock_components(catalog, update=True)` | Fill pending results, preserving earlier selections |
+| `owner.lock_components(catalog, refresh=True)` | Reselect all requested results |
+| `owner.lock_components(catalog, refresh=True, component="demo-cpu")` | Refresh just the CPU results for the same primary revision and package ID |
 
-Use either update or refresh in one call. See [partial snapshots](../advanced/selection.md#partial-snapshots).
+All calls return the path to `components.lock`. A targeted refresh requires
+an existing snapshot and a complete replacement. Publishing a primary
+validates its requests and any existing snapshot. Publication never creates
+a lock or replaces pending results.
 
-## ComponentStages
+## Read a stage result
 
-`ComponentStages.from_recipe(recipe, ref, package_id, constraints)` takes
-a primary recipe **class**, its exact `Ref`, a Conan package ID and a map
-of stage keys to required versions. It derives the graph from the flow's
-[recipe declarations](recipes.md#stagerecipe).
+For the [SoC recipe](../advanced/selection.md#request-results-from-a-dependency),
+the requested CPU layout also identifies the synthesis result used to build it.
 
-Flows with an external graph can construct
-`ComponentStages(primary, package_id, final_stage, packages, constraints={}, graph={})`.
-`packages` maps stage keys to Conan names. `graph` maps each downstream
-stage to its possible predecessor stages. An empty predecessor tuple denotes
-a stage fed by the primary package.
+```python
+from vectra_stub_flow import HardMacro
 
-- `primary_stage` names the input key for the primary package. `inputs`
-  retains the required slots and their alternatives for recipe-derived graphs.
-- `ancestors` maps stages to transitive predecessors in dependency order.
-  `targets` lists the stages needed for the final result and explicit constraints.
-  `snapshot_names(pins=None)` accounts for the alternatives taken in a known history.
-- `result(catalog, stage=None, *, lock=None)` fetches the final or a specified
-  intermediate `Record`. A partial lock can supply a pinned intermediate
-  before the final result exists.
+context = catalog.context(owner)
+cpu = context.components["demo-cpu"]
+print(sorted(cpu.selected_stages))
+layout = cpu.result(HardMacro.PnR)  # BackendResultPackage
+netlist = cpu.result(HardMacro.Synthesis)  # NetlistPackage
+atpg = layout.atpg_simulation_data
+path = netlist.netlist
+```
 
-## StagePins
+Use `cpu.result()` for the default final result. The static type is
+`Package`. Passing a concrete `Stage[T]` returns `T`. Use the
+stage object for every explicit query.
 
-`StagePins(primary=..., package_id=..., stages=...)` stores the exact primary
-reference as a string and a map from stage keys to full binary references.
-
-- `result(catalog, stage)` retrieves one selected binary, bypassing editable substitutions.
-- `with_stage(name, binary)` and `merge(other)` return new selections.
-  Conflicting binaries or different primary configurations raise `Conflict`.
-- `check_versions(constraints, partial=True)` checks present stages.
-  Pass `partial=False` to require every constrained stage.
-
-## LockedStages
-
-This snapshot entry also permits `None` for a pending result. `pins()` returns
-only available selections. `require(name)` returns those pins after checking
-that the requested stage was declared and available when locked.
-
-## StageLock
-
-`StageLock(components=...)` groups `LockedStages` by component name.
-`StageLock.load(path)` validates the versioned YAML. `save(path)` writes
-a replacement snapshot. The consuming primary owns this file. Conan's
-`conan.lock` independently pins the recipe dependencies.
+`cpu.selected_stages` returns the names in the
+selected history, including the primary and any explicitly selected side
+branches. Pending results are absent. For a direct RTL to synthesis to PnR
+path the set is `{"rtl", "synth", "pnr"}`. Inspecting the set can resolve
+metadata but downloads no artifacts and records no consumption.
+A missing or pending stage raises an error. Repeated reads reuse the
+[context's selection](runtime.md#recipecontext) and fetched packages.

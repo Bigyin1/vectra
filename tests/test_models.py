@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from math import inf, nan
+from pathlib import Path
 
 import pytest
 
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish
-from tests.helpers import local_record
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.records import JSON, Record, Ref
@@ -23,15 +24,10 @@ def test_minimal_record() -> None:
         record.payload = 1  # type: ignore[misc]
 
 
-@pytest.mark.parametrize("value", [None, True, 12, "custom", [1, {"size": -10}], {"schema": False}])
-def test_any_json_payload_roundtrips(catalog: Catalog, value: JSON) -> None:
-    record = Record(
-        Ref.from_fields("demo.opaque.release.default", "1.0"),
-        value,
-    )
-    record = publish(catalog, FIXTURE_RECIPE, local_record(record))
-    stored = catalog.get(Ref.from_fields(**record.ref.to_dict()))
-    assert stored == record
+@pytest.mark.parametrize("value", [nan, inf])
+def test_nonfinite_numbers_cannot_be_written_as_json(value: float) -> None:
+    with pytest.raises(ValueError):
+        Record(Ref("nonfinite/1.0"), {"value": value})
 
 
 def test_payload_is_frozen(catalog: Catalog) -> None:
@@ -51,3 +47,22 @@ def test_payload_is_frozen(catalog: Catalog) -> None:
     assert json.loads(json.dumps(stored.to_dict(), allow_nan=False))["payload"] == {
         "nested": [1, {"ports": [2, 3]}]
     }
+
+
+def test_installed_paths_and_payload_are_detached_and_read_only(tmp_path: Path) -> None:
+    paths = {"lib": str(tmp_path / "cpu.lib")}
+    record = Record(
+        Ref.from_fields("soc.cpu.rtl.default", "1.0"),
+        payload={"external": paths},
+        file_names=("report",),
+        has_source=True,
+    )._with_contents(source=tmp_path / "source", files={"report": tmp_path / "report.txt"})
+    paths.clear()
+    output = json.loads(json.dumps(record.to_dict(), allow_nan=False))
+    assert output["source"] == str(record.source)
+    assert output["files"] == {"report": str(tmp_path / "report.txt")}
+    assert record.payload == {"external": {"lib": str(tmp_path / "cpu.lib")}}
+    assert record.files["report"] == tmp_path / "report.txt"
+    assert record.source == tmp_path / "source"
+    with pytest.raises(TypeError):
+        record.files["other"] = tmp_path  # type: ignore[index]

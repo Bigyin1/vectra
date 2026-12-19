@@ -2,153 +2,215 @@
 
 from __future__ import annotations
 
-import logging
-from abc import ABC, abstractmethod
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from collections.abc import ItemsView, Iterator, KeysView, Mapping
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar, TypeAlias, TypeVar
+from typing import TYPE_CHECKING, overload
 
-from typing_extensions import Self
+from frozendict import deepfreeze, frozendict
+from typing_extensions import Self, TypeVar
 
-from ... import timed
 from ..._internal.packages.graph import Graph
+from ..._internal.publication.dependencies import upstream_history
+from ..._internal.publication.inputs import PackageInput
+from ..._internal.stages import StageLock, StagePins
 from ..errors import InvalidPackage
-from ..recipes import PackageRecipe, RtlRecipe, StageRecipe
+from ..package import Package
+from ..recipes import StageRecipe
 from ..records import JSON, Record, Ref
-from ..rtl import BuildContext, RtlPackage, SourceList
-from ..rtl.sources import _prepared_sources
-from ..stages import StagePins
-from ..stages.component import stage_key
-from ..stages.lock import merge_pins
+from .components import PrivatePackages
 from .context import RecipeContext
-from .outputs import OutputKind, StagePackage
+from .definition import Stage
 
 if TYPE_CHECKING:
     from ..catalog import Catalog
-
-log = logging.getLogger(__name__)
-
-
-InputPackage: TypeAlias = Record | RtlPackage | StagePackage
-PackageT = TypeVar("PackageT", bound=InputPackage)
+    from .definition import StageResult
 
 
-@dataclass(frozen=True)
-class StageContext(RecipeContext, ABC):
-    """Run a tool using the input and result types declared by its recipe."""
+ResultT = TypeVar("ResultT", bound=Package)
+DefaultT = TypeVar("DefaultT", default=None)
 
-    recipe: ClassVar[type[StageRecipe]]
-    primary: Ref
-    upstream: Mapping[str, InputPackage]
-    stage_dependencies: tuple[Record, ...]
-    lockfile: Path
-    _stage_graph: Graph | None = field(default=None, kw_only=True, repr=False, compare=False)
+
+class Upstream(Mapping[str | Stage, Package]):
+    """Direct inputs keyed by producer name or a typed stage."""
+
+    def __init__(self, inputs: Mapping[str, Package] | None = None) -> None:
+        self._inputs: Mapping[str, Package] = frozendict(inputs or {})
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._inputs)
+
+    def __len__(self) -> int:
+        return len(self._inputs)
+
+    def items(self) -> ItemsView[str, Package]:
+        return self._inputs.items()
+
+    def keys(self) -> KeysView[str]:
+        return self._inputs.keys()
+
+    @overload
+    def __getitem__(self, key: Stage[ResultT]) -> ResultT: ...
+
+    @overload
+    def __getitem__(self, key: str) -> Package: ...
+
+    def __getitem__(self, key: Stage | str) -> Package:
+        if not isinstance(key, Stage):
+            return self._inputs[key]
+        package = self._inputs[key.name]
+        key._check_result_type(type(package))
+        return package
+
+    @overload
+    def get(self, key: Stage[ResultT], default: DefaultT = ..., /) -> ResultT | DefaultT: ...
+
+    @overload
+    def get(self, key: str | Stage, default: DefaultT = ..., /) -> Package | DefaultT: ...
+
+    def get(
+        self, key: Stage | str, default: DefaultT | None = None, /
+    ) -> Package | DefaultT | None:
+        return super().get(key, default)
+
+
+@dataclass(frozen=True, kw_only=True)
+class StageContext(RecipeContext):
+    """Inputs and execution of one working stage, including a component's primary."""
+
+    recipe: StageRecipe
+    stage: Stage
+    upstream: Upstream = field(default_factory=Upstream)
+    _origin: object = field(default_factory=object, init=False, repr=False, compare=False)
+    _inputs: PackageInput | None = field(default=None, repr=False)
+    _resolved: Graph | None = field(default=None, repr=False)
+    _lock: bytes | None = field(default=None, repr=False)
+    _components_lock: bytes | None = field(default=None, repr=False)
+
+    @property
+    def is_primary(self) -> bool:
+        return self._working_primary is not None
+
+    @property
+    def ref(self) -> Ref:
+        """Coordinates of the result being produced."""
+        return self.recipe._package_ref
+
+    @property
+    def recipe_dir(self) -> Path:
+        return Path(self.recipe.recipe_folder)
+
+    @property
+    def lockfile(self) -> Path:
+        return self.recipe.lockfile
+
+    @cached_property
+    def private(self) -> PrivatePackages:
+        """Own requirements, excluding component dependencies of the primary."""
+        graph = self._resolved or self.graph
+        refs = tuple(graph.resolve_ref(Ref(value)) for value in self.recipe.requires_packages)
+        if self.is_primary:
+            refs = tuple(ref for ref in refs if not graph.info(ref).is_primary)
+        return PrivatePackages(graph, refs)
+
+    @cached_property
+    def options(self) -> Mapping[str, str]:
+        """Resolved Conan options of this stage, including profile overrides."""
+        graph = self._resolved or self.graph
+        return frozendict(graph.options(self.ref))
 
     @cached_property
     def _graph(self) -> Graph:
-        if self._stage_graph is None:
-            return Graph(self.catalog, self.primary_ref, lockfile=self.lockfile)
-        return self._stage_graph.for_component(self.primary_ref)
-
-    @property
-    def primary_ref(self) -> Ref:
-        return self.primary
+        if self._resolved is None:
+            return self.catalog.resolve(self.recipe)
+        return self._resolved.for_component(self.primary_ref)
 
     @classmethod
-    def from_recipe(cls, catalog: Catalog, recipe: PackageRecipe) -> Self:
-        """Resolve the declared upstream and private dependencies once, without running a tool."""
-        expected = stage_key(cls.recipe.stage)
-        actual = stage_key(recipe.stage) if isinstance(recipe, StageRecipe) else None
-        if not isinstance(recipe, cls.recipe) or actual != expected:
-            raise InvalidPackage(f"Expected stage {expected!r}, got {actual!r}")
-        parents = cls.recipe.bind_inputs(recipe.upstream_refs)
-        graph = recipe._resolve(catalog)
-        dependencies = recipe._dependency_packages(graph)
-        upstream = {
-            name: _wrap(parent, dependencies[recipe.upstream_refs[name]])
-            for name, parent in parents.items()
-        }
-        roots = {
-            package.primary_ref if isinstance(package, StagePackage) else package.ref
-            for package in upstream.values()
-        }
-        if len(roots) != 1:
-            raise InvalidPackage("Stage inputs must share one primary release")
-        private = tuple(dependencies[Ref(value)] for value in recipe.requires_packages)
-        return cls(catalog, roots.pop(), upstream, private, recipe.lockfile, _stage_graph=graph)
-
-    def upstream_package(self, package_type: type[PackageT]) -> PackageT:
-        """Get the input matching a declared parent type."""
-        matches = [item for item in self.upstream.values() if isinstance(item, package_type)]
-        if len(matches) != 1:
-            raise InvalidPackage(
-                f"Expected one upstream {package_type.__name__}, found {len(matches)}"
+    def _from_recipe(cls, catalog: Catalog, recipe: StageRecipe, **options: object) -> Self:
+        """Capture a working invocation without running a transformation."""
+        lock = recipe.lockfile.read_bytes() if recipe.lockfile.is_file() else None
+        working = recipe if recipe.is_primary else None
+        graph = record = None
+        upstream = Upstream()
+        if working is not None:
+            primary = working._package_ref
+        else:
+            graph = recipe._resolve(catalog)
+            record = upstream_history(recipe._publication_input(), graph)
+            upstream = Upstream(
+                {
+                    stage.name: stage._load(graph, recipe.upstream_refs[stage.name])
+                    for stage in recipe.upstream
+                }
             )
-        return matches[0]
+            roots = {item.primary_ref for item in upstream.values()}
+            primary_ref = next(iter(roots), None)
+            if primary_ref is None or len(roots) != 1:
+                raise InvalidPackage("Stage inputs must share one primary release")
+            primary = primary_ref
+        context = cls(
+            catalog,
+            primary,
+            _working_primary=working,
+            recipe=recipe,
+            upstream=upstream,
+            stage=recipe.stage,
+            _inputs=record,
+            _resolved=graph,
+            _lock=lock,
+            _components_lock=StageLock.read_bytes(recipe.stage_lockfile)
+            if working is not None
+            else None,
+            **options,
+        )
+
+        context.validate_inputs()
+        return context
+
+    def validate_inputs(self) -> None:
+        """Check flow-specific input combinations before a tool or publication runs."""
+
+    def run(self, directory: Path | None = None) -> StageResult:
+        """Run once with these inputs and validate the prepared result."""
+        from tempfile import mkdtemp
+
+        if directory is None:
+            root = self.recipe_dir / ".build"
+            root.mkdir(parents=True, exist_ok=True)
+            directory = Path(mkdtemp(prefix=f"{self.stage.name}-", dir=root))
+        else:
+            directory.mkdir(parents=True, exist_ok=True)
+        try:
+            result = self.stage._transform(self, directory)
+            self._check_result(result)
+            return replace(
+                result,
+                outputs=frozendict(result.outputs),
+                metadata=deepfreeze(dict(result.metadata)),
+                external_outputs=frozenset(result.external_outputs),
+                _origin=self._origin,
+                _selected_stages=frozendict(self._selected_stages),
+            )
+        finally:
+            # Cached packages remain available, including after a failed attempt.
+            self._selected_stages.clear()
+
+    def _check_result(self, result: StageResult) -> None:
+        if result._origin is not None and result._origin is not self._origin:
+            raise InvalidPackage("Publish this result through the context that ran the stage")
+        self.stage._validate_result(result)
+
+    def publish(self, result: StageResult | None = None) -> Record:
+        """Publish prepared files against the inputs resolved for this context."""
+        from .execution import _publish_stage
+
+        return _publish_stage(self, result)
 
     @property
-    def inherited_stages(self) -> Mapping[str, StagePins]:
-        """Merge implementation choices already fixed by the upstream stages."""
-        inherited: dict[str, StagePins] = {}
-        for package in self.upstream.values():
-            if isinstance(package, StagePackage):
-                inherited = merge_pins(inherited, package.selected_stages)
-        return inherited
-
-    def primary_sources(self, *, target: str, exclude_macros: bool = False) -> SourceList:
-        """Read a direct RTL input using the same graph as its physical dependencies."""
-        rtl = self.upstream_package(RtlPackage)
-        return _prepared_sources(
-            self.catalog,
-            rtl.ref,
-            None,
-            target,
-            context=BuildContext(),
-            config=None,
-            exclude_macros=exclude_macros,
-            graph=self._graph,
-        )
+    def _inherited_stages(self) -> Mapping[str, StagePins]:
+        return self._inputs.selected_stages if self._inputs else {}
 
     def input_metadata(self) -> dict[str, JSON]:
         """Optional flow-specific information for inspecting inputs without running the stage."""
         return {}
-
-    @abstractmethod
-    def run(self, directory: Path) -> dict[OutputKind, Path]:
-        """Produce output files and return their roles and paths."""
-
-    def execute(self, directory: Path) -> dict[OutputKind, Path]:
-        """Run in the supplied directory and validate the declared outputs."""
-        label = f"Running {stage_key(self.recipe.stage)} for primary {self.primary_ref}"
-        with timed(label, logger=log):
-            log.debug("Stage output directory: %s", directory)
-            outputs = self.run(directory)
-            self._validate_outputs(outputs)
-        return outputs
-
-    def _validate_outputs(self, outputs: Mapping[OutputKind, Path]) -> None:
-        missing = self.recipe.result.required_outputs.difference(outputs)
-        if missing:
-            names = ", ".join(sorted(role.value for role in missing))
-            raise InvalidPackage(
-                f"Stage {stage_key(self.recipe.stage)!r} is missing outputs: {names}"
-            )
-        for role, path in outputs.items():
-            if role in self.recipe.result.external_outputs:
-                if not path.is_absolute():
-                    raise InvalidPackage(
-                        f"External output {role.value!r} requires an absolute path"
-                    )
-            elif not path.expanduser().is_file():
-                raise InvalidPackage(f"Output {role.value!r} is not a regular file: {path}")
-        log.info("Validated %d outputs from %s", len(outputs), stage_key(self.recipe.stage))
-
-
-def _wrap(parent: type[PackageRecipe], record: Record) -> InputPackage:
-    if issubclass(parent, StageRecipe):
-        return parent.result(record)
-    if issubclass(parent, RtlRecipe):
-        return RtlPackage(record)
-    return record

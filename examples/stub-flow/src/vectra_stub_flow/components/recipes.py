@@ -5,9 +5,14 @@ from enum import Enum
 from pathlib import Path
 from typing import ClassVar
 
+from vectra_rtl.context import RtlContext
+from vectra_rtl.recipes import RtlModelsRecipe, RtlRecipe
+
 from vectra.api.errors import InvalidPackage
-from vectra.api.recipes import RtlRecipe
-from vectra.api.records import ComponentKind
+from vectra.api.recipes import Component
+from vectra.api.runtime import Stage, StageContext
+
+from .packages import CompiledMemoryPackage, TechnologyLibrary
 
 
 class PhysicalView(str, Enum):
@@ -28,7 +33,7 @@ class PhysicalViews:
     external: frozenset[PhysicalView] = frozenset()
 
 
-class PhysicalComponentRecipe(RtlRecipe):
+class PhysicalComponentRecipe(RtlModelsRecipe):
     """Publish a primary package with RTL models and physical views."""
 
     track_sources = False
@@ -61,13 +66,18 @@ class PhysicalComponentRecipe(RtlRecipe):
         }
 
 
+Technology = Stage("technology", TechnologyLibrary, StageContext)
+Memory = Stage("rtl", CompiledMemoryPackage, RtlContext)
+
+
 class TechnologyLibraryRecipe(PhysicalComponentRecipe):
     """Publish technology models and their physical views as one component."""
 
-    component_kind = ComponentKind.TECHLIB
+    component_type = Component(primary=Technology)
 
 
-class CompiledMemoryRecipe(PhysicalComponentRecipe):
+class CompiledMemoryRecipe(PhysicalComponentRecipe, RtlRecipe):
     """Publish one compiled memory configuration with a fixed RTL top."""
 
-    component_kind = ComponentKind.COMPILED_MEMORY
+    component_type = Component(primary=Memory)
+    component_kind = "compiled-memory"

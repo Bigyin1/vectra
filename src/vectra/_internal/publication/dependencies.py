@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import replace
-from pathlib import Path
 
 from ...api.errors import Conflict, InvalidPackage
 from ...api.records import Record, Ref
-from ...api.stages import StageLock, StagePins
-from ...api.stages.lock import merge_pins
 from ..packages.graph import Graph
+from ..stages import StagePins
+from ..stages.lock import merge_selections
 from .inputs import PackageInput
 
 
@@ -20,127 +19,98 @@ def pin_dependencies(
     declared: tuple[Ref, ...],
     *,
     dependencies: tuple[Ref, ...] | None,
-    stage_lockfile: Path,
-) -> tuple[PackageInput, tuple[Ref, ...]]:
-    """Pin all requirements and propagate lineage only from the upstream stages."""
-    if record.primary and stage_lockfile.exists():
-        record.stage_lock = StageLock.load(stage_lockfile)
-    if record.selected_stages and not record.upstream:
-        raise InvalidPackage("Only downstream stages can report consumed stage results")
-    resolved = _pin_inputs(graph, declared, dependencies)
-    if record.stage_lock is not None or record.stage_constraints:
-        _check_primary(record, graph)
-    if record.upstream and graph is not None:
-        record = upstream_history(record, graph)
-    return record, resolved
-
-
-def _pin_inputs(
-    graph: Graph | None, declared: tuple[Ref, ...], dependencies: tuple[Ref, ...] | None
 ) -> tuple[Ref, ...]:
-    inputs = _locked_inputs(graph, declared) if graph is not None else ()
-    pins = {item.ref._logical: item.ref for item in inputs}
-    requested = declared if dependencies is None else dependencies
-    if pins.keys() != {ref._logical for ref in requested}:
-        raise InvalidPackage("A package must publish its declared dependencies")
-    resolved = []
-    for reference in requested:
-        exact = pins[reference._logical]
-        if reference.revision is not None and exact != reference:
-            raise InvalidPackage(f"Publication input {reference} disagrees with locked {exact}")
-        resolved.append(exact)
-    return tuple(resolved)
+    """Check that the tool used the inputs named in the immutable Conan graph."""
+    if graph is None:
+        if declared or dependencies or record.upstream or record.selected_stages:
+            raise InvalidPackage("Cannot publish dependencies without a resolved graph")
+        return ()
+    resolved = _locked_inputs(graph, declared, dependencies)
+    if record.upstream and record.lineage is None:
+        raise InvalidPackage("A published stage needs a verified upstream history")
+    if record.selected_stages:
+        _check_selections(graph, _owner(record, graph), record.selected_stages)
+    return resolved
 
 
-def check_history(upstream: Mapping[str, Ref], graph: Graph) -> None:
-    """Check selected published binaries before downloading any inputs."""
-    if all(not graph.info(ref).is_editable for ref in upstream.values()):
-        upstream_history(PackageInput(graph.root_ref, upstream=upstream), graph)
+def _owner(record: PackageInput, graph: Graph) -> PackageInput | Record:
+    if record.primary:
+        return record
+    if record.primary_ref is None:
+        raise InvalidPackage("Only stages can report consumed stage results")
+    return graph.info(record.primary_ref)
 
 
 def upstream_history(record: PackageInput, graph: Graph) -> PackageInput:
+    """Resolve the common history once before downloading artifacts or running tools."""
     parents = {key: graph.info(ref) for key, ref in record.upstream.items()}
+    selections: dict[str, StagePins] = {}
+    for parent in parents.values():
+        selections = merge_selections(selections, parent._metadata.selected_stages)
     upstream = parents.values()
-    lineages = {(parent.primary_ref, parent.component_kind) for parent in upstream}
-    if len(lineages) != 1:
-        raise InvalidPackage("Upstream stages must identify one exact primary release")
-    ((primary, kind),) = lineages
-    if primary is None:
-        raise InvalidPackage("Every upstream requires a published primary release")
+    if any(parent.is_editable for parent in upstream):
+        return replace(record, selected_stages=selections)
+    primary = _common_primary(upstream)
     pins = StagePins(primary=str(primary), package_id=graph.package_id(primary), stages={})
-    selections = record.selected_stages
     for name, parent in parents.items():
-        selections = merge_pins(selections, parent.selected_stages)
         if parent.ref != primary:
             pins = pins.merge(_history(parent, name, graph))
-    _check_components(graph, selections)
     if selections:
-        _check_inherited(graph.info(primary), selections)
-    return replace(
-        record, primary_ref=primary, component_kind=kind, lineage=pins, selected_stages=selections
-    )
+        _check_selections(graph, graph.info(primary), selections)
+    return replace(record, primary_ref=primary, lineage=pins, selected_stages=selections)
 
 
-def _check_inherited(owner: Record, selections: Mapping[str, StagePins]) -> None:
+def _common_primary(upstream: Iterable[Record]) -> Ref:
+    lineages = {parent.primary_ref for parent in upstream}
+    if len(lineages) != 1:
+        raise InvalidPackage("Upstream stages must identify one exact primary release")
+    (primary,) = lineages
+    if primary is None:
+        raise InvalidPackage("Every upstream requires a published primary release")
+    return primary
+
+
+def _check_selections(
+    graph: Graph, owner: Record | PackageInput, selections: Mapping[str, StagePins]
+) -> None:
+    snapshot = owner.stage_lock if isinstance(owner, PackageInput) else owner._metadata.stage_lock
     for name, selected in selections.items():
-        if owner.stage_lock is not None:
-            locked = owner.stage_lock.components.get(name)
-            if locked is None or locked.pins().merge(selected) != locked.pins():
-                raise Conflict(f"Stage selection for {name} conflicts with the primary vectra.lock")
-        selected.check_versions(owner.stage_constraints.get(name, {}))
-
-
-def _primary_names(graph: Graph | None) -> set[str]:
-    records = graph.records if graph else ()
-    return {item.ref.package_name for item in records if item.is_primary}
-
-
-def _check_primary(record: PackageInput, graph: Graph | None) -> None:
-    known = _primary_names(graph)
-    unknown = record.stage_constraints.keys() - known
-    if unknown:
-        raise InvalidPackage(f"Unknown components in stage_constraints: {sorted(unknown)}")
-    if record.stage_lock is None:
-        return
-    components = record.stage_lock.components
-    if components.keys() - known:
-        raise InvalidPackage("Unexpected components in vectra.lock")
-    _check_components(graph, {name: item.pins() for name, item in components.items()})
-    for name, constraints in record.stage_constraints.items():
-        if name not in components or constraints.keys() - components[name].stages.keys():
-            raise Conflict(f"Missing selection for {name} in vectra.lock")
-        components[name].pins().check_versions(constraints)
-
-
-def _check_components(graph: Graph | None, selections: Mapping[str, StagePins]) -> None:
-    for name, pins in selections.items():
-        ref = Ref(pins.primary)
+        ref = Ref(selected.primary)
         if (
-            graph is None
-            or ref.package_name != name
-            or graph.package_id(graph.resolve_ref(ref)) != pins.package_id
+            ref.package_name != name
+            or graph.package_id(graph.resolve_ref(ref)) != selected.package_id
         ):
             raise InvalidPackage(
                 f"Selected implementation for {name} disagrees with the Conan graph"
             )
+        if snapshot is not None:
+            locked = snapshot.components.get(name)
+            if locked is None or locked.pins().merge(selected) != locked.pins():
+                raise Conflict(f"Stage selection for {name} conflicts with components.lock")
+        selected.check_versions(owner.component_results.get(name, {}))
 
 
 def _history(parent: Record, name: str, graph: Graph) -> StagePins:
     if parent.stage != name:
         raise InvalidPackage(f"Expected upstream {name}, got {parent.ref}")
-    if parent.lineage is None:
+    if parent._metadata.lineage is None:
         raise InvalidPackage(f"Missing stage lineage for {parent.ref}")
-    return parent.lineage.with_stage(name, graph.binary_ref(parent.ref))
+    return parent._metadata.lineage.with_stage(name, graph.binary_ref(parent.ref))
 
 
-def _locked_inputs(graph: Graph, references: tuple[Ref, ...]) -> tuple[Record, ...]:
-    for record in graph.records:
-        if record.is_editable:
-            raise InvalidPackage(f"Publication cannot use editable input {record.ref}")
-    inputs = []
-    for reference in references:
-        record = graph.info(reference)
-        if record.ref.revision is None:
+def _locked_inputs(
+    graph: Graph, declared: tuple[Ref, ...], used: tuple[Ref, ...] | None
+) -> tuple[Ref, ...]:
+    if editable := next((item for item in graph.records if item.is_editable), None):
+        raise InvalidPackage(f"Publication cannot use editable input {editable.ref}")
+    pins = {ref._logical: graph.info(ref).ref for ref in declared}
+    requested = declared if used is None else used
+    if pins.keys() != {ref._logical for ref in requested}:
+        raise InvalidPackage("A package must publish its declared dependencies")
+    for reference in requested:
+        exact = pins[reference._logical]
+        if exact.revision is None:
             raise InvalidPackage(f"Publication input {reference} needs an exact published revision")
-        inputs.append(record)
-    return tuple(inputs)
+        if reference.revision is not None and exact != reference:
+            raise InvalidPackage(f"Publication input {reference} disagrees with locked {exact}")
+    return tuple(pins.values())

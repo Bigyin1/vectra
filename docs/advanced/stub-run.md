@@ -24,10 +24,10 @@ run, this is the only step you need.
 |---|---|
 | `vectra-stub-rtl` | `init`, `lock`, `tree`, `stages`, `stage-lock`, `publish`, `lint`, `simulate`, `slang` |
 | `vectra-stub-dft` | `lock`, `tree`, `dft-rtl`, `scan-tcl`, `dft-sim`, `lint` |
-| `vectra-stub-be` | `lock`, `tree`, `synth`, `route`, `lint` |
+| `vectra-stub-be` | `lock`, `tree`, `synth`, `pnr`, `lint` |
 | `vectra-stub-workspace` | `open`, `add`, `list`, `remove`, `init` |
 
-The backend command `route` represents physical implementation (PnR) in the stub flow.
+Use `pnr` for both synthesis paths. The recipe selects the inputs.
 
 For a manual run, follow [environment setup](../rtl/README.md#prepare-the-environment)
 and configure a Conan remote for the example. Work in a checkout with a

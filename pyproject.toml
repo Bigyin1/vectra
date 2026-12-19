@@ -14,9 +14,6 @@ dependencies = [
  "pydantic>=2.14,<3",
  "frozendict>=2.4.7,<3",
  "typing-extensions>=4.12,<5",
- "pyslang-py310==12.2.0",
- "networkx>=3.4.2,<4",
- "pathspec>=1.1,<2",
 ]
 
 [project.optional-dependencies]
@@ -25,6 +22,7 @@ testing = ["conan-server>=2.35,<2.36"]
 
 [dependency-groups]
 dev = [
+    "vectra-rtl[slang]",
     "jinja2>=3.1,<4",
     "typer>=0.24,<1",
     "pytest>=8.4",
@@ -35,6 +33,15 @@ dev = [
     "conan-server>=2.35,<2.36",
     "pytest-benchmark>=5.3,<6",
 ]
+
+[tool.uv.workspace]
+members = ["addons/rtl"]
+
+[tool.uv.sources]
+vectra-rtl = { workspace = true }
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/README.md"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/vectra"]
@@ -76,7 +83,7 @@ python_version = "3.10"
 # pytest-benchmark exposes a typed fixture with an untyped pedantic method.
 untyped_calls_exclude = ["pytest_benchmark"]
 strict = true
-files = ["src", "tests"]
+files = ["src", "addons/rtl/src", "examples/stub-flow/src", "tests"]
 
 [[tool.mypy.overrides]]
 module = ["pyslang", "pyslang.*"]

@@ -1,15 +1,11 @@
 """Published results of synthesis and physical implementation."""
 
 from pathlib import Path
-from typing import TypeAlias
 
-from vectra.api.runtime import OutputKind, StagePackage
-
-from ..components.packages import CompiledMemoryPackage
-from ..hard_macro.stages import Stage
+from vectra.api.runtime import Artifact, Package
 
 
-class BackendOutput(OutputKind):
+class BackendOutput:
     """File roles in the BE results."""
 
     NETLIST = "netlist"
@@ -20,47 +16,19 @@ class BackendOutput(OutputKind):
     ATPG_SIMULATION_DATA = "atpg-simulation-data"
 
 
-class NetlistPackage(StagePackage):
-    stage = Stage.SYNTH
-    required_outputs = frozenset({BackendOutput.NETLIST})
+class NetlistPackage(Package):
+    schema_version = "3.0"
+    netlist = Artifact()
+
+
+class BackendResultPackage(Package):
+    schema_version = "2.1"
+    gds = Artifact()
+    liberty = Artifact()
+    lef = Artifact()
+    routed_netlist = Artifact(BackendOutput.ROUTED_NETLIST)
 
     @property
-    def netlist(self) -> Path:
-        return self.file(BackendOutput.NETLIST)
-
-
-class BackendResultPackage(StagePackage):
-    stage = Stage.ROUTE
-    required_outputs = frozenset(
-        {
-            BackendOutput.GDS,
-            BackendOutput.LIBERTY,
-            BackendOutput.LEF,
-            BackendOutput.ROUTED_NETLIST,
-            BackendOutput.ATPG_SIMULATION_DATA,
-        }
-    )
-
-    @property
-    def gds(self) -> Path:
-        return self.file(BackendOutput.GDS)
-
-    @property
-    def liberty(self) -> Path:
-        return self.file(BackendOutput.LIBERTY)
-
-    @property
-    def lef(self) -> Path:
-        return self.file(BackendOutput.LEF)
-
-    @property
-    def routed_netlist(self) -> Path:
-        return self.file(BackendOutput.ROUTED_NETLIST)
-
-    @property
-    def atpg_simulation_data(self) -> Path:
-        """Backend handoff data for ATPG vector simulation."""
-        return self.file(BackendOutput.ATPG_SIMULATION_DATA)
-
-
-MacroLayout: TypeAlias = BackendResultPackage | CompiledMemoryPackage
+    def atpg_simulation_data(self) -> Path | None:
+        role = BackendOutput.ATPG_SIMULATION_DATA
+        return self.file(role) if self.has_output(role) else None

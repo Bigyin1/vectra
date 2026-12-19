@@ -9,31 +9,22 @@ import typer
 import yaml  # type: ignore[import-untyped]
 from rich.text import Text
 from typer.testing import CliRunner
+from vectra_rtl import BuildContext, source_list
+from vectra_rtl._internal.slang.pipeline import check_sources
+from vectra_rtl.cli import ConfigOption, add_slang_command, vectra_config
+from vectra_rtl.context import RtlContext
 
 from tests.fixture_git import write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
+from tests.operation_trace import trace_operations
 from tests.rtl_corpus.projects import materialize
+from tests.rtl_helpers import set_options
 from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
-from vectra.api.rtl import BuildContext, source_list
-from vectra.api.slang import run_slang
 from vectra.testing.configuration import configured_home
-from vectra.tools.cli import (
-    ConfigOption,
-    LogFileOption,
-    add_slang_command,
-    vectra_config,
-)
-
-
-@pytest.mark.parametrize("scale", ["1ps/1ns", "2ns/1ps", "bogus"])
-def test_invalid_timescale_names_the_config_setting(tmp_path: Path, scale: str) -> None:
-    path = tmp_path / "vectra.yaml"
-    path.write_text(f"slang: {{timescale: {scale}}}\n")
-    with pytest.raises(InvalidPackage, match="timescale"):
-        VectraConfig.load(path)
+from vectra.tools.cli import LogFileOption
 
 
 def test_slang_can_require_explicit_timescales(tmp_path: Path) -> None:
@@ -68,7 +59,9 @@ def test_slang_can_require_explicit_timescales(tmp_path: Path) -> None:
     ]
     config.write_text("{}\n")
     assert CliRunner().invoke(app, args).exit_code == 0
-    config.write_text("slang: {timescale: null}\n")
+    invalid = CliRunner().invoke(app, [*args, "--timescale", "bogus"])
+    assert invalid.exit_code == 1 and "timescale" in invalid.stderr
+    args.extend(["--timescale", "none"])
     result = CliRunner().invoke(app, args)
     assert result.exit_code == 1
     assert "does not have a time scale defined" in result.stderr
@@ -93,7 +86,6 @@ def test_limits_only_shorten_displayed_errors(tmp_path: Path) -> None:
         yaml.safe_dump(
             {
                 "log_file": str(log),
-                "slang": {"report": str(tmp_path / "slang.yaml")},
                 "log_level": "debug",
                 "diagnostics": {"max_items": 1, "max_errors": 1},
             }
@@ -106,12 +98,23 @@ def test_limits_only_shorten_displayed_errors(tmp_path: Path) -> None:
         pass
 
     add_slang_command(app, catalog_factory=lambda _: catalog)
-    result = CliRunner().invoke(app, ["--config", str(config), "slang", "--recipe", str(path)])
+    result = CliRunner().invoke(
+        app,
+        [
+            "--config",
+            str(config),
+            "slang",
+            "--recipe",
+            str(path),
+            "-o",
+            str(tmp_path / "slang.yaml"),
+        ],
+    )
     assert result.exit_code == 1
     assert "(+1 more error group)" in result.stderr
     unit = yaml.safe_load((tmp_path / "slang.yaml").read_text())
     assert unit["status"] == "failed"
-    assert len(unit["order_errors"]) == unit["rollup"]["errors"] == 2
+    assert len(unit["diagnostics"]) == unit["summary"]["errors"] == 2
     text = log.read_text()
     assert "(+1 more)" in text and "file://" in text
     assert f"run_id={unit['run_id']}" in text and "slang.yaml" in text
@@ -159,8 +162,8 @@ diagnostics: {file_links: false}
     assert result.exit_code == 0, (result.exception, result.output)
     assert result.stdout == "ok\n"
     assert "file://" not in result.stderr
-    assert result.stderr.count("RTL resolution:") == 1
     assert Path("configured.log").exists() is not override
+    assert result.stderr.count("RTL inputs prepared in") == 1
     saved = Path("explicit.log" if override else "configured.log").read_text()
     assert saved == Text.from_ansi(result.stderr).plain
     assert not Path(".vectra/reports").exists()
@@ -177,7 +180,7 @@ def test_flow_log_file_keeps_package_warnings_visible_without_handlers(
             "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
             "targets: {default: {filesets: [rtl], tops: [top]}}\n",
             "top.sv": "module top; endmodule\n",
-            "config.sv": "`define ENABLED\n",
+            "config.sv": "package words; endpackage\n",
             "words.sv": "`ifdef ENABLED\npackage words; endpackage\n`endif\n",
         },
     )
@@ -187,8 +190,8 @@ def test_flow_log_file_keeps_package_warnings_visible_without_handlers(
     monkeypatch.setattr(logger, "propagate", False)
     monkeypatch.setattr(logger, "handlers", [])
     source_list(catalog, recipe, config=VectraConfig(log_file=log))
-    assert "changes active syntax" in capsys.readouterr().err
-    assert "changes active syntax" in log.read_text()
+    assert "Duplicate package" in capsys.readouterr().err
+    assert "Duplicate package" in log.read_text()
     assert not logger.handlers
 
 
@@ -226,7 +229,7 @@ targets:
   synth: {filesets: [spares, rtl], tops: [top]}
 """,
             "spare.sv": "module spare; endmodule\n",
-            "rtl/a_words.svh": "package words; typedef base::word_t t; endpackage\n",
+            "rtl/a_words.svh": "package words; import base::*; typedef word_t t; endpackage\n",
             "rtl/b_base.sv": '`include "sub/defs.svh"\n`include "defs.svh"\n'
             "package base; typedef logic [`W-1:0] word_t; endpackage\n",
             "inc/sub/defs.svh": '`ifndef DONE\n`define DONE\n`include "width.vh"\n`endif\n',
@@ -237,12 +240,14 @@ targets:
     )
     catalog = Catalog(configured_home(tmp_path / "conan"))
     locked_recipe(catalog, path)
-    unit = _slang_report(catalog, path, tmp_path, "tool_cwd: null", "-t", "synth")
+    unit = _slang_report(
+        catalog, path, tmp_path, "log_level: debug", "--local-includes", "-t", "synth"
+    )
     assert [(item["fileset"], item["add"]) for item in unit["source_groups"]] == [
         ("spares", ["spare.sv"]),
         ("rtl", ["rtl/a_words.svh", "rtl/*.sv*", "rtl", "top.sv"]),
     ]
-    assert unit["timings_ms"]["dependency_graph"] <= unit["timings_ms"]["package_order"]
+    assert unit["timings_ms"]["package_order"] >= 0
     assert unit["package_moves"] == [
         {
             "file": str(root / "rtl/b_base.sv"),
@@ -277,7 +282,7 @@ def test_report_replaces_previous_success_on_input_errors(tmp_path: Path) -> Non
     root = tmp_path / "ip"
     recipe = write_rtl_recipe(root, Ref("ip.design/1.0"))
     config = tmp_path / "vectra.yaml"
-    config.write_text(f"slang: {{report: {tmp_path}/slang.yaml}}\n")
+    config.write_text("{}")
     write_files(
         root,
         {
@@ -295,17 +300,24 @@ def test_report_replaces_previous_success_on_input_errors(tmp_path: Path) -> Non
         pass
 
     add_slang_command(app, catalog_factory=lambda _: catalog)
-    args = ["--config", str(config), "slang", "--recipe", str(recipe)]
+    args = [
+        "--config",
+        str(config),
+        "slang",
+        "--recipe",
+        str(recipe),
+        "-o",
+        str(tmp_path / "slang.yaml"),
+    ]
     report = tmp_path / "slang.yaml"
     assert CliRunner().invoke(app, args).exit_code == 0
     assert yaml.safe_load(report.read_text())["status"] == "passed"
     (root / "pp.sv").write_text("package p; endpackage\n" + (root / "pp.sv").read_text())
     result = CliRunner().invoke(app, args)
     assert result.exit_code == 1
-    assert "Moving packages changes active syntax" in result.stderr
     unit = yaml.safe_load(report.read_text())
-    assert unit["status"] == "failed" and unit["order_warnings"]
-    assert "No RTL declarations" in unit["order_errors"][0]["message"]
+    assert unit["status"] == "failed"
+    assert "No RTL declarations" in unit["diagnostics"][0]["message"]
     (root / "pp.sv").write_text('`include "missing.svh"\n')
     result = CliRunner().invoke(app, args)
     assert result.exit_code == 1
@@ -316,8 +328,8 @@ def test_report_replaces_previous_success_on_input_errors(tmp_path: Path) -> Non
     failed = yaml.safe_load(report.read_text())
     assert failed["run_id"] != unit["run_id"]
     assert failed["status"] == "failed"
-    assert "pp.sv" in failed["order_errors"][0]["message"]
-    assert failed["rollup"]["errors"] == 1
+    assert "pp.sv" in failed["diagnostics"][0]["message"]
+    assert failed["summary"]["errors"] == 1
 
 
 def test_compilation_mode_survives_package_moves(tmp_path: Path) -> None:
@@ -339,37 +351,15 @@ def test_compilation_mode_survives_package_moves(tmp_path: Path) -> None:
     recipe = locked_recipe(catalog, path)
     shared = source_list(catalog, recipe)
     assert shared.single_unit
-    assert "missing_cell" in str(run_slang(shared).diagnostics)
-    settings = tmp_path / "vectra.yaml"
-    settings.write_text("single_unit: false\nsort_packages: true\n")
-    separate = source_list(catalog, recipe, config=VectraConfig.load(settings))
+    assert "missing_cell" in str(check_sources(shared).diagnostics)
+    set_options(root, single_unit=False)
+    separate = source_list(catalog, recipe)
     assert not separate.single_unit
     assert [file.name for file in separate.files] == ["words.sv", "defs.sv", "top.sv", "unused.sv"]
-    assert not run_slang(separate).diagnostics
+    assert not check_sources(separate).diagnostics
 
 
-def test_report_keeps_move_warning_even_when_console_is_quiet(tmp_path: Path) -> None:
-    catalog = Catalog(configured_home(tmp_path / "conan"))
-    path = write_rtl_recipe(tmp_path / "project", Ref("demo.moved/1.0"))
-    write_files(
-        path.parent,
-        {
-            "sources.yaml": "filesets: {rtl: {add: [.]}}\n"
-            "targets: {default: {filesets: [rtl], tops: [top]}}\n",
-            "define.sv": "`define WIDTH 4\n",
-            "words.sv": "package words; typedef logic [`WIDTH:0] word_t; endpackage\n",
-            "top.sv": "module top; endmodule\n",
-        },
-    )
-    locked_recipe(catalog, path)
-    report = _slang_report(catalog, path, tmp_path, "log_level: quiet")
-    issue = next(e for e in report["order_warnings"] if e["code"] == "MacroBecameUndefined")
-    assert issue["file"] == str(path.parent / "words.sv")
-    assert issue["component"] == "demo.moved/1.0"
-    assert "WIDTH" in issue["message"] and "defined later" in issue["hint"]
-
-
-def test_unit_report_bounds_each_section_and_debug_restores_all(tmp_path: Path) -> None:
+def test_slang_report_keeps_all_errors_and_only_traces_inputs_in_debug(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
     root = tmp_path / "project"
     path = write_rtl_recipe(root, Ref("demo.bounds/1.0"))
@@ -393,19 +383,23 @@ def test_unit_report_bounds_each_section_and_debug_restores_all(tmp_path: Path) 
             catalog,
             path,
             tmp_path,
-            f"log_level: {level}\ndiagnostics: {{max_items: 1}}\nslang: {{warnings: true}}\n",
+            f"log_level: {level}\ndiagnostics: {{max_items: 1}}\n",
+            "--warnings",
         )
         for level in ("warning", "debug")
     ]
     limited, full = reports
-    assert limited["rollup"] == full["rollup"]
-    assert limited["order_errors"] == full["order_errors"]
-    assert len(limited["order_errors"]) >= 2
-    for key in ("includes", "package_moves", "order_warnings", "design_warnings"):
-        assert len(full[key]) > 1, key
-        assert limited[key] == full[key][:1]
-        assert limited[f"{key}_omitted"] == len(full[key]) - 1
-        assert full[f"{key}_omitted"] == 0
+    assert limited["summary"] == full["summary"]
+    errors = [item for item in full["diagnostics"] if item["severity"] == "error"]
+    assert len(errors) >= 2
+    assert [item for item in limited["diagnostics"] if item["severity"] == "error"] == errors
+    assert len(limited["diagnostics"]) == len(errors) + 1
+    assert limited["warnings_omitted"] == len(full["diagnostics"]) - len(limited["diagnostics"])
+    assert full["warnings_omitted"] == 0
+    assert limited["output_files"] == full["output_files"]
+    for key in ("includes", "package_moves", "source_groups"):
+        assert key not in limited
+        assert full[key]
 
 
 def _width_check(tmp_path: Path) -> tuple[typer.Typer, list[str]]:
@@ -448,28 +442,29 @@ def test_compiler_warnings_are_opt_in_even_with_debug_logs(tmp_path: Path, level
     assert result.exit_code == 0 and "truncates" not in result.stderr
     assert "Summary  errors=0  warnings=0" in result.stderr
     unit = yaml.safe_load((tmp_path / "slang.yaml").read_text())
-    assert unit["rollup"]["warnings"] == 0
-    assert "design_warnings" not in unit
+    assert unit["summary"]["warnings"] == 0
+    assert unit["diagnostics"] == []
 
 
 def test_design_warning_display_is_bounded_but_totals_are_complete(tmp_path: Path) -> None:
     app, args = _width_check(tmp_path)
     cfg = tmp_path / "vectra.yaml"
-    config = "diagnostics: {max_items: 1}\nslang: {warnings: true}\n"
+    args.append("--warnings")
+    config = "diagnostics: {max_items: 1}\n"
     cfg.write_text(config)
     result = CliRunner().invoke(app, args)
     assert result.exit_code == 0 and "truncates" not in result.stderr
     assert "Summary  errors=0  warnings=2" in result.stderr
     unit = yaml.safe_load((tmp_path / "slang.yaml").read_text())
-    assert unit["rollup"]["warnings"] == 2
-    assert unit["design_warnings_omitted"] == len(unit["design_warnings"]) == 1
+    assert unit["summary"]["warnings"] == 2
+    assert unit["warnings_omitted"] == len(unit["diagnostics"]) == 1
     cfg.write_text(config + "log_level: debug\n")
     debug = CliRunner().invoke(app, args)
     assert debug.exit_code == 0 and "truncates" in debug.stderr
     full = yaml.safe_load((tmp_path / "slang.yaml").read_text())
-    assert full["rollup"] == unit["rollup"]
-    assert full["design_warnings_omitted"] == 0
-    assert len(full["design_warnings"]) == 2
+    assert full["summary"] == unit["summary"]
+    assert full["warnings_omitted"] == 0
+    assert len(full["diagnostics"]) == 2
 
 
 def test_slang_settings_and_cli_report_are_independent_of_source_generation(tmp_path: Path) -> None:
@@ -489,40 +484,38 @@ def test_slang_settings_and_cli_report_are_independent_of_source_generation(tmp_
         },
     )
     recipe = locked_recipe(catalog, path)
-    destination = tmp_path / "custom.yaml"
-    settings = (
-        f"slang:\n  report: {destination}\n  timescale: 10ns/1ps\n"
-        "  compat_vcs: true\n  args: [--ignore-unknown-modules]\n"
-    )
-    (tmp_path / "vectra.yaml").write_text(settings)
-
-    config = VectraConfig.load(tmp_path / "vectra.yaml")
     normal = source_list(catalog, recipe)
-    assert [issue.code for issue in run_slang(normal).issues] == ["UnknownModule"]
-    inputs = source_list(catalog, recipe, config=config)
+    assert [issue.code for issue in check_sources(normal).issues] == ["UnknownModule"]
+    inputs = source_list(catalog, recipe)
     assert inputs.files == normal.files == (root / "words.sv", root / "top.sv", root / "unused.sv")
     assert inputs.vlibs == (root / "lib",)
     assert inputs.incdirs == (root / "inc",)
-    assert not run_slang(inputs).diagnostics
-    assert not destination.exists()
-    report = _slang_report(catalog, path, tmp_path, settings)
+    report = _slang_report(
+        catalog,
+        path,
+        tmp_path,
+        "{}",
+        "--compat-vcs",
+        "--timescale",
+        "10ns/1ps",
+        "--slang-arg=--ignore-unknown-modules",
+    )
     assert report["status"] == "passed"
     assert report["options"]["sort_packages"] is True
     assert report["options"]["compat_vcs"] is True
-    assert report["options"]["args"] == list(config.slang.args)
+    assert report["options"]["args"] == ["--ignore-unknown-modules"]
     assert report["timescale"] == "10ns/1ps"
     assert report["output_files"] == list(map(str, inputs.files))
     assert report["incdirs"] == [str(root / "inc")]
     assert report["vlibs"] == [str(root / "lib")]
-    assert not destination.exists()
 
 
 @pytest.mark.parametrize("flag", ["--top=other", "-v", "other.sv", "--single-unit"])
 def test_slang_args_cannot_replace_the_selected_inputs(tmp_path: Path, flag: str) -> None:
-    cfg = tmp_path / "vectra.yaml"
-    cfg.write_text(f"slang: {{args: ['{flag}']}}\n")
-    with pytest.raises(InvalidPackage, match="Unsupported Slang option"):
-        VectraConfig.load(cfg)
+    app, args = _width_check(tmp_path)
+    (tmp_path / "vectra.yaml").write_text("{}")
+    result = CliRunner().invoke(app, [*args, f"--slang-arg={flag}"])
+    assert result.exit_code == 1 and "Unsupported Slang option" in result.stderr
 
 
 @pytest.mark.parametrize("sort_packages", [False, True])
@@ -535,7 +528,7 @@ def test_vcs_compatibility_applies_to_top_selection_and_check(
         root,
         {
             "sources.yaml": "filesets: {testbench: {add: [tb_fifo.sv, words.sv], incdirs: [inc]}}\n"
-            "targets: {sim: {filesets: [testbench]}}\n",
+            "targets: {sim: {filesets: [testbench], tops: {from: [testbench]}}}\n",
             "tb_fifo.sv": '`include "top.svh"\nmodule `NAME; endmodule\n',
             "words.sv": "package words; endpackage\n",
             "top.svh": "`define NAME local_top\n",
@@ -544,30 +537,14 @@ def test_vcs_compatibility_applies_to_top_selection_and_check(
     )
     catalog = Catalog(configured_home(tmp_path / "conan"))
     recipe = locked_recipe(catalog, path)
-    manual = VectraConfig(tool_cwd=None, sort_packages=sort_packages)
-    assert not manual.slang.compat_vcs
-    with pytest.raises(InvalidPackage, match="No RTL declarations for 'tb_fifo'"):
-        source_list(catalog, recipe, target="sim", config=manual)
-    assert source_list(catalog, recipe, "local_top", target="sim", config=manual).tops == (
-        "local_top",
+    set_options(root, sort_packages=sort_packages)
+    assert source_list(catalog, recipe, target="sim").tops == ("tb_fifo",)
+    report = _slang_report(
+        catalog, path, tmp_path, "log_level: debug", "--local-includes", "--compat-vcs", "-t", "sim"
     )
-
-    settings = f"tool_cwd: null\nsort_packages: {sort_packages}\nslang: {{compat_vcs: true}}\n"
-    report = _slang_report(catalog, path, tmp_path, settings, "-t", "sim")
     assert report["status"] == "passed"
     assert report["tops"] == ["tb_fifo"]
     assert report["includes"][0]["resolved"] == str(root / "inc/top.svh")
-
-
-@pytest.mark.parametrize(
-    "options",
-    ["compat_vcs: 'false'", "compat_vcs: true, args: [--compat=all]", "args: [--compat=vcs]"],
-)
-def test_invalid_compat_vcs_configuration(tmp_path: Path, options: str) -> None:
-    cfg = tmp_path / "vectra.yaml"
-    cfg.write_text(f"slang: {{{options}}}\n")
-    with pytest.raises(InvalidPackage, match="compat_vcs"):
-        VectraConfig.load(cfg)
 
 
 def test_vcs_include_order_also_applies_to_omitted_models(tmp_path: Path) -> None:
@@ -586,7 +563,7 @@ def test_vcs_include_order_also_applies_to_omitted_models(tmp_path: Path) -> Non
     )
     catalog = Catalog(configured_home(tmp_path / "conan"))
     locked_recipe(catalog, path)
-    report = _slang_report(catalog, path, tmp_path, "tool_cwd: null\nslang: {compat_vcs: true}\n")
+    report = _slang_report(catalog, path, tmp_path, "{}", "--local-includes", "--compat-vcs")
     assert report["status"] == "passed"
     assert report["suppressed_modules"] == {"cell_model": "demo.models/1.0/models"}
 
@@ -598,17 +575,50 @@ def test_slang_exit_code_and_report_follow_driver_severity(tmp_path: Path) -> No
     )
     config = tmp_path / "vectra.yaml"
     report = tmp_path / "slang.yaml"
-    config.write_text("slang: {warnings: false}\n")
+    config.write_text("{}")
     result = CliRunner().invoke(app, args)
     assert result.exit_code == 1, result.output
     assert "error:" in result.stderr
     unit = yaml.safe_load(report.read_text())
     assert unit["status"] == "failed"
-    assert [issue["code"] for issue in unit["design_errors"]] == ["IndexOOB"]
+    assert [(i["severity"], i["code"]) for i in unit["diagnostics"]] == [("error", "IndexOOB")]
 
-    config.write_text("slang: {compat_vcs: true, warnings: true}\n")
+    args.extend(["--warnings", "--compat-vcs"])
     result = CliRunner().invoke(app, args)
     assert result.exit_code == 0, result.output
     unit = yaml.safe_load(report.read_text())
     assert unit["status"] == "passed"
-    assert [issue["code"] for issue in unit["design_warnings"]] == ["IndexOOB"]
+    assert [(i["severity"], i["code"]) for i in unit["diagnostics"]] == [("warning", "IndexOOB")]
+
+
+class CustomRtlContext(RtlContext):
+    pass
+
+
+@pytest.mark.conan_remote
+def test_context_uses_flow_type_and_tool_options(catalog: Catalog, tmp_path: Path) -> None:
+    path = tmp_path / "conanfile.py"
+    path.write_text("""from tests.test_vectra_config import CustomRtlContext
+from vectra_rtl.recipes import RtlRecipe
+from vectra_rtl import RtlPackage
+from vectra.api.runtime import Stage
+
+class Recipe(RtlRecipe):
+    name = "cpu"
+    version = "1.0"
+    from vectra.api.recipes import Component
+    component_type = Component(primary=Stage("rtl", RtlPackage, CustomRtlContext))
+""")
+    recipe = catalog.read_recipe(path)
+    options = BuildContext(vendor="example")
+    config = VectraConfig()
+    with trace_operations() as trace:
+        context = catalog.context(recipe, expected=RtlContext, build_context=options, config=config)
+        assert isinstance(context, CustomRtlContext)
+        assert context.recipe is recipe
+        assert context.build_context is options
+        assert context.config is config
+        assert isinstance(catalog.context(recipe), CustomRtlContext)
+        with pytest.raises(InvalidPackage, match="working stage recipe"):
+            catalog.context(Ref("cpu/1.0"), build_context=options)
+    assert not trace.commands

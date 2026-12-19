@@ -5,6 +5,8 @@ from unittest.mock import patch
 
 import pytest
 import yaml  # type: ignore[import-untyped]
+from vectra_rtl import RtlMetadata, RtlPackage, source_list
+from vectra_rtl.recipes import RtlRecipe
 
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_git import git_repository, git_upstream
@@ -15,22 +17,20 @@ from tests.sandbox import Sandbox
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage
-from vectra.api.recipes import RtlRecipe
 from vectra.api.records import Ref
-from vectra.api.rtl import RtlMetadata, RtlPackage, source_list
+from vectra.api.runtime import StageContext
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
 _RTL = """\
-from vectra.api.recipes import RtlRecipe
-from vectra.api.records import ComponentKind
+from vectra_rtl.recipes import RtlRecipe
 
 
 class Design(RtlRecipe):
     name = "demo.design"
     version = "1.2"
-    component_kind = ComponentKind.HARD_MACRO
+    component_kind = 'hard-macro'
 """
 
 
@@ -38,7 +38,7 @@ class Design(RtlRecipe):
     ("upstream", "error"),
     [
         ({"synth": "1.0", "scan": "2.0"}, "Set version explicitly"),
-        ({"route": "1.0"}, "Duplicate or invalid stage"),
+        ({"route": "1.0"}, "Duplicate stage"),
         ({}, "upstream inputs"),
     ],
 )
@@ -47,11 +47,11 @@ def test_stage_declaration_errors(
 ) -> None:
     path = tmp_path / "conanfile.py"
     path.write_text(
-        "from vectra.api.recipes import StageRecipe\n\n"
-        "class Recipe(StageRecipe):\n"
+        "from tests.fixture_stages import registry_stage\n\n"
+        "class Recipe(registry_stage('route','rtl', "
+        "{'route':'cpu-route','scan':'cpu-scan','synth':'cpu-synth'}, "
+        f"{upstream!r})):\n"
         "    component = 'cpu'\n"
-        "    stage = 'route'\n"
-        f"    upstream = {upstream!r}\n"
     )
     with pytest.raises(CatalogError, match=error):
         catalog.read_recipe(path)
@@ -80,7 +80,7 @@ targets:
     assert isinstance(recipe, RtlRecipe)
     with patch.object(catalog._client, "run", wraps=catalog._client.run) as commands:
         assert source_list(catalog, recipe, target="synth").files == (project / "design.sv",)
-        record = recipe.publish(catalog)
+        record = catalog.context(recipe, expected=StageContext).publish()
     assert [
         call.args[4] for call in commands.call_args_list if call.args[:2] == ("graph", "info")
     ] == [str(project / "conanfile.py")]
@@ -207,12 +207,11 @@ def test_stage_inputs_fetch_only_direct_artifacts_from_a_cold_cache(
     netlist = env.publish(design, dependencies=(library.ref,))
     scripts = env.publish(env.package(Ref("demo.scripts/1.0"), files={"scan.tcl": "script"}))
     path = tmp_path / "conanfile.py"
-    path.write_text("""from vectra.api.recipes import StageRecipe
+    path.write_text("""from tests.fixture_stages import registry_stage
 
-class Scan(StageRecipe):
+packages = {"primary": "demo.soc.be.netlist", "scan": "demo-scan"}
+class Scan(registry_stage("scan", "primary", packages, {"primary": "1.0"})):
     component = "demo.soc.be.netlist"
-    stage = "scan"
-    upstream = {"primary": "1.0"}
     requires_packages = ("demo.scripts/1.0",)
 """)
     create_lockfile(env.catalog, path.parent)

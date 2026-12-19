@@ -7,6 +7,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from http import HTTPStatus
 from pathlib import Path
+from typing import Literal
 from unittest.mock import patch
 from urllib.parse import urlsplit
 
@@ -68,7 +69,9 @@ def trace_operations() -> Iterator[OperationTrace]:
     trace = OperationTrace()
     originals = (ConanClient.run, StoredRecipe.__init__, Session.send, Git.clone)
 
-    def run(client: ConanClient, *arguments: str, workspace: Path | None = None) -> object:
+    def run(
+        client: ConanClient, *arguments: str, workspace: Path | Literal[False] | None = None
+    ) -> object:
         trace._commands.append(arguments)
         return originals[0](client, *arguments, workspace=workspace)
 
