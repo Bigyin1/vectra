@@ -4,7 +4,7 @@ from vectra_rtl.recipes import RtlRecipe
 
 from vectra.api.recipes import StageRecipe
 
-from ..be.stages import PnR, PnRWithScan, Synthesis
+from ..be.stages import PnR, Synthesis
 from ..dft.stages import DftInsertion, DftSimulation, ScanTcl
 from ..rtl.stages import RTL
 
@@ -12,6 +12,7 @@ from ..rtl.stages import RTL
 class PrimaryRecipe(RtlRecipe):
     component_kind = "hard-macro"
     definition = RTL
+    final_stage = PnR
 
 
 class ToolRecipe(StageRecipe):
@@ -33,10 +34,6 @@ class ScanTclRecipe(ToolRecipe):
 
 class PnRRecipe(ToolRecipe):
     definition = PnR
-
-
-class PnRWithScanRecipe(ToolRecipe):
-    definition = PnRWithScan
 
 
 class DftSimulationRecipe(ToolRecipe):

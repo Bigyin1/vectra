@@ -23,7 +23,7 @@ from vectra._internal.stages.selection import StagePlan
 from vectra.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
 from vectra.api.recipes import ComponentRecipe
 from vectra.api.records import Ref
-from vectra.api.runtime import Package, RecipeContext, StageContext
+from vectra.api.runtime import RecipeContext, StageContext
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 
@@ -779,6 +779,34 @@ def _generic_recipe(env: Sandbox, name: str, body: str = "") -> ComponentRecipe:
     return primary
 
 
+def test_component_boundary_preserves_shared_paths(env: Sandbox) -> None:
+    final = "    from tests.test_stage_runtime import REPORT as final_stage\n"
+    for name, body in (
+        ("shared", final),
+        ("inner", final),
+        ("macro", final + "    requires_packages = ('demo.shared/1.0', 'demo.inner/1.0')\n"),
+        ("bridge", "    requires_packages = ('demo.shared/1.0',)\n"),
+    ):
+        env.catalog.context(_generic_recipe(env, name, body), expected=StageContext).publish()
+
+    root = _generic_recipe(
+        env, "board", "    requires_packages = ('demo.macro/1.0', 'demo.bridge/1.0')\n"
+    )
+    context = env.catalog.context(root)
+    graph = context.components
+    macro, shared = graph["demo.macro"], graph["demo.shared"]
+    assert {node.ref.package_name for node in graph.direct} == {"demo.macro", "demo.bridge"}
+    assert {node.ref.package_name for node in macro.dependencies} == {
+        "demo.shared",
+        "demo.inner",
+    }
+    order = graph.topological(stop_at=lambda node: node is macro)
+    assert graph["demo.inner"] in graph.topological()
+    assert graph["demo.inner"] not in order and macro in order
+    assert order.count(shared) == 1 and order.index(shared) < order.index(graph["demo.bridge"])
+    assert set(context._stage_plan.components) == {"demo.macro", "demo.shared"}
+
+
 def _library_owner(env: Sandbox) -> ComponentRecipe:
     root = env.catalog.context(
         _generic_recipe(
@@ -904,8 +932,6 @@ def _check_pending(
 
 def _check_named_results(context: RecipeContext, generated: Ref, qualified: Ref) -> None:
     library = context.components["demo.library"]
-    with pytest.raises(InvalidPackage, match="Ambiguous Package"):
-        context.components.all(Package)
     assert library.result("generate").ref == generated
     assert library.result("qualify").ref == qualified
     assert library.result("generate").files["stage.txt"].read_text() == "generate"
@@ -962,7 +988,7 @@ def test_targeted_refresh_preserves_other_components_and_fixed_inputs(env: Sandb
             {"final": f"{ref.package_name}.be.output"},
             {"final": "latest"},
         )
-        for ref in owner._component_refs(graph)
+        for ref in (left.ref, right.ref)
     }
     plan = StagePlan(components, owner.stage_lockfile)
     for version in ("1.0", "2.0"):

@@ -1,4 +1,4 @@
-"""Stage input contracts and component result requests."""
+"""Stage names and component result requests."""
 
 from __future__ import annotations
 

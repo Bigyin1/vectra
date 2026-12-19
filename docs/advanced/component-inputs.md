@@ -9,41 +9,30 @@ The SoC PnR stage needs the SoC synthesis netlist and the CPU layout.
 ## Choose the input by its origin
 
 Inside the SoC PnR stage, `context` is the `StageContext` instance.
-The SoC primary recipe declares the CPU in `requires_packages` and requests
-its layout in `component_results`. The stage asks for the package types it
-needs and reads the relevant files through their properties.
+The SoC primary recipe declares the CPU in `requires_packages`. The CPU
+primary declares PnR as its final stage.
 
 ```python
-from vectra_stub_flow.be.packages import NetlistPackage
-from vectra_stub_flow.packages import PhysicalLayout
+from vectra_stub_flow import HardMacro
 
-soc_netlist = context.upstream.one(NetlistPackage).netlist
-layouts = context.components.all(PhysicalLayout)
-liberty = [package.liberty for package in layouts]
-lef = [package.lef for package in layouts]
-gds = [package.gds for package in layouts]
+soc_netlist = context.upstream[HardMacro.Synthesis].netlist
+cpu = context.components["demo-cpu"]
+layout = cpu.result(HardMacro.PnR)
+liberty, lef, gds = layout.liberty, layout.lef, layout.gds
 ```
 
-- `upstream.one` reads a direct predecessor named in the current
-  recipe's `upstream`. Here it returns the SoC's own synthesis result.
-- `components.all` returns matching packages in component order. Here it
-  returns the CPU PnR result and the two SRAM primaries. All three expose
-  the same layout properties. Both CPU variants expose `routed_netlist`.
-  Only `BackendResultPackageWithScan` adds `atpg_simulation_data`.
-
 The [stub stages](../../examples/stub-flow/src/vectra_stub_flow/be/stages.py)
-share these lookups through [`PhysicalInputs`](../../examples/stub-flow/src/vectra_stub_flow/components/physical.py).
-Synthesis uses Liberty and LEF. PnR adds GDS. Technology views come
-from `context.components.all(TechnologyLibrary)`.
+share [PhysicalInputs](../../examples/stub-flow/src/vectra_stub_flow/components/physical.py).
+It stops traversal at macro and memory boundaries and reads their concrete
+results. Synthesis uses Liberty and LEF. PnR adds GDS.
 
 ## Read an intermediate result
 
 A tool can read the CPU synthesis result directly with
 `context.components["demo-cpu"].result(HardMacro.Synthesis)`. Vectra follows the history of the selected CPU
 PnR package. If PnR 3.2 used Synth 2.1, the tool gets Synth 2.1 even when
-a newer netlist exists. To use synthesis on its own, the primary can
-request `component_results = {"demo-cpu": {HardMacro.Synthesis: "latest"}}`.
-An intermediate stage outside the selected histories needs its own entry.
+a newer netlist exists. An independent request for synthesis must agree
+with the selected layout. A side branch needs its own entry.
 See [CPU branches](../stub-flow.md#cpu-branches).
 
 ## Reuse the inputs in a local tool
@@ -93,12 +82,10 @@ a stage, `context` is the tool’s `StageContext`. Vectra finds the exact primar
 through its upstream inputs.
 
 ```python
-from vectra_stub_flow.packages import CompiledMemoryPackage, TechnologyLibrary
+from vectra_stub_flow.components.physical import PhysicalInputs
 from vectra_rtl import source_list
 
-libraries = context.components.all(TechnologyLibrary)
-memories = context.components.all(CompiledMemoryPackage)
-
+libraries = PhysicalInputs(context).libraries
 for library in libraries:
     liberty, lef, gds = library.liberty, library.lef, library.gds
     models = source_list(context.catalog, library.ref, "demo_inverter", target="verif")
@@ -106,7 +93,7 @@ for library in libraries:
 
 The technology library has its own `technology` stage, `TechnologyLibrary`
 package and schema version. Its recipe uses the add-on to expose models to RTL
-consumers. A request for `RtlPackage` does not select the library. Reading
+consumers. Reading
 the physical views requires no model checkout.
 
 Memory packages provide the same physical properties.

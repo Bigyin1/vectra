@@ -59,7 +59,9 @@ class RecipeContext:
         graph = self._graph
         owner = type(self._primary_recipe) if self._primary_recipe is not None else ComponentRecipe
         result = {}
-        for ref in owner._component_refs(graph):
+        roots = (item.ref for item in graph.dependencies())
+        for record in graph.walk(roots, include=lambda item: item.is_primary):
+            ref = record.ref
             recipe = graph.loaded_recipe(ref)
             if isinstance(recipe, ComponentRecipe):
                 requests = owner.component_results.get(ref.package_name, {})
@@ -70,11 +72,17 @@ class RecipeContext:
     @cached_property
     def _stage_plan(self) -> StagePlan:
         """Use the working primary's lock or its published snapshot and inherited pins."""
-        results = (
+        declared = (
             self._graph.record.component_results
             if self._working_primary is None
             else self._working_primary._requested_results()
         )
+        results = {name: dict(stages) for name, stages in declared.items()}
+        for item in self.components.topological(stop_at=_has_final):
+            if _has_final(item):
+                results.setdefault(item.ref.package_name, {}).setdefault(
+                    item.final_stage.name, "latest"
+                )
         components = {
             name: ComponentStages.from_recipe(
                 type(item._recipe), item.ref, self._graph.package_id(item.ref), results[name]
@@ -101,3 +109,7 @@ class RecipeContext:
         if name not in self._resolved_stages:
             self._resolved_stages[name] = self._stage_plan.resolve_component(self.catalog, name)
         return self._resolved_stages[name]
+
+
+def _has_final(component: Component) -> bool:
+    return component.final_stage is not component.primary_stage

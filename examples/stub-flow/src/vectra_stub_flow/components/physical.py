@@ -8,8 +8,10 @@ from functools import cached_property
 from vectra.api.records import JSON
 from vectra.api.runtime import RecipeContext
 
+from ..be.packages import BackendResultPackage
 from ..common.reports import input_summary
-from .packages import PhysicalFiles, PhysicalLayout, TechnologyLibrary
+from .packages import CompiledMemoryPackage, PhysicalFiles, TechnologyLibrary
+from .recipes import CompiledMemoryRecipe, TechnologyLibraryRecipe
 
 
 @dataclass(frozen=True)
@@ -19,14 +21,29 @@ class PhysicalInputs:
     context: RecipeContext
 
     @cached_property
-    def macros(self) -> tuple[PhysicalLayout, ...]:
-        """Lint can request only these layouts without loading the technology views."""
-        # This query matches existing packages and never instantiates the abstract layout.
-        return self.context.components.all(PhysicalLayout)  # type: ignore[type-abstract]
+    def macros(self) -> tuple[BackendResultPackage | CompiledMemoryPackage, ...]:
+        """Read only macros at the current implementation boundary."""
+        from ..be.stages import PnR
+
+        memory = CompiledMemoryRecipe.definition
+        layouts: list[BackendResultPackage | CompiledMemoryPackage] = []
+        for component in self.context.components.topological(
+            stop_at=lambda item: item.final_stage in (PnR, memory)
+        ):
+            if component.final_stage is PnR:
+                layouts.append(component.result(PnR))
+            elif component.primary_stage is memory:
+                layouts.append(component.result(memory))
+        return tuple(layouts)
 
     @cached_property
     def libraries(self) -> tuple[TechnologyLibrary, ...]:
-        return self.context.components.all(TechnologyLibrary)
+        technology = TechnologyLibraryRecipe.definition
+        return tuple(
+            item.result(technology)
+            for item in self.context.components.direct
+            if item.primary_stage is technology
+        )
 
     @property
     def liberty(self) -> PhysicalFiles:

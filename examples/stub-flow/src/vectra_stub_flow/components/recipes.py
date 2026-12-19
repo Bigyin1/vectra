@@ -68,11 +68,15 @@ class PhysicalComponentRecipe(RtlModelsRecipe):
 class TechnologyLibraryRecipe(PhysicalComponentRecipe):
     """Publish technology models and their physical views as one component."""
 
-    definition = Stage("technology", TechnologyLibrary, StageContext)
+    definition: ClassVar[Stage[TechnologyLibrary, StageContext]] = Stage(
+        "technology", TechnologyLibrary, StageContext
+    )
 
 
 class CompiledMemoryRecipe(PhysicalComponentRecipe, RtlRecipe):
     """Publish one compiled memory configuration with a fixed RTL top."""
 
-    definition = Stage("rtl", CompiledMemoryPackage, RtlContext)
+    definition: ClassVar[Stage[CompiledMemoryPackage, RtlContext]] = Stage(
+        "rtl", CompiledMemoryPackage, RtlContext
+    )
     component_kind = "compiled-memory"

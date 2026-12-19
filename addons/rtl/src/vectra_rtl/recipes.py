@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import ClassVar
 
 from vectra.api.config import CONFIG_FILENAME
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import ComponentRecipe
 from vectra.api.recipes.package import PackageInput
-from vectra.api.records import JSON, Ref
+from vectra.api.records import JSON
 from vectra.api.runtime import Package, Stage
 from vectra_rtl._internal.model import MACRO_KINDS, RtlTarget, rtl_kind
 from vectra_rtl._internal.sources.manifest import SourcesManifest
@@ -18,9 +18,6 @@ from vectra_rtl._internal.sources.paths import PACKAGED_SOURCES_MANIFEST, SOURCE
 
 from .context import RtlContext
 from .packages import RtlPackage
-
-if TYPE_CHECKING:
-    from vectra.api.catalog import Graph
 
 
 class RtlModelsRecipe(ComponentRecipe):
@@ -100,15 +97,7 @@ class RtlRecipe(RtlModelsRecipe):
     track_sources = True
     component_kind = "soft-ip"
 
-    definition = Stage("rtl", RtlPackage, RtlContext)
-
-    @staticmethod
-    def _component_refs(graph: Graph) -> tuple[Ref, ...]:
-        """Include macros reached through soft IP, stopping at each macro boundary."""
-        from vectra_rtl._internal.resolution.targets import rtl_dependencies
-
-        _, macros = rtl_dependencies(graph, exclude_macros=True)
-        return tuple(dict.fromkeys((*macros, *ComponentRecipe._component_refs(graph))))
+    definition: ClassVar[Stage[RtlPackage, RtlContext]] = Stage("rtl", RtlPackage, RtlContext)
 
     def _package_payload(self, payload: JSON = None) -> dict[str, JSON]:
         fields = super()._package_payload(payload)

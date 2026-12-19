@@ -71,15 +71,12 @@ inherit from `HardMacro.PrimaryRecipe`. Each downstream recipe uses the
 same namespace for its base class and its `upstream` keys.
 
 The `synth` recipe selects either `HardMacro.RTL` or `HardMacro.DftInsertion`.
-Both implement the `SynthesizableRtl` interface. Synthesis records
-`requires_scan_tcl` in the netlist metadata. Two PnR stages combine
-placement, clock tree synthesis and routing.
-
-- [PnR](../examples/stub-flow/projects/cpu/backend/pnr/conanfile.py) consumes
-  a netlist with `requires_scan_tcl=false`.
-- [PnRWithScan](../examples/stub-flow/projects/cpu/backend/pnr-with-scan-alt/conanfile.py)
-  requires `requires_scan_tcl=true` and a scan script made from that netlist.
-  It adds ATPG data to the common layout result.
+Both routes produce a netlist for [PnR](../examples/stub-flow/projects/cpu/backend/pnr/conanfile.py).
+PnR is the final stage. Its recipe can additionally select a Scan Tcl
+script made from that same netlist. Only this combination produces ATPG data.
+The netlist format is `3.0` because synthesis no longer records a mandatory
+scan policy. The PnR format is `2.1`. Its new ATPG artifact is optional, so
+a layout in format `2.0` remains readable. DFT simulation requires the artifact.
 
 ```mermaid
 ---
@@ -95,25 +92,24 @@ flowchart TD
     dft_rtl["DFT · dft-rtl<br/>dft.sv"]
     synth["BE · synth<br/>netlist.v"]
     scan["DFT · scan-tcl<br/>scan.tcl"]
-    layout["BE · pnr"]
-    scanLayout["BE · pnr-with-scan<br/>Layout and ATPG data"]
+    layout["BE · pnr<br/>Layout and optional ATPG data"]
     sim["DFT · dft-sim<br/>vectors.json"]
 
     rtl --> dft_rtl --> synth
     rtl --> synth
-    synth -->|without scan| layout
-    synth --> scan --> scanLayout --> sim
-    synth -->|with scan| scanLayout
+    synth --> layout
+    synth --> scan -. optional .-> layout
+    layout -->|requires ATPG| sim
 
     classDef rtlStage fill:#dbeafe,stroke:#2563eb,color:#172554
     classDef dftStage fill:#ede9fe,stroke:#7c3aed,color:#2e1065
     classDef beStage fill:#dcfce7,stroke:#15803d,color:#052e16
     class rtl rtlStage
     class dft_rtl,scan,sim dftStage
-    class synth,layout,scanLayout beStage
+    class synth,layout beStage
 ```
 
-The SoC requests the CPU PnRWithScan package. DFT simulation
+The SoC requests the CPU PnR package. DFT simulation
 can publish a separate verification result without changing that selection.
 
 ## CPU branches
@@ -124,9 +120,9 @@ each recipe first. For synthesis use `synth` in all three branches.
 
 | Branch | DFT insertion | Synthesis | Scan Tcl | PnR |
 | --- | --- | --- | --- | --- |
-| Original | `dft/dft-rtl` 1.0 | `backend/synth` 1.0 | `dft/scan-tcl` 1.0 | `backend/pnr-with-scan` 1.0 |
-| Alternative | `dft/dft-rtl-alt` 1.1 | `backend/synth-alt` 2.1 | `dft/scan-tcl-alt` 1.2 | `backend/pnr-with-scan-alt` 3.2 |
-| Direct RTL | — | `backend/synth-rtl` 4.0 | — | `backend/pnr` 4.0 |
+| Original | `dft/dft-rtl` 1.0 | `backend/synth` 1.0 | `dft/scan-tcl` 1.0 | `backend/pnr` 1.0 |
+| Alternative | `dft/dft-rtl-alt` 1.1 | `backend/synth-alt` 2.1 | `dft/scan-tcl-alt` 1.2 | `backend/pnr-alt` 3.2 |
+| Direct RTL | — | `backend/synth-rtl` 4.0 | — | `backend/pnr-rtl` 4.0 |
 
 ```mermaid
 ---
@@ -139,22 +135,21 @@ config:
 ---
 flowchart LR
     cpu["CPU RTL 1.0"] --> a["DFT 1.0"] --> b["Synth 1.0"]
-    b --> c["Scan 1.0"] --> d["PnRWithScan 1.0"]
+    b --> c["Scan 1.0"] --> d["PnR 1.0"]
     b --> d
     cpu --> e["DFT 1.1"] --> f["Synth 2.1"]
-    f --> g["Scan 1.2"] --> h["PnRWithScan 3.2"]
+    f --> g["Scan 1.2"] --> h["PnR 3.2"]
     f --> h
     cpu --> i["Synth 4.0"] --> k["PnR 4.0"]
 ```
 
 From the SoC RTL checkout, run `vectra-stub-rtl stages demo-cpu` to see the
-branches. The SoC selects `HardMacro.PnRWithScan`. With all three branches
-published and `"latest"` selected without a lock, it gets PnRWithScan 3.2.
-Choosing `HardMacro.PnR` would give it PnR 4.0. To use the first branch,
+branches. With all three published and no lock, `"latest"` resolves to PnR 4.0.
+To select the first branch with scan inputs,
 set this field in the SoC primary recipe.
 
 ```python
-component_results = {"demo-cpu": {HardMacro.PnRWithScan: "1.0"}}
+component_results = {"demo-cpu": {HardMacro.PnR: "1.0"}}
 ```
 
 ```sh
@@ -168,7 +163,7 @@ Ordinary RTL simulation and lint skip branch selection.
 
 The flow derives the CPU branch from the inputs to PnR. DFT simulation
 runs after PnR and is outside this selection. If the PnR result is still
-pending, the snapshot contains `pnr-with-scan: null`. Use `stage-lock --update`
+pending, the snapshot contains `pnr: null`. Use `stage-lock --update`
 when it becomes available. To switch branches, edit `component_results`
 and run `stage-lock --refresh --component demo-cpu`. Republish the SoC primary
 and update the upstream Conan locks before publishing new SoC stage results.

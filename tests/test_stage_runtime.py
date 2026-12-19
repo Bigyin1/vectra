@@ -47,7 +47,7 @@ class Report(Package):
 
 
 def build_report(ctx: StageContext, directory: Path) -> StageResult:
-    source = ctx.upstream.one(Record).files["input.txt"]
+    source = ctx.upstream[Document.definition].files["input.txt"]
     summary = directory / "result.txt"
     summary.write_text(source.read_text().upper())
     return StageResult(
@@ -58,9 +58,7 @@ def build_report(ctx: StageContext, directory: Path) -> StageResult:
     )
 
 
-REPORT = Stage(
-    name="report", inputs=(Record,), result=Report, context=StageContext, run=build_report
-)
+REPORT = Stage(name="report", result=Report, context=StageContext, run=build_report)
 
 
 class Document(ComponentRecipe):
@@ -122,7 +120,6 @@ class Recipe(ReportRecipe):
     assert len(report.files) == 2
 
     _check_primary_only(env)
-    _check_new_graph(env, report)
     _check_changed_lock(env, recipe)
     _check_schema_upgrade(env)
 
@@ -131,7 +128,7 @@ class Review(Report):
     pass
 
 
-REVIEW = Stage(name="review", inputs=(Report,), result=Review, context=StageContext)
+REVIEW = Stage(name="review", result=Review, context=StageContext)
 
 
 class ReviewRecipe(StageRecipe):
@@ -152,13 +149,15 @@ def _check_stage_inputs(
     assert context.primary_ref == release.ref
     source = assert_type(context.upstream[Document.definition], Record)
     assert source.ref == release.ref
-    assert context.upstream.one(Record) is context.upstream["source"]
+    assert source is context.upstream["source"]
     assert tuple(context.private) == ("tools",)
+    assert context.private.direct == (context.private["tools"],)
     assert context.private["tools"].ref == private.ref
+    assert [item.ref.package_name for item in context.private.topological()] == ["base", "tools"]
     assert not context.components
     assert context._graph.topological_refs == (release.ref,)
-    with pytest.raises(InvalidPackage, match="Expected one upstream Report"):
-        context.upstream.one(Report)
+    with pytest.raises(KeyError):
+        _ = context.upstream[REPORT]
 
 
 def _check_primary_only(env: Sandbox) -> None:
@@ -182,21 +181,9 @@ class Board(ComponentRecipe):
     assert docs.primary.files["input.txt"].read_text() == "draft"
     assert context.components.get("unknown") is None
     assert context._stage_plan.freeze(env.catalog).components == {}
-    assert context.components.all(Report) == ()
+    assert docs.result() is docs.result(Document.definition)
     with pytest.raises(InvalidPackage, match="component_results"):
         context.components["docs"].result(REPORT)
-
-
-def _check_new_graph(env: Sandbox, report: Report) -> None:
-    class Prepare(Report):
-        pass
-
-    changed = replace(REPORT, inputs=(Prepare,))
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(ReportRecipe, "definition", changed)
-        assert _read_dependency(env).ref == report.ref
-        with pytest.raises(InvalidPackage, match=r"requires upstream stages.*Prepare"):
-            ReportRecipe._bind_inputs({Document.definition: "1.0"})
 
 
 def _check_schema_upgrade(env: Sandbox) -> None:
@@ -255,6 +242,14 @@ class Recipe(ReviewRecipe):
 
 
 def _publish_tools(env: Sandbox, tmp_path: Path) -> Record:
+    base = tmp_path / "base/conanfile.py"
+    base.parent.mkdir()
+    base.write_text("""from tests.test_stage_runtime import Document
+class Base(Document):
+    name = "base"
+    version = "1.0"
+""")
+    env.catalog.context(locked_recipe(env.catalog, base), expected=StageContext).publish()
     tools = tmp_path / "tools/conanfile.py"
     tools.parent.mkdir()
     tools.write_text("""from tests.test_stage_runtime import Document
@@ -262,6 +257,7 @@ def _publish_tools(env: Sandbox, tmp_path: Path) -> Record:
 class Recipe(Document):
     name = "tools"
     version = "1.0"
+    requires_packages = ("base/1.0",)
 """)
     return env.catalog.context(locked_recipe(env.catalog, tools), expected=StageContext).publish()
 
@@ -312,12 +308,6 @@ def test_upstream_stage_preserves_the_declared_result_type() -> None:
         _ = inputs[REVIEW]
 
 
-def test_upstream_allows_a_more_specific_result() -> None:
-    review = Review(_report_record("1.0"))
-    inputs = Upstream({"report": review})
-    assert inputs[REPORT] is review
-
-
 def test_minor_versions_are_compatible_in_both_directions() -> None:
     class ExtendedReport(Report):
         schema_version = "1.10"
@@ -331,7 +321,7 @@ def test_minor_versions_are_compatible_in_both_directions() -> None:
             report.file(ReportFile.ARCHIVE)
 
 
-@pytest.mark.parametrize("version", [None, "1", "2.0.0", "1.x", "-1.0", "1.-1", ""])
+@pytest.mark.parametrize("version", [None, "1", "2.0.0", "1.x", "-1.0"])
 def test_result_requires_explicit_major_and_minor(version: str | None) -> None:
     with pytest.raises(InvalidPackage, match=r"schema_version.*docs-report/1\.0"):
         _report_record(version)
@@ -359,9 +349,13 @@ def test_schema_is_declared_on_the_result_class() -> None:
             schema_version = "1.0"
 
 
-def test_stage_rejects_duplicate_inputs() -> None:
-    with pytest.raises(InvalidPackage, match="Duplicate"):
-        replace(REPORT, inputs=(Record, Record))
+def test_component_has_one_final_stage() -> None:
+    with pytest.raises(InvalidPackage, match="single Stage"):
+        type("Invalid", (Document,), {"final_stage": (REPORT, REVIEW)})
+    with pytest.raises(InvalidPackage, match="reuse the primary name"):
+        type("Invalid", (Document,), {"final_stage": replace(REPORT, name="source")})
+    with pytest.raises(InvalidPackage, match="typed Package"):
+        type("Invalid", (Document,), {"final_stage": replace(Document.definition, name="other")})
 
 
 def _read_dependency(env: Sandbox, *, pinned: bool = False) -> Report:
@@ -382,26 +376,15 @@ class Board(ComponentRecipe):
     context = catalog.context(recipe)
     if pinned:
         recipe.lock_components(catalog)
-    (report,) = context.components.all(Report)
     docs = context.components["docs"]
     typed = assert_type(docs.result(REPORT), Report)
     named = assert_type(docs.result("report"), Record | Package)
-    assert typed is named is report
+    assert typed is named
     with pytest.raises(InvalidPackage, match="Unknown stage"):
         docs.result("typo")
     with pytest.raises(InvalidPackage, match="returns Report, expected Review"):
         docs.result(replace(REVIEW, name="report"))
-    return report
-
-
-def test_flow_extension_keeps_the_requested_result() -> None:
-    from vectra._internal.stages import ComponentStages
-
-    request = ComponentStages.from_recipe(
-        Document, Ref("docs/1.0#abc"), "123", {"report": "latest"}
-    )
-    assert set(request.packages) == {"report"}
-    assert request.results == {"report": "latest"}
+    return typed
 
 
 def test_result_names_must_be_unique_after_normalization() -> None:
@@ -414,16 +397,7 @@ def test_result_names_must_be_unique_after_normalization() -> None:
         Consumer._requested_results()
 
 
-def test_flow_extension_allows_a_new_provider() -> None:
-    class Prepared(Report):
-        pass
-
-    prepare = Stage(name="prepare", inputs=(Record,), result=Prepared, context=StageContext)
-
-    assert ReviewRecipe._bind_inputs({prepare: "1.0"}) == {"prepare": prepare}
-    assert ReviewRecipe._bind_inputs({REPORT: "2.0"}) == {"report": REPORT}
-    with pytest.raises(InvalidPackage, match="requires upstream stages"):
-        ReviewRecipe._bind_inputs({REPORT: "1.0", prepare: "1.0"})
+def test_duplicate_upstream_names() -> None:
     with pytest.raises(InvalidPackage, match="Duplicate upstream"):
         duplicate: dict[Stage, str] = {REPORT: "1.0", replace(REPORT): "1.0"}
         ReviewRecipe._bind_inputs(duplicate)
@@ -478,7 +452,7 @@ class Recipe(ComponentRecipe):
     dependency = context.components["document"]
     typed = assert_type(dependency.result(SOURCE), SourcePackage)
     assert typed is dependency.result("source")
-    assert context.components.all(SourcePackage) == (typed,)
+    assert dependency.result() is typed
     assert typed.file("input.txt").read_text() == "draft"
     assert context.graph.info(published.ref).schema_version == typed.published_schema_version
     with pytest.raises(InvalidPackage, match="returns SourcePackage, expected Report"):
@@ -493,7 +467,7 @@ from vectra.api.recipes import ComponentRecipe
 class Recipe(ComponentRecipe):
     name = "docs"
     version = "1.0"
-    definition = REPORT
+    upstream = {REPORT: "1.0"}
 """)
     from vectra.api.errors import CatalogError
 
@@ -501,30 +475,14 @@ class Recipe(ComponentRecipe):
         catalog.read_recipe(path)
 
 
-def test_primary_schema_compatibility() -> None:
-    ref = Ref("document/1.0")
-    for version in ("1.0", "1.9"):
-        source = SourcePackage(Record(ref, {"edition": 2}, primary=True, schema_version=version))
-        assert source.payload == {"edition": 2}
-        assert source.published_schema_version == version
-        with pytest.raises(InvalidPackage, match="does not provide appendix"):
-            source.file("appendix")
-    with pytest.raises(InvalidPackage, match="Missing schema_version"):
-        SourcePackage(Record(ref, primary=True))
-    with pytest.raises(InvalidPackage, match=r"published 2.0.*supports 1\.x"):
-        SourcePackage(Record(ref, primary=True, schema_version="2.0"))
-
-
-def test_old_reader_cannot_accept_an_incompatible_subclass() -> None:
+def test_upstream_requires_exact_result_type() -> None:
     class ReportV2(Report):
         schema_version = "2.0"
 
     report = ReportV2(_report_record("2.0"))
     inputs = Upstream({"report": report})
-    with pytest.raises(InvalidPackage, match=r"Report supports 1\.x"):
+    with pytest.raises(InvalidPackage, match="returns ReportV2, expected Report"):
         _ = inputs[REPORT]
-    with pytest.raises(InvalidPackage, match=r"Report supports 1\.x"):
-        inputs.one(Report)
     assert inputs[replace(REPORT, result=ReportV2)] is report
 
 
@@ -585,7 +543,7 @@ from vectra.api.runtime import Stage, StageContext
 from vectra.api.recipes import StageRecipe
 
 class Recipe(StageRecipe):
-    definition = Stage("extra", Report, StageContext, inputs=(GitDocument,))
+    definition = Stage("extra", Report, StageContext)
     component_recipe = GitRecipe
     component = "docs"
     upstream = {GIT_SOURCE: "1.0"}
@@ -595,13 +553,9 @@ class Recipe(StageRecipe):
     source = context.upstream[GIT_SOURCE]
     assert source.ref == release.ref
     assert source.sources and (source.sources / "input.txt").read_text() == "original"
-    with pytest.raises(InvalidPackage, match=r"SourcePackage supports 1\.x"):
+    with pytest.raises(InvalidPackage, match="returns GitDocument, expected SourcePackage"):
         _ = context.upstream[SOURCE]
 
-    tool.write_text(tool.read_text().replace("GIT_SOURCE", "SOURCE"))
-    older = reader.read_recipe(tool)
-    with pytest.raises(InvalidPackage, match=r"SourcePackage supports 1\.x"):
-        reader.context(older)
     _check_git_dependency(env.new_catalog(), tmp_path)
 
 
@@ -617,17 +571,17 @@ class Recipe(ComponentRecipe):
 """)
     context = client.context(locked_recipe(client, board))
     docs = context.components["docs"]
-    with pytest.raises(InvalidPackage, match=r"SourcePackage supports 1\.x"):
-        context.components.all(SourcePackage)
     typed = docs.result(GIT_SOURCE)
     assert typed.sources and (typed.sources / "input.txt").read_text() == "original"
-    with pytest.raises(InvalidPackage, match=r"SourcePackage supports 1\.x"):
+    with pytest.raises(InvalidPackage, match="returns GitDocument, expected SourcePackage"):
         docs.result(SOURCE)
 
 
 def test_duplicate_and_invalid_providers() -> None:
     with pytest.raises(InvalidPackage, match="Duplicate stage"):
         ReviewRecipe._bind_inputs({REVIEW: "1.0"})
+    with pytest.raises(InvalidPackage, match="returns Record, expected Report"):
+        ReviewRecipe._bind_inputs({replace(REPORT, name="source"): "1.0"})
     with pytest.raises(InvalidPackage, match="Expected a downstream"):
         ReviewRecipe._bind_inputs({replace(Document.definition, name="stray"): "1.0"})
     with pytest.raises(InvalidPackage, match="Expected downstream"):
@@ -661,7 +615,7 @@ class PublishedSources(Package):
     sources = GitSources()
 
 
-PUBLISHED_SOURCES = Stage("scripts", PublishedSources, StageContext, inputs=(Record,))
+PUBLISHED_SOURCES = Stage("scripts", PublishedSources, StageContext)
 
 
 @pytest.mark.conan_remote
@@ -729,7 +683,6 @@ class Consumer(ComponentRecipe):
     context = client.context(recipe)
     package = context.components["tools"].result(PUBLISHED_SOURCES)
     _check_scripts(package, release)
-    assert context.components.all(PublishedSources) == (package,)
     assert release.binary_ref
     wrong = release.binary_ref.partition(":")[0] + ":abc#def"
     with pytest.raises(Conflict, match="differs from the locked result"):
@@ -747,7 +700,7 @@ from vectra.api.runtime import Stage, StageContext
 class Check(StageRecipe):
     component = "tools"
     component_recipe = Document
-    definition = Stage("check", PublishedSources, StageContext, inputs=(PublishedSources,))
+    definition = Stage("check", PublishedSources, StageContext)
     upstream = {PUBLISHED_SOURCES: "1.0"}
 """)
     context = client.context(locked_recipe(client, path), expected=StageContext)

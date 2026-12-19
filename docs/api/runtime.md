@@ -15,7 +15,7 @@ from vectra.api.runtime import StageContext
 from vectra_stub_flow import HardMacro
 
 catalog = Catalog()
-recipe = catalog.read_recipe("soc/backend/pnr-with-scan/conanfile.py")
+recipe = catalog.read_recipe("soc/backend/pnr/conanfile.py")
 ctx = catalog.context(recipe, expected=StageContext)
 
 soc_netlist = ctx.upstream[HardMacro.Synthesis].netlist
@@ -40,26 +40,19 @@ All contexts expose `catalog`, `primary_ref`, `graph` and `components`.
 `primary_ref` always identifies the owning component. Working stages also
 expose `ctx.recipe`. Use `ctx.graph` to share Conan resolution and fetched
 files across tool queries. The read-only `components` mapping uses Conan
-package names. It includes direct component
-dependencies. An RTL primary also exposes macros reached through soft IP
-up to each macro boundary.
+package names and includes transitive dependencies.
 
-- `cpu = ctx.components["demo-cpu"]` selects a component. Reading `cpu.ref`
-  or listing component names needs no stage artifacts.
-- `cpu.primary` fetches the primary package's artifact record without
-  requesting a source checkout.
-- `cpu.result(HardMacro.RTL)` returns a typed primary with its declared
-  source checkout policy.
-- [`cpu.result(HardMacro.Synthesis)`](stages.md#read-a-named-result) returns
-  a `NetlistPackage` from the selected history. Pass the stage object for
-  intermediate results. String lookup is limited to the primary and requests
-  declared in `component_results`.
-- `ctx.components.all(PackageType, *others)` considers only explicit requests
-  and primary packages in component order. A matching request takes precedence
-  over the primary. No matches give an empty tuple. An unavailable matching
-  result raises an error. Multiple matching requests for one
-  component require a named stage. For example, a tool can request
-  `ctx.components.all(PhysicalLayout)` across memories and PnR results.
+- `ctx.components.direct` lists the immediate components. Each node exposes
+  `ref`, `primary_stage`, `final_stage` and direct `dependencies`.
+- `ctx.components.topological()` returns dependencies before consumers once each.
+  With `stop_at=lambda node: node.final_stage is HardMacro.PnR`, PnR components
+  are included but their outgoing edges are skipped. A shared node remains
+  visible if another path reaches it.
+- `cpu = ctx.components["demo-cpu"]` selects a component without fetching files.
+  `cpu.primary` fetches its raw artifact record without a checkout.
+- `cpu.result()` reads its final result. Pass `HardMacro.RTL` for the typed
+  primary, or [`HardMacro.Synthesis`](stages.md#read-a-named-result) for
+  the netlist from the selected history.
 
 Named and typed lookups share the selection and fetched results for this
 invocation. A downstream context also honors the selections of its own
@@ -79,12 +72,9 @@ Omitting the two settings uses `BuildContext()` and `RtlConfig()`.
 
 ## Stage
 
-`Stage(name, result, context, inputs=(), run=None, check_input=None)` describes
-a producer. Each input is a class or an abstract interface. A project
-chooses one upstream stage per input in its recipe. Subclasses satisfy
-the same contract. A `Package` can expose published file names or named
-artifact roles. An untyped primary may return
-a raw `Record`. Only downstream stages declare predecessors in `inputs`.
+`Stage(name, result, context, run=None)` describes a producer. Its recipe
+selects direct predecessors in `upstream`. The stage returns a concrete
+`Package` or, for an untyped primary, a raw `Record`.
 
 The type checker infers `Stage[ResultT, ContextT]` from `result` and `context`.
 For example, the stub flow's `HardMacro.Synthesis` has type
@@ -94,19 +84,10 @@ object to preserve that type when reading a package. If a helper accepts
 a stage, keep its result type in the annotation, e.g. `Stage[NetlistPackage]`.
 An unparameterized `Stage` loses that detail.
 
-Vectra looks up the stage by name and checks that its result is an instance
-of the declared type or a subclass. An incompatible stage with the same name
-raises `InvalidPackage`. Explicit stage lookups also check the requested
-reader's schema major, including when a cached result is a subclass.
-Vectra checks the major of each versioned input when opening the context,
-before calling `check_input` or running tools. The same rule applies to
-`upstream.one(T)` and `components.all(T)`. Shared interfaces use the
-concrete producer's schema.
-
-- [`run_stage(catalog, recipe)`](#run_stage) runs and validates the transformation.
-- `check_input(package)` optionally checks each direct input, including a primary, when the
-  tool context is created. Raise `Conflict` for an unsuitable input and
-  `InvalidPackage` for malformed data.
+Vectra checks the exact result class on typed lookup and the schema major
+when wrapping a published package. Override `StageContext.validate_inputs()`
+to check the combination of predecessors before a tool runs. For example,
+the stub PnR stage requires synthesis and accepts an optional Scan Tcl input.
 
 ## StageContext
 
@@ -144,7 +125,7 @@ such as `threads` belong to this invocation. Conan resolves the package options.
 | `primary_ref`, `lockfile` | Owning release and the stage recipe's Conan lock |
 | `upstream[HardMacro.Synthesis]` | Direct predecessor with the declared `NetlistPackage` type |
 | `upstream["synth"]` | Direct predecessor by name. Its static type is `Record | Package`. |
-| `upstream.one(PackageType)` | Exactly one predecessor matching the type or contract. Raises `InvalidPackage` on zero or multiple matches. |
+| `private.direct`, `private.topological()` | Direct private records or all reachable private records in dependency order. Publication records only direct requirements. |
 | `private["backend-scripts"]` | Private package record keyed by Conan name. For a primary this includes standalone resources. Component dependencies are available through `components`. |
 | `components` | Dependencies of the owning primary, as in [RecipeContext](#recipecontext) |
 | `run(directory=None)` | Run and validate a transformation in the given directory or a fresh directory under `.build`. |

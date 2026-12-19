@@ -492,7 +492,8 @@ def test_physical_only_library_contributes_no_models(catalog: Catalog, tmp_path:
     project = locked_recipe(catalog, path)
     assert source_list(catalog, project).files == (root / "top.sv",)
     context = catalog.context(project)
-    assert context.components.all(RtlPackage) == ()
-    (technology,) = context.components.all(Technology)
+    (component,) = context.components.direct
+    technology = component.result()
+    assert isinstance(technology, Technology)
     assert technology.file("cells.lef").read_text() == "abstract"
     assert technology.published_schema_version == "2.1"

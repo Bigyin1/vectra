@@ -47,16 +47,15 @@ def render(ctx: RenderContext, directory: Path) -> StageResult:
     return Document.create(text=output, pages=1)
 
 
-def check_document(package: Record | Package) -> None:
-    if not isinstance(package, Document) or not package.has_output("text"):
-        raise InvalidPackage("Expected a text document")
+class CopyContext(RenderContext):
+    def validate_inputs(self) -> None:
+        if not self.upstream[SOURCE].has_output("text"):
+            raise InvalidPackage("Expected a text document")
 
 
 SOURCE = Stage("source", Document, RenderContext, run=render)
-COPY = Stage(
-    "copy", Document, RenderContext, inputs=(Document,), run=render, check_input=check_document
-)
-CHECK = Stage("check", Document, StageContext, inputs=(Document,))
+COPY = Stage("copy", Document, CopyContext, run=render)
+CHECK = Stage("check", Document, StageContext)
 
 
 class Owner(ComponentRecipe):
@@ -213,7 +212,14 @@ def test_checkout_root_in_workspace(tmp_path: Path) -> None:
 
 @pytest.mark.conan_remote
 def test_primary_keeps_selected_component_results(catalog: Catalog, tmp_path: Path) -> None:
-    project = locked_recipe(catalog, _recipe(tmp_path, "project", _PROJECT))
+    project = locked_recipe(
+        catalog,
+        _recipe(
+            tmp_path,
+            "project",
+            _PROJECT + "    from tests.test_stage_context import COPY as final_stage\n",
+        ),
+    )
     run_stage(catalog, project, publish=True)
     copy = locked_recipe(catalog, _recipe(tmp_path, "copy", _COPY))
     first = run_stage(catalog, copy, publish=True)
@@ -226,11 +232,14 @@ class Consumer(Owner):
     name = "library"
     version = "1.0"
     requires_packages = ("book/1.0",)
-    component_results = {"book": {COPY: "latest"}}
 """,
     )
     ctx = catalog.context(locked_recipe(catalog, consumer), expected=StageContext)
-    assert ctx.components["book"].result(COPY).ref == first.ref
+    book = ctx.components["book"]
+    assert book.final_stage is COPY
+    assert book.result() is book.result(COPY)
+    assert book.result().ref == first.ref
+    assert book.result(SOURCE).ref == book.ref
     assert not ctx.private
     release = ctx.publish(ctx.run())
     newer = _recipe(tmp_path, "new", _COPY + '    version = "2.0"\n')
@@ -291,57 +300,17 @@ def test_downstream_named_files_and_primary_check(catalog: Catalog, tmp_path: Pa
         "invalid",
         _COPY
         + """    from dataclasses import replace
-    def reject(package):
-        from vectra.api.errors import InvalidPackage
-        raise InvalidPackage(f"Rejected input {package.ref}")
-
-    definition = replace(COPY, check_input=reject)
+    from tests.test_stage_context import RenderContext
+    class Reject(RenderContext):
+        def validate_inputs(self):
+            from vectra.api.errors import InvalidPackage
+            raise InvalidPackage(f"Rejected input {self.upstream['source'].ref}")
+    definition = replace(COPY, context=Reject)
 """,
     )
     invalid = locked_recipe(catalog, path)
     with pytest.raises(InvalidPackage, match=r"Rejected input book/1\.0"):
         catalog.context(invalid)
-
-
-class DocumentV2(Document):
-    schema_version = "2.0"
-
-
-class NewOwner(ComponentRecipe):
-    definition = Stage("source", DocumentV2, StageContext)
-
-
-@pytest.mark.conan_remote
-def test_input_major_checked_before_tools(catalog: Catalog, tmp_path: Path) -> None:
-    primary = _recipe(
-        tmp_path,
-        "new",
-        """from tests.test_stage_context import NewOwner
-
-class Primary(NewOwner):
-    name = "book"
-    version = "1.0"
-""",
-    )
-    recipe = locked_recipe(catalog, primary)
-    ctx = catalog.context(recipe, expected=StageContext)
-    ctx.publish(DocumentV2.create(text=primary, pages=2))
-    consumer = _recipe(
-        tmp_path,
-        "consumer",
-        """from tests.test_stage_context import NewOwner, COPY
-from vectra.api.recipes import StageRecipe
-
-class Consumer(StageRecipe):
-    component = "book"
-    component_recipe = NewOwner
-    definition = COPY
-    upstream = {NewOwner.definition: "1.0"}
-""",
-    )
-    stage = locked_recipe(catalog, consumer)
-    with pytest.raises(InvalidPackage, match=r"Document supports 1\.x"):
-        catalog.context(stage)
 
 
 def test_declarative_result_contract(tmp_path: Path) -> None:

@@ -1,32 +1,34 @@
-"""Synthesis and the two physical implementation handoffs."""
+"""Synthesis and physical implementation with optional scan data."""
 
 from pathlib import Path
 
-from vectra.api.errors import Conflict
+from vectra_rtl import SourceList
+from vectra_rtl.context import primary_sources
+
+from vectra.api.errors import InvalidPackage
 from vectra.api.records import JSON
 from vectra.api.runtime import Stage, StageResult
 
 from ..common.stage import StubContext
-from ..dft.packages import ScanTclPackage
-from ..rtl.stages import SynthesizableRtl
-from .packages import (
-    BackendOutput,
-    BackendResultPackage,
-    BackendResultPackageWithScan,
-    NetlistPackage,
-    require_scan,
-)
+from ..dft.stages import DftInsertion, ScanTcl
+from ..rtl.stages import RTL
+from .packages import BackendOutput, BackendResultPackage, NetlistPackage
 
 
 class SynthesisContext(StubContext):
+    def validate_inputs(self) -> None:
+        if set(self.upstream) not in ({RTL.name}, {DftInsertion.name}):
+            raise InvalidPackage("Synthesis requires exactly one input: rtl or dft-rtl")
+
     def input_metadata(self) -> dict[str, JSON]:
         return self.physical.summary(self.physical.liberty, self.physical.lef)
 
 
 def synthesize(ctx: SynthesisContext, directory: Path) -> StageResult:
-    # The abstract input contract is used only for an isinstance check.
-    rtl = ctx.upstream.one(SynthesizableRtl)  # type: ignore[type-abstract]
-    sources = rtl.synthesis_sources(ctx)
+    if DftInsertion.name in ctx.upstream:
+        sources = SourceList(files=(ctx.upstream[DftInsertion].rtl,), target="synth")
+    else:
+        sources = primary_sources(ctx, target="synth", exclude_macros=True)
     outputs = ctx.write_outputs(
         {BackendOutput.NETLIST: directory / "synthesis" / "netlist.v"},
         rtl=sources.files,
@@ -37,30 +39,20 @@ def synthesize(ctx: SynthesisContext, directory: Path) -> StageResult:
         lef=ctx.physical.lef,
         backend_scripts=ctx.tcl_scripts,
     )
-    return NetlistPackage.create(
-        netlist=outputs[BackendOutput.NETLIST], requires_scan_tcl=rtl.has_scan
-    )
+    return NetlistPackage.create(netlist=outputs[BackendOutput.NETLIST])
 
 
 class PnRContext(StubContext):
+    def validate_inputs(self) -> None:
+        if set(self.upstream) not in ({Synthesis.name}, {Synthesis.name, ScanTcl.name}):
+            raise InvalidPackage("PnR requires synth with optional scan-tcl")
+
     def input_metadata(self) -> dict[str, JSON]:
         return self.physical.summary(self.physical.liberty, self.physical.lef, self.physical.gds)
 
 
-def require_plain(package: object) -> None:
-    if isinstance(package, NetlistPackage) and package.requires_scan_tcl:
-        raise Conflict(f"{package.ref} has requires_scan_tcl=true. Use pnr-with-scan")
-
-
 def place_and_route(ctx: PnRContext, directory: Path) -> StageResult:
-    return _implement(ctx, directory, scan=None)
-
-
-def place_and_route_with_scan(ctx: PnRContext, directory: Path) -> StageResult:
-    return _implement(ctx, directory, scan=ctx.upstream.one(ScanTclPackage).scan_tcl)
-
-
-def _implement(ctx: PnRContext, directory: Path, *, scan: Path | None) -> StageResult:
+    scan = ctx.upstream[ScanTcl].scan_tcl if ScanTcl.name in ctx.upstream else None
     component = ctx.primary_ref.package_name
     outputs: dict[str, Path] = {
         BackendOutput.GDS: directory / f"{component}.gds",
@@ -72,7 +64,7 @@ def _implement(ctx: PnRContext, directory: Path, *, scan: Path | None) -> StageR
         outputs[BackendOutput.ATPG_SIMULATION_DATA] = directory / "atpg-sim-input.json"
     ctx.write_outputs(
         outputs,
-        netlist=ctx.upstream.one(NetlistPackage).netlist,
+        netlist=ctx.upstream[Synthesis].netlist,
         liberty=ctx.physical.liberty,
         lef=ctx.physical.lef,
         gds=ctx.physical.gds,
@@ -82,26 +74,5 @@ def _implement(ctx: PnRContext, directory: Path, *, scan: Path | None) -> StageR
     return StageResult(outputs)
 
 
-Synthesis = Stage(
-    name="synth",
-    inputs=(SynthesizableRtl,),
-    context=SynthesisContext,
-    run=synthesize,
-    result=NetlistPackage,
-)
-PnR = Stage(
-    name="pnr",
-    inputs=(NetlistPackage,),
-    context=PnRContext,
-    run=place_and_route,
-    result=BackendResultPackage,
-    check_input=require_plain,
-)
-PnRWithScan = Stage(
-    name="pnr-with-scan",
-    inputs=(NetlistPackage, ScanTclPackage),
-    context=PnRContext,
-    run=place_and_route_with_scan,
-    result=BackendResultPackageWithScan,
-    check_input=require_scan,
-)
+Synthesis = Stage("synth", NetlistPackage, SynthesisContext, run=synthesize)
+PnR = Stage("pnr", BackendResultPackage, PnRContext, run=place_and_route)

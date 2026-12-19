@@ -26,6 +26,7 @@ class Vectors(ComponentRecipe):
   `definition` to a `Stage` for either role. Omitting it on a primary gives
   `Stage("identity", Record, StageContext)`. Use `ctx.publish()` to publish
   its declared artifacts directly. It has no transformation to run.
+- `final_stage` selects one default result. Omitting it uses the primary stage.
 - `component_results` maps each dependency name to stages and versions.
   Use `Stage` objects as keys and exact version strings or `"latest"`
   as values.
@@ -104,8 +105,7 @@ sets `component_recipe` to the owning component's recipe class and
 | `upstream` | Stage objects mapped to exact versions, optionally including recipe revisions |
 | `requires_packages` | Private packages used by the stage code |
 
-Vectra checks the contracts when loading the project recipe. Each input must
-have exactly one supplier. Override
+Use `StageContext.validate_inputs()` to check the selected inputs. Override
 `package_name(component, stage)` on the component recipe to change the default
 `<component>-<stage>` naming rule for both publication and selection.
 

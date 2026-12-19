@@ -9,8 +9,11 @@ Use `components.lock` on the consuming primary to reuse the same results across 
 
 ## Request results from a dependency
 
-The **consuming** primary names the results its tools need in `component_results`.
-A dependency used only for its primary package needs no entry.
+A component with a separate `final_stage` supplies that result by default.
+Selection follows each path through single-stage dependencies and stops
+at the first such component. Reading only primary sources requires no
+published final. The consuming primary can override a version or add a
+separate request through `component_results`.
 
 ```python
 from vectra_stub_flow import HardMacro
@@ -20,11 +23,11 @@ class SoC(HardMacro.PrimaryRecipe):
     name = "demo-soc"
     version = "1.0"
     requires_packages = ("demo-cpu/1.0",)
-    component_results = {"demo-cpu": {HardMacro.PnRWithScan: "latest"}}
+    component_results = {"demo-cpu": {HardMacro.PnR: "latest"}}
 ```
 
 Use `Stage` objects as keys. For example, `{HardMacro.Synthesis: "2.1"}` requests
-just synthesis. `{HardMacro.PnR: "4.0", HardMacro.DftInsertion: "latest"}` requests
+synthesis alongside the default final. `{HardMacro.PnR: "4.0", HardMacro.DftInsertion: "latest"}` requests
 two results, even if the layout came directly from RTL without DFT.
 
 With no snapshot or inherited selection, `"latest"` selects the newest
@@ -101,14 +104,14 @@ check the availability of the entire selected history in the registry.
 
 ### Partial snapshots
 
-If the primary requests only `pnr-with-scan` and that result is missing,
-the snapshot contains just `pnr-with-scan: null` for its stages. No
+If the primary requests only `pnr` and that result is missing,
+the snapshot contains just `pnr: null` for its stages. No
 synthesis or scan results are selected in anticipation of a future layout.
 
 To pin synthesis while waiting for layout, request both explicitly.
 
 ```python
-component_results = {"demo-cpu": {HardMacro.Synthesis: "2.1", HardMacro.PnRWithScan: "latest"}}
+component_results = {"demo-cpu": {HardMacro.Synthesis: "2.1", HardMacro.PnR: "latest"}}
 ```
 
 If synthesis used DFT insertion, the snapshot includes that input too.
@@ -117,7 +120,7 @@ If synthesis used DFT insertion, the snapshot includes that input too.
 stages:
   dft-rtl: demo-cpu-dft-rtl/1.1#abc:123#def
   synth: demo-cpu-synth/2.1#abc:123#def
-  pnr-with-scan: null
+  pnr: null
 ```
 
 A tool can already read the selected netlist. Run `stage-lock --update`

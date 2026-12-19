@@ -39,7 +39,7 @@ class Design(RtlRecipe):
     [
         ({"synth": "1.0", "scan": "2.0"}, "Set version explicitly"),
         ({"route": "1.0"}, "Duplicate stage"),
-        ({}, "requires upstream stages"),
+        ({}, "upstream inputs"),
     ],
 )
 def test_stage_declaration_errors(

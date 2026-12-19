@@ -43,11 +43,9 @@ class StageRecipe(PackageRecipe):
             raise InvalidPackage(f"Duplicate stage {cls.definition.name!r} in upstream or primary")
         if primary.name in parents:
             parents[primary.name]._check_result_type(primary.result)
-            parents[primary.name] = primary
         for stage in parents.values():
-            if stage is not primary and not issubclass(stage.result, Package):
+            if stage.name != primary.name and not issubclass(stage.result, Package):
                 raise InvalidPackage(f"Expected a downstream result for {stage.name!r}")
-        cls.definition._check_inputs(parents)
         return parents
 
     def _prepare_recipe(self) -> None:

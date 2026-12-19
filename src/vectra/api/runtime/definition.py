@@ -26,15 +26,6 @@ InputPackage: TypeAlias = Record | Package
 ResultT_co = TypeVar("ResultT_co", bound=InputPackage, default=InputPackage, covariant=True)
 
 
-def check_contract(package: InputPackage, contract: type) -> None:
-    """A versioned base reader may require a different major from its producer."""
-    if contract is type(package) or not issubclass(contract, Package):
-        return
-    if isinstance(package, Package) and hasattr(contract, "schema_version"):
-        contract.check_schema(package._record)
-
-
-# Lookup by result type erases the invocation context of a producer.
 ContextT = TypeVar("ContextT", bound="StageContext", default=Any)
 
 
@@ -58,14 +49,12 @@ class StageResult:
 
 @dataclass(frozen=True, eq=False)
 class Stage(Generic[ResultT_co, ContextT]):
-    """A named producer. Input types describe contracts, independent of versions."""
+    """A named transformation with a concrete result and a flow-owned context."""
 
     name: str
     result: type[ResultT_co]
     context: type[ContextT]
-    inputs: tuple[type, ...] = ()
     run: Callable[[ContextT, Path], StageResult] | None = None
-    check_input: Callable[[InputPackage], None] | None = None
 
     def __post_init__(self) -> None:
         from .stage import StageContext
@@ -73,33 +62,15 @@ class Stage(Generic[ResultT_co, ContextT]):
         self._schema_version()
         if not issubclass(self.context, StageContext):
             raise InvalidPackage(f"Stage {self.name!r} requires a StageContext subclass")
-        if not self.name or len(set(self.inputs)) != len(self.inputs):
-            raise InvalidPackage(f"Duplicate input or empty stage name for {self.name!r}")
-
-    def _check_inputs(self, parents: Mapping[str, Stage]) -> None:
-        """Each contract must match exactly one distinct upstream producer."""
-        matched = set()
-        for contract in self.inputs:
-            matches = [s.name for s in parents.values() if issubclass(s.result, contract)]
-            if len(matches) == 1:
-                matched.add(matches[0])
-        if matched != parents.keys() or len(matched) != len(self.inputs):
-            expected = tuple(kind.__name__ for kind in self.inputs)
-            raise InvalidPackage(
-                f"Stage {self.name!r} requires upstream stages providing {expected}, "
-                f"got {sorted(parents)}"
-            )
+        if not self.name:
+            raise InvalidPackage("Empty stage name")
 
     def _check_result_type(self, actual: type[InputPackage]) -> None:
         """A stage with the same name in another flow can have a different result."""
-        if not issubclass(actual, self.result):
+        if actual is not self.result:
             raise InvalidPackage(
                 f"Stage {self.name!r} returns {actual.__name__}, expected {self.result.__name__}"
             )
-
-    def _check_reader(self, package: InputPackage) -> None:
-        self._check_result_type(type(package))
-        check_contract(package, self.result)
 
     def _schema_version(self) -> str | None:
         from ..._internal.packages.metadata import result_schema

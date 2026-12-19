@@ -1,9 +1,8 @@
 """Published results of synthesis and physical implementation."""
 
-from vectra.api.errors import Conflict
-from vectra.api.runtime import Artifact, Metadata, Package
+from pathlib import Path
 
-from ..components.packages import PhysicalLayout
+from vectra.api.runtime import Artifact, Package
 
 
 class BackendOutput:
@@ -18,24 +17,18 @@ class BackendOutput:
 
 
 class NetlistPackage(Package):
-    schema_version = "2.0"
+    schema_version = "3.0"
     netlist = Artifact()
-    requires_scan_tcl = Metadata(bool)
 
 
-class BackendResultPackage(Package, PhysicalLayout):
-    schema_version = "2.0"
+class BackendResultPackage(Package):
+    schema_version = "2.1"
     gds = Artifact()
     liberty = Artifact()
     lef = Artifact()
     routed_netlist = Artifact(BackendOutput.ROUTED_NETLIST)
 
-
-class BackendResultPackageWithScan(BackendResultPackage):
-    schema_version = "2.0"
-    atpg_simulation_data = Artifact(BackendOutput.ATPG_SIMULATION_DATA)
-
-
-def require_scan(package: object) -> None:
-    if isinstance(package, NetlistPackage) and not package.requires_scan_tcl:
-        raise Conflict(f"{package.ref} has requires_scan_tcl=false. Use pnr without Scan Tcl")
+    @property
+    def atpg_simulation_data(self) -> Path | None:
+        role = BackendOutput.ATPG_SIMULATION_DATA
+        return self.file(role) if self.has_output(role) else None

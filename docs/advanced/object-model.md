@@ -2,7 +2,7 @@
 
 [Flow development](README.md) · [Recipe bases](../flow-design.md#choose-a-recipe) · [SoC example](../stub-flow.md)
 
-A **stage** declares the input contracts and result type. A **recipe** selects providers and versions. A **context** resolves
+A **stage** declares its context, transformation and result type. A **recipe** selects providers and versions. A **context** resolves
 inputs for a tool. A **package wrapper** gives consumers typed access to
 the published files.
 
@@ -31,13 +31,12 @@ classDiagram
     ToolRecipe <|-- DftInsertionRecipe
     ToolRecipe <|-- SynthesisRecipe
     ToolRecipe <|-- PnRRecipe
-    ToolRecipe <|-- PnRWithScanRecipe
 ```
 
 `HardMacro` is a Python namespace. The [SoC primary](../../examples/stub-flow/projects/soc/rtl/conanfile.py)
-inherits `HardMacro.PrimaryRecipe`. Its [PnR recipe](../../examples/stub-flow/projects/soc/backend/pnr-with-scan/conanfile.py)
-inherits `HardMacro.PnRWithScanRecipe`. The [flow](../../examples/stub-flow/src/vectra_stub_flow/hard_macro/recipes.py)
-declares which inputs the PnR stage accepts. The project selects their versions.
+inherits `HardMacro.PrimaryRecipe`. Its [PnR recipe](../../examples/stub-flow/projects/soc/backend/pnr/conanfile.py)
+inherits `HardMacro.PnRRecipe`. The [flow](../../examples/stub-flow/src/vectra_stub_flow/hard_macro/recipes.py)
+sets PnR as the final stage. The project selects their versions.
 
 ## Tool contexts
 
@@ -71,7 +70,7 @@ classDiagram
 `catalog.context(recipe)` builds the context declared by the flow.
 `StageContext` separates direct predecessors in `upstream` from the stage's
 own script packages in `private`. The primary determines `components`.
-An RTL primary also exposes macro dependencies reached through soft IP.
+The mapping includes components reached through other components.
 
 The stub flow adds shared tool inputs in [`StubContext`](../../examples/stub-flow/src/vectra_stub_flow/common/stage.py).
 The stage passes its context to the transformation function. A flow can also extend `StageContext`
@@ -89,8 +88,6 @@ classDiagram
     direction LR
     Package --> Record : wraps
     Package <|-- RtlPackage
-    PhysicalLayout <|.. CompiledMemoryPackage
-    PhysicalLayout <|.. BackendResultPackage
     Package <|-- _PhysicalPackage
     RtlPackage <|-- CompiledMemoryPackage
     _PhysicalPackage <|-- TechnologyLibrary
@@ -98,9 +95,6 @@ classDiagram
     Package <|-- NetlistPackage
     Package <|-- BackendResultPackage
     Package <|-- DftRtlPackage
-    BackendResultPackage <|-- BackendResultPackageWithScan
-    SynthesizableRtl <|.. DesignRtlPackage
-    SynthesizableRtl <|.. DftRtlPackage
 ```
 
 In the [SoC PnR example](component-inputs.md), `CompiledMemoryPackage`
@@ -110,41 +104,38 @@ the CPU PnR package. The stage can read `package.gds` from either wrapper.
 ## How the PnR stage connects the classes
 
 The [backend declarations](../../examples/stub-flow/src/vectra_stub_flow/be/stages.py)
-share a context and have different input and output contracts.
+use one PnR stage with optional Scan Tcl.
 
 ```mermaid
 classDiagram
     direction LR
+    PrimaryRecipe --> PnR : final_stage
     PnRRecipe --> PnR : definition
-    PnRWithScanRecipe --> PnRWithScan : definition
     PnR --> NetlistPackage : input
-    PnRWithScan --> NetlistPackage : input
-    PnRWithScan --> ScanTclPackage : input
+    PnR --> ScanTclPackage : optional
     PnR --> BackendResultPackage : result
-    PnRWithScan --> BackendResultPackageWithScan : result
-    BackendResultPackage <|-- BackendResultPackageWithScan
-    DftSimulation --> BackendResultPackageWithScan : input
+    DftSimulation --> BackendResultPackage : requires ATPG data
 ```
 
-A tool requesting `BackendResultPackage` receives the concrete result of
-the selected branch. DFT simulation requires the subtype with ATPG data.
 See the [stage guide](stages.md) for the API.
 
 ## Selecting stage results for a dependency
 
-The SoC primary declares which CPU results to use. Its tools can ask for
-the published layout by stage name or request all matching packages by type.
+Tools can request the CPU final or a specific stage in its history.
 
 ```mermaid
 classDiagram
     direction LR
+    ComponentRecipe : final_stage
     ComponentRecipe : component_results
     ComponentRecipe : lock_components()
     RecipeContext --> ComponentRecipe : primary
     Catalog ..> RecipeContext : context()
     RecipeContext --> Components : components
+    Components : direct
+    Components : topological()
     Components --> Component : by package name
-    Components ..> Package : all()
+    Component : dependencies
     Component ..> Package : result()
     StageContext --|> RecipeContext
     StageContext ..> Record : publish()

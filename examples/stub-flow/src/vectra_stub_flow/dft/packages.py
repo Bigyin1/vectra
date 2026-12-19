@@ -1,10 +1,6 @@
 """Published results of DFT insertion, scan Tcl and vector simulation."""
 
-from vectra_rtl import RtlTarget, SourceList
-
-from vectra.api.runtime import Artifact, Package, StageContext
-
-from ..rtl.stages import SynthesizableRtl
+from vectra.api.runtime import Artifact, Package
 
 
 class DftOutput:
@@ -15,13 +11,9 @@ class DftOutput:
     VECTORS = "vectors"
 
 
-class DftRtlPackage(Package, SynthesizableRtl):
+class DftRtlPackage(Package):
     schema_version = "1.0"
-    has_scan = True
     rtl = Artifact(DftOutput.DFT_RTL)
-
-    def synthesis_sources(self, _context: StageContext) -> SourceList:
-        return SourceList(files=(self.rtl,), target=RtlTarget.SYNTH)
 
 
 class ScanTclPackage(Package):

@@ -1,7 +1,7 @@
 from vectra_stub_flow import HardMacro
 
 
-class Recipe(HardMacro.PnRWithScanRecipe):
+class Recipe(HardMacro.PnRRecipe):
     component = "demo-soc"
     upstream = {
         HardMacro.Synthesis: "1.0",

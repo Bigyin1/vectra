@@ -39,15 +39,15 @@ generate a bitstream.
 
 Define each branch in its own Python module or package. Adding a stage
 leaves the producing component’s primary recipe unchanged.
-Each stage declares its input contracts. The project selects the providers
-and versions in [`upstream`](api/recipes.md#stagerecipe). Each consuming primary
-lists its requested dependency results in `component_results`. Vectra
+The stage context validates the inputs selected in
+[`upstream`](api/recipes.md#stagerecipe). Each component has one final stage.
+A consumer can pin its version or add side branches in `component_results`. Vectra
 merges their [published histories](advanced/selection.md), checking that
 shared inputs refer to the same binaries.
 
 In the [stub flow](stub-flow.md#a-components-package-chain), DFT simulation
 consumes the routed netlist and ATPG data. A consumer can request the
-simulation report, the PnRWithScan layout, or both.
+simulation report alongside the default PnR layout.
 
 ## Share stage inputs with development tools
 
@@ -71,14 +71,14 @@ the earlier results it consumes and the packages its own code needs.
 
 | Input | Declare it in | Access it from a tool |
 | --- | --- | --- |
-| Another component shared across stages | Primary recipe's `requires_packages` | `context.components.all(PackageType)` for a matching typed result |
-| An earlier result of the same component | Stage recipe's `upstream` | `context.upstream.one(PackageType)` |
+| Another component shared across stages | Primary recipe's `requires_packages` | `context.components[name].result(stage)` |
+| An earlier result of the same component | Stage recipe's `upstream` | `context.upstream[stage]` |
 | A private dependency of the stage code, such as a Tcl script package | Stage recipe's `requires_packages` | `context.private["backend-scripts"]` |
 
 In the stub flow, the [technology library](../examples/stub-flow/projects/techlib/conanfile.py)
 is a component. The [SoC primary](../examples/stub-flow/projects/soc/rtl/conanfile.py)
 declares it for the whole SoC. Both [synthesis](../examples/stub-flow/projects/soc/backend/synth/conanfile.py)
-and [PnR](../examples/stub-flow/projects/soc/backend/pnr-with-scan/conanfile.py)
+and [PnR](../examples/stub-flow/projects/soc/backend/pnr/conanfile.py)
 use the same [Tcl scripts](../examples/stub-flow/projects/backend-scripts/conanfile.py).
 Each recipe declares that package independently because private dependencies
 do not propagate through `upstream`.

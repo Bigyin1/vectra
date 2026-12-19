@@ -37,7 +37,6 @@ def write_manifest(ctx: StageContext, directory: Path) -> StageResult:
 RTL = Stage(name="rtl", context=RtlContext, result=RtlPackage)
 ManifestStage = Stage(
     name="manifest",
-    inputs=(RtlPackage,),
     context=StageContext,
     run=write_manifest,
     result=Manifest,
@@ -46,6 +45,7 @@ ManifestStage = Stage(
 
 class DesignRecipe(RtlRecipe):
     definition = RTL
+    final_stage = ManifestStage
 
 
 class ManifestRecipe(StageRecipe):
@@ -54,18 +54,10 @@ class ManifestRecipe(StageRecipe):
 ```
 
 The project's recipe inherits `ManifestRecipe` and supplies `component` and
-`upstream = {RTL: "1.0"}`. Each declared input needs exactly one supplier.
-Use stage objects as keys. Vectra checks duplicate names within the selected
-inputs and rejects a stage that names itself or reuses the primary's name.
-Vectra checks the selected result classes when loading the recipe. Missing,
-extra or ambiguous providers fail before Conan resolves the dependencies.
-
-In the [stub flow](../../examples/stub-flow/src/vectra_stub_flow/hard_macro/recipes.py),
-synthesis requires `SynthesizableRtl`. Both `DesignRtlPackage` and
-`DftRtlPackage` implement that interface. The synthesizer reads
-`ctx.upstream.one(SynthesizableRtl).synthesis_sources(ctx)` in both cases.
-A new provider implementing the interface can join the component without
-changing synthesis.
+`upstream = {RTL: "1.0"}`. Vectra rejects duplicate names and self-references. The flow checks
+the actual inputs in `StageContext.validate_inputs()`. For example,
+the stub synthesizer requires either RTL or DFT insertion. It reads
+the selected stage through `ctx.upstream[stage]`.
 
 - `catalog.context(recipe)` prepares inputs for a
   developer tool. The CLI controls which tool runs.
@@ -113,10 +105,8 @@ omit this field. A format mismatch stops the selected read, including a
 locked read. Vectra never substitutes an older result. A new stage graph
 does not invalidate existing data by itself.
 
-An interface such as `PhysicalLayout` describes which operations a tool
-needs. Its implementations can use different formats. For example, a
-memory primary can use schema `1.0` and PnR schema `2.0` while both expose
-`gds`. Each concrete reader checks the version of its own record.
+Stage lookups check the concrete package type. Each reader checks its
+own schema version, even if another result exposes similar files.
 See [RTL migration](../../addons/rtl/README.md#upgrading-a-flow).
 
 ## Connect stages in a project
@@ -128,14 +118,14 @@ Hard macros and compiled memories declare one logical top across synthesis,
 FPGA and verification targets in `sources.yaml`.
 
 In the project recipe, choose the exact producer for each input.
-PnRWithScan takes both the synthesis result and the scan script from
+In this recipe PnR takes both the synthesis result and the scan script from
 that same synthesis release. Plain PnR takes only the netlist.
 
 ```python
 from vectra_stub_flow import HardMacro
 
 
-class Recipe(HardMacro.PnRWithScanRecipe):
+class Recipe(HardMacro.PnRRecipe):
     component = "demo-cpu"
     version = "3.2"
     upstream = {
@@ -144,7 +134,7 @@ class Recipe(HardMacro.PnRWithScanRecipe):
     }
 ```
 
-The recipe above publishes `demo-cpu-pnr-with-scan/3.2`. Override the static method
+The recipe above publishes `demo-cpu-pnr/3.2`. Override the static method
 `package_name(component, stage)` on the component recipe to change
 the default `<component>-<stage>` convention. Vectra applies this rule to both upstream references and stage selection. Primary inputs use the component
 name directly. All stage names must resolve to distinct packages.

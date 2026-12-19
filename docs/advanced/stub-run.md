@@ -24,10 +24,10 @@ run, this is the only step you need.
 |---|---|
 | `vectra-stub-rtl` | `init`, `lock`, `tree`, `stages`, `stage-lock`, `publish`, `lint`, `simulate`, `slang` |
 | `vectra-stub-dft` | `lock`, `tree`, `dft-rtl`, `scan-tcl`, `dft-sim`, `lint` |
-| `vectra-stub-be` | `lock`, `tree`, `synth`, `pnr`, `pnr-with-scan`, `lint` |
+| `vectra-stub-be` | `lock`, `tree`, `synth`, `pnr`, `lint` |
 | `vectra-stub-workspace` | `open`, `add`, `list`, `remove`, `init` |
 
-Use `pnr` with plain synthesis and `pnr-with-scan` with synthesis plus Scan Tcl.
+Use `pnr` for both synthesis paths. The recipe selects the inputs.
 
 For a manual run, follow [environment setup](../rtl/README.md#prepare-the-environment)
 and configure a Conan remote for the example. Work in a checkout with a
@@ -60,8 +60,7 @@ Publish in dependency order, creating each lock as you go.
    `irq-router` RTL recipes with the same command.
 3. Publish `backend-scripts` with `catalog.read_recipe(path).publish(catalog)`.
 4. Publish the CPU primary and the stages of [one CPU branch](../stub-flow.md#cpu-branches).
-   The SoC example selects `pnr-with-scan` for the CPU. For the direct RTL branch,
-   first change the SoC recipe to select `HardMacro.PnR`. Then publish the SoC primary and its stages. The recipes live under
+   Then publish the SoC primary and its stages. The recipes live under
    `rtl/`, `dft/<stage>/` and `backend/<stage>/`.
 
 ## Run and publish a stage

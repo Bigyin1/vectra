@@ -1,7 +1,6 @@
 """Typed test producers for registry tests with deliberately arbitrary histories."""
 
 from collections.abc import Mapping
-from dataclasses import replace
 from pathlib import Path
 from typing import ClassVar
 
@@ -50,13 +49,12 @@ def registry_stage(
             return packages[stage]
 
     providers = {key: Owner.definition if key == primary else make_stage(key) for key in packages}
-    parents = tuple(stage.result for key, stage in providers.items() if key != name)
 
     class Producer(RegistryStage):
         component_recipe = Owner
         upstream: ClassVar[Mapping[Stage, str]] = {
             providers[key]: version for key, version in versions.items()
         }
-        definition = replace(make_stage(name), inputs=parents)
+        definition = make_stage(name)
 
     return Producer

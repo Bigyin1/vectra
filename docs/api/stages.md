@@ -2,9 +2,10 @@
 
 [API reference](README.md) · [Selection rules](../advanced/selection.md)
 
-The consuming [component recipe](recipes.md#componentrecipe) declares the
-results its tools need in `component_results`. The primary owns the only
-`components.lock` for that component.
+The [primary recipe](recipes.md#componentrecipe) owns `components.lock`.
+Selection follows single-stage dependencies to the first component with
+a separate final stage on each path. The default request is that final
+stage at `"latest"`. Use `component_results` to pin it or request other results.
 
 ## Lock the requested results
 
@@ -40,17 +41,15 @@ from vectra_stub_flow import HardMacro
 
 context = catalog.context(owner)
 cpu = context.components["demo-cpu"]
-layout = cpu.result(HardMacro.PnRWithScan)  # BackendResultPackageWithScan
+layout = cpu.result(HardMacro.PnR)  # BackendResultPackage
 netlist = cpu.result(HardMacro.Synthesis)  # NetlistPackage
 atpg = layout.atpg_simulation_data
 path = netlist.netlist
 ```
 
-`cpu.result(stage)` accepts a downstream `Stage[T]` and returns `T` after
-checking the producer and format. Pass the stage object for an intermediate
-result such as synthesis. String lookup works for the primary and explicitly
-requested stages, e.g. `cpu.result("pnr-with-scan")`, with static type
-`Record | Package`.
-Use `cpu.primary` to read the component's primary record. Use [components.all()](runtime.md#recipecontext) to request a type
-across components. Both calls reuse the same selection and cached packages.
-A stage that is pending or absent from the selected history raises an error.
+Use `cpu.result()` for the default final result. The static type is
+`Record | Package`. Passing a concrete `Stage[T]` returns `T`. Name lookup
+covers the primary, the final stage and explicit requests. Pass a stage
+object for other predecessors. `cpu.primary` reads the raw primary record.
+A missing or pending stage raises an error. Repeated reads reuse the
+[context's selection](runtime.md#recipecontext) and fetched packages.

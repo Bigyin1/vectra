@@ -2,22 +2,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, TypeVar, cast, overload
+from typing import TYPE_CHECKING, TypeVar, overload
 
 from ..errors import InvalidPackage
 from ..records import Record
-from .definition import InputPackage, Stage, check_contract
+from .definition import InputPackage, Stage
 
 if TYPE_CHECKING:
+    from ..._internal.packages.graph import Graph
     from ..recipes import ComponentRecipe
     from ..records import Ref
     from .context import RecipeContext
 
 
 ResultT = TypeVar("ResultT", bound=InputPackage)
-PackageT = TypeVar("PackageT")
 
 
 @dataclass(frozen=True)
@@ -31,6 +31,19 @@ class Component:
     _results: dict[str, InputPackage] = field(default_factory=dict, init=False, repr=False)
 
     @property
+    def primary_stage(self) -> Stage:
+        return self._recipe.definition
+
+    @property
+    def final_stage(self) -> Stage:
+        return self._recipe.final_stage or self.primary_stage
+
+    @property
+    def dependencies(self) -> tuple[Component, ...]:
+        """Direct component edges without fetching any artifacts."""
+        return self._context.components._children(self.ref)
+
+    @property
     def primary(self) -> Record:
         """Fetch the primary artifacts without requesting a source checkout."""
         return self._context.graph.artifact(self.ref)
@@ -39,23 +52,32 @@ class Component:
     def result(self, stage: Stage[ResultT]) -> ResultT: ...
 
     @overload
-    def result(self, stage: str) -> InputPackage: ...
+    def result(self, stage: str | None = None) -> InputPackage: ...
 
-    def result(self, stage: Stage | str) -> InputPackage:
-        """Read a declared result, or supply a typed descriptor for a predecessor."""
+    def result(self, stage: Stage | str | None = None) -> InputPackage:
+        """Read the final result or a specific stage from the same history."""
+        stage = self.final_stage if stage is None else stage
         name = stage if isinstance(stage, str) else stage.name
-        primary = self._recipe.definition
-        producer = primary if primary.name == name else self._requested.get(name, stage)
+        producer = self._producer(name, stage)
+        if isinstance(stage, Stage):
+            stage._check_result_type(producer.result)
+        if name not in self._results:
+            self._results[name] = self._load(producer)
+        package = self._results[name]
+        producer._check_result_type(type(package))
+        return package
+
+    def _producer(self, name: str, stage: Stage | str) -> Stage:
+        if name == self.primary_stage.name:
+            return self.primary_stage
+        if name == self.final_stage.name:
+            return self.final_stage
+        producer = self._requested.get(name, stage)
         if isinstance(producer, str):
             raise InvalidPackage(
                 f"Unknown stage {name!r} for {self.ref}. Pass a Stage object for a predecessor"
             )
-        if name not in self._results:
-            self._results[name] = self._load(producer)
-        package = self._results[name]
-        if isinstance(stage, Stage):
-            stage._check_reader(package)
-        return package
+        return producer
 
     def _load(self, stage: Stage) -> InputPackage:
         if stage is self._recipe.definition:
@@ -68,22 +90,9 @@ class Component:
         self._context._selected_stages[name] = pins
         return package
 
-    def _match(self, kind: type) -> Stage | None:
-        """An explicit downstream request takes precedence over the primary."""
-        matches = [s for s in self._requested.values() if issubclass(s.result, kind)]
-        if len(matches) > 1:
-            raise InvalidPackage(
-                f"Ambiguous {kind.__name__} for {self.ref}: {[s.name for s in matches]}. "
-                f"Use context.components[{self.ref.package_name!r}].result(stage)"
-            )
-        if matches:
-            return matches[0]
-        primary = self._recipe.definition
-        return primary if issubclass(primary.result, kind) else None
-
 
 class Components(Mapping[str, Component]):
-    """Look up one component by Conan name or collect matching packages across components."""
+    """The primary dependency graph, keyed by Conan name and ordered leaves first."""
 
     def __init__(self, context: RecipeContext, items: Mapping[str, Component]) -> None:
         self._context = context
@@ -98,25 +107,52 @@ class Components(Mapping[str, Component]):
     def __len__(self) -> int:
         return len(self._items)
 
-    def all(self, package_type: type[PackageT], *others: type[PackageT]) -> tuple[PackageT, ...]:
-        """Collect in graph order, batching source checkouts and deduplicating concrete results."""
-        matches = list(self._matches((package_type, *others)))
-        sources = tuple(
-            item.ref
-            for item, stage, _ in matches
-            if stage._with_sources and stage is item._recipe.definition
+    def _children(self, parent: Ref) -> tuple[Component, ...]:
+        return tuple(
+            self[record.ref.package_name]
+            for record in self._context.graph.dependencies(parent)
+            if record.ref.package_name in self
         )
-        if sources:
-            self._context.graph.get(sources, with_sources=True)
-        packages = {}
-        for item, producer, contract in matches:
-            package = item.result(producer)
-            check_contract(package, contract)
-            packages[item.ref, producer.name] = cast(PackageT, package)
-        return tuple(packages.values())
 
-    def _matches(self, contracts: tuple[type, ...]) -> Iterator[tuple[Component, Stage, type]]:
-        for item in self.values():
-            for kind in contracts:
-                if stage := item._match(kind):
-                    yield item, stage, kind
+    @property
+    def direct(self) -> tuple[Component, ...]:
+        return self._children(self._context.graph.root_ref)
+
+    def topological(
+        self, *, stop_at: Callable[[Component], bool] | None = None
+    ) -> tuple[Component, ...]:
+        """Include a boundary component and skip its outgoing dependency edges."""
+        if stop_at is None:
+            return tuple(self.values())
+        records = self._context.graph.walk(
+            (item.ref for item in self.direct),
+            include=lambda record: record.ref.package_name in self,
+            stop_at=lambda record: stop_at(self[record.ref.package_name]),
+        )
+        return tuple(self[record.ref.package_name] for record in records)
+
+
+class PrivatePackages(Mapping[str, Record]):
+    """Direct resources of a working stage, with an explicit transitive traversal."""
+
+    def __init__(self, graph: Graph, roots: tuple[Ref, ...]) -> None:
+        self._graph = graph
+        self._roots = {ref.package_name: ref for ref in roots}
+
+    def __getitem__(self, name: str) -> Record:
+        return self._graph.artifact(self._roots[name])
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._roots)
+
+    def __len__(self) -> int:
+        return len(self._roots)
+
+    @property
+    def direct(self) -> tuple[Record, ...]:
+        return tuple(self.values())
+
+    def topological(self) -> tuple[Record, ...]:
+        """Fetch all resources reachable from this stage's own requirements."""
+        records = self._graph.walk(self._roots.values())
+        return self._graph.get(tuple(item.ref for item in records))

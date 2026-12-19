@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, ClassVar
 from ..._internal.publication.inputs import PackageInput
 from ..._internal.stages.component import stage_map
 from ..errors import InvalidPackage
-from ..records import Ref
 from .stage import StageRecipe
 
 if TYPE_CHECKING:
@@ -21,6 +20,7 @@ if TYPE_CHECKING:
 class ComponentRecipe(StageRecipe):
     """Primary component that owns the optional lock of its dependencies' stages."""
 
+    final_stage: ClassVar[Stage | None] = None
     component_results: ClassVar[Mapping[str, Mapping[Stage, str]]] = {}
 
     def __init_subclass__(cls) -> None:
@@ -33,18 +33,29 @@ class ComponentRecipe(StageRecipe):
 
             cls.definition = Stage("identity", Record, StageContext)
 
+        cls._validate_final_stage()
+
+    @classmethod
+    def _validate_final_stage(cls) -> None:
+        final = cls.final_stage
+        if final is None or final is cls.definition:
+            return
+        from ..runtime import Stage
+
+        if not isinstance(final, Stage):
+            raise InvalidPackage("Declare a single Stage as final_stage")
+        if final.name == cls.definition.name:
+            raise InvalidPackage("A distinct final stage cannot reuse the primary name")
+        if final._schema_version() is None:
+            raise InvalidPackage("A downstream final stage requires a typed Package")
+
     @staticmethod
     def package_name(component: str, stage: str) -> str:
         """Use the same package naming policy for production and selection."""
         return component + "-" + stage
 
-    @staticmethod
-    def _component_refs(graph: Graph) -> tuple[Ref, ...]:
-        """Components visible to tools working on this primary."""
-        return tuple(record.ref for record in graph.dependencies() if record.is_primary)
-
     def _bind_stage(self) -> None:
-        if self.upstream or self.definition.inputs:
+        if self.upstream:
             raise InvalidPackage("A primary stage cannot have upstream inputs")
 
     def _identify_stage(self, record: PackageInput) -> None:

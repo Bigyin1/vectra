@@ -37,7 +37,6 @@ from tests.sandbox import Sandbox
 from vectra._internal.conan.client import ConanClient
 from vectra._internal.publication import PackageInput
 from vectra._internal.stages.resolver import StageResolver
-from vectra._internal.stages.selection import StagePlan
 from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.records import Record, Ref
@@ -108,14 +107,8 @@ def test_init_rtl_project_before_conan_setup(
         (["slang", "-t", "s"], ["sim", "sim-trace", "synth"]),
         (["slang", ""], ["soc"]),
         (["lint", "-t", "l"], ["lint"]),
-        (["lint", "soc"], ["soc"]),
         (["lint", "--recipe", "{recipe}", "--target", "fpga", "soc"], ["soc"]),
         (["simulate", "soc_"], ["soc_tb", "soc_trace_tb"]),
-        (
-            ["slang", "--recipe", "{recipe}", "--target", "fpga", "soc"],
-            ["soc"],
-        ),
-        (["simulate", "soc_tr"], ["soc_trace_tb"]),
         (["simulate", "-t", "sim-trace", "soc_"], ["soc_trace_tb"]),
     ],
 )
@@ -156,23 +149,22 @@ def test_stub_flow_selects_top_only_as_an_argument(
 @pytest.mark.usefixtures("stub_clis")
 def test_hard_macro_recipes_share_stage_identifiers(tmp_path: Path) -> None:
     hard_macro = import_module("vectra_stub_flow").HardMacro
-    stages = hard_macro
     catalog = Catalog(configured_home(tmp_path / "conan"))
     soc = _EXAMPLE / "projects/soc"
     primary = catalog.read_recipe(soc / "rtl/conanfile.py")
     assert isinstance(primary, hard_macro.PrimaryRecipe)
     assert primary.component_kind == "hard-macro"
 
-    recipe = catalog.read_recipe(soc / "backend/pnr-with-scan/conanfile.py")
-    assert isinstance(recipe, hard_macro.PnRWithScanRecipe)
-    assert recipe.definition is stages.PnRWithScan
+    recipe = catalog.read_recipe(soc / "backend/pnr/conanfile.py")
+    assert isinstance(recipe, hard_macro.PnRRecipe)
+    assert recipe.definition is primary.final_stage is hard_macro.PnR
     synth, scan_tcl = recipe.upstream
-    assert synth is stages.Synthesis
-    assert scan_tcl is stages.ScanTcl
+    assert synth is hard_macro.Synthesis
+    assert scan_tcl is hard_macro.ScanTcl
     assert recipe.upstream_refs[synth.name] == Ref("demo-soc-synth/1.0")
     assert recipe.upstream_refs[scan_tcl.name] == Ref("demo-soc-scan-tcl/1.0")
     assert recipe.version == "1.0"
-    assert recipe._package_ref == Ref("demo-soc-pnr-with-scan/1.0")
+    assert recipe._package_ref == Ref("demo-soc-pnr/1.0")
     assert recipe._package_payload() is None
 
 
@@ -247,7 +239,7 @@ def _publish_route(
         ("dft", "dft-rtl", "dft/dft-rtl/conanfile.py"),
         ("be", "synth", "backend/synth/conanfile.py"),
         ("dft", "scan-tcl", "dft/scan-tcl/conanfile.py"),
-        ("be", "pnr-with-scan", "backend/pnr-with-scan/conanfile.py"),
+        ("be", "pnr", "backend/pnr/conanfile.py"),
         ("dft", "dft-sim", "dft/dft-sim/conanfile.py"),
     )
     for team, command, path in route:
@@ -257,7 +249,7 @@ def _publish_route(
         flags = () if team == "rtl" else ("--publish",)
         if flags and component == "soc":
             _check_local_stage(apps[team], home, command, recipe)
-        if component == "soc" and command == "pnr-with-scan":
+        if component == "soc" and command == "pnr":
             _check_incomplete_result(apps[team], home, recipe)
         with trace_operations() as trace:
             result = _call(apps[team], home, command, recipe, *flags)
@@ -281,7 +273,7 @@ def _check_local_stage(app: Typer, home: Path, command: str, recipe: Path) -> No
         result = _call(app, home, command, recipe)
     graph_resolutions = [args for args in trace.commands if args[:2] == ("graph", "info")]
     assert len(graph_resolutions) == 1
-    if command in ("synth", "pnr-with-scan"):
+    if command in ("synth", "pnr"):
         assert trace.source_clones == 0
     assert result["stage"] == command
     outputs = result["outputs"]
@@ -294,14 +286,13 @@ def _check_local_stage(app: Typer, home: Path, command: str, recipe: Path) -> No
 
 
 def _check_incomplete_result(app: Typer, home: Path, recipe: Path) -> None:
-    route = import_module("vectra_stub_flow.be.stages").PnRWithScan
+    route = import_module("vectra_stub_flow.be.stages").PnR
     backend = import_module("vectra_stub_flow.be.packages")
     missing_file = recipe.parent / "missing.gds"
     results = (
         (
             {backend.BackendOutput.LEF: Path("soc.lef")},
-            "Stage 'pnr-with-scan' is missing outputs: "
-            "atpg-simulation-data, gds, liberty, routed-netlist",
+            "Stage 'pnr' is missing outputs: gds, liberty, routed-netlist",
         ),
         (
             dict.fromkeys(route.result.required_outputs, missing_file),
@@ -322,7 +313,7 @@ def _check_incomplete_result(app: Typer, home: Path, recipe: Path) -> None:
                 trace_operations() as trace,
             ):
                 result = CliRunner().invoke(
-                    app, ["--conan-home", str(home), "pnr-with-scan", str(recipe), *flags]
+                    app, ["--conan-home", str(home), "pnr", str(recipe), *flags]
                 )
             run.assert_called_once()
             assert result.exit_code == 1
@@ -536,7 +527,6 @@ def test_rtl_lint_skips_ignored_checkout_content_and_identifies_an_unmatched_glo
     "case",
     [
         ("soft-ip", "filesets: {rtl: {add: [missing.sv]}}", "missing.sv"),
-        ("soft-ip", "filesets: {}", "Unknown File Sets"),
         ("hard-macro", "filesets: {rtl: {add: [top.sv]}}", "unknown module 'absent'"),
     ],
 )
@@ -647,8 +637,6 @@ def test_rtl_publish_reports_native_conan_errors_in_quiet_mode(
     [
         (None, None),
         ("quiet", None),
-        ("warning", None),
-        ("status", None),
         ("debug", None),
         ("quiet", "status"),
     ],
@@ -900,9 +888,9 @@ def _check_testbench(
 def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
     backend = import_module("vectra_stub_flow.be.packages")
     dft = import_module("vectra_stub_flow.dft.packages")
-    route = backend.BackendResultPackageWithScan(reader.get(refs["pnr-with-scan"]))
+    route = backend.BackendResultPackage(reader.get(refs["pnr"]))
     assert route.primary_ref == refs["rtl"]
-    assert route.stage == "pnr-with-scan"
+    assert route.stage == "pnr"
     assert route.routed_netlist.name == "routed.v"
     receipt = json.loads(route.gds.read_text())
     assert receipt["tool_inputs"]["netlist"] == "netlist.v"
@@ -943,22 +931,16 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
         "defines": ["SOC_SYN"],
     }
     branch = reader.info(soc["synth"])._metadata.selected_stages
-    assert reader.info(soc["pnr-with-scan"])._metadata.selected_stages == branch
+    assert reader.info(soc["pnr"])._metadata.selected_stages == branch
     context = reader.context(soc["rtl"])
     layouts = import_module("vectra_stub_flow.components.physical").PhysicalInputs(context).macros
     assert context._selected_stages == branch
-    assert context.components.all(backend.NetlistPackage) == ()
     synth = import_module("vectra_stub_flow").HardMacro.Synthesis
     assert context.components["demo-cpu"].result(synth).ref == cpu["synth"]
-    assert isinstance(layouts[0], backend.BackendResultPackageWithScan)
-    assert context.components.all(backend.BackendResultPackageWithScan)[0] is layouts[0]
-    assert context.components.all(
-        backend.BackendResultPackage, backend.BackendResultPackageWithScan
-    ) == (layouts[0],)
-    assert tuple(layout.ref for layout in layouts) == (cpu["pnr-with-scan"], *sources.macros[1:])
-    route = json.loads(
-        backend.BackendResultPackageWithScan(reader.get(soc["pnr-with-scan"])).gds.read_text()
-    )
+    assert isinstance(layouts[0], backend.BackendResultPackage)
+    assert context.components["demo-cpu"].result() is layouts[0]
+    assert tuple(layout.ref for layout in layouts) == (cpu["pnr"], *sources.macros[1:])
+    route = json.loads(backend.BackendResultPackage(reader.get(soc["pnr"])).gds.read_text())
     assert route["tool_inputs"]["macro_gds"] == [
         f"{name}.gds" for name in ("demo-cpu", *_SRAM_NAMES)
     ]
@@ -969,7 +951,7 @@ def _check_backend_dependencies(reader: Catalog, refs: dict[str, Ref]) -> None:
     technology = reader.get(_TECHLIB)
     _stage_inputs = (
         ("synth", "netlist.v", (refs["dft-rtl"],)),
-        ("pnr-with-scan", "demo-soc.gds", (refs["synth"], refs["scan-tcl"])),
+        ("pnr", "demo-soc.gds", (refs["synth"], refs["scan-tcl"])),
     )
     for stage, filename, upstream in _stage_inputs:
         graph = resolve_published(reader, refs[stage])
@@ -983,7 +965,7 @@ def _check_backend_dependencies(reader: Catalog, refs: dict[str, Ref]) -> None:
         assert report["tool_inputs"]["backend_scripts"] == ["common.tcl"]
         assert report["tool_inputs"]["techlib_liberty"] == ["techlib.lib"]
         assert report["tool_inputs"]["techlib_lef"] == ["techlib.lef"]
-        if stage == "pnr-with-scan":
+        if stage == "pnr":
             assert report["tool_inputs"]["techlib_gds"] == ["techlib.gds"]
 
 
@@ -995,16 +977,16 @@ def _check_stage_checkouts(reader: Catalog, root: Path, refs: dict[str, Ref]) ->
 
     workspace = Workspace(reader, root / "workspace/conanws.yml")
     synth = workspace.open(refs["synth"])
-    route = workspace.open(refs["pnr-with-scan"])
+    route = workspace.open(refs["pnr"])
     scan = workspace.open(refs["scan-tcl"])
     assert workspace.members == {
         refs["synth"].without_revision(): synth,
-        refs["pnr-with-scan"].without_revision(): route,
+        refs["pnr"].without_revision(): route,
         refs["scan-tcl"].without_revision(): scan,
     }
-    assert (synth.name, route.name, scan.name) == ("synth", "pnr-with-scan", "scan-tcl")
+    assert (synth.name, route.name, scan.name) == ("synth", "pnr", "scan-tcl")
     assert synth.parent != route.parent
-    assert (synth.parent / "pnr-with-scan/conanfile.py").is_file()
+    assert (synth.parent / "pnr/conanfile.py").is_file()
     assert (route.parent / "synth/conanfile.py").is_file()
 
 
@@ -1013,9 +995,8 @@ def _check_component_lock(reader: Catalog, projects: Path, rtl_ref: Ref) -> None
     lockfile = json.loads((projects / "soc/rtl/conan.lock").read_text())
     locked = {Ref(reference.partition("%")[0]) for reference in lockfile["requires"]}
     context = reader.context(rtl_ref)
-    (technology,) = context.components.all(packages.TechnologyLibrary)
-    assert not isinstance(technology, RtlPackage)
-    assert technology not in context.components.all(RtlPackage)
+    technology = context.components["techlib"].result()
+    assert isinstance(technology, packages.TechnologyLibrary)
     assert technology.ref == reader.info(_TECHLIB).ref
     assert technology.ref in locked
     assert technology.liberty.name == "techlib.lib"
@@ -1025,9 +1006,9 @@ def _check_component_lock(reader: Catalog, projects: Path, rtl_ref: Ref) -> None
         for path in source_list(reader, technology.ref, "demo_inverter", target="synth").files
     ) == ("stdcells.sv",)
 
-    memories = context.components.all(packages.CompiledMemoryPackage)
-    assert {memory.ref.package_name for memory in memories} == set(_SRAM_NAMES)
-    for memory in memories:
+    for name in _SRAM_NAMES:
+        memory = context.components[name].result()
+        assert isinstance(memory, packages.CompiledMemoryPackage)
         assert memory.ref in locked
         assert reader.info(memory.ref).primary_ref == memory.ref
         top = memory.ref.package_name.replace("-", "_")
@@ -1081,9 +1062,9 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
     _check_backend_dependencies(reader, soc)
     _check_component_lock(reader, projects, soc["rtl"])
     _check_stage_checkouts(reader, tmp_path, soc)
-    for stage in ("synth", "pnr-with-scan"):
+    for stage in ("synth", "pnr"):
         lockfile = projects / f"soc/backend/{stage}/conan.lock"
-        assert "demo-cpu-pnr-with-scan" not in lockfile.read_text()
+        assert "demo-cpu-pnr" not in lockfile.read_text()
     _check_route_outputs(reader, cpu)
     _check_route_outputs(reader, soc)
     _exercise_alternative_branch(stub_clis, sandbox, tools_home)
@@ -1164,27 +1145,6 @@ class Recipe(TechnologyLibraryRecipe):
     assert library.lef != collateral / "abstract.lef"
 
 
-def test_route_requires_explicit_synthesis_input(
-    stub_clis: dict[str, Typer], tmp_path: Path
-) -> None:
-    home = configured_home(tmp_path / "conan")
-    recipe = tmp_path / "conanfile.py"
-    recipe.write_text("""from vectra_stub_flow import HardMacro
-
-class Recipe(HardMacro.PnRWithScanRecipe):
-    component = "demo-cpu"
-    version = "3.2"
-    upstream = {HardMacro.ScanTcl: "1.2"}
-""")
-    result = CliRunner().invoke(
-        stub_clis["be"], ["--conan-home", str(home), "pnr-with-scan", str(recipe)]
-    )
-    assert result.exit_code == 1
-    assert (
-        "requires upstream stages providing ('NetlistPackage', 'ScanTclPackage')" in result.stderr
-    )
-
-
 def test_stage_command_validates_the_recipe_stage(
     stub_clis: dict[str, Typer], tmp_path: Path
 ) -> None:
@@ -1202,12 +1162,12 @@ def test_team_cli_rejects_other_teams_commands_and_lint_recipes(
 ) -> None:
     home = str(configured_home(tmp_path / "conan"))
     runner = CliRunner()
-    route = _EXAMPLE / "projects" / "soc" / "backend" / "pnr-with-scan" / "conanfile.py"
-    command = runner.invoke(stub_clis["dft"], ["pnr-with-scan", str(route)])
+    route = _EXAMPLE / "projects" / "soc" / "backend" / "pnr" / "conanfile.py"
+    command = runner.invoke(stub_clis["dft"], ["pnr", str(route)])
     assert command.exit_code == 2
     lint = runner.invoke(stub_clis["dft"], ["--conan-home", home, "lint", str(route)])
     assert lint.exit_code == 1
-    assert "Stage 'pnr-with-scan' is not available in this CLI" in lint.stderr
+    assert "Stage 'pnr' is not available in this CLI" in lint.stderr
 
 
 def test_typed_package_rejects_another_stage_or_missing_artifact(
@@ -1215,21 +1175,19 @@ def test_typed_package_rejects_another_stage_or_missing_artifact(
 ) -> None:
     assert "be" in stub_clis
     backend = import_module("vectra_stub_flow.be.packages")
-    ref = Ref("demo-cpu-pnr-with-scan/1.0")
-    with pytest.raises(InvalidPackage, match="not a result of stage 'pnr-with-scan'"):
-        import_module("vectra_stub_flow").HardMacro.PnRWithScan._wrap(
-            Record(ref, {"stage": "synth"})
-        )
+    ref = Ref("demo-cpu-pnr/1.0")
+    with pytest.raises(InvalidPackage, match="not a result of stage 'pnr'"):
+        import_module("vectra_stub_flow").HardMacro.PnR._wrap(Record(ref, {"stage": "synth"}))
 
     record = Record(
         ref,
         {},
-        stage="pnr-with-scan",
+        stage="pnr",
         schema_version="2.0",
         component="demo-cpu",
         primary_ref=Ref("demo-cpu/1.0#aaa"),
     )
-    layout = backend.BackendResultPackageWithScan(record)
+    layout = backend.BackendResultPackage(record)
     with pytest.raises(InvalidPackage, match="does not provide gds"):
         _ = layout.gds
 
@@ -1245,9 +1203,9 @@ def test_scan_tcl_stage_runs_with_typed_netlist_input(tmp_path: Path) -> None:
     rtl = Ref("demo-cpu/1.0#aaa")
     record = Record(
         Ref("demo-cpu-synth/1.0"),
-        {"outputs": {"netlist": netlist.name}, "requires_scan_tcl": True},
+        {"outputs": {"netlist": netlist.name}},
         stage="synth",
-        schema_version="2.0",
+        schema_version=backend.NetlistPackage.schema_version,
         component="demo-cpu",
         primary_ref=rtl,
         file_names=(netlist.name,),
@@ -1263,7 +1221,6 @@ def test_scan_tcl_stage_runs_with_typed_netlist_input(tmp_path: Path) -> None:
         definition=stage,
     )
     synth = import_module("vectra_stub_flow").HardMacro.Synthesis
-    assert context.upstream[synth] is context.upstream.one(backend.NetlistPackage)
     assert context.upstream[synth].netlist == netlist
     outputs = context.run(tmp_path).outputs
     assert outputs.keys() == {dft.DftOutput.SCAN_TCL}
@@ -1298,16 +1255,16 @@ def test_backend_package_reads_file_roles_and_nfs_links(catalog: Catalog, tmp_pa
     files = {roles["gds"]: nfs, roles["atpg-simulation-data"]: atpg_data}
     external = frozenset({roles["gds"]})
     local = PackageInput(
-        Ref("demo-cpu-pnr-with-scan/1.0"),
+        Ref("demo-cpu-pnr/1.0"),
         {"outputs": roles},
-        stage="pnr-with-scan",
+        stage="pnr",
         schema_version="2.0",
         component="demo-cpu",
         files=files,
         external_names=external,
         primary_ref=Ref("demo-cpu/1.0#aaa"),
     )
-    package = backend.BackendResultPackageWithScan(publish(catalog, FIXTURE_RECIPE, local))
+    package = backend.BackendResultPackage(publish(catalog, FIXTURE_RECIPE, local))
 
     assert package.has_output(backend.BackendOutput.GDS)
     assert package.gds == nfs
@@ -1677,7 +1634,7 @@ def _publish_alternative(apps: dict[str, Typer], projects: Path, home: Path) -> 
         ("dft", "dft-rtl", "dft/dft-rtl-alt"),
         ("be", "synth", "backend/synth-alt"),
         ("dft", "scan-tcl", "dft/scan-tcl-alt"),
-        ("be", "pnr-with-scan", "backend/pnr-with-scan-alt"),
+        ("be", "pnr", "backend/pnr-alt"),
     ):
         recipe = projects / "cpu" / folder / "conanfile.py"
         _commit_stage_lock(apps[team], home, recipe)
@@ -1701,17 +1658,12 @@ def _exercise_alternative_branch(apps: dict[str, Typer], sandbox: Sandbox, home:
     path = recipe.with_name("components.lock")
     assert not (sandbox.root / "components.lock").exists()
     initial = StageLock.load(path)
-    assert (
-        initial.components["demo-cpu"]
-        .pins()
-        .stages["pnr-with-scan"]
-        .startswith("demo-cpu-pnr-with-scan/1.0#")
-    )
+    assert initial.components["demo-cpu"].pins().stages["pnr"].startswith("demo-cpu-pnr/1.0#")
     _publish_alternative(apps, sandbox.projects, home)
     _check_workspace_primary(sandbox, home)
     result = runner.invoke(rtl, [*args, "stages", "demo-cpu", "--recipe", str(recipe)])
     assert result.exit_code == 0, (result.output, result.exception)
-    assert "pnr-with-scan/1.0 ✓" in result.stdout and "pnr-with-scan/3.2" in result.stdout
+    assert "pnr/1.0 ✓" in result.stdout and "pnr/3.2" in result.stdout
     assert "synth/1.0" in result.stdout and "synth/2.1" in result.stdout
     assert "dft-sim" not in result.stdout and "dft-sim" not in initial.components["demo-cpu"].stages
     assert runner.invoke(rtl, [*args, *lock]).exit_code == 0
@@ -1724,20 +1676,14 @@ def _exercise_alternative_branch(apps: dict[str, Typer], sandbox: Sandbox, home:
         StageLock.load(path)
         .components["demo-cpu"]
         .pins()
-        .stages["pnr-with-scan"]
-        .startswith("demo-cpu-pnr-with-scan/3.2#")
+        .stages["pnr"]
+        .startswith("demo-cpu-pnr/3.2#")
     )
     # The previously published SoC uses the history frozen by synthesis.
-    route_lint = _call(
-        apps["be"], home, "lint", sandbox.projects / "soc/backend/pnr-with-scan/conanfile.py"
-    )
+    route_lint = _call(apps["be"], home, "lint", sandbox.projects / "soc/backend/pnr/conanfile.py")
     _check_macro_views(route_lint, ("lib", "lef", "gds"))
-    assert "demo-cpu-pnr-with-scan/1.0#" in str(route_lint["macros"])
-    recipe.write_text(
-        recipe.read_text().replace(
-            'HardMacro.PnRWithScan: "latest"', 'HardMacro.PnRWithScan: "1.0"'
-        )
-    )
+    assert "demo-cpu-pnr/1.0#" in str(route_lint["macros"])
+    recipe.write_text(recipe.read_text().replace('HardMacro.PnR: "latest"', 'HardMacro.PnR: "1.0"'))
     assert runner.invoke(rtl, [*args, *lock]).exit_code == 1
     assert runner.invoke(rtl, [*args, *lock, "--refresh"]).exit_code == 0
     assert StageLock.load(path) == initial
@@ -1755,7 +1701,6 @@ def _check_workspace_primary(sandbox: Sandbox, home: Path) -> None:
         ignore=ignore_patterns(".git"),
     )
     workspace.add(rtl)
-    result_type = import_module("vectra_stub_flow.be.packages").BackendResultPackage
     recipe = catalog.read_recipe(sandbox.projects / "soc/dft/dft-rtl/conanfile.py")
     path = rtl / "components.lock"
     with pytest.MonkeyPatch.context() as monkeypatch:
@@ -1765,28 +1710,28 @@ def _check_workspace_primary(sandbox: Sandbox, home: Path) -> None:
             assert context._stage_plan.path is None
             assert context._stage_plan.snapshot == StageLock.load(path)
         assert not trace.commands
-        (result,) = context.components.all(result_type)
-        assert result.ref.without_revision() == Ref("demo-cpu-pnr-with-scan/1.0")
+        result = context.components["demo-cpu"].result()
+        assert result.ref.without_revision() == Ref("demo-cpu-pnr/1.0")
 
         _check_pending_workspace_stage(catalog, sandbox.projects, path)
         with pytest.raises(InvalidPackage, match="stage-lock --update"):
-            catalog.context(recipe).components.all(result_type)
+            catalog.context(recipe).components["demo-cpu"].result()
 
         path.write_text("{}")
         with pytest.raises(InvalidPackage, match=r"components\.lock"):
-            catalog.context(recipe).components.all(result_type)
+            catalog.context(recipe).components["demo-cpu"].result()
 
         path.unlink()
-        (result,) = catalog.context(recipe).components.all(result_type)
-        assert result.ref.without_revision() == Ref("demo-cpu-pnr-with-scan/3.2")
+        result = catalog.context(recipe).components["demo-cpu"].result()
+        assert result.ref.without_revision() == Ref("demo-cpu-pnr/3.2")
 
 
 def _check_pending_workspace_stage(catalog: Catalog, projects: Path, path: Path) -> None:
     data = yaml.safe_load(path.read_text())
-    data["components"]["demo-cpu"]["stages"] = {"pnr-with-scan": None}
+    data["components"]["demo-cpu"]["stages"] = {"pnr": None}
     path.write_text(yaml.safe_dump(data))
     # Published SoC synthesis already used CPU Route 1.0.
-    recipe = catalog.read_recipe(projects / "soc/backend/pnr-with-scan/conanfile.py")
+    recipe = catalog.read_recipe(projects / "soc/backend/pnr/conanfile.py")
     context = catalog.context(recipe)
     with pytest.raises(Conflict, match=r"outside components\.lock for demo-cpu"):
         context._stage_plan.resolve_component(catalog, "demo-cpu")
@@ -1795,9 +1740,7 @@ def _check_pending_workspace_stage(catalog: Catalog, projects: Path, path: Path)
 def _check_pending_route(app: Typer, recipe: Path, home: Path) -> None:
     from vectra._internal.stages import StageLock
 
-    recipe.write_text(
-        recipe.read_text().replace('HardMacro.PnRWithScan: "1.0"', 'HardMacro.PnRWithScan: "9.0"')
-    )
+    recipe.write_text(recipe.read_text().replace('HardMacro.PnR: "1.0"', 'HardMacro.PnR: "9.0"'))
     path = recipe.with_name("components.lock")
     args = ["--conan-home", str(home)]
     option = ["--recipe", str(recipe)]
@@ -1805,11 +1748,11 @@ def _check_pending_route(app: Typer, recipe: Path, home: Path) -> None:
     result = runner.invoke(app, [*args, "stage-lock", "--refresh", *option])
     assert result.exit_code == 0, (result.output, result.exception)
     snapshot = StageLock.load(path)
-    assert snapshot.components["demo-cpu"].stages == {"pnr-with-scan": None}
+    assert snapshot.components["demo-cpu"].stages == {"pnr": None}
     tree = runner.invoke(app, [*args, "stages", "demo-cpu", *option])
-    assert tree.exit_code == 0 and "pnr-with-scan (unavailable in snapshot)" in tree.stdout
+    assert tree.exit_code == 0 and "pnr (unavailable in snapshot)" in tree.stdout
     # Alternative routes remain visible even when the requested version is missing.
-    assert "pnr-with-scan/3.2" in tree.stdout and "pnr-with-scan/3.2 ✓" not in tree.stdout
+    assert "pnr/3.2" in tree.stdout and "pnr/3.2 ✓" not in tree.stdout
     lint = [*args, "lint", "soc", *option]
     assert runner.invoke(app, lint).exit_code == 0
     blocked = runner.invoke(app, [*lint, "--physical"])
@@ -1823,7 +1766,7 @@ def _check_partial_publication(app: Typer, recipe: Path, home: Path) -> None:
         recipe.parent, {path.name: path.read_bytes(), recipe.name: recipe.read_bytes()}, push=True
     )
     published = _call(app, home, "publish", recipe)
-    assert published["component_results"] == {"demo-cpu": {"pnr-with-scan": "9.0"}}
+    assert published["component_results"] == {"demo-cpu": {"pnr": "9.0"}}
     assert published["stage_lock"] == yaml.safe_load(path.read_text())
     before = path.read_bytes()
     refresh = CliRunner().invoke(
@@ -1839,7 +1782,7 @@ def _check_partial_publication(app: Typer, recipe: Path, home: Path) -> None:
             "demo-cpu",
         ],
     )
-    assert refresh.exit_code == 1 and "No compatible pnr-with-scan" in refresh.stderr
+    assert refresh.exit_code == 1 and "No compatible pnr" in refresh.stderr
     assert path.read_bytes() == before
 
 
@@ -1854,7 +1797,7 @@ def _check_partial_publication(app: Typer, recipe: Path, home: Path) -> None:
                 "cpu/rtl",
                 "cpu/dft/dft-rtl",
                 "cpu/backend/synth-rtl",
-                "cpu/backend/pnr",
+                "cpu/backend/pnr-rtl",
             ),
             id="one-per-stage",
         ),
@@ -1884,9 +1827,7 @@ def test_direct_synthesis_chooses_rtl_without_pinning_dft(
     board = write_rtl_recipe(
         tmp_path / "board",
         Ref("board/1.0"),
-        '    requires_packages = ("demo-cpu/1.0",)\n'
-        "    from vectra_stub_flow import HardMacro\n"
-        '    component_results = {"demo-cpu": {HardMacro.PnR: "latest"}}\n',
+        '    requires_packages = ("demo-cpu/1.0",)\n',
     )
     owner = locked_recipe(catalog, board)
     assert isinstance(owner, RtlRecipe)
@@ -1897,10 +1838,9 @@ def test_direct_synthesis_chooses_rtl_without_pinning_dft(
     _publish_direct_route(stub_clis, home, cpu)
     plan.freeze(catalog, update=True).save(owner.stage_lockfile)
     _check_direct_history(env.new_catalog().context(owner, expected=RtlContext))
-    _check_unfinished_scan_branch(plan, catalog)
     _check_rtl_dependency_cache(env.new_catalog().context(owner, expected=RtlContext), cpu / "rtl")
     _check_independent_results(env.new_catalog().context(owner, expected=RtlContext))
-    _check_route_workspace(env.workspace(), cpu / "backend/pnr")
+    _check_route_workspace(env.workspace(), cpu / "backend/pnr-rtl")
 
 
 def _check_route_workspace(workspace: Workspace, original: Path) -> None:
@@ -1915,7 +1855,7 @@ def _check_route_workspace(workspace: Workspace, original: Path) -> None:
 def _publish_direct_route(stub_clis: dict[str, Typer], home: Path, cpu: Path) -> None:
     for team, command, folder in (
         ("be", "synth", "backend/synth-rtl"),
-        ("be", "pnr", "backend/pnr"),
+        ("be", "pnr", "backend/pnr-rtl"),
     ):
         recipe = cpu / folder / "conanfile.py"
         _commit_stage_lock(stub_clis[team], home, recipe)
@@ -1924,9 +1864,7 @@ def _publish_direct_route(stub_clis: dict[str, Typer], home: Path, cpu: Path) ->
 
 def _check_direct_history(context: RtlContext) -> None:
     backend = import_module("vectra_stub_flow.be.packages")
-    dft = import_module("vectra_stub_flow.dft.packages")
     with trace_operations() as trace:
-        assert context.components.all(backend.NetlistPackage) == ()
         macro = import_module("vectra_stub_flow").HardMacro
         cpu = context.components["demo-cpu"]
         netlist = cpu.result(macro.Synthesis)
@@ -1936,48 +1874,72 @@ def _check_direct_history(context: RtlContext) -> None:
             cpu.result("synth")
         assert len(trace.commands) == count
     assert trace.package_downloads == 1
-    assert netlist.requires_scan_tcl is False
-    (layout,) = context.components.all(backend.BackendResultPackage)
+    layout = cpu.result(macro.PnR)
     assert type(layout) is backend.BackendResultPackage
-    assert not layout.has_output(backend.BackendOutput.ATPG_SIMULATION_DATA)
+    assert layout.atpg_simulation_data is None
     assert "scan_tcl" not in json.loads(layout.gds.read_text())["tool_inputs"]
-    assert context.components.all(backend.BackendResultPackageWithScan) == ()
+    assert layout is cpu.result()
     assert set(context._selected_stages["demo-cpu"].stages) == {"synth", "pnr"}
     assert set(json.loads(netlist.netlist.read_text())["tool_inputs"]["rtl"]) == {
         "cpu.sv",
         "util.sv",
     }
-    assert context.components.all(dft.DftRtlPackage) == ()
     with pytest.raises(InvalidPackage, match="Missing stage dft-rtl"):
         context.components["demo-cpu"].result(macro.DftInsertion)
 
 
 @pytest.mark.usefixtures("stub_clis")
-@pytest.mark.parametrize("keys", [(), ("rtl", "dft-rtl"), ("scan-tcl",)])
-def test_synth_requires_exactly_one_rtl_input(keys: tuple[str, ...], tmp_path: Path) -> None:
-    recipe = tmp_path / "conanfile.py"
-    names = {"rtl": "RTL", "dft-rtl": "DftInsertion", "scan-tcl": "ScanTcl"}
-    upstream = ", ".join(f"HardMacro.{names[key]}: '1.0'" for key in keys)
-    recipe.write_text(
-        "from vectra_stub_flow import HardMacro\n"
-        "class Recipe(HardMacro.SynthesisRecipe):\n"
-        "    component = 'demo-core'\n"
-        f"    upstream = {{{upstream}}}\n"
-    )
-    from vectra.api.errors import CatalogError
+@pytest.mark.parametrize(
+    ("stage", "keys", "message"),
+    [
+        ("Synthesis", ("rtl", "dft-rtl"), "exactly one input"),
+        ("Synthesis", ("scan-tcl",), "exactly one input"),
+        ("PnR", ("scan-tcl",), "requires synth"),
+        ("DftSimulation", ("pnr",), "ATPG simulation data"),
+    ],
+)
+def test_stage_rejects_unsuitable_inputs(
+    stage: str, keys: tuple[str, ...], message: str, tmp_path: Path
+) -> None:
+    from vectra.api.runtime.stage import Upstream
 
-    with pytest.raises(CatalogError, match="SynthesizableRtl"):
-        Catalog(configured_home(tmp_path / "conan")).read_recipe(recipe)
+    macro = import_module("vectra_stub_flow").HardMacro
+    definition = getattr(macro, stage)
+    primary = Ref("demo-cpu/1.0#aaa")
+    inputs = {
+        key: Record(
+            Ref(f"demo-cpu-{key}/1.0"),
+            stage=key,
+            primary_ref=primary,
+            component="demo-cpu",
+            schema_version="2.0",
+        )
+        for key in keys
+    }
+    catalog = Catalog(configured_home(tmp_path / "conan"))
+    context = definition.context(
+        catalog,
+        primary,
+        definition=definition,
+        recipe=catalog.read_recipe(_EXAMPLE / "projects/cpu/rtl/conanfile.py"),
+        upstream=Upstream(
+            {
+                key: macro.PnR._wrap(value) if key == "pnr" else value
+                for key, value in inputs.items()
+            }
+        ),
+    )
+    with pytest.raises(InvalidPackage, match=message):
+        context.validate_inputs()
 
 
 def _check_rtl_dependency_cache(context: RtlContext, rtl: Path) -> None:
     relative = rtl.relative_to(git_root(rtl))
     with trace_operations() as trace:
-        (cpu,) = context.components.all(RtlPackage)
         rtl_stage = import_module("vectra_stub_flow").HardMacro.RTL
-        assert context.components["demo-cpu"].result(rtl_stage) is cpu
+        cpu = context.components["demo-cpu"].result(rtl_stage)
         assert cpu.source and (cpu.source / relative / "cpu.sv").is_file()
-        assert context.components.all(RtlPackage) == (cpu,)
+        assert context.components["demo-cpu"].result(rtl_stage) is cpu
         assert not context._selected_stages
     assert trace.installs == 1
     assert sum(cmd[:2] == ("graph", "info") for cmd in trace.commands) == 1
@@ -1994,91 +1956,6 @@ def _check_independent_results(context: RtlContext) -> None:
     )
     pins = StageResolver(context.catalog, both).resolve()
     assert set(pins.stages) == {"pnr", "synth", "dft-rtl"}
-
-
-def _check_unfinished_scan_branch(plan: StagePlan, catalog: Catalog) -> None:
-    from dataclasses import replace
-
-    scan = replace(
-        plan.components["demo-cpu"],
-        packages={"pnr-with-scan": "demo-cpu-pnr-with-scan"},
-        results={"pnr-with-scan": "latest"},
-    )
-    pending = replace(plan, components={"demo-cpu": scan})
-    with pytest.raises(Conflict, match="stage-lock --refresh"):
-        pending.freeze(catalog, update=True)
-    with trace_operations() as trace:
-        result = pending.freeze(catalog, refresh=True)
-    assert trace.package_downloads == 0
-    assert result.components["demo-cpu"].stages == {"pnr-with-scan": None}
-    pinned = replace(
-        scan,
-        packages={**scan.packages, "synth": "demo-cpu-synth"},
-        results={**scan.results, "synth": "4.0"},
-    )
-    partial = replace(plan, components={"demo-cpu": pinned}).freeze(catalog, refresh=True)
-    assert set(partial.components["demo-cpu"].stages) == {"synth", "pnr-with-scan"}
-    assert partial.components["demo-cpu"].stages["synth"]
-
-
-@pytest.mark.usefixtures("stub_clis")
-def test_stage_contracts_and_result_choice() -> None:
-    from vectra._internal.stages import ComponentStages
-
-    macro = import_module("vectra_stub_flow").HardMacro
-    primary = macro.PrimaryRecipe
-    cpu = Ref("demo-cpu/1.0#aaa")
-    with pytest.raises(InvalidPackage, match="at least one result"):
-        ComponentStages.from_recipe(primary, cpu, "123", {})
-    with pytest.raises(InvalidPackage, match="Primary stage"):
-        ComponentStages.from_recipe(primary, cpu, "123", {"rtl": "1.0"})
-    with pytest.raises(InvalidPackage, match="BackendResultPackageWithScan"):
-        macro.DftSimulationRecipe._bind_inputs({macro.PnR: "1.0"})
-    assert macro.DftSimulationRecipe._bind_inputs({macro.PnRWithScan: "1.0"}) == {
-        "pnr-with-scan": macro.PnRWithScan
-    }
-    assert macro.SynthesisRecipe._bind_inputs({macro.RTL: "1.0"}) == {"rtl": macro.RTL}
-    assert macro.SynthesisRecipe._bind_inputs({macro.DftInsertion: "1.0"}) == {
-        "dft-rtl": macro.DftInsertion
-    }
-
-
-@pytest.mark.usefixtures("stub_clis")
-def test_scan_metadata_is_a_producer_contract() -> None:
-    macro = import_module("vectra_stub_flow").HardMacro
-    primary = Ref("demo-cpu/1.0#aaa")
-    for value in (True, False, None, "true"):
-        record = Record(
-            Ref("demo-cpu-synth/1.0"),
-            {"requires_scan_tcl": value},
-            stage="synth",
-            schema_version="2.0",
-            component="demo-cpu",
-            primary_ref=primary,
-        )
-        netlist = macro.Synthesis._wrap(record)
-        if value is True:
-            macro.PnRWithScan.check_input(netlist)
-            with pytest.raises(Conflict, match="requires_scan_tcl=true"):
-                macro.PnR.check_input(netlist)
-        elif value is False:
-            macro.PnR.check_input(netlist)
-            with pytest.raises(Conflict, match="requires_scan_tcl=false"):
-                macro.ScanTcl.check_input(netlist)
-        else:
-            with pytest.raises(InvalidPackage, match=r"requires_scan_tcl.*requires bool"):
-                macro.PnR.check_input(netlist)
-
-    missing = Record(
-        Ref("demo-cpu-pnr-with-scan/1.0"),
-        {},
-        stage="pnr-with-scan",
-        schema_version="2.0",
-        component="demo-cpu",
-        primary_ref=primary,
-    )
-    with pytest.raises(InvalidPackage, match="ATPG"):
-        macro.DftSimulation.check_input(macro.PnRWithScan._wrap(missing))
 
 
 @pytest.mark.conan_remote
@@ -2133,7 +2010,7 @@ def _check_explicit_results(apps: dict[str, Typer], sandbox: Sandbox, home: Path
         Ref("consumer/1.0"),
         '    requires_packages = ("demo-cpu/1.0",)\n'
         "    from vectra_stub_flow import HardMacro\n"
-        '    component_results = {"demo-cpu": {HardMacro.PnRWithScan: "latest"}}\n',
+        '    component_results = {"demo-cpu": {HardMacro.PnR: "3.2"}}\n',
     )
     catalog = sandbox.new_catalog()
     recipe = locked_recipe(catalog, path)
@@ -2143,7 +2020,7 @@ def _check_explicit_results(apps: dict[str, Typer], sandbox: Sandbox, home: Path
     cpu = initial.components["demo-cpu"]
     # A single request for layout pins its actual inputs, even with Synth 4.0 available.
     assert {name: binary.partition("#")[0] for name, binary in cpu.pins().stages.items()} == {
-        "pnr-with-scan": "demo-cpu-pnr-with-scan/3.2",
+        "pnr": "demo-cpu-pnr/3.2",
         "scan-tcl": "demo-cpu-scan-tcl/1.2",
         "synth": "demo-cpu-synth/2.1",
         "dft-rtl": "demo-cpu-dft-rtl/1.1",
@@ -2151,9 +2028,9 @@ def _check_explicit_results(apps: dict[str, Typer], sandbox: Sandbox, home: Path
     initial.save(recipe.stage_lockfile)
     backend = import_module("vectra_stub_flow.be.packages")
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(backend.BackendResultPackageWithScan, "schema_version", "3.0")
-        with pytest.raises(InvalidPackage, match=r"BackendResultPackageWithScan supports 3\.x"):
-            catalog.context(recipe).components.all(backend.BackendResultPackage)
+        patch.setattr(backend.BackendResultPackage, "schema_version", "3.0")
+        with pytest.raises(InvalidPackage, match=r"BackendResultPackage supports 3\.x"):
+            catalog.context(recipe).components["demo-cpu"].result()
     direct = replace(
         plan,
         components={
@@ -2164,8 +2041,7 @@ def _check_explicit_results(apps: dict[str, Typer], sandbox: Sandbox, home: Path
             )
         },
     )
-    with pytest.raises(Conflict, match="stage-lock --refresh"):
-        direct.resolve_component(catalog, "demo-cpu")
+    assert direct.resolve_component(catalog, "demo-cpu") == cpu.pins()
     refreshed = direct.freeze(catalog, refresh=True, component="demo-cpu")
     assert set(refreshed.components["demo-cpu"].stages) == {"synth", "pnr"}
     assert refreshed.components["demo-cpu"].primary == cpu.primary

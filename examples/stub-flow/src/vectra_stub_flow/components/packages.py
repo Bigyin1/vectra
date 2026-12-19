@@ -2,39 +2,14 @@
 
 from __future__ import annotations
 
-from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
 
 from vectra_rtl import RtlPackage
 
 from vectra.api.errors import InvalidPackage
-from vectra.api.records import Record, Ref
+from vectra.api.records import Record
 from vectra.api.runtime import Package
-
-
-class PhysicalLayout(ABC):
-    """Physical views shared by compiled memories and implementation results."""
-
-    @property
-    @abstractmethod
-    def ref(self) -> Ref: ...
-
-    @property
-    @abstractmethod
-    def primary_ref(self) -> Ref: ...
-
-    @property
-    @abstractmethod
-    def liberty(self) -> Path: ...
-
-    @property
-    @abstractmethod
-    def lef(self) -> Path: ...
-
-    @property
-    @abstractmethod
-    def gds(self) -> Path: ...
 
 
 class _PhysicalPackage(Package):
@@ -66,7 +41,7 @@ class TechnologyLibrary(_PhysicalPackage):
     schema_version = "1.0"
 
 
-class CompiledMemoryPackage(_PhysicalPackage, RtlPackage, PhysicalLayout):
+class CompiledMemoryPackage(_PhysicalPackage, RtlPackage):
     """One compiled memory configuration with its own physical views."""
 
     def __init__(self, record: Record) -> None:

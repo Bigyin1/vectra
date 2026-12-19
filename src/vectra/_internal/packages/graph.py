@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable, Iterable
 from copy import copy
 from pathlib import Path
 from time import perf_counter
@@ -229,6 +230,28 @@ class Graph:
                 key=lambda record: record.ref,
             )
         )
+
+    def walk(
+        self,
+        roots: Iterable[Ref],
+        *,
+        include: Callable[[Record], bool] | None = None,
+        stop_at: Callable[[Record], bool] | None = None,
+    ) -> tuple[Record, ...]:
+        """Follow reachable edges in consumer order, then return dependencies first."""
+        visible = {self.resolve_ref(ref) for ref in roots}
+        result = []
+        for ref in self.consumers_first:
+            if ref not in visible:
+                continue
+            record = self.info(ref)
+            if include and not include(record):
+                continue
+            result.append(record)
+            if stop_at and stop_at(record):
+                continue
+            visible.update(child.ref for child in self.dependencies(ref))
+        return tuple(reversed(result))
 
     @property
     def consumers_first(self) -> tuple[Ref, ...]:

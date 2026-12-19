@@ -4,21 +4,25 @@ from functools import cached_property
 from pathlib import Path
 
 from vectra_rtl import SourceList
+from vectra_rtl.context import primary_sources
 
 from vectra.api.errors import InvalidPackage
-from vectra.api.records import JSON, Record
-from vectra.api.runtime import Package, Stage, StageResult
+from vectra.api.records import JSON
+from vectra.api.runtime import Stage, StageResult
 
-from ..be.packages import BackendOutput, BackendResultPackageWithScan, NetlistPackage, require_scan
 from ..common.stage import StubContext
-from ..rtl.stages import DesignRtlPackage
+from ..rtl.stages import RTL
 from .packages import DftOutput, DftRtlPackage, DftSimulationPackage, ScanTclPackage
 
 
 class DftInsertionContext(StubContext):
+    def validate_inputs(self) -> None:
+        if set(self.upstream) != {RTL.name}:
+            raise InvalidPackage("DFT insertion requires rtl")
+
     @cached_property
     def rtl_sources(self) -> SourceList:
-        return self.upstream.one(DesignRtlPackage).synthesis_sources(self)
+        return primary_sources(self, target="synth", exclude_macros=True)
 
     def input_metadata(self) -> dict[str, JSON]:
         return {"sources": [path.name for path in self.rtl_sources.files]}
@@ -38,53 +42,58 @@ def insert_dft(ctx: DftInsertionContext, directory: Path) -> StageResult:
     )
 
 
-def generate_scan_tcl(ctx: StubContext, directory: Path) -> StageResult:
+class ScanContext(StubContext):
+    def validate_inputs(self) -> None:
+        from ..be.stages import Synthesis
+
+        if set(self.upstream) != {Synthesis.name}:
+            raise InvalidPackage("Scan Tcl requires synth")
+
+
+def generate_scan_tcl(ctx: ScanContext, directory: Path) -> StageResult:
+    from ..be.stages import Synthesis
+
     return StageResult(
         ctx.write_outputs(
             {DftOutput.SCAN_TCL: directory / "scan.tcl"},
-            netlist=ctx.upstream.one(NetlistPackage).netlist,
+            netlist=ctx.upstream[Synthesis].netlist,
         )
     )
 
 
-def require_atpg(package: Record | Package) -> None:
-    if not isinstance(package, Package) or not package.has_output(
-        BackendOutput.ATPG_SIMULATION_DATA
-    ):
-        raise InvalidPackage(f"{package.ref} lacks ATPG simulation data")
+class SimulationContext(StubContext):
+    def validate_inputs(self) -> None:
+        from ..be.stages import PnR
+
+        if set(self.upstream) != {PnR.name}:
+            raise InvalidPackage("DFT simulation requires pnr")
+        self.atpg_data()
+
+    def atpg_data(self) -> Path:
+        from ..be.stages import PnR
+
+        layout = self.upstream[PnR]
+        data = layout.atpg_simulation_data
+        if data is None:
+            raise InvalidPackage(
+                f"{layout.ref} lacks ATPG simulation data. Use a PnR release with Scan Tcl"
+            )
+        return data
 
 
-def simulate_vectors(ctx: StubContext, directory: Path) -> StageResult:
-    layout = ctx.upstream.one(BackendResultPackageWithScan)
+def simulate_vectors(ctx: SimulationContext, directory: Path) -> StageResult:
+    from ..be.stages import PnR
+
+    layout = ctx.upstream[PnR]
     return StageResult(
         ctx.write_outputs(
             {DftOutput.VECTORS: directory / "vectors.json"},
             netlist=layout.routed_netlist,
-            atpg_simulation_data=layout.atpg_simulation_data,
+            atpg_simulation_data=ctx.atpg_data(),
         )
     )
 
 
-DftInsertion = Stage(
-    name="dft-rtl",
-    inputs=(DesignRtlPackage,),
-    context=DftInsertionContext,
-    run=insert_dft,
-    result=DftRtlPackage,
-)
-ScanTcl = Stage(
-    name="scan-tcl",
-    inputs=(NetlistPackage,),
-    context=StubContext,
-    run=generate_scan_tcl,
-    result=ScanTclPackage,
-    check_input=require_scan,
-)
-DftSimulation = Stage(
-    name="dft-sim",
-    inputs=(BackendResultPackageWithScan,),
-    context=StubContext,
-    run=simulate_vectors,
-    result=DftSimulationPackage,
-    check_input=require_atpg,
-)
+DftInsertion = Stage("dft-rtl", DftRtlPackage, DftInsertionContext, run=insert_dft)
+ScanTcl = Stage("scan-tcl", ScanTclPackage, ScanContext, run=generate_scan_tcl)
+DftSimulation = Stage("dft-sim", DftSimulationPackage, SimulationContext, run=simulate_vectors)

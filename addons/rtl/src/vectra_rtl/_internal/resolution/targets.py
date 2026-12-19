@@ -189,21 +189,17 @@ def macro_dependencies(graph: Graph, refs: tuple[Ref, ...]) -> dict[Ref, MacroIn
 def rtl_dependencies(
     graph: Graph, *, exclude_macros: bool
 ) -> tuple[tuple[Record, ...], tuple[Ref, ...]]:
-    visible = {record.ref for record in _rtl_children(graph, graph.root_ref)}
-    records = []
-    macros = []
-    for ref in graph.consumers_first:
-        if ref not in visible:
-            continue
-        record = graph.info(ref)
+    records = graph.walk(
+        (record.ref for record in graph.dependencies()),
+        include=has_rtl_inputs,
+        stop_at=is_macro_primary if exclude_macros else None,
+    )
+    for record in records:
         check_rtl_schema(graph, record)
-        if is_macro_primary(record):
-            macros.append(ref)
-            if exclude_macros:
-                continue
-        records.append(record)
-        visible.update(child.ref for child in _rtl_children(graph, ref))
-    return tuple(reversed(records)), tuple(reversed(macros))
+    macros = tuple(record.ref for record in records if is_macro_primary(record))
+    if exclude_macros:
+        records = tuple(record for record in records if not is_macro_primary(record))
+    return records, macros
 
 
 def _rtl_children(graph: Graph, ref: Ref) -> tuple[Record, ...]:

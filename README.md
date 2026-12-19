@@ -54,11 +54,10 @@ The controller illustrates three kinds of **dependencies**.
   its own Python script package and uses the netlist without inheriting
   the Tcl scripts.
 
-A component can consist of just its primary package. For components with
-more stages, each consumer names the results it needs. One consumer might
-request only a netlist. Another might request the layout and an FPGA
-bitstream. Each published result identifies the exact earlier results that
-produced it. Here PnR combines placement, clock tree synthesis and routing.
+Each component has one **final stage**. For a single-stage component the
+primary serves both roles. A flow can set `final_stage = PnR` on a controller's
+primary recipe to make its layout the default result. Each published layout
+identifies the exact synthesis result and other inputs used to produce it.
 
 ### Branches within a component
 
@@ -142,21 +141,19 @@ class System(RtlRecipe):
     name = "demo-system"
     version = "1.0"
     requires_packages = ("controller/1.0", "irq-router/1.0", "sram-256x32/1.0")
-    component_results = {"controller": {HardMacro.PnR: "latest"}}
+    component_results = {"controller": {HardMacro.PnR: "3.2"}}
 ```
 
-`component_results` requests the latest controller layout for this release.
-A project can also pin an exact version such as `"3.2"`. Dependencies used
-only through their primary packages need no entry. A team can publish a new
-stage against an existing controller release without editing or republishing
-the controller primary.
+The SoC pins controller PnR 3.2. Omitting `component_results` selects the latest
+final result for this controller release unless a lock or inherited choice
+already fixes it. A tool can also request a side branch explicitly.
 
 Here, simulation is a development tool for the SoC RTL stage. It can
 run with the controller RTL before the controller layout is ready.
 SoC PnR later reads LEF and GDS from the controller's PnR package. The SRAM
 supplies both its simulation model and physical views in one package.
 
-Each tool requests the [package type](docs/api/runtime.md#recipecontext)
+Each tool requests the [stage result](docs/api/runtime.md#recipecontext)
 it needs. Vectra can retrieve a single result without downloading every
 package in the graph. Tools receive paths whether the files came from Conan
 or live on shared storage such as NFS.

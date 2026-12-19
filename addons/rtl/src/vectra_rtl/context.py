@@ -10,8 +10,6 @@ from vectra_rtl import BuildContext, RtlTarget, SourceList
 from vectra_rtl.config import RtlConfig
 from vectra_rtl.sources import _prepared_sources
 
-from .packages import RtlPackage
-
 
 @dataclass(frozen=True)
 class RtlContext(StageContext):
@@ -51,7 +49,10 @@ def primary_sources(
     context: StageContext, *, target: str, exclude_macros: bool = False
 ) -> SourceList:
     """Resolve the direct RTL input on the tool's existing component graph."""
-    rtl = context.upstream.one(RtlPackage)
+    primary = context.recipe.component_recipe.definition
+    if primary.name not in context.upstream:
+        raise InvalidPackage(f"Expected a direct upstream input from {primary.name!r}")
+    rtl = context.upstream[primary]
     return _prepared_sources(
         context.catalog,
         rtl.ref,
