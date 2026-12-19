@@ -109,7 +109,10 @@ class Recipe(ReportRecipe):
     assert local.outputs[ReportFile.SUMMARY].is_relative_to(tmp_path / ".build")
     assert local.outputs[ReportFile.SUMMARY].read_text() == "DRAFT"
 
-    published = run_stage(env.catalog, recipe, publish=True)
+    with trace_operations() as trace:
+        published = run_stage(env.new_catalog(), recipe, publish=True)
+    # The report reads the source but never opens the private tools archive.
+    assert trace.package_downloads == 1
     assert isinstance(published, Record)
     report = _read_dependency(env)
     with pytest.raises(InvalidPackage, match="Expected a primary package"):
@@ -225,8 +228,9 @@ class Recipe(ReportRecipe):
     assert published.schema_version == "2.0"
     expected = r"docs-report/2\.0.*published 2\.0.*Report supports 1\.x"
     for pinned in (False, True):
-        with pytest.raises(InvalidPackage, match=expected):
+        with trace_operations() as trace, pytest.raises(InvalidPackage, match=expected):
             _read_dependency(env, pinned=pinned)
+        assert trace.package_downloads == 0
 
     review = env.root / "review/conanfile.py"
     review.parent.mkdir()
@@ -261,11 +265,13 @@ class Base(Document):
     env.catalog.context(locked_recipe(env.catalog, base), expected=StageContext).publish()
     tools = tmp_path / "tools/conanfile.py"
     tools.parent.mkdir()
+    (tools.parent / "unused.txt").write_text("private")
     tools.write_text("""from tests.test_stage_runtime import Document
 
 class Recipe(Document):
     name = "tools"
     version = "1.0"
+    artifacts = {"unused.txt": "unused.txt"}
     requires_packages = ("base/1.0",)
 """)
     return env.catalog.context(locked_recipe(env.catalog, tools), expected=StageContext).publish()

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, Literal, TypeVar
@@ -118,14 +118,21 @@ class StagePins(_Snapshot):
         for binary in self.stages.values():
             require_binary(catalog._client, binary)
 
-    def result(self, catalog: Catalog, stage: str, *, with_sources: bool = False) -> Record:
+    def result(
+        self,
+        catalog: Catalog,
+        stage: str,
+        *,
+        with_sources: bool = False,
+        check: Callable[[Record], None] | None = None,
+    ) -> Record:
         """Fetch just one selected binary, bypassing editable substitutions."""
         if stage not in self.stages:
             raise InvalidPackage(
                 f"Missing stage {stage} for {self.primary}. "
                 "Check component_results or run stage-lock --update"
             )
-        return catalog.get(self.stages[stage], with_sources=with_sources)
+        return catalog._get_binary(self.stages[stage], with_sources=with_sources, check=check)
 
 
 def merge_selections(
@@ -168,8 +175,13 @@ class StageLock(_Snapshot):
 
     @classmethod
     def _load_if_present(cls, path: Path) -> Self | None:
+        data = cls.read_bytes(path)
+        return cls.parse(path, data) if data is not None else None
+
+    @staticmethod
+    def read_bytes(path: Path) -> bytes | None:
         try:
-            return cls.load(path)
+            return path.read_bytes()
         except FileNotFoundError:
             return None
         except OSError as error:
@@ -177,8 +189,12 @@ class StageLock(_Snapshot):
 
     @classmethod
     def load(cls, path: Path) -> Self:
+        return cls.parse(path, path.read_bytes())
+
+    @classmethod
+    def parse(cls, path: Path, content: bytes) -> Self:
         try:
-            data = yaml.load(path.read_text(encoding="utf-8"), Loader=UniqueKeyLoader)  # noqa: S506 - safe loader
+            data = yaml.load(content.decode("utf-8"), Loader=UniqueKeyLoader)  # noqa: S506 - safe loader
             if not isinstance(data, dict) or "version" not in data:
                 raise ValueError("Missing version")
             return cls.model_validate(data)

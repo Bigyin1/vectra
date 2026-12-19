@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar, overload
 
@@ -9,7 +10,7 @@ from .._internal.conan.client import ConanClient
 from .._internal.conan.registry import require_binary
 from .._internal.packages.graph import Graph as Graph
 from .._internal.packages.lookup import StoredPackage
-from .._internal.packages.references import binary_recipe
+from .._internal.stages.lock import stage_ref
 from .errors import InvalidPackage
 from .recipes import PackageRecipe, StageRecipe
 from .records import Record, Ref
@@ -39,11 +40,17 @@ class Catalog:
             return self._package(ref).get(with_sources=with_sources)
         if not isinstance(ref, str):
             raise InvalidPackage("Expected a recipe reference or a full Conan binary reference")
-        recipe, _, suffix = ref.partition(":")
-        if not suffix:
+        if ":" not in ref:
             return self._package(Ref(ref)).get(with_sources=with_sources)
-        package = self._package(binary_recipe(recipe, suffix))
+        return self._get_binary(ref, with_sources=with_sources)
+
+    def _get_binary(
+        self, ref: str, *, with_sources: bool, check: Callable[[Record], None] | None = None
+    ) -> Record:
+        package = self._package(stage_ref(ref))
         stored = package.recipe()
+        if check is not None:
+            check(stored.record)
         if with_sources and stored.has_source:
             return package.install(stored, with_sources=True, binary=ref)
         if not stored.record._metadata.files:

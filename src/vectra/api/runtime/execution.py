@@ -99,11 +99,15 @@ def _primary_graph(context: StageContext, record: PackageInput) -> Graph | None:
     from ..._internal.stages import StageLock
 
     recipe = context.recipe
-    snapshot = StageLock._load_if_present(recipe.stage_lockfile)
-    if not record.component_results and snapshot is None:
+    path = recipe.stage_lockfile
+    content = context._components_lock
+    if StageLock.read_bytes(path) != content:
+        raise Conflict(f"{path} changed during the stage. Run the stage again.")
+    if not record.component_results and content is None:
         return context.graph if recipe._references else None
     plan = context._stage_plan
-    if snapshot is not None:
+    if content is not None:
+        snapshot = StageLock.parse(path, content)
         plan.validate_snapshot(context.catalog, snapshot)
         record.stage_lock = snapshot
     return context.graph
@@ -124,13 +128,16 @@ def _publish_stage(context: StageContext, result: StageResult | None) -> Record:
         record = replace(context._inputs)
         graph = context._resolved
         requirements = tuple(package.ref for package in context.upstream.values()) + tuple(
-            resource.ref for resource in context.private.values()
+            context.private._roots.values()
         )
     if result is None:
         context.stage._validate_declared(record)
     else:
         _prepare_result(context, record, result)
-    record.selected_stages = merge_selections(record.selected_stages, context._selected_stages)
+    selected = result._selected_stages if result is not None else None
+    if selected is None:
+        selected = context._selected_stages
+    record.selected_stages = merge_selections(record.selected_stages, selected)
     return recipe._publish(context.catalog, record, graph, requirements)
 
 

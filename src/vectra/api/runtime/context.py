@@ -50,13 +50,17 @@ class RecipeContext:
     def components(self) -> Components:
         """Dependencies of the owning primary, in graph order, keyed by package name."""
         graph = self._graph
+        owner = self._working_primary or graph.loaded_recipe(graph.root_ref)
+        declared = owner.component_results if isinstance(owner, StageRecipe) else {}
         result = {}
         roots = (item.ref for item in graph.dependencies())
         for record in graph.walk(roots, include=lambda item: item.is_primary):
             ref = record.ref
             recipe = graph.loaded_recipe(ref)
             if isinstance(recipe, StageRecipe) and recipe.is_primary:
-                result[ref.package_name] = Dependency(ref, self, recipe.component_type)
+                result[ref.package_name] = Dependency(
+                    ref, self, recipe.component_type, tuple(declared.get(ref.package_name, {}))
+                )
         return Components(self, result)
 
     def _component_requests(self) -> dict[str, ComponentStages]:

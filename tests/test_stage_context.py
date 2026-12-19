@@ -153,6 +153,28 @@ def test_primary_publishes_only_validated_outputs(catalog: Catalog, tmp_path: Pa
         ctx.publish(result)
 
 
+@pytest.mark.conan_remote
+@pytest.mark.parametrize("change", ["created", "removed", "updated"])
+def test_components_lock_cannot_change_during_run(
+    catalog: Catalog, tmp_path: Path, change: str
+) -> None:
+    recipe = locked_recipe(catalog, _recipe(tmp_path, "project", _PROJECT))
+    assert isinstance(recipe, StageRecipe)
+    path = recipe.stage_lockfile
+    if change != "created":
+        recipe.lock_components(catalog)
+    ctx = catalog.context(recipe)
+    result = ctx.run()
+    if change == "removed":
+        path.unlink()
+    elif change == "created":
+        recipe.lock_components(catalog)
+    else:
+        path.write_text(path.read_text() + "# refreshed\n")
+    with pytest.raises(Conflict, match=r"components\.lock changed"):
+        ctx.publish(result)
+
+
 def test_missing_component_cannot_silently_publish_an_identity(
     catalog: Catalog, tmp_path: Path
 ) -> None:

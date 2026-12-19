@@ -18,6 +18,7 @@ from ..records import JSON
 if TYPE_CHECKING:
     from ..._internal.packages.graph import Graph
     from ..._internal.publication.inputs import PackageInput
+    from ..._internal.stages import StagePins
     from ..records import Record, Ref
     from .stage import StageContext
 
@@ -38,6 +39,9 @@ class StageResult:
     external_outputs: frozenset[str] = field(default=frozenset(), kw_only=True)
     _origin: object | None = field(default=None, repr=False, compare=False, kw_only=True)
     _package: type[Package] | None = field(default=None, repr=False, kw_only=True)
+    _selected_stages: Mapping[str, StagePins] | None = field(
+        default=None, repr=False, compare=False, kw_only=True
+    )
 
     def __post_init__(self) -> None:
         if self.external_outputs - self.outputs.keys():
@@ -88,7 +92,9 @@ class Stage(Generic[ResultT_co, ContextT]):
 
     def _load(self, graph: Graph, ref: Ref) -> Package:
         """Read a direct input or component primary under the result's source policy."""
-        if self._with_sources and graph.info(ref).has_source:
+        info = graph.info(ref)
+        self.result.check_schema(info)
+        if self._with_sources and info.has_source:
             record = graph.get((ref,), with_sources=True)[0]
         else:
             record = graph.artifact(ref)

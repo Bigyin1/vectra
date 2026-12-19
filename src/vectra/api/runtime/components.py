@@ -30,7 +30,10 @@ class Dependency:
     ref: Ref
     _context: RecipeContext = field(repr=False)
     _component_type: Component = field(repr=False)
-    _results: dict[str, Package] = field(default_factory=dict, init=False, repr=False)
+    _declared: tuple[Stage, ...] = field(default=(), repr=False)
+    _results: dict[str, tuple[Package, StagePins | None]] = field(
+        default_factory=dict, init=False, repr=False
+    )
 
     @property
     def primary_stage(self) -> Stage:
@@ -53,11 +56,26 @@ class Dependency:
             return None
         return plan.resolve_component(self._context.catalog, name)
 
+    @cached_property
+    def _inherited(self) -> StagePins | None:
+        return self._context._stage_plan.inherited_pins(
+            self._context.catalog, self.ref.package_name
+        )
+
     @property
     def selected_stages(self) -> frozenset[str]:
         """Names selected in this history, without installing result binaries."""
         names = self._pins.stages if self._pins is not None else ()
         return frozenset((self.primary_stage.name, *names))
+
+    def _checked_stage(self, stage: Stage) -> Stage:
+        if not isinstance(stage, Stage):
+            raise InvalidPackage(f"Pass a Stage object for {self.ref}, got {stage!r}")
+        for declared in (self.primary_stage, self.final_stage, *self._declared):
+            if stage.name == declared.name:
+                stage._check_result_type(declared.result)
+                return declared
+        return stage
 
     @overload
     def result(self, stage: Stage[ResultT]) -> ResultT: ...
@@ -67,38 +85,36 @@ class Dependency:
 
     def result(self, stage: Stage | None = None) -> Package:
         """Read the default result or a concrete stage from the same history."""
-        if stage is None:
-            stage = self.final_stage
-        if not isinstance(stage, Stage):
-            raise InvalidPackage(f"Pass a Stage object for {self.ref}, got {stage!r}")
-        for endpoint in (self.primary_stage, self.final_stage):
-            if stage.name == endpoint.name:
-                stage._check_result_type(endpoint.result)
-                stage = endpoint
-                break
+        stage = self.final_stage if stage is None else self._checked_stage(stage)
         if stage.name not in self._results:
             self._results[stage.name] = self._load(stage)
-        package = self._results[stage.name]
+        package, used = self._results[stage.name]
         stage._check_result_type(type(package))
+        if used is not None:
+            name = self.ref.package_name
+            selected = self._context._selected_stages
+            selected[name] = selected[name].merge(used) if name in selected else used
         return package
 
-    def _load(self, stage: Stage) -> Package:
+    def _load(self, stage: Stage) -> tuple[Package, StagePins | None]:
         if stage is self.primary_stage:
-            return stage._load(self._context.graph, self.ref)
-        name = self.ref.package_name
-        pins = self._pins
+            return stage._load(self._context.graph, self.ref), None
+        pins = self._inherited
+        if pins is None or stage.name not in pins.stages:
+            pins = self._pins
         if pins is None or stage.name not in pins.stages:
             available = ", ".join(sorted(self.selected_stages))
             raise InvalidPackage(
                 f"Missing stage {stage.name} for {self.ref}. Selected stages: {available}. "
                 "Check component_results or run stage-lock --update"
             )
-        record = pins.result(self._context.catalog, stage.name, with_sources=stage._with_sources)
-        package = stage._wrap(record)
-        used = pins.consumed(stage.name, record)
-        selected = self._context._selected_stages
-        selected[name] = selected[name].merge(used) if name in selected else used
-        return package
+        record = pins.result(
+            self._context.catalog,
+            stage.name,
+            with_sources=stage._with_sources,
+            check=stage.result.check_schema,
+        )
+        return stage._wrap(record), pins.consumed(stage.name, record)
 
 
 class Components(Mapping[str, Dependency]):

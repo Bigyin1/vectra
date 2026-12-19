@@ -140,9 +140,11 @@ report. A tool reading PnR records the layout and its synthesis history.
 The report stays available in the snapshot. It enters the tool's recorded
 inputs only if the tool reads it or an upstream stage already used it.
 
-Without a snapshot, downstream stages keep inherited results and resolve
-remaining requests against the registry. A conflict with an inherited
-binary stops selection.
+Without a snapshot, a downstream tool can read an inherited result directly.
+For example, if it inherited Synth 2.1, a new PnR based on Synth 2.2 cannot
+prevent it from reading Synth 2.1. Asking for PnR or listing all selected
+stages resolves the remaining requests. A conflict with an inherited
+binary stops that selection.
 
 Changing a local lock has no effect on a published primary. Publish a new
 primary revision and update the consuming Conan locks to propagate changes.

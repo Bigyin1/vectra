@@ -8,13 +8,13 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, overload
 
-from frozendict import frozendict
+from frozendict import deepfreeze, frozendict
 from typing_extensions import Self, TypeVar
 
 from ..._internal.packages.graph import Graph
 from ..._internal.publication.dependencies import upstream_history
 from ..._internal.publication.inputs import PackageInput
-from ..._internal.stages import StagePins
+from ..._internal.stages import StageLock, StagePins
 from ..errors import InvalidPackage
 from ..package import Package
 from ..recipes import StageRecipe
@@ -86,6 +86,7 @@ class StageContext(RecipeContext):
     _inputs: PackageInput | None = field(default=None, repr=False)
     _resolved: Graph | None = field(default=None, repr=False)
     _lock: bytes | None = field(default=None, repr=False)
+    _components_lock: bytes | None = field(default=None, repr=False)
 
     @property
     def is_primary(self) -> bool:
@@ -158,6 +159,9 @@ class StageContext(RecipeContext):
             _inputs=record,
             _resolved=graph,
             _lock=lock,
+            _components_lock=StageLock.read_bytes(recipe.stage_lockfile)
+            if working is not None
+            else None,
             **options,
         )
 
@@ -177,9 +181,20 @@ class StageContext(RecipeContext):
             directory = Path(mkdtemp(prefix=f"{self.stage.name}-", dir=root))
         else:
             directory.mkdir(parents=True, exist_ok=True)
-        result = self.stage._transform(self, directory)
-        self._check_result(result)
-        return replace(result, _origin=self._origin)
+        try:
+            result = self.stage._transform(self, directory)
+            self._check_result(result)
+            return replace(
+                result,
+                outputs=frozendict(result.outputs),
+                metadata=deepfreeze(dict(result.metadata)),
+                external_outputs=frozenset(result.external_outputs),
+                _origin=self._origin,
+                _selected_stages=frozendict(self._selected_stages),
+            )
+        finally:
+            # Cached packages remain available, including after a failed attempt.
+            self._selected_stages.clear()
 
     def _check_result(self, result: StageResult) -> None:
         if result._origin is not None and result._origin is not self._origin:

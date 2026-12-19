@@ -99,7 +99,8 @@ class StageResolver:
                 return matches[0]
         return None
 
-    def _verify(self, lock: StagePins | LockedStages) -> StagePins:
+    def verify(self, lock: StagePins | LockedStages) -> StagePins:
+        """Validate pinned history without looking for any additional results."""
         pins = lock.pins() if isinstance(lock, LockedStages) else lock
         self.root.merge(pins)
         results = self.request.results
@@ -154,7 +155,7 @@ class StageResolver:
         """Check history now. A tool needs only the binaries it actually requests."""
         if lock is None:
             return self._select_missing(self.root)
-        pins = self._verify(lock)
+        pins = self.verify(lock)
         return pins if isinstance(lock, LockedStages) else self._select_missing(pins)
 
     def refresh(self, previous: LockedStages) -> LockedStages:

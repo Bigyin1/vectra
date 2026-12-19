@@ -62,6 +62,12 @@ class StagePlan:
             raise InvalidPackage(f"Declare results for {name} in the primary component_results")
         return self.components[name]
 
+    def inherited_pins(self, catalog: Catalog, name: str) -> StagePins | None:
+        """An inherited result can be read independently unless a snapshot governs the choice."""
+        if name not in self.inherited or name in self._tool_entries:
+            return None
+        return StageResolver(catalog, self.request(name)).verify(self.inherited[name])
+
     def resolve_component(self, catalog: Catalog, name: str) -> StagePins:
         """Resolve only the component requested by a tool."""
         locked = self._tool_entries.get(name)

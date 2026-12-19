@@ -115,9 +115,14 @@ result = ctx.run()
 release = ctx.publish(result)
 ```
 
-A result from `ctx.run()` belongs to that invocation. Publish it through
-the same context, even when another context has the same recipe. A tool
-can also supply a result it prepared itself. Publication never runs a tool.
+Publish the result of `ctx.run()` through the same context. Each run captures
+the dependency results requested during preparation and execution, including
+cache hits. Later diagnostics cannot add inputs to that result. A new attempt
+starts with a fresh record of reads, even after a failure.
+
+A tool may also prepare its own `StageResult` and pass it to `ctx.publish(result)`.
+In that case publication uses the reads currently recorded by the context.
+Publication never runs a tool.
 
 A tool can inspect `ctx` without calling either method. Flow-specific settings
 such as `threads` belong to this invocation. Conan resolves the package options.
@@ -259,6 +264,10 @@ record using `catalog.get(ref, with_sources=True)`.
 absolute paths to retain on shared storage. The payload key `outputs` is
 reserved for the mapping from artifact roles to published names.
 
+`ctx.run()` returns a snapshot with read-only output paths and nested metadata.
+JSON arrays become tuples in memory. Keep the files at these paths unchanged
+until publication.
+
 ## run_stage
 
 Import `run_stage` from `vectra.api.runtime.execution`.
@@ -272,7 +281,8 @@ on the result class.
 
 With `publish=True`, either stage role runs in a temporary directory.
 Vectra validates the outputs and returns a published `Record`. External
-paths must be absolute and outside that directory. A change to `conan.lock`
-during execution stops publication. Use `ctx.run()` followed by
+paths must be absolute and outside that directory. Publication checks
+`conan.lock` against its contents when the context opened. For a primary,
+creating, changing or removing `components.lock` also stops publication. Use `ctx.run()` followed by
 `ctx.publish(result)` when the caller provides configuration or runs
 additional checks between these steps.

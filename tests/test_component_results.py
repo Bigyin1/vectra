@@ -22,7 +22,7 @@ from vectra._internal.stages.resolver import StageResolver
 from vectra._internal.stages.selection import StagePlan
 from vectra.api.errors import CatalogError, Conflict, InvalidPackage, NotFound
 from vectra.api.recipes import StageRecipe
-from vectra.api.records import Ref
+from vectra.api.records import Record, Ref
 from vectra.api.runtime import Package, Stage, StageContext
 from vectra.api.runtime.context import RecipeContext
 from vectra.api.workspace import Workspace
@@ -859,13 +859,8 @@ def _library_owner(env: Sandbox) -> StageRecipe:
 @pytest.mark.parametrize("with_snapshot", [False, True])
 def test_publication_records_only_consumed_results(env: Sandbox, with_snapshot: bool) -> None:
     owner = _library_owner(env)
-    primary = env.catalog.info(Ref("demo.library/1.0"))
-    generated = _stage_recipe(
-        env, "generate", Ref("demo.library.lib.generate/1.0"), upstream={"source": primary.ref}
-    ).publish(env.catalog)
-    report = _stage_recipe(
-        env, "qualify", Ref("demo.library.qa.result/3.0"), upstream={"generate": generated.ref}
-    ).publish(env.catalog)
+    generated = _generate(env, "1.0")
+    report = _qualify(env, generated, "3.0")
     if with_snapshot:
         owner.lock_components(env.catalog)
     context = env.catalog.context(owner, expected=StageContext)
@@ -888,15 +883,110 @@ def test_publication_records_only_consumed_results(env: Sandbox, with_snapshot: 
     }
 
 
+def _generate(env: Sandbox, version: str) -> Record:
+    primary = env.catalog.info(Ref("demo.library/1.0"))
+    return _stage_recipe(
+        env,
+        f"gen-{version}",
+        Ref(f"demo.library.lib.generate/{version}"),
+        upstream={"source": primary.ref},
+    ).publish(env.catalog)
+
+
+def _qualify(env: Sandbox, generated: Record, version: str) -> Record:
+    return _stage_recipe(
+        env,
+        f"qa-{version}",
+        Ref(f"demo.library.qa.result/{version}"),
+        upstream={"generate": generated.ref},
+    ).publish(env.catalog)
+
+
+def test_inherited_result_survives_new_incompatible_branch(env: Sandbox) -> None:
+    _library_owner(env)
+    first = _generate(env, "1.0")
+    _qualify(env, first, "3.0")
+    owner = _generic_recipe(
+        env,
+        "reader",
+        """
+    from tests.test_component_results import QUALIFY
+    requires_packages = ("demo.library/1.0",)
+    component_results = {"demo.library": {QUALIFY: "latest"}}
+""",
+    )
+    context = env.catalog.context(owner)
+    assert context.components["demo.library"].result(GENERATE).ref == first.ref
+    published = context.publish()
+    _qualify(env, _generate(env, "2.0"), "4.0")
+    library = env.new_catalog().context(published.ref).components["demo.library"]
+    assert library.result(GENERATE).ref == first.ref
+    with pytest.raises(Conflict, match="Incompatible selections for generate"):
+        library.result(QUALIFY)
+
+
+def test_stage_run_captures_its_inputs_before_diagnostics(env: Sandbox) -> None:
+    _library_owner(env)
+    _qualify(env, _generate(env, "1.0"), "3.0")
+    owner = _generic_recipe(
+        env,
+        "reader",
+        """
+    from tests.test_component_results import GENERATE, QUALIFY
+    from vectra.api.runtime import Stage, StageContext
+    requires_packages = ("demo.library/1.0",)
+    component_results = {"demo.library": {GENERATE: "1.0", QUALIFY: "latest"}}
+
+    def transform(ctx, directory):
+        from vectra.api.runtime import StageResult
+        from tests.test_component_results import GENERATE, QUALIFY
+        library = ctx.components["demo.library"]
+        if directory.name == "fail":
+            library.result(QUALIFY)
+            raise RuntimeError("failed attempt")
+        library.result(GENERATE)
+        return StageResult({}, {"stats": {"counts": [1]}})
+
+    stage = Stage("primary", IdentityRecipe.stage.result, StageContext, run=transform)
+    component_type = Component(primary=stage)
+""",
+    )
+    ctx = env.catalog.context(owner)
+    with pytest.raises(RuntimeError, match="failed attempt"):
+        ctx.run(env.root / "fail")
+    first = ctx.run()
+    assert first.metadata == {"stats": {"counts": (1,)}}
+    with pytest.raises(TypeError):
+        first.outputs["unexpected"] = env.root  # type: ignore[index]
+    second = ctx.run()
+    ctx.components["demo.library"].result(QUALIFY)
+    for result in (first, second):
+        assert result._selected_stages and set(result._selected_stages["demo.library"].stages) == {
+            "generate"
+        }
+    published = ctx.publish(first)
+    assert set(published._metadata.selected_stages["demo.library"].stages) == {"generate"}
+
+
+def test_wrong_declared_type_is_rejected_before_fetch(env: Sandbox) -> None:
+    owner = _library_owner(env)
+    generated = _generate(env, "1.0")
+
+    class Other(Package):
+        schema_version = "1.0"
+
+    wrong = Stage("generate", Other, StageContext)
+    library = env.new_catalog().context(owner).components["demo.library"]
+    with trace_operations() as trace, pytest.raises(InvalidPackage, match="expected Other"):
+        library.result(wrong)
+    assert trace.package_downloads == 0
+    assert library.result(GENERATE).ref == generated.ref
+
+
 def test_locked_tool_only_requires_the_requested_archive(env: Sandbox) -> None:
     owner = _library_owner(env)
-    primary = env.catalog.info(Ref("demo.library/1.0"))
-    netlist = _stage_recipe(
-        env, "generate", Ref("demo.library.lib.generate/1.0"), upstream={"source": primary.ref}
-    ).publish(env.catalog)
-    report = _stage_recipe(
-        env, "qualify", Ref("demo.library.qa.result/3.0"), upstream={"generate": netlist.ref}
-    ).publish(env.catalog)
+    netlist = _generate(env, "1.0")
+    report = _qualify(env, netlist, "3.0")
     owner.lock_components(env.catalog)
     client = env.catalog._client
     assert client.remote and netlist.binary_ref
