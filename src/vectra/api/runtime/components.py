@@ -6,9 +6,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, TypeVar, cast, overload
 
-from ..._internal.stages.component import stage_key
 from ..errors import InvalidPackage
-from ..package import Package
 from ..records import Record
 from .definition import InputPackage, Stage
 
@@ -29,12 +27,13 @@ class Component:
     ref: Ref
     _context: RecipeContext = field(repr=False)
     _recipe: ComponentRecipe = field(repr=False)
+    _requested: Mapping[str, Stage] = field(repr=False)
     _results: dict[str, InputPackage] = field(default_factory=dict, init=False, repr=False)
 
     @property
     def primary(self) -> Record:
         """Fetch the primary artifacts without requesting a source checkout."""
-        return self._context._graph.artifact(self.ref)
+        return self._context.graph.artifact(self.ref)
 
     @overload
     def result(self, stage: Stage[ResultT]) -> ResultT: ...
@@ -43,52 +42,44 @@ class Component:
     def result(self, stage: str) -> InputPackage: ...
 
     def result(self, stage: Stage | str) -> InputPackage:
-        """Fetch the primary or a selected downstream stage by name."""
-        name = stage_key(stage)
-        producer = self._producer(name)
-        if not isinstance(stage, str):
-            stage._check_result_type(producer.result)
+        """Read a declared result, or supply a typed descriptor for a predecessor."""
+        name = stage if isinstance(stage, str) else stage.name
+        primary: Stage | None = getattr(self._recipe, "primary_stage", None)
+        producer = primary if primary and primary.name == name else self._requested.get(name, stage)
+        if isinstance(producer, str):
+            raise InvalidPackage(
+                f"Unknown stage {name!r} for {self.ref}. Pass a Stage object for a predecessor"
+            )
         if name not in self._results:
             self._results[name] = self._load(producer)
-        return self._results[name]
-
-    def _producer(self, name: str) -> Stage:
-        primary = getattr(self._recipe, "primary_stage", None)
-        if primary is not None and primary.name == name:
-            return self._recipe.primary_stage
-        component = self.ref.package_name
-        request = self._context._stage_plan.request(component)
-        producer = request.definitions.get(name)
-        if producer is None:
-            raise InvalidPackage(f"Unknown stage {name!r} for {component}")
-        return producer
+        package = self._results[name]
+        if isinstance(stage, Stage):
+            stage._check_reader(package)
+        return package
 
     def _load(self, stage: Stage) -> InputPackage:
         if stage is getattr(self._recipe, "primary_stage", None):
-            if issubclass(stage.result, Package):
-                if stage.result.with_sources:
-                    self._context.graph.get((self.ref,), with_sources=True)
-                result: Package = stage.result(self.primary)
-                return result
-            return self.primary
+            primary: InputPackage = stage._load(self._context.graph, self.ref)
+            return primary
         name = self.ref.package_name
         pins = self._context._pins(name)
-        package = stage._wrap(pins.result(self._context.catalog, stage.name))
+        record = pins.result(self._context.catalog, stage.name, with_sources=stage._with_sources)
+        package = stage._wrap(record)
         self._context._selected_stages[name] = pins
         return package
 
     def _match(self, kind: type) -> Stage | None:
         """An explicit downstream request takes precedence over the primary."""
+        matches = [s for s in self._requested.values() if issubclass(s.result, kind)]
+        if len(matches) > 1:
+            raise InvalidPackage(
+                f"Ambiguous {kind.__name__} for {self.ref}: {[s.name for s in matches]}. "
+                f"Use context.components[{self.ref.package_name!r}].result(stage)"
+            )
+        if matches:
+            return matches[0]
         primary: Stage | None = getattr(self._recipe, "primary_stage", None)
-        if primary and not issubclass(primary.result, kind):
-            primary = None
-        if not any(issubclass(s.result, kind) for s in self._recipe.stages):
-            return primary
-        name = self.ref.package_name
-        plan = self._context._stage_plan
-        if primary and name not in plan.components:
-            return primary
-        return plan.request(name).producer(kind, self._context._pins(name), primary)
+        return primary if primary and issubclass(primary.result, kind) else None
 
 
 class Components(Mapping[str, Component]):
@@ -117,7 +108,9 @@ class Components(Mapping[str, Component]):
                 if stage is None:
                     continue
                 matches[component.ref, stage.name] = (component, stage)
-                if issubclass(stage.result, Package) and stage.result.with_sources:
+                if stage._with_sources and stage is getattr(
+                    component._recipe, "primary_stage", None
+                ):
                     sources.append(component.ref)
         if sources:
             self._context.graph.get(tuple(sources), with_sources=True)

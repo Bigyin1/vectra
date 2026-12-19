@@ -8,8 +8,8 @@ the tool code independently of the project's recipe.
 
 ## Define the recipe and tool
 
-Keep stage declarations with the teams that own them. A component recipe
-can import stages from several Python packages. Here a transformation
+Keep stage declarations with the teams that own them. A downstream recipe
+can live in a separate Python package from the primary. Here a transformation
 records the synthesis inputs of a design.
 
 ```python
@@ -51,7 +51,6 @@ ManifestStage = Stage(
 
 class DesignRecipe(RtlRecipe):
     primary_stage = RTL
-    stages = (ManifestStage,)
 
 
 class ManifestRecipe(StageRecipe):
@@ -61,6 +60,8 @@ class ManifestRecipe(StageRecipe):
 
 The project's recipe inherits `ManifestRecipe` and supplies `component` and
 `upstream = {RTL: "1.0"}`. Each declared input needs exactly one supplier.
+Use stage objects as keys. Vectra checks duplicate names within the selected
+inputs and rejects a stage that names itself or reuses the primary's name.
 Vectra checks the selected result classes when loading the recipe. Missing,
 extra or ambiguous providers fail before Conan resolves the dependencies.
 

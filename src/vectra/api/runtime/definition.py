@@ -17,6 +17,8 @@ from ..records import JSON, Record
 from .outputs import StagePackage
 
 if TYPE_CHECKING:
+    from ..._internal.packages.graph import Graph
+    from ..records import Ref
     from .context import RecipeContext
 
 
@@ -51,24 +53,19 @@ class Stage(Generic[ResultT_co]):
         if not self.name or len(set(self.inputs)) != len(self.inputs):
             raise InvalidPackage(f"Duplicate input or empty stage name for {self.name!r}")
 
-    def _check_inputs(self, stages: tuple[Stage, ...], chosen: set[str]) -> dict[str, Stage]:
+    def _check_inputs(self, parents: Mapping[str, Stage]) -> None:
         """Each contract must match exactly one distinct upstream producer."""
-        parents = {s.name: s for s in stages if s is not self and s.name in chosen}
         matched = set()
         for contract in self.inputs:
             matches = [s.name for s in parents.values() if issubclass(s.result, contract)]
             if len(matches) == 1:
                 matched.add(matches[0])
-        if matched != chosen or len(matched) != len(self.inputs):
-            expected = tuple(self._input_choices(stages, kind) for kind in self.inputs)
+        if matched != parents.keys() or len(matched) != len(self.inputs):
+            expected = tuple(kind.__name__ for kind in self.inputs)
             raise InvalidPackage(
-                f"Stage {self.name!r} requires upstream stages {expected}, got {sorted(chosen)}"
+                f"Stage {self.name!r} requires upstream stages providing {expected}, "
+                f"got {sorted(parents)}"
             )
-        return parents
-
-    def _input_choices(self, stages: tuple[Stage, ...], contract: type) -> str:
-        names = (s.name for s in stages if s is not self and issubclass(s.result, contract))
-        return " or ".join(names) or contract.__name__
 
     def _check_result_type(self, actual: type[InputPackage]) -> None:
         """A stage with the same name in another flow can have a different result."""
@@ -76,6 +73,35 @@ class Stage(Generic[ResultT_co]):
             raise InvalidPackage(
                 f"Stage {self.name!r} returns {actual.__name__}, expected {self.result.__name__}"
             )
+
+    def _check_reader(self, package: InputPackage) -> None:
+        self._check_result_type(type(package))
+        if (
+            isinstance(package, Package)
+            and issubclass(self.result, Package)
+            and type(package) is not self.result
+        ):
+            self.result.check_schema(package._record)
+
+    @property
+    def _requires_sources(self) -> bool:
+        return issubclass(self.result, Package) and self.result._source_policy == "required"
+
+    @property
+    def _with_sources(self) -> bool:
+        return issubclass(self.result, Package) and self.result._source_policy != "none"
+
+    def _load(self, graph: Graph, ref: Ref) -> InputPackage:
+        """Read a direct input or component primary under the result's source policy."""
+        if self._with_sources and graph.info(ref).has_source:
+            record = graph.get((ref,), with_sources=True)[0]
+        else:
+            record = graph.artifact(ref)
+        if issubclass(self.result, StagePackage):
+            return self._wrap(record)
+        if not record.is_primary:
+            raise InvalidPackage(f"Expected primary input for {self.name}, got {ref}")
+        return self.result(record) if issubclass(self.result, Package) else record
 
     def _wrap(self, record: Record) -> StagePackage:
         """Check the concrete producer identity before checking its schema."""
@@ -97,5 +123,5 @@ class Stage(Generic[ResultT_co]):
     def _validate_result(self, result: StageResult) -> None:
         if "outputs" in result.metadata:
             raise InvalidPackage("Stage metadata reserves the outputs key")
-        if issubclass(self.result, StagePackage):
-            self.result._validate_outputs(self.name, result.outputs)
+        reader = self.result if issubclass(self.result, Package) else Package
+        reader._validate_outputs(self.name, result.outputs)

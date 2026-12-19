@@ -37,7 +37,8 @@ For example, an FPGA flow can start from the same RTL as an ASIC flow,
 then synthesize for a target device, place and route the design and
 generate a bitstream.
 
-List the available downstream stages in the primary recipe's `stages`.
+Define each branch in its own Python module or package. Adding a stage
+leaves the producing component’s primary recipe unchanged.
 Each stage declares its input contracts. The project selects the providers
 and versions in [`upstream`](api/recipes.md#stagerecipe). Each consuming primary
 lists its requested dependency results in `component_results`. Vectra
@@ -103,7 +104,7 @@ classDiagram
     PackageRecipe : requires_packages
     PackageRecipe : publish()
     ComponentRecipe : component_results
-    ComponentRecipe : stages
+    ComponentRecipe : primary_stage
     RtlModelsRecipe : source_variables_hook()
     StageRecipe --> Stage : definition
     Stage : inputs

@@ -9,6 +9,7 @@ from rich.text import Text
 from rich.tree import Tree
 
 from ..._internal.stages import ComponentStages
+from ..._internal.stages.lock import stage_ref
 from ..._internal.stages.resolver import StageResolver
 from ..._internal.stages.selection import StagePlan
 from ...api.catalog import Catalog
@@ -39,19 +40,23 @@ def _branches(
     *,
     verbose: bool,
 ) -> None:
-    nodes: dict[str, Tree] = {}
     for stage in request.packages:
         for ref, pins, reason in StageResolver(catalog, request).candidates(stage):
             if pins is None and verbose:
                 tree.add(Text(f"{ref}: {reason}"))
             if pins is None:
                 continue
-            parents = reversed(tuple(pins.stages.values()))
-            parent = next((nodes[key] for key in parents if key in nodes), tree)
             binary = pins.stages[stage]
             label = binary if verbose else f"{stage}/{ref.version}"
             mark = " ✓" if selected.get(stage) == binary else ""
-            nodes[binary] = parent.add(Text(label + mark))
+            node = tree.add(Text(label + mark))
+            _history(node, pins.stages, stage, verbose=verbose)
+
+
+def _history(node: Tree, pins: Mapping[str, str], stage: str, *, verbose: bool) -> None:
+    for name, upstream in pins.items():
+        if name != stage:
+            node.add(Text(upstream if verbose else f"{name}/{stage_ref(upstream).version}"))
 
 
 def _component_recipe(_ctx: typer.Context, catalog: Catalog, path: Path) -> ComponentRecipe:

@@ -99,7 +99,9 @@ class StoredRecipe:
             if package.folders.source_folder is None:
                 raise CatalogError(f"Package source directory is unavailable for {self.reference}")
             source = Path(package.folders.source_folder) / "source"
-        binary = package.pref.repr_notime() if self.record._metadata.files else None
+        binary = (
+            package.pref.repr_notime() if self.record._metadata.files or self.record.stage else None
+        )
         return self.record._with_contents(source=source, files=files, binary_ref=binary)
 
     def _installed_files(self, package: NativePackage) -> dict[str, Path]:

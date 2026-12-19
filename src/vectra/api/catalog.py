@@ -41,9 +41,10 @@ class Catalog:
         recipe, _, suffix = ref.partition(":")
         if not suffix:
             return self._package(Ref(ref)).get(with_sources=with_sources)
-        if with_sources:
-            raise InvalidPackage("Use a recipe reference to request sources")
-        stored = self._package(binary_recipe(recipe, suffix)).recipe()
+        package = self._package(binary_recipe(recipe, suffix))
+        stored = package.recipe()
+        if with_sources and stored.has_source:
+            return package.install(stored, with_sources=True, binary=ref)
         if not stored.record._metadata.files:
             require_binary(self._client, ref)
         return stored.fetch_binary(self._client, ref)

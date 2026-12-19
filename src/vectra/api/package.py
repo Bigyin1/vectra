@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, Literal
 
 from .errors import InvalidPackage
 
@@ -13,14 +13,38 @@ if TYPE_CHECKING:
     from .records import JSON, Record, Ref
 
 
+class GitSources:
+    """Expose the Git checkout as a named result field."""
+
+    def __init__(self, *, optional: bool = False) -> None:
+        self.optional = optional
+
+    def __set_name__(self, owner: type[Package], name: str) -> None:
+        owner._source_policy = "optional" if self.optional else "required"
+
+    def __get__(self, instance: Package | None, owner: type[Package]) -> Path | None:
+        if instance is None:
+            return None
+        path = instance._record.source
+        if path is None and not self.optional:
+            raise InvalidPackage(
+                f"Fetch {instance.ref} using with_sources=True to read Git sources"
+            )
+        return path
+
+
 class Package:
-    """A flow's versioned view of a package. Sources are opt-in for bulk queries."""
+    """A versioned consumer view of a package and its declared artifacts."""
 
     schema_version: ClassVar[str]
-    with_sources: ClassVar[bool] = False
+    _source_policy: ClassVar[Literal["none", "optional", "required"]] = "none"
+    required_outputs: ClassVar[frozenset[str]] = frozenset()
+    external_outputs: ClassVar[frozenset[str]] = frozenset()
 
     def __init__(self, record: Record) -> None:
         self.check_schema(record)
+        if self._source_policy == "required" and not record.has_source:
+            raise InvalidPackage(f"Missing Git sources for {record.ref}")
         self._record = record
         self.published_schema_version = record.schema_version
 
@@ -38,6 +62,20 @@ class Package:
                 f"published {published}, {cls.__name__} supports {major}.x"
             )
 
+    @classmethod
+    def _validate_outputs(cls, stage: str, outputs: Mapping[str, Path]) -> None:
+        """Apply the same artifact contract to local and published runs."""
+        missing = cls.required_outputs.difference(outputs)
+        if missing:
+            names = ", ".join(sorted(missing))
+            raise InvalidPackage(f"Stage {stage!r} is missing outputs: {names}")
+        for role, path in outputs.items():
+            if role in cls.external_outputs:
+                if not path.is_absolute():
+                    raise InvalidPackage(f"External output {role!r} requires an absolute path")
+            elif not path.expanduser().is_file():
+                raise InvalidPackage(f"Output {role!r} is not a regular file: {path}")
+
     @property
     def ref(self) -> Ref:
         return self._record.ref
@@ -50,10 +88,6 @@ class Package:
     @property
     def files(self) -> Mapping[str, Path]:
         return self._record.files
-
-    @property
-    def source(self) -> Path | None:
-        return self._record.source
 
     def file(self, name: str) -> Path:
         """Read a required artifact by its published filename."""

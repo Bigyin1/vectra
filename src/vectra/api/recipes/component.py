@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
 from ..._internal.publication.inputs import PackageInput
-from ..._internal.stages.component import stage_key
+from ..._internal.stages.component import stage_map
 from ..errors import InvalidPackage
 from ..records import JSON, Ref
 from .package import PackageRecipe
@@ -21,19 +21,8 @@ if TYPE_CHECKING:
 class ComponentRecipe(PackageRecipe):
     """Primary component that owns the optional lock of its dependencies' stages."""
 
-    component_results: ClassVar[Mapping[str, Mapping[Stage | str, str]]] = {}
+    component_results: ClassVar[Mapping[str, Mapping[Stage, str]]] = {}
     primary_stage: ClassVar[Stage]
-    stages: ClassVar[tuple[Stage, ...]] = ()
-
-    @classmethod
-    def _producers(cls) -> tuple[Stage, ...]:
-        """Return all producers that a project can explicitly reference."""
-        if not hasattr(cls, "primary_stage"):
-            raise InvalidPackage(f"Missing primary_stage on {cls.__name__}")
-        stages = (cls.primary_stage, *cls.stages)
-        if len({s.name for s in stages}) != len(stages):
-            raise InvalidPackage(f"Duplicate stage in {cls.__name__}")
-        return stages
 
     @staticmethod
     def package_name(component: str, stage: str) -> str:
@@ -65,13 +54,16 @@ class ComponentRecipe(PackageRecipe):
     @classmethod
     def _requested_results(cls) -> dict[str, dict[str, str]]:
         """Normalize stage descriptors to the names stored in published metadata."""
+        from ..runtime import StagePackage
+
         result = {}
         for name, stages in cls.component_results.items():
             if not stages:
                 raise InvalidPackage(f"Specify at least one result for {name}")
-            result[name] = {stage_key(key): version for key, version in stages.items()}
-            if len(result[name]) != len(stages):
-                raise InvalidPackage(f"Duplicate result for {name}")
+            definitions = stage_map(stages, f"result for {name}")
+            if any(not issubclass(stage.result, StagePackage) for stage in stages):
+                raise InvalidPackage(f"Expected downstream stages in component_results for {name}")
+            result[name] = {key: stages[stage] for key, stage in definitions.items()}
         return result
 
     @property

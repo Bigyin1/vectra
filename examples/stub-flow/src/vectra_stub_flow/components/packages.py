@@ -36,8 +36,6 @@ class PhysicalLayout(ABC):
 class _PhysicalPackage(Package):
     """Read physical views published in a package or linked from shared storage."""
 
-    with_sources = False
-
     @property
     def liberty(self) -> Path:
         return self._view("lib")

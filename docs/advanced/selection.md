@@ -9,7 +9,6 @@ Use `components.lock` on the consuming primary to reuse the same results across 
 
 ## Request results from a dependency
 
-List the stages a flow provides in `stages` on its primary recipe.
 The **consuming** primary names the results its tools need in `component_results`.
 A dependency used only for its primary package needs no entry.
 
@@ -24,8 +23,8 @@ class SoC(HardMacro.PrimaryRecipe):
     component_results = {"demo-cpu": {HardMacro.PnRWithScan: "latest"}}
 ```
 
-Use a `Stage` object or its name. For example, `{"synth": "2.1"}` requests
-just the synthesis result. `{"pnr": "4.0", "dft-rtl": "latest"}` requests
+Use `Stage` objects as keys. For example, `{HardMacro.Synthesis: "2.1"}` requests
+just synthesis. `{HardMacro.PnR: "4.0", HardMacro.DftInsertion: "latest"}` requests
 two results, even if the layout came directly from RTL without DFT.
 
 With no snapshot or inherited selection, `"latest"` selects the newest
@@ -145,7 +144,7 @@ An invalid snapshot or a conflict with upstream results stops selection.
 
 | Command | Behavior |
 | --- | --- |
-| `stages COMPONENT [--verbose]` | Show published histories, mark selected results and optionally include binary references and rejection reasons. |
+| `stages COMPONENT [--verbose]` | Show versions of requested results and their recorded predecessors. Mark selected versions and optionally show binary references and rejection reasons. |
 | `stage-lock` | Create a snapshot of the primary's dependencies or validate the existing one. |
 | `stage-lock --update` | Fill compatible `null` entries while preserving all existing pins. |
 | `stage-lock --refresh` | Recompute all selections using the current `component_results`. |

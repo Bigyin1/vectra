@@ -12,7 +12,6 @@ from ..rtl.stages import RTL
 class PrimaryRecipe(RtlRecipe):
     component_kind = "hard-macro"
     primary_stage = RTL
-    stages = (DftInsertion, Synthesis, ScanTcl, PnR, PnRWithScan, DftSimulation)
 
 
 class ToolRecipe(StageRecipe):

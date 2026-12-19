@@ -22,10 +22,11 @@ class Vectors(ComponentRecipe):
 ```
 
 - `requires_packages` lists shared requirements.
-- `primary_stage` identifies the stage producing this package. List downstream
-  `Stage` objects in `stages`. Primary-only components need no stage declarations.
+- `primary_stage` identifies the stage producing this package. Each downstream
+  recipe declares its own stage. A primary that exposes a raw record can omit `primary_stage`
+  when there are no downstream recipes.
 - `component_results` maps each dependency name to stages and versions.
-  Use `Stage` objects or names as keys and exact version strings or `"latest"`
+  Use `Stage` objects as keys and exact version strings or `"latest"`
   as values.
   `stage_lockfile` is the path to `components.lock` beside the primary recipe.
 - [`lock_components(catalog)`](stages.md) creates or validates that snapshot without
@@ -36,7 +37,9 @@ class Vectors(ComponentRecipe):
 All recipes inherit this base. Use it directly for standalone resources.
 Map published names to source paths in `artifacts`. List names that refer
 to shared storage in `external_names`. Set `payload` for JSON metadata and
-`track_sources` to record a Git checkout. `lockfile` points to `conan.lock`.
+`track_sources` to record Git coordinates for development on any stage.
+The [typed result](runtime.md#package) controls what a tool receives.
+`lockfile` points to `conan.lock`.
 
 `dependency_packages(catalog)` resolves direct inputs and returns a mapping
 from declared `Ref` to fetched `Record`. For typed access in a tool use
@@ -96,7 +99,7 @@ sets `component_recipe` to the owning component's recipe class and
 | Declaration | Purpose |
 | --- | --- |
 | `component` | Full Conan name of the owning primary |
-| `upstream` | Stage objects or names mapped to exact versions, optionally including recipe revisions |
+| `upstream` | Stage objects mapped to exact versions, optionally including recipe revisions |
 | `requires_packages` | Private packages used by the stage code |
 
 Vectra checks the contracts when loading the project recipe. Each input must

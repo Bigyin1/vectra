@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
+from typing import ClassVar
 
 from vectra._internal.publication.dependencies import upstream_history
 from vectra._internal.stages import StagePins
@@ -34,7 +35,9 @@ class RegistryStage(StageRecipe):
         return self._publish(catalog, record, graph, dependencies)
 
 
-def registry_stage(name: str, primary: str, packages: dict[str, str]) -> type[RegistryStage]:
+def registry_stage(
+    name: str, primary: str, packages: dict[str, str], versions: dict[str, str]
+) -> type[RegistryStage]:
     def make_stage(key: str) -> Stage:
         result = type(
             key, (StagePackage,), {"schema_version": "1.0", "required_outputs": frozenset()}
@@ -43,16 +46,21 @@ def registry_stage(name: str, primary: str, packages: dict[str, str]) -> type[Re
 
     class Owner(ComponentRecipe):
         primary_stage = Stage(primary, Record, RecipeContext)
-        stages = tuple(make_stage(key) for key in packages if key not in (primary, name))
 
         @staticmethod
         def package_name(_component: str, stage: str) -> str:
             return packages[stage]
 
-    parents = tuple(s.result for s in Owner._producers() if s.name in packages)
+    providers = {
+        key: Owner.primary_stage if key == primary else make_stage(key) for key in packages
+    }
+    parents = tuple(stage.result for key, stage in providers.items() if key != name)
 
     class Producer(RegistryStage):
         component_recipe = Owner
+        upstream: ClassVar[Mapping[Stage, str]] = {
+            providers[key]: version for key, version in versions.items()
+        }
         definition = replace(make_stage(name), inputs=parents)
 
     return Producer

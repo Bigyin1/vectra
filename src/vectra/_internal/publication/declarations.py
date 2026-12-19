@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING
 
 from ...api.errors import InvalidPackage
 from ...api.records import Ref
-from ..stages.component import stage_key
 
 if TYPE_CHECKING:
     from ...api.recipes import StageRecipe
@@ -34,7 +33,7 @@ def _inputs(recipe: StageRecipe, result: str) -> dict[str, Ref]:
     inputs = {}
     used = {component, result}
     for provider, value in recipe.upstream.items():
-        key = stage_key(provider)
+        key = provider.name
         package = (
             component if key == primary else recipe.component_recipe.package_name(component, key)
         )

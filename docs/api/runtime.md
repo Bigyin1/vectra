@@ -49,13 +49,13 @@ up to each macro boundary.
 - `cpu.result(HardMacro.RTL)` returns a typed primary with its declared
   source checkout policy.
 - [`cpu.result(HardMacro.Synthesis)`](stages.md#read-a-named-result) returns
-  a `NetlistPackage` from the selected history. The string form
-  `cpu.result("synth")` has the static type `Record | Package`.
-- `ctx.components.all(PackageType, *others)` collects matching primary packages
-  and stage results in component order. No matches give an empty tuple.
-  An unavailable result of a matching component raises an error. For stage
-  packages, Vectra prefers an explicit request and then considers its
-  published predecessors and the primary. Multiple matching producers for one
+  a `NetlistPackage` from the selected history. Pass the stage object for
+  intermediate results. String lookup is limited to the primary and requests
+  declared in `component_results`.
+- `ctx.components.all(PackageType, *others)` considers only explicit requests
+  and primary packages in component order. A matching request takes precedence
+  over the primary. No matches give an empty tuple. An unavailable matching
+  result raises an error. Multiple matching requests for one
   component require a named stage. For example, a tool can request
   `ctx.components.all(PhysicalLayout)` across memories and PnR results.
 
@@ -91,7 +91,9 @@ An unparameterized `Stage` loses that detail.
 
 Vectra looks up the stage by name and checks that its result is an instance
 of the declared type or a subclass. An incompatible stage with the same name
-raises `InvalidPackage`. This check also applies to cached results.
+raises `InvalidPackage`. Explicit stage lookups also check the requested
+reader's schema major, including when a cached result is a subclass.
+Interface queries use the selected producer's own schema.
 
 - [`run_stage(catalog, recipe)`](#run_stage) runs and validates the transformation.
 - `check_input(package)` optionally checks each downstream input when the
@@ -120,10 +122,38 @@ to reuse this graph.
 ## Package
 
 Subclass `vectra.api.runtime.Package` for a typed primary. Declare
-`schema_version` and set `with_sources = True` when the wrapper requires a
-checkout. Use `ref`, `payload`, `files`, `source` and `file(name)` to read the package.
-The [version rules](../advanced/stages.md#version-a-result) also apply to
-downstream results.
+`schema_version`. Use `ref`, `payload`, `files` and `file(name)` to read the
+published result. The [version rules](../advanced/stages.md#version-a-result)
+also apply to downstream results.
+
+## GitSources
+
+Declare a checkout as a field on any primary or downstream result class.
+
+```python
+from vectra.api.runtime import GitSources, StagePackage
+
+
+class Scripts(StagePackage):
+    schema_version = "1.0"
+    sources = GitSources()
+```
+
+Publication records the Git URL and exact commit. No separate recipe flag
+is needed. Consumers read the repository root from `scripts.sources`.
+The Git server must retain that commit. The checkout is fetched when the
+typed result is requested through `upstream` or `components`. Creating
+`components.lock` only reads metadata and checks binary availability.
+
+`GitSources(optional=True)` exposes a checkout when one is tracked and
+returns `None` otherwise. The RTL add-on uses this form for `rtl.source`
+because a project can also supply generated files in its package.
+`rtl.sources(...)` builds the compiler inputs.
+
+Any stage recipe can set `track_sources = True` to record Git coordinates
+for development. This alone adds no field to its result. Developers can
+open the stage with `workspace.open(ref)` or explicitly inspect the raw
+record using `catalog.get(ref, with_sources=True)`.
 
 ## StagePackage
 
@@ -169,7 +199,11 @@ published payload. Typed wrappers expose that mapping as `metadata`.
 
 `run_stage(catalog, recipe, *, publish=False)` selects the recipe's stage
 and returns a `StageResult` in a new directory under `.build`. A shared
-storage output can point elsewhere.
+storage output can point elsewhere. For both primary and downstream
+transformations, local outputs must be regular files. Declare required
+roles in `required_outputs` and absolute shared paths in `external_outputs`
+on the result class. For primary publication, pass external names to
+`recipe.publish` separately.
 
 With `publish=True`, a downstream stage runs in a temporary directory.
 Vectra validates the outputs and returns a published `Record`. External
