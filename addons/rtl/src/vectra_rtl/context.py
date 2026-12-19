@@ -13,14 +13,12 @@ from .packages import RtlPackage
 
 if TYPE_CHECKING:
     from vectra_rtl.recipes import RtlRecipe
-from vectra.api.records import Record
-from vectra.api.runtime import RecipeContext
 from vectra_rtl import BuildContext, RtlTarget, SourceList
 from vectra_rtl.sources import _prepared_sources
 
 
 @dataclass(frozen=True)
-class RtlContext(RecipeContext):
+class RtlContext(StageContext):
     """Inputs available to every tool in a working RTL project."""
 
     primary: RtlRecipe
@@ -52,10 +50,6 @@ class RtlContext(RecipeContext):
         if not inputs.tops:
             raise InvalidPackage(f"Select a testbench top for {self.primary._package_ref}")
         return {name: replace(inputs, tops=(name,)) for name in inputs.tops}
-
-    def publish(self) -> Record:
-        """Publish the primary without running tools."""
-        return self.primary.publish(self.catalog)
 
 
 def primary_sources(

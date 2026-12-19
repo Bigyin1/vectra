@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 def stage_references(recipe: StageRecipe) -> tuple[str, str, dict[str, Ref]]:
     component, stage = recipe.component, recipe.definition.name
-    if not component or stage == recipe.component_recipe.primary_stage.name or not recipe.upstream:
+    if not component or stage == recipe.component_recipe.definition.name or not recipe.upstream:
         raise InvalidPackage("A stage requires a component, a distinct stage and upstream inputs")
     result = recipe.component_recipe.package_name(component, stage)
     if recipe.name is not None and recipe.name != result:
@@ -29,7 +29,7 @@ def stage_references(recipe: StageRecipe) -> tuple[str, str, dict[str, Ref]]:
 
 def _inputs(recipe: StageRecipe, result: str) -> dict[str, Ref]:
     component = recipe.component
-    primary = recipe.component_recipe.primary_stage.name
+    primary = recipe.component_recipe.definition.name
     inputs = {}
     used = {component, result}
     for provider, value in recipe.upstream.items():

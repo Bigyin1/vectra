@@ -64,7 +64,7 @@ REPORT = Stage(
 
 
 class Document(ComponentRecipe):
-    primary_stage: ClassVar[Stage[Record]] = Stage("source", Record, RecipeContext)
+    definition: ClassVar[Stage[Record]] = Stage("source", Record, StageContext)
 
 
 class ReportRecipe(StageRecipe):
@@ -93,7 +93,7 @@ class Recipe(Document):
 class Recipe(ReportRecipe):
     component = "docs"
     requires_packages = ("tools/1.0",)
-    upstream = {Document.primary_stage: "1.0"}
+    upstream = {Document.definition: "1.0"}
 """)
     recipe = locked_recipe(env.catalog, path)
     assert isinstance(recipe, ReportRecipe)
@@ -148,7 +148,7 @@ def _check_stage_inputs(
     assert not trace.commands
     context = catalog.context(recipe, expected=StageContext)
     assert context.primary_ref == release.ref
-    source = assert_type(context.upstream[Document.primary_stage], Record)
+    source = assert_type(context.upstream[Document.definition], Record)
     assert source.ref == release.ref
     assert context.upstream.one(Record) is context.upstream["source"]
     assert tuple(context.private) == ("tools",)
@@ -171,7 +171,8 @@ class Board(ComponentRecipe):
 """)
     recipe = locked_recipe(env.catalog, path)
     assert isinstance(recipe, ComponentRecipe)
-    context = env.catalog.context(recipe)
+    context = assert_type(env.catalog.context(recipe), StageContext)
+    assert context.is_primary and context.definition.result is Record
     assert tuple(context.components) == ("docs",)
     docs = context.components["docs"]
     assert docs.ref.package_name == "docs"
@@ -193,7 +194,7 @@ def _check_new_graph(env: Sandbox, report: Report) -> None:
         patch.setattr(ReportRecipe, "definition", changed)
         assert _read_dependency(env).ref == report.ref
         with pytest.raises(InvalidPackage, match=r"requires upstream stages.*Prepare"):
-            ReportRecipe._bind_inputs({Document.primary_stage: "1.0"})
+            ReportRecipe._bind_inputs({Document.definition: "1.0"})
 
 
 def _check_schema_upgrade(env: Sandbox) -> None:
@@ -209,7 +210,7 @@ class ReportV2(Report):
 class Recipe(ReportRecipe):
     component = "docs"
     version = "2.0"
-    upstream = {Document.primary_stage: "1.0"}
+    upstream = {Document.definition: "1.0"}
     definition = replace(REPORT, result=ReportV2)
 """)
     recipe = locked_recipe(env.catalog, path)
@@ -299,7 +300,7 @@ def _report_record(version: str | None) -> Record:
 def test_upstream_stage_preserves_the_declared_result_type() -> None:
     report = Report(_report_record("1.0"))
     inputs = Upstream({"report": report})
-    assert_type(REPORT, Stage[Report])
+    assert_type(REPORT, Stage[Report, StageContext])
     typed = assert_type(inputs[REPORT], Report)
     assert typed is inputs["report"] is report
     assert inputs[replace(REPORT)] is report
@@ -440,11 +441,11 @@ class SourcePackage(Package):
     schema_version = "1.3"
 
 
-SOURCE = Stage("source", SourcePackage, RecipeContext)
+SOURCE = Stage("source", SourcePackage, StageContext)
 
 
 class TypedDocument(ComponentRecipe):
-    primary_stage = SOURCE
+    definition = SOURCE
 
 
 @pytest.mark.conan_remote
@@ -480,7 +481,7 @@ class Recipe(ComponentRecipe):
         dependency.result(replace(REPORT, name="source"))
 
 
-def test_invalid_primary_result(catalog: Catalog, tmp_path: Path) -> None:
+def test_primary_refuses_upstream_inputs(catalog: Catalog, tmp_path: Path) -> None:
     path = tmp_path / "conanfile.py"
     path.write_text("""from tests.test_stage_runtime import REPORT
 from vectra.api.recipes import ComponentRecipe
@@ -488,11 +489,11 @@ from vectra.api.recipes import ComponentRecipe
 class Recipe(ComponentRecipe):
     name = "docs"
     version = "1.0"
-    primary_stage = REPORT
+    definition = REPORT
 """)
     from vectra.api.errors import CatalogError
 
-    with pytest.raises(CatalogError, match="A primary result cannot be a StagePackage"):
+    with pytest.raises(CatalogError, match="A primary stage cannot have upstream inputs"):
         catalog.read_recipe(path)
 
 
@@ -518,6 +519,8 @@ def test_old_reader_cannot_accept_an_incompatible_subclass() -> None:
     inputs = Upstream({"report": report})
     with pytest.raises(InvalidPackage, match=r"Report supports 1\.x"):
         _ = inputs[REPORT]
+    with pytest.raises(InvalidPackage, match=r"Report supports 1\.x"):
+        inputs.one(Report)
     assert inputs[replace(REPORT, result=ReportV2)] is report
 
 
@@ -532,7 +535,7 @@ def build(ctx, folder):
 class Recipe(TypedDocument):
     name = "document"
     version = "1.0"
-    primary_stage = replace(SOURCE, run=build)
+    definition = replace(SOURCE, run=build)
 """)
     recipe = locked_recipe(catalog, path)
     with pytest.raises(InvalidPackage, match=r"not a regular file.*missing.txt"):
@@ -544,11 +547,11 @@ class GitDocument(SourcePackage):
     sources = GitSources()
 
 
-GIT_SOURCE = Stage("source", GitDocument, RecipeContext)
+GIT_SOURCE = Stage("source", GitDocument, StageContext)
 
 
 class GitRecipe(ComponentRecipe):
-    primary_stage = GIT_SOURCE
+    definition = GIT_SOURCE
 
 
 @pytest.mark.conan_remote
@@ -606,7 +609,10 @@ class Recipe(ComponentRecipe):
     version = "1.0"
     requires_packages = ("docs/1.0",)
 """)
-    docs = client.context(locked_recipe(client, board)).components["docs"]
+    context = client.context(locked_recipe(client, board))
+    docs = context.components["docs"]
+    with pytest.raises(InvalidPackage, match=r"SourcePackage supports 1\.x"):
+        context.components.all(SourcePackage)
     typed = docs.result(GIT_SOURCE)
     assert typed.sources and (typed.sources / "input.txt").read_text() == "original"
     with pytest.raises(InvalidPackage, match=r"SourcePackage supports 1\.x"):
@@ -617,12 +623,12 @@ def test_duplicate_and_invalid_providers() -> None:
     with pytest.raises(InvalidPackage, match="Duplicate stage"):
         ReviewRecipe._bind_inputs({REVIEW: "1.0"})
     with pytest.raises(InvalidPackage, match="Expected a downstream"):
-        ReviewRecipe._bind_inputs({replace(SOURCE, name="stray"): "1.0"})
+        ReviewRecipe._bind_inputs({replace(Document.definition, name="stray"): "1.0"})
     with pytest.raises(InvalidPackage, match="Expected downstream"):
 
         class InvalidOwner(ComponentRecipe):
             component_results: ClassVar[Mapping[str, Mapping[Stage, str]]] = {
-                "docs": {SOURCE: "1.0"}
+                "docs": {Document.definition: "1.0"}
             }
 
         InvalidOwner._requested_results()
@@ -667,7 +673,7 @@ class Recipe(StageRecipe):
     component = "tools"
     component_recipe = Document
     definition = PUBLISHED_SOURCES
-    upstream = {Document.primary_stage: "1.0"}
+    upstream = {Document.definition: "1.0"}
 """,
         },
     )

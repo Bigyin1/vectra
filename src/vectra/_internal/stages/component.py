@@ -48,7 +48,7 @@ class ComponentStages:
         results: Mapping[str, str],
     ) -> Self:
         """Map result names to published packages without reconstructing the producer graph."""
-        primary = getattr(recipe, "primary_stage", None)
+        primary = getattr(recipe, "definition", None)
         if primary and primary.name in results:
             raise InvalidPackage(f"Primary stage {primary.name!r} cannot be a downstream result")
         return cls(

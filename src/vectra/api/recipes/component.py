@@ -10,19 +10,28 @@ from ..._internal.publication.inputs import PackageInput
 from ..._internal.stages.component import stage_map
 from ..errors import InvalidPackage
 from ..records import JSON, Ref
-from .package import PackageRecipe
+from .stage import StageRecipe
 
 if TYPE_CHECKING:
     from ..._internal.packages.graph import Graph
     from ..catalog import Catalog
-    from ..runtime import Stage
+    from ..runtime import Stage, StageContext
 
 
-class ComponentRecipe(PackageRecipe):
+class ComponentRecipe(StageRecipe):
     """Primary component that owns the optional lock of its dependencies' stages."""
 
     component_results: ClassVar[Mapping[str, Mapping[Stage, str]]] = {}
-    primary_stage: ClassVar[Stage]
+
+    def __init_subclass__(cls) -> None:
+        super().__init_subclass__()
+        if "primary_stage" in vars(cls):
+            raise InvalidPackage("Set definition on the component recipe to declare its stage")
+        if not hasattr(cls, "definition"):
+            from ..records import Record
+            from ..runtime import Stage, StageContext
+
+            cls.definition = Stage("identity", Record, StageContext)
 
     @staticmethod
     def package_name(component: str, stage: str) -> str:
@@ -35,33 +44,22 @@ class ComponentRecipe(PackageRecipe):
         return tuple(record.ref for record in graph.dependencies() if record.is_primary)
 
     def _publication_input(self, payload: JSON = None) -> PackageInput:
-        from ..._internal.packages.metadata import result_schema
-        from ..package import Package
-        from ..runtime.outputs import StagePackage
-
         record = super()._publication_input(payload)
         record.primary = True
-        if hasattr(self, "primary_stage") and issubclass(self.primary_stage.result, Package):
-            result = self.primary_stage.result
-            if issubclass(result, StagePackage):
-                raise InvalidPackage("A primary result cannot be a StagePackage")
-            record.schema_version = result_schema(
-                getattr(result, "schema_version", None), result.__name__
-            )
         record.component_results = self._requested_results()
         return record
 
     @classmethod
     def _requested_results(cls) -> dict[str, dict[str, str]]:
         """Normalize stage descriptors to the names stored in published metadata."""
-        from ..runtime import StagePackage
+        from ..package import Package
 
         result = {}
         for name, stages in cls.component_results.items():
             if not stages:
                 raise InvalidPackage(f"Specify at least one result for {name}")
             definitions = stage_map(stages, f"result for {name}")
-            if any(not issubclass(stage.result, StagePackage) for stage in stages):
+            if any(not issubclass(stage.result, Package) for stage in stages):
                 raise InvalidPackage(f"Expected downstream stages in component_results for {name}")
             result[name] = {key: stages[stage] for key, stage in definitions.items()}
         return result
@@ -70,18 +68,22 @@ class ComponentRecipe(PackageRecipe):
     def stage_lockfile(self) -> Path:
         return Path(self.recipe_folder) / "components.lock"
 
-    def _publication_graph(self, catalog: Catalog, record: PackageInput) -> Graph | None:
+    def _publication_graph(
+        self, catalog: Catalog, record: PackageInput, *, context: StageContext | None = None
+    ) -> Graph | None:
         from ..._internal.stages import StageLock
 
         snapshot = StageLock._load_if_present(self.stage_lockfile)
         if not record.component_results and snapshot is None:
+            if context is not None and self._references:
+                return context.graph
             return super()._publication_graph(catalog, record)
-        context = catalog.context(self)
-        plan = context._stage_plan
+        invocation = context or catalog.context(self)
+        plan = invocation._stage_plan
         if snapshot is not None:
             plan.validate_snapshot(catalog, snapshot)
             record.stage_lock = snapshot
-        return context._graph
+        return invocation.graph
 
     def lock_components(
         self,

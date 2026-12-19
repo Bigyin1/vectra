@@ -23,7 +23,7 @@ jobs:
           uv export --frozen --all-packages --no-emit-workspace --no-hashes > .core-test/constraints.txt
           uv pip install --python .core-test/bin/python -c .core-test/constraints.txt dist/vectra-*.whl pytest conan-server dulwich
           .core-test/bin/python -c "from importlib.util import find_spec; assert find_spec('vectra_rtl') is None and find_spec('pyslang') is None"
-          .core-test/bin/python -m pytest -o addopts="" tests/test_stage_runtime.py
+          .core-test/bin/python -m pytest -o addopts="" tests/test_stage_runtime.py tests/test_stage_context.py
   integration:
     runs-on: ubuntu-latest
     timeout-minutes: 15

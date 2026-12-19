@@ -11,7 +11,7 @@ from ..rtl.stages import RTL
 
 class PrimaryRecipe(RtlRecipe):
     component_kind = "hard-macro"
-    primary_stage = RTL
+    definition = RTL
 
 
 class ToolRecipe(StageRecipe):

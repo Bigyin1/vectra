@@ -99,12 +99,13 @@ class Graph:
         if working:
             native.validate_root(ref)
         self._resolved_refs = {ref._logical: ref for ref in self._recipes}
+        self._validate_stage_graph()
+        self._bind_working_stages()
         self._fetched = {
             ref: recipe.installed(native.package(ref), with_sources=True)
             for ref, recipe in self._recipes.items()
             if recipe.is_editable
         }
-        self._validate_stage_graph()
         if not self._fetched:
             return
 
@@ -114,6 +115,19 @@ class Graph:
             for record in self._fetched.values()
         ):
             raise InvalidPackage("Working package sources point into package storage")
+
+    def _bind_working_stages(self) -> None:
+        """Resolve local owners from the upstream edges without inventing published pins."""
+        for recipe in self._recipes.values():
+            record = recipe.record
+            if not recipe.is_editable or record.stage is None:
+                continue
+            owners = {
+                self.info(Ref(value)).primary_ref for value in record._metadata.upstream.values()
+            }
+            if len(owners) != 1 or None in owners:
+                raise InvalidPackage(f"Cannot identify one primary for editable {record.ref}")
+            record._working_primary = owners.pop()
 
     def for_component(self, ref: Ref) -> Graph:
         """Scope lookups to a primary and its Conan inputs, sharing the run's fetched files."""

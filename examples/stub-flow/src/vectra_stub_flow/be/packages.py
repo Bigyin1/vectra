@@ -65,7 +65,7 @@ class BackendResultPackage(StagePackage, PhysicalLayout):
 
 class BackendResultPackageWithScan(BackendResultPackage):
     schema_version = "2.0"
-    required_outputs = BackendResultPackage.required_outputs | {BackendOutput.ATPG_SIMULATION_DATA}
+    required_outputs = frozenset({BackendOutput.ATPG_SIMULATION_DATA})
 
     @property
     def atpg_simulation_data(self) -> Path:
@@ -73,6 +73,6 @@ class BackendResultPackageWithScan(BackendResultPackage):
         return self.file(BackendOutput.ATPG_SIMULATION_DATA)
 
 
-def require_scan(package: StagePackage) -> None:
+def require_scan(package: object) -> None:
     if isinstance(package, NetlistPackage) and not package.requires_scan_tcl:
         raise Conflict(f"{package.ref} has requires_scan_tcl=false. Use pnr without Scan Tcl")

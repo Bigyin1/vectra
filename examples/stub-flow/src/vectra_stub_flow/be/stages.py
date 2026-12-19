@@ -4,7 +4,7 @@ from pathlib import Path
 
 from vectra.api.errors import Conflict
 from vectra.api.records import JSON
-from vectra.api.runtime import Stage, StagePackage, StageResult
+from vectra.api.runtime import Stage, StageResult
 
 from ..common.stage import StubContext
 from ..dft.packages import ScanTclPackage
@@ -45,7 +45,7 @@ class PnRContext(StubContext):
         return self.physical.summary(self.physical.liberty, self.physical.lef, self.physical.gds)
 
 
-def require_plain(package: StagePackage) -> None:
+def require_plain(package: object) -> None:
     if isinstance(package, NetlistPackage) and package.requires_scan_tcl:
         raise Conflict(f"{package.ref} has requires_scan_tcl=true. Use pnr-with-scan")
 

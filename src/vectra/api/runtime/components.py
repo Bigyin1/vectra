@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, TypeVar, cast, overload
 
 from ..errors import InvalidPackage
+from ..package import Package
 from ..records import Record
 from .definition import InputPackage, Stage
 
@@ -44,8 +45,8 @@ class Component:
     def result(self, stage: Stage | str) -> InputPackage:
         """Read a declared result, or supply a typed descriptor for a predecessor."""
         name = stage if isinstance(stage, str) else stage.name
-        primary: Stage | None = getattr(self._recipe, "primary_stage", None)
-        producer = primary if primary and primary.name == name else self._requested.get(name, stage)
+        primary = self._recipe.definition
+        producer = primary if primary.name == name else self._requested.get(name, stage)
         if isinstance(producer, str):
             raise InvalidPackage(
                 f"Unknown stage {name!r} for {self.ref}. Pass a Stage object for a predecessor"
@@ -58,7 +59,7 @@ class Component:
         return package
 
     def _load(self, stage: Stage) -> InputPackage:
-        if stage is getattr(self._recipe, "primary_stage", None):
+        if stage is self._recipe.definition:
             primary: InputPackage = stage._load(self._context.graph, self.ref)
             return primary
         name = self.ref.package_name
@@ -78,8 +79,8 @@ class Component:
             )
         if matches:
             return matches[0]
-        primary: Stage | None = getattr(self._recipe, "primary_stage", None)
-        return primary if primary and issubclass(primary.result, kind) else None
+        primary = self._recipe.definition
+        return primary if issubclass(primary.result, kind) else None
 
 
 class Components(Mapping[str, Component]):
@@ -100,18 +101,24 @@ class Components(Mapping[str, Component]):
 
     def all(self, package_type: type[PackageT], *others: type[PackageT]) -> tuple[PackageT, ...]:
         """Collect in graph order, batching source checkouts and deduplicating concrete results."""
-        matches: dict[tuple[Ref, str], tuple[Component, Stage]] = {}
-        sources = []
-        for component in self.values():
-            for kind in (package_type, *others):
-                stage = component._match(kind)
-                if stage is None:
-                    continue
-                matches[component.ref, stage.name] = (component, stage)
-                if stage._with_sources and stage is getattr(
-                    component._recipe, "primary_stage", None
-                ):
-                    sources.append(component.ref)
+        matches = list(self._matches((package_type, *others)))
+        sources = tuple(
+            item.ref
+            for item, stage, _ in matches
+            if stage._with_sources and stage is item._recipe.definition
+        )
         if sources:
-            self._context.graph.get(tuple(sources), with_sources=True)
-        return tuple(cast(PackageT, item.result(stage)) for item, stage in matches.values())
+            self._context.graph.get(sources, with_sources=True)
+        packages = {}
+        for item, producer, contract in matches:
+            package = item.result(producer)
+            if isinstance(package, Package):
+                package._check_contract(contract)
+            packages[item.ref, producer.name] = cast(PackageT, package)
+        return tuple(packages.values())
+
+    def _matches(self, contracts: tuple[type, ...]) -> Iterator[tuple[Component, Stage, type]]:
+        for item in self.values():
+            for kind in contracts:
+                if stage := item._match(kind):
+                    yield item, stage, kind

@@ -34,13 +34,13 @@ def _library_recipe(directory: Path, fields: str) -> Path:
     path = directory / "conanfile.py"
     path.write_text(
         """from tests.test_packaged_models import Technology
-from vectra.api.runtime import RecipeContext, Stage
+from vectra.api.runtime import StageContext, Stage
 from vectra_rtl.recipes import RtlModelsRecipe
 
 class Recipe(RtlModelsRecipe):
     name = "demo.techlib"
     version = "1.0"
-    primary_stage = Stage("technology", Technology, RecipeContext)
+    definition = Stage("technology", Technology, StageContext)
 """
         + fields
     )
@@ -445,7 +445,7 @@ class Models(RtlRecipe):
     name = "custom-models"
     version = "1.0"
     track_sources = False
-    primary_stage = Stage("rtl", CustomModels, RtlContext)
+    definition = Stage("rtl", CustomModels, RtlContext)
     artifacts = {"rtl/cell.sv": "cell.sv"}
 """)
     (tmp_path / "rtl").mkdir()

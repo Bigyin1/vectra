@@ -11,11 +11,11 @@ from .._internal.packages.graph import Graph as Graph
 from .._internal.packages.lookup import StoredPackage
 from .._internal.packages.references import binary_recipe
 from .errors import InvalidPackage
-from .recipes import ComponentRecipe, PackageRecipe, StageRecipe
+from .recipes import PackageRecipe, StageRecipe
 from .records import Record, Ref
 
 if TYPE_CHECKING:
-    from .runtime import RecipeContext
+    from .runtime import RecipeContext, StageContext
 
 ContextT = TypeVar("ContextT", bound="RecipeContext")
 
@@ -82,6 +82,11 @@ class Catalog:
 
     @overload
     def context(
+        self, recipe: StageRecipe, *, expected: None = None, **options: object
+    ) -> StageContext: ...
+
+    @overload
+    def context(
         self,
         recipe: PackageRecipe | Ref,
         *,
@@ -99,16 +104,13 @@ class Catalog:
         """Open one tool invocation, optionally checking the flow's context type."""
         from .runtime import RecipeContext, StageContext
 
-        if options and not isinstance(recipe, ComponentRecipe):
-            raise InvalidPackage("Context options require a working component recipe")
         if isinstance(recipe, StageRecipe):
             stage = _context_class(recipe, StageContext, expected)
-            return stage._from_recipe(self, recipe)
-        if isinstance(recipe, (ComponentRecipe, Ref)):
-            primary = _context_class(recipe, RecipeContext, expected)
-            if issubclass(primary, StageContext):
-                raise InvalidPackage(f"Invalid primary context {primary.__name__}")
-            return primary(self, recipe, **options)
+            return stage._from_recipe(self, recipe, **options)
+        if isinstance(recipe, Ref):
+            if options:
+                raise InvalidPackage("Context options require a working stage recipe")
+            return _context_class(recipe, RecipeContext, expected)(self, recipe)
         raise InvalidPackage("Expected a component or stage recipe or a primary reference")
 
     def resolve(self, project: PackageRecipe | Ref, *, lockfile: Path | None = None) -> Graph:
@@ -125,7 +127,7 @@ class Catalog:
 
 
 def _context_class(
-    recipe: ComponentRecipe | StageRecipe | Ref,
+    recipe: StageRecipe | Ref,
     base: type[ContextT],
     expected: type[RecipeContext] | None,
 ) -> type[ContextT]:
@@ -133,8 +135,6 @@ def _context_class(
     cls: type[RecipeContext] = base
     if isinstance(recipe, StageRecipe):
         cls = recipe.definition.context
-    elif isinstance(recipe, ComponentRecipe) and hasattr(recipe, "primary_stage"):
-        cls = recipe.primary_stage.context
     if not issubclass(cls, base):
         raise InvalidPackage(f"Expected {base.__name__}, got {cls.__name__}")
     if expected is not None and not issubclass(cls, expected):

@@ -11,7 +11,7 @@ from vectra._internal.stages.lock import merge_selections
 from vectra.api.catalog import Catalog
 from vectra.api.recipes import ComponentRecipe, StageRecipe
 from vectra.api.records import JSON, Record, Ref
-from vectra.api.runtime import RecipeContext, Stage, StageContext, StagePackage
+from vectra.api.runtime import Stage, StageContext, StagePackage
 
 
 class RegistryStage(StageRecipe):
@@ -45,15 +45,13 @@ def registry_stage(
         return Stage(key, result, StageContext)
 
     class Owner(ComponentRecipe):
-        primary_stage = Stage(primary, Record, RecipeContext)
+        definition = Stage(primary, Record, StageContext)
 
         @staticmethod
         def package_name(_component: str, stage: str) -> str:
             return packages[stage]
 
-    providers = {
-        key: Owner.primary_stage if key == primary else make_stage(key) for key in packages
-    }
+    providers = {key: Owner.definition if key == primary else make_stage(key) for key in packages}
     parents = tuple(stage.result for key, stage in providers.items() if key != name)
 
     class Producer(RegistryStage):

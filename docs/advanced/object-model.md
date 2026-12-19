@@ -11,14 +11,16 @@ use each other. The diagrams use selected classes from the stub flow.
 
 ## Recipes
 
-The [Vectra recipe hierarchy](../flow-design.md#choose-a-recipe) gives
-the flow separate bases for a component and its stages. The stub flow
+In the [Vectra recipe hierarchy](../flow-design.md#choose-a-recipe),
+`ComponentRecipe` is a stage recipe with the primary role. The stub flow
 uses `RtlRecipe` for design RTL and compiled memories. A technology library
 uses `RtlModelsRecipe` to contribute models to RTL tools. Its DFT and backend recipes share `ToolRecipe`.
 
 ```mermaid
 classDiagram
     direction LR
+    StageRecipe <|-- ComponentRecipe
+    ComponentRecipe <|-- RtlModelsRecipe
     RtlRecipe <|-- PrimaryRecipe
     RtlModelsRecipe <|-- RtlRecipe
     RtlModelsRecipe <|-- PhysicalComponentRecipe
@@ -42,13 +44,13 @@ declares which inputs the PnR stage accepts. The project selects their versions.
 [`RecipeContext`](../../src/vectra/api/runtime/context.py) provides access to
 other components through the [`components` mapping](../api/runtime.md#recipecontext).
 [`RtlContext`](../../addons/rtl/src/vectra_rtl/context.py) prepares RTL tool inputs.
-[`StageContext`](../../src/vectra/api/runtime/stage.py) also resolves
-earlier stages of the current component.
+[`StageContext`](../../src/vectra/api/runtime/stage.py) runs and publishes either role.
+Downstream stages also resolve earlier results of the current component.
 
 ```mermaid
 classDiagram
     direction TB
-    RecipeContext <|-- RtlContext
+    StageContext <|-- RtlContext
     RecipeContext <|-- StageContext
     StageContext <|-- StubContext
     StubContext <|-- DftInsertionContext
@@ -59,6 +61,8 @@ classDiagram
     RtlContext : testbench_sources()
     StageContext : upstream
     StageContext : private
+    StageContext : is_primary
+    StageContext : run()
     StageContext : publish()
     StubContext : physical
     StubContext : tcl_scripts

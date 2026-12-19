@@ -50,7 +50,7 @@ ManifestStage = Stage(
 
 
 class DesignRecipe(RtlRecipe):
-    primary_stage = RTL
+    definition = RTL
 
 
 class ManifestRecipe(StageRecipe):
@@ -81,15 +81,19 @@ changing synthesis.
 
 ## Generated RTL
 
-A Git-backed primary can expose its sources directly. A primary stage
+A primary uses the same `Stage`, `StageContext` and result types as its successors.
+Inheriting from `ComponentRecipe` marks its role. It owns the component dependencies
+and has no predecessors inside that component. A Git-backed primary can expose
+its sources directly. A primary stage
 can also transform inputs. The [register example](../../examples/stub-flow/src/vectra_stub_flow/rtl/generated.py)
 reads a width and generates SystemVerilog. The project sets
-`primary_stage = GeneratedRTL` and `track_sources = False`, supplies
+`definition = GeneratedRTL` and `track_sources = False`, supplies
 `width.txt` and declares the register in `rtl/sources.yaml`.
 
 ```python
-generated = run_stage(catalog, recipe)
-release = recipe.publish(catalog, files=generated.outputs)
+ctx = catalog.context(recipe, expected=StageContext)
+generated = ctx.run()
+release = ctx.publish(generated)
 ```
 
 Include any handwritten HDL and headers in the supplied files under
@@ -98,7 +102,7 @@ dependencies and publishing prepared files never invoke the generator.
 
 ## Version a result
 
-Each typed primary (`Package`) and downstream result (`StagePackage`) declares its own `schema_version` as a quoted `"major.minor"`
+Every typed result (`Package` or `StagePackage`) declares its own `schema_version` as a quoted `"major.minor"`
 string. Conan versions identify releases. Several releases can share a format.
 
 - Increment the minor version when adding an optional field or artifact.
@@ -190,7 +194,7 @@ it and publish the prepared result through that same context.
 
 ```python
 ctx = catalog.context(recipe, expected=StageContext)
-result = write_manifest(ctx, directory)
+result = ctx.run(directory)
 release = ctx.publish(result)
 ```
 

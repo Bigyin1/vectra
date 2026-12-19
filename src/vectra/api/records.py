@@ -32,6 +32,7 @@ class Record:
     _source: Path | None = field(default=None, compare=False)
     _binary_ref: str | None = field(default=None, compare=False)
     _is_editable: bool = field(default=False, compare=False)
+    _working_primary: Ref | None = field(default=None, compare=False)
 
     def __init__(  # noqa: PLR0913 - Public record constructor.
         self,
@@ -97,6 +98,8 @@ class Record:
     @property
     def primary_ref(self) -> Ref | None:
         """Primary package reference, with an exact revision for a published result."""
+        if self._working_primary is not None:
+            return self._working_primary
         if self._metadata.primary_ref is not None:
             return Ref(self._metadata.primary_ref)
         return self.ref if self.is_primary else None

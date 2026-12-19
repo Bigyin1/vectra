@@ -22,22 +22,27 @@ class StagePackage(Package):
         result_schema(getattr(cls, "schema_version", None), cls.__name__)
 
     def __init__(self, record: Record) -> None:
-        if record.stage is None:
+        if record.stage is None and not record.is_primary:
             raise InvalidPackage(f"{record.ref} is not a stage result")
         super().__init__(record)
         self.stage = record.stage
-        primary = record.primary_ref
-        if primary is None:
+        if record.primary_ref is None:
             raise InvalidPackage(f"{record.ref} is missing the primary reference")
-        self.primary_ref = primary
         payload = record.payload
+        if payload is None and (record.is_editable or record.is_primary):
+            payload = {}
         if not isinstance(payload, Mapping):
             raise InvalidPackage(f"{record.ref} has invalid result metadata")
-        outputs = payload.get("outputs", {})
+        self.metadata = payload
+        self._outputs = self._output_names(record)
+
+    def _output_names(self, record: Record) -> Mapping[str, object]:
+        if "outputs" not in self.metadata and (record.is_editable or record.is_primary):
+            return {name: name for name in record.file_names}
+        outputs = self.metadata.get("outputs", {})
         if not isinstance(outputs, Mapping):
             raise InvalidPackage(f"{record.ref} has invalid output metadata")
-        self._outputs = outputs
-        self.metadata = payload
+        return outputs
 
     def has_output(self, kind: str) -> bool:
         """Check the published role and file name without accessing storage."""

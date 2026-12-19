@@ -627,7 +627,7 @@ from vectra.api.runtime import Stage
 class Recipe(RtlRecipe):
     name = "cpu"
     version = "1.0"
-    primary_stage = Stage("rtl", RtlPackage, CustomRtlContext)
+    definition = Stage("rtl", RtlPackage, CustomRtlContext)
 """)
     recipe = catalog.read_recipe(path)
     options = BuildContext(vendor="example")
@@ -639,6 +639,6 @@ class Recipe(RtlRecipe):
         assert context.build_context is options
         assert context.config is config
         assert isinstance(catalog.context(recipe), CustomRtlContext)
-        with pytest.raises(InvalidPackage, match="working component recipe"):
+        with pytest.raises(InvalidPackage, match="working stage recipe"):
             catalog.context(Ref("cpu/1.0"), build_context=options)
     assert not trace.commands

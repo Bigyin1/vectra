@@ -22,9 +22,10 @@ class Vectors(ComponentRecipe):
 ```
 
 - `requires_packages` lists shared requirements.
-- `primary_stage` identifies the stage producing this package. Each downstream
-  recipe declares its own stage. A primary that exposes a raw record can omit `primary_stage`
-  when there are no downstream recipes.
+- `ComponentRecipe` extends `StageRecipe` and marks the primary role. Set
+  `definition` to a `Stage` for either role. Omitting it on a primary gives
+  `Stage("identity", Record, StageContext)`. Use `ctx.publish()` to publish
+  its declared artifacts directly. It has no transformation to run.
 - `component_results` maps each dependency name to stages and versions.
   Use `Stage` objects as keys and exact version strings or `"latest"`
   as values.
@@ -61,7 +62,7 @@ def publish_vectors(catalog: Catalog, recipe: PackageRecipe, path: Path) -> Reco
 publishes prepared outputs and returns a `Record`. Omit `files` to use the
 recipe's artifacts. For supplied files, pass external names explicitly and
 use absolute paths on shared storage. This operation is for a primary or
-standalone package. For downstream stages use [StageContext.publish](runtime.md#stagecontext)
+standalone package. For transformed results of either role use [StageContext.publish](runtime.md#stagecontext)
 or [run_stage](runtime.md#run_stage). The context records the exact inputs used.
 
 ## RtlModelsRecipe
@@ -76,7 +77,7 @@ and keep `sources.yaml` alongside the recipe. A technology library is
 ## RtlRecipe
 
 Import `RtlRecipe` from `vectra_rtl.recipes`. It supplies a default
-`Stage("rtl", RtlPackage, RtlContext)`. Override `primary_stage` to use a
+`Stage("rtl", RtlPackage, RtlContext)`. Override `definition` to use a
 specialized result type or context.
 
 This primary tracks Git sources by default. Its RTL-specific `component_kind`

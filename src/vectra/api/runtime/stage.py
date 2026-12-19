@@ -16,11 +16,11 @@ from ..._internal.publication.dependencies import upstream_history
 from ..._internal.publication.inputs import PackageInput
 from ..._internal.stages import StagePins
 from ..errors import InvalidPackage
-from ..recipes import StageRecipe
+from ..package import Package
+from ..recipes import ComponentRecipe, StageRecipe
 from ..records import JSON, Record, Ref
 from .context import RecipeContext
 from .definition import InputPackage, Stage
-from .outputs import StagePackage
 
 if TYPE_CHECKING:
     from ..catalog import Catalog
@@ -54,65 +54,119 @@ class Upstream(frozendict[str, InputPackage]):
             raise InvalidPackage(
                 f"Expected one upstream {package_type.__name__}, found {len(matches)}"
             )
-        return matches[0]
+        package = matches[0]
+        if isinstance(package, Package):
+            package._check_contract(package_type)
+        return package
 
 
-@dataclass(frozen=True)
-class _StageRun:
-    """The recipe, graph and verified metadata captured before invoking a tool."""
+@dataclass(frozen=True, kw_only=True)
+class StageContext(RecipeContext):
+    """Inputs and execution of one working stage, including a component's primary."""
 
     recipe: StageRecipe
-    graph: Graph
-    record: PackageInput
-    lock: bytes | None
+    definition: Stage
+    upstream: Upstream = field(default_factory=Upstream)
+    _inputs: PackageInput | None = field(default=None, repr=False)
+    _resolved: Graph | None = field(default=None, repr=False)
+    _lock: bytes | None = field(default=None, repr=False)
 
+    @property
+    def is_primary(self) -> bool:
+        return isinstance(self.recipe, ComponentRecipe)
 
-@dataclass(frozen=True)
-class StageContext(RecipeContext):
-    """Run a tool using the input and result types declared by its recipe."""
-
-    definition: Stage = field(kw_only=True)
-    primary: Ref
-    upstream: Upstream
-    private: Mapping[str, Record]
-    lockfile: Path
-    _run: _StageRun | None = field(default=None, kw_only=True, repr=False, compare=False)
-
-    @cached_property
-    def _graph(self) -> Graph:
-        if self._run is None:
-            return self.catalog.resolve(self.primary_ref, lockfile=self.lockfile)
-        return self._run.graph.for_component(self.primary_ref)
+    @property
+    def ref(self) -> Ref:
+        """Coordinates of the result being produced."""
+        return self.recipe._package_ref
 
     @property
     def primary_ref(self) -> Ref:
-        return self.primary
+        return self.primary if isinstance(self.primary, Ref) else self.primary._package_ref
 
-    @classmethod
-    def _from_recipe(cls, catalog: Catalog, recipe: StageRecipe) -> Self:
-        """Resolve the declared upstream and private dependencies once, without running a tool."""
-        lock = recipe.lockfile.read_bytes() if recipe.lockfile.is_file() else None
-        graph = recipe._resolve(catalog)
-        record = upstream_history(recipe._publication_input(), graph)
-        upstream = {stage.name: _load(recipe, graph, stage) for stage in recipe.upstream}
-        roots = {
-            package.primary_ref if isinstance(package, StagePackage) else package.ref
-            for package in upstream.values()
-        }
-        if len(roots) != 1:
-            raise InvalidPackage("Stage inputs must share one primary release")
-        private = (graph.artifact(Ref(value)) for value in recipe.requires_packages)
-        return cls(
-            catalog,
-            roots.pop(),
-            Upstream(upstream),
-            frozendict((item.ref.package_name, item) for item in private),
-            recipe.lockfile,
-            definition=recipe.definition,
-            _run=_StageRun(recipe, graph, record, lock),
+    @property
+    def recipe_dir(self) -> Path:
+        return Path(self.recipe.recipe_folder)
+
+    @property
+    def lockfile(self) -> Path:
+        return self.recipe.lockfile
+
+    @cached_property
+    def private(self) -> Mapping[str, Record]:
+        """Own requirements, excluding component dependencies of the primary."""
+        if not self.recipe.requires_packages:
+            return frozendict()
+        graph = self._resolved or self.graph
+        refs = (Ref(value) for value in self.recipe.requires_packages)
+        return frozendict(
+            (ref.package_name, graph.artifact(ref))
+            for ref in refs
+            if not self.is_primary or not graph.info(ref).is_primary
         )
 
-    def publish(self, result: StageResult) -> Record:
+    @cached_property
+    def options(self) -> Mapping[str, str]:
+        """Resolved Conan options of this stage, including profile overrides."""
+        graph = self._resolved or self.graph
+        return frozendict(graph.options(self.ref))
+
+    @cached_property
+    def _graph(self) -> Graph:
+        if self._resolved is None:
+            return self.catalog.resolve(self.recipe)
+        return self._resolved.for_component(self.primary_ref)
+
+    @classmethod
+    def _from_recipe(cls, catalog: Catalog, recipe: StageRecipe, **options: object) -> Self:
+        """Capture a working invocation without running a transformation."""
+        lock = recipe.lockfile.read_bytes() if recipe.lockfile.is_file() else None
+        if isinstance(recipe, ComponentRecipe):
+            return cls(
+                catalog,
+                recipe,
+                recipe=recipe,
+                definition=recipe.definition,
+                upstream=Upstream(),
+                _inputs=None,
+                _resolved=None,
+                _lock=lock,
+                **options,
+            )
+        graph = recipe._resolve(catalog)
+        record = upstream_history(recipe._publication_input(), graph)
+        upstream = Upstream({stage.name: _load(recipe, graph, stage) for stage in recipe.upstream})
+        roots = {item.primary_ref for item in upstream.values()}
+        primary = next(iter(roots), None)
+        if primary is None or len(roots) != 1:
+            raise InvalidPackage("Stage inputs must share one primary release")
+        return cls(
+            catalog,
+            primary,
+            recipe=recipe,
+            upstream=upstream,
+            definition=recipe.definition,
+            _inputs=record,
+            _resolved=graph,
+            _lock=lock,
+            **options,
+        )
+
+    def run(self, directory: Path | None = None) -> StageResult:
+        """Run once with these inputs and validate the prepared result."""
+        from tempfile import mkdtemp
+
+        if directory is None:
+            root = self.recipe_dir / ".build"
+            root.mkdir(parents=True, exist_ok=True)
+            directory = Path(mkdtemp(prefix=f"{self.definition.name}-", dir=root))
+        else:
+            directory.mkdir(parents=True, exist_ok=True)
+        result = self.definition._transform(self, directory)
+        self.definition._validate_result(result)
+        return result
+
+    def publish(self, result: StageResult | None = None) -> Record:
         """Publish prepared files against the inputs resolved for this context."""
         from .execution import _publish_stage
 
@@ -120,7 +174,7 @@ class StageContext(RecipeContext):
 
     @property
     def _inherited_stages(self) -> Mapping[str, StagePins]:
-        return self._run.record.selected_stages if self._run else {}
+        return self._inputs.selected_stages if self._inputs else {}
 
     def input_metadata(self) -> dict[str, JSON]:
         """Optional flow-specific information for inspecting inputs without running the stage."""
@@ -129,10 +183,10 @@ class StageContext(RecipeContext):
 
 def _load(recipe: StageRecipe, graph: Graph, stage: Stage) -> InputPackage:
     ref = recipe.upstream_refs[stage.name]
-    primary = recipe.component_recipe.primary_stage
+    primary = recipe.component_recipe.definition
     producer = primary if stage.name == primary.name else stage
     package: InputPackage = producer._load(graph, ref)
     stage._check_reader(package)
-    if isinstance(package, StagePackage) and recipe.definition.check_input:
+    if recipe.definition.check_input:
         recipe.definition.check_input(package)
     return package

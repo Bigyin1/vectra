@@ -6,7 +6,7 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Generic, TypeAlias
+from typing import TYPE_CHECKING, Any, Generic, TypeAlias
 
 from typing_extensions import TypeVar
 
@@ -14,16 +14,20 @@ from ... import timed
 from ..errors import InvalidPackage
 from ..package import Package
 from ..records import JSON, Record
-from .outputs import StagePackage
 
 if TYPE_CHECKING:
     from ..._internal.packages.graph import Graph
+    from ..._internal.publication.inputs import PackageInput
     from ..records import Ref
-    from .context import RecipeContext
+    from .stage import StageContext
 
 
 InputPackage: TypeAlias = Record | Package
 ResultT_co = TypeVar("ResultT_co", bound=InputPackage, default=InputPackage, covariant=True)
+
+
+# Lookup by result type erases the invocation context of a producer.
+ContextT = TypeVar("ContextT", bound="StageContext", default=Any)
 
 
 @dataclass(frozen=True)
@@ -39,17 +43,21 @@ class StageResult:
 
 
 @dataclass(frozen=True, eq=False)
-class Stage(Generic[ResultT_co]):
+class Stage(Generic[ResultT_co, ContextT]):
     """A named producer. Input types describe contracts, independent of versions."""
 
     name: str
     result: type[ResultT_co]
-    context: type[RecipeContext]
+    context: type[ContextT]
     inputs: tuple[type, ...] = ()
-    run: Callable[..., StageResult] | None = None
-    check_input: Callable[[StagePackage], None] | None = None
+    run: Callable[[ContextT, Path], StageResult] | None = None
+    check_input: Callable[[InputPackage], None] | None = None
 
     def __post_init__(self) -> None:
+        from .stage import StageContext
+
+        if not issubclass(self.context, StageContext):
+            raise InvalidPackage(f"Stage {self.name!r} requires a StageContext subclass")
         if not self.name or len(set(self.inputs)) != len(self.inputs):
             raise InvalidPackage(f"Duplicate input or empty stage name for {self.name!r}")
 
@@ -76,12 +84,8 @@ class Stage(Generic[ResultT_co]):
 
     def _check_reader(self, package: InputPackage) -> None:
         self._check_result_type(type(package))
-        if (
-            isinstance(package, Package)
-            and issubclass(self.result, Package)
-            and type(package) is not self.result
-        ):
-            self.result.check_schema(package._record)
+        if isinstance(package, Package):
+            package._check_contract(self.result)
 
     @property
     def _requires_sources(self) -> bool:
@@ -97,31 +101,46 @@ class Stage(Generic[ResultT_co]):
             record = graph.get((ref,), with_sources=True)[0]
         else:
             record = graph.artifact(ref)
-        if issubclass(self.result, StagePackage):
+        if record.stage is not None:
             return self._wrap(record)
         if not record.is_primary:
             raise InvalidPackage(f"Expected primary input for {self.name}, got {ref}")
         return self.result(record) if issubclass(self.result, Package) else record
 
-    def _wrap(self, record: Record) -> StagePackage:
+    def _wrap(self, record: Record) -> Package:
         """Check the concrete producer identity before checking its schema."""
-        if record.stage != self.name or not issubclass(self.result, StagePackage):
+        if record.stage != self.name or not issubclass(self.result, Package):
             raise InvalidPackage(f"{record.ref} is not a result of stage {self.name!r}")
         return self.result(record)
 
-    def _transform(self, context: RecipeContext, directory: Path) -> StageResult:
+    def _transform(self, context: ContextT, directory: Path) -> StageResult:
         """Run the transformation in its declared context."""
-        from .stage import StageContext
-
-        if isinstance(context, StageContext) and context.definition is not self:
+        if context.definition is not self:
             raise InvalidPackage(f"Expected context for {self.name}, got {context.definition.name}")
         if self.run is None or not isinstance(context, self.context):
             raise InvalidPackage(f"Cannot execute {self.name} with {type(context).__name__}")
         with timed(f"Running {self.name} in {directory}", logger=logging.getLogger(__name__)):
             return self.run(context, directory)
 
+    def _validate_declared(self, record: PackageInput) -> None:
+        """Publish the files declared in the recipe with their original names."""
+        from .outputs import StagePackage
+
+        reader = self.result
+        if not issubclass(reader, Package):
+            return
+        record.external_names |= reader.external_outputs.intersection(record.files)
+        reader._validate_outputs(self.name, record.files, external=record.external_names)
+        reader._validate_metadata(self.name, record.payload)
+        if issubclass(reader, StagePackage):
+            if record.payload is not None and not isinstance(record.payload, Mapping):
+                raise InvalidPackage(f"Stage {self.name!r} requires an object payload")
+            roles = {name: name for name in record.files}
+            record.payload = {**(record.payload or {}), "outputs": roles}
+
     def _validate_result(self, result: StageResult) -> None:
         if "outputs" in result.metadata:
             raise InvalidPackage("Stage metadata reserves the outputs key")
         reader = self.result if issubclass(self.result, Package) else Package
         reader._validate_outputs(self.name, result.outputs)
+        reader._validate_metadata(self.name, result.metadata)

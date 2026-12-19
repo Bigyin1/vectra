@@ -28,14 +28,13 @@ The recipe directory needs a matching `conan.lock`.
 from pathlib import Path
 
 from vectra.api.catalog import Catalog
-from vectra.api.records import Record
-from vectra.api.runtime import StageResult, run_stage
+from vectra.api.runtime import StageContext, StageResult
 
 
-def run_local(path: Path) -> StageResult | Record:
+def run_local(path: Path) -> StageResult:
     catalog = Catalog()
     recipe = catalog.read_recipe(path)
-    return run_stage(catalog, recipe)
+    return catalog.context(recipe, expected=StageContext).run()
 ```
 
 For the transformation, see the [complete stage example](../advanced/stages.md#define-the-recipe-and-tool).

@@ -91,20 +91,19 @@ gets the netlist that produced a specific layout.
 ## Choose a recipe
 
 In this class diagram the hollow triangle points to the base class.
-`ComponentRecipe` and `StageRecipe` are siblings. An RTL primary specializes
-`ComponentRecipe`.
+`ComponentRecipe` specializes `StageRecipe` for the primary role.
+Both use `definition` to bind a stage to the project.
 
 ```mermaid
 classDiagram
     direction TB
-    PackageRecipe <|-- ComponentRecipe
+    StageRecipe <|-- ComponentRecipe
     PackageRecipe <|-- StageRecipe
     ComponentRecipe <|-- RtlModelsRecipe
     RtlModelsRecipe <|-- RtlRecipe
     PackageRecipe : requires_packages
     PackageRecipe : publish()
     ComponentRecipe : component_results
-    ComponentRecipe : primary_stage
     RtlModelsRecipe : source_variables_hook()
     StageRecipe --> Stage : definition
     Stage : inputs

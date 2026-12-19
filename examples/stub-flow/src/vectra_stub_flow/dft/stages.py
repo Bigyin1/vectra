@@ -6,8 +6,8 @@ from pathlib import Path
 from vectra_rtl import SourceList
 
 from vectra.api.errors import InvalidPackage
-from vectra.api.records import JSON
-from vectra.api.runtime import Stage, StagePackage, StageResult
+from vectra.api.records import JSON, Record
+from vectra.api.runtime import Package, Stage, StagePackage, StageResult
 
 from ..be.packages import BackendOutput, BackendResultPackageWithScan, NetlistPackage, require_scan
 from ..common.stage import StubContext
@@ -47,8 +47,10 @@ def generate_scan_tcl(ctx: StubContext, directory: Path) -> StageResult:
     )
 
 
-def require_atpg(package: StagePackage) -> None:
-    if not package.has_output(BackendOutput.ATPG_SIMULATION_DATA):
+def require_atpg(package: Record | Package) -> None:
+    if not isinstance(package, StagePackage) or not package.has_output(
+        BackendOutput.ATPG_SIMULATION_DATA
+    ):
         raise InvalidPackage(f"{package.ref} lacks ATPG simulation data")
 
 

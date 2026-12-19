@@ -29,10 +29,16 @@ def pin_dependencies(
     if record.upstream and record.lineage is None:
         raise InvalidPackage("A published stage needs a verified upstream history")
     if record.selected_stages:
-        if record.primary_ref is None:
-            raise InvalidPackage("Only downstream stages can report consumed stage results")
-        _check_selections(graph, record.primary_ref, record.selected_stages)
+        _check_selections(graph, _owner(record, graph), record.selected_stages)
     return resolved
+
+
+def _owner(record: PackageInput, graph: Graph) -> PackageInput | Record:
+    if record.primary:
+        return record
+    if record.primary_ref is None:
+        raise InvalidPackage("Only stages can report consumed stage results")
+    return graph.info(record.primary_ref)
 
 
 def upstream_history(record: PackageInput, graph: Graph) -> PackageInput:
@@ -50,7 +56,7 @@ def upstream_history(record: PackageInput, graph: Graph) -> PackageInput:
         if parent.ref != primary:
             pins = pins.merge(_history(parent, name, graph))
     if selections:
-        _check_selections(graph, primary, selections)
+        _check_selections(graph, graph.info(primary), selections)
     return replace(record, primary_ref=primary, lineage=pins, selected_stages=selections)
 
 
@@ -64,8 +70,10 @@ def _common_primary(upstream: Iterable[Record]) -> Ref:
     return primary
 
 
-def _check_selections(graph: Graph, primary: Ref, selections: Mapping[str, StagePins]) -> None:
-    owner = graph.info(primary)
+def _check_selections(
+    graph: Graph, owner: Record | PackageInput, selections: Mapping[str, StagePins]
+) -> None:
+    snapshot = owner.stage_lock if isinstance(owner, PackageInput) else owner._metadata.stage_lock
     for name, selected in selections.items():
         ref = Ref(selected.primary)
         if (
@@ -75,8 +83,8 @@ def _check_selections(graph: Graph, primary: Ref, selections: Mapping[str, Stage
             raise InvalidPackage(
                 f"Selected implementation for {name} disagrees with the Conan graph"
             )
-        if owner._metadata.stage_lock is not None:
-            locked = owner._metadata.stage_lock.components.get(name)
+        if snapshot is not None:
+            locked = snapshot.components.get(name)
             if locked is None or locked.pins().merge(selected) != locked.pins():
                 raise Conflict(f"Stage selection for {name} conflicts with components.lock")
         selected.check_versions(owner.component_results.get(name, {}))

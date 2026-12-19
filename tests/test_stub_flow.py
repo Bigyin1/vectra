@@ -1253,21 +1253,22 @@ def test_scan_tcl_stage_runs_with_typed_netlist_input(tmp_path: Path) -> None:
     )._with_contents(files={netlist.name: netlist})
     from vectra.api.runtime.stage import Upstream
 
+    catalog = Catalog(configured_home(tmp_path / "conan"))
     context = stage.context(
-        Catalog(configured_home(tmp_path / "conan")),
+        catalog,
         rtl,
-        Upstream({"synth": backend.NetlistPackage(record)}),
-        {},
-        tmp_path / "conan.lock",
+        upstream=Upstream({"synth": backend.NetlistPackage(record)}),
+        recipe=catalog.read_recipe(_EXAMPLE / "projects/cpu/dft/scan-tcl/conanfile.py"),
         definition=stage,
     )
     synth = import_module("vectra_stub_flow").HardMacro.Synthesis
     assert context.upstream[synth] is context.upstream.one(backend.NetlistPackage)
     assert context.upstream[synth].netlist == netlist
-    outputs = stage._transform(context, tmp_path).outputs
+    outputs = context.run(tmp_path).outputs
     assert outputs.keys() == {dft.DftOutput.SCAN_TCL}
-    receipt = json.loads(outputs[dft.DftOutput.SCAN_TCL].read_text())
-    assert receipt["tool_inputs"] == {"netlist": netlist.name}
+    assert json.loads(outputs[dft.DftOutput.SCAN_TCL].read_text())["tool_inputs"] == {
+        "netlist": netlist.name
+    }
 
 
 @pytest.mark.usefixtures("stub_clis")
@@ -2093,7 +2094,7 @@ from vectra_stub_flow.rtl.generated import GeneratedRTL
 class Generated(HardMacro.PrimaryRecipe):
     name = "generated-macro"
     version = "1.0"
-    primary_stage = GeneratedRTL
+    definition = GeneratedRTL
     track_sources = False
 """)
     rtl = tmp_path / "rtl"

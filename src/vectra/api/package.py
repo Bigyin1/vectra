@@ -30,6 +30,10 @@ class GitSources:
             raise InvalidPackage(
                 f"Fetch {instance.ref} using with_sources=True to read Git sources"
             )
+        if path is not None and instance._record.is_editable:
+            for directory in (path, *path.parents):
+                if (directory / ".git").exists():
+                    return directory
         return path
 
 
@@ -40,6 +44,43 @@ class Package:
     _source_policy: ClassVar[Literal["none", "optional", "required"]] = "none"
     required_outputs: ClassVar[frozenset[str]] = frozenset()
     external_outputs: ClassVar[frozenset[str]] = frozenset()
+    required_metadata: ClassVar[Mapping[str, type]] = {}
+
+    def __init_subclass__(cls) -> None:
+        super().__init_subclass__()
+        fields: dict[str, type] = {}
+        for base in (*cls.__bases__, cls):
+            if not issubclass(base, Package):
+                continue
+            cls.required_outputs |= base.required_outputs
+            cls.external_outputs |= base.external_outputs
+            for name, kind in base.required_metadata.items():
+                if name == "outputs" or fields.setdefault(name, kind) is not kind:
+                    raise InvalidPackage(f"Invalid metadata declaration for {name!r}")
+        cls.required_metadata = fields
+
+    @classmethod
+    def _validate_metadata(cls, stage: str, metadata: JSON) -> None:
+        for name, kind in cls.required_metadata.items():
+            if not isinstance(metadata, Mapping) or name not in metadata:
+                raise InvalidPackage(f"Stage {stage!r} is missing metadata {name!r}")
+            if type(metadata[name]) is not kind:
+                raise InvalidPackage(f"Stage {stage!r} metadata {name!r} requires {kind.__name__}")
+
+    def _check_contract(self, contract: type) -> None:
+        if (
+            contract is not type(self)
+            and issubclass(contract, Package)
+            and hasattr(contract, "schema_version")
+        ):
+            contract.check_schema(self._record)
+
+    @property
+    def primary_ref(self) -> Ref:
+        primary = self._record.primary_ref
+        if primary is None:
+            raise InvalidPackage(f"{self.ref} is missing the primary reference")
+        return primary
 
     def __init__(self, record: Record) -> None:
         self.check_schema(record)
@@ -63,14 +104,16 @@ class Package:
             )
 
     @classmethod
-    def _validate_outputs(cls, stage: str, outputs: Mapping[str, Path]) -> None:
+    def _validate_outputs(
+        cls, stage: str, outputs: Mapping[str, Path], *, external: frozenset[str] = frozenset()
+    ) -> None:
         """Apply the same artifact contract to local and published runs."""
         missing = cls.required_outputs.difference(outputs)
         if missing:
             names = ", ".join(sorted(missing))
             raise InvalidPackage(f"Stage {stage!r} is missing outputs: {names}")
         for role, path in outputs.items():
-            if role in cls.external_outputs:
+            if role in cls.external_outputs or role in external:
                 if not path.is_absolute():
                     raise InvalidPackage(f"External output {role!r} requires an absolute path")
             elif not path.expanduser().is_file():

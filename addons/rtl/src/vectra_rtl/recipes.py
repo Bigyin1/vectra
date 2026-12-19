@@ -75,9 +75,9 @@ class RtlModelsRecipe(ComponentRecipe):
 
     @classmethod
     def _model_package(cls) -> type[Package]:
-        if not hasattr(cls, "primary_stage") or not issubclass(cls.primary_stage.result, Package):
-            raise InvalidPackage("RTL models require a primary_stage with a typed Package")
-        return cls.primary_stage.result
+        if not issubclass(cls.definition.result, Package):
+            raise InvalidPackage("RTL models require a stage definition with a typed Package")
+        return cls.definition.result
 
     def _package_payload(self, payload: JSON = None) -> dict[str, JSON]:
         self._model_package()
@@ -100,7 +100,7 @@ class RtlRecipe(RtlModelsRecipe):
     track_sources = True
     component_kind = "soft-ip"
 
-    primary_stage = Stage("rtl", RtlPackage, RtlContext)
+    definition = Stage("rtl", RtlPackage, RtlContext)
 
     @staticmethod
     def _component_refs(graph: Graph) -> tuple[Ref, ...]:
@@ -112,7 +112,7 @@ class RtlRecipe(RtlModelsRecipe):
 
     def _package_payload(self, payload: JSON = None) -> dict[str, JSON]:
         fields = super()._package_payload(payload)
-        if self.component_kind == "models" or not issubclass(self.primary_stage.result, RtlPackage):
+        if self.component_kind == "models" or not issubclass(self.definition.result, RtlPackage):
             raise InvalidPackage("Use RtlModelsRecipe for models in a non-RTL package")
         if self.component_kind in MACRO_KINDS:
             fields["rtl"] = {"top": self._release_top()}

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from ..._internal.packages.graph import Graph
 from ..._internal.stages import ComponentStages, StageLock, StagePins
 from ..._internal.stages.component import stage_map
+from ..._internal.stages.lock import merge_selections
 from ..._internal.stages.selection import StagePlan
 from ..errors import InvalidPackage
 from ..recipes import ComponentRecipe
@@ -90,7 +91,8 @@ class RecipeContext:
         snapshot = owner._metadata.stage_lock
         if owner.is_editable and self._primary_recipe is not None:
             snapshot = StageLock._load_if_present(self._primary_recipe.stage_lockfile)
-        return StagePlan(components, inherited=self._inherited_stages, snapshot=snapshot)
+        inherited = merge_selections(owner._metadata.selected_stages, self._inherited_stages)
+        return StagePlan(components, inherited=inherited, snapshot=snapshot)
 
     @cached_property
     def _resolved_stages(self) -> dict[str, StagePins]:

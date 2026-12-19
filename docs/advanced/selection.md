@@ -128,8 +128,9 @@ binary, the command fails and the snapshot stays unchanged.
 
 Publishing embeds `component_results` and the primary's optional snapshot. Downstream
 contexts merge the exact choices inherited through all direct inputs.
-`run_stage` records results requested during execution when publishing,
-including selections made without a primary snapshot.
+Publishing through `ctx.publish(result)` or `run_stage(..., publish=True)`
+records the selections used by the transformation, including those made by
+a generated primary without a snapshot.
 
 Changing a local lock has no effect on a published primary. Publish a new
 primary revision and update the consuming Conan locks to propagate changes.
