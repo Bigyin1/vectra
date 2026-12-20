@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import cast
+from typing import Any
 
 from conan import ConanFile  # type: ignore[import-untyped]
 from conan.errors import ConanException  # type: ignore[import-untyped]
@@ -18,6 +18,7 @@ from .inputs import publication_for, require_publication
 class ConanHooks(ConanFile):  # type: ignore[misc]
     """Expose the working declaration or the immutable snapshot to Conan."""
 
+    requires: Any
     name: str | None
     version: str | None
     conan_data: dict[str, object] | None
@@ -38,20 +39,23 @@ class ConanHooks(ConanFile):  # type: ignore[misc]
                 ref = Ref(str(data["ref"]))
                 self.name, self.version = ref.package_name, ref.version
             return
-        self._prepare_recipe()
         record = self._publication_input()
         self.conan_data = {
             **data,
-            "requires": [str(ref) for ref in self._references],
             "vectra": record._metadata(),
             "files": {name: str(path) for name, path in record.files.items()},
         }
 
     def requirements(self) -> None:
-        """Declare the requirements on the working recipe or published snapshot."""
-        references = cast(list[str], (self.conan_data or {}).get("requires", []))
-        for reference in references:
-            self.requires(reference)
+        """Replay the pinned inputs of exports, or extend a working consumer for tools."""
+        data = self.conan_data or {}
+        if "requires" in data:
+            # Conan constructs self.requires from the class before init(). Exported
+            # recipes replace that declaration with the same edges at exact revisions.
+            self.requires = type(self.requires)(data["requires"])
+        elif self.conf.get("user.vectra:dev", default=False, check_type=bool):
+            for reference in self.dev_requires:
+                self.requires(reference)
 
     def layout(self) -> None:
         """Expose project sources through Conan's editable layout."""
@@ -65,10 +69,6 @@ class ConanHooks(ConanFile):  # type: ignore[misc]
             "requires": list(publication.requirements),
             "vectra": publication.metadata,
         }
-        if publication.record.stage is not None:
-            data["ref"] = str(publication.record.ref)
-        if type(self).options:
-            data["configurable"] = True
         if (source := publication.record.source) is not None:
             git = Git(self, str(source))
             url, commit = git.get_url_and_commit(repository=True)

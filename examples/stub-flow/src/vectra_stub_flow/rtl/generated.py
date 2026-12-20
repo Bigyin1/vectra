@@ -1,4 +1,4 @@
-"""A small primary transformation that emits HDL before publication."""
+"""A small RTL transformation that emits HDL before publication."""
 
 from pathlib import Path
 

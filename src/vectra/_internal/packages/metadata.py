@@ -7,10 +7,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, ConfigDict, JsonValue, StrictBool
+from pydantic import BaseModel, ConfigDict, JsonValue
 
 from ...api.errors import InvalidPackage
-from ..stages import StageLock, StagePins
 from .references import Ref
 
 if TYPE_CHECKING:
@@ -24,16 +23,8 @@ class PackageMetadata(BaseModel):
     payload: JsonValue
     files: tuple[str, ...] = ()
     external_files: Mapping[str, Path] = {}
-    primary: StrictBool = False
-    primary_ref: str | None = None
-    component: str | None = None
     stage: str | None = None
     schema_version: str | None = None
-    upstream: Mapping[str, str] = {}
-    lineage: StagePins | None = None
-    selected_stages: Mapping[str, StagePins] = {}
-    component_results: Mapping[str, Mapping[str, str]] = {}
-    stage_lock: StageLock | None = None
 
     def export(self, *, exclude: set[str] | None = None) -> dict[str, JSON]:
         """Omit empty envelope fields. Nested schemas and the payload keep their defaults."""
@@ -42,15 +33,7 @@ class PackageMetadata(BaseModel):
 
     def validate_for(self, ref: Ref) -> None:
         """Check release identity and path invariants at both sides of the registry."""
-        if self.primary_ref is not None:
-            primary = Ref(self.primary_ref)
-            if primary.revision is None:
-                raise InvalidPackage("A result requires an exact primary package reference")
-            if self.component != primary.package_name:
-                raise InvalidPackage(f"{ref} belongs to {self.component}, got upstream {primary}")
-        if self.stage is not None or self.component is not None:
-            self._validate_stage(ref)
-        elif self.schema_version is not None:
+        if self.stage is not None or self.schema_version is not None:
             result_schema(self.schema_version, ref)
         self._validate_external_files()
 
@@ -61,15 +44,6 @@ class PackageMetadata(BaseModel):
             validate_artifact_name(name, external=True)
             if not path.is_absolute():
                 raise InvalidPackage(f"External artifact {name!r} requires an absolute path")
-
-    def _validate_stage(self, ref: Ref) -> None:
-        if self.primary or not self.stage or not self.component:
-            raise InvalidPackage(f"Expected a stage and its owning component for {ref}")
-        if Ref.from_fields(self.component, ref.version).package_name == ref.package_name:
-            raise InvalidPackage(
-                f"Stage {self.stage} cannot reuse its primary name {self.component}"
-            )
-        result_schema(self.schema_version, ref)
 
 
 def result_schema(value: object, owner: object) -> str:

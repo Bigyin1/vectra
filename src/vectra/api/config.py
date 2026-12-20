@@ -9,7 +9,7 @@ from enum import Enum
 from pathlib import Path
 
 import yaml  # type: ignore[import-untyped]
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import Self
 
 from .._internal.yaml import UniqueKeyLoader as UniqueKeyLoader
@@ -63,12 +63,6 @@ class VectraConfig(BaseModel):
     log_level: LogLevel | None = None
     log_file: Path | None = None
     diagnostics: DiagnosticsOptions = Field(default_factory=DiagnosticsOptions)
-
-    @model_validator(mode="after")
-    def _validate_flow_fields(self) -> Self:
-        if "component_results" in (self.model_extra or {}):
-            raise ValueError("Move component_results to the primary conanfile.py")
-        return self
 
     @classmethod
     def load(cls, path: Path) -> Self:

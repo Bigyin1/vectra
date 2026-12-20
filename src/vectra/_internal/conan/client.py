@@ -8,6 +8,7 @@ from typing import cast
 
 from ...api.errors import CatalogError, NotFound
 from .commands import ConanCommands
+from .lockfile import development_args
 from .types import NativeGraph, declared_requirements
 
 
@@ -48,6 +49,7 @@ class ConanClient(ConanCommands):
         requires: tuple[str, ...] = (),
         lockfile: Path | None = None,
         update: bool = False,
+        dev: bool = False,
     ) -> NativeGraph:
         consumer = (str(path),) if path is not None else _require_args(requires)
         result = cast(
@@ -58,6 +60,7 @@ class ConanClient(ConanCommands):
                 "--conf:host",
                 "*:tools.build:download_source=False",
                 *consumer,
+                *development_args(dev),
                 "--lockfile",
                 str(lockfile) if lockfile is not None else "",
                 *(("--update",) if update else ()),
@@ -67,7 +70,7 @@ class ConanClient(ConanCommands):
         graph = cast(NativeGraph, result["graph"])
         if not update and lockfile is None and self.remote and self._floating_requirements(graph):
             # A pinned recipe can still depend on packages without a pinned revision.
-            return self.graph(path, requires=requires, update=True)
+            return self.graph(path, requires=requires, update=True, dev=dev)
         return graph
 
     def _floating_requirements(self, graph: NativeGraph) -> bool:

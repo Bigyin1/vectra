@@ -4,8 +4,8 @@ from vectra_stub_flow import HardMacro
 class Recipe(HardMacro.RtlRecipe):
     name = "demo-soc"
     version = "1.0"
-    component_results = {"demo-cpu": {HardMacro.PnR: "latest"}}
-    requires_packages = (
+    dev_requires = ("demo-cpu-pnr/1.0",)
+    requires = (
         "demo-cpu/1.0",
         "stdlib/1.0",
         "irq-router/1.0",

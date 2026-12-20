@@ -24,10 +24,8 @@ from tests.operation_trace import trace_operations
 from tests.rtl_helpers import set_options
 from vectra import get_logger, timed
 from vectra._internal.publication import PackageInput
-from vectra._internal.stages import StageLock
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
-from vectra.api.recipes import StageRecipe
 from vectra.api.records import Record, Ref
 from vectra.api.runtime import StageContext
 from vectra.api.workspace import Workspace
@@ -37,7 +35,6 @@ from vectra.tools.cli import (
     LogLevelOption,
     RecipeOption,
     add_lock_command,
-    add_stage_commands,
     add_tree_command,
     create_workspace_app,
 )
@@ -448,9 +445,7 @@ class Library(ConanFile):
     )
     reference = export_recipe(catalog, dependency)
     project = tmp_path / "project"
-    recipe = write_rtl_recipe(
-        project, Ref("ip.top/1.0"), '    requires_packages = ("ip.library/1.0",)\n'
-    )
+    recipe = write_rtl_recipe(project, Ref("ip.top/1.0"), '    requires = ("ip.library/1.0",)\n')
     monkeypatch.chdir(project)
     app = typer.Typer(callback=lambda: None)
     add_lock_command(app, catalog_factory=lambda _: catalog)
@@ -472,11 +467,11 @@ class Library(ConanFile):
 def test_tree_shows_resolved_options_and_expands_shared_subtrees_once(
     catalog: Catalog, tmp_path: Path
 ) -> None:
-    leaf = publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("demo-ip.leaf/v1"), primary=True))
+    leaf = publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("demo-ip.leaf/v1")))
     shared_path = write_rtl_recipe(
         tmp_path / "shared",
         Ref("demo-ip.shared/v1"),
-        f"    requires_packages = ({str(leaf.ref)!r},)\n"
+        f"    requires = ({str(leaf.ref)!r},)\n"
         "    track_sources = False\n"
         '    options = {"tracks": [7, 9], "layout": ["compact", "wide"]}\n'
         '    default_options = {"tracks": 7, "layout": "compact"}\n',
@@ -486,7 +481,7 @@ def test_tree_shows_resolved_options_and_expands_shared_subtrees_once(
         publish(
             catalog,
             FIXTURE_RECIPE,
-            PackageInput(Ref(f"demo-ip.{side}/v1"), primary=True),
+            PackageInput(Ref(f"demo-ip.{side}/v1")),
             dependencies=(shared.ref,),
         )
         for side in ("left", "right")
@@ -495,7 +490,7 @@ def test_tree_shows_resolved_options_and_expands_shared_subtrees_once(
     path = write_rtl_recipe(
         tmp_path / "project",
         Ref("demo.root/1.0"),
-        f"    requires_packages = {requires!r}\n"
+        f"    requires = {requires!r}\n"
         '    options = {"trace": [True, False]}\n'
         '    default_options = {"trace": False, "demo-ip.shared/*:tracks": 9}\n',
     )
@@ -854,25 +849,3 @@ def test_custom_bench_patterns_match_cli_and_completion(
             == expected
         )
         assert _complete(app, (*args, "")) == expected
-
-
-def test_flow_supplies_primary_without_an_rtl_recipe(catalog: Catalog, tmp_path: Path) -> None:
-    app = typer.Typer()
-    recipe = tmp_path / "conanfile.py"
-    recipe.write_text(
-        "from tests.fixture_stages import IdentityRecipe\n"
-        "class Primary(IdentityRecipe):\n    name = 'docs'\n    version = '1.0'\n"
-    )
-    output = tmp_path / "components.lock"
-
-    def primary(_ctx: typer.Context, selected: Catalog, path: Path) -> StageRecipe:
-        assert selected is catalog
-        assert path == recipe
-        owner = locked_recipe(selected, path)
-        assert isinstance(owner, StageRecipe)
-        return owner
-
-    add_stage_commands(app, recipe_factory=primary, catalog_factory=lambda _: catalog)
-    result = runner.invoke(app, ["stage-lock", "--recipe", str(recipe)])
-    assert result.exit_code == 0, result.output
-    assert StageLock.load(output).components == {}

@@ -24,7 +24,7 @@ from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
 _FILES = "filesets: {rtl: {add: ['*.sv']}}\ntargets: {default: {filesets: [rtl]}}\n"
-_LIB = '    requires_packages = ("ip.library/1.0",)\n'
+_LIB = '    requires = ("ip.library/1.0",)\n'
 _LEAF = "module leaf; import widths::*; width_t data; endmodule\n"
 _WIDTHS = "package widths; typedef logic [3:0] width_t; endpackage\n"
 _TOP = "module top; leaf dut(); endmodule\n"
@@ -107,7 +107,7 @@ def test_manual_root_preserves_every_transitive_group(
     workspace.add(middle)
     monkeypatch.chdir(workspace.path.parent)
     root = tmp_path / "root"
-    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires_packages = ("ip.middle/1.0",)\n')
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires = ("ip.middle/1.0",)\n')
     write_files(root, {"sources.yaml": _FILES, "top.sv": "module top; middle u(); endmodule\n"})
     set_options(root, sort_packages=False)
     result = source_list(catalog, locked_recipe(catalog, path), "top")

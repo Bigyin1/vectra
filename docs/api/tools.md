@@ -45,7 +45,6 @@ The [CLI guide](../advanced/cli.md) shows a complete application.
 | `add_init_rtl_project_command(app, name="init", post_init=None)` | Create starter files and call an optional flow hook |
 | `add_lock_command(app)` | Register `lock` for a recipe's Conan lockfile |
 | `add_tree_command(app)` | Register `tree` for the dependency graph |
-| `add_stage_commands(app, recipe_factory=...)` | Register `stages` and `stage-lock`. The optional factory takes `(ctx, catalog, path)` and returns a primary `StageRecipe`. |
 | `add_slang_command(app, context_factory=...)` | Register `slang`. The optional factory takes a Typer context and returns a `BuildContext`. |
 | `create_workspace_app(catalog_factory=Catalog)` | Return a Typer group to mount with `app.add_typer` |
 
@@ -53,7 +52,7 @@ The [CLI guide](../advanced/cli.md) shows a complete application.
 `version` and `created_files`. Paths are absolute. The hook runs even if
 the command created no new files.
 
-Lock, tree, stage and Slang registration accept a keyword-only
+Lock, tree and Slang registration accept a keyword-only
 `catalog_factory(ctx)`. By default they use the zero-argument factory in
 `ctx.obj` or construct a `Catalog`. The workspace group takes its own
 zero-argument factory.

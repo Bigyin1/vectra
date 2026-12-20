@@ -33,14 +33,22 @@ def _unpinned_references(path: Path) -> set[str]:
     return unpinned
 
 
-def create_lockfile(client: ConanCommands, recipe: Path, *, update: bool = False) -> Path:
+def development_args(dev: bool) -> tuple[str, ...]:
+    """Activate optional inputs only on the root consumer."""
+    return ("--conf:host", "&:user.vectra:dev=True") if dev else ()
+
+
+def create_lockfile(
+    client: ConanCommands, recipe: Path, *, update: bool = False, dev: bool = False
+) -> Path:
     """Resolve the recipe afresh and write its native lockfile alongside it."""
     output = recipe.with_name("conan.lock")
     client.run(
         "lock",
         "create",
         str(recipe),
-        "--lockfile=",
+        f"--lockfile={output}" if dev and output.exists() and not update else "--lockfile=",
+        *development_args(dev),
         "--lockfile-out",
         str(output),
         *(("--update",) if update else ()),

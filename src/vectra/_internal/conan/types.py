@@ -185,14 +185,15 @@ class NativeAPI(Protocol):
 
 
 def declared_requirements(recipe: NativePackage) -> tuple[str, ...]:
+    if recipe.conan_data and "requires" in recipe.conan_data:
+        return tuple(cast(Iterable[str], recipe.conan_data["requires"]))
     # Conan replaces instance.requires during resolution. The class retains the declaration.
     declared: str | tuple[str, ...] | None = getattr(type(recipe), "requires", None)
     if isinstance(declared, str):
         return (declared,)
     if declared is not None:
         return tuple(declared)
-    # Vectra recipes declare their requirements via conan_data.
-    return tuple(cast(Iterable[str], (recipe.conan_data or {}).get("requires", ())))
+    return ()
 
 
 def resolved_options(package: NativePackage) -> dict[str, str]:

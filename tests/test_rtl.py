@@ -14,7 +14,7 @@ from tests.fixture_git import git_repository, git_upstream
 from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
 from tests.sandbox import Sandbox
 from vectra.api.catalog import Catalog
-from vectra.api.errors import CatalogError, InvalidPackage, NotFound
+from vectra.api.errors import CatalogError, InvalidPackage
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import JSON, Record, Ref
 from vectra.api.runtime import StageContext
@@ -37,7 +37,6 @@ def test_published_rtl_metadata_rejects_malformed_fields(data: JSON) -> None:
         Ref("ip.cpu/1.0"),
         {"rtl_kind": "hard-macro", "rtl": data},
         has_source=True,
-        primary=True,
         schema_version="1.0",
     )
     with pytest.raises(InvalidPackage, match="RTL"):
@@ -59,7 +58,7 @@ def test_published_rtl_metadata_rejects_malformed_fields(data: JSON) -> None:
 )
 def test_rtl_recipe_validates_its_macro_top(tmp_path: Path, manifest: str, message: str) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    path = write_rtl_recipe(tmp_path, Ref("ip.dev/1.0"), "    component_kind = 'hard-macro'\n")
+    path = write_rtl_recipe(tmp_path, Ref("ip.dev/1.0"), "    rtl_kind = 'hard-macro'\n")
     (tmp_path / "sources.yaml").write_text(manifest)
     with pytest.raises(CatalogError, match=message):
         catalog.read_recipe(path)
@@ -72,7 +71,7 @@ def test_published_rtl_source_lists_use_recipe_dependencies(
     macro = git_repository(
         tmp_path / "macro",
         {
-            "conanfile.py": rtl_recipe(Ref("ip.macro/1.0"), "    component_kind = 'hard-macro'\n"),
+            "conanfile.py": rtl_recipe(Ref("ip.macro/1.0"), "    rtl_kind = 'hard-macro'\n"),
             "sources.yaml": """\
 filesets: {rtl: {add: [rtl]}, testbench: {add: [tb.sv]}}
 targets:
@@ -97,7 +96,7 @@ targets:
     published = catalog.context(recipe, expected=StageContext).publish()
     rtl = RtlPackage(catalog.info(published.ref))
     assert rtl.ref == published.ref and rtl.source is None
-    assert rtl.component_kind == "hard-macro"
+    assert rtl.rtl_kind == "hard-macro"
     assert rtl.metadata == RtlMetadata(top="macro")
     assert published.schema_version == "1.0"
     assert published.payload == {
@@ -111,9 +110,7 @@ targets:
     assert RtlPackage(catalog.get(published.ref, with_sources=True)).source is not None
 
     consumer = tmp_path / "consumer"
-    path = write_rtl_recipe(
-        consumer, Ref("ip.soc/1.0"), '    requires_packages = ("ip.macro/1.0",)\n'
-    )
+    path = write_rtl_recipe(consumer, Ref("ip.soc/1.0"), '    requires = ("ip.macro/1.0",)\n')
     (consumer / "soc.sv").write_text("module soc; macro u_macro(); endmodule\n")
     (consumer / "sources.yaml").write_text(
         "filesets: {rtl: {add: [soc.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
@@ -153,7 +150,7 @@ def test_macro_model_and_parameterized_soft_ip_under_consumer_mode_flags(
         {
             "conanfile.py": rtl_recipe(
                 Ref("ip.cpu/1.0"),
-                "    component_kind = 'hard-macro'\n",
+                "    rtl_kind = 'hard-macro'\n",
             ),
             "model.sv": "module cpu(output wire ready); assign ready = 1'b1; endmodule\n",
             "test_model.sv": "module cpu(output wire ready); assign ready = 1'b0; endmodule\n",
@@ -187,7 +184,7 @@ targets:
 
     consumer = tmp_path / "consumer"
     recipe_path = write_rtl_recipe(
-        consumer, Ref("ip.test/1.0"), '    requires_packages = ("ip.cpu/1.0", "ip.width/1.0")\n'
+        consumer, Ref("ip.test/1.0"), '    requires = ("ip.cpu/1.0", "ip.width/1.0")\n'
     )
     (consumer / "sources.yaml").write_text(
         """\
@@ -251,15 +248,13 @@ targets:
             "private.sv": "module private; endmodule\n",
         },
     )
-    macro.primary = True
+
     macro.schema_version = "1.0"
     macro.payload = {"rtl_kind": "hard-macro", "rtl": {"top": "macro"}}
     release = env.publish(macro, dependencies=(shared.ref,))
     consumer = tmp_path / "soc"
     dependencies = (str(release.ref), str(shared.ref))
-    path = write_rtl_recipe(
-        consumer, Ref("ip.soc/1.0"), f"    requires_packages = {dependencies!r}\n"
-    )
+    path = write_rtl_recipe(consumer, Ref("ip.soc/1.0"), f"    requires = {dependencies!r}\n")
     (consumer / "top.sv").write_text("module soc; macro m(); shared s(); endmodule\n")
     (consumer / "only_macro.sv").write_text("module only_macro; macro m(); endmodule\n")
     (consumer / "unrelated.sv").write_text("module unrelated; endmodule\n")
@@ -346,54 +341,9 @@ def test_single_unit_only_tracks_excluded_macro_top(
     assert full.blackboxes == ()
 
 
-@pytest.mark.conan_remote
-def test_macro_artifacts_follow_exact_rtl_lineage_and_download_only_selected_binary(
-    macro_project: tuple[Sandbox, PackageRecipe, Ref],
-) -> None:
-    env, project, macro = macro_project
-    synth = _publish_macro_result(
-        env, Ref("ip.macro.be.netlist/1.0"), macro, (macro,), files={"heavy.v": "netlist"}
-    )
-    abstract = _publish_macro_result(
-        env,
-        Ref("ip.macro.be.lib-lef/1.0"),
-        macro,
-        (synth.ref,),
-        files={"macro.lib": "lib", "macro.lef": "lef"},
-    )
-    env.publish(env.package(Ref("ip.macro.be.lib-lef/2.0"), files={"wrong.lef": "another version"}))
-    reader = env.new_catalog()
-    sources = source_list(reader, project, "only_macro", exclude_macros=True, target="synth")
-    with patch.object(reader._client, "run", wraps=reader._client.run) as commands:
-        (selected,) = sources.macros
-        artifact = reader.get_result(selected, abstract.ref.without_revision())
-    downloads = [
-        call.args[1]
-        for call in commands.call_args_list
-        if call.args[0] == "download" and "--only-recipe" not in call.args
-    ]
-    assert len(downloads) == 1 and downloads[0].startswith(f"{abstract.ref}:")
-    assert artifact.ref == abstract.ref
-    assert artifact.files["macro.lib"].read_text() == "lib"
-    assert artifact.files["macro.lef"].read_text() == "lef"
-    with pytest.raises(NotFound):
-        reader.get_result(macro, Ref("ip.macro.be.gds/1.0"))
-
-
-def _publish_macro_result(
-    env: Sandbox, ref: Ref, primary: Ref, dependencies: tuple[Ref, ...], *, files: dict[str, str]
-) -> Record:
-    result = env.package(ref, files=files)
-    result.primary_ref = primary
-    result.component = primary.package_name
-    result.stage = "result"
-    result.schema_version = "1.0"
-    return env.publish(result, dependencies=dependencies)
-
-
 def test_rtl_recipe_rejects_misspelled_kind(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    recipe = write_rtl_recipe(tmp_path, Ref("ip.dev/1.0"), "    component_kind = 'hard-mcaro'\n")
+    recipe = write_rtl_recipe(tmp_path, Ref("ip.dev/1.0"), "    rtl_kind = 'hard-mcaro'\n")
     with pytest.raises(CatalogError, match="Unknown RTL component kind"):
         catalog.read_recipe(recipe)
 
@@ -402,11 +352,10 @@ def test_rtl_recipe_rejects_misspelled_kind(tmp_path: Path) -> None:
     ("version", "message"),
     [(None, "Missing schema_version"), ("2.0", "Incompatible result schema")],
 )
-def test_rtl_primary_requires_compatible_schema(version: str | None, message: str) -> None:
+def test_rtl_package_requires_compatible_schema(version: str | None, message: str) -> None:
     record = Record(
         Ref("cpu/1.0"),
         {"rtl_kind": "soft-ip"},
-        primary=True,
         has_source=True,
         schema_version=version,
     )
@@ -415,8 +364,6 @@ def test_rtl_primary_requires_compatible_schema(version: str | None, message: st
 
 
 def test_unknown_rtl_kind_is_an_addon_error() -> None:
-    record = Record(
-        Ref("cpu/1.0"), {"rtl_kind": "typo"}, primary=True, has_source=True, schema_version="1.0"
-    )
+    record = Record(Ref("cpu/1.0"), {"rtl_kind": "typo"}, has_source=True, schema_version="1.0")
     with pytest.raises(InvalidPackage, match="Unknown RTL component kind"):
         RtlPackage(record)

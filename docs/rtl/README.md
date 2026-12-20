@@ -3,8 +3,7 @@
 [Documentation](../README.md) · [Flow concepts](../flow-design.md) · [RTL API](../api/rtl.md)
 
 This example runs the RTL part of the [stub flow](../stub-flow.md) in
-isolation. It needs no published dependencies, downstream stages or
-`components.lock`. The same API prepares RTL inputs in a larger flow.
+isolation. It needs no published dependencies or downstream stages. The same API prepares RTL inputs in a larger flow.
 
 ## Prepare the environment
 

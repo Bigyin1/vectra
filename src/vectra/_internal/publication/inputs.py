@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -13,7 +13,6 @@ from pathlib import Path
 from ...api.errors import Conflict, InvalidPackage
 from ...api.records import JSON, Ref
 from ..packages.metadata import PackageMetadata, validate_artifact_name
-from ..stages import StageLock, StagePins
 
 
 @dataclass
@@ -25,16 +24,8 @@ class PackageInput:
     source: Path | None = None
     files: dict[str, Path] = field(default_factory=dict)
     external_names: frozenset[str] = frozenset()
-    primary_ref: Ref | None = None
-    primary: bool = False
-    component: str | None = None
     stage: str | None = None
     schema_version: str | None = None
-    upstream: Mapping[str, Ref] = field(default_factory=dict)
-    component_results: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
-    stage_lock: StageLock | None = None
-    lineage: StagePins | None = None
-    selected_stages: Mapping[str, StagePins] = field(default_factory=dict)
 
     @property
     def _packaged_files(self) -> dict[str, Path]:
@@ -47,16 +38,8 @@ class PackageInput:
             payload=json.loads(json.dumps(self.payload, sort_keys=True, allow_nan=False)),
             files=tuple(sorted(self._packaged_files)),
             external_files={name: self.files[name] for name in self.external_names},
-            primary=self.primary,
-            primary_ref=str(self.primary_ref) if self.primary_ref else None,
             stage=self.stage,
-            component=self.component,
             schema_version=self.schema_version,
-            upstream={key: str(ref) for key, ref in self.upstream.items()},
-            component_results=self.component_results,
-            stage_lock=self.stage_lock,
-            lineage=self.lineage,
-            selected_stages=self.selected_stages,
         )
         metadata.validate_for(self.ref)
         return metadata.export()

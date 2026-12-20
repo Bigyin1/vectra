@@ -80,7 +80,7 @@ files = inputs.soft_ip_files
 ```
 
 A downstream stage with a direct RTL input can call
-`vectra_rtl.context.primary_sources(ctx, target="synth", exclude_macros=True)`
+`vectra_rtl.context.dependency_sources(ctx, rtl, target="synth", exclude_macros=True)`
 and use the same property. The tuple is a subset of `inputs.files`.
 Include directories, defines and Verilog libraries belong to the full input list.
 
@@ -88,7 +88,7 @@ See [compilation rules](../rtl/compilation.md) and [model handling](../rtl/varia
 
 ## RtlPackage
 
-`RtlPackage(record)` wraps an RTL-capable package. `ref`, `component_kind`,
+`RtlPackage(record)` wraps an RTL-capable package. `ref`, `rtl_kind`,
 `files` and `source` describe the supplied record. Optional `metadata` is an
 `RtlMetadata` object whose `top` identifies a fixed logical design top.
 

@@ -16,10 +16,7 @@ from ..package import Package
 from ..records import JSON
 
 if TYPE_CHECKING:
-    from ..._internal.packages.graph import Graph
     from ..._internal.publication.inputs import PackageInput
-    from ..._internal.stages import StagePins
-    from ..records import Record, Ref
     from .stage import StageContext
 
 
@@ -39,9 +36,6 @@ class StageResult:
     external_outputs: frozenset[str] = field(default=frozenset(), kw_only=True)
     _origin: object | None = field(default=None, repr=False, compare=False, kw_only=True)
     _package: type[Package] | None = field(default=None, repr=False, kw_only=True)
-    _selected_stages: Mapping[str, StagePins] | None = field(
-        default=None, repr=False, compare=False, kw_only=True
-    )
 
     def __post_init__(self) -> None:
         if self.external_outputs - self.outputs.keys():
@@ -68,13 +62,6 @@ class Stage(Generic[ResultT_co, ContextT]):
         if not self.name:
             raise InvalidPackage("Empty stage name")
 
-    def _check_result_type(self, actual: type[Package]) -> None:
-        """A stage with the same name in another flow can have a different result."""
-        if actual is not self.result:
-            raise InvalidPackage(
-                f"Stage {self.name!r} returns {actual.__name__}, expected {self.result.__name__}"
-            )
-
     def _schema_version(self) -> str:
         from ..._internal.packages.metadata import result_schema
 
@@ -85,30 +72,6 @@ class Stage(Generic[ResultT_co, ContextT]):
     @property
     def _requires_sources(self) -> bool:
         return self.result._source_policy == "required"
-
-    @property
-    def _with_sources(self) -> bool:
-        return self.result._source_policy != "none"
-
-    def _load(self, graph: Graph, ref: Ref) -> Package:
-        """Read a direct input or component primary under the result's source policy."""
-        info = graph.info(ref)
-        self.result.check_schema(info)
-        if self._with_sources and info.has_source:
-            record = graph.get((ref,), with_sources=True)[0]
-        else:
-            record = graph.artifact(ref)
-        if record.stage is not None:
-            return self._wrap(record)
-        if not record.is_primary:
-            raise InvalidPackage(f"Expected primary input for {self.name}, got {ref}")
-        return self.result(record)
-
-    def _wrap(self, record: Record) -> Package:
-        """Check the concrete producer identity before checking its schema."""
-        if record.stage != self.name:
-            raise InvalidPackage(f"{record.ref} is not a result of stage {self.name!r}")
-        return self.result(record)
 
     def _transform(self, context: ContextT, directory: Path) -> StageResult:
         """Run the transformation in its declared context."""

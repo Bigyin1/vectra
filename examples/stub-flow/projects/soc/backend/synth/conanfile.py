@@ -1,8 +1,15 @@
 from vectra_stub_flow import HardMacro
 
 
-class Recipe(HardMacro.StageRecipe):
+class Recipe(HardMacro.GeneratedRecipe):
+    name = "demo-soc-synth"
+    version = "1.0"
     stage = HardMacro.Synthesis
-    component = "demo-soc"
-    upstream = {HardMacro.DftInsertion: "1.0"}
-    requires_packages = ("backend-scripts/1.0",)
+    requires = (
+        "demo-soc-dft-rtl/1.0",
+        "demo-cpu-pnr/1.0",
+        "sram-256x32/1.0",
+        "sram-512x64/1.0",
+        "techlib/1.0",
+        "backend-scripts/1.0",
+    )

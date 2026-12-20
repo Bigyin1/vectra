@@ -13,7 +13,7 @@ from vectra.api.diagnostics import section
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Record, Ref
 
-from ..metadata import check_rtl_schema, has_rtl_inputs, is_macro_primary, rtl_kind_of
+from ..metadata import check_rtl_schema, has_rtl_inputs, is_macro_package, rtl_kind_of
 from ..model import MACRO_KINDS, MacroInput, RtlTarget, TargetOverride
 from ..sources.manifest import SelectedTarget
 from .component import ComponentSources, declared_sources, working_sources
@@ -190,17 +190,22 @@ def rtl_dependencies(
     graph: Graph, *, exclude_macros: bool
 ) -> tuple[tuple[Record, ...], tuple[Ref, ...]]:
     records = graph.walk(
-        (record.ref for record in graph.dependencies()),
+        (record.ref for record in _rtl_children(graph, graph.root_ref)),
         include=has_rtl_inputs,
-        stop_at=is_macro_primary if exclude_macros else None,
+        stop_at=is_macro_package if exclude_macros else None,
     )
     for record in records:
         check_rtl_schema(graph, record)
-    macros = tuple(record.ref for record in records if is_macro_primary(record))
+    macros = tuple(record.ref for record in records if is_macro_package(record))
     if exclude_macros:
-        records = tuple(record for record in records if not is_macro_primary(record))
+        records = tuple(record for record in records if not is_macro_package(record))
     return records, macros
 
 
 def _rtl_children(graph: Graph, ref: Ref) -> tuple[Record, ...]:
-    return tuple(child for child in graph.dependencies(ref) if has_rtl_inputs(child))
+    return tuple(
+        child
+        for child in graph.dependencies(ref)
+        if has_rtl_inputs(child)
+        and (ref != graph.root_ref or child.ref.package_name not in graph.dev_inputs)
+    )

@@ -606,8 +606,7 @@ from vectra.api.runtime import Stage
 class Recipe(RtlRecipe):
     name = "cpu"
     version = "1.0"
-    from vectra.api.recipes import Component
-    component_type = Component(primary=Stage("rtl", RtlPackage, CustomRtlContext))
+    stage = Stage("rtl", RtlPackage, CustomRtlContext)
 """)
     recipe = catalog.read_recipe(path)
     options = BuildContext(vendor="example")

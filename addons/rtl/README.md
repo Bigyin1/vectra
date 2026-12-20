@@ -2,7 +2,7 @@
 
 This optional Python package adds RTL recipes, source lists, package sorting
 and Slang checks to Vectra. The core can resolve and publish other types of
-components without installing PySlang.
+packages without installing PySlang.
 
 Use `uv sync --frozen` at the repository root for development. Build both
 wheels with `uv build --all-packages`. In a flow environment install the
@@ -15,15 +15,14 @@ commands and `vectra-rtl[slang]` for optional checks. The [quickstart](../../doc
    Import `RtlRecipe` from `vectra_rtl.recipes`, `RtlContext` from
    `vectra_rtl.context`. The
    [RTL API](../../docs/api/rtl.md) describes source generation and CLI registration.
-2. Republish RTL primaries with the updated imports. The default `RtlPackage`
+2. Republish RTL packages with the updated imports. The default `RtlPackage`
    uses format `1.0`. It records the classification in `payload.rtl_kind`
    and reserves `payload.rtl` for the fixed top. Keep compilation settings in `sources.yaml`. An old Conan recipe importing a removed module can fail
    to load before its metadata is available.
-3. Refresh the consumer's Conan lock for the new primary revision. Rebuild
-   downstream results for that exact revision and regenerate affected
-   `components.lock` selections. The lock format is unchanged.
+3. Refresh each consumer's `conan.lock` for the new RTL revision and
+   rebuild downstream results against it.
 
-Components that only contribute models can inherit `RtlModelsRecipe` and
+Packages that only contribute models can inherit `RtlModelsRecipe` and
 declare a separate package type. The stub technology library uses
 `Stage("technology", TechnologyLibrary, StageContext)`. Its physical
 views belong to `TechnologyLibrary`. The add-on resolves models through

@@ -103,11 +103,10 @@ Follow a request through these packages under `src/vectra`.
   return metadata alone, fetch files or locate a recipe inside a Git checkout.
   Graph lookups use the version as part of the key and check any requested
   revision against Conan's selection.
-- `api/recipes` defines package, primary and stage recipe types.
-  `_internal/publication` pins inputs, checks the upstream release and
+- `api/recipes` defines the common package recipe.
+  `_internal/publication` pins direct requirements and
   snapshots declared artifacts for export and upload.
 - `api/runtime` provides tool contexts, typed outputs and stage execution.
-  `_internal/stages` selects compatible results and manages stage snapshots.
 - `tools/cli.py` exports the reusable Typer commands. `tools/common` holds
   shared options and context managers. `tools/conan` handles locks, trees
   and workspaces.

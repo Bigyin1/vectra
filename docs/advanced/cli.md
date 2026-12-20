@@ -20,7 +20,6 @@ from vectra_rtl import BuildContext
 from vectra.tools.cli import (
     LogFileOption,
     LogLevelOption,
-    add_stage_commands,
     add_lock_command,
     add_tree_command,
     create_workspace_app,
@@ -70,7 +69,6 @@ def setup_flow(project: RtlInitContext) -> None:
 add_init_rtl_project_command(app, post_init=setup_flow)
 add_lock_command(app)
 add_tree_command(app)
-add_stage_commands(app)
 add_slang_command(app, context_factory=build_context)
 app.add_typer(create_workspace_app(), name="workspace")
 ```
@@ -108,10 +106,6 @@ completion, or use `RtlTop` for the empty context.
 Use `RecipeOption` from `vectra.tools.cli` and `RtlTarget` from `vectra_rtl.cli` to share these
 options in your commands. Create flow loggers with `vectra.get_logger(__name__)`
 to use the same CLI log level. The flow defines tool calls such as `lint` and `simulate`.
-
-Register `add_stage_commands(app)` to use a component primary's stage plan.
-For another component type, pass `recipe_factory=` with a function that
-takes the Typer context, catalog and recipe path and returns a primary `StageRecipe`.
 
 ## Use the same context in a custom command
 

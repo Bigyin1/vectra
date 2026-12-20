@@ -22,7 +22,7 @@ def check_rtl_schema(graph: Graph, record: Record) -> None:
     from ..recipes import RtlModelsRecipe
 
     recipe = graph.loaded_recipe(record.ref)
-    if isinstance(recipe, RtlModelsRecipe):
+    if isinstance(recipe, RtlModelsRecipe) and recipe.stage is not None:
         recipe.stage.result.check_schema(record)
     elif rtl_kind_of(record) is not None:
         RtlPackage.check_schema(record)
@@ -31,11 +31,7 @@ def check_rtl_schema(graph: Graph, record: Record) -> None:
 def rtl_kind_of(record: Record) -> str | None:
     from .model import rtl_kind
 
-    if (
-        not record.is_primary
-        or not isinstance(record.payload, Mapping)
-        or "rtl_kind" not in record.payload
-    ):
+    if not isinstance(record.payload, Mapping) or "rtl_kind" not in record.payload:
         return None
     return rtl_kind(record.payload["rtl_kind"])
 
@@ -51,15 +47,11 @@ def read_rtl_metadata(payload: object) -> RtlMetadata | None:
 
 def has_rtl_inputs(record: Record) -> bool:
     """Identify a package that can contribute to an RTL source list."""
-    return (
-        record.is_primary and rtl_kind_of(record) is not None and record.has_source
-    ) or is_rtl_model_package(record)
+    return (rtl_kind_of(record) is not None and record.has_source) or is_rtl_model_package(record)
 
 
 def is_rtl_model_package(record: Record) -> bool:
-    """Identify primary packages that can supply RTL models as artifacts."""
-    if record.primary_ref != record.ref:
-        return False
+    """Identify packages that can supply RTL models as artifacts."""
     kind = rtl_kind_of(record)
     if kind == "models":
         return any(name.startswith("rtl/") for name in record.file_names)
@@ -72,5 +64,5 @@ def is_rtl_model_package(record: Record) -> bool:
     )
 
 
-def is_macro_primary(record: Record) -> bool:
-    return record.is_primary and rtl_kind_of(record) in MACRO_KINDS
+def is_macro_package(record: Record) -> bool:
+    return rtl_kind_of(record) in MACRO_KINDS

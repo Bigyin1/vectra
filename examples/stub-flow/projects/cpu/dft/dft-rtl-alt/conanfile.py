@@ -1,8 +1,8 @@
 from vectra_stub_flow import HardMacro
 
 
-class Recipe(HardMacro.StageRecipe):
-    stage = HardMacro.DftInsertion
-    component = "demo-cpu"
+class Recipe(HardMacro.GeneratedRecipe):
+    name = "demo-cpu-dft-rtl"
     version = "1.1"
-    upstream = {HardMacro.RTL: "1.0"}
+    stage = HardMacro.DftInsertion
+    requires = ("demo-cpu/1.0",)

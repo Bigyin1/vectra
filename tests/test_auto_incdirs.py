@@ -209,7 +209,7 @@ def test_discovery_in_workspace_keeps_all_explicit_paths_first(
         },
     )
     root = tmp_path / "ip"
-    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires_packages = ("ip.lib/1.0",)\n')
+    path = write_rtl_recipe(root, Ref("ip.top/1.0"), '    requires = ("ip.lib/1.0",)\n')
     write_files(
         root,
         {
@@ -238,7 +238,7 @@ def test_dependency_can_override_discovery_without_affecting_children(
         write_rtl_recipe(
             package,
             Ref(f"ip.{package.name}/1.0"),
-            f'    requires_packages = ("ip.{child.name}/1.0",)\n' if child else "",
+            f'    requires = ("ip.{child.name}/1.0",)\n' if child else "",
         )
         write_files(
             package,

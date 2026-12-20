@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Literal, overload
 
 from ..._internal.conan.lockfile import validate_release_lockfile
-from ..._internal.stages.lock import merge_selections
 from ..errors import Conflict, InvalidPackage
 from ..recipes import PackageRecipe
 from ..records import Record
@@ -17,7 +15,6 @@ from .definition import StageResult
 from .stage import StageContext
 
 if TYPE_CHECKING:
-    from ..._internal.packages.graph import Graph
     from ..._internal.publication.inputs import PackageInput
     from ..catalog import Catalog
 
@@ -95,50 +92,24 @@ def _validate_publication(context: StageContext, result: StageResult | None) -> 
     validate_release_lockfile(recipe.lockfile)
 
 
-def _primary_graph(context: StageContext, record: PackageInput) -> Graph | None:
-    from ..._internal.stages import StageLock
-
-    recipe = context.recipe
-    path = recipe.stage_lockfile
-    content = context._components_lock
-    if StageLock.read_bytes(path) != content:
-        raise Conflict(f"{path} changed during the stage. Run the stage again.")
-    if not record.component_results and content is None:
-        return context.graph if recipe._references else None
-    plan = context._stage_plan
-    if content is not None:
-        snapshot = StageLock.parse(path, content)
-        plan.validate_snapshot(context.catalog, snapshot)
-        record.stage_lock = snapshot
-    return context.graph
-
-
 def _publish_stage(context: StageContext, result: StageResult | None) -> Record:
-    _validate_publication(context, result)
     recipe = context.recipe
-    if recipe.stage is not context.stage:
-        raise InvalidPackage("The stage changed during the run")
-    if context._working_primary is not None:
-        record = recipe._publication_input()
-        graph = _primary_graph(context, record)
-        requirements = None
-    else:
-        if context._inputs is None:
-            raise InvalidPackage("Publish with a context created by the stage recipe")
-        record = replace(context._inputs)
-        graph = context._resolved
-        requirements = tuple(package.ref for package in context.upstream.values()) + tuple(
-            context.private._roots.values()
-        )
+    if context.dev:
+        raise InvalidPackage("Cannot publish from a development context")
+    if recipe.stage is not context._declared_stage:
+        raise Conflict("The recipe stage changed during the run. Open a new context.")
+    if recipe.stage is None:
+        if result is not None:
+            raise InvalidPackage("A prepared result requires a stage")
+        return recipe.publish(context.catalog)
+    _validate_publication(context, result)
+    record = recipe._publication_input()
     if result is None:
         context.stage._validate_declared(record)
     else:
         _prepare_result(context, record, result)
-    selected = result._selected_stages if result is not None else None
-    if selected is None:
-        selected = context._selected_stages
-    record.selected_stages = merge_selections(record.selected_stages, selected)
-    return recipe._publish(context.catalog, record, graph, requirements)
+    graph = context.graph if recipe._references else None
+    return recipe._publish(context.catalog, record, graph)
 
 
 def _prepare_result(context: StageContext, record: PackageInput, result: StageResult) -> None:

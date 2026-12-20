@@ -63,8 +63,7 @@ def _upload(catalog: Catalog, native: NativeGraph) -> Record:
         if pinned in revisions
         else ()
     )
-    other_recipe_exists = bool(revisions.keys() - {pinned}) and not installed.is_primary
-    if other_recipe_exists or (accepted and accepted != (binary,)):
+    if accepted and accepted != (binary,):
         # Preserve a binary that was already published, including when inspecting an old registry.
         if binary not in accepted:
             client.run("remove", binary, "--confirm")

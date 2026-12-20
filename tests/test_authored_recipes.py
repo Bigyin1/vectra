@@ -16,7 +16,7 @@ from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
-from vectra.api.errors import CatalogError, InvalidPackage
+from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
 from vectra.api.runtime import StageContext
 from vectra.api.workspace import Workspace
@@ -30,31 +30,8 @@ from vectra_rtl.recipes import RtlRecipe
 class Design(RtlRecipe):
     name = "demo.design"
     version = "1.2"
-    component_kind = 'hard-macro'
+    rtl_kind = 'hard-macro'
 """
-
-
-@pytest.mark.parametrize(
-    ("upstream", "error"),
-    [
-        ({"synth": "1.0", "scan": "2.0"}, "Set version explicitly"),
-        ({"route": "1.0"}, "Duplicate stage"),
-        ({}, "upstream inputs"),
-    ],
-)
-def test_stage_declaration_errors(
-    catalog: Catalog, tmp_path: Path, upstream: dict[str, str], error: str
-) -> None:
-    path = tmp_path / "conanfile.py"
-    path.write_text(
-        "from tests.fixture_stages import registry_stage\n\n"
-        "class Recipe(registry_stage('route','rtl', "
-        "{'route':'cpu-route','scan':'cpu-scan','synth':'cpu-synth'}, "
-        f"{upstream!r})):\n"
-        "    component = 'cpu'\n"
-    )
-    with pytest.raises(CatalogError, match=error):
-        catalog.read_recipe(path)
 
 
 @pytest.mark.conan_remote
@@ -163,7 +140,7 @@ def test_authored_recipe_reuses_lockfile_for_direct_inputs_and_publication(
 class Design(PackageRecipe):
     name = "demo.design"
     version = "1.2"
-    requires_packages = ("demo.support/1.0",)
+    requires = ("demo.support/1.0",)
 """)
     recipe = locked_recipe(catalog, path)
     lock = recipe.lockfile.read_bytes()
@@ -185,15 +162,16 @@ class Design(PackageRecipe):
             catalog._client, "export_package", wraps=catalog._client.export_package
         ) as export,
     ):
-        installed = recipe.dependency_packages(catalog)[dependency]
-        recipe.publish(catalog)
+        installed = catalog.context(recipe).dependencies[dependency.package_name]
+        release = recipe.publish(catalog)
+    assert catalog.context(release.ref).dependencies["demo.support"].ref == first.ref
     assert installed.ref == first.ref
     assert installed.files[artifact.name].read_text() == "original"
     assert export.call_args.kwargs["lockfile"] == recipe.lockfile
     assert recipe.lockfile.read_bytes() == lock
 
     create_lockfile(catalog, recipe.lockfile.parent)
-    assert recipe.dependency_packages(catalog)[dependency].ref == second.ref
+    assert catalog.context(recipe).dependencies[dependency.package_name].ref == second.ref
 
 
 @pytest.mark.conan_remote
@@ -203,25 +181,25 @@ def test_stage_inputs_fetch_only_direct_artifacts_from_a_cold_cache(
     env = Sandbox(conan_server, tmp_path / "stage-inputs")
     library = env.publish(env.package(Ref("demo.techlib/1.0"), files={"cells.gds": "layout"}))
     design = env.package(Ref("demo.soc.be.netlist/1.0"), files={"soc.v": "netlist"})
-    design.primary = True
+
     netlist = env.publish(design, dependencies=(library.ref,))
     scripts = env.publish(env.package(Ref("demo.scripts/1.0"), files={"scan.tcl": "script"}))
     path = tmp_path / "conanfile.py"
-    path.write_text("""from tests.fixture_stages import registry_stage
+    path.write_text("""from vectra.api.recipes import PackageRecipe
 
-packages = {"primary": "demo.soc.be.netlist", "scan": "demo-scan"}
-class Scan(registry_stage("scan", "primary", packages, {"primary": "1.0"})):
-    component = "demo.soc.be.netlist"
-    requires_packages = ("demo.scripts/1.0",)
+class Scan(PackageRecipe):
+    name = "demo-scan"
+    version = "1.0"
+    requires = ("demo.soc.be.netlist/1.0", "demo.scripts/1.0")
 """)
     create_lockfile(env.catalog, path.parent)
     reader = env.new_catalog()
     recipe = reader.read_recipe(path)
     with trace_operations() as trace:
-        inputs = recipe.dependency_packages(reader)
+        inputs = dict(reader.context(recipe).dependencies)
 
-    assert inputs[netlist.ref.without_revision()].files["soc.v"].read_text() == "netlist"
-    assert inputs[scripts.ref.without_revision()].files["scan.tcl"].read_text() == "script"
+    assert inputs[netlist.ref.package_name].files["soc.v"].read_text() == "netlist"
+    assert inputs[scripts.ref.package_name].files["scan.tcl"].read_text() == "script"
     assert sum(cmd[:2] == ("graph", "info") for cmd in trace.commands) == 1
     assert trace.package_downloads == 2
     assert trace.installs == 0

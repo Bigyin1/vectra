@@ -38,15 +38,10 @@ def _graph_recipes(graph: ResolvedConanGraph) -> dict[Ref, StoredRecipe]:
     return recipes
 
 
-def _check_upstream(ref: Ref, owner: str | None, key: str, child: Record) -> None:
-    if child.is_primary and child.ref.package_name == owner:
-        return
-    if child.component != owner or child.stage != key:
-        raise InvalidPackage(f"{ref} expected {key} of {owner}, got {child.ref}")
-
-
 class Graph:
     """One Conan resolution and the artifacts fetched from it."""
+
+    dev_inputs: frozenset[str] = frozenset()
 
     def __init__(
         self,
@@ -55,6 +50,7 @@ class Graph:
         *,
         lockfile: Path | None = None,
         recipe_file: Path | None = None,
+        dev: bool = False,
     ) -> None:
         lockfile = lockfile.expanduser().absolute() if lockfile is not None else None
         client = catalog._client
@@ -68,8 +64,16 @@ class Graph:
             )
             ref = from_conan_reference(native.direct_references[0])
         else:
-            native = ResolvedConanGraph(client.graph(recipe_file, lockfile=lockfile))
+            native = ResolvedConanGraph(client.graph(recipe_file, lockfile=lockfile, dev=dev))
         self._initialize(catalog, ref, native, lockfile=lockfile, working=recipe_file is not None)
+        self.dev_inputs = (
+            frozenset(
+                Ref(value).package_name
+                for value in getattr(native.native.root.conanfile, "dev_requires", ())
+            )
+            if dev
+            else frozenset()
+        )
 
         if log.isEnabledFor(logging.INFO):
             dependencies = [recipe for key, recipe in self._recipes.items() if key != ref]
@@ -100,8 +104,6 @@ class Graph:
         if working:
             native.validate_root(ref)
         self._resolved_refs = {ref._logical: ref for ref in self._recipes}
-        self._validate_stage_graph()
-        self._bind_working_stages()
         self._fetched = {
             ref: recipe.installed(native.package(ref), with_sources=True)
             for ref, recipe in self._recipes.items()
@@ -117,69 +119,18 @@ class Graph:
         ):
             raise InvalidPackage("Working package sources point into package storage")
 
-    def _bind_working_stages(self) -> None:
-        """Resolve local owners from the upstream edges without inventing published pins."""
-        for recipe in self._recipes.values():
-            record = recipe.record
-            if not recipe.is_editable or record.stage is None:
-                continue
-            owners = {
-                self.info(Ref(value)).primary_ref for value in record._metadata.upstream.values()
-            }
-            if len(owners) != 1 or None in owners:
-                raise InvalidPackage(f"Cannot identify one primary for editable {record.ref}")
-            record._working_primary = owners.pop()
-
-    def for_component(self, ref: Ref) -> Graph:
-        """Scope lookups to a primary and its Conan inputs, sharing the run's fetched files."""
+    def for_package(self, ref: Ref) -> Graph:
+        """Scope lookups to a package and its Conan inputs, sharing the run's fetched files."""
         root = self.resolve_ref(ref)
         dependencies = self._package(root).dependencies.host.topological_sort
         refs = [from_conan_reference(item.ref.repr_notime()) for item in dependencies.values()]
         view = copy(self)
         view.root_ref = root
+        view.dev_inputs = frozenset()
         view._working = False
         view._recipes = {key: self._recipes[key] for key in (*refs, root)}
         view._resolved_refs = {key._logical: key for key in view._recipes}
         return view
-
-    def _validate_stage_graph(self) -> None:
-        if any(recipe.record.stage for recipe in self._recipes.values()):
-            self._validate_stages()
-        if self._working:
-            self._validate_edges(self.root_ref)
-
-    def _validate_stages(self) -> None:
-        # Conan unifies by package name. A custom naming rule might provide
-        # two different packages for the same logical stage.
-        stages: dict[tuple[str | None, str], Ref] = {}
-        for record in self.records:
-            if record.stage is not None:
-                key = (record.component, record.stage)
-                previous = stages.setdefault(key, record.ref)
-                if previous != record.ref:
-                    raise Conflict(
-                        f"Conflicting {record.stage} inputs for {record.component}: "
-                        f"{previous} and {record.ref}"
-                    )
-            self._validate_edges(record.ref)
-
-    def _validate_edges(self, ref: Ref) -> None:
-        """Check roles on the resolved graph, including editable stage recipes."""
-        data = (self._package(ref).conan_data or {}).get("vectra")
-        if not isinstance(data, dict):
-            return
-        inputs = {Ref(value)._logical: key for key, value in data.get("upstream", {}).items()}
-        for child in self.dependencies(ref):
-            key = inputs.pop(child.ref._logical, None)
-            if key is not None:
-                _check_upstream(ref, data.get("component"), key, child)
-            elif child.stage is not None:
-                raise InvalidPackage(
-                    f"{ref} cannot require stage {child.ref} directly. "
-                    f"Use the primary {child.component} or declare a same-component upstream."
-                )
-        if inputs:
-            raise InvalidPackage(f"{ref} is missing upstream packages: {sorted(inputs)}")
 
     @property
     def record(self) -> Record:

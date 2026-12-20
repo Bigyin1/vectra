@@ -66,7 +66,7 @@ def test_open_keeps_declared_exact_version_in_editable_recipe(
     dependency = Ref("shared.stdlib/1.2")
     chosen = publish(catalog, FIXTURE_RECIPE, PackageInput(dependency))
     path = checkout / "conanfile.py"
-    declaration = f"    requires_packages = ({str(dependency)!r},)\n"
+    declaration = f"    requires = ({str(dependency)!r},)\n"
     git_commit(checkout, {path.name: rtl_recipe(Ref("soc.cpu/1.0"), declaration)}, push=True)
     cpu = catalog.context(
         locked_recipe(catalog, path, commit=True), expected=StageContext

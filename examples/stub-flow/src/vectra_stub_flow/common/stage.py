@@ -4,7 +4,7 @@ from functools import cached_property
 from pathlib import Path
 
 from vectra.api.records import JSON
-from vectra.api.runtime import StageContext
+from vectra.api.runtime import Package, StageContext
 
 from ..components.packages import PhysicalFiles
 from ..components.physical import PhysicalInputs
@@ -22,7 +22,7 @@ class StubContext(StageContext):
     def tcl_scripts(self) -> tuple[Path, ...]:
         return tuple(
             path
-            for package in self.private.topological()
+            for package in self.dependencies.all(Package)
             for path in package.files.values()
             if path.suffix == ".tcl"
         )
@@ -42,14 +42,9 @@ class StubContext(StageContext):
         """Inspect the inputs without running the stage."""
         return {
             "stage": self.stage.name,
-            "rtl_anchor": str(self.primary_ref),
-            "upstream": {
+            "dependencies": {
                 key: input_summary(package.ref, package.files)
-                for key, package in self.upstream.items()
-            },
-            "stage_dependencies": {
-                package.ref.package_name: input_summary(package.ref, package.files)
-                for package in self.private.topological()
+                for key, package in self.dependencies.items()
             },
             **self.input_metadata(),
         }

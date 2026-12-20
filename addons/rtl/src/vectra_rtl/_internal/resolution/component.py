@@ -16,7 +16,7 @@ from vectra.api.errors import InvalidPackage
 from vectra.api.records import Record, Ref
 from vectra_rtl.recipes import RtlModelsRecipe
 
-from ..metadata import is_macro_primary, is_rtl_model_package, read_rtl_metadata, rtl_kind_of
+from ..metadata import is_macro_package, is_rtl_model_package, read_rtl_metadata, rtl_kind_of
 from ..model import (
     BuildContext,
     OmittedFileset,
@@ -79,7 +79,7 @@ def declared_sources(graph: Graph, record: Record, target: str | None) -> Compon
 
 def _published_top(record: Record) -> str | None:
     configuration = read_rtl_metadata(record.payload)
-    if not is_macro_primary(record):
+    if not is_macro_package(record):
         return None
     if configuration is None or configuration.top is None:
         raise InvalidPackage(

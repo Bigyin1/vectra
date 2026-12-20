@@ -58,9 +58,11 @@ def add_tree_command(
     """Register ``tree`` to show the recipe's resolved Conan dependencies."""
 
     @app.command()
-    def tree(ctx: typer.Context, *, path: RecipeOption = Path("conanfile.py")) -> None:
+    def tree(
+        ctx: typer.Context, *, path: RecipeOption = Path("conanfile.py"), dev: bool = False
+    ) -> None:
         """Show the dependency tree. (*) marks a subtree shown above."""
         with command_errors():
             catalog = catalog_factory(ctx)
-            graph = catalog.read_recipe(path)._resolve(catalog)
+            graph = catalog.read_recipe(path)._resolve(catalog, dev=dev)
             Console().print(dependency_tree(graph), soft_wrap=True)

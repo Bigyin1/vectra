@@ -120,7 +120,7 @@ def test_missing_cached_recipe_reports_the_requirement_and_its_consumer(tmp_path
     recipe = write_rtl_recipe(
         tmp_path / "project",
         Ref("ip.consumer/1.0"),
-        '    requires_packages = ("ip.missing/1.0",)\n',
+        '    requires = ("ip.missing/1.0",)\n',
     )
     with pytest.raises(CatalogError, match=r"ip.missing/1.0.*Required by 'ip.consumer/1.0'"):
         Catalog(home)._client.graph(recipe)

@@ -1,4 +1,4 @@
-"""Typed access to a package in a resolved component graph."""
+"""Typed access to a package in a resolved Conan graph."""
 
 from __future__ import annotations
 
@@ -100,15 +100,9 @@ class Package:
         for field in cls._metadata_fields.values():
             field.read(metadata, stage)
 
-    @property
-    def primary_ref(self) -> Ref:
-        primary = self._record.primary_ref
-        if primary is None:
-            raise InvalidPackage(f"{self.ref} is missing the primary reference")
-        return primary
-
     def __init__(self, record: Record) -> None:
-        self.check_schema(record)
+        if type(self) is not Package:
+            self.check_schema(record)
         if self._source_policy == "required" and not record.has_source:
             raise InvalidPackage(f"Missing Git sources for {record.ref}")
         self._record = record
@@ -131,7 +125,7 @@ class Package:
         major = expected.partition(".")[0]
         if published.partition(".")[0] != major:
             raise InvalidPackage(
-                f"Incompatible result schema for {record.ref} (stage {record.stage or 'primary'}): "
+                f"Incompatible result schema for {record.ref} (stage {record.stage or 'untyped'}): "
                 f"published {published}, {cls.__name__} supports {major}.x"
             )
 

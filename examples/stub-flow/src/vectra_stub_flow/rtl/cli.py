@@ -26,7 +26,6 @@ from vectra.tools.cli import (
     LogFileOption,
     LogLevelOption,
     RecipeOption,
-    add_stage_commands,
     recipe_command,
 )
 
@@ -71,7 +70,6 @@ app = team_app(
     callback=_configure_rtl,
 )
 add_init_rtl_project_command(app)
-add_stage_commands(app)
 add_slang_command(app, context_factory=_build_context)
 
 
@@ -96,7 +94,7 @@ def lint(
 ) -> None:
     """Lint a module or the recipe top with optional macro abstracts."""
     with (
-        rtl_command(ctx, path, build_context=_build_context(ctx)) as context,
+        rtl_command(ctx, path, build_context=_build_context(ctx), dev=physical) as context,
         timed("Running RTL lint"),
     ):
         report = RtlChecks(context).lint(

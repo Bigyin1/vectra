@@ -1,6 +1,6 @@
 # Running the experimental SoC flow
 
-[SoC diagrams](../stub-flow.md) · [CLI reference](../cli.md) · [Project recipes](../../examples/stub-flow/projects)
+[SoC dependencies](../stub-flow.md) · [CLI reference](../cli.md) · [Project recipes](../../examples/stub-flow/projects)
 
 ## Run the integration tests
 
@@ -8,7 +8,7 @@ Run the integration tests from the Vectra repository root. They use a local
 Conan server to check publication, package retrieval, linting and simulation
 source lists. The CPU synthesis tests run the same recipes in [three Git
 layouts](../../README.md#choose-where-the-recipes-live) and verify that the
-consumer selects the same stages and the workspace opens the correct recipe.
+consumer resolves the same packages and the workspace opens the correct recipe.
 
 ```sh
 uv sync --frozen
@@ -22,7 +22,7 @@ run, this is the only step you need.
 
 | CLI | Commands |
 |---|---|
-| `vectra-stub-rtl` | `init`, `lock`, `tree`, `stages`, `stage-lock`, `publish`, `lint`, `simulate`, `slang` |
+| `vectra-stub-rtl` | `init`, `lock`, `tree`, `publish`, `lint`, `simulate`, `slang` |
 | `vectra-stub-dft` | `lock`, `tree`, `dft-rtl`, `scan-tcl`, `dft-sim`, `lint` |
 | `vectra-stub-be` | `lock`, `tree`, `synth`, `pnr`, `lint` |
 | `vectra-stub-workspace` | `open`, `add`, `list`, `remove`, `init` |
@@ -59,8 +59,8 @@ Publish in dependency order, creating each lock as you go.
    Each ships its RTL model and physical views. Publish the `stdlib` and
    `irq-router` RTL recipes with the same command.
 3. Publish `backend-scripts` with `catalog.read_recipe(path).publish(catalog)`.
-4. Publish the CPU primary and the stages of [one CPU branch](../stub-flow.md#cpu-branches).
-   Then publish the SoC primary and its stages. The recipes live under
+4. Publish the CPU RTL package and the stages of [one CPU branch](../stub-flow.md#cpu-branches).
+   Then publish the SoC RTL package and its stages. The recipes live under
    `rtl/`, `dft/<stage>/` and `backend/<stage>/`.
 
 ## Run and publish a stage
@@ -94,6 +94,7 @@ the Vectra repository root. The command reads the SoC RTL recipe, selects
 the `lint` target, and uses the design top declared for that target.
 
 ```sh
+vectra-stub-rtl --conan-home path/to/conan-home lock examples/stub-flow/projects/soc/rtl/conanfile.py --dev
 vectra-stub-rtl --conan-home path/to/conan-home lint \
     --recipe examples/stub-flow/projects/soc/rtl/conanfile.py soc --physical
 ```

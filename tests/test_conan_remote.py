@@ -24,7 +24,6 @@ from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import (
     CatalogError,
-    Conflict,
     NotFound,
 )
 from vectra.api.records import Record, Ref
@@ -294,11 +293,8 @@ def test_remote_latest_and_locked_graphs_survive_new_revisions(
     root = PackageInput(Ref.from_fields("soc.top.rtl.default", "1.0"))
     graph = Graph(reader, root, dependencies=(dependency,))
     lock = graph.create_lockfile(tmp_path / "old.lock")
-    second = publish(
-        remote_catalog, FIXTURE_RECIPE, PackageInput(logical, {"generation": 2}), seed=True
-    )
-    with pytest.raises(Conflict, match="Multiple published recipe revisions"):
-        reader.get(dependency)
+    second = publish(remote_catalog, FIXTURE_RECIPE, PackageInput(logical, {"generation": 2}))
+    assert reader.get(dependency).ref == second.ref
     assert Graph(reader, root, dependencies=(dependency,)).requirements == (second.ref,)
     assert Graph(reader, root, dependencies=(dependency,), lockfile=lock).requirements == (
         first.ref,

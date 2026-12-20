@@ -9,7 +9,6 @@ from vectra_rtl.context import RtlContext
 from vectra_rtl.recipes import RtlModelsRecipe, RtlRecipe
 
 from vectra.api.errors import InvalidPackage
-from vectra.api.recipes import Component
 from vectra.api.runtime import Stage, StageContext
 
 from .packages import CompiledMemoryPackage, TechnologyLibrary
@@ -34,7 +33,7 @@ class PhysicalViews:
 
 
 class PhysicalComponentRecipe(RtlModelsRecipe):
-    """Publish a primary package with RTL models and physical views."""
+    """Publish a package with RTL models and physical views."""
 
     track_sources = False
     rtl_models: ClassVar[tuple[str, ...]] = ()
@@ -73,11 +72,11 @@ Memory = Stage("rtl", CompiledMemoryPackage, RtlContext)
 class TechnologyLibraryRecipe(PhysicalComponentRecipe):
     """Publish technology models and their physical views as one component."""
 
-    component_type = Component(primary=Technology)
+    stage = Technology
 
 
 class CompiledMemoryRecipe(PhysicalComponentRecipe, RtlRecipe):
     """Publish one compiled memory configuration with a fixed RTL top."""
 
-    component_type = Component(primary=Memory)
-    component_kind = "compiled-memory"
+    stage = Memory
+    rtl_kind = "compiled-memory"

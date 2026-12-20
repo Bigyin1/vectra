@@ -186,8 +186,7 @@ def test_unpinned_external_requirement_stays_at_resolved_revision(
     catalog._client.upload(export_recipe(catalog, tmp_path / "new-leaf"))
     assert graph.get((parent,), with_sources=True)[0].source is not None
     assert catalog.get(leaf.ref).ref == leaf.ref
-    with pytest.raises(Conflict, match="Multiple published recipe revisions"):
-        catalog.get(leaf.ref.without_revision())
+    assert catalog.get(leaf.ref.without_revision()).ref != leaf.ref
 
 
 def test_required_parent_does_not_fetch_unselected_transitive_source(

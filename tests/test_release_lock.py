@@ -42,9 +42,7 @@ def _export_dependency(catalog: Catalog, directory: Path) -> None:
 
 
 def _consumer(directory: Path) -> Path:
-    return write_rtl_recipe(
-        directory, Ref("demo.top/1.0"), '    requires_packages = ("demo.dep/1.0",)\n'
-    )
+    return write_rtl_recipe(directory, Ref("demo.top/1.0"), '    requires = ("demo.dep/1.0",)\n')
 
 
 def test_lock_uses_the_cache_until_an_update_is_requested(tmp_path: Path) -> None:

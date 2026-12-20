@@ -28,7 +28,7 @@ def read_rtl_recipe(catalog: Catalog, path: Path) -> RtlRecipe:
 
 @contextmanager
 def rtl_command(
-    ctx: typer.Context, path: Path, *, build_context: BuildContext
+    ctx: typer.Context, path: Path, *, build_context: BuildContext, dev: bool = False
 ) -> Iterator[RtlContext]:
     """Open one RTL tool invocation with the flow's options and error handling."""
     with command_errors():
@@ -36,6 +36,7 @@ def rtl_command(
         yield catalog.context(
             read_rtl_recipe(catalog, path),
             expected=RtlContext,
+            dev=dev,
             build_context=build_context,
             config=vectra_config(ctx),
         )

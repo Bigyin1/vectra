@@ -1,164 +1,87 @@
 # Tool contexts and results
 
-[API reference](README.md) · [Recipes](recipes.md) · [Stage example](../advanced/stages.md)
+[API reference](README.md) · [Recipes](recipes.md) · [Catalog](catalog.md)
 
 ## Open a tool context
 
-Use `catalog.context(recipe)` once per tool invocation. The recipe selects
-the flow's context class. Opening a context prepares inputs without running
-the transformation or publishing anything. A recipe uses its component’s primary
-stage unless it explicitly selects another stage.
-
 ```python
 from vectra.api.catalog import Catalog
-from vectra.api.runtime import StageContext
-from vectra_stub_flow import HardMacro
+from vectra_stub_flow.be.packages import NetlistPackage
 
 catalog = Catalog()
-recipe = catalog.read_recipe("soc/backend/pnr/conanfile.py")
-ctx = catalog.context(recipe, expected=StageContext)
-
-soc_netlist = ctx.upstream[HardMacro.Synthesis].netlist
-cpu_netlist = ctx.components["demo-cpu"].result(HardMacro.Synthesis).netlist
-scripts = ctx.private["backend-scripts"].files
+recipe = catalog.read_recipe("backend/pnr/conanfile.py")
+ctx = catalog.context(recipe)
+netlist = ctx.dependencies.one(NetlistPackage)
+print(netlist.ref, netlist.netlist)
 ```
 
-The optional `expected` argument checks the selected class before Vectra
-resolves the input graph. It accepts subclasses. A tool can pass its own
-context type to get typed access to flow-specific methods.
-
-| Input to `catalog.context` | Context |
-| --- | --- |
-| Working `RtlRecipe` | `RtlContext` or the flow's subclass |
-| Working `StageRecipe` | The stage's declared `StageContext` subclass or `StageContext` itself |
-| Published primary `Ref` | `RecipeContext` for inspecting that release's dependencies |
+Pass `expected=MyContext` to require a specific context class. A working
+recipe accepts context options such as `dev=True`. A published `Ref`
+opens a read-only context for inspecting the release's dependencies.
 
 ## RecipeContext
 
-Import `RecipeContext` from `vectra.api.runtime.context` for type annotations.
-All contexts expose `catalog`, `primary_ref`, `graph` and `components`.
-`primary_ref` always identifies the owning component. Working stages also
-expose `ctx.recipe`. Use `ctx.graph` to share Conan resolution and fetched
-files across tool queries. The read-only `components` mapping uses Conan
-package names and includes transitive dependencies.
+All contexts expose `catalog`, `ref`, `graph` and `dependencies`. Queries
+share a resolved graph. Iterating over `ctx.dependencies` yields the direct
+Conan names. Reading a package materializes and caches its contents.
 
-- `ctx.components.direct` lists the immediate components. Each node exposes
-  `ref`, `primary_stage`, `final_stage` and direct `dependencies`.
-- `ctx.components.topological()` returns dependencies before consumers once each.
-  With `stop_at=lambda node: node.final_stage is HardMacro.PnR`, PnR components
-  are included but their outgoing edges are skipped. A shared node remains
-  visible if another path reaches it.
-- `cpu = ctx.components["demo-cpu"]` selects a component without fetching files.
-- `cpu.result()` reads its final result. Pass `HardMacro.RTL` for the typed
-  primary, or [`HardMacro.Synthesis`](stages.md#read-a-stage-result) for
-  the netlist from the selected history.
-- `cpu.selected_stages` lists the selected stage names, including the primary,
-  without downloading artifacts.
+| Query | Meaning |
+| --- | --- |
+| `deps["backend-scripts"]` | One direct package by name |
+| `deps.one(NetlistPackage)` | Exactly one direct match. Missing or ambiguous inputs raise `InvalidPackage` |
+| `deps.one(NetlistPackage, name="demo-cpu-synth")` | Require both the name and the exact result class |
+| `deps.all(NetlistPackage)` | All direct matches, possibly an empty tuple |
+| `deps.topological()` | All reachable dependencies once, producers before consumers |
+| `deps.is_ancestor(netlist.ref, scan.ref)` | Whether the scan recipe depends on that netlist, directly or transitively |
 
-For low-level access to the primary record without a source checkout, use
-`ctx.graph.artifact(cpu.ref)`.
-
-Repeated queries share the selection and fetched results for this
-invocation. A downstream context also honors the selections of its own
-upstream stages.
+Here `deps = ctx.dependencies`. Type queries use the exact class declared by
+the package's stage. A recipe without a stage supplies a plain `Package`.
+Ancestry uses only the resolved graph and excludes the node itself. It
+does not inspect tool inputs or compare binary artifacts.
 
 ## RtlContext
 
-Import `RtlContext` from `vectra_rtl.context`. For a working RTL recipe, use
-`catalog.context(recipe, expected=RtlContext, build_context=options, config=settings)`.
-Omitting the two settings uses `BuildContext()` and `VectraConfig()`.
-
-| Call | Returns |
-| --- | --- |
-| `sources(module=None, *, target, exclude_macros=False)` | One [SourceList](rtl.md#sourcelist). Pass `target=None` for the default. |
-| `publish()` | Publish an identity stage. For generated RTL, supply the prepared result. |
-
-For [simulation](rtl.md#simulation), use `sources(target="sim")` and iterate over
-the returned `tops`.
+See [RTL inputs](rtl.md) for target and top selection. A downstream tool
+can prepare inputs with `dependency_sources(ctx, rtl, target="synth")`
+from `vectra_rtl.context`, using the RTL package selected from its dependencies.
 
 ## Stage
 
-`Stage(name, result, context, run=None)` describes a producer. Its recipe
-selects direct predecessors in `upstream`. Every stage, including an identity
-primary, declares a `Package` subclass with a `schema_version`. A package
-that only needs named files can use the inherited `files` mapping.
-
-The type checker infers `Stage[ResultT, ContextT]` from `result` and `context`.
-For example, the stub flow's `HardMacro.Synthesis` has type
-`Stage[NetlistPackage, SynthesisContext]`. The transformation must accept
-that context and a `Path`, and return `StageResult`. Pass the stage
-object to preserve that type when reading a package. If a helper accepts
-a stage, keep its result type in the annotation, e.g. `Stage[NetlistPackage]`.
-An unparameterized `Stage` loses that detail.
-
-Vectra checks the exact result class on typed lookup and the schema major
-when wrapping a published package. Override `StageContext.validate_inputs()`
-to check the combination of predecessors before a tool runs. For example,
-the stub PnR stage requires synthesis and accepts an optional Scan Tcl input.
+`Stage(name, result, context, run=None)` binds a result class and context
+to an optional transformation. See [a complete example](../advanced/stages.md).
 
 ## StageContext
 
-Use the same context for development commands, transformation and publication.
-For example, a flow can pass its own configuration to any working stage.
+A working context exposes `recipe`, `recipe_dir`, `lockfile`, `options` and
+`dev`. Read `ctx.stage` for recipes declaring a stage. Override
+`validate_inputs()` to check package combinations before the tool runs.
 
 ```python
-from dataclasses import dataclass
+from vectra.api.errors import InvalidPackage
 from vectra.api.runtime import StageContext
+from vectra_stub_flow.be.packages import NetlistPackage
+from vectra_stub_flow.dft.packages import ScanTclPackage
 
 
-@dataclass(frozen=True)
-class ToolContext(StageContext):
-    threads: int = 4
-
-
-# The recipe's Stage declares context=ToolContext.
-ctx = catalog.context(recipe, expected=ToolContext, threads=8)
-result = ctx.run()
-release = ctx.publish(result)
+class LayoutContext(StageContext):
+    def validate_inputs(self) -> None:
+        deps = self.dependencies
+        netlist = deps.one(NetlistPackage)
+        for scan in deps.all(ScanTclPackage):
+            if not deps.is_ancestor(netlist.ref, scan.ref):
+                raise InvalidPackage(f"{scan.ref} does not depend on {netlist.ref}")
 ```
 
-Publish the result of `ctx.run()` through the same context. Each run captures
-the dependency results requested during preparation and execution, including
-cache hits. Later diagnostics cannot add inputs to that result. A new attempt
-starts with a fresh record of reads, even after a failure.
-
-A tool may also prepare its own `StageResult` and pass it to `ctx.publish(result)`.
-In that case publication uses the reads currently recorded by the context.
-Publication never runs a tool.
-
-A tool can inspect `ctx` without calling either method. Flow-specific settings
-such as `threads` belong to this invocation. Conan resolves the package options.
-
-| Member | Scope |
-| --- | --- |
-| `stage`, `recipe`, `recipe_dir` | Selected stage, working recipe and directory containing its `conanfile.py` |
-| `ref`, `options` | Current stage coordinates and its resolved Conan options |
-| `is_primary` | Whether the stage owns the component. Its `upstream` is then empty. |
-| `primary_ref`, `lockfile` | Owning release and the stage recipe's Conan lock |
-| `upstream[HardMacro.Synthesis]` | Direct predecessor with the declared `NetlistPackage` type |
-| `upstream.get(HardMacro.ScanTcl)` | Optional direct predecessor. Returns the typed package or the supplied default (implicitly `None`). |
-| `HardMacro.ScanTcl in ctx.upstream` | Check whether this direct predecessor is present. |
-| `upstream["synth"]` | Direct predecessor by name. Its static type is `Package`. |
-| `private.direct`, `private.topological()` | Direct private records or all reachable private records in dependency order. Publication records only direct requirements. |
-| `private["backend-scripts"]` | Private package record keyed by Conan name. For a primary this includes standalone resources. Component dependencies are available through `components`. |
-| `components` | Dependencies of the owning primary, as in [RecipeContext](#recipecontext) |
-| `run(directory=None)` | Run and validate a transformation in the given directory or a fresh directory under `.build`. |
-| `publish(result)` | Publish prepared files and metadata, preserving the input selections and checking the original lock. |
-| `publish()` | Publish declared artifacts and payload for a stage without a transformation. |
-| `input_metadata()` | Optional flow-defined description for input inspection, empty by default |
-
-Indexing, membership and `get()` accept a stage object or its name.
-A stage object also checks the result type. A mismatch raises `InvalidPackage`
-even for optional inputs. Iteration yields stage names.
-
-For a direct RTL input, call `vectra_rtl.context.primary_sources(ctx, target="synth")`
-to reuse this graph.
+`ctx.run(directory=None)` prepares a result. Call `ctx.publish(result)` on
+the same context. Use `ctx.publish()` for declared files. Development
+contexts cannot publish. Publication records every declared direct
+requirement, including packages that a particular tool never opened.
 
 ## Package
 
 A `Package` gives tools typed access to a stage result. The catalog and
 publication APIs use [Record](catalog.md#record) for storage metadata.
-Both `ctx.upstream` and `ctx.components[name].result()` return packages.
+Use `ctx.dependencies` to obtain packages.
 A subclass inherits its parent's fields.
 
 ```python
@@ -187,7 +110,7 @@ on shared storage. `Metadata` accepts `str`, `int`, `bool`, `float` and Pydantic
 and publication validate required files and metadata. Reading a compatible
 older minor checks each field on access. See [version rules](../advanced/stages.md#version-a-result).
 
-`ref` and `primary_ref` identify the package and its owning release.
+`ref` identifies the resolved package.
 `published_schema_version` gives the stored format. `has_output(role)`
 checks availability without downloading files. `file(role)` returns a
 path. `files` and `payload` expose the published names and JSON metadata.
@@ -231,7 +154,7 @@ with the field name and Pydantic's diagnostic.
 
 ## GitSources
 
-Declare a checkout as a field on any primary or downstream result class.
+Declare a checkout as a field on any result class.
 
 ```python
 from vectra.api.runtime import GitSources, Package
@@ -245,8 +168,7 @@ class Scripts(Package):
 Publication records the Git URL and exact commit. No separate recipe flag
 is needed. Consumers read the repository root from `scripts.sources`, including for a nested recipe in a workspace.
 The Git server must retain that commit. The checkout is fetched when the
-typed result is requested through `upstream` or `components`. Creating
-`components.lock` only reads metadata and checks binary availability.
+typed result is requested through `ctx.dependencies`.
 
 `GitSources(optional=True)` exposes a checkout when one is tracked and
 returns `None` otherwise. The RTL add-on uses this form for `rtl.source`
@@ -276,15 +198,13 @@ Import `run_stage` from `vectra.api.runtime.execution`.
 
 `run_stage(catalog, recipe, *, publish=False)` selects the recipe's stage
 and returns a local-only `StageResult` in a new directory under `.build`. A shared
-storage output can point elsewhere. For both primary and downstream
-transformations, local outputs must be regular files. Declare required
+storage output can point elsewhere. Local outputs must be regular files. Declare required
 roles in `required_outputs` and absolute shared paths in `external_outputs`
 on the result class.
 
-With `publish=True`, either stage role runs in a temporary directory.
+With `publish=True`, the transformation runs in a temporary directory.
 Vectra validates the outputs and returns a published `Record`. External
 paths must be absolute and outside that directory. Publication checks
-`conan.lock` against its contents when the context opened. For a primary,
-creating, changing or removing `components.lock` also stops publication. Use `ctx.run()` followed by
+`conan.lock` against its contents when the context opened. Use `ctx.run()` followed by
 `ctx.publish(result)` when the caller provides configuration or runs
 additional checks between these steps.

@@ -13,7 +13,6 @@ import typer
 
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
-from vectra.api.recipes import StageRecipe
 from vectra.api.records import Record
 from vectra.api.runtime import Stage
 from vectra.api.runtime.execution import run_stage
@@ -62,8 +61,8 @@ class StageCommand:
 
     def run(self, stage: Stage, *, publish: bool) -> None:
         with recipe_command(self.ctx, self.path) as (catalog, recipe):
-            if not isinstance(recipe, StageRecipe) or recipe.stage is not stage:
-                name = recipe.stage.name if isinstance(recipe, StageRecipe) else None
+            if recipe.stage is not stage:
+                name = recipe.stage.name if recipe.stage else None
                 raise InvalidPackage(f"Expected stage {stage.name!r}, got {name!r}")
             result = run_stage(catalog, recipe, publish=publish)
             if isinstance(result, Record):
@@ -74,8 +73,8 @@ class StageCommand:
 
     def lint(self, *stages: Stage) -> None:
         with recipe_command(self.ctx, self.path) as (catalog, recipe):
-            name = recipe.stage.name if isinstance(recipe, StageRecipe) else None
-            if not isinstance(recipe, StageRecipe) or recipe.stage not in stages:
+            name = recipe.stage.name if recipe.stage else None
+            if recipe.stage not in stages:
                 raise InvalidPackage(f"Stage {name!r} is not available in this CLI")
             context = catalog.context(recipe, expected=StubContext)
             typer.echo(json.dumps(context.describe_inputs()))

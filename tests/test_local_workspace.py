@@ -64,7 +64,7 @@ def test_native_recipe_reads_project_edits_without_sync(
     write_rtl_recipe(
         directory,
         cpu,
-        f"    requires_packages = ({str(util)!r},)\n    payload = {{'changed': True}}\n",
+        f"    requires = ({str(util)!r},)\n    payload = {{'changed': True}}\n",
     )
     with patch("requests.sessions.Session.send", side_effect=AssertionError("Network")):
         graph = Graph(catalog, cpu)

@@ -23,6 +23,7 @@ def add_lock_command(
         ctx: typer.Context,
         path: _RecipePath = Path("conanfile.py"),
         *,
+        dev: bool = False,
         update: Annotated[
             bool, typer.Option("--update", help="Check the remote for revisions.")
         ] = False,
@@ -30,4 +31,4 @@ def add_lock_command(
         """Create or refresh conan.lock next to the recipe."""
         with command_errors():
             catalog = catalog_factory(ctx)
-            typer.echo(create_lockfile(catalog._client, path.resolve(), update=update))
+            typer.echo(create_lockfile(catalog._client, path.resolve(), update=update, dev=dev))

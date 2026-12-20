@@ -56,7 +56,6 @@ class Sandbox(TestEnvironment):
             ref,
             source=source,
             files=paths,
-            primary=kind is not None,
             payload={"rtl_kind": kind} if kind else None,
             schema_version="1.0" if kind else None,
         )

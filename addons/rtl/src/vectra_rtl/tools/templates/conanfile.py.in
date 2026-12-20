@@ -7,7 +7,10 @@ class Recipe(RtlRecipe):
     version = "$version"
 
     # Use exact versions. Run the flow's lock command after editing this list.
-    # requires_packages = (
+    # requires = (
     #     "stdlib/1.0",
     #     "sram-256x32/2.0",
     # )
+
+    # Extra inputs for local tools. Run lock --dev to include them.
+    # dev_requires = ("cpu-pnr/1.0",)

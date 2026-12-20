@@ -35,7 +35,7 @@ class RtlPackage(Package):
         self._metadata = read_rtl_metadata(record.payload)
 
     @property
-    def component_kind(self) -> str | None:
+    def rtl_kind(self) -> str | None:
         from ._internal.metadata import rtl_kind_of
 
         return rtl_kind_of(self._record)

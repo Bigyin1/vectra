@@ -5,4 +5,4 @@ class Recipe(CompiledMemoryRecipe):
     name = "sram-512x64"
     version = "1.0"
     rtl_models = ("sram_512x64.sv",)
-    requires_packages = ("techlib/1.0",)
+    requires = ("techlib/1.0",)

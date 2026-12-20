@@ -46,7 +46,7 @@ class CompiledMemoryPackage(_PhysicalPackage, RtlPackage):
 
     def __init__(self, record: Record) -> None:
         super().__init__(record)
-        if self.component_kind != "compiled-memory":
+        if self.rtl_kind != "compiled-memory":
             raise InvalidPackage(f"{record.ref} is not a compiled-memory component")
 
 

@@ -1,144 +1,46 @@
 # How a flow works
 
-[Documentation](README.md) · [Example SoC](stub-flow.md#soc-dependencies)
-
-A **flow** is a Python application that defines the stages of a hardware
-design project and implements the transformation at each stage. Vectra
-connects those stages using the dependencies declared in their recipes.
-
-Consider a synthesis stage that produces a netlist.
-
-1. Vectra resolves the recipe's dependencies. The [stage context](api/runtime.md#stagecontext)
-   gives the tool access to RTL sources, libraries and synthesis scripts.
-2. The flow's [transformation function](advanced/stages.md) selects the files, invokes
-   the synthesizer with the project's constraints and returns the netlist
-   path under its declared output role.
-3. Vectra validates the output paths. If publication was requested, Vectra
-   publishes a versioned Conan package with the artifacts or their paths on
-   shared storage. A later stage can request the netlist by its role.
-
-## Components and stages
-
-The **primary** role belongs to the package that identifies a component
-release and declares shared dependencies. A flow chooses the name of the
-stage producing it, such as RTL generation or model compilation.
-The primary can be the only package. For example, a verification team can
-publish a set of test vectors that other tools consume directly.
-
-A flow can also define a graph of stages. Each stage declares which earlier
-results it accepts and which output roles it provides. The project's recipe
-binds those inputs to versions.
-
-## Add a branch to a component
-
-Several stages can consume the same result and start separate branches.
-Each branch can span multiple stages with their own recipes and artifacts.
-For example, an FPGA flow can start from the same RTL as an ASIC flow,
-then synthesize for a target device, place and route the design and
-generate a bitstream.
-
-Define each branch in its own Python module or package. Adding a stage
-leaves the producing component’s primary recipe unchanged.
-The stage context validates the inputs selected in
-[`upstream`](api/recipes.md#stagerecipe). Each component has one final stage.
-A consumer can pin its version or add side branches in `component_results`. Vectra
-merges their [published histories](advanced/selection.md), checking that
-shared inputs refer to the same binaries.
-
-In the [stub flow](stub-flow.md#a-components-package-chain), DFT simulation
-consumes the routed netlist and ATPG data. A consumer can request the
-simulation report alongside the default PnR layout.
-
-## Share stage inputs with development tools
-
-A flow can expose several commands for the same recipe. Each command creates
-a [tool context](api/runtime.md) and selects the inputs it needs. A local
-check needs no separate stage recipe or output package.
-
-- At RTL, the [lint and simulation commands](../examples/stub-flow/src/vectra_stub_flow/rtl/checks.py)
-  use `RtlContext`. Lint requests a module's sources and simulation requests
-  testbench inputs. Each can select its own target.
-- For a downstream stage, call `catalog.context(recipe)` to
-  access the same upstream results, component dependencies and private
-  packages available to `run()`. The [stub flow's input check](../examples/stub-flow/src/vectra_stub_flow/common/cli.py)
-  uses this context to report the inputs without running the stage.
-
-## Where dependencies belong
-
-The component's primary package serves as its descriptor. Its recipe lists
-dependencies on other components. Each stage recipe separately declares
-the earlier results it consumes and the packages its own code needs.
-
-| Input | Declare it in | Access it from a tool |
-| --- | --- | --- |
-| Another component shared across stages | Primary recipe's `requires_packages` | `context.components[name].result(stage)` |
-| An earlier result of the same component | Stage recipe's `upstream` | `context.upstream[stage]` |
-| A private dependency of the stage code, such as a Tcl script package | Stage recipe's `requires_packages` | `context.private["backend-scripts"]` |
-
-In the stub flow, the [technology library](../examples/stub-flow/projects/techlib/conanfile.py)
-is a component. The [SoC primary](../examples/stub-flow/projects/soc/rtl/conanfile.py)
-declares it for the whole SoC. Both [synthesis](../examples/stub-flow/projects/soc/backend/synth/conanfile.py)
-and [PnR](../examples/stub-flow/projects/soc/backend/pnr/conanfile.py)
-use the same [Tcl scripts](../examples/stub-flow/projects/backend-scripts/conanfile.py).
-Each recipe declares that package independently because private dependencies
-do not propagate through `upstream`.
-
-The [SoC example](stub-flow.md#soc-dependencies) follows these three kinds
-of inputs through a concrete project. See [using other components](advanced/component-inputs.md)
-for the Python calls and [selection](advanced/selection.md) for how a tool
-gets the netlist that produced a specific layout.
+[Overview](../README.md) · [SoC example](stub-flow.md) · [Python API](api/README.md)
 
 ## Choose a recipe
 
-Use `Component(primary=RTL, final=PnR)` to describe a type of design.
-A recipe with `component_type` set to that object defaults to RTL. The
-project selects other stages explicitly, such as `stage = Synthesis`.
-Only the endpoints belong to the component declaration. The project
-recipes supply the edges, including any side branches.
+Start with `PackageRecipe`. Give the recipe a Conan name, version and
+`requires`. Use `artifacts` for files already available on disk. A
+`Stage` adds a typed result and a context. Its optional transformation
+can generate new files. A stage name describes the operation. Only
+the Conan references in the recipe determine what gets resolved.
 
-In this diagram hollow triangles point to base classes.
+For instance, a synthesis recipe may require RTL directly or choose a DFT
+package containing modified RTL. Its flow checks which input was supplied
+and runs the appropriate tool. Any number of consumers can use the same
+package. They can live in separate Git repositories.
 
-```mermaid
-classDiagram
-    direction TB
-    PackageRecipe <|-- StageRecipe
-    StageRecipe <|-- RtlModelsRecipe
-    RtlModelsRecipe <|-- RtlRecipe
-    StageRecipe --> Component : component_type
-    Component --> Stage : primary and final
-    StageRecipe --> Stage : stage
-    StageRecipe : upstream
-    StageRecipe : component_results
-    Stage : result
-    Stage : run()
+## Share stage inputs with development tools
+
+```python
+from vectra.api.catalog import Catalog
+from vectra_stub_flow.be.packages import NetlistPackage
+
+catalog = Catalog()
+recipe = catalog.read_recipe("backend/pnr/conanfile.py")
+ctx = catalog.context(recipe)
+netlist = ctx.dependencies.one(NetlistPackage)
+print(netlist.netlist)
 ```
 
-| Recipe base | Use |
-| --- | --- |
-| `StageRecipe` | Any stage, including the primary that owns shared dependencies and an optional `components.lock` |
-| `RtlModelsRecipe` | A component with its own result type that also supplies HDL models |
-| `RtlRecipe` | A primary with `sources.yaml` and RTL inputs, soft IP by default |
-| `PackageRecipe` | Standalone resources such as shared Tcl scripts |
+The same context can run the transformation with `result = ctx.run()`.
+Inspect the local files in `result.outputs` or publish with `ctx.publish(result)`.
+For recipes with declared files and no transformation use `ctx.publish()`.
 
-The primary's full Conan name identifies the component. Names such as
-`fifo`, `demo-cpu` and `acme.ip.cpu` work the same way. A repository can
-contain several recipes, each in its own directory.
+## Choose what to publish
 
-A primary can hold any kind of component data. A Git-backed `RtlRecipe`
-records the source commit. An [RTL-only project](rtl/README.md) needs just
-that recipe. See the [class diagrams](advanced/object-model.md) for
-how a flow extends these bases and connects them to tools and results.
+Run `lock` next to each recipe before publishing it. Publish dependencies
+before consumers. Conan resolves the graph from the lock. Vectra exports
+the resolved direct recipe revisions and validates the result schema.
+The consumer author decides which packages are compatible. Use
+[validate_inputs](api/runtime.md#stagecontext) to reject an invalid combination
+before invoking a tool.
 
-## What to check in
-
-| File | Purpose | Where |
-| --- | --- | --- |
-| `conanfile.py` | Package identity and dependencies | Each recipe directory |
-| `conan.lock` | Resolved dependency recipe revisions | Beside each recipe used in CI |
-| [`sources.yaml`](rtl/sources-yaml.md) | File Sets and targets | RTL projects |
-| [`vectra.yaml`](configuration.md) | Optional run settings | Project root |
-| [`components.lock`](advanced/selection.md) | Optional snapshot of selected stage results of dependencies | Consuming primary only |
-
-After changing requirements, run the flow's [`lock` command](cli.md#recipe-commands).
-Developers can substitute a local checkout through a [workspace](cli.md#workspace-commands).
-CI can publish the package once the flow's own checks pass.
+For a tool that needs extra inputs, declare `dev_requires` and run `lock --dev`.
+Open `catalog.context(recipe, dev=True)`. Publication requires an ordinary
+context and excludes development requirements.

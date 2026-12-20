@@ -71,9 +71,7 @@ def _publish(catalog: Catalog, recipe: Path, upstream: Path) -> None:
 def _publish_corpus(catalog: Catalog, corpus: Path, directory: Path) -> None:
     cells = write_rtl_recipe(directory / "common-cells", _COMMON_CELLS)
     _publish(catalog, cells, corpus / "common_cells")
-    axi = write_rtl_recipe(
-        directory / "axi", _AXI, f"    requires_packages = ({str(_COMMON_CELLS)!r},)\n"
-    )
+    axi = write_rtl_recipe(directory / "axi", _AXI, f"    requires = ({str(_COMMON_CELLS)!r},)\n")
     _publish(catalog, axi, corpus / "axi")
 
 
@@ -112,7 +110,7 @@ def test_pulp_axi_rtl_corpus(
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     consumer = tmp_path / "consumer"
     path = write_rtl_recipe(
-        consumer, Ref("pulp.crossbar/1.0"), f"    requires_packages = ({str(_AXI)!r},)\n"
+        consumer, Ref("pulp.crossbar/1.0"), f"    requires = ({str(_AXI)!r},)\n"
     )
     bench = consumer / "axi_synth_bench.sv"
     copy2(rtl_corpus / "axi" / "test" / bench.name, bench)
@@ -229,7 +227,7 @@ def _publish_benchmark_dependencies(
         directory = project / "dependencies" / name
         requires = tuple(_benchmark_ref(project, dependency) for dependency in graph[name])
         recipe = write_rtl_recipe(
-            directory, Ref(_benchmark_ref(project, name)), f"    requires_packages = {requires!r}\n"
+            directory, Ref(_benchmark_ref(project, name)), f"    requires = {requires!r}\n"
         )
         filesets = {"rtl": inputs.fileset(directory)}
         if name == "cva6":
@@ -276,7 +274,7 @@ def test_cva6_rtl_corpus(
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     requires = tuple(_benchmark_ref(project, name) for name in ("axi", "common_cells", "fpnew"))
     path = write_rtl_recipe(
-        project, Ref(_benchmark_ref(project, "core")), f"    requires_packages = {requires!r}\n"
+        project, Ref(_benchmark_ref(project, "core")), f"    requires = {requires!r}\n"
     )
     recipe = locked_recipe(reader, path)
     assert isinstance(recipe, RtlRecipe)
@@ -317,7 +315,7 @@ def _prepare_cheshire(
     requires = tuple(_benchmark_ref(project, name) for name in graph if name not in transitive)
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     path = write_rtl_recipe(
-        project, Ref(_benchmark_ref(project, "soc")), f"    requires_packages = {requires!r}\n"
+        project, Ref(_benchmark_ref(project, "soc")), f"    requires = {requires!r}\n"
     )
     recipe = locked_recipe(reader, path)
     assert isinstance(recipe, RtlRecipe)

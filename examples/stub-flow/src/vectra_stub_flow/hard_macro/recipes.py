@@ -1,21 +1,13 @@
-"""Bind the flow's primary and downstream recipes to one component."""
+"""Example flow conventions for macro RTL and generated packages."""
 
-from vectra_rtl.recipes import RTL
 from vectra_rtl.recipes import RtlRecipe as BaseRtlRecipe
 
-from vectra.api.recipes import Component
-from vectra.api.recipes import StageRecipe as BaseStageRecipe
-
-from ..be.stages import PnR
-
-component = Component(primary=RTL, final=PnR)
+from vectra.api.recipes import PackageRecipe
 
 
 class RtlRecipe(BaseRtlRecipe):
-    component_type = component
-    component_kind = "hard-macro"
+    rtl_kind = "hard-macro"
 
 
-class StageRecipe(BaseStageRecipe):
-    component_type = component
+class GeneratedRecipe(PackageRecipe):
     track_sources = True

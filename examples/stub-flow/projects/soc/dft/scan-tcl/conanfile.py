@@ -1,7 +1,8 @@
 from vectra_stub_flow import HardMacro
 
 
-class Recipe(HardMacro.StageRecipe):
+class Recipe(HardMacro.GeneratedRecipe):
+    name = "demo-soc-scan-tcl"
+    version = "1.0"
     stage = HardMacro.ScanTcl
-    component = "demo-soc"
-    upstream = {HardMacro.Synthesis: "1.0"}
+    requires = ("demo-soc-synth/1.0",)

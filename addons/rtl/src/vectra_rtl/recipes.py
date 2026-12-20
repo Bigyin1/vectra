@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from vectra.api.errors import InvalidPackage
-from vectra.api.recipes import Component, StageRecipe
+from vectra.api.recipes import PackageRecipe
 from vectra.api.recipes.package import PackageInput
 from vectra.api.records import JSON
 from vectra.api.runtime import Stage
@@ -18,10 +18,10 @@ from .context import RtlContext
 from .packages import RtlPackage
 
 
-class RtlModelsRecipe(StageRecipe):
-    """Expose optional RTL models from a component with its own primary package."""
+class RtlModelsRecipe(PackageRecipe):
+    """Expose optional RTL models from a package."""
 
-    component_kind = "models"
+    rtl_kind = "models"
 
     def source_variables_hook(self, _root: Path) -> Mapping[str, str]:
         """Provide path variable overrides for this component's source manifest.
@@ -78,7 +78,7 @@ class RtlModelsRecipe(StageRecipe):
                 raise InvalidPackage(
                     f"RtlRecipe reserves the '{key}' payload field for sources.yaml"
                 )
-        fields["rtl_kind"] = rtl_kind(self.component_kind)
+        fields["rtl_kind"] = rtl_kind(self.rtl_kind)
         return fields
 
 
@@ -89,15 +89,19 @@ class RtlRecipe(RtlModelsRecipe):
     """Publish a Git-backed RTL project with optional typed RTL metadata."""
 
     track_sources = True
-    component_kind = "soft-ip"
+    rtl_kind = "soft-ip"
 
-    component_type = Component(primary=RTL)
+    stage = RTL
 
     def _package_payload(self, payload: JSON = None) -> dict[str, JSON]:
         fields = super()._package_payload(payload)
-        if self.component_kind == "models" or not issubclass(self.stage.result, RtlPackage):
+        if (
+            self.stage is None
+            or self.rtl_kind == "models"
+            or not issubclass(self.stage.result, RtlPackage)
+        ):
             raise InvalidPackage("Use RtlModelsRecipe for models in a non-RTL package")
-        if self.component_kind in MACRO_KINDS:
+        if self.rtl_kind in MACRO_KINDS:
             fields["rtl"] = {"top": self._release_top()}
         return fields
 

@@ -1,8 +1,8 @@
 from vectra_stub_flow import HardMacro
 
 
-class Recipe(HardMacro.StageRecipe):
-    stage = HardMacro.Synthesis
-    component = "demo-cpu"
+class Recipe(HardMacro.GeneratedRecipe):
+    name = "demo-cpu-synth"
     version = "4.0"
-    upstream = {HardMacro.RTL: "1.0"}
+    stage = HardMacro.Synthesis
+    requires = ("demo-cpu/1.0",)

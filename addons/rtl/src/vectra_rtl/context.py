@@ -1,13 +1,12 @@
-"""Prepare RTL tool invocations on a shared component graph."""
+"""Prepare RTL tool invocations on a shared Conan graph."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
 from vectra.api.config import VectraConfig
-from vectra.api.errors import InvalidPackage
 from vectra.api.runtime import StageContext
-from vectra_rtl import BuildContext, SourceList
+from vectra_rtl import BuildContext, RtlPackage, SourceList
 from vectra_rtl.sources import _prepared_sources
 
 
@@ -24,7 +23,7 @@ class RtlContext(StageContext):
         """Prepare the chosen target without resolving physical results."""
         return _prepared_sources(
             self.catalog,
-            self.recipe if self.is_primary else self.primary_ref,
+            self.recipe,
             module,
             target,
             context=self.build_context,
@@ -34,14 +33,10 @@ class RtlContext(StageContext):
         )
 
 
-def primary_sources(
-    context: StageContext, *, target: str, exclude_macros: bool = False
+def dependency_sources(
+    context: StageContext, rtl: RtlPackage, *, target: str, exclude_macros: bool = False
 ) -> SourceList:
-    """Resolve the direct RTL input on the tool's existing component graph."""
-    primary = context.recipe.component_type.primary
-    rtl = context.upstream.get(primary)
-    if rtl is None:
-        raise InvalidPackage(f"Expected a direct upstream input from {primary.name!r}")
+    """Resolve the direct RTL input on the tool's existing Conan graph."""
     return _prepared_sources(
         context.catalog,
         rtl.ref,
@@ -50,5 +45,5 @@ def primary_sources(
         context=BuildContext(),
         config=None,
         exclude_macros=exclude_macros,
-        graph=context.graph,
+        graph=context.graph.for_package(rtl.ref),
     )
