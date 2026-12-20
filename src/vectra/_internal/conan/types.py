@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Protocol, TypedDict, cast
 
 if TYPE_CHECKING:
-    from conan.api.model import ListPattern  # type: ignore[import-untyped]
+    from conan.api.model import ListPattern, PkgReference  # type: ignore[import-untyped]
 
 
 class NativeReference(Protocol):
@@ -156,12 +156,14 @@ class _Config(Protocol):
 
 
 class _PackageList(Protocol):
-    def serialize(self) -> dict[str, object]: ...
-
     def items(self) -> Iterable[tuple[NativeReference, Mapping[NativeBinaryReference, object]]]: ...
 
 
 class _List(Protocol):
+    def package_revisions(
+        self, pref: PkgReference, *, remote: _Remote | None
+    ) -> Iterable[NativeBinaryReference]: ...
+
     def select(self, pattern: ListPattern, *, remote: _Remote | None) -> _PackageList: ...
 
 

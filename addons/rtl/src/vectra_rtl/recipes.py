@@ -7,7 +7,6 @@ from pathlib import Path
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import PackageRecipe
-from vectra.api.recipes.package import PackageInput
 from vectra.api.records import JSON
 from vectra.api.runtime import Stage
 from vectra_rtl._internal.model import MACRO_KINDS, RtlTarget, rtl_kind
@@ -41,22 +40,14 @@ class RtlModelsRecipe(PackageRecipe):
             paths.setdefault(PACKAGED_SOURCES_MANIFEST, PACKAGED_SOURCES_MANIFEST)
         return paths
 
-    def _set_publication_files(
-        self,
-        record: PackageInput,
-        files: Mapping[str, Path] | None,
-        external_names: frozenset[str],
+    def _prepare_publication_files(
+        self, files: dict[str, Path], external_names: frozenset[str]
     ) -> None:
-        declared = record.files
-        super()._set_publication_files(record, files, external_names)
-        if not self.track_sources:
-            self._include_manifest(
-                record, PACKAGED_SOURCES_MANIFEST, declared.get(PACKAGED_SOURCES_MANIFEST)
-            )
-
-    @staticmethod
-    def _include_manifest(record: PackageInput, name: str, manifest: Path | None) -> None:
-        supplied = record.files.get(name)
+        if self.track_sources:
+            return
+        name = PACKAGED_SOURCES_MANIFEST
+        manifest = self._declared_files().get(name)
+        supplied = files.get(name)
         if (
             supplied is not None
             and supplied != manifest
@@ -64,9 +55,9 @@ class RtlModelsRecipe(PackageRecipe):
         ):
             raise InvalidPackage(f"Publication must use the declared {name}")
         if manifest is not None:
-            if name in record.external_names:
+            if name in external_names:
                 raise InvalidPackage(f"{name} must be included in the Conan package")
-            record.files[name] = manifest
+            files[name] = manifest
 
     def _package_payload(self, payload: JSON = None) -> dict[str, JSON]:
         data = super()._package_payload(payload)

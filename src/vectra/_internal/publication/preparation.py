@@ -7,7 +7,7 @@ import shutil
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from ...api.errors import Conflict, InvalidPackage
@@ -27,16 +27,12 @@ class PackageInput:
     stage: str | None = None
     schema_version: str | None = None
 
-    @property
-    def _packaged_files(self) -> dict[str, Path]:
-        return {name: path for name, path in self.files.items() if name not in self.external_names}
-
     def _metadata(self) -> dict[str, JSON]:
         if self.external_names - self.files.keys():
             raise InvalidPackage("External artifact names refer to undeclared files")
         metadata = PackageMetadata(
             payload=json.loads(json.dumps(self.payload, sort_keys=True, allow_nan=False)),
-            files=tuple(sorted(self._packaged_files)),
+            files=tuple(sorted(self.files.keys() - self.external_names)),
             external_files={name: self.files[name] for name in self.external_names},
             stage=self.stage,
             schema_version=self.schema_version,
@@ -49,13 +45,16 @@ class Publication:
     """Prepare Conan export metadata and the files for the package hook."""
 
     def __init__(
-        self, recipe_file: Path, record: PackageInput, requirements: tuple[str, ...]
+        self, recipe_file: Path, record: PackageInput, dependencies: tuple[Ref, ...]
     ) -> None:
-        self.recipe_file = recipe_file
-        self.record = record
-        self.requirements = tuple(sorted(requirements))
+        self.recipe_file = recipe_file.resolve()
+        self.ref = record.ref
+        self.requirements = tuple(sorted(map(str, dependencies)))
         self.metadata = record._metadata()
-        self.files = record._packaged_files
+        self.source = _local_path(record.source) if record.source is not None else None
+        if self.source is not None and not self.source.is_dir():
+            raise InvalidPackage(f"Git source path must be a repository directory: {self.source}")
+        self.files = _bundled_files(record)
         self._file_stamps = {name: _file_stamp(path) for name, path in self.files.items()}
 
     def copy_files(self, directory: Path) -> None:
@@ -101,10 +100,12 @@ def publishing(publication: Publication) -> Iterator[None]:
         _PUBLICATION.reset(token)
 
 
-def _prepare(record: PackageInput) -> PackageInput:
+def _bundled_files(record: PackageInput) -> dict[str, Path]:
     files: dict[str, Path] = {}
-    packaged = record._packaged_files
-    for name, path in packaged.items():
+    packaged = record.files.keys() - record.external_names
+    for name, path in record.files.items():
+        if name in record.external_names:
+            continue
         validate_artifact_name(name)
         local = _local_path(path)
         if not local.is_file():
@@ -112,12 +113,7 @@ def _prepare(record: PackageInput) -> PackageInput:
         if any(str(parent) in packaged for parent in Path(name).parents):
             raise InvalidPackage("Artifact paths cannot overlap")
         files[name] = local
-    source = record.source
-    if source is not None:
-        source = _local_path(source)
-        if not source.is_dir():
-            raise InvalidPackage(f"Git source path must be a repository directory: {source}")
-    return replace(record, source=source, files={**record.files, **files})
+    return files
 
 
 def _local_path(path: Path) -> Path:

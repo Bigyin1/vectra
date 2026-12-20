@@ -27,18 +27,11 @@ class StoredPackage:
 
     def recipe(self) -> StoredRecipe:
         reference = str(self.ref)
-        if self.ref.revision is not None:
-            return self._load_recipe(reference)
-        revisions = registry.list_packages(self._client, f"{reference}#*")
-        multiple = len(revisions) > 1
-        candidates = (
-            registry.list_packages(self._client, f"{reference}#latest") if multiple else revisions
-        )
-        if not candidates:
-            raise NotFound(self.ref)
-        return self._load_recipe(next(iter(candidates)))
-
-    def _load_recipe(self, reference: str) -> StoredRecipe:
+        if self.ref.revision is None:
+            latest = registry.list_recipes(self._client, f"{reference}#latest")
+            if not latest:
+                raise NotFound(self.ref)
+            reference = latest[0]
         return StoredRecipe(self._client.download_recipe(reference), reference=reference)
 
     def get(self, *, with_sources: bool = False) -> Record:

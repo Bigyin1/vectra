@@ -10,9 +10,9 @@ from conan.errors import ConanException  # type: ignore[import-untyped]
 from conan.tools.files import update_conandata  # type: ignore[import-untyped]
 from conan.tools.scm import Git  # type: ignore[import-untyped]
 
-from ...api.records import JSON, Ref
+from ...api.records import JSON
 from ..log_sections import error_detail
-from .inputs import publication_for, require_publication
+from .preparation import publication_for, require_publication
 
 
 class ConanHooks(ConanFile):  # type: ignore[misc]
@@ -29,15 +29,12 @@ class ConanHooks(ConanFile):  # type: ignore[misc]
         publication = publication_for(Path(self.recipe_folder))
         if publication is not None:
             if self.name is None:
-                self.name = publication.record.ref.package_name
+                self.name = publication.ref.package_name
             if self.version is None:
-                self.version = publication.record.ref.version
+                self.version = publication.ref.version
             self.conan_data = {**data, "requires": list(publication.requirements)}
             return
         if "requires" in data:
-            if "ref" in data:
-                ref = Ref(str(data["ref"]))
-                self.name, self.version = ref.package_name, ref.version
             return
         record = self._publication_input()
         self.conan_data = {
@@ -69,7 +66,7 @@ class ConanHooks(ConanFile):  # type: ignore[misc]
             "requires": list(publication.requirements),
             "vectra": publication.metadata,
         }
-        if (source := publication.record.source) is not None:
+        if (source := publication.source) is not None:
             git = Git(self, str(source))
             url, commit = git.get_url_and_commit(repository=True)
             root = Path(git.get_repo_root()).resolve()

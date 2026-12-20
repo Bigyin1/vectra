@@ -75,3 +75,7 @@ of visible warnings saved. `warnings_omitted` counts those beyond this limit.
 With `--log-level debug`, the report keeps all visible warnings and adds File Set
 boundaries, package moves and include events. Use `--warnings` to enable
 compiler warnings at any log level.
+
+In Python, filter `report.visible_issues` by `issue.severity == "warning"`.
+Use `issue.group` to distinguish `order_warnings` from `design_warnings`.
+`report.issues` also includes diagnostics hidden by local filtering.

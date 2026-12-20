@@ -152,16 +152,8 @@ class SlangReport:
         return self._render("order_errors")
 
     @property
-    def order_warnings(self) -> tuple[str, ...]:
-        return self._render("order_warnings")
-
-    @property
     def design_errors(self) -> tuple[str, ...]:
         return self._render("design_errors")
-
-    @property
-    def design_warnings(self) -> tuple[str, ...]:
-        return self._render("design_warnings")
 
     @property
     def diagnostics(self) -> tuple[str, ...]:

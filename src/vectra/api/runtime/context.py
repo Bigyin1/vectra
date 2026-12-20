@@ -3,17 +3,26 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from functools import cached_property
-from typing import TYPE_CHECKING, TypeVar, cast
+from pathlib import Path
+from tempfile import mkdtemp
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
-from ..errors import InvalidPackage
+from frozendict import deepfreeze, frozendict
+from typing_extensions import Self
+
+from ..._internal.conan.lockfile import validate_release_lockfile
+from ..._internal.publication.release import pin_dependencies, publish
+from ..errors import Conflict, InvalidPackage
 from ..package import Package
 from ..recipes import PackageRecipe
-from ..records import Ref
+from ..records import Record, Ref
 
 if TYPE_CHECKING:
+    from ..._internal.publication import PackageInput
     from ..catalog import Catalog, Graph
+    from .stage import Stage, StageResult
 
 T = TypeVar("T", bound=Package)
 
@@ -112,3 +121,110 @@ class RecipeContext:
     @cached_property
     def dependencies(self) -> Dependencies:
         return Dependencies(self.graph)
+
+
+@dataclass(frozen=True, kw_only=True)
+class StageContext(RecipeContext):
+    """The working package, its resolved inputs and any flow-specific tools."""
+
+    recipe: PackageRecipe
+    dev: bool = False
+    _declared_stage: Stage | None = field(repr=False)
+    _origin: object = field(default_factory=object, init=False, repr=False, compare=False)
+    _lock: bytes | None = field(default=None, repr=False)
+
+    @property
+    def stage(self) -> Stage:
+        if self._declared_stage is None:
+            raise InvalidPackage(f"{self.ref} has no declared stage")
+        return self._declared_stage
+
+    @property
+    def recipe_dir(self) -> Path:
+        return Path(self.recipe.recipe_folder)
+
+    @property
+    def lockfile(self) -> Path:
+        return self.recipe.lockfile
+
+    @cached_property
+    def options(self) -> Mapping[str, str]:
+        return frozendict(self.graph.options(self.ref))
+
+    @cached_property
+    def graph(self) -> Graph:
+        return self.recipe._resolve(self.catalog, dev=self.dev)
+
+    @classmethod
+    def _from_recipe(cls, catalog: Catalog, recipe: PackageRecipe, **options: Any) -> Self:
+        """Capture a working invocation without running a transformation."""
+        lock = recipe.lockfile.read_bytes() if recipe.lockfile.is_file() else None
+        context = cls(
+            catalog=catalog,
+            ref=recipe._package_ref,
+            recipe=recipe,
+            _declared_stage=recipe.stage,
+            _lock=lock,
+            **options,
+        )
+        context.validate_inputs()
+        return context
+
+    def validate_inputs(self) -> None:
+        """Check flow-specific input combinations before a tool or publication runs."""
+
+    def run(self, directory: Path | None = None) -> StageResult:
+        """Run once with these inputs and validate the prepared result."""
+        if directory is None:
+            root = self.recipe_dir / ".build"
+            root.mkdir(parents=True, exist_ok=True)
+            directory = Path(mkdtemp(prefix=f"{self.stage.name}-", dir=root))
+        else:
+            directory.mkdir(parents=True, exist_ok=True)
+        result = self.stage._transform(self, directory)
+        self._check_result(result)
+        return replace(
+            result,
+            outputs=frozendict(result.outputs),
+            metadata=deepfreeze(dict(result.metadata)),
+            external_outputs=frozenset(result.external_outputs),
+            _origin=self._origin,
+        )
+
+    def _check_result(self, result: StageResult) -> None:
+        if result._origin is not None and result._origin is not self._origin:
+            raise InvalidPackage("Publish this result through the context that ran the stage")
+        self.stage._validate_result(result)
+
+    def publish(self, result: StageResult | None = None) -> Record:
+        """Publish prepared files against the inputs resolved for this context."""
+        if self.dev:
+            raise InvalidPackage("Cannot publish from a development context")
+        if self.recipe.stage is not self._declared_stage:
+            raise Conflict("The recipe stage changed during the run. Open a new context.")
+        if result is not None:
+            if self._declared_stage is None:
+                raise InvalidPackage("A prepared result requires a stage")
+            self._check_result(result)
+            record = self.stage._prepare_result(self.recipe, result)
+        else:
+            record = self.recipe._publication_input()
+            if self._declared_stage is not None:
+                self.stage._validate_declared(record)
+        return self._publish(record)
+
+    def _publish(self, record: PackageInput) -> Record:
+        """Apply the same file and dependency checks to declared and generated outputs."""
+        self.recipe._prepare_publication_files(record.files, record.external_names)
+        if not self.lockfile.is_file() or self.lockfile.read_bytes() != self._lock:
+            raise Conflict(f"{self.lockfile} changed during the stage. Run the stage again.")
+        validate_release_lockfile(self.lockfile)
+        direct = self.recipe._references
+        dependencies = pin_dependencies(self.graph, direct) if direct else ()
+        return publish(
+            self.catalog,
+            self.recipe_dir / "conanfile.py",
+            record,
+            dependencies=dependencies,
+            lockfile=self.lockfile,
+        )

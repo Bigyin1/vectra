@@ -38,6 +38,10 @@ class StubContext(StageContext):
         report.write(outputs.values())
         return outputs
 
+    def input_metadata(self) -> dict[str, JSON]:
+        """Optional flow-specific information for inspecting inputs without running the stage."""
+        return {}
+
     def describe_inputs(self) -> dict[str, JSON]:
         """Inspect the inputs without running the stage."""
         return {

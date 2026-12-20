@@ -16,7 +16,7 @@ from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
+from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.records import Ref
 from vectra.api.runtime import StageContext
 from vectra.api.workspace import Workspace
@@ -154,6 +154,7 @@ class Design(PackageRecipe):
     assert second.ref != first.ref
 
     with (
+        trace_operations() as trace,
         patch(
             "vectra._internal.conan.lockfile.save_lockfile",
             side_effect=AssertionError("Lock write"),
@@ -162,8 +163,10 @@ class Design(PackageRecipe):
             catalog._client, "export_package", wraps=catalog._client.export_package
         ) as export,
     ):
-        installed = catalog.context(recipe).dependencies[dependency.package_name]
-        release = recipe.publish(catalog)
+        context = catalog.context(recipe)
+        installed = context.dependencies[dependency.package_name]
+        release = context.publish()
+    assert sum(cmd[:2] == ("graph", "info") for cmd in trace.commands) == 1
     assert catalog.context(release.ref).dependencies["demo.support"].ref == first.ref
     assert installed.ref == first.ref
     assert installed.files[artifact.name].read_text() == "original"
@@ -226,3 +229,26 @@ def test_get_files_uses_only_the_requested_package_metadata(
     assert catalog.get(root.ref).files[output.name].read_text() == "result"
     with pytest.raises(InvalidPackage, match="metadata must be a mapping"):
         catalog.info(leaf.ref)
+
+
+@pytest.mark.conan_remote
+def test_resource_context_rejects_relocked_dependencies(catalog: Catalog, tmp_path: Path) -> None:
+    tools = Ref("tools/1.0")
+    first = publish(catalog, FIXTURE_RECIPE, PackageInput(tools, {"generation": 1}))
+    path = tmp_path / "conanfile.py"
+    path.write_text("""from vectra.api.recipes import PackageRecipe
+
+class Report(PackageRecipe):
+    name = "report"
+    version = "1.0"
+    requires = "tools/1.0"
+""")
+    recipe = locked_recipe(catalog, path)
+    ctx = catalog.context(recipe)
+    assert ctx.dependencies["tools"].ref == first.ref
+    second = publish(catalog, FIXTURE_RECIPE, PackageInput(tools, {"generation": 2}))
+    create_lockfile(catalog, tmp_path)
+    with pytest.raises(Conflict, match=r"conan\.lock changed"):
+        ctx.publish()
+    release = recipe.publish(catalog)
+    assert catalog.context(release.ref).dependencies["tools"].ref == second.ref

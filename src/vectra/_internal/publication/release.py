@@ -12,10 +12,11 @@ from ...api.records import Record, Ref
 from ..conan import registry
 from ..conan.types import NativeGraph
 from ..packages.recipe import StoredRecipe
-from .inputs import PackageInput, Publication, _prepare, publishing
+from .preparation import PackageInput, Publication, publishing
 
 if TYPE_CHECKING:
     from ...api.catalog import Catalog
+    from ..packages.graph import Graph
 
 log = logging.getLogger(__name__)
 
@@ -30,9 +31,7 @@ def publish(
 ) -> Record:
     remote = catalog._client.require_remote()
     log.info("Preparing %s for publication to %s", record.ref, remote)
-    publication = Publication(
-        recipe_file.resolve(), _prepare(record), tuple(map(str, dependencies))
-    )
+    publication = Publication(recipe_file, record, dependencies)
     log.debug(
         "Package %s has %d bundled files, %d external files, and %d pinned requirements",
         record.ref,
@@ -57,12 +56,7 @@ def _upload(catalog: Catalog, native: NativeGraph) -> Record:
     installed = stored.installed(native.root.conanfile, with_sources=False)
     binary = native.root.pref.repr_notime()
     logical_ref = installed.ref.without_revision()
-    revisions = registry.list_packages(client, f"{logical_ref}#*")
-    accepted = (
-        registry.list_packages(client, f"{pinned}:{native.root.pref.package_id}#*").get(pinned, ())
-        if pinned in revisions
-        else ()
-    )
+    accepted = registry.binary_revisions(client, binary)
     if accepted and accepted != (binary,):
         # Preserve a binary that was already published, including when inspecting an old registry.
         if binary not in accepted:
@@ -75,3 +69,16 @@ def _upload(catalog: Catalog, native: NativeGraph) -> Record:
         client.upload(binary)
         log.info("Published %s to %s", logical_ref, client.remote)
     return installed
+
+
+def pin_dependencies(graph: Graph, declared: tuple[Ref, ...]) -> tuple[Ref, ...]:
+    """Pin only the declared direct inputs of a graph without editable packages."""
+    if editable := next((item for item in graph.records if item.is_editable), None):
+        raise InvalidPackage(f"Publication cannot use editable input {editable.ref}")
+    pins = tuple(graph.resolve_ref(ref) for ref in declared)
+    if set(pins) != {item.ref for item in graph.dependencies()}:
+        raise InvalidPackage("A package must publish its declared dependencies")
+    for ref in pins:
+        if ref.revision is None:
+            raise InvalidPackage(f"Publication input {ref} needs an exact published revision")
+    return pins

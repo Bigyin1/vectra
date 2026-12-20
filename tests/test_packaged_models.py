@@ -490,3 +490,14 @@ def test_physical_only_library_contributes_no_models(catalog: Catalog, tmp_path:
     assert isinstance(technology, Technology)
     assert technology.file("cells.lef").read_text() == "abstract"
     assert technology.published_schema_version == "2.1"
+
+
+@pytest.mark.conan_remote
+def test_declared_model_manifest_must_be_packaged(catalog: Catalog, tmp_path: Path) -> None:
+    path = _library_recipe(tmp_path, '    external_names = frozenset({"rtl/sources.yaml"})\n')
+    manifest = tmp_path / "rtl/sources.yaml"
+    manifest.parent.mkdir()
+    manifest.write_text("{}")
+    ctx = catalog.context(locked_recipe(catalog, path))
+    with pytest.raises(InvalidPackage, match=r"rtl/sources\.yaml must be included"):
+        ctx.publish()

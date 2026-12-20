@@ -74,8 +74,11 @@ class LayoutContext(StageContext):
 
 `ctx.run(directory=None)` prepares a result. Call `ctx.publish(result)` on
 the same context. Use `ctx.publish()` for declared files. Development
-contexts cannot publish. Publication records every declared direct
-requirement, including packages that a particular tool never opened.
+contexts cannot publish. Publication reuses the context's graph and records
+every declared direct requirement, including packages that the tool never
+opened. For every recipe, even one without a stage, changing or deleting
+`conan.lock` after opening the context stops publication. Open a new context
+and repeat the operation with the new inputs.
 
 ## Package
 

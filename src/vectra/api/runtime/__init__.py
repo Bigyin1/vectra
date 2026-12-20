@@ -2,8 +2,8 @@
 
 from ..fields import Artifact, Metadata
 from ..package import GitSources, Package
-from .definition import Stage, StageResult
-from .stage import StageContext
+from .context import StageContext
+from .stage import Stage, StageResult
 
 __all__ = [
     "Artifact",

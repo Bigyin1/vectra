@@ -9,7 +9,7 @@ from vectra._internal.conan import registry
 from vectra._internal.conan.graph import ResolvedConanGraph
 from vectra._internal.packages.graph import _graph_recipes
 from vectra._internal.packages.recipe import StoredRecipe
-from vectra._internal.publication.inputs import PackageInput, Publication, _prepare, publishing
+from vectra._internal.publication.preparation import PackageInput, Publication, publishing
 from vectra._internal.publication.release import publish as publish_recipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
@@ -50,9 +50,7 @@ def publish(  # noqa: PLR0913 - explicit test fixture inputs
     with TemporaryDirectory(prefix="vectra-test-publish-") as temp:
         output = Path(temp)
         if lockfile is None:
-            publication = Publication(
-                recipe_file.resolve(), _prepare(record), tuple(map(str, dependencies))
-            )
+            publication = Publication(recipe_file, record, dependencies)
             with publishing(publication):
                 graph = catalog._client.graph(
                     recipe_file, update=catalog._client.remote is not None
@@ -65,9 +63,7 @@ def publish(  # noqa: PLR0913 - explicit test fixture inputs
                 catalog, recipe_file, record, dependencies=dependencies, lockfile=lockfile
             )
 
-        publication = Publication(
-            recipe_file.resolve(), _prepare(record), tuple(map(str, dependencies))
-        )
+        publication = Publication(recipe_file, record, dependencies)
         client = catalog._client
         with publishing(publication):
             native = client.export_package(recipe_file, lockfile=lockfile, output=output)
@@ -79,4 +75,4 @@ def publish(  # noqa: PLR0913 - explicit test fixture inputs
 
 
 def registry_refs(catalog: Catalog, pattern: str = "*/*#*") -> tuple[Ref, ...]:
-    return tuple(sorted(Ref(ref) for ref in registry.list_packages(catalog._client, pattern)))
+    return tuple(sorted(Ref(ref) for ref in registry.list_recipes(catalog._client, pattern)))

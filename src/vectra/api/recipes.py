@@ -6,18 +6,18 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
-from ..._internal.conan.lockfile import validate_release_lockfile
-from ..._internal.packages.graph import Graph
-from ..._internal.publication.dependencies import pin_dependencies
-from ..._internal.publication.hooks import ConanHooks
-from ..._internal.publication.inputs import PackageInput as PackageInput
-from ..._internal.publication.release import publish
-from ..errors import InvalidPackage
-from ..records import JSON, Record, Ref
+from .._internal.packages.graph import Graph
+from .._internal.publication import PackageInput
+from .._internal.publication.hooks import ConanHooks
+from .errors import InvalidPackage
+from .records import JSON, Record, Ref
 
 if TYPE_CHECKING:
-    from ..catalog import Catalog
-    from ..runtime import Stage
+    from .catalog import Catalog
+    from .runtime import Stage
+
+
+__all__ = ["PackageRecipe"]
 
 
 class PackageRecipe(ConanHooks):
@@ -32,7 +32,7 @@ class PackageRecipe(ConanHooks):
 
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
-        from ..runtime import Stage
+        from .runtime import Stage
 
         if cls.stage is not None and not isinstance(cls.stage, Stage):
             raise InvalidPackage("Declare a Stage object on the recipe")
@@ -57,16 +57,26 @@ class PackageRecipe(ConanHooks):
         directory = Path(self.recipe_folder)
         return {name: directory / path for name, path in self._artifact_paths().items()}
 
-    def _publication_input(self, payload: JSON = None) -> PackageInput:
-        sources = self.track_sources or (self.stage and self.stage._requires_sources)
+    def _publication_input(
+        self,
+        payload: JSON = None,
+        *,
+        files: Mapping[str, Path] | None = None,
+        external_names: frozenset[str] | None = None,
+    ) -> PackageInput:
+        sources = self.track_sources or (
+            self.stage is not None and self.stage.result._source_policy == "required"
+        )
+        if external_names is None:
+            external_names = self.external_names if files is None else frozenset()
         return PackageInput(
             self._package_ref,
             self._package_payload(payload),
             source=Path(self.recipe_folder) if sources else None,
             stage=self.stage.name if self.stage else None,
             schema_version=self.stage._schema_version() if self.stage else None,
-            files=self._declared_files(),
-            external_names=self.external_names,
+            files=self._declared_files() if files is None else dict(files),
+            external_names=external_names,
         )
 
     def _artifact_paths(self) -> Mapping[str, str]:
@@ -90,38 +100,14 @@ class PackageRecipe(ConanHooks):
             raise InvalidPackage(
                 "Publish stages using StageContext.publish(result) or ctx.publish()"
             )
-        record = self._publication_input(payload)
-        if external_names is None:
-            external_names = self.external_names if files is None else frozenset()
-        self._set_publication_files(record, files, external_names)
-        validate_release_lockfile(self.lockfile)
-        return self._publish(catalog, record)
+        context = catalog.context(self)
+        record = self._publication_input(payload, files=files, external_names=external_names)
+        return context._publish(record)
 
-    def _publish(
-        self,
-        catalog: Catalog,
-        record: PackageInput,
-        graph: Graph | None = None,
-    ) -> Record:
-        direct = self._references
-        requirements = pin_dependencies(graph or self._resolve(catalog), direct) if direct else ()
-        return publish(
-            catalog,
-            Path(self.recipe_folder) / "conanfile.py",
-            record,
-            dependencies=requirements,
-            lockfile=self.lockfile,
-        )
-
-    def _set_publication_files(
-        self,
-        record: PackageInput,
-        files: Mapping[str, Path] | None,
-        external_names: frozenset[str],
+    def _prepare_publication_files(
+        self, files: dict[str, Path], external_names: frozenset[str]
     ) -> None:
-        if files is not None:
-            record.files = dict(files)
-        record.external_names = external_names
+        """Allow add-ons to check and supplement the final set of files before export."""
 
     def _resolve(self, catalog: Catalog, *, dev: bool = False) -> Graph:
         return Graph(

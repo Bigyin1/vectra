@@ -43,7 +43,9 @@ class Vectors(PackageRecipe):
 ```
 
 Publish declared files on a typed recipe through `catalog.context(recipe).publish()`.
-For an untyped recipe, callers can also provide files directly.
+Use the same context to read dependencies and publish declared files.
+For a standalone resource, `recipe.publish(catalog, ...)` opens a fresh
+context and accepts files supplied by the caller.
 
 ```python
 from pathlib import Path
