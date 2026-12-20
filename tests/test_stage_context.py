@@ -10,6 +10,7 @@ from typing_extensions import assert_type
 
 from tests.fixture_git import git_repository
 from tests.helpers import locked_recipe
+from tests.operation_trace import trace_operations
 from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.recipes import Component, StageRecipe
@@ -502,19 +503,24 @@ def test_workspace_rejects_unusable_results(
 ) -> None:
     owner = locked_recipe(catalog, _recipe(tmp_path, "project", _PROJECT))
     ctx = catalog.context(owner, expected=RenderContext)
-    ctx.run()
-    path = ctx.recipe_dir / ".build/result.json"
+    result = ctx.run()
+    path = ctx.recipe_dir / ".build" / ctx.graph.package_id(ctx.ref) / "result.json"
     saved = json.loads(path.read_text())
+    metadata = saved["vectra"]
+    assert metadata["payload"]["outputs"] == {"text": "document.txt"}
+    assert saved["files"] == {"document.txt": str(result.outputs["text"].relative_to(path.parent))}
     monkeypatch.chdir(tmp_path)
     Workspace(catalog).add(ctx.recipe_dir)
     reader = locked_recipe(catalog, _recipe(tmp_path, "copy", _COPY))
     for changes, reason in (
         ({"ref": "book/2.0"}, "belongs to book/2.0"),
-        ({"schema_version": "3.0"}, "schema changed"),
-        ({"options": {"style": "plain"}}, "Conan options differ"),
-        ({"upstream": {"wrong": "other/1.0"}}, "Upstream changed"),
-        ({"outputs": {"text": "relative.txt"}}, "absolute local output"),
-        ({"metadata": {"pages": False}}, "requires int"),
+        ({"vectra": {**metadata, "schema_version": "3.0"}}, "schema changed"),
+        ({"vectra": {**metadata, "primary": False}}, "declaration changed"),
+        ({"package_id": "wrong"}, "package ID changed"),
+        ({"inputs": {"wrong": "other/1.0"}}, "Inputs changed"),
+        ({"files": {}}, "files differ"),
+        ({"files": {"document.txt": str(tmp_path / "other.txt")}}, "relative path"),
+        ({"vectra": {**metadata, "payload": {"pages": False}}}, "requires int"),
     ):
         path.write_text(json.dumps({**saved, **changes}))
         with pytest.raises(InvalidPackage, match=reason):
@@ -530,7 +536,7 @@ def test_failed_and_temporary_runs_keep_last_successful_result(
     recipe = locked_recipe(catalog, _recipe(tmp_path, "project", _PROJECT))
     ctx = catalog.context(recipe, expected=RenderContext, title="Local")
     ctx.run()
-    path = ctx.recipe_dir / ".build/result.json"
+    path = ctx.recipe_dir / ".build" / ctx.graph.package_id(ctx.ref) / "result.json"
     original = path.read_bytes()
     other = catalog.context(recipe, expected=RenderContext, title="Temporary")
     other.run(tmp_path / "scratch")
@@ -540,3 +546,85 @@ def test_failed_and_temporary_runs_keep_last_successful_result(
     with pytest.raises(InvalidPackage, match="missing outputs"):
         replace(ctx, stage=bad).run()
     assert path.read_bytes() == original
+
+
+def test_workspace_uses_conan_configuration_and_checks_direct_inputs(
+    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner = locked_recipe(catalog, _recipe(tmp_path, "project", _PROJECT))
+    monkeypatch.chdir(tmp_path)
+    workspace = Workspace(catalog)
+    workspace.add(owner.lockfile.parent)
+    duplicate = locked_recipe(catalog, _recipe(tmp_path, "copy", _COPY))
+    workspace.add(duplicate.lockfile.parent)
+    reader = locked_recipe(catalog, _recipe(tmp_path, "check", _CHECK))
+
+    bold = catalog.context(owner, expected=RenderContext, title="Bold").run()
+    with trace_operations() as trace:
+        copy = catalog.context(duplicate, expected=RenderContext)
+        copied = copy.run()
+    assert [cmd[:2] for cmd in trace.commands] == [("graph", "info")]
+    assert copy.upstream[SOURCE].text == bold.outputs["text"]
+
+    profile = catalog._client.home / "profiles/default"
+    default = profile.read_text()
+    profile.write_text(default + "\n[options]\nbook/*:style=plain\n")
+    with pytest.raises(InvalidPackage, match="Run stage 'source'"):
+        catalog.context(duplicate)
+    plain = catalog.context(owner, expected=RenderContext, title="Plain").run()
+    assert (
+        catalog.context(duplicate, expected=RenderContext).upstream[SOURCE].text
+        == plain.outputs["text"]
+    )
+    # Copy's own package ID excludes its requirements. Its inputs still have to match.
+    with pytest.raises(InvalidPackage, match=r"Inputs changed.*Run stage 'copy'"):
+        catalog.context(reader)
+
+    profile.write_text(default)
+    assert (
+        catalog.context(duplicate, expected=RenderContext).upstream[SOURCE].text
+        == bold.outputs["text"]
+    )
+    assert (
+        catalog.context(reader, expected=StageContext).upstream[COPY].text == copied.outputs["text"]
+    )
+
+
+def test_workspace_uses_recipe_layout_for_dynamic_outputs(
+    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = _recipe(
+        tmp_path,
+        "project",
+        """from vectra.api.recipes import Component, StageRecipe
+from vectra.api.runtime import Package, Stage, StageContext, StageResult
+
+class Bundle(Package):
+    schema_version = "1.0"
+
+def generate(ctx, directory):
+    file = directory / "generated.sv"
+    file.write_text("module generated; endmodule")
+    return StageResult({"rtl/generated.sv": file}, {"units": [{"name": "generated"}]})
+
+class Project(StageRecipe):
+    component_type = Component(primary=Stage("generate", Bundle, StageContext, run=generate))
+    name = "bundle"
+    version = "1.0"
+
+    def layout(self):
+        super().layout()
+        self.folders.build = "custom/" + self.folders.build
+""",
+    )
+    ctx = catalog.context(locked_recipe(catalog, path), expected=StageContext)
+    result = ctx.run()
+    assert result.outputs["rtl/generated.sv"].is_relative_to(ctx.recipe_dir / "custom/.build")
+    moved = tmp_path / "moved"
+    ctx.recipe_dir.rename(moved)
+    monkeypatch.chdir(tmp_path)
+    Workspace(catalog).add(moved)
+    local = catalog.resolve(ctx.ref).artifact()
+    assert local.payload == {"units": ({"name": "generated"},)}
+    assert local.files["rtl/generated.sv"].is_relative_to(moved)
+    assert local.files["rtl/generated.sv"].read_text() == "module generated; endmodule"

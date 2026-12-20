@@ -130,15 +130,23 @@ def _publish_stage(context: StageContext, result: StageResult | None) -> Record:
         requirements = tuple(package.ref for package in context.upstream.values()) + tuple(
             context.private._roots.values()
         )
+    record = _result_input(context, record, result)
+    return recipe._publish(context.catalog, record, graph, requirements)
+
+
+def _result_input(
+    context: StageContext, record: PackageInput, result: StageResult | None
+) -> PackageInput:
+    """Prepare the same roles, payload and consumed selections for both destinations."""
     if result is None:
         context.stage._validate_declared(record)
     else:
-        _prepare_result(recipe, record, result)
+        _prepare_result(context.recipe, record, result)
     selected = result._selected_stages if result is not None else None
     if selected is None:
         selected = context._selected_stages
-    record.selected_stages = merge_selections(record.selected_stages, selected)
-    return recipe._publish(context.catalog, record, graph, requirements)
+    record.selected_stages = merge_selections(context._inherited_stages, selected)
+    return record
 
 
 def _prepare_result(recipe: StageRecipe, record: PackageInput, result: StageResult) -> None:

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
 from ..._internal.publication.declarations import stage_references
-from ..._internal.publication.inputs import PackageInput
+from ..._internal.publication.inputs import PackageInput, publication_for
 from ..._internal.stages.component import requested_results, stage_map
 from ..errors import InvalidPackage
 from ..records import JSON
@@ -69,6 +69,17 @@ class StageRecipe(PackageRecipe):
             raise InvalidPackage("Only a primary stage can declare component_results")
         self._bind_inputs(self.upstream)
         self.name, self.version, self.upstream_refs = stage_references(self)
+
+    def layout(self) -> None:
+        """Put local transformation results in the resolved configuration's build folder."""
+        super().layout()
+        if self.stage.run is None or self.info is None:
+            return
+        self.cpp.package.resdirs = ["artifacts"]
+        # export-pkg runs package() directly from its temporary output folder.
+        if publication_for(Path(self.recipe_folder)) is None:
+            self.folders.build = f".build/{self.pref.package_id}"
+            self.cpp.build.resdirs = ["."]
 
     def _publication_input(self, payload: JSON = None) -> PackageInput:
         record = super()._publication_input(payload)

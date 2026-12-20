@@ -15,7 +15,7 @@ from ..._internal.packages.graph import Graph
 from ..._internal.publication.dependencies import upstream_history
 from ..._internal.publication.inputs import PackageInput
 from ..._internal.stages import StageLock, StagePins
-from ..._internal.stages.local import save_result
+from ..._internal.stages.local import result_directory, save_result
 from ..errors import InvalidPackage
 from ..package import Package
 from ..recipes import StageRecipe
@@ -176,9 +176,12 @@ class StageContext(RecipeContext):
         """Run and validate the stage. The default directory also selects it for workspace use."""
         from tempfile import mkdtemp
 
-        local = directory is None
+        from .execution import _result_input
+
+        producer = None
         if directory is None:
-            root = self.recipe_dir / ".build"
+            producer = (self._resolved or self.graph)._package(self.ref)
+            root = result_directory(producer) / "runs"
             root.mkdir(parents=True, exist_ok=True)
             directory = Path(mkdtemp(prefix=f"{self.stage.name}-", dir=root))
         else:
@@ -194,8 +197,9 @@ class StageContext(RecipeContext):
                 _origin=self._origin,
                 _selected_stages=frozendict(self._selected_stages),
             )
-            if local:
-                save_result(self, prepared)
+            if producer is not None:
+                record = _result_input(self, self.recipe._publication_input(), prepared)
+                save_result(producer, self.stage.name, record)
             return prepared
         finally:
             # Cached packages remain available, including after a failed attempt.

@@ -55,6 +55,12 @@ class NativeDependencies(Protocol):
 
 class NativeFolders(Protocol):
     @property
+    def root(self) -> str | None: ...
+
+    @property
+    def build(self) -> str: ...
+
+    @property
     def source(self) -> str | None: ...
 
     @property

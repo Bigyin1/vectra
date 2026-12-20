@@ -272,13 +272,30 @@ until publication.
 
 ## Local results in a workspace
 
-A successful `ctx.run()` or `run_stage(catalog, recipe)` atomically updates
-`.build/result.json` beside the producing recipe. It records absolute output
-paths, metadata and the component selections used by that run. Keep the
-output directory in place and ignore `.build/` in Git. Each recipe has one
-current result. A failed run leaves the previous successful result selected.
-An explicit `ctx.run(directory)` and `run_stage(..., publish=True)` use separate
-directories and leave the selection unchanged.
+Create the producer's `conan.lock` with the flow's [lock command](../cli.md#recipe-commands)
+before the first default run, even for a generated primary with no dependencies.
+Vectra reuses the context's Conan graph or resolves it once to obtain the
+producer's package ID and layout. Each configuration has its own directory
+beside the recipe by default.
+
+```text
+.build/<package_id>/
+  result.json
+  runs/<unique-run>/
+```
+
+If you customize the Conan layout, call `super().layout()` and keep
+`self.folders.build` distinct for each package ID.
+
+A successful `ctx.run()` or `run_stage(catalog, recipe)` atomically replaces
+`result.json` for that configuration. It stores the same package metadata as
+publication, including the selected component results, and relative paths to
+local outputs. External artifacts keep their absolute paths. Switching back
+to a previous package ID reuses its last successful run. Keep the output
+directories in place and ignore `.build/` in Git.
+
+Failed runs, explicit `ctx.run(directory)` calls and
+`run_stage(..., publish=True)` leave the selection unchanged.
 
 Register the producer with [Workspace](catalog.md#workspace) and create a
 fresh consumer context. The same typed access, such as
@@ -287,11 +304,11 @@ contexts retain their original inputs. Source-only stages keep reading
 their checkout directly. A recipe can also supply explicit `artifacts` when
 there is no saved run.
 
-Vectra checks the producer reference, stage, schema version, producer
-options and direct upstream references. It validates metadata and local
-files again. External outputs retain their absolute paths without requiring
-a mounted filesystem. Rerun the stage if the snapshot is incompatible or
-a file has disappeared.
+Vectra checks the producer reference, stage, schema version and package ID.
+The producer's ID excludes its dependencies, so Vectra also compares the
+resolved references and package IDs of direct inputs. It checks metadata and
+local files without requiring shared storage to be mounted. Rerun the stage
+if an input changed or a file disappeared.
 
 **Run affected stages explicitly after editing inputs.** Source contents,
 scripts and changes to artifacts under the same reference are not tracked

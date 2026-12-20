@@ -1,5 +1,6 @@
 """Exercise the public stage runtime without importing the example flow."""
 
+import json
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -108,6 +109,7 @@ class Recipe(ReportRecipe):
     assert isinstance(local, StageResult)
     assert local.outputs[ReportFile.SUMMARY].is_relative_to(tmp_path / ".build")
     assert local.outputs[ReportFile.SUMMARY].read_text() == "DRAFT"
+    _check_local_report(local)
 
     with trace_operations() as trace:
         published = run_stage(env.new_catalog(), recipe, publish=True)
@@ -130,6 +132,15 @@ class Recipe(ReportRecipe):
     _check_primary_only(env)
     _check_changed_lock(env, recipe)
     _check_schema_upgrade(env)
+
+
+def _check_local_report(local: StageResult) -> None:
+    root = local.outputs[ReportFile.SUMMARY].parents[2]
+    snapshot = json.loads((root / "result.json").read_text())
+    assert set(snapshot["files"]) == {"summary/result.txt"}
+    assert snapshot["vectra"]["external_files"] == {
+        "archive/result.txt": str(local.outputs[ReportFile.ARCHIVE])
+    }
 
 
 class Review(Report):

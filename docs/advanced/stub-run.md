@@ -100,7 +100,7 @@ vectra-stub-be synth conanfile.py
 ```
 
 Synthesis uses the `dft.sv` recorded in
-`../../dft/dft-rtl/.build/result.json`. To try an RTL edit too, register
+`../../dft/dft-rtl/.build/<package_id>/result.json`. To try an RTL edit too, register
 `../../rtl` with `vectra-stub-workspace add ../../rtl`, edit `cpu.sv` and
 rerun DFT insertion followed by synthesis. The stub writes receipts for the
 tool inputs. A real flow receives the same paths through the stage context.

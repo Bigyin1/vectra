@@ -31,7 +31,9 @@ def _graph_recipes(graph: ResolvedConanGraph) -> dict[Ref, StoredRecipe]:
         if package.recipe_folder is None:
             raise InvalidPackage(f"Conan did not provide the recipe directory for {ref}")
         editable = reference in graph.editable_references
-        data = editable_data(graph, reference) if editable else package.conan_data or {}
+        data = (
+            editable_data(graph.loaded_recipes[reference]) if editable else package.conan_data or {}
+        )
         recipes[ref] = StoredRecipe(
             Path(package.recipe_folder),
             reference=reference,
