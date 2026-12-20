@@ -38,8 +38,8 @@ class RtlChecks:
             ],
         }
 
-    def simulate(self, *, module: str | None, target: str) -> dict[str, JSON]:
-        """Report the compilation inputs for each selected testbench invocation."""
+    def simulation_sources(self, *, module: str | None, target: str) -> SourceList:
+        """Resolve the declared simulation target and its local testbenches once."""
         sources = self.context.sources(module, target=target)
         if sources.target != target:
             raise InvalidPackage(
@@ -51,6 +51,11 @@ class RtlChecks:
                 f"No testbench tops for target {target!r}. "
                 "Pass TOP to simulate or configure tops in sources.yaml."
             )
+        return sources
+
+    def simulate(self, *, module: str | None, target: str) -> dict[str, JSON]:
+        """Report the compilation inputs for each selected testbench invocation."""
+        sources = self.simulation_sources(module=module, target=target)
         inputs = _source_report(sources)
         return {
             "check": "simulate",

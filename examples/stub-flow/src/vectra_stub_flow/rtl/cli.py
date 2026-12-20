@@ -18,6 +18,7 @@ from vectra_rtl.cli import (
     rtl_command,
     rtl_top_argument,
 )
+from vectra_rtl.edalize import adapters
 from vectra_rtl.recipes import RtlModelsRecipe
 
 from vectra import timed
@@ -32,6 +33,7 @@ from vectra.tools.cli import (
 
 from ..common.cli import RecipePath, configure_team, team_app
 from .checks import RtlChecks
+from .eda import run_eda
 
 _ROOT_RECIPE = Path("conanfile.py")
 
@@ -66,6 +68,7 @@ def _build_context(ctx: typer.Context) -> BuildContext:
 
 
 RtlTop = Annotated[str | None, rtl_top_argument(_build_context)]
+TestbenchTop = Annotated[str | None, rtl_top_argument(_build_context, require_declared_target=True)]
 app = team_app(
     "Publish RTL, a technology library or compiled memory, or run developer checks.",
     callback=_configure_rtl,
@@ -110,9 +113,7 @@ def lint(
 @app.command()
 def simulate(
     ctx: typer.Context,
-    top: Annotated[
-        str | None, rtl_top_argument(_build_context, require_declared_target=True)
-    ] = None,
+    top: TestbenchTop = None,
     *,
     path: RecipeOption = _ROOT_RECIPE,
     target: RtlTarget = TargetName.SIM,
@@ -126,3 +127,44 @@ def simulate(
             module=top, target=TargetName.SIM if target is None else target
         )
         typer.echo(json.dumps(report))
+
+
+@app.command()
+def icarus(
+    ctx: typer.Context,
+    top: TestbenchTop = None,
+    *,
+    path: RecipeOption = _ROOT_RECIPE,
+    target: RtlTarget = TargetName.SIM,
+    generate_only: bool = False,
+) -> None:
+    """Run one or all selected testbenches with Icarus Verilog via Edalize."""
+    with rtl_command(ctx, path, build_context=_build_context(ctx)) as context:
+        sources = RtlChecks(context).simulation_sources(module=top, target=target or TargetName.SIM)
+        run_eda(
+            sources,
+            adapters.icarus,
+            work_root=context.recipe_dir / ".build",
+            simulate=True,
+            generate_only=generate_only,
+        )
+
+
+@app.command()
+def verilator(
+    ctx: typer.Context,
+    top: RtlTop = None,
+    *,
+    path: RecipeOption = _ROOT_RECIPE,
+    target: RtlTarget = TargetName.LINT,
+    generate_only: bool = False,
+) -> None:
+    """Lint the selected RTL tops with Verilator via Edalize."""
+    with rtl_command(ctx, path, build_context=_build_context(ctx)) as context:
+        run_eda(
+            context.sources(top, target=target),
+            adapters.verilator,
+            work_root=context.recipe_dir / ".build",
+            simulate=False,
+            generate_only=generate_only,
+        )

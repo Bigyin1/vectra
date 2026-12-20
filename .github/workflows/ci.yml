@@ -33,6 +33,10 @@ jobs:
         with:
           version: "0.13.4"
       - run: uv sync --frozen
+      - name: Install RTL simulation and lint tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends iverilog verilator make
       - run: uv run --frozen pytest --cov=vectra --cov=vectra_rtl --cov-fail-under=95
   rtl-corpus:
     runs-on: ubuntu-latest

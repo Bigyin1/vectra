@@ -18,6 +18,7 @@
 | Select files, tops and dependency targets | [`sources.yaml`](rtl/sources-yaml.md) |
 | Select variants or handle encrypted and black box models | [Conditional inputs and models](rtl/variants.md) |
 | Control package order, compilation units and include search | [Compilation](rtl/compilation.md) |
+| Run Icarus, lint with Verilator or connect another tool | [Edalize](rtl/edalize.md) |
 | Validate a design or investigate a failed check | [Slang and its report](rtl/slang.md) |
 
 ## Advanced flow development

@@ -7,7 +7,8 @@ components without installing PySlang.
 Use `uv sync --frozen` at the repository root for development. Build both
 wheels with `uv build --all-packages`. In a flow environment install the
 matching core and add-on wheels together. Use the `cli` extra for Typer
-commands and `vectra-rtl[slang]` for optional checks. The [quickstart](../../docs/rtl/README.md) runs the example flow.
+commands, `vectra-rtl[slang]` for optional checks and `vectra-rtl[edalize]`
+for [simulation, lint and custom tools](../../docs/rtl/edalize.md). The [quickstart](../../docs/rtl/README.md) runs the example flow.
 
 ## Upgrading a flow
 

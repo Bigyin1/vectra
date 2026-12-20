@@ -55,6 +55,9 @@ for top in inputs.tops:
 Use `ctx.sources("fifo_tb", target="sim")` for one run. Define a separate
 target for benches that require different files, defines or dependency targets.
 
+For real tool invocations, [convert a source list to EDAM](../rtl/edalize.md)
+with `vectra_rtl.edalize.to_edam` and configure an Edalize flow with `prepare`.
+
 ## SourceList
 
 `SourceList(files, target, ...)` is the immutable input to an EDA tool.

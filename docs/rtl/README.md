@@ -83,3 +83,4 @@ and call `source_list(catalog, recipe, target="sim")` once. Iterate over
 - [Conan options, context selectors and model libraries](variants.md)
 - [Package ordering and include search](compilation.md)
 - [Slang checks and diagnostics](slang.md)
+- [Simulation, lint and custom tools with Edalize](edalize.md)

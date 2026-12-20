@@ -675,6 +675,18 @@ wheels = [
 ]
 
 [[package]]
+name = "edalize"
+version = "0.6.8"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "jinja2" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/5e/77/e7b0f6b96c6eafdb798a8b7a4c76c064522d94aecb7fc0ea442ff7d6291b/edalize-0.6.8.tar.gz", hash = "sha256:d1d2b9d441789c718e7480c9c4ce55fd39b463f2a7f0f328da1daed7179b1e72", size = 397573, upload-time = "2026-04-24T21:18:51.276Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/33/35/dc7aeba94c4514394ecd8528e271a6dcdf92c41106b4bc03c84b0f7f9dd9/edalize-0.6.8-py3-none-any.whl", hash = "sha256:e8d8287358dac914fa68d388c468dd62eb39f7d1402c95bdb89f85a73593c0ba", size = 179483, upload-time = "2026-04-24T21:18:48.557Z" },
+]
+
+[[package]]
 name = "exceptiongroup"
 version = "1.3.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1794,7 +1806,7 @@ dev = [
     { name = "pytest-cov" },
     { name = "ruff" },
     { name = "typer" },
-    { name = "vectra-rtl", extra = ["slang"] },
+    { name = "vectra-rtl", extra = ["edalize", "slang"] },
 ]
 
 [package.metadata]
@@ -1821,7 +1833,7 @@ dev = [
     { name = "pytest-cov", specifier = ">=6" },
     { name = "ruff", specifier = ">=0.14" },
     { name = "typer", specifier = ">=0.24,<1" },
-    { name = "vectra-rtl", extras = ["slang"], editable = "addons/rtl" },
+    { name = "vectra-rtl", extras = ["edalize", "slang"], editable = "addons/rtl" },
 ]
 
 [[package]]
@@ -1840,6 +1852,9 @@ dependencies = [
 cli = [
     { name = "vectra", extra = ["cli"] },
 ]
+edalize = [
+    { name = "edalize" },
+]
 slang = [
     { name = "pyslang-py310" },
     { name = "vectra", extra = ["cli"] },
@@ -1847,6 +1862,7 @@ slang = [
 
 [package.metadata]
 requires-dist = [
+    { name = "edalize", marker = "extra == 'edalize'", specifier = "==0.6.8" },
     { name = "networkx", specifier = ">=3.4.2,<4" },
     { name = "pathspec", specifier = ">=1.1,<2" },
     { name = "pyslang-py310", marker = "extra == 'slang'", specifier = "==12.2.0" },
@@ -1854,4 +1870,4 @@ requires-dist = [
     { name = "vectra", extras = ["cli"], marker = "extra == 'cli'", editable = "." },
     { name = "vectra", extras = ["cli"], marker = "extra == 'slang'", editable = "." },
 ]
-provides-extras = ["slang", "cli"]
+provides-extras = ["edalize", "slang", "cli"]

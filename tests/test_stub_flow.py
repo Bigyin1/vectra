@@ -7,7 +7,7 @@ from http import HTTPStatus
 from importlib import import_module
 from pathlib import Path
 from shlex import join
-from shutil import copytree, ignore_patterns
+from shutil import copytree, ignore_patterns, which
 from unittest.mock import PropertyMock, patch
 
 import pytest
@@ -108,6 +108,8 @@ def test_init_rtl_project_before_conan_setup(
         (["slang", ""], ["soc"]),
         (["lint", "-t", "l"], ["lint"]),
         (["lint", "--recipe", "{recipe}", "--target", "fpga", "soc"], ["soc"]),
+        (["icarus", "soc_"], ["soc_tb", "soc_trace_tb"]),
+        (["verilator", "-t", "lint", "s"], ["soc"]),
         (["simulate", "soc_"], ["soc_tb", "soc_trace_tb"]),
         (["simulate", "-t", "sim-trace", "soc_"], ["soc_trace_tb"]),
     ],
@@ -2134,3 +2136,83 @@ def _check_explicit_results(apps: dict[str, Typer], sandbox: Sandbox, home: Path
     assert set(refreshed.components["demo-cpu"].stages) == {"synth", "pnr"}
     assert refreshed.components["demo-cpu"].primary == cpu.primary
     assert refreshed.components["demo-cpu"].package_id == cpu.package_id
+
+
+def _soc_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    home = configured_home(tmp_path / "conan")
+    catalog = Catalog(home)
+    projects = copytree(_EXAMPLE / "projects", tmp_path / "projects")
+    root = projects / "soc/rtl"
+    monkeypatch.chdir(root)
+    workspace = Workspace(catalog)
+    for name in ("stdlib/rtl", "cpu/rtl", "irq-router/rtl", "techlib", *_SRAM_NAMES):
+        workspace.add(projects / name)
+    locked_recipe(catalog, root / "conanfile.py")
+    return root, home
+
+
+def test_edalize_soc_workspace(
+    stub_clis: dict[str, Typer], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, home = _soc_workspace(tmp_path, monkeypatch)
+    runner = CliRunner()
+    app = stub_clis["rtl"]
+    args = ["--conan-home", str(home)]
+    with trace_operations() as trace:
+        result = runner.invoke(app, [*args, "icarus", "--generate-only"])
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert sum(cmd[:2] == ("graph", "info") for cmd in trace.commands) == 1
+    for top in ("soc_tb", "soc_trace_tb"):
+        directory = root / ".build/icarus" / top
+        assert (directory / "Makefile").is_file()
+        assert "stdcells.sv" in (directory / f"vectra_{top}.scr").read_text()
+        assert not (directory / f"vectra_{top}").exists()
+    result = runner.invoke(
+        app, [*args, "icarus", "soc_trace_tb", "-t", "sim-trace", "--generate-only"]
+    )
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert (
+        "IRQ_ROUTER_TRACE"
+        in (root / ".build/icarus/soc_trace_tb/vectra_soc_trace_tb.scr").read_text()
+    )
+
+
+@pytest.mark.skipif(
+    not all(map(which, ("make", "iverilog", "vvp", "verilator"))),
+    reason="requires Icarus and Verilator",
+)
+def test_edalize_executes_soc_tools(
+    stub_clis: dict[str, Typer], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, home = _soc_workspace(tmp_path, monkeypatch)
+    runner = CliRunner()
+    app = stub_clis["rtl"]
+    args = ["--conan-home", str(home)]
+    result = runner.invoke(app, [*args, "icarus"])
+    assert result.exit_code == 0, (result.output, result.exception)
+    for top in ("soc_tb", "soc_trace_tb"):
+        assert (root / ".build/icarus" / top / f"vectra_{top}").is_file()
+    result = runner.invoke(app, [*args, "verilator", "soc", "-t", "lint"])
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert "--lint-only" in (root / ".build/verilator/soc/vectra_soc.vc").read_text()
+
+
+@pytest.mark.skipif(not all(map(which, ("make", "iverilog", "vvp"))), reason="requires Icarus")
+@pytest.mark.parametrize("body", ["bad syntax", 'initial $fatal(1, "failed");'])
+def test_icarus_reports_failures(
+    stub_clis: dict[str, Typer], tmp_path: Path, body: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    home = configured_home(tmp_path / "conan")
+    recipe = write_rtl_recipe(tmp_path, Ref("demo.test/1.0"))
+    (tmp_path / "tb.sv").write_text(f"module tb; {body} endmodule\n")
+    (tmp_path / "sources.yaml").write_text(
+        "filesets: {rtl: {add: [tb.sv]}}\ntargets: {sim: {filesets: [rtl], tops: [tb]}}\n"
+    )
+    locked_recipe(Catalog(home), recipe)
+    result = CliRunner().invoke(
+        stub_clis["rtl"], ["--conan-home", str(home), "icarus", "--recipe", str(recipe)]
+    )
+    assert result.exit_code == 1, (result.output, result.exception)
+    assert "icarus failed for tb" in result.stderr
+    output = capfd.readouterr()
+    assert "tb.sv" in output.out + output.err
