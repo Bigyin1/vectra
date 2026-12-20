@@ -5,4 +5,4 @@ class Recipe(HardMacro.GeneratedRecipe):
     name = "demo-soc-dft-sim"
     version = "1.0"
     stage = HardMacro.DftSimulation
-    requires = ("demo-soc-pnr/1.0",)
+    upstream = ("demo-soc-pnr/1.0",)

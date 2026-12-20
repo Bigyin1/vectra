@@ -5,4 +5,4 @@ class Recipe(HardMacro.GeneratedRecipe):
     name = "demo-cpu-synth"
     version = "2.1"
     stage = HardMacro.Synthesis
-    requires = ("demo-cpu-dft-rtl/1.1",)
+    upstream = ("demo-cpu-dft-rtl/1.1",)

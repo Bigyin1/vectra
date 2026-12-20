@@ -11,7 +11,7 @@ from vectra_stub_flow.be.packages import NetlistPackage
 catalog = Catalog()
 recipe = catalog.read_recipe("backend/pnr/conanfile.py")
 ctx = catalog.context(recipe)
-netlist = ctx.dependencies.one(NetlistPackage)
+netlist = ctx.upstream.one(NetlistPackage)
 print(netlist.ref, netlist.netlist)
 ```
 
@@ -21,9 +21,11 @@ opens a read-only context for inspecting the release's dependencies.
 
 ## RecipeContext
 
-All contexts expose `catalog`, `ref`, `graph` and `dependencies`. Queries
-share a resolved graph. Iterating over `ctx.dependencies` yields the direct
-Conan names. Reading a package materializes and caches its contents.
+Working and published contexts expose `catalog`, `ref` and a shared `graph`.
+Use `ctx.upstream` for earlier stage results and `ctx.dependencies` for
+`requires` plus enabled `dev_requires`. Both support the queries below.
+Iteration yields direct package names in the selected group. Reading a
+package materializes and caches its contents.
 
 | Query | Meaning |
 | --- | --- |
@@ -31,10 +33,14 @@ Conan names. Reading a package materializes and caches its contents.
 | `deps.one(NetlistPackage)` | Exactly one direct match. Missing or ambiguous inputs raise `InvalidPackage` |
 | `deps.one(NetlistPackage, name="demo-cpu-synth")` | Require both the name and the exact result class |
 | `deps.all(NetlistPackage)` | All direct matches, possibly an empty tuple |
-| `deps.topological()` | All reachable dependencies once, producers before consumers |
+| `deps.topological()` | This group's direct inputs and their transitive dependencies, producers first |
 | `deps.is_ancestor(netlist.ref, scan.ref)` | Whether the scan recipe depends on that netlist, directly or transitively |
 
-Here `deps = ctx.dependencies`. Type queries use the exact class declared by
+Set `deps` to either group. A shared transitive dependency can appear
+in both topological traversals. `is_ancestor` always checks the whole graph.
+Use `ctx.graph.dependencies()` to inspect all direct records together.
+
+Type queries use the exact class declared by
 the package's stage. A recipe without a stage supplies a plain `Package`.
 Both `all()` and `topological()` batch missing Git checkouts into one Conan
 install per query. Repeated queries and subgraphs reuse fetched contents.
@@ -67,7 +73,7 @@ from vectra_stub_flow.dft.packages import ScanTclPackage
 
 class LayoutContext(StageContext):
     def validate_inputs(self) -> None:
-        deps = self.dependencies
+        deps = self.upstream
         netlist = deps.one(NetlistPackage)
         for scan in deps.all(ScanTclPackage):
             if not deps.is_ancestor(netlist.ref, scan.ref):
@@ -86,7 +92,7 @@ and repeat the operation with the new inputs.
 
 A `Package` gives tools typed access to a stage result. The catalog and
 publication APIs use [Record](catalog.md#record) for storage metadata.
-Use `ctx.dependencies` to obtain packages.
+Use `ctx.upstream` or `ctx.dependencies` to obtain packages.
 A subclass inherits its parent's fields.
 
 ```python
@@ -176,7 +182,7 @@ class Scripts(Package):
 Publication records the Git URL and exact commit. No separate recipe flag
 is needed. Consumers read the repository root from `scripts.sources`, including for a nested recipe in a workspace.
 The Git server must retain that commit. The checkout is fetched when the
-typed result is requested through `ctx.dependencies`.
+typed result is requested through either input group.
 
 `GitSources(optional=True)` exposes a checkout when one is tracked and
 returns `None` otherwise. The RTL add-on uses this form for `rtl.source`

@@ -17,12 +17,12 @@ from .packages import DftRtlPackage, DftSimulationPackage, ScanTclPackage
 
 class DftInsertionContext(StubContext):
     def validate_inputs(self) -> None:
-        self.dependencies.one(RtlPackage)
+        self.upstream.one(RtlPackage)
 
     @cached_property
     def rtl_sources(self) -> SourceList:
         return dependency_sources(
-            self, self.dependencies.one(RtlPackage), target="synth", exclude_macros=True
+            self, self.upstream.one(RtlPackage), target="synth", exclude_macros=True
         )
 
     def input_metadata(self) -> dict[str, JSON]:
@@ -43,13 +43,13 @@ def insert_dft(ctx: DftInsertionContext, directory: Path) -> StageResult:
 
 class ScanContext(StubContext):
     def validate_inputs(self) -> None:
-        self.dependencies.one(NetlistPackage)
+        self.upstream.one(NetlistPackage)
 
 
 def generate_scan_tcl(ctx: ScanContext, directory: Path) -> StageResult:
     return ctx.write_outputs(
         ScanTclPackage.create(scan_tcl=directory / "scan.tcl"),
-        netlist=ctx.dependencies.one(NetlistPackage).netlist,
+        netlist=ctx.upstream.one(NetlistPackage).netlist,
     )
 
 
@@ -58,7 +58,7 @@ class SimulationContext(StubContext):
         self.atpg_data()
 
     def atpg_data(self) -> Path:
-        layout = self.dependencies.one(BackendResultPackage)
+        layout = self.upstream.one(BackendResultPackage)
         data = layout.atpg_simulation_data
         if data is None:
             raise InvalidPackage(
@@ -68,7 +68,7 @@ class SimulationContext(StubContext):
 
 
 def simulate_vectors(ctx: SimulationContext, directory: Path) -> StageResult:
-    layout = ctx.dependencies.one(BackendResultPackage)
+    layout = ctx.upstream.one(BackendResultPackage)
     return ctx.write_outputs(
         DftSimulationPackage.create(vectors=directory / "vectors.json"),
         netlist=layout.routed_netlist,

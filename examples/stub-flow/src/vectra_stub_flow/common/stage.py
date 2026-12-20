@@ -46,6 +46,10 @@ class StubContext(StageContext):
         """Inspect the inputs without running the stage."""
         return {
             "stage": self.stage.name,
+            "upstream": {
+                key: input_summary(package.ref, package.files)
+                for key, package in self.upstream.items()
+            },
             "dependencies": {
                 key: input_summary(package.ref, package.files)
                 for key, package in self.dependencies.items()

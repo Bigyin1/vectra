@@ -4,8 +4,9 @@
 
 ## Choose a recipe
 
-Start with `PackageRecipe`. Give the recipe a Conan name, version and
-`requires`. Use `artifacts` for files already available on disk. A
+Start with `PackageRecipe`. Give the recipe a Conan name and version.
+List earlier stage results in `upstream` and other packages in `requires`.
+Use `artifacts` for files already available on disk. A
 `Stage` adds a typed result and a context. Its optional transformation
 can generate new files. A stage name describes the operation. Only
 the Conan references in the recipe determine what gets resolved.
@@ -24,7 +25,7 @@ from vectra_stub_flow.be.packages import NetlistPackage
 catalog = Catalog()
 recipe = catalog.read_recipe("backend/pnr/conanfile.py")
 ctx = catalog.context(recipe)
-netlist = ctx.dependencies.one(NetlistPackage)
+netlist = ctx.upstream.one(NetlistPackage)
 print(netlist.netlist)
 ```
 

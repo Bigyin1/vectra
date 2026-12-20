@@ -5,4 +5,4 @@ class Recipe(HardMacro.GeneratedRecipe):
     name = "demo-cpu-dft-rtl"
     version = "1.0"
     stage = HardMacro.DftInsertion
-    requires = ("demo-cpu/1.0",)
+    upstream = ("demo-cpu/1.0",)

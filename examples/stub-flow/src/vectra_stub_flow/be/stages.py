@@ -16,7 +16,7 @@ from .packages import ATPG_SIMULATION_DATA, BackendResultPackage, NetlistPackage
 
 class SynthesisContext(StubContext):
     def validate_inputs(self) -> None:
-        if len(self.dependencies.all(RtlPackage)) + len(self.dependencies.all(DftRtlPackage)) != 1:
+        if len(self.upstream.all(RtlPackage)) + len(self.upstream.all(DftRtlPackage)) != 1:
             raise InvalidPackage("Synthesis requires exactly one input: rtl or dft-rtl")
 
     def input_metadata(self) -> dict[str, JSON]:
@@ -24,11 +24,11 @@ class SynthesisContext(StubContext):
 
 
 def synthesize(ctx: SynthesisContext, directory: Path) -> StageResult:
-    if dft := ctx.dependencies.all(DftRtlPackage):
+    if dft := ctx.upstream.all(DftRtlPackage):
         sources = SourceList(files=(dft[0].rtl,), target="synth")
     else:
         sources = dependency_sources(
-            ctx, ctx.dependencies.one(RtlPackage), target="synth", exclude_macros=True
+            ctx, ctx.upstream.one(RtlPackage), target="synth", exclude_macros=True
         )
     return ctx.write_outputs(
         NetlistPackage.create(netlist=directory / "synthesis" / "netlist.v"),
@@ -44,11 +44,11 @@ def synthesize(ctx: SynthesisContext, directory: Path) -> StageResult:
 
 class PnRContext(StubContext):
     def validate_inputs(self) -> None:
-        netlist = self.dependencies.one(NetlistPackage)
-        scripts = self.dependencies.all(ScanTclPackage)
+        netlist = self.upstream.one(NetlistPackage)
+        scripts = self.upstream.all(ScanTclPackage)
         if len(scripts) > 1:
             raise InvalidPackage("PnR accepts at most one Scan Tcl input")
-        if scripts and not self.dependencies.is_ancestor(netlist.ref, scripts[0].ref):
+        if scripts and not self.upstream.is_ancestor(netlist.ref, scripts[0].ref):
             raise InvalidPackage(f"{scripts[0].ref} does not depend on {netlist.ref}")
 
     def input_metadata(self) -> dict[str, JSON]:
@@ -56,7 +56,7 @@ class PnRContext(StubContext):
 
 
 def place_and_route(ctx: PnRContext, directory: Path) -> StageResult:
-    scan = next(iter(ctx.dependencies.all(ScanTclPackage)), None)
+    scan = next(iter(ctx.upstream.all(ScanTclPackage)), None)
     basename = getattr(ctx.recipe, "output_name", ctx.ref.package_name)
     outputs: dict[str, Path] = {
         BackendResultPackage.gds.role: directory / f"{basename}.gds",
@@ -68,7 +68,7 @@ def place_and_route(ctx: PnRContext, directory: Path) -> StageResult:
         outputs[ATPG_SIMULATION_DATA] = directory / "atpg-sim-input.json"
     return ctx.write_outputs(
         StageResult(outputs),
-        netlist=ctx.dependencies.one(NetlistPackage).netlist,
+        netlist=ctx.upstream.one(NetlistPackage).netlist,
         liberty=ctx.physical.liberty,
         lef=ctx.physical.lef,
         gds=ctx.physical.gds,

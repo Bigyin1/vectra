@@ -15,13 +15,15 @@ to shared storage in `external_names`. Set `payload` for JSON metadata and
 The [typed result](runtime.md#package) controls what a tool receives.
 `lockfile` points to `conan.lock`.
 
-Set `name` and `version` explicitly. Declare `requires` as a reference
-or tuple of references. Declare optional `dev_requires` as a tuple.
+Set `name` and `version` explicitly. Use `upstream` for direct results
+from earlier stages and `requires` for other packages. Each accepts one
+reference or a tuple. A package named in `upstream` cannot also occur in
+`requires` or `dev_requires`. Declare optional `dev_requires` as a tuple.
 Use exact `name/version` references, optionally with `#revision`.
 Vectra reads host packages published with Vectra metadata. Build requirements,
 settings and dynamic requirement methods are outside this API.
-The working recipe controls both sets. Exported recipes replay only
-the resolved ordinary requirements at their pinned revisions.
+Conan locks both groups together. Publication preserves their roles and
+pins each direct revision. Development inputs stay local.
 
 ```python
 from vectra.api.recipes import PackageRecipe
@@ -38,7 +40,8 @@ class Vectors(PackageRecipe):
     version = "1.0"
     stage = Stage("vectors", VectorFiles, StageContext)
     artifacts = {"smoke.hex": "vectors/smoke.hex"}
-    requires = ("controller/1.0",)
+    upstream = "controller/1.0"
+    requires = ("vector-templates/1.0",)
     dev_requires = ("controller-pnr/1.0",)
 ```
 
@@ -88,7 +91,7 @@ See [RTL inputs](rtl.md) and [source paths](../rtl/sources-yaml.md#paths-and-inc
 ## Migrating a flow
 
 Replace role-based recipe bases with `PackageRecipe`. Give each package
-explicit coordinates, flatten all direct inputs into `requires` and make
+explicit coordinates, group inputs in `upstream` and `requires` and make
 tool-only inputs opt-in. Move compatibility rules into the flow context.
 Republish changed recipes in dependency order and regenerate `conan.lock`
 for each consumer. Old exported recipes that import removed classes

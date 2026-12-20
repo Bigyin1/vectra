@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable
 from copy import copy
 from pathlib import Path
 from time import perf_counter
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from ...api.errors import Conflict, InvalidPackage
 from ...api.records import Record, Ref
@@ -161,6 +161,12 @@ class Graph:
         if record.is_editable:
             return record.source.resolve()
         return self._recipe(record.ref).repository.recipe_directory(record.source)
+
+    @property
+    def _upstream_names(self) -> frozenset[str]:
+        """Direct stage inputs of this root, recorded when the recipe was exported."""
+        data = self.loaded_recipe(self.root_ref).conan_data or {}
+        return frozenset(cast(Iterable[str], data.get("upstream", ())))
 
     def dependencies(self, ref: Ref | None = None) -> tuple[Record, ...]:
         package = self.loaded_recipe(self.root_ref if ref is None else ref)

@@ -189,13 +189,18 @@ class NativeAPI(Protocol):
 def declared_requirements(recipe: NativePackage) -> tuple[str, ...]:
     if recipe.conan_data and "requires" in recipe.conan_data:
         return tuple(cast(Iterable[str], recipe.conan_data["requires"]))
+    return class_requirements(type(recipe))
+
+
+def requirement_list(value: str | Iterable[str] | None) -> tuple[str, ...]:
+    return (value,) if isinstance(value, str) else tuple(value or ())
+
+
+def class_requirements(cls: type) -> tuple[str, ...]:
     # Conan replaces instance.requires during resolution. The class retains the declaration.
-    declared: str | tuple[str, ...] | None = getattr(type(recipe), "requires", None)
-    if isinstance(declared, str):
-        return (declared,)
-    if declared is not None:
-        return tuple(declared)
-    return ()
+    return requirement_list(getattr(cls, "requires", None)) + requirement_list(
+        getattr(cls, "upstream", None)
+    )
 
 
 def resolved_options(package: NativePackage) -> dict[str, str]:

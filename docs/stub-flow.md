@@ -18,6 +18,12 @@ a direct request. The projects choose versions in their own `conanfile.py`.
 | SoC synthesis | SoC DFT RTL, CPU PnR, both memories, technology library and backend scripts |
 | SoC PnR | SoC synthesis and Scan Tcl, CPU PnR, both memories, technology library and backend scripts |
 
+The [SoC PnR recipe](../examples/stub-flow/projects/soc/backend/pnr/conanfile.py)
+takes its own synthesis and Scan Tcl results through `upstream`.
+CPU PnR is also a stage result, but the SoC uses it as a library through
+`requires` alongside memories, the technology library and scripts.
+The lint command lists `upstream` and `dependencies` separately.
+
 ## CPU branches
 
 Start with `demo-cpu/1.0`. The example contains multiple versions of some
@@ -26,6 +32,6 @@ back to its producers. The default SoC recipes request `demo-cpu-pnr/1.0`.
 Publishing another PnR version leaves those declarations unchanged.
 
 The flow checks that a supplied scan script depends on the selected
-synthesis package. It uses `ctx.dependencies.is_ancestor` to check this
+synthesis package. It uses `ctx.upstream.is_ancestor` to check this
 relationship in Conan's graph. The flow also decides which physical files
 to read. Simulation uses just the RTL inputs.

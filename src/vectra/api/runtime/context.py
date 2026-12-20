@@ -29,10 +29,14 @@ T = TypeVar("T", bound=Package)
 class Dependencies(Mapping[str, Package]):
     """Direct inputs by name or exact result class. Fetch files only on demand."""
 
-    def __init__(self, graph: Graph) -> None:
+    def __init__(self, graph: Graph, *, upstream: bool) -> None:
         self._graph = graph
         self._packages: dict[Ref, Package] = {}
-        self._direct = {item.ref.package_name: item.ref for item in graph.dependencies()}
+        self._group = "upstream" if upstream else "dependencies"
+        names = graph._upstream_names
+        direct = {item.ref.package_name: item.ref for item in graph.dependencies()}
+        self._direct = {key: ref for key, ref in direct.items() if (key in names) == upstream}
+        self._complete = len(self._direct) == len(direct)
 
     def __iter__(self) -> Iterator[str]:
         return iter(self._direct)
@@ -80,7 +84,7 @@ class Dependencies(Mapping[str, Package]):
             raise InvalidPackage(
                 f"{self._graph.root_ref} requires exactly one {result.__name__}{requested}. "
                 f"Matches: {', '.join(map(str, matches)) or 'none'}. "
-                f"Direct inputs: {', '.join(self._direct) or 'none'}"
+                f"Direct inputs in ctx.{self._group}: {', '.join(self._direct) or 'none'}"
             )
         return cast(T, self._load(matches)[0])
 
@@ -90,7 +94,11 @@ class Dependencies(Mapping[str, Package]):
         return cast(tuple[T, ...], self._load(matches))
 
     def topological(self) -> tuple[Package, ...]:
-        """Read the transitive inputs in dependency order, each exactly once."""
+        """Read the closure of this group's direct inputs in dependency order."""
+        if not self._direct:
+            return ()
+        if not self._complete:
+            return self._load(item.ref for item in self._graph.walk(self._direct.values()))
         return self._load(
             ref for ref in self._graph.topological_refs if ref != self._graph.root_ref
         )
@@ -120,7 +128,13 @@ class RecipeContext:
 
     @cached_property
     def dependencies(self) -> Dependencies:
-        return Dependencies(self.graph)
+        """Regular requirements and any enabled development inputs."""
+        return Dependencies(self.graph, upstream=False)
+
+    @cached_property
+    def upstream(self) -> Dependencies:
+        """Direct results from earlier stages, selected explicitly by the recipe."""
+        return Dependencies(self.graph, upstream=True)
 
 
 @dataclass(frozen=True, kw_only=True)

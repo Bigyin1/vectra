@@ -5,4 +5,4 @@ class Recipe(HardMacro.GeneratedRecipe):
     name = "demo-soc-scan-tcl"
     version = "1.0"
     stage = HardMacro.ScanTcl
-    requires = ("demo-soc-synth/1.0",)
+    upstream = ("demo-soc-synth/1.0",)

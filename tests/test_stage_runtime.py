@@ -174,6 +174,55 @@ class Recipe(Document):
     return env.catalog.context(locked_recipe(env.catalog, tools), expected=StageContext).publish()
 
 
+@pytest.mark.conan_remote
+def test_upstream_and_other_inputs_share_one_graph(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    env = Sandbox(conan_server, tmp_path / "registry")
+    tools = _publish_tools(env, tmp_path)
+    base = env.catalog.info(Ref("base/1.0"))
+    path = tmp_path / "conanfile.py"
+    path.write_text(f"""from tests.test_stage_runtime import Document
+
+class Project(Document):
+    name = "manual"
+    version = "1.0"
+    upstream = "{tools.ref}"
+    requires = "base/1.0"
+""")
+    recipe = locked_recipe(env.catalog, path)
+    ctx = env.catalog.context(recipe)
+    with trace_operations() as trace:
+        assert set(ctx.upstream) == {"tools"}
+        assert set(ctx.dependencies) == {"base"}
+        assert ctx.upstream.one(IdentityPackage).ref == tools.ref
+        assert ctx.dependencies.one(IdentityPackage).ref == base.ref
+        assert ctx.upstream.all(IdentityPackage) == (ctx.upstream["tools"],)
+        with pytest.raises(InvalidPackage, match=r"ctx\.upstream"):
+            ctx.upstream.one(IdentityPackage, name="base")
+        assert [p.ref for p in ctx.upstream.topological()] == [base.ref, tools.ref]
+        assert [p.ref for p in ctx.dependencies.topological()] == [base.ref]
+        assert ctx.upstream.is_ancestor(base.ref, tools.ref)
+        published = ctx.publish()
+    assert sum(cmd[:2] == ("graph", "info") for cmd in trace.commands) == 1
+    stored = env.new_catalog().context(published.ref)
+    assert stored.upstream.one(IdentityPackage).ref == tools.ref
+    assert stored.dependencies.one(IdentityPackage).ref == base.ref
+
+
+@pytest.mark.parametrize(
+    "declarations",
+    [
+        {"upstream": "netlist/1.0", "requires": "netlist/2.0"},
+        {"upstream": "netlist/1.0", "dev_requires": ("netlist/1.0",)},
+        {"upstream": ("netlist/1.0", "netlist/2.0")},
+    ],
+)
+def test_upstream_package_has_one_role(declarations: dict[str, object]) -> None:
+    with pytest.raises(InvalidPackage, match="upstream package 'netlist'"):
+        type("Layout", (PackageRecipe,), declarations)
+
+
 def _check_changed_lock(env: Sandbox, recipe: PackageRecipe) -> None:
     def change_lock(ctx: StageContext, directory: Path) -> StageResult:
         outputs = build_report(ctx, directory)
@@ -448,12 +497,14 @@ class Resource(PackageRecipe):
         return catalog.context(locked_recipe(catalog, path)).publish()
 
     original = resource("blocks", "1.2")
+    previous = resource("draft", "1.0")
     path = tmp_path / "conanfile.py"
     path.write_text("""from vectra.api.recipes import PackageRecipe
 class Consumer(PackageRecipe):
     name = "manual"
     version = "2.0"
     requires = ("blocks/1.2",)
+    upstream = ("draft/1.0",)
     dev_requires = ("drawings/3.0",)
 """)
     recipe = locked_recipe(catalog, path)
@@ -466,6 +517,8 @@ class Consumer(PackageRecipe):
     create_lockfile(catalog._client, path, dev=True)
     with trace_operations() as trace:
         dev = catalog.context(recipe, dev=True)
+        assert dev.upstream["draft"].ref == previous.ref
+        assert set(dev.dependencies) == {"blocks", "drawings"}
         assert dev.dependencies["blocks"].ref == original.ref
         assert dev.dependencies["drawings"].ref == diagrams.ref
         assert dev.dependencies.is_ancestor(original.ref, dev.ref)
@@ -476,4 +529,5 @@ class Consumer(PackageRecipe):
     assert catalog.context(recipe).publish().ref == release.ref
     published = catalog.context(release.ref)
     assert set(published.dependencies) == {"blocks"}
+    assert published.upstream["draft"].ref == previous.ref
     assert published.dependencies["blocks"].ref == original.ref

@@ -11,6 +11,7 @@ from conan.tools.files import update_conandata  # type: ignore[import-untyped]
 from conan.tools.scm import Git  # type: ignore[import-untyped]
 
 from ...api.records import JSON
+from ..conan.types import requirement_list
 from ..log_sections import error_detail
 from .preparation import publication_for, require_publication
 
@@ -40,6 +41,7 @@ class ConanHooks(ConanFile):  # type: ignore[misc]
         self.conan_data = {
             **data,
             "vectra": record._metadata(),
+            "upstream": self._upstream_names,
             "files": {name: str(path) for name, path in record.files.items()},
         }
 
@@ -50,7 +52,10 @@ class ConanHooks(ConanFile):  # type: ignore[misc]
             # Conan constructs self.requires from the class before init(). Exported
             # recipes replace that declaration with the same edges at exact revisions.
             self.requires = type(self.requires)(data["requires"])
-        elif self.conf.get("user.vectra:dev", default=False, check_type=bool):
+            return
+        for reference in requirement_list(self.upstream):
+            self.requires(reference)
+        if self.conf.get("user.vectra:dev", default=False, check_type=bool):
             for reference in self.dev_requires:
                 self.requires(reference)
 
@@ -66,6 +71,8 @@ class ConanHooks(ConanFile):  # type: ignore[misc]
             "requires": list(publication.requirements),
             "vectra": publication.metadata,
         }
+        if self._upstream_names:
+            data["upstream"] = list(self._upstream_names)
         if (source := publication.source) is not None:
             git = Git(self, str(source))
             url, commit = git.get_url_and_commit(repository=True)

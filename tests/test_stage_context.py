@@ -96,7 +96,7 @@ class Check(PackageRecipe):
     name = "book-check"
     version = "1.0"
     stage = CHECK
-    requires = ("book-copy/1.0",)
+    upstream = "book-copy/1.0"
 """
 
 
@@ -194,7 +194,8 @@ def test_workspace_chain(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.M
     )
     ctx = catalog.context(catalog.read_recipe(check), expected=StageContext)
     assert ctx.ref == Ref("book-check/1.0")
-    assert ctx.dependencies.one(Document).file("text").read_text() == "second"
+    assert ctx.upstream.one(Document).file("text").read_text() == "second"
+    assert not ctx.dependencies
     with pytest.raises(InvalidPackage, match="without recipe revisions"):
         ctx.publish(StageResult({"text": check}, {"pages": 1}))
 

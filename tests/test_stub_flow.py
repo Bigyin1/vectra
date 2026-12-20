@@ -791,8 +791,12 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
         for component in ("demo-cpu", *_SRAM_NAMES)
         for extension in ("lef", "lib")
     }
-    upstream = synth_lint["dependencies"]
+    upstream = synth_lint["upstream"]
     assert isinstance(upstream, dict)
+    assert set(upstream) == {"demo-soc-dft-rtl"}
+    assert isinstance(synth_lint["dependencies"], dict)
+    assert "demo-soc-dft-rtl" not in synth_lint["dependencies"]
+    assert "demo-cpu-pnr" in synth_lint["dependencies"]
     assert "dft.sv" in upstream["demo-soc-dft-rtl"]["files"]
     tool_inputs = json.loads(reader.get(synth).files["netlist.v"].read_text())["tool_inputs"]
     assert tool_inputs["rtl"] == ["dft.sv"]
@@ -1031,7 +1035,7 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
     _publish_direct_route(stub_clis, tools_home, projects / "cpu")
     assert (
         reader.context(Ref("demo-cpu-pnr/4.0"))
-        .dependencies.one(import_module("vectra_stub_flow.be.packages").NetlistPackage)
+        .upstream.one(import_module("vectra_stub_flow.be.packages").NetlistPackage)
         .ref.version
         == "4.0"
     )
@@ -1664,7 +1668,7 @@ class Layout(HardMacro.GeneratedRecipe):
     name = "layout"
     version = "1.0"
     stage = HardMacro.PnR
-    requires = ("logic/1.0", "script/1.0")
+    upstream = ("logic/1.0", "script/1.0")
 """)
     recipe = locked_recipe(catalog, path)
     with pytest.raises(InvalidPackage, match=r"script/1\.0.*does not depend on logic/1\.0"):

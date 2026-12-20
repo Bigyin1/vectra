@@ -26,8 +26,9 @@ during development, whether the recipes live in one repository or several.
 ## Packages form the data flow graph
 
 Each node is a Conan package with its own name, version and recipe.
-A recipe lists the packages it consumes in `requires`. An input may be
-a netlist, a library, a set of scripts or any other published result.
+A recipe lists results from earlier stages in `upstream` and other inputs
+such as libraries and scripts in `requires`. Both are direct Conan dependencies.
+The recipe decides which role each package plays.
 A recipe can also declare a `Stage` that turns these inputs into files
 and structured metadata. Its result class exposes them as a Python object.
 
@@ -51,11 +52,12 @@ class Recipe(HardMacro.GeneratedRecipe):
     name = "demo-cpu-pnr"
     version = "1.0"
     stage = HardMacro.PnR
-    requires = ("demo-cpu-synth/1.0", "demo-cpu-scan-tcl/1.0")
+    upstream = ("demo-cpu-synth/1.0", "demo-cpu-scan-tcl/1.0")
     output_name = "demo-cpu"
 ```
 
-Conan resolves the dependencies. Each recipe has one `conan.lock`.
+Tools read these results through `ctx.upstream` and the remaining inputs
+through `ctx.dependencies`. Both share one Conan graph and one `conan.lock`.
 The flow checks relationships that matter to its tools. For example,
 the scan script must depend on the netlist chosen for PnR. A separate
 verification package can read the same PnR output and publish a report.

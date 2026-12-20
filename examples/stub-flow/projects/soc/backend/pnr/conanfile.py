@@ -5,9 +5,11 @@ class Recipe(HardMacro.GeneratedRecipe):
     name = "demo-soc-pnr"
     version = "1.0"
     stage = HardMacro.PnR
-    requires = (
+    upstream = (
         "demo-soc-synth/1.0",
         "demo-soc-scan-tcl/1.0",
+    )
+    requires = (
         "demo-cpu-pnr/1.0",
         "sram-256x32/1.0",
         "sram-512x64/1.0",

@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
+from .._internal.conan.types import class_requirements, requirement_list
 from .._internal.packages.graph import Graph
 from .._internal.publication import PackageInput
 from .._internal.publication.hooks import ConanHooks
@@ -24,6 +25,8 @@ class PackageRecipe(ConanHooks):
     """Standalone resources and common operations for all Vectra recipes."""
 
     external_names: ClassVar[frozenset[str]] = frozenset()
+    upstream: ClassVar[str | tuple[str, ...]] = ()
+    _upstream_names: ClassVar[tuple[str, ...]] = ()
     dev_requires: ClassVar[tuple[str, ...]] = ()
     stage: ClassVar[Stage | None] = None
     artifacts: ClassVar[Mapping[str, str]] = {}
@@ -38,6 +41,18 @@ class PackageRecipe(ConanHooks):
             raise InvalidPackage("Declare a Stage object on the recipe")
         if "schema_version" in vars(cls):
             raise InvalidPackage("Declare schema_version on the result package only")
+        cls._upstream_names = tuple(Ref(ref).package_name for ref in requirement_list(cls.upstream))
+        if cls._upstream_names:
+            cls._check_upstream()
+
+    @classmethod
+    def _check_upstream(cls) -> None:
+        regular = requirement_list(getattr(cls, "requires", None))
+        names = {Ref(ref).package_name for ref in (*regular, *cls.dev_requires)}
+        for name in cls._upstream_names:
+            if name in names:
+                raise InvalidPackage(f"Declare upstream package {name!r} only once, in upstream")
+            names.add(name)
 
     @property
     def _package_ref(self) -> Ref:
@@ -47,8 +62,7 @@ class PackageRecipe(ConanHooks):
 
     @property
     def _references(self) -> tuple[Ref, ...]:
-        declared = getattr(type(self), "requires", None) or ()
-        return (Ref(declared),) if isinstance(declared, str) else tuple(map(Ref, declared))
+        return tuple(map(Ref, class_requirements(type(self))))
 
     def _package_payload(self, payload: JSON = None) -> JSON:
         return self.payload if payload is None else payload

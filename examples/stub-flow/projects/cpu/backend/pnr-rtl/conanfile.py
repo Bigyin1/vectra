@@ -5,5 +5,5 @@ class Recipe(HardMacro.GeneratedRecipe):
     name = "demo-cpu-pnr"
     version = "4.0"
     stage = HardMacro.PnR
-    requires = ("demo-cpu-synth/4.0",)
+    upstream = ("demo-cpu-synth/4.0",)
     output_name = "demo-cpu"
