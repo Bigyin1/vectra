@@ -98,11 +98,20 @@ class Stage(Generic[ResultT_co, ContextT]):
             record = graph.get((ref,), with_sources=True)[0]
         else:
             record = graph.artifact(ref)
-        if record.stage is not None:
-            return self._wrap(record)
-        if not record.is_primary:
+        if record.stage is None and not record.is_primary:
             raise InvalidPackage(f"Expected primary input for {self.name}, got {ref}")
-        return self.result(record)
+        result = self._wrap(record) if record.stage is not None else self.result(record)
+        if record.is_editable and self.run is not None:
+            self._check_local_inputs(result, record)
+        return result
+
+    def _check_local_inputs(self, result: Package, record: Record) -> None:
+        missing = [role for role in self.result.required_outputs if not result.has_output(role)]
+        if missing or (self.result._metadata_fields and not record.payload and not record.files):
+            raise InvalidPackage(
+                f"No complete local result for {record.ref}. "
+                f"Run stage '{self.name}' in {record.source} first"
+            )
 
     def _wrap(self, record: Record) -> Package:
         """Check the concrete producer identity before checking its schema."""

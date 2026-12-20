@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, Literal, TypeVar
 
 import yaml  # type: ignore[import-untyped]
@@ -20,6 +19,7 @@ from pydantic import (
 from typing_extensions import Self
 
 from ...api.errors import Conflict, InvalidPackage
+from ..files import atomic_write
 from ..packages.references import Ref, binary_recipe
 from ..yaml import UniqueKeyLoader
 
@@ -203,10 +203,4 @@ class StageLock(_Snapshot):
 
     def save(self, path: Path) -> None:
         text = yaml.safe_dump(self.model_dump(mode="json"), sort_keys=True)
-        with NamedTemporaryFile(dir=path.parent, mode="w", encoding="utf-8", delete=False) as out:
-            temporary = Path(out.name)
-            out.write(text)
-        try:
-            temporary.replace(path)
-        finally:
-            temporary.unlink(missing_ok=True)
+        atomic_write(path, text)

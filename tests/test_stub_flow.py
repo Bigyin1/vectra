@@ -2134,3 +2134,70 @@ def _check_explicit_results(apps: dict[str, Typer], sandbox: Sandbox, home: Path
     assert set(refreshed.components["demo-cpu"].stages) == {"synth", "pnr"}
     assert refreshed.components["demo-cpu"].primary == cpu.primary
     assert refreshed.components["demo-cpu"].package_id == cpu.package_id
+
+
+@pytest.mark.conan_remote
+def test_synthesis_reads_local_dft_result_with_release_lock(
+    stub_clis: dict[str, Typer],
+    conan_server: LocalServer,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    env = Sandbox(conan_server, tmp_path / "workspace")
+    projects = env.load_projects(
+        _EXAMPLE / "projects", repositories=("stdlib/rtl", "cpu/rtl", "cpu/dft", "cpu/backend")
+    )
+    home = conan_server.configure(tmp_path / "tools")
+    cpu = projects / "cpu"
+    for folder in (projects / "stdlib/rtl", cpu / "rtl"):
+        path = folder / "conanfile.py"
+        _commit_stage_lock(stub_clis["rtl"], home, path)
+        _call(stub_clis["rtl"], home, "publish", path)
+    dft = cpu / "dft/dft-rtl/conanfile.py"
+    synth = cpu / "backend/synth/conanfile.py"
+    _commit_stage_lock(stub_clis["dft"], home, dft)
+    _call(stub_clis["dft"], home, "dft-rtl", dft, "--publish")
+    _commit_stage_lock(stub_clis["be"], home, synth)
+    monkeypatch.chdir(synth.parent)
+    _exercise_local_dft(stub_clis, home, dft, synth)
+
+
+def _exercise_local_dft(apps: dict[str, Typer], home: Path, dft: Path, synth: Path) -> None:
+    catalog = Catalog(home)
+    workspace = Workspace(catalog)
+    workspace.add(dft.parent)
+    recipe = catalog.read_recipe(synth)
+    lock = recipe.lockfile.read_bytes()
+    with pytest.raises(InvalidPackage, match="Run stage 'dft-rtl'"):
+        catalog.context(recipe)
+    local = _call(apps["dft"], home, "dft-rtl", dft)
+    outputs = local["outputs"]
+    assert isinstance(outputs, dict)
+    rtl = Path(outputs["dft-rtl"])
+    ctx = catalog.context(recipe, expected=StageContext)
+    assert ctx.upstream["dft-rtl"].file("dft-rtl") == rtl
+    assert _call(apps["be"], home, "synth", synth)["stage"] == "synth"
+    with pytest.raises(InvalidPackage, match="editable input"):
+        ctx.publish(ctx.run())
+    _check_rtl_and_dft_editables(apps, home, workspace, dft)
+    workspace.remove(dft.parent)
+    released = catalog.context(recipe, expected=StageContext)
+    assert released.upstream["dft-rtl"].file("dft-rtl") != rtl
+    assert recipe.lockfile.read_bytes() == lock
+
+
+def _check_rtl_and_dft_editables(
+    apps: dict[str, Typer], home: Path, workspace: Workspace, dft: Path
+) -> None:
+    rtl = dft.parents[2] / "rtl"
+    workspace.add(rtl)
+    (rtl / "cpu.sv").write_text("module cpu; endmodule\n")
+    (rtl / "extra.sv").write_text("module extra; endmodule\n")
+    manifest = rtl / "sources.yaml"
+    manifest.write_text(manifest.read_text().replace("[cpu.sv]", "[cpu.sv, extra.sv]"))
+    outputs = _call(apps["dft"], home, "dft-rtl", dft)["outputs"]
+    assert isinstance(outputs, dict)
+    receipt = json.loads(Path(outputs["dft-rtl"]).read_text())
+    assert "extra.sv" in receipt["tool_inputs"]["rtl_sources"]
+    assert _call(apps["be"], home, "synth", Path("conanfile.py"))["stage"] == "synth"
+    workspace.remove(rtl)

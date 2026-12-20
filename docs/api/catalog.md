@@ -87,6 +87,10 @@ recipe references to directories.
   the package's recipe. The returned `Path` can be nested inside that checkout.
 - `remove(directory)` unregisters the recipe and leaves the checkout in place.
 
+An editable stage with a transformation can supply its
+[last successful local result](runtime.md#local-results-in-a-workspace).
+Adding the recipe does not build it.
+
 ## Errors
 
 Catch `vectra.api.errors.CatalogError` at the tool boundary. Handle

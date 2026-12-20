@@ -1,6 +1,7 @@
 """A primary and a downstream stage can share one transformation and result type."""
 
-from dataclasses import dataclass
+import json
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
@@ -460,3 +461,82 @@ def test_model_metadata_requires_a_serializable_schema() -> None:
 
     with pytest.raises(InvalidPackage, match="Result metadata 'details'"):
         Result.create(details=Details(value=object()))
+
+
+def test_workspace_uses_latest_local_stage_results(
+    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner = locked_recipe(catalog, _recipe(tmp_path, "project", _PROJECT))
+    workspace = Workspace(catalog, tmp_path / "conanws.yml")
+    monkeypatch.chdir(tmp_path)
+    workspace.add(owner.lockfile.parent)
+    duplicate = locked_recipe(catalog, _recipe(tmp_path, "copy", _COPY))
+    workspace.add(duplicate.lockfile.parent)
+    reader = locked_recipe(catalog, _recipe(tmp_path, "check", _CHECK))
+    with pytest.raises(InvalidPackage, match="Run stage 'source'"):
+        catalog.context(duplicate)
+    initial = catalog.context(owner, expected=RenderContext, title="Original").run()
+    ctx = catalog.context(duplicate, expected=RenderContext, title="Copy")
+    assert ctx.upstream[SOURCE].text == initial.outputs["text"]
+    assert ctx.upstream[SOURCE].pages == 1
+    with pytest.raises(InvalidPackage, match="Run stage 'copy'"):
+        catalog.context(reader)
+    first = ctx.run()
+    old = catalog.context(reader, expected=StageContext).upstream[COPY]
+    assert old.text.read_text() == "Copy"
+    assert old.text == first.outputs["text"]
+    assert old.pages == 1
+    latest = catalog.context(duplicate, expected=RenderContext, title="Updated").run()
+    current = catalog.context(reader, expected=StageContext).upstream[COPY]
+    assert current.text == latest.outputs["text"]
+    assert current.text.read_text() == "Updated"
+    assert old.text.read_text() == "Copy"
+    assert current.primary_ref == Ref("book/1.0")
+    current.text.unlink()
+    with pytest.raises(InvalidPackage, match=r"not a regular file.*Run stage 'copy'"):
+        catalog.context(reader)
+
+
+def test_workspace_rejects_unusable_results(
+    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owner = locked_recipe(catalog, _recipe(tmp_path, "project", _PROJECT))
+    ctx = catalog.context(owner, expected=RenderContext)
+    ctx.run()
+    path = ctx.recipe_dir / ".build/result.json"
+    saved = json.loads(path.read_text())
+    monkeypatch.chdir(tmp_path)
+    Workspace(catalog).add(ctx.recipe_dir)
+    reader = locked_recipe(catalog, _recipe(tmp_path, "copy", _COPY))
+    for changes, reason in (
+        ({"ref": "book/2.0"}, "belongs to book/2.0"),
+        ({"schema_version": "3.0"}, "schema changed"),
+        ({"options": {"style": "plain"}}, "Conan options differ"),
+        ({"upstream": {"wrong": "other/1.0"}}, "Upstream changed"),
+        ({"outputs": {"text": "relative.txt"}}, "absolute local output"),
+        ({"metadata": {"pages": False}}, "requires int"),
+    ):
+        path.write_text(json.dumps({**saved, **changes}))
+        with pytest.raises(InvalidPackage, match=reason):
+            catalog.context(reader)
+    path.write_text("{")
+    with pytest.raises(InvalidPackage, match=r"(?s)result.json.*Run stage 'source'"):
+        catalog.context(reader)
+
+
+def test_failed_and_temporary_runs_keep_last_successful_result(
+    catalog: Catalog, tmp_path: Path
+) -> None:
+    recipe = locked_recipe(catalog, _recipe(tmp_path, "project", _PROJECT))
+    ctx = catalog.context(recipe, expected=RenderContext, title="Local")
+    ctx.run()
+    path = ctx.recipe_dir / ".build/result.json"
+    original = path.read_bytes()
+    other = catalog.context(recipe, expected=RenderContext, title="Temporary")
+    other.run(tmp_path / "scratch")
+    run_stage(catalog, recipe, publish=True)
+    assert path.read_bytes() == original
+    bad = Stage("source", Document, RenderContext, run=lambda _ctx, _dir: StageResult({}))
+    with pytest.raises(InvalidPackage, match="missing outputs"):
+        replace(ctx, stage=bad).run()
+    assert path.read_bytes() == original

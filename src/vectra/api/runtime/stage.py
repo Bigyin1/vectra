@@ -15,6 +15,7 @@ from ..._internal.packages.graph import Graph
 from ..._internal.publication.dependencies import upstream_history
 from ..._internal.publication.inputs import PackageInput
 from ..._internal.stages import StageLock, StagePins
+from ..._internal.stages.local import save_result
 from ..errors import InvalidPackage
 from ..package import Package
 from ..recipes import StageRecipe
@@ -172,9 +173,10 @@ class StageContext(RecipeContext):
         """Check flow-specific input combinations before a tool or publication runs."""
 
     def run(self, directory: Path | None = None) -> StageResult:
-        """Run once with these inputs and validate the prepared result."""
+        """Run and validate the stage. The default directory also selects it for workspace use."""
         from tempfile import mkdtemp
 
+        local = directory is None
         if directory is None:
             root = self.recipe_dir / ".build"
             root.mkdir(parents=True, exist_ok=True)
@@ -184,7 +186,7 @@ class StageContext(RecipeContext):
         try:
             result = self.stage._transform(self, directory)
             self._check_result(result)
-            return replace(
+            prepared = replace(
                 result,
                 outputs=frozendict(result.outputs),
                 metadata=deepfreeze(dict(result.metadata)),
@@ -192,6 +194,9 @@ class StageContext(RecipeContext):
                 _origin=self._origin,
                 _selected_stages=frozendict(self._selected_stages),
             )
+            if local:
+                save_result(self, prepared)
+            return prepared
         finally:
             # Cached packages remain available, including after a failed attempt.
             self._selected_stages.clear()

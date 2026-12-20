@@ -14,6 +14,7 @@ from ...api.records import Record, Ref
 from ..conan import lockfile as locks
 from ..conan.graph import ResolvedConanGraph
 from ..conan.types import NativePackage, resolved_options
+from ..stages.local import editable_data
 from .recipe import StoredRecipe
 from .references import from_conan_reference
 
@@ -29,11 +30,13 @@ def _graph_recipes(graph: ResolvedConanGraph) -> dict[Ref, StoredRecipe]:
         package = graph.package(ref)
         if package.recipe_folder is None:
             raise InvalidPackage(f"Conan did not provide the recipe directory for {ref}")
+        editable = reference in graph.editable_references
+        data = editable_data(graph, reference) if editable else package.conan_data or {}
         recipes[ref] = StoredRecipe(
             Path(package.recipe_folder),
             reference=reference,
-            conan_data=package.conan_data or {},
-            is_editable=reference in graph.editable_references,
+            conan_data=data,
+            is_editable=editable,
         )
     return recipes
 

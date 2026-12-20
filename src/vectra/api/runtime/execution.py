@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Literal, overload
 from ..._internal.conan.lockfile import validate_release_lockfile
 from ..._internal.stages.lock import merge_selections
 from ..errors import Conflict, InvalidPackage
-from ..recipes import PackageRecipe
+from ..recipes import PackageRecipe, StageRecipe
 from ..records import Record
 from .definition import StageResult
 from .stage import StageContext
@@ -53,7 +53,7 @@ def run_stage(
     with TemporaryDirectory(prefix="vectra-stage-") as temporary:
         directory = Path(temporary)
         result = context.run(directory)
-        external = _external_roles(context, result)
+        external = _external_roles(context.recipe, result)
         if any(
             result.outputs[key].resolve().is_relative_to(directory.resolve()) for key in external
         ):
@@ -63,9 +63,9 @@ def run_stage(
         return context.publish(result)
 
 
-def _external_roles(context: StageContext, result: StageResult) -> frozenset[str]:
+def _external_roles(recipe: StageRecipe, result: StageResult) -> frozenset[str]:
     return (
-        context.stage.result.external_outputs.intersection(result.outputs) | result.external_outputs
+        recipe.stage.result.external_outputs.intersection(result.outputs) | result.external_outputs
     )
 
 
@@ -133,7 +133,7 @@ def _publish_stage(context: StageContext, result: StageResult | None) -> Record:
     if result is None:
         context.stage._validate_declared(record)
     else:
-        _prepare_result(context, record, result)
+        _prepare_result(recipe, record, result)
     selected = result._selected_stages if result is not None else None
     if selected is None:
         selected = context._selected_stages
@@ -141,10 +141,9 @@ def _publish_stage(context: StageContext, result: StageResult | None) -> Record:
     return recipe._publish(context.catalog, record, graph, requirements)
 
 
-def _prepare_result(context: StageContext, record: PackageInput, result: StageResult) -> None:
-    recipe = context.recipe
-    external = _external_roles(context, result)
-    if context.stage.result._artifacts:
+def _prepare_result(recipe: StageRecipe, record: PackageInput, result: StageResult) -> None:
+    external = _external_roles(recipe, result)
+    if recipe.stage.result._artifacts:
         roles, files, external_names = _stage_outputs(result.outputs, external)
         payload = {**result.metadata, "outputs": roles}
     else:

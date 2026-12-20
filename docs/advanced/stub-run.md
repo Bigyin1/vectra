@@ -87,6 +87,28 @@ checkout and registers the synthesis recipe directory. DFT and backend publicati
 Git commit and recipe directory. Publish from a committed revision that
 consumers can retrieve from Git.
 
+## Use local DFT output in synthesis
+
+Start in `examples/stub-flow/projects/cpu/backend/synth` with the usual
+release locks. The synthesis recipe already selects DFT insertion as its
+upstream. Run both commands from the same workspace.
+
+```sh
+vectra-stub-workspace add ../../dft/dft-rtl
+vectra-stub-dft dft-rtl ../../dft/dft-rtl/conanfile.py
+vectra-stub-be synth conanfile.py
+```
+
+Synthesis uses the `dft.sv` recorded in
+`../../dft/dft-rtl/.build/result.json`. To try an RTL edit too, register
+`../../rtl` with `vectra-stub-workspace add ../../rtl`, edit `cpu.sv` and
+rerun DFT insertion followed by synthesis. The stub writes receipts for the
+tool inputs. A real flow receives the same paths through the stage context.
+
+Use `vectra-stub-workspace remove ../../dft/dft-rtl` and remove any other
+editable registrations to return to the published graph. The original
+`conan.lock` stays in place. See [local result rules](../api/runtime.md#local-results-in-a-workspace).
+
 ## Check SoC inputs
 
 After publishing the CPU backend result, run physical lint for the SoC from

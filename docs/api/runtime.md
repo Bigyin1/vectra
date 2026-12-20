@@ -270,6 +270,36 @@ reserved for the mapping from artifact roles to published names.
 JSON arrays become tuples in memory. Keep the files at these paths unchanged
 until publication.
 
+## Local results in a workspace
+
+A successful `ctx.run()` or `run_stage(catalog, recipe)` atomically updates
+`.build/result.json` beside the producing recipe. It records absolute output
+paths, metadata and the component selections used by that run. Keep the
+output directory in place and ignore `.build/` in Git. Each recipe has one
+current result. A failed run leaves the previous successful result selected.
+An explicit `ctx.run(directory)` and `run_stage(..., publish=True)` use separate
+directories and leave the selection unchanged.
+
+Register the producer with [Workspace](catalog.md#workspace) and create a
+fresh consumer context. The same typed access, such as
+`ctx.upstream[DftInsertion].rtl`, now points to the local file. Existing
+contexts retain their original inputs. Source-only stages keep reading
+their checkout directly. A recipe can also supply explicit `artifacts` when
+there is no saved run.
+
+Vectra checks the producer reference, stage, schema version, producer
+options and direct upstream references. It validates metadata and local
+files again. External outputs retain their absolute paths without requiring
+a mounted filesystem. Rerun the stage if the snapshot is incompatible or
+a file has disappeared.
+
+**Run affected stages explicitly after editing inputs.** Source contents,
+scripts and changes to artifacts under the same reference are not tracked
+for freshness. Vectra never triggers upstream builds. Publication requires
+a graph without editable inputs.
+
+See the [DFT to synthesis example](../advanced/stub-run.md#use-local-dft-output-in-synthesis).
+
 ## run_stage
 
 Import `run_stage` from `vectra.api.runtime.execution`.
