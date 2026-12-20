@@ -381,6 +381,55 @@ class Consumer(IdentityRecipe):
 
 
 @pytest.mark.conan_remote
+def test_group_queries_batch_git_sources_and_share_subgraph_cache(
+    catalog: Catalog, tmp_path: Path
+) -> None:
+    for name in ("alpha", "beta"):
+        project = git_repository(
+            tmp_path / name,
+            {
+                "conanfile.py": f"""from tests.test_stage_runtime import GitRecipe
+class Recipe(GitRecipe):
+    name = "{name}"
+    version = "1.0"
+""",
+                "label": name,
+            },
+        )
+        git_upstream(project, tmp_path / f"{name}.git")
+        catalog.context(locked_recipe(catalog, project / "conanfile.py", commit=True)).publish()
+
+    path = tmp_path / "conanfile.py"
+    path.write_text("""from vectra.api.recipes import PackageRecipe
+class Consumer(PackageRecipe):
+    name = "consumer"
+    version = "1.0"
+    requires = ("beta/1.0", "alpha/1.0")
+""")
+    recipe = locked_recipe(catalog, path)
+    for direct in (True, False):
+        ctx = catalog.context(recipe)
+        deps = ctx.dependencies
+        with trace_operations() as trace:
+            packages = deps.all(GitDocument) if direct else deps.topological()
+            assert len(packages) == 2
+            assert deps.all(GitDocument) == (deps["alpha"], deps["beta"])
+            assert set(packages) == set(deps.topological())
+            for package in deps.all(GitDocument):
+                assert package.sources is not None
+                assert (package.sources / "label").read_text() == package.ref.package_name
+        assert trace.installs == 1
+        with trace_operations() as repeat:
+            view = ctx.graph.for_package(deps["alpha"].ref)
+            (record,) = view.get(with_sources=True)
+            assert record is ctx.graph.artifact(deps["alpha"].ref)
+            assert record.source is not None
+            with pytest.raises(InvalidPackage, match="Unknown reference"):
+                view.info(deps["beta"].ref)
+        assert not repeat.commands
+
+
+@pytest.mark.conan_remote
 def test_development_inputs_are_local_and_extend_the_lock(catalog: Catalog, tmp_path: Path) -> None:
     from vectra._internal.conan.lockfile import create_lockfile
     from vectra.api.errors import CatalogError

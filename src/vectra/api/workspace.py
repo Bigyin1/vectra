@@ -48,7 +48,7 @@ class Workspace:
 
     def open(self, ref: Ref, *, directory: str | Path | None = None) -> Path:
         """Open the published Git checkout and register the recipe within it."""
-        recipe = self._catalog._package(ref).recipe()
+        recipe = self._catalog._stored_recipe(ref)
         repository = recipe.repository
         checkout = (
             Path(directory).expanduser().resolve()

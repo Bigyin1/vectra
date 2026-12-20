@@ -5,12 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar, overload
 
+from .._internal.conan import registry, workspace
 from .._internal.conan.client import ConanClient
-from .._internal.conan.registry import require_binary
 from .._internal.packages.graph import Graph as Graph
-from .._internal.packages.lookup import StoredPackage
+from .._internal.packages.recipe import StoredRecipe
 from .._internal.packages.references import binary_recipe
-from .errors import InvalidPackage
+from .errors import InvalidPackage, NotFound
 from .recipes import PackageRecipe
 from .records import Record, Ref
 
@@ -31,26 +31,38 @@ class Catalog:
 
     def info(self, ref: Ref) -> Record:
         """Read recipe metadata, selecting the latest revision for a version-only ref."""
-        return self._package(ref).recipe().record
+        return self._stored_recipe(ref).record
+
+    def _stored_recipe(self, ref: Ref) -> StoredRecipe:
+        if not isinstance(ref, Ref):
+            raise InvalidPackage("This operation requires a Ref with an exact version")
+        reference = str(ref)
+        if ref.revision is None:
+            latest = registry.list_recipes(self._client, f"{reference}#latest")
+            if not latest:
+                raise NotFound(ref)
+            reference = latest[0]
+        return StoredRecipe(self._client.download_recipe(reference), reference=reference)
 
     def get(self, ref: Ref | str, *, with_sources: bool = False) -> Record:
         """Get files by recipe reference or by a full Conan binary reference."""
-        if isinstance(ref, Ref):
-            return self._package(ref).get(with_sources=with_sources)
-        if not isinstance(ref, str):
+        if isinstance(ref, str):
+            if ":" in ref:
+                return self._get_binary(ref, with_sources=with_sources)
+            ref = Ref(ref)
+        if not isinstance(ref, Ref):
             raise InvalidPackage("Expected a recipe reference or a full Conan binary reference")
-        if ":" not in ref:
-            return self._package(Ref(ref)).get(with_sources=with_sources)
-        return self._get_binary(ref, with_sources=with_sources)
+        if workspace.editable(self._client, str(ref)) is not None:
+            return self.resolve(ref).get((ref,), with_sources=with_sources)[0]
+        return self._stored_recipe(ref).install(self._client, with_sources=with_sources)
 
     def _get_binary(self, ref: str, *, with_sources: bool) -> Record:
         recipe, _, suffix = ref.partition(":")
-        package = self._package(binary_recipe(recipe, suffix))
-        stored = package.recipe()
+        stored = self._stored_recipe(binary_recipe(recipe, suffix))
         if with_sources and stored.has_source:
-            return package.install(stored, with_sources=True, binary=ref)
-        if not stored.record._metadata.files:
-            require_binary(self._client, ref)
+            return stored.install(self._client, with_sources=True, binary=ref)
+        if not stored.bundled_files:
+            registry.require_binary(self._client, ref)
         return stored.fetch_binary(self._client, ref)
 
     def read_recipe(self, path: str | Path = "conanfile.py") -> PackageRecipe:
@@ -117,9 +129,6 @@ class Catalog:
         if lockfile is not None:
             raise InvalidPackage("A working recipe uses its own lockfile")
         return project._resolve(self)
-
-    def _package(self, ref: Ref) -> StoredPackage:
-        return StoredPackage(self, ref)
 
 
 def _check_context(cls: type[RecipeContext], expected: type[RecipeContext] | None) -> None:

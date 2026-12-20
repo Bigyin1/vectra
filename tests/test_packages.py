@@ -94,7 +94,7 @@ def test_pinned_source_round_trip_uses_conan_scm(checkout: Path, *, catalog: Cat
     catalog = Catalog(catalog._client.home)
     description = Record(Ref.from_fields("soc.cpu.rtl.default", "1.0"))
     record = publish(catalog, FIXTURE_RECIPE, local_record(description, source=checkout))
-    folder = catalog._package(record.ref).recipe().directory
+    folder = catalog._stored_recipe(record.ref).directory
     assert "exports_sources" not in (folder / "conanfile.py").read_text()
     data = yaml.safe_load((folder / "conandata.yml").read_text())
     assert set(data["vectra"]) == {"payload"}
@@ -225,7 +225,7 @@ def test_recipe_declares_requires_and_conandata_tracks_scm(
         PackageInput(Ref.from_fields("soc.cpu.rtl.default", "1.0"), source=checkout),
         dependencies=(dependency.ref,),
     )
-    recipe = catalog._package(parent.ref).recipe()
+    recipe = catalog._stored_recipe(parent.ref)
     data = yaml.safe_load((recipe.directory / "conandata.yml").read_text())
     assert data["vectra"] == {"payload": None}
     assert not (recipe.directory / "record.json").exists()
@@ -281,7 +281,7 @@ def test_conan_reports_missing_scm_coordinates_when_sources_are_requested(
         FIXTURE_RECIPE,
         PackageInput(Ref.from_fields("soc.cpu.rtl.default", "1.0"), source=checkout),
     )
-    folder = catalog._package(record.ref).recipe().directory
+    folder = catalog._stored_recipe(record.ref).directory
     data_path = folder / "conandata.yml"
     data = yaml.safe_load(data_path.read_text())
     data["scm"] = {"commit": "HEAD"}
@@ -319,7 +319,7 @@ def test_exported_recipe_omits_publisher_paths_and_has_stable_revision(
         == catalog._client.export_package(second).root.ref
     )
     catalog._client.upload(export_recipe(catalog, first))
-    stored = catalog._package(ref).recipe()
+    stored = catalog._stored_recipe(ref)
     assert "package_type" not in (stored.directory / "conanfile.py").read_text()
     assert str(checkout) not in (stored.directory / "conanfile.py").read_text()
     assert str(relocated) not in (stored.directory / "conanfile.py").read_text()

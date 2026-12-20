@@ -26,18 +26,17 @@ class PackageMetadata(BaseModel):
     stage: str | None = None
     schema_version: str | None = None
 
-    def export(self, *, exclude: set[str] | None = None) -> dict[str, JSON]:
+    def export(self) -> dict[str, JSON]:
         """Omit empty envelope fields. Nested schemas and the payload keep their defaults."""
-        data = self.model_dump(mode="json", exclude=exclude)
+        data = self.model_dump(mode="json")
         return {key: value for key, value in data.items() if key == "payload" or value}
 
     def validate_for(self, ref: Ref) -> None:
         """Check release identity and path invariants at both sides of the registry."""
         if self.stage is not None or self.schema_version is not None:
             result_schema(self.schema_version, ref)
-        self._validate_external_files()
-
-    def _validate_external_files(self) -> None:
+        for name in self.files:
+            validate_artifact_name(name)
         if self.external_files.keys() & set(self.files):
             raise InvalidPackage("An artifact name cannot be both packaged and external")
         for name, path in self.external_files.items():

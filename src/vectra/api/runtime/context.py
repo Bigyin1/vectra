@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
@@ -50,24 +50,24 @@ class Dependencies(Mapping[str, Package]):
             return recipe.stage.result
         return Package
 
-    def _load(self, ref: Ref) -> Package:
-        if ref not in self._packages:
-            self._packages[ref] = self._read(ref)
-        return self._packages[ref]
-
-    def _read(self, ref: Ref) -> Package:
-        reader = self._reader(ref)
-        info = self._graph.info(ref)
-        if reader is not Package:
-            reader.check_schema(info)
-        if reader._source_policy != "none" and info.has_source:
-            record = self._graph.get((ref,), with_sources=True)[0]
-        else:
-            record = self._graph.artifact(ref)
-        return reader(record)
+    def _load(self, refs: Iterable[Ref]) -> tuple[Package, ...]:
+        """Check the selected contracts before fetching any of their contents."""
+        selected = tuple(refs)
+        readers = {ref: self._reader(ref) for ref in selected if ref not in self._packages}
+        sources = []
+        for ref, reader in readers.items():
+            info = self._graph.info(ref)
+            reader._check_input(info)
+            if reader._source_policy != "none" and info.has_source:
+                sources.append(ref)
+        if sources:
+            self._graph.get(tuple(sources), with_sources=True)
+        for ref, reader in readers.items():
+            self._packages[ref] = reader(self._graph.artifact(ref))
+        return tuple(self._packages[ref] for ref in selected)
 
     def __getitem__(self, name: str) -> Package:
-        return self._load(self._direct[name])
+        return self._load((self._direct[name],))[0]
 
     def one(self, result: type[T], *, name: str | None = None) -> T:
         """Require one direct input. Ambiguity never selects an arbitrary package."""
@@ -83,17 +83,18 @@ class Dependencies(Mapping[str, Package]):
                 f"Matches: {', '.join(map(str, matches)) or 'none'}. "
                 f"Direct inputs: {', '.join(self._direct) or 'none'}"
             )
-        return cast(T, self._load(matches[0]))
+        return cast(T, self._load(matches)[0])
 
     def all(self, result: type[T]) -> tuple[T, ...]:
         """Get all direct packages declaring this result type."""
-        return tuple(
-            cast(T, self._load(ref)) for ref in self._direct.values() if self._reader(ref) is result
-        )
+        matches = (ref for ref in self._direct.values() if self._reader(ref) is result)
+        return cast(tuple[T, ...], self._load(matches))
 
     def topological(self) -> tuple[Package, ...]:
         """Read the transitive inputs in dependency order, each exactly once."""
-        return tuple(self._load(item.ref) for item in self._graph.walk(self._direct.values()))
+        return self._load(
+            ref for ref in self._graph.topological_refs if ref != self._graph.root_ref
+        )
 
     def is_ancestor(self, ancestor: Ref, descendant: Ref) -> bool:
         """Check strict reachability in this graph, without fetching files."""

@@ -15,25 +15,26 @@ from ..conan import lockfile as locks
 from ..conan.graph import ResolvedConanGraph
 from ..conan.types import NativePackage, resolved_options
 from .recipe import StoredRecipe
-from .references import from_conan_reference
 
 if TYPE_CHECKING:
     from ...api.catalog import Catalog
 
 
-def _graph_recipes(graph: ResolvedConanGraph) -> dict[Ref, StoredRecipe]:
+log = logging.getLogger(__name__)
+
+
+def _graph_recipes(graph: ResolvedConanGraph) -> dict[str, StoredRecipe]:
     """Read each resolved recipe's Vectra record in Conan dependency order."""
     recipes = {}
-    for reference in dict.fromkeys(graph.references):
-        ref = from_conan_reference(reference)
-        package = graph.package(ref)
+    for ref, node in graph.nodes.items():
+        package = node.conanfile
         if package.recipe_folder is None:
             raise InvalidPackage(f"Conan did not provide the recipe directory for {ref}")
-        recipes[ref] = StoredRecipe(
+        recipes[ref._logical] = StoredRecipe(
             Path(package.recipe_folder),
-            reference=reference,
+            reference=str(ref),
             conan_data=package.conan_data or {},
-            is_editable=reference in graph.editable_references,
+            is_editable=node.recipe == "Editable",
         )
     return recipes
 
@@ -54,29 +55,28 @@ class Graph:
     ) -> None:
         lockfile = lockfile.expanduser().absolute() if lockfile is not None else None
         client = catalog._client
-        log = logging.getLogger(__name__)
         started = perf_counter()
         log.info("Resolving Conan dependencies for %s", ref)
         if recipe_file is None:
             update = ref.revision is None and lockfile is None and client.remote is not None
-            native = ResolvedConanGraph(
-                client.graph(requires=(str(ref),), lockfile=lockfile, update=update)
-            )
-            ref = from_conan_reference(native.direct_references[0])
+            graph = client.graph(requires=(str(ref),), lockfile=lockfile, update=update)
+            (root,) = graph.root.conanfile.dependencies.direct_host.values()
+            ref = Ref(root.ref.repr_notime())
         else:
-            native = ResolvedConanGraph(client.graph(recipe_file, lockfile=lockfile, dev=dev))
-        self._initialize(catalog, ref, native, lockfile=lockfile, working=recipe_file is not None)
-        self.dev_inputs = (
-            frozenset(
-                Ref(value).package_name
-                for value in getattr(native.native.root.conanfile, "dev_requires", ())
-            )
-            if dev
-            else frozenset()
+            graph = client.graph(recipe_file, lockfile=lockfile, dev=dev)
+        self._initialize(
+            catalog,
+            ref,
+            ResolvedConanGraph(graph),
+            lockfile=lockfile,
+            working=recipe_file is not None,
         )
+        if dev:
+            declared = getattr(graph.root.conanfile, "dev_requires", ())
+            self.dev_inputs = frozenset(Ref(value).package_name for value in declared)
 
         if log.isEnabledFor(logging.INFO):
-            dependencies = [recipe for key, recipe in self._recipes.items() if key != ref]
+            dependencies = [recipe for recipe in self._recipes.values() if recipe.record.ref != ref]
             workspace = sum(recipe.is_editable for recipe in dependencies)
             log.info(
                 "Conan graph resolved in %.1f ms (dependencies=%d, workspace=%d, packaged=%d)",
@@ -97,17 +97,15 @@ class Graph:
     ) -> None:
         self._client = catalog._client
         self._lockfile = lockfile
-        self._native = native
+        self._resolved = native
         self.root_ref = ref
         self._working = working
         self._recipes = _graph_recipes(native)
         if working:
             native.validate_root(ref)
-        self._resolved_refs = {ref._logical: ref for ref in self._recipes}
         self._fetched = {
-            ref: recipe.installed(native.package(ref), with_sources=True)
-            for ref, recipe in self._recipes.items()
-            if recipe.is_editable
+            ref: self._recipes[ref._logical].installed(native.package(ref), with_sources=True)
+            for ref in native.editable_references
         }
         if not self._fetched:
             return
@@ -122,14 +120,14 @@ class Graph:
     def for_package(self, ref: Ref) -> Graph:
         """Scope lookups to a package and its Conan inputs, sharing the run's fetched files."""
         root = self.resolve_ref(ref)
-        dependencies = self._package(root).dependencies.host.topological_sort
-        refs = [from_conan_reference(item.ref.repr_notime()) for item in dependencies.values()]
+        # A restriction of the existing topological order keeps independent inputs stable.
+        visible = {str(item.ref) for item in self.loaded_recipe(root).dependencies.host.values()}
+        visible.add(root._logical)
         view = copy(self)
         view.root_ref = root
         view.dev_inputs = frozenset()
         view._working = False
-        view._recipes = {key: self._recipes[key] for key in (*refs, root)}
-        view._resolved_refs = {key._logical: key for key in view._recipes}
+        view._recipes = {key: recipe for key, recipe in self._recipes.items() if key in visible}
         return view
 
     @property
@@ -138,26 +136,23 @@ class Graph:
 
     @property
     def records(self) -> tuple[Record, ...]:
-        return tuple(self._recipes[ref].record for ref in sorted(self._recipes))
+        return tuple(self.info(ref) for ref in sorted(self.topological_refs))
 
     def info(self, ref: Ref) -> Record:
-        return self._recipes[self.resolve_ref(ref)].record
+        return self._recipe(ref).record
 
     def loaded_recipe(self, ref: Ref) -> NativePackage:
         """Return the recipe instance from the selected Conan graph."""
-        return self._native.loaded_recipes[str(self.resolve_ref(ref))]
-
-    def _package(self, ref: Ref) -> NativePackage:
         if self._working and ref == self.root_ref:
-            return self._native.native.root.conanfile
-        return self._native.package(self.resolve_ref(ref))
+            return self._resolved.native.root.conanfile
+        return self._resolved.package(self.resolve_ref(ref))
 
     def package_id(self, ref: Ref) -> str:
-        return self._package(ref).pref.package_id
+        return self.loaded_recipe(ref).pref.package_id
 
     def options(self, ref: Ref) -> dict[str, str]:
         """Read the selected configuration for the project or a dependency."""
-        return resolved_options(self._package(ref))
+        return resolved_options(self.loaded_recipe(ref))
 
     def recipe_source_directory(self, record: Record) -> Path:
         """Locate the published recipe within its checkout or use its editable directory."""
@@ -165,19 +160,12 @@ class Graph:
             raise InvalidPackage(f"Package has no source checkout: {record.ref}")
         if record.is_editable:
             return record.source.resolve()
-        return self._recipes[record.ref].repository.recipe_directory(record.source)
+        return self._recipe(record.ref).repository.recipe_directory(record.source)
 
     def dependencies(self, ref: Ref | None = None) -> tuple[Record, ...]:
-        package = self._package(self.root_ref if ref is None else ref)
-        return tuple(
-            sorted(
-                (
-                    self.info(from_conan_reference(item.ref.repr_notime()))
-                    for item in package.dependencies.direct_host.values()
-                ),
-                key=lambda record: record.ref,
-            )
-        )
+        package = self.loaded_recipe(self.root_ref if ref is None else ref)
+        refs = (Ref(item.ref.repr_notime()) for item in package.dependencies.direct_host.values())
+        return tuple(self.info(key) for key in sorted(refs))
 
     def walk(
         self,
@@ -208,14 +196,14 @@ class Graph:
     @property
     def topological_refs(self) -> tuple[Ref, ...]:
         """Keep Conan's dependency order for fetchable packages."""
-        return tuple(self._recipes)
+        return tuple(recipe.record.ref for recipe in self._recipes.values())
 
     def artifact(self, ref: Ref | None = None) -> Record:
-        selected = self.root_ref if ref is None else self.resolve_ref(ref)
-        recipe = self._recipes[selected]
+        recipe = self._recipe(self.root_ref if ref is None else ref)
+        selected = recipe.record.ref
         if selected not in self._fetched:
-            if recipe.record._metadata.files:
-                binary = self._native.binary_reference(selected)
+            if recipe.bundled_files:
+                binary = self._resolved.package(selected).pref.repr_notime()
                 record = recipe.fetch_binary(self._client, binary)
             else:
                 record = recipe.record._with_contents()
@@ -226,41 +214,45 @@ class Graph:
         self, refs: tuple[Ref, ...] | None = None, *, with_sources: bool = False
     ) -> tuple[Record, ...]:
         """Install each requested package once, batching any required source checkouts."""
-        if refs is None:
-            refs = self.topological_refs
-        selected = tuple(dict.fromkeys(self.resolve_ref(ref) for ref in refs))
-        ready = {}
+        selected = (
+            self.topological_refs
+            if refs is None
+            else tuple(dict.fromkeys(map(self.resolve_ref, refs)))
+        )
         required = []
         for ref in selected:
+            recipe = self._recipes[ref._logical]
             cached = self._fetched.get(ref)
-            if cached and (not with_sources or not cached.has_source or cached.source is not None):
+            needs_source = with_sources and recipe.has_source
+            if cached is not None and (not needs_source or cached.source is not None):
                 continue
-            recipe = self._recipes[ref]
-            if recipe.record._metadata.files or (with_sources and recipe.has_source):
+            if recipe.bundled_files or needs_source:
                 required.append(recipe)
-            else:
-                ready[ref] = recipe.record._with_contents()
         if required:
-            ready.update((record.ref, record) for record in self._install(required, with_sources))
-        self._fetched.update(ready)
-        return tuple(self._fetched[ref] for ref in selected)
+            self._fetched.update(
+                (record.ref, record) for record in self._install(required, with_sources)
+            )
+        return tuple(self.artifact(ref) for ref in selected)
 
     def resolve_ref(self, ref: Ref) -> Ref:
         """Match a requested reference against this graph's fixed revision selection."""
-        resolved = self._resolved_refs.get(ref._logical)
-        if resolved is None:
+        return self._recipe(ref).record.ref
+
+    def _recipe(self, ref: Ref) -> StoredRecipe:
+        recipe = self._recipes.get(ref._logical)
+        if recipe is None:
             raise InvalidPackage(f"Unknown reference in dependency graph: {ref}")
-        if ref.revision is not None and resolved.revision != ref.revision:
+        if ref.revision is not None and recipe.record.ref != ref:
             raise InvalidPackage(f"Revision is not part of this graph: {ref}")
-        return resolved
+        return recipe
 
     def _install(self, recipes: list[StoredRecipe], with_sources: bool) -> tuple[Record, ...]:
         selected = {recipe.record.ref for recipe in recipes if with_sources and recipe.has_source}
-        sources = {str(ref): ref in selected for ref in self._recipes}
+        sources = {str(ref): ref in selected for ref in self.topological_refs}
         requires = tuple(recipe.reference for recipe in recipes)
-        with locks.install_lockfile(self._native.native, self._lockfile) as lockfile:
+        with locks.install_lockfile(self._resolved.native, self._lockfile) as lockfile:
             native = self._client.install(
-                requires, sources, lockfile=lockfile, options=self._native.install_options
+                requires, sources, lockfile=lockfile, options=self._resolved.install_options
             )
         installed = ResolvedConanGraph(native)
         self._check_install(installed, recipes)
@@ -273,14 +265,11 @@ class Graph:
         )
 
     def _check_install(self, installed: ResolvedConanGraph, recipes: list[StoredRecipe]) -> None:
-        references = set(installed.references)
-        if installed.editable_references != self._native.editable_references.intersection(
-            references
-        ):
+        references = installed.nodes.keys()
+        if installed.editable_references != self._resolved.editable_references & references:
             raise Conflict("Workspace changed; resolve the project again")
-        if not references.issubset(self._native.references) or not all(
-            recipe.reference in references for recipe in recipes
-        ):
+        requested = {recipe.record.ref for recipe in recipes}
+        if not requested <= references <= self._resolved.nodes.keys():
             raise Conflict("Installed dependencies differ from the resolved graph")
-        if not set(installed.install_options).issubset(self._native.install_options):
+        if not set(installed.install_options).issubset(self._resolved.install_options):
             raise Conflict("Installed Conan options differ from the resolved graph")

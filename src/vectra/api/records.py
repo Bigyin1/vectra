@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from copy import copy
-from dataclasses import dataclass, field
+from dataclasses import KW_ONLY, InitVar, dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeAlias
 
@@ -21,93 +20,52 @@ JSON: TypeAlias = (
 )
 
 
-@dataclass(init=False, repr=False)
+@dataclass(frozen=True, repr=False)
 class Record:
     """A portable release with optional local files that do not affect its identity."""
 
-    _ref: Ref
-    _metadata: PackageMetadata
-    _has_source: bool
+    ref: Ref
+    payload: JSON = None
+    _: KW_ONLY
+    file_names: tuple[str, ...] = ()
+    has_source: bool = False
+    stage: str | None = None
+    schema_version: str | None = None
+    is_editable: bool = field(default=False, compare=False)
+    source: Path | None = field(default=None, compare=False)
+    binary_ref: str | None = field(default=None, compare=False)
     _files: Mapping[str, Path] | None = field(default=None, compare=False)
-    _source: Path | None = field(default=None, compare=False)
-    _binary_ref: str | None = field(default=None, compare=False)
-    _is_editable: bool = field(default=False, compare=False)
+    _external_files: Mapping[str, Path] = field(default_factory=frozendict)
+    _metadata: InitVar[PackageMetadata | None] = None
 
-    def __init__(  # noqa: PLR0913 - Public record constructor.
-        self,
-        ref: Ref,
-        payload: JSON = None,
-        *,
-        file_names: tuple[str, ...] = (),
-        has_source: bool = False,
-        stage: str | None = None,
-        schema_version: str | None = None,
-        _metadata: PackageMetadata | None = None,
-        _is_editable: bool = False,
-    ) -> None:
+    def __post_init__(self, _metadata: PackageMetadata | None) -> None:
         from .._internal.packages.metadata import PackageMetadata
 
+        if self.source is not None and not self.has_source:
+            raise ValueError("The package declares no SCM source")
+        if self._files is not None:
+            # Materialization reuses the already validated, frozen record.
+            return
         data = _metadata or PackageMetadata(
-            payload=json.loads(json.dumps(payload, allow_nan=False)),
-            files=tuple(sorted(file_names)),
-            stage=stage,
-            schema_version=schema_version,
+            payload=json.loads(json.dumps(self.payload, allow_nan=False)),
+            files=self.file_names,
+            stage=self.stage,
+            schema_version=self.schema_version,
         )
-        data.validate_for(ref)
-        self._ref = ref
-        self._metadata = data
-        self._has_source = has_source
-        self._is_editable = _is_editable
-        self._payload: JSON = deepfreeze(data.payload)
-        self._file_names = tuple(sorted((*data.files, *data.external_files)))
-
-    @property
-    def schema_version(self) -> str | None:
-        return self._metadata.schema_version
-
-    @property
-    def stage(self) -> str | None:
-        """Flow-defined result key. Plain resources have no stage."""
-        return self._metadata.stage
-
-    @property
-    def ref(self) -> Ref:
-        return self._ref
-
-    @property
-    def payload(self) -> JSON:
-        return self._payload
-
-    @property
-    def file_names(self) -> tuple[str, ...]:
-        return self._file_names
-
-    @property
-    def has_source(self) -> bool:
-        return self._has_source
+        data.validate_for(self.ref)
+        object.__setattr__(self, "payload", deepfreeze(data.payload))
+        object.__setattr__(self, "file_names", tuple(sorted((*data.files, *data.external_files))))
+        object.__setattr__(self, "stage", data.stage)
+        object.__setattr__(self, "schema_version", data.schema_version)
+        object.__setattr__(self, "_external_files", frozendict(data.external_files))
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}(ref={self.ref!r})"
 
     @property
-    def source(self) -> Path | None:
-        """The available checkout, including a working directory selected by Conan."""
-        return self._source
-
-    @property
-    def binary_ref(self) -> str | None:
-        """The full Conan reference for fetched artifacts, including the binary revision."""
-        return self._binary_ref
-
-    @property
     def files(self) -> Mapping[str, Path]:
         """Available paths to package artifacts, keyed by their published names."""
         return self._files if self._files is not None else frozendict()
-
-    @property
-    def is_editable(self) -> bool:
-        """Whether Conan selected a working directory instead of a cached package."""
-        return self._is_editable
 
     def _with_contents(
         self,
@@ -118,28 +76,28 @@ class Record:
         binary_ref: str | None = None,
     ) -> Record:
         paths = files or {}
-        if set(self._metadata.files) != paths.keys():
+        if set(self.file_names) - self._external_files.keys() != paths.keys():
             raise ValueError("Installed files must match the declared file names")
-        if source is not None and not self.has_source:
-            raise ValueError("The package declares no SCM source")
-        record = copy(self)
-        record._files = frozendict({**paths, **self._metadata.external_files})
-        record._source = source
-        record._is_editable = is_editable
-        record._binary_ref = binary_ref
-        return record
+        return replace(
+            self,
+            _files=frozendict({**paths, **self._external_files}),
+            source=source,
+            is_editable=is_editable,
+            binary_ref=binary_ref,
+        )
 
     def to_dict(self) -> dict[str, JSON]:
         """Include local paths when contents have been fetched."""
-        result = self._metadata.export(
-            exclude={"files", "external_files", "payload"},
-        )
-        result.update(
-            ref=self.ref.to_dict(),
-            payload=self.payload,
-            file_names=self.file_names,
-            has_source=self.has_source,
-        )
+        result: dict[str, JSON] = {
+            "ref": self.ref.to_dict(),
+            "payload": self.payload,
+            "file_names": self.file_names,
+            "has_source": self.has_source,
+        }
+        if self.stage:
+            result["stage"] = self.stage
+        if self.schema_version:
+            result["schema_version"] = self.schema_version
         if self._files is not None:
             result["files"] = {name: str(path) for name, path in self._files.items()}
             result["is_editable"] = self.is_editable

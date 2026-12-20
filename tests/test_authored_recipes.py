@@ -65,7 +65,7 @@ targets:
         str(project / "conanfile.py")
     ]
     assert record.has_source and record.ref.revision is not None
-    exported = catalog._package(record.ref).recipe().directory
+    exported = catalog._stored_recipe(record.ref).directory
     assert (exported / "conanfile.py").read_text() == _RTL
     assert set(yaml.safe_load((exported / "conandata.yml").read_text())) == {
         "scm",

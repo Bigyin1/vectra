@@ -8,11 +8,12 @@ from typing import cast
 
 import yaml  # type: ignore[import-untyped]
 
-from ...api.errors import CatalogError, InvalidPackage
+from ...api.errors import CatalogError, Conflict, InvalidPackage
 from ...api.records import Record, Ref
 from ..conan.client import ConanClient
+from ..conan.graph import ResolvedConanGraph
 from ..conan.types import NativePackage
-from .metadata import PackageMetadata, validate_artifact_name
+from .metadata import PackageMetadata
 from .references import from_conan_reference
 from .repository import Repository
 
@@ -65,11 +66,29 @@ class StoredRecipe:
         if any(name in value for name in ("source", "source_path", "scm")):
             raise ValueError("Git source must be stored in Conan SCM metadata")
         metadata = PackageMetadata.model_validate(value)
-        for name in metadata.files:
-            validate_artifact_name(name)
+        self.bundled_files = metadata.files
         return Record(
-            expected, has_source=has_source, _metadata=metadata, _is_editable=self.is_editable
+            expected, has_source=has_source, _metadata=metadata, is_editable=self.is_editable
         )
+
+    def install(
+        self, client: ConanClient, *, with_sources: bool, binary: str | None = None
+    ) -> Record:
+        """Check the exact binary before exposing a requested Git checkout."""
+        fetch_source = with_sources and self.has_source
+        if not self.bundled_files and not fetch_source:
+            return self.record._with_contents()
+        installed = ResolvedConanGraph(
+            client.install(
+                (self.reference,), {self.reference: fetch_source}, pinned=binary is not None
+            )
+        )
+        if self.record.ref in installed.editable_references:
+            raise Conflict("Workspace changed; resolve the project again")
+        package = installed.package(self.record.ref)
+        if binary and package.pref.repr_notime() != binary:
+            raise Conflict(f"Installed binary differs from the locked result {binary}")
+        return self.installed(package, with_sources=fetch_source)
 
     def installed(self, package: NativePackage, *, with_sources: bool) -> Record:
         """Read paths from the native package, keeping editable paths outside the cache."""
@@ -90,7 +109,7 @@ class StoredRecipe:
                     name: (
                         directory / Path(paths.get(name, f"artifacts/{name}")).expanduser()
                     ).resolve()
-                    for name in self.record._metadata.files
+                    for name in self.bundled_files
                 },
             )
         files = self._installed_files(package)
@@ -99,13 +118,11 @@ class StoredRecipe:
             if package.folders.source_folder is None:
                 raise CatalogError(f"Package source directory is unavailable for {self.reference}")
             source = Path(package.folders.source_folder) / "source"
-        binary = (
-            package.pref.repr_notime() if self.record._metadata.files or self.record.stage else None
-        )
+        binary = package.pref.repr_notime() if self.bundled_files or self.record.stage else None
         return self.record._with_contents(source=source, files=files, binary_ref=binary)
 
     def _installed_files(self, package: NativePackage) -> dict[str, Path]:
-        if not self.record._metadata.files:
+        if not self.bundled_files:
             return {}
         if package.package_folder is None:
             raise CatalogError(f"Package files are unavailable for {self.reference}")
@@ -113,14 +130,14 @@ class StoredRecipe:
 
     def fetch_binary(self, client: ConanClient, binary: str) -> Record:
         """Materialize an already selected binary without installing its dependencies."""
-        if not self.record._metadata.files:
+        if not self.bundled_files:
             return self.record._with_contents(binary_ref=binary)
         files = self._files_in(client.download_binary(binary))
         return self.record._with_contents(files=files, binary_ref=binary)
 
     def _files_in(self, package_folder: Path) -> dict[str, Path]:
         folder = package_folder / "artifacts"
-        files = {name: folder / name for name in self.record._metadata.files}
+        files = {name: folder / name for name in self.bundled_files}
         for path in files.values():
             if not path.is_file():
                 raise InvalidPackage(

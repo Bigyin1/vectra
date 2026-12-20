@@ -55,7 +55,7 @@ def test_remote_round_trip_external_ci_and_cache_independence(
     be = publish(remote_catalog, FIXTURE_RECIPE, local_record(be), dependencies=(rtl.ref,))
     assert publish(remote_catalog, FIXTURE_RECIPE, local_record(rtl)) == rtl
     original_graph = resolve_published(remote_catalog, be.ref)
-    native = remote_catalog._client.graph(remote_catalog._package(be.ref).recipe().directory)
+    native = remote_catalog._client.graph(remote_catalog._stored_recipe(be.ref).directory)
     assert tuple(
         str(dep.ref) for dep in native.root.conanfile.dependencies.host.topological_sort.values()
     ) == ("soc.cpu.rtl.default/1.0",)

@@ -155,7 +155,7 @@ def test_install_must_match_the_resolved_references(
     def changed(
         _requires: tuple[str, ...], _sources: Mapping[str, bool], **_kwargs: Path
     ) -> NativeGraph:
-        return wrong._native.native
+        return wrong._resolved.native
 
     monkeypatch.setattr(catalog._client, "install", changed)
     with pytest.raises(Conflict, match="resolved graph"):

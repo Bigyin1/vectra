@@ -36,6 +36,8 @@ Conan names. Reading a package materializes and caches its contents.
 
 Here `deps = ctx.dependencies`. Type queries use the exact class declared by
 the package's stage. A recipe without a stage supplies a plain `Package`.
+Both `all()` and `topological()` batch missing Git checkouts into one Conan
+install per query. Repeated queries and subgraphs reuse fetched contents.
 Ancestry uses only the resolved graph and excludes the node itself. It
 does not inspect tool inputs or compare binary artifacts.
 

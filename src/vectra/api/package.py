@@ -101,10 +101,7 @@ class Package:
             field.read(metadata, stage)
 
     def __init__(self, record: Record) -> None:
-        if type(self) is not Package:
-            self.check_schema(record)
-        if self._source_policy == "required" and not record.has_source:
-            raise InvalidPackage(f"Missing Git sources for {record.ref}")
+        self._check_input(record)
         self._record = record
         self.stage = record.stage
         self._roles: Mapping[str, object] | None = None
@@ -114,6 +111,13 @@ class Package:
                 raise InvalidPackage(f"{record.ref} has invalid output metadata")
             self._roles = roles
         self.published_schema_version = record.schema_version
+
+    @classmethod
+    def _check_input(cls, record: Record) -> None:
+        if cls is not Package:
+            cls.check_schema(record)
+        if cls._source_policy == "required" and not record.has_source:
+            raise InvalidPackage(f"Missing Git sources for {record.ref}")
 
     @classmethod
     def check_schema(cls, record: Record) -> None:

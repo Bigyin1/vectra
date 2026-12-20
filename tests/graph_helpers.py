@@ -67,5 +67,5 @@ class Graph(ResolvedGraph):
 
     def create_lockfile(self, path: str | Path) -> Path:
         output = Path(path).expanduser().resolve()
-        locks.save_lockfile(self._native.native, output)
+        locks.save_lockfile(self._resolved.native, output)
         return output

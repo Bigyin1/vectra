@@ -12,7 +12,7 @@ from pathlib import Path
 
 from ...api.errors import Conflict, InvalidPackage
 from ...api.records import JSON, Ref
-from ..packages.metadata import PackageMetadata, validate_artifact_name
+from ..packages.metadata import PackageMetadata
 
 
 @dataclass
@@ -106,7 +106,6 @@ def _bundled_files(record: PackageInput) -> dict[str, Path]:
     for name, path in record.files.items():
         if name in record.external_names:
             continue
-        validate_artifact_name(name)
         local = _local_path(path)
         if not local.is_file():
             raise InvalidPackage(f"Artifact is not a regular file: {path}")
