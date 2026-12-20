@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 from itertools import chain
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
@@ -12,7 +13,24 @@ from .fields import Artifact, Metadata
 
 if TYPE_CHECKING:
     from .records import JSON, Record, Ref
-    from .runtime import StageResult
+
+
+@dataclass(frozen=True)
+class Result:
+    """Files produced by a tool and result-specific JSON metadata."""
+
+    outputs: Mapping[str, Path]
+    metadata: Mapping[str, JSON] = field(default_factory=dict)
+
+    external_outputs: frozenset[str] = field(default=frozenset(), kw_only=True)
+    _origin: object | None = field(default=None, repr=False, compare=False, kw_only=True)
+    _package: type[Package] | None = field(default=None, repr=False, kw_only=True)
+
+    def __post_init__(self) -> None:
+        if self.external_outputs - self.outputs.keys():
+            raise InvalidPackage("External outputs must be declared in the result")
+        if any(not isinstance(key, str) or not key for key in self.outputs):
+            raise InvalidPackage("Outputs require non-empty string roles")
 
 
 class GitSources:
@@ -72,9 +90,8 @@ class Package:
             raise InvalidPackage(f"Conflicting package fields on {cls.__name__}")
 
     @classmethod
-    def create(cls, **values: object) -> StageResult:
+    def create(cls, **values: object) -> Result:
         """Prepare a result from declared Python fields and validate it before publication."""
-        from .runtime import StageResult
 
         unknown = values.keys() - cls._artifacts.keys() - cls._metadata_fields.keys()
         if unknown:
@@ -89,12 +106,11 @@ class Package:
             name: field._serialize(values, cls.__name__)
             for name, field in cls._metadata_fields.items()
         }
-        return StageResult(outputs, metadata, external_outputs=cls._external_roles, _package=cls)
+        return Result(outputs, metadata, external_outputs=cls._external_roles, _package=cls)
 
     def __init__(self, record: Record) -> None:
         self._check_input(record)
         self._record = record
-        self.stage = record.stage
         self._roles: Mapping[str, object] | None = None
         if self._artifacts and isinstance(record.payload, Mapping) and "outputs" in record.payload:
             roles = record.payload["outputs"]
@@ -120,19 +136,19 @@ class Package:
         major = expected.partition(".")[0]
         if published.partition(".")[0] != major:
             raise InvalidPackage(
-                f"Incompatible result schema for {record.ref} (stage {record.stage or 'untyped'}): "
+                f"Incompatible result schema for {record.ref}: "
                 f"published {published}, {cls.__name__} supports {major}.x"
             )
 
     @classmethod
     def _validate_outputs(
-        cls, stage: str, outputs: Mapping[str, Path], metadata: JSON, external: frozenset[str]
+        cls, owner: str, outputs: Mapping[str, Path], metadata: JSON, external: frozenset[str]
     ) -> None:
         """Apply the same artifact contract to local and published runs."""
         missing = {a.role for a in cls._artifacts.values()} - outputs.keys()
         if missing:
             names = ", ".join(sorted(missing))
-            raise InvalidPackage(f"Stage {stage!r} is missing outputs: {names}")
+            raise InvalidPackage(f"Package {owner} is missing outputs: {names}")
         external |= cls._external_roles
         for role, path in outputs.items():
             if role in external and not path.is_absolute():
@@ -140,8 +156,8 @@ class Package:
             if role not in external and not path.expanduser().is_file():
                 raise InvalidPackage(f"Output {role!r} is not a regular file: {path}")
 
-        for field in cls._metadata_fields.values():
-            field.read(metadata, stage)
+        for item in cls._metadata_fields.values():
+            item.read(metadata, owner)
 
     @property
     def ref(self) -> Ref:

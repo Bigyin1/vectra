@@ -15,7 +15,7 @@ from .recipes import PackageRecipe
 from .records import Record, Ref
 
 if TYPE_CHECKING:
-    from .runtime import StageContext
+    from .runtime import Context
     from .runtime.context import RecipeContext
 
 ContextT = TypeVar("ContextT", bound="RecipeContext")
@@ -87,7 +87,7 @@ class Catalog:
     @overload
     def context(
         self, recipe: PackageRecipe, *, expected: None = None, **options: object
-    ) -> StageContext: ...
+    ) -> Context: ...
 
     @overload
     def context(
@@ -109,14 +109,11 @@ class Catalog:
         from .runtime.context import RecipeContext
 
         if isinstance(recipe, PackageRecipe):
-            from .runtime import StageContext
-
-            stage: type[StageContext] = recipe.stage.context if recipe.stage else StageContext
-            _check_context(stage, expected)
-            return stage._from_recipe(self, recipe, **options)
+            _check_context(recipe.context_type, expected)
+            return recipe.context_type._from_recipe(self, recipe, **options)
         if isinstance(recipe, Ref):
             if options:
-                raise InvalidPackage("Context options require a working stage recipe")
+                raise InvalidPackage("Context options require a working recipe")
             _check_context(RecipeContext, expected)
             return RecipeContext(catalog=self, ref=recipe)
         raise InvalidPackage("Expected a package recipe or reference")

@@ -37,7 +37,7 @@ from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Record, Ref
-from vectra.api.runtime import StageContext, StageResult
+from vectra.api.runtime import Context, Result
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -143,16 +143,16 @@ def test_stub_flow_selects_top_only_as_an_argument(
 
 
 @pytest.mark.usefixtures("stub_clis")
-def test_hard_macro_recipes_share_stage_identifiers(tmp_path: Path) -> None:
+def test_hard_macro_recipes_select_their_own_contracts(tmp_path: Path) -> None:
     hard_macro = import_module("vectra_stub_flow").HardMacro
     catalog = Catalog(configured_home(tmp_path / "conan"))
     soc = _EXAMPLE / "projects/soc"
     rtl_recipe = catalog.read_recipe(soc / "rtl/conanfile.py")
     assert isinstance(rtl_recipe, hard_macro.RtlRecipe)
     assert rtl_recipe.rtl_kind == "hard-macro"
-    assert rtl_recipe.stage is hard_macro.RTL
+    assert rtl_recipe.result is RtlPackage
     recipe = catalog.read_recipe(soc / "backend/pnr/conanfile.py")
-    assert recipe.stage is hard_macro.PnR
+    assert isinstance(recipe, hard_macro.PnRRecipe)
     assert {Ref("demo-soc-synth/1.0"), Ref("demo-soc-scan-tcl/1.0")} <= set(recipe._references)
     assert recipe.version == "1.0"
     assert recipe._package_ref == Ref("demo-soc-pnr/1.0")
@@ -275,12 +275,12 @@ def _check_local_stage(app: Typer, home: Path, command: str, recipe: Path) -> No
 
 
 def _check_incomplete_result(app: Typer, home: Path, recipe: Path) -> None:
-    route = import_module("vectra_stub_flow.be.stages").PnR
+    route = import_module("vectra_stub_flow.be.stages").PnRRecipe
     missing_file = recipe.parent / "missing.gds"
     results = (
         (
             {"lef": Path("soc.lef")},
-            "Stage 'pnr' is missing outputs: gds, liberty, routed-netlist",
+            "is missing outputs: gds, liberty, routed-netlist",
         ),
         (
             dict.fromkeys(("gds", "liberty", "lef", "routed-netlist"), missing_file),
@@ -291,9 +291,9 @@ def _check_incomplete_result(app: Typer, home: Path, recipe: Path) -> None:
         for flags in ([], ["--publish"]):
             with (
                 patch.object(
-                    route.context,
+                    route.context_type,
                     "write_outputs",
-                    return_value=StageResult(outputs),
+                    return_value=Result(outputs),
                 ) as run,
                 trace_operations() as trace,
             ):
@@ -746,7 +746,7 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
     for component in ("stdlib", "irq-router"):
         package = reader.info(Ref(f"{component}/1.0"))
         assert RtlPackage(package).rtl_kind == "soft-ip"
-        assert package.stage == "rtl"
+        assert package.schema_version == RtlPackage.schema_version
     assert _call(
         apps["rtl"],
         home,
@@ -887,7 +887,7 @@ def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
     dft = import_module("vectra_stub_flow.dft.packages")
     route = backend.BackendResultPackage(reader.get(refs["pnr"]))
     assert reader.context(refs["pnr"]).dependencies.is_ancestor(refs["rtl"], refs["pnr"])
-    assert route.stage == "pnr"
+    assert route.published_schema_version == backend.BackendResultPackage.schema_version
     assert route.routed_netlist.name == "routed.v"
     receipt = json.loads(route.gds.read_text())
     assert receipt["tool_inputs"]["netlist"] == "netlist.v"
@@ -1149,7 +1149,6 @@ def test_typed_package_rejects_missing_artifact(
     record = Record(
         ref,
         {},
-        stage="pnr",
         schema_version="2.0",
     )
     layout = backend.BackendResultPackage(record)
@@ -1171,7 +1170,6 @@ def test_backend_package_reads_file_roles_and_nfs_links(catalog: Catalog, tmp_pa
     local = PackageInput(
         Ref("demo-cpu-pnr/1.0"),
         {"outputs": roles},
-        stage="pnr",
         schema_version="2.0",
         files=files,
         external_names=external,
@@ -1607,14 +1605,11 @@ def test_generated_rtl_only_runs_explicitly(catalog: Catalog, tmp_path: Path) ->
     from vectra_rtl import source_list
 
     path = tmp_path / "conanfile.py"
-    path.write_text("""from vectra_stub_flow import HardMacro
-from vectra_stub_flow.rtl.generated import GeneratedRTL
+    path.write_text("""from vectra_stub_flow.rtl.generated import GeneratedRtlRecipe
 
-class Generated(HardMacro.RtlRecipe):
+class Generated(GeneratedRtlRecipe):
     name = "generated-macro"
     version = "1.0"
-    stage = GeneratedRTL
-    track_sources = False
 """)
     rtl = tmp_path / "rtl"
     rtl.mkdir()
@@ -1625,13 +1620,13 @@ class Generated(HardMacro.RtlRecipe):
     recipe = locked_recipe(catalog, path)
     width = tmp_path / "width.txt"
     width.write_text("8")
-    ctx = catalog.context(recipe, expected=StageContext)
+    ctx = catalog.context(recipe, expected=Context)
     with pytest.raises(InvalidPackage, match="prepared result"):
         ctx.publish()
     with pytest.raises(InvalidPackage, match=r"register\.sv"):
-        ctx.publish(StageResult({}))
+        ctx.publish(Result({}))
     result = ctx.run()
-    assert isinstance(result, StageResult)
+    assert isinstance(result, Result)
     width.write_text("invalid if run twice")
     release = ctx.publish(result)
     assert set(release.file_names) == {"rtl/sources.yaml", "rtl/register.sv"}
@@ -1650,13 +1645,12 @@ def test_pnr_rejects_unrelated_scan_tcl(catalog: Catalog, tmp_path: Path) -> Non
         (directory / "output").write_text(name)
         path = directory / "conanfile.py"
         path.write_text(f"""from vectra.api.recipes import PackageRecipe
-from vectra.api.runtime import Stage, StageContext
 from vectra_stub_flow.{module}.packages import {reader}
 
 class Input(PackageRecipe):
     name = "{name}"
     version = "1.0"
-    stage = Stage("{name}", {reader}, StageContext)
+    result = {reader}
     artifacts = {{"{role}": "output"}}
 """)
         catalog.context(locked_recipe(catalog, path)).publish()
@@ -1664,10 +1658,9 @@ class Input(PackageRecipe):
     path = tmp_path / "conanfile.py"
     path.write_text("""from vectra_stub_flow import HardMacro
 
-class Layout(HardMacro.GeneratedRecipe):
+class Layout(HardMacro.PnRRecipe):
     name = "layout"
     version = "1.0"
-    stage = HardMacro.PnR
     upstream = ("logic/1.0", "script/1.0")
 """)
     recipe = locked_recipe(catalog, path)

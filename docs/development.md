@@ -107,7 +107,7 @@ Follow a request through these packages under `src/vectra`.
   `_internal/publication` pins direct requirements and
   snapshots declared artifacts for export and upload.
 - `api/runtime/context.py` shares a dependency graph across tool calls and
-  publication. `stage.py` defines stages and their outputs. `execution.py`
+  publication. `api/package.py` defines `Package` and `Result`. `execution.py`
   runs a transformation locally or in a temporary directory for publication.
 - `tools/cli.py` exports the reusable Typer commands. `tools/common` holds
   shared options and context managers. `tools/conan` handles locks, trees
@@ -162,14 +162,14 @@ retrieve a published result from a client with a separate cache.
 ```python
 from pathlib import Path
 
-from vectra.api.runtime import StageContext
+from vectra.api.runtime import Context
 from vectra.testing import environment
 
 
 def test_published_artifact(tmp_path: Path, recipe_path: Path) -> None:
     with environment(tmp_path) as env:
         recipe = env.catalog.read_recipe(recipe_path)
-        published = env.catalog.context(recipe, expected=StageContext).publish()
+        published = env.catalog.context(recipe, expected=Context).publish()
 
         downloaded = env.new_catalog().get(published.ref)
         assert downloaded.files["cpu.gds"].is_file()

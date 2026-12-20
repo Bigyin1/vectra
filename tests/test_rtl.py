@@ -17,7 +17,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import JSON, Record, Ref
-from vectra.api.runtime import StageContext
+from vectra.api.runtime import Context
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
@@ -93,7 +93,7 @@ targets:
     assert source_list(catalog, recipe, target="synth").tops == ("macro",)
     local = source_list(catalog, recipe, target="sim")
     assert local.tops == ("macro_tb",) and local.files == (macro / "tb.sv",)
-    published = catalog.context(recipe, expected=StageContext).publish()
+    published = catalog.context(recipe, expected=Context).publish()
     rtl = RtlPackage(catalog.info(published.ref))
     assert rtl.ref == published.ref and rtl.source is None
     assert rtl.rtl_kind == "hard-macro"
@@ -179,7 +179,7 @@ targets:
     for project in (macro, soft):
         git_upstream(project, tmp_path / f"{project.name}.git")
         catalog.context(
-            locked_recipe(catalog, project / "conanfile.py", commit=True), expected=StageContext
+            locked_recipe(catalog, project / "conanfile.py", commit=True), expected=Context
         ).publish()
 
     consumer = tmp_path / "consumer"

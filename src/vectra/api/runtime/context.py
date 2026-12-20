@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+import logging
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
@@ -12,16 +13,17 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from frozendict import deepfreeze, frozendict
 from typing_extensions import Self
 
+from ... import timed
 from ..._internal.conan.lockfile import validate_release_lockfile
 from ..._internal.publication.release import pin_dependencies, publish
 from ..errors import Conflict, InvalidPackage
-from ..package import Package
-from ..recipes import PackageRecipe
+from ..package import Package, Result
 from ..records import Record, Ref
 
 if TYPE_CHECKING:
+    from ..._internal.publication import PackageInput
     from ..catalog import Catalog, Graph
-    from .stage import Stage, StageResult
+    from ..recipes import PackageRecipe
 
 T = TypeVar("T", bound=Package)
 
@@ -48,10 +50,10 @@ class Dependencies(Mapping[str, Package]):
         return name in self._direct
 
     def _reader(self, ref: Ref) -> type[Package]:
+        from ..recipes import PackageRecipe
+
         recipe = self._graph.loaded_recipe(ref)
-        if isinstance(recipe, PackageRecipe) and recipe.stage is not None:
-            return recipe.stage.result
-        return Package
+        return recipe.result if isinstance(recipe, PackageRecipe) else Package
 
     def _load(self, refs: Iterable[Ref]) -> tuple[Package, ...]:
         """Check the selected contracts before fetching any of their contents."""
@@ -138,20 +140,15 @@ class RecipeContext:
 
 
 @dataclass(frozen=True, kw_only=True)
-class StageContext(RecipeContext):
+class Context(RecipeContext):
     """The working package, its resolved inputs and any flow-specific tools."""
 
     recipe: PackageRecipe
     dev: bool = False
-    _declared_stage: Stage | None = field(repr=False)
+    _result: type[Package] = field(repr=False)
+    _transform: Callable[[Context, Path], Result] | None = field(repr=False)
     _origin: object = field(default_factory=object, init=False, repr=False, compare=False)
     _lock: bytes | None = field(default=None, repr=False)
-
-    @property
-    def stage(self) -> Stage:
-        if self._declared_stage is None:
-            raise InvalidPackage(f"{self.ref} has no declared stage")
-        return self._declared_stage
 
     @property
     def recipe_dir(self) -> Path:
@@ -177,7 +174,8 @@ class StageContext(RecipeContext):
             catalog=catalog,
             ref=recipe._package_ref,
             recipe=recipe,
-            _declared_stage=recipe.stage,
+            _result=recipe.result,
+            _transform=type(recipe).transform,
             _lock=lock,
             **options,
         )
@@ -187,50 +185,60 @@ class StageContext(RecipeContext):
     def validate_inputs(self) -> None:
         """Check flow-specific input combinations before a tool or publication runs."""
 
-    def run(self, directory: Path | None = None) -> StageResult:
+    def _check_recipe(self) -> None:
+        if (
+            self.recipe.result is not self._result
+            or self.recipe.context_type is not type(self)
+            or type(self.recipe).transform is not self._transform
+        ):
+            raise Conflict("The recipe changed during the run. Open a new context.")
+
+    def run(self, directory: Path | None = None) -> Result:
         """Run once with these inputs and validate the prepared result."""
+        self._check_recipe()
+        if self._transform is None:
+            raise InvalidPackage(f"{self.ref} has no transformation")
         if directory is None:
             root = self.recipe_dir / ".build"
             root.mkdir(parents=True, exist_ok=True)
-            directory = Path(mkdtemp(prefix=f"{self.stage.name}-", dir=root))
+            directory = Path(mkdtemp(prefix=f"{self.ref.package_name}-", dir=root))
         else:
             directory.mkdir(parents=True, exist_ok=True)
-        result = self.stage._transform(self, directory)
+        with timed(f"Running {self.ref} in {directory}", logger=logging.getLogger(__name__)):
+            result = self._transform(self, directory)
         self._check_result(result)
-        self.stage.result._validate_outputs(
-            self.stage.name, result.outputs, result.metadata, result.external_outputs
+        self._result._validate_outputs(
+            str(self.ref), result.outputs, result.metadata, result.external_outputs
         )
         return replace(
             result,
             outputs=frozendict(result.outputs),
             metadata=deepfreeze(dict(result.metadata)),
-            external_outputs=self.stage.result._external_roles | result.external_outputs,
+            external_outputs=self._result._external_roles | result.external_outputs,
             _origin=self._origin,
         )
 
-    def _check_result(self, result: StageResult) -> None:
+    def _check_result(self, result: Result) -> None:
+        if not isinstance(result, Result):
+            raise InvalidPackage(f"{self.ref} requires a Result, got {type(result).__name__}")
         if result._origin is not None and result._origin is not self._origin:
-            raise InvalidPackage("Publish this result through the context that ran the stage")
-        reader = self._declared_stage.result if self._declared_stage else Package
+            raise InvalidPackage(
+                "Publish this result through the context that ran the transformation"
+            )
+        reader = self._result
         if result._package is not None and result._package is not reader:
             raise InvalidPackage(f"Expected {reader.__name__}, got {result._package.__name__}")
         if "outputs" in result.metadata:
-            raise InvalidPackage("Stage metadata reserves the outputs key")
+            raise InvalidPackage("Result metadata reserves the outputs key")
 
-    def publish(self, result: StageResult | None = None) -> Record:
+    def publish(self, result: Result | None = None) -> Record:
         """Publish prepared files against the inputs resolved for this context."""
         if self.dev:
             raise InvalidPackage("Cannot publish from a development context")
-        if self.recipe.stage is not self._declared_stage:
-            raise Conflict("The recipe stage changed during the run. Open a new context.")
-        if result is not None:
-            self._check_result(result)
-        record = self.recipe._publication_input(result)
-        if self._declared_stage is not None:
-            self.stage._prepare_files(record, generated=result is not None)
-        self.recipe._prepare_publication_files(record.files, record.external_names)
+        self._check_recipe()
+        record = self._prepare_publication(result)
         if not self.lockfile.is_file() or self.lockfile.read_bytes() != self._lock:
-            raise Conflict(f"{self.lockfile} changed during the stage. Run the stage again.")
+            raise Conflict(f"{self.lockfile} changed during the run. Open a new context.")
         validate_release_lockfile(self.lockfile)
         direct = self.recipe._references
         dependencies = pin_dependencies(self.graph, direct) if direct else ()
@@ -241,3 +249,18 @@ class StageContext(RecipeContext):
             dependencies=dependencies,
             lockfile=self.lockfile,
         )
+
+    def _prepare_publication(self, result: Result | None) -> PackageInput:
+        if result is None and self._transform is not None:
+            raise InvalidPackage(f"{self.ref} requires a prepared result. Use ctx.publish(result)")
+        if result is not None:
+            self._check_result(result)
+        record = self.recipe._publication_input(result)
+        if self._result is not Package:
+            self._result._validate_outputs(
+                str(self.ref), record.files, record.payload, record.external_names
+            )
+        if self._result._artifacts:
+            record.map_artifacts(generated=result is not None)
+        self.recipe._prepare_publication_files(record.files, record.external_names)
+        return record

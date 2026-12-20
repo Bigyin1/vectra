@@ -5,13 +5,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from vectra.api.config import VectraConfig
-from vectra.api.runtime import StageContext
+from vectra.api.runtime import Context
 from vectra_rtl import BuildContext, RtlPackage, SourceList
 from vectra_rtl.sources import _prepared_sources
 
 
 @dataclass(frozen=True)
-class RtlContext(StageContext):
+class RtlContext(Context):
     """Inputs available to every tool in a working RTL project."""
 
     build_context: BuildContext = field(default_factory=BuildContext)
@@ -34,7 +34,7 @@ class RtlContext(StageContext):
 
 
 def dependency_sources(
-    context: StageContext, rtl: RtlPackage, *, target: str, exclude_macros: bool = False
+    context: Context, rtl: RtlPackage, *, target: str, exclude_macros: bool = False
 ) -> SourceList:
     """Resolve the direct RTL input on the tool's existing Conan graph."""
     return _prepared_sources(

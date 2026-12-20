@@ -1,6 +1,5 @@
 """Exercise the public stage runtime without importing the example flow."""
 
-from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -17,14 +16,13 @@ from vectra.api.recipes import PackageRecipe
 from vectra.api.records import Record, Ref
 from vectra.api.runtime import (
     Artifact,
+    Context,
     GitSources,
     Package,
-    Stage,
-    StageContext,
-    StageResult,
+    Result,
 )
 from vectra.api.runtime.context import RecipeContext
-from vectra.api.runtime.execution import run_stage
+from vectra.api.runtime.execution import run_recipe
 from vectra.testing import LocalServer
 
 
@@ -43,11 +41,11 @@ class Report(Package):
     archive = Artifact(external=True)
 
 
-def build_report(ctx: StageContext, directory: Path) -> StageResult:
+def build_report(ctx: Context, directory: Path) -> Result:
     source = ctx.dependencies["docs"].files["input.txt"]
     summary = directory / "result.txt"
     summary.write_text(source.read_text().upper())
-    return StageResult(
+    return Result(
         {
             ReportFile.SUMMARY: summary,
             ReportFile.ARCHIVE: ctx.lockfile.parent / "nfs/result.txt",
@@ -55,18 +53,13 @@ def build_report(ctx: StageContext, directory: Path) -> StageResult:
     )
 
 
-REPORT = Stage(name="report", result=Report, context=StageContext, run=build_report)
-
-
-SOURCE_DOCUMENT = Stage("source", IdentityPackage, StageContext)
-
-
 class Document(PackageRecipe):
-    stage = SOURCE_DOCUMENT
+    result = IdentityPackage
 
 
 class ReportRecipe(PackageRecipe):
-    stage = REPORT
+    result = Report
+    transform = staticmethod(build_report)
 
 
 @pytest.mark.conan_remote
@@ -83,7 +76,7 @@ class Recipe(Document):
     artifacts = {"input.txt": "input.txt"}
 """)
     release = env.catalog.context(
-        locked_recipe(env.catalog, source_recipe), expected=StageContext
+        locked_recipe(env.catalog, source_recipe), expected=Context
     ).publish()
     private = _publish_tools(env, tmp_path)
     path = tmp_path / "conanfile.py"
@@ -98,13 +91,13 @@ class Recipe(ReportRecipe):
     assert isinstance(recipe, ReportRecipe)
     _check_stage_inputs(env.catalog, recipe, release, private)
 
-    local = run_stage(env.catalog, recipe)
-    assert isinstance(local, StageResult)
+    local = run_recipe(env.catalog, recipe)
+    assert isinstance(local, Result)
     assert local.outputs[ReportFile.SUMMARY].is_relative_to(tmp_path / ".build")
     assert local.outputs[ReportFile.SUMMARY].read_text() == "DRAFT"
 
     with trace_operations() as trace:
-        published = run_stage(env.new_catalog(), recipe, publish=True)
+        published = run_recipe(env.new_catalog(), recipe, publish=True)
     # The report reads the source but never opens the private tools archive.
     assert trace.package_downloads == 1
     assert isinstance(published, Record)
@@ -131,7 +124,7 @@ def _check_stage_inputs(
     ):
         catalog.context(recipe, expected=DocumentContext)
     assert not trace.commands
-    context = catalog.context(recipe, expected=StageContext)
+    context = catalog.context(recipe, expected=Context)
     inputs = context.dependencies
     assert inputs["tools"].ref == private.ref
     assert inputs["docs"].ref == release.ref
@@ -159,7 +152,7 @@ class Base(Document):
     name = "base"
     version = "1.0"
 """)
-    env.catalog.context(locked_recipe(env.catalog, base), expected=StageContext).publish()
+    env.catalog.context(locked_recipe(env.catalog, base), expected=Context).publish()
     tools = tmp_path / "tools/conanfile.py"
     tools.parent.mkdir()
     (tools.parent / "unused.txt").write_text("private")
@@ -171,7 +164,7 @@ class Recipe(Document):
     artifacts = {"unused.txt": "unused.txt"}
     requires = ("base/1.0",)
 """)
-    return env.catalog.context(locked_recipe(env.catalog, tools), expected=StageContext).publish()
+    return env.catalog.context(locked_recipe(env.catalog, tools), expected=Context).publish()
 
 
 @pytest.mark.conan_remote
@@ -224,32 +217,38 @@ def test_upstream_package_has_one_role(declarations: dict[str, object]) -> None:
 
 
 def _check_changed_lock(env: Sandbox, recipe: PackageRecipe) -> None:
-    def change_lock(ctx: StageContext, directory: Path) -> StageResult:
+    def change_lock(ctx: Context, directory: Path) -> Result:
         outputs = build_report(ctx, directory)
         ctx.lockfile.write_text("{}")
         return outputs
 
     ctx = env.catalog.context(recipe)
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(ReportRecipe, "stage", replace(REPORT, run=change_lock))
-        with pytest.raises(Conflict, match="stage changed"):
+        patch.setattr(ReportRecipe, "transform", staticmethod(change_lock))
+        with pytest.raises(Conflict, match="recipe changed"):
             ctx.publish()
         with pytest.raises(Conflict, match=r"conan\.lock changed"):
-            run_stage(env.catalog, recipe, publish=True)
+            run_recipe(env.catalog, recipe, publish=True)
 
 
-def test_stage_identity_and_result_schema() -> None:
-    assert ReportRecipe.stage is REPORT
-    assert REPORT.result is Report
-    with pytest.raises(InvalidPackage, match="Stage object"):
-        type("Conflicting", (ReportRecipe,), {"stage": "another"})
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("result", Record, "requires a Package subclass"),
+        ("context_type", Package, "requires a Context subclass"),
+        ("context", Context, "Conan reserves context"),
+        ("transform", "tool", "callable transform"),
+    ],
+)
+def test_invalid_recipe_contract(field: str, value: object, message: str) -> None:
+    with pytest.raises(InvalidPackage, match=message):
+        type("Conflicting", (ReportRecipe,), {field: value})
 
 
 def _report_record(version: str | None) -> Record:
     return Record(
         Ref("docs-report/1.0"),
         {"outputs": {"summary": "note.txt", "extra": "log.txt"}},
-        stage="report",
         schema_version=version,
         file_names=("note.txt", "log.txt"),
     )
@@ -271,7 +270,7 @@ def test_minor_versions_are_compatible_in_both_directions() -> None:
 @pytest.mark.parametrize("version", [None, "1", "2.0.0", "1.x", "-1.0"])
 def test_result_requires_explicit_major_and_minor(version: str | None) -> None:
     with pytest.raises(InvalidPackage, match=r"schema_version.*docs-report/1\.0"):
-        _report_record(version)
+        Report(_report_record(version))
 
 
 def test_new_major_rejects_an_older_result() -> None:
@@ -283,15 +282,13 @@ def test_new_major_rejects_an_older_result() -> None:
 
 
 def test_schema_is_declared_on_the_result_class() -> None:
-    with pytest.raises(InvalidPackage, match="requires a Package subclass"):
-        Stage("raw", Record, StageContext)  # type: ignore[type-var]
-
     with pytest.raises(InvalidPackage, match="Missing schema_version"):
 
         class Missing(Package):
             pass
 
-        Stage("missing", Missing, StageContext)
+        class MissingRecipe(PackageRecipe):
+            result = Missing
 
     with pytest.raises(InvalidPackage, match="result package only"):
 
@@ -308,18 +305,15 @@ def test_stage_roles_are_strings(tmp_path: Path) -> None:
     assert Report(_report_record("1.0")).has_output(Role.SUMMARY)
     assert Report(_report_record("1.0")).has_output("summary")
     with pytest.raises(InvalidPackage, match="non-empty string"):
-        StageResult({"": tmp_path})
+        Result({"": tmp_path})
 
 
 class SourcePackage(Package):
     schema_version = "1.3"
 
 
-SOURCE = Stage("source", SourcePackage, StageContext)
-
-
 class TypedDocument(PackageRecipe):
-    stage = SOURCE
+    result = SourcePackage
 
 
 @pytest.mark.conan_remote
@@ -333,9 +327,7 @@ class Recipe(TypedDocument):
     version = "1.0"
     artifacts = {"input.txt": "input.txt"}
 """)
-    published = catalog.context(
-        locked_recipe(catalog, source_recipe), expected=StageContext
-    ).publish()
+    published = catalog.context(locked_recipe(catalog, source_recipe), expected=Context).publish()
     assert published.schema_version == "1.3"
     path = tmp_path / "consumer/conanfile.py"
     path.parent.mkdir()
@@ -352,30 +344,35 @@ class Recipe(IdentityRecipe):
     assert context.graph.info(published.ref).schema_version == typed.published_schema_version
 
 
-def test_generated_result_checks_files(catalog: Catalog, tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("output", "error"),
+    [
+        ('Result({"source": folder / "missing.txt"})', r"not a regular file.*missing.txt"),
+        ("None", "requires a Result, got NoneType"),
+    ],
+)
+def test_generated_result_checks_files(
+    catalog: Catalog, tmp_path: Path, output: str, error: str
+) -> None:
     path = tmp_path / "conanfile.py"
-    path.write_text("""from tests.test_stage_runtime import TypedDocument, SOURCE, StageResult
-from dataclasses import replace
+    path.write_text(f"""from tests.test_stage_runtime import TypedDocument, Result
 
 def build(ctx, folder):
-    return StageResult({"source": folder / "missing.txt"})
+    return {output}
 
 class Recipe(TypedDocument):
     name = "document"
     version = "1.0"
-    stage = replace(SOURCE, run=build)
+    transform = staticmethod(build)
 """)
     recipe = locked_recipe(catalog, path)
-    with pytest.raises(InvalidPackage, match=r"not a regular file.*missing.txt"):
-        run_stage(catalog, recipe)
+    with pytest.raises(InvalidPackage, match=error):
+        run_recipe(catalog, recipe)
 
 
 class GitDocument(SourcePackage):
     schema_version = "2.0"
     sources = GitSources()
-
-
-GIT_SOURCE = Stage("source", GitDocument, StageContext)
 
 
 def test_checkout_visibility_depends_on_the_result_contract(tmp_path: Path) -> None:
@@ -395,7 +392,7 @@ def test_checkout_visibility_depends_on_the_result_contract(tmp_path: Path) -> N
 
 
 class GitRecipe(PackageRecipe):
-    stage = GIT_SOURCE
+    result = GitDocument
 
 
 @pytest.mark.conan_remote

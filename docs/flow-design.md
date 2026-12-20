@@ -6,10 +6,10 @@
 
 Start with `PackageRecipe`. Give the recipe a Conan name and version.
 List earlier stage results in `upstream` and other packages in `requires`.
-Use `artifacts` for files already available on disk. A
-`Stage` adds a typed result and a context. Its optional transformation
-can generate new files. A stage name describes the operation. Only
-the Conan references in the recipe determine what gets resolved.
+Use `artifacts` for files already available on disk. A flow's base recipe
+chooses the result class with `result`, the tool context with `context_type`
+and an optional generator with `transform`. Only the Conan references
+in the recipe determine what gets resolved.
 
 For instance, a synthesis recipe may require RTL directly or choose a DFT
 package containing modified RTL. Its flow checks which input was supplied
@@ -39,7 +39,7 @@ Run `lock` next to each recipe before publishing it. Publish dependencies
 before consumers. Conan resolves the graph from the lock. Vectra exports
 the resolved direct recipe revisions and validates the result schema.
 The consumer author decides which packages are compatible. Use
-[validate_inputs](api/runtime.md#stagecontext) to reject an invalid combination
+[validate_inputs](api/runtime.md#context) to reject an invalid combination
 before invoking a tool.
 
 For a tool that needs extra inputs, declare `dev_requires` and run `lock --dev`.

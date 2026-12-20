@@ -27,7 +27,7 @@ pins each direct revision. Development inputs stay local.
 
 ```python
 from vectra.api.recipes import PackageRecipe
-from vectra.api.runtime import Artifact, Package, Stage, StageContext
+from vectra.api.runtime import Artifact, Package
 
 
 class VectorFiles(Package):
@@ -38,34 +38,46 @@ class VectorFiles(Package):
 class Vectors(PackageRecipe):
     name = "controller-vectors"
     version = "1.0"
-    stage = Stage("vectors", VectorFiles, StageContext)
+    result = VectorFiles
     artifacts = {"smoke.hex": "vectors/smoke.hex"}
     upstream = "controller/1.0"
     requires = ("vector-templates/1.0",)
     dev_requires = ("controller-pnr/1.0",)
 ```
 
-Use [StageContext.publish](runtime.md#stagecontext) for both standalone
+The flow can set three attributes on its base recipe. Projects inherit them
+and supply their own Conan coordinates and requirements.
+
+| Attribute | Default | Purpose |
+| --- | --- | --- |
+| `result` | `Package` | Class used to validate and read the published files and metadata |
+| `context_type` | `Context` | Working context supplied to tools and the transformation |
+| `transform` | `None` | Optional `staticmethod(function)` accepting the context and output directory and returning a `Result` |
+
+Conan uses `recipe.context` for its host or build context. Set `context_type`
+to customize the Vectra context. See [a complete transformation](../advanced/stages.md).
+
+Use [Context.publish](runtime.md#context) for both standalone
 resources and stages. Publish the recipe's declared files with
 `catalog.context(recipe).publish()`. To supply prepared files, pass a
-`StageResult` to the same context that resolved the inputs.
+`Result` to the same context that resolved the inputs.
 
 ```python
-from vectra.api.runtime import StageResult
+from vectra.api.runtime import Result
 
 ctx = catalog.context(recipe)
-release = ctx.publish(StageResult({"smoke.hex": path}, {"seed": 42}))
+release = ctx.publish(Result({"smoke.hex": path}, {"seed": 42}))
 ```
 
 A supplied result replaces the declared file list. Its `external_outputs`
 names must refer to absolute paths on shared storage. Empty result metadata
 uses the recipe's `payload`. For a transformation, pass `ctx.run()` to
-`ctx.publish` or use [run_stage](runtime.md#run_stage).
+`ctx.publish` or use [run_recipe](runtime.md#run_recipe).
 
 ## RtlModelsRecipe
 
 Use `vectra_rtl.recipes.RtlModelsRecipe` for a package that contributes
-models alongside other artifacts. Declare a stage with its own
+models alongside other artifacts. Set `result` to the library's own
 `Package` subclass. With `track_sources = False`, publish model files under
 `rtl/` or supply `rtl/sources.yaml`. For models in Git set `track_sources = True`
 and keep `sources.yaml` alongside the recipe. A technology library is
@@ -73,9 +85,9 @@ and keep `sources.yaml` alongside the recipe. A technology library is
 
 ## RtlRecipe
 
-Import `RtlRecipe` from `vectra_rtl.recipes`. It supplies a default
-`Stage("rtl", RtlPackage, RtlContext)`. To use a specialized result or context, set
-`stage = CustomRTL`.
+Import `RtlRecipe` from `vectra_rtl.recipes`. It sets `result = RtlPackage`
+and `context_type = RtlContext`. Override either field independently.
+Set `transform` when a generator produces the RTL files.
 
 This recipe tracks Git sources by default. Its RTL-specific `rtl_kind`
 defaults to `"soft-ip"`. Use `"hard-macro"` or `"compiled-memory"` for a

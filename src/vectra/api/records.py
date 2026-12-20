@@ -29,7 +29,6 @@ class Record:
     _: KW_ONLY
     file_names: tuple[str, ...] = ()
     has_source: bool = False
-    stage: str | None = None
     schema_version: str | None = None
     is_editable: bool = field(default=False, compare=False)
     source: Path | None = field(default=None, compare=False)
@@ -49,13 +48,11 @@ class Record:
         data = _metadata or PackageMetadata(
             payload=json.loads(json.dumps(self.payload, allow_nan=False)),
             files=self.file_names,
-            stage=self.stage,
             schema_version=self.schema_version,
         )
         data.validate_for(self.ref)
         object.__setattr__(self, "payload", deepfreeze(data.payload))
         object.__setattr__(self, "file_names", tuple(sorted((*data.files, *data.external_files))))
-        object.__setattr__(self, "stage", data.stage)
         object.__setattr__(self, "schema_version", data.schema_version)
         object.__setattr__(self, "_external_files", frozendict(data.external_files))
 
@@ -94,8 +91,6 @@ class Record:
             "file_names": self.file_names,
             "has_source": self.has_source,
         }
-        if self.stage:
-            result["stage"] = self.stage
         if self.schema_version:
             result["schema_version"] = self.schema_version
         if self._files is not None:

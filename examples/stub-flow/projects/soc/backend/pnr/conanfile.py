@@ -1,10 +1,9 @@
 from vectra_stub_flow import HardMacro
 
 
-class Recipe(HardMacro.GeneratedRecipe):
+class Recipe(HardMacro.PnRRecipe):
     name = "demo-soc-pnr"
     version = "1.0"
-    stage = HardMacro.PnR
     upstream = (
         "demo-soc-synth/1.0",
         "demo-soc-scan-tcl/1.0",

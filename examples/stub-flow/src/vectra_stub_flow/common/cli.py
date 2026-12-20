@@ -14,8 +14,7 @@ import typer
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Record
-from vectra.api.runtime import Stage
-from vectra.api.runtime.execution import run_stage
+from vectra.api.runtime.execution import run_recipe
 from vectra.tools.cli import (
     ConfigOption,
     LogFileOption,
@@ -26,7 +25,7 @@ from vectra.tools.cli import (
     recipe_command,
 )
 
-from .stage import StubContext
+from .stage import GeneratedRecipe, StubContext
 
 RecipePath = Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)]
 Publish = Annotated[bool, typer.Option("--publish", help="Publish the resulting Conan package.")]
@@ -59,22 +58,24 @@ class StageCommand:
     ctx: typer.Context
     path: Path
 
-    def run(self, stage: Stage, *, publish: bool) -> None:
+    def run(self, expected: type[GeneratedRecipe], *, publish: bool) -> None:
         with recipe_command(self.ctx, self.path) as (catalog, recipe):
-            if recipe.stage is not stage:
-                name = recipe.stage.name if recipe.stage else None
-                raise InvalidPackage(f"Expected stage {stage.name!r}, got {name!r}")
-            result = run_stage(catalog, recipe, publish=publish)
+            if not isinstance(recipe, expected):
+                name = getattr(recipe.context_type, "command", None)
+                raise InvalidPackage(
+                    f"Expected stage {expected.context_type.command!r}, got {name!r}"
+                )
+            result = run_recipe(catalog, recipe, publish=publish)
             if isinstance(result, Record):
                 typer.echo(json.dumps(result.to_dict()))
             else:
                 outputs = {key: str(path) for key, path in result.outputs.items()}
-                typer.echo(json.dumps({"stage": stage.name, "outputs": outputs}))
+                typer.echo(json.dumps({"stage": expected.context_type.command, "outputs": outputs}))
 
-    def lint(self, *stages: Stage) -> None:
+    def lint(self, *recipes: type[GeneratedRecipe]) -> None:
         with recipe_command(self.ctx, self.path) as (catalog, recipe):
-            name = recipe.stage.name if recipe.stage else None
-            if recipe.stage not in stages:
+            if not isinstance(recipe, recipes):
+                name = getattr(recipe.context_type, "command", None)
                 raise InvalidPackage(f"Stage {name!r} is not available in this CLI")
             context = catalog.context(recipe, expected=StubContext)
             typer.echo(json.dumps(context.describe_inputs()))

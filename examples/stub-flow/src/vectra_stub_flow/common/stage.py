@@ -2,17 +2,21 @@
 
 from functools import cached_property
 from pathlib import Path
+from typing import ClassVar
 
+from vectra.api.recipes import PackageRecipe
 from vectra.api.records import JSON
-from vectra.api.runtime import Package, StageContext, StageResult
+from vectra.api.runtime import Context, Package, Result
 
 from ..components.packages import PhysicalFiles
 from ..components.physical import PhysicalInputs
 from .reports import StageReport, input_summary
 
 
-class StubContext(StageContext):
+class StubContext(Context):
     """Provide shared inputs on demand and write receipts for the example tool."""
+
+    command: ClassVar[str]
 
     @cached_property
     def physical(self) -> PhysicalInputs:
@@ -29,10 +33,10 @@ class StubContext(StageContext):
 
     def write_outputs(
         self,
-        result: StageResult,
+        result: Result,
         **tool_inputs: Path | tuple[Path | str, ...] | PhysicalFiles,
-    ) -> StageResult:
-        report = StageReport(self.stage.name)
+    ) -> Result:
+        report = StageReport(self.command)
         for name, value in tool_inputs.items():
             report.add(name, value)
         report.write(result.outputs.values())
@@ -45,7 +49,7 @@ class StubContext(StageContext):
     def describe_inputs(self) -> dict[str, JSON]:
         """Inspect the inputs without running the stage."""
         return {
-            "stage": self.stage.name,
+            "stage": self.command,
             "upstream": {
                 key: input_summary(package.ref, package.files)
                 for key, package in self.upstream.items()
@@ -56,3 +60,10 @@ class StubContext(StageContext):
             },
             **self.input_metadata(),
         }
+
+
+class GeneratedRecipe(PackageRecipe):
+    """Team tools share Git tracking and a context with a CLI command name."""
+
+    track_sources = True
+    context_type: ClassVar[type[StubContext]] = StubContext

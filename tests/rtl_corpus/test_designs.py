@@ -23,7 +23,7 @@ from tests.rtl_helpers import set_options
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
-from vectra.api.runtime import StageContext
+from vectra.api.runtime import Context
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
 
@@ -65,7 +65,7 @@ def _publish(catalog: Catalog, recipe: Path, upstream: Path) -> None:
     copy2(_FIXTURES / f"{upstream.name}.yaml", project / "sources.yaml")
     git_repository(project)
     git_upstream(project, project.with_suffix(".git"))
-    catalog.context(locked_recipe(catalog, recipe, commit=True), expected=StageContext).publish()
+    catalog.context(locked_recipe(catalog, recipe, commit=True), expected=Context).publish()
 
 
 def _publish_corpus(catalog: Catalog, corpus: Path, directory: Path) -> None:
@@ -239,9 +239,7 @@ def _publish_benchmark_dependencies(
         (directory / "sources.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
         git_repository(directory)
         git_upstream(directory, project.parent / f"{project.name}-{name}.git")
-        catalog.context(
-            locked_recipe(catalog, recipe, commit=True), expected=StageContext
-        ).publish()
+        catalog.context(locked_recipe(catalog, recipe, commit=True), expected=Context).publish()
 
 
 def _write_benchmark_manifest(project: Path, inputs: BenchmarkInputs, top: str) -> None:

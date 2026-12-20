@@ -135,7 +135,7 @@ def test_publish_checks_the_exact_older_revision(catalog: Catalog, tmp_path: Pat
 
 
 def test_exact_binary_lookup_checks_metadata_only_packages(catalog: Catalog) -> None:
-    package = PackageInput(Ref("metrics/1.0"), stage="measure", schema_version="1.0")
+    package = PackageInput(Ref("metrics/1.0"), schema_version="1.0")
     published = publish(catalog, FIXTURE_RECIPE, package)
     assert published.binary_ref is not None
     assert catalog.get(published.binary_ref).binary_ref == published.binary_ref

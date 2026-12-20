@@ -1,10 +1,9 @@
 from vectra_stub_flow import HardMacro
 
 
-class Recipe(HardMacro.GeneratedRecipe):
+class Recipe(HardMacro.SynthesisRecipe):
     name = "demo-soc-synth"
     version = "1.0"
-    stage = HardMacro.Synthesis
     upstream = ("demo-soc-dft-rtl/1.0",)
     requires = (
         "demo-cpu-pnr/1.0",

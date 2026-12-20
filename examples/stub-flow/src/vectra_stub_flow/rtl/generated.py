@@ -5,10 +5,12 @@ from pathlib import Path
 from vectra_rtl import RtlPackage
 from vectra_rtl.context import RtlContext
 
-from vectra.api.runtime import Artifact, Stage, StageResult
+from vectra.api.runtime import Artifact, Result
+
+from ..hard_macro.recipes import RtlRecipe
 
 
-def generate_register(context: RtlContext, directory: Path) -> StageResult:
+def generate_register(context: RtlContext, directory: Path) -> Result:
     """Generate a register from a width supplied by the design team."""
     width = int((context.recipe_dir / "width.txt").read_text())
     output = directory / "register.sv"
@@ -25,4 +27,7 @@ class GeneratedDesign(RtlPackage):
     register = Artifact("rtl/register.sv")
 
 
-GeneratedRTL = Stage(name="rtl", context=RtlContext, run=generate_register, result=GeneratedDesign)
+class GeneratedRtlRecipe(RtlRecipe):
+    track_sources = False
+    result = GeneratedDesign
+    transform = staticmethod(generate_register)

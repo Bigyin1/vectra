@@ -24,11 +24,11 @@ commands and `vectra-rtl[slang]` for optional checks. The [quickstart](../../doc
 
 Packages that only contribute models can inherit `RtlModelsRecipe` and
 declare a separate package type. The stub technology library uses
-`Stage("technology", TechnologyLibrary, StageContext)`. Its physical
+`result = TechnologyLibrary`. Its physical
 views belong to `TechnologyLibrary`. The add-on resolves models through
 `source_list(catalog, library.ref)`.
 
-The flow's `stage.result` selects the reader for source resolution. For instance, a technology library
+The recipe's `result` selects the reader for source resolution. For instance, a technology library
 may declare format `2.1` while ordinary RTL stays at `1.0`. Use the specialized
 reader for that package. Loading it through the generic `1.x` reader fails.
 

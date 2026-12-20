@@ -7,7 +7,7 @@ counts the files supplied by a scripts package and publishes a text report.
 from pathlib import Path
 
 from vectra.api.recipes import PackageRecipe
-from vectra.api.runtime import Artifact, Package, Stage, StageContext, StageResult
+from vectra.api.runtime import Artifact, Context, Package, Result
 
 
 class Inventory(Package):
@@ -15,7 +15,7 @@ class Inventory(Package):
     report = Artifact("report")
 
 
-def inventory(ctx: StageContext, directory: Path) -> StageResult:
+def inventory(ctx: Context, directory: Path) -> Result:
     scripts = ctx.dependencies["backend-scripts"]
     path = directory / "inventory.txt"
     path.write_text(str(len(scripts.files)))
@@ -26,12 +26,14 @@ class Recipe(PackageRecipe):
     name = "scripts-inventory"
     version = "1.0"
     requires = ("backend-scripts/1.0",)
-    stage = Stage("inventory", Inventory, StageContext, run=inventory)
+    result = Inventory
+    context_type = Context
+    transform = staticmethod(inventory)
 ```
 
 Put the class and transformation in an installed flow module when sharing
 them across recipes. Consumers can retrieve `ctx.dependencies.one(Inventory).report`.
-For pre-existing files omit `run`, declare `artifacts` keyed by role and publish
+For pre-existing files omit `transform`, declare `artifacts` keyed by role and publish
 directly through the context.
 
 ## Version a result

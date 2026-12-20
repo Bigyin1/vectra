@@ -8,7 +8,6 @@ from pathlib import Path
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import JSON
-from vectra.api.runtime import Stage
 from vectra_rtl._internal.model import MACRO_KINDS, RtlTarget, rtl_kind
 from vectra_rtl._internal.sources.manifest import SourcesManifest
 from vectra_rtl._internal.sources.paths import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
@@ -73,24 +72,18 @@ class RtlModelsRecipe(PackageRecipe):
         return fields
 
 
-RTL = Stage("rtl", RtlPackage, RtlContext)
-
-
 class RtlRecipe(RtlModelsRecipe):
     """Publish a Git-backed RTL project with optional typed RTL metadata."""
 
     track_sources = True
     rtl_kind = "soft-ip"
 
-    stage = RTL
+    result = RtlPackage
+    context_type = RtlContext
 
     def _package_payload(self, payload: JSON = None) -> dict[str, JSON]:
         fields = super()._package_payload(payload)
-        if (
-            self.stage is None
-            or self.rtl_kind == "models"
-            or not issubclass(self.stage.result, RtlPackage)
-        ):
+        if self.rtl_kind == "models" or not issubclass(self.result, RtlPackage):
             raise InvalidPackage("Use RtlModelsRecipe for models in a non-RTL package")
         if self.rtl_kind in MACRO_KINDS:
             fields["rtl"] = {"top": self._release_top()}

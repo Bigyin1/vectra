@@ -1,18 +1,14 @@
-"""Public hard macro stages and recipe bases."""
+"""Public recipe bases for the hard macro flow."""
 
-from vectra_rtl.recipes import RTL
-
-from ..be.stages import PnR, Synthesis
-from ..dft.stages import DftInsertion, DftSimulation, ScanTcl
-from .recipes import GeneratedRecipe, RtlRecipe
+from ..be.stages import PnRRecipe, SynthesisRecipe
+from ..dft.stages import DftInsertionRecipe, DftSimulationRecipe, ScanTclRecipe
+from .recipes import RtlRecipe
 
 __all__ = [
-    "RTL",
-    "DftInsertion",
-    "DftSimulation",
-    "GeneratedRecipe",
-    "PnR",
+    "DftInsertionRecipe",
+    "DftSimulationRecipe",
+    "PnRRecipe",
     "RtlRecipe",
-    "ScanTcl",
-    "Synthesis",
+    "ScanTclRecipe",
+    "SynthesisRecipe",
 ]

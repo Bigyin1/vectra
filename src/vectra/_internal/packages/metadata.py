@@ -23,7 +23,6 @@ class PackageMetadata(BaseModel):
     payload: JsonValue
     files: tuple[str, ...] = ()
     external_files: Mapping[str, Path] = {}
-    stage: str | None = None
     schema_version: str | None = None
 
     def export(self) -> dict[str, JSON]:
@@ -33,7 +32,7 @@ class PackageMetadata(BaseModel):
 
     def validate_for(self, ref: Ref) -> None:
         """Check release identity and path invariants at both sides of the registry."""
-        if self.stage is not None or self.schema_version is not None:
+        if self.schema_version is not None:
             result_schema(self.schema_version, ref)
         for name in self.files:
             validate_artifact_name(name)

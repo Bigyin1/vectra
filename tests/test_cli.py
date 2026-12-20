@@ -27,7 +27,7 @@ from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
 from vectra.api.records import Record, Ref
-from vectra.api.runtime import StageContext
+from vectra.api.runtime import Context
 from vectra.api.workspace import Workspace
 from vectra.testing.configuration import configured_home
 from vectra.tools.cli import (
@@ -476,7 +476,7 @@ def test_tree_shows_resolved_options_and_expands_shared_subtrees_once(
         '    options = {"tracks": [7, 9], "layout": ["compact", "wide"]}\n'
         '    default_options = {"tracks": 7, "layout": "compact"}\n',
     )
-    shared = catalog.context(locked_recipe(catalog, shared_path), expected=StageContext).publish()
+    shared = catalog.context(locked_recipe(catalog, shared_path), expected=Context).publish()
     left, right = (
         publish(
             catalog,
@@ -572,9 +572,7 @@ def test_cli_workspace_lifecycle_preserves_working_copy(
     assert git_origin.is_dir()
     path = checkout / "conanfile.py"
     git_commit(checkout, {path.name: rtl_recipe(Ref("soc.cpu/1.0"))}, push=True)
-    record = catalog.context(
-        locked_recipe(catalog, path, commit=True), expected=StageContext
-    ).publish()
+    record = catalog.context(locked_recipe(catalog, path, commit=True), expected=Context).publish()
     app = typer.Typer()
     app.add_typer(create_workspace_app(catalog_factory=lambda: catalog), name="workspace")
     project = tmp_path / "project with spaces"

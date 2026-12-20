@@ -1,16 +1,14 @@
-"""Shared tool contexts, typed stage outputs and execution."""
+"""Shared tool contexts, typed outputs and execution."""
 
 from ..fields import Artifact, Metadata
-from ..package import GitSources, Package
-from .context import StageContext
-from .stage import Stage, StageResult
+from ..package import GitSources, Package, Result
+from .context import Context
 
 __all__ = [
     "Artifact",
+    "Context",
     "GitSources",
     "Metadata",
     "Package",
-    "Stage",
-    "StageContext",
-    "StageResult",
+    "Result",
 ]

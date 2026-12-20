@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -24,8 +24,20 @@ class PackageInput:
     source: Path | None = None
     files: dict[str, Path] = field(default_factory=dict)
     external_names: frozenset[str] = frozenset()
-    stage: str | None = None
     schema_version: str | None = None
+
+    def map_artifacts(self, *, generated: bool) -> None:
+        """Map result roles to published filenames, keeping declared paths intact."""
+        if self.payload is not None and not isinstance(self.payload, Mapping):
+            raise InvalidPackage(f"Package {self.ref} requires an object payload")
+        if self.payload and "outputs" in self.payload:
+            raise InvalidPackage("Result metadata reserves the outputs key")
+        if not generated:
+            return
+        roles = _filenames(self.files)
+        self.files = {roles[role]: path for role, path in self.files.items()}
+        self.external_names = frozenset(roles[role] for role in self.external_names)
+        self.payload = {**(self.payload or {}), "outputs": roles}
 
     def _metadata(self) -> dict[str, JSON]:
         if self.external_names - self.files.keys():
@@ -34,7 +46,6 @@ class PackageInput:
             payload=json.loads(json.dumps(self.payload, sort_keys=True, allow_nan=False)),
             files=tuple(sorted(self.files.keys() - self.external_names)),
             external_files={name: self.files[name] for name in self.external_names},
-            stage=self.stage,
             schema_version=self.schema_version,
         )
         metadata.validate_for(self.ref)
@@ -120,3 +131,17 @@ def _local_path(path: Path) -> Path:
         return path.expanduser().resolve(strict=True)
     except (OSError, ValueError) as exc:
         raise InvalidPackage(f"Cannot resolve publication input {path}: {exc}") from exc
+
+
+def _filenames(outputs: Mapping[str, Path]) -> dict[str, str]:
+    """Preserve explicit relative paths and disambiguate duplicate basenames."""
+    qualify = len({path.name for path in outputs.values()}) != len(outputs)
+    names = {}
+    for role, path in outputs.items():
+        if "/" in role:
+            names[role] = role
+        else:
+            names[role] = f"{role}/{path.name}" if qualify else path.name
+    if len(set(names.values())) != len(names):
+        raise InvalidPackage("Conflicting artifact paths in result")
+    return names

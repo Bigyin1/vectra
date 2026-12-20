@@ -29,8 +29,9 @@ Each node is a Conan package with its own name, version and recipe.
 A recipe lists results from earlier stages in `upstream` and other inputs
 such as libraries and scripts in `requires`. Both are direct Conan dependencies.
 The recipe decides which role each package plays.
-A recipe can also declare a `Stage` that turns these inputs into files
-and structured metadata. Its result class exposes them as a Python object.
+The flow's base recipe can declare a transformation, a context for its tools
+and a result class. Consumers read the published files and metadata through
+that result class.
 
 For example, the CPU place and route (PnR) recipe in [Stub Flow](docs/stub-flow.md)
 asks for a specific netlist and scan script. The arrows point from a
@@ -48,10 +49,9 @@ flowchart LR
 from vectra_stub_flow import HardMacro
 
 
-class Recipe(HardMacro.GeneratedRecipe):
+class Recipe(HardMacro.PnRRecipe):
     name = "demo-cpu-pnr"
     version = "1.0"
-    stage = HardMacro.PnR
     upstream = ("demo-cpu-synth/1.0", "demo-cpu-scan-tcl/1.0")
     output_name = "demo-cpu"
 ```

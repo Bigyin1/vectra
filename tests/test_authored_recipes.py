@@ -18,7 +18,7 @@ from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.records import Ref
-from vectra.api.runtime import StageContext, StageResult
+from vectra.api.runtime import Context, Result
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -57,7 +57,7 @@ targets:
     assert isinstance(recipe, RtlRecipe)
     with patch.object(catalog._client, "run", wraps=catalog._client.run) as commands:
         assert source_list(catalog, recipe, target="synth").files == (project / "design.sv",)
-        record = catalog.context(recipe, expected=StageContext).publish()
+        record = catalog.context(recipe, expected=Context).publish()
     assert [
         call.args[4] for call in commands.call_args_list if call.args[:2] == ("graph", "info")
     ] == [str(project / "conanfile.py")]
@@ -130,7 +130,7 @@ class Resources(PackageRecipe):
     vector = tmp_path / "smoke.hex"
     vector.write_text("ff")
     shared = tmp_path / "nfs" / "large.hex"
-    result = StageResult(
+    result = Result(
         {"smoke.hex": vector, "large.hex": shared},
         {"seed": 42},
         external_outputs=frozenset({"large.hex"}),

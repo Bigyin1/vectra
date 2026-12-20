@@ -19,7 +19,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import Ref
-from vectra.api.runtime import Package, StageContext, StageResult
+from vectra.api.runtime import Context, Package, Result
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 
@@ -35,13 +35,12 @@ def _library_recipe(directory: Path, fields: str) -> Path:
     path = directory / "conanfile.py"
     path.write_text(
         """from tests.test_packaged_models import Technology
-from vectra.api.runtime import StageContext, Stage
 from vectra_rtl.recipes import RtlModelsRecipe
 
 class Recipe(RtlModelsRecipe):
     name = "demo.techlib"
     version = "1.0"
-    stage = Stage("technology", Technology, StageContext)
+    result = Technology
 """
         + fields
     )
@@ -68,10 +67,8 @@ targets: {{default: {{filesets: [rtl]}}}}
 
     recipe = locked_recipe(catalog, path)
     external = {"rtl/stdcells.sv": shared / "stdcells.sv", "stdcells.gds": shared / "stdcells.gds"}
-    result = StageResult(
-        {**recipe._declared_files(), **external}, external_outputs=frozenset(external)
-    )
-    return catalog.context(recipe, expected=StageContext).publish(result).ref
+    result = Result({**recipe._declared_files(), **external}, external_outputs=frozenset(external))
+    return catalog.context(recipe, expected=Context).publish(result).ref
 
 
 @pytest.mark.conan_remote
@@ -203,8 +200,8 @@ def test_technology_library_models_can_come_from_git(
     gds = write_files(tmp_path / "nfs", {"layout.gds": "layout"})["layout.gds"]
     locked_recipe(catalog, path)
     git_upstream(git_repository(checkout), tmp_path / "origin.git")
-    published = catalog.context(catalog.read_recipe(path), expected=StageContext).publish(
-        StageResult(
+    published = catalog.context(catalog.read_recipe(path), expected=Context).publish(
+        Result(
             {"timing.lib": directory / "timing.lib", "layout.gds": gds},
             external_outputs=frozenset({"layout.gds"}),
         )
@@ -265,7 +262,7 @@ def test_design_pins_its_technology_library_from_its_lockfile(
     newer = publish(catalog, FIXTURE_RECIPE, library).ref
     assert original != newer
 
-    design = catalog.context(recipe, expected=StageContext).publish()
+    design = catalog.context(recipe, expected=Context).publish()
 
     rtl = RtlPackage(design)
     assert tuple(record.ref for record in rtl.dependencies(catalog, kind="models")) == (original,)
@@ -332,7 +329,7 @@ targets:
     defines: [MEMORY_SYNTH]
     tops: [memory]
 """)
-    ctx = catalog.context(locked_recipe(catalog, path), expected=StageContext)
+    ctx = catalog.context(locked_recipe(catalog, path), expected=Context)
     files = {"rtl/memory.sv": model}
     other_manifest = tmp_path / "other.yaml"
     other_manifest.write_text("targets: {synth: {tops: [other]}}\n")
@@ -340,20 +337,20 @@ targets:
         InvalidPackage, match=r"Publication must use the declared rtl/sources\.yaml"
     ):
         ctx.publish(
-            StageResult(
+            Result(
                 {**files, "rtl/sources.yaml": other_manifest},
                 external_outputs=frozenset(files),
             )
         )
     with pytest.raises(InvalidPackage, match=r"rtl/sources\.yaml must be included"):
         ctx.publish(
-            StageResult(
+            Result(
                 {**files, "rtl/sources.yaml": manifest},
                 external_outputs=frozenset({*files, "rtl/sources.yaml"}),
             )
         )
 
-    published = ctx.publish(StageResult(files, external_outputs=frozenset(files)))
+    published = ctx.publish(Result(files, external_outputs=frozenset(files)))
     assert files == {"rtl/memory.sv": model}
     assert set(published.file_names) == {"rtl/memory.sv", "rtl/sources.yaml"}
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
@@ -399,7 +396,7 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
             )
         },
     )
-    published = catalog.context(locked_recipe(catalog, path), expected=StageContext).publish()
+    published = catalog.context(locked_recipe(catalog, path), expected=Context).publish()
     assert published.file_names == ("rtl/sources.yaml",)
     assert not published.has_source
 
@@ -444,15 +441,13 @@ class CustomModels(RtlPackage):
 def test_rtl_package_uses_flow_schema_for_model_sources(catalog: Catalog, tmp_path: Path) -> None:
     path = tmp_path / "conanfile.py"
     path.write_text("""from tests.test_packaged_models import CustomModels
-from vectra.api.runtime import Stage
-from vectra_rtl.context import RtlContext
 from vectra_rtl.recipes import RtlRecipe
 
 class Models(RtlRecipe):
     name = "custom-models"
     version = "1.0"
     track_sources = False
-    stage = Stage("rtl", CustomModels, RtlContext)
+    result = CustomModels
     artifacts = {"rtl/cell.sv": "cell.sv"}
 """)
     (tmp_path / "rtl").mkdir()
@@ -460,7 +455,7 @@ class Models(RtlRecipe):
         "filesets: {rtl: {add: [cell.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
     )
     (tmp_path / "cell.sv").write_text("module cell_model; endmodule")
-    package = catalog.context(locked_recipe(catalog, path), expected=StageContext).publish()
+    package = catalog.context(locked_recipe(catalog, path), expected=Context).publish()
     assert package.schema_version == "2.1"
     with pytest.raises(InvalidPackage, match=r"RtlPackage supports 1\.x"):
         RtlPackage(package)
@@ -476,7 +471,7 @@ class Models(RtlRecipe):
 def test_physical_only_library_contributes_no_models(catalog: Catalog, tmp_path: Path) -> None:
     library = _library_recipe(tmp_path / "lib", "    artifacts = {'cells.lef': 'cells.lef'}")
     (library.parent / "cells.lef").write_text("abstract")
-    catalog.context(locked_recipe(catalog, library), expected=StageContext).publish()
+    catalog.context(locked_recipe(catalog, library), expected=Context).publish()
     root = tmp_path / "consumer"
     path = write_rtl_recipe(root, Ref("demo.test/1.0"), '    requires = ("demo.techlib/1.0",)\n')
     (root / "top.sv").write_text("module top; endmodule")

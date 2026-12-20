@@ -1,7 +1,7 @@
 """Example typed resource for integration tests."""
 
 from vectra.api.recipes import PackageRecipe
-from vectra.api.runtime import Package, Stage, StageContext
+from vectra.api.runtime import Package
 
 
 class IdentityPackage(Package):
@@ -9,4 +9,4 @@ class IdentityPackage(Package):
 
 
 class IdentityRecipe(PackageRecipe):
-    stage = Stage("identity", IdentityPackage, StageContext)
+    result = IdentityPackage

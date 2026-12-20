@@ -18,12 +18,14 @@ if TYPE_CHECKING:
 def check_rtl_schema(graph: Graph, record: Record) -> None:
     """Use the selected producer's reader, including flow-specific RTL formats."""
 
+    from vectra.api.package import Package
+
     from ..packages import RtlPackage
     from ..recipes import RtlModelsRecipe
 
     recipe = graph.loaded_recipe(record.ref)
-    if isinstance(recipe, RtlModelsRecipe) and recipe.stage is not None:
-        recipe.stage.result.check_schema(record)
+    if isinstance(recipe, RtlModelsRecipe) and recipe.result is not Package:
+        recipe.result.check_schema(record)
     elif rtl_kind_of(record) is not None:
         RtlPackage.check_schema(record)
 

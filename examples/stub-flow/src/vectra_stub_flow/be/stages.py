@@ -7,14 +7,16 @@ from vectra_rtl.context import dependency_sources
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import JSON
-from vectra.api.runtime import Stage, StageResult
+from vectra.api.runtime import Result
 
-from ..common.stage import StubContext
+from ..common.stage import GeneratedRecipe, StubContext
 from ..dft.packages import DftRtlPackage, ScanTclPackage
 from .packages import ATPG_SIMULATION_DATA, BackendResultPackage, NetlistPackage
 
 
 class SynthesisContext(StubContext):
+    command = "synth"
+
     def validate_inputs(self) -> None:
         if len(self.upstream.all(RtlPackage)) + len(self.upstream.all(DftRtlPackage)) != 1:
             raise InvalidPackage("Synthesis requires exactly one input: rtl or dft-rtl")
@@ -23,7 +25,7 @@ class SynthesisContext(StubContext):
         return self.physical.summary(self.physical.liberty, self.physical.lef)
 
 
-def synthesize(ctx: SynthesisContext, directory: Path) -> StageResult:
+def synthesize(ctx: SynthesisContext, directory: Path) -> Result:
     if dft := ctx.upstream.all(DftRtlPackage):
         sources = SourceList(files=(dft[0].rtl,), target="synth")
     else:
@@ -43,6 +45,8 @@ def synthesize(ctx: SynthesisContext, directory: Path) -> StageResult:
 
 
 class PnRContext(StubContext):
+    command = "pnr"
+
     def validate_inputs(self) -> None:
         netlist = self.upstream.one(NetlistPackage)
         scripts = self.upstream.all(ScanTclPackage)
@@ -55,7 +59,7 @@ class PnRContext(StubContext):
         return self.physical.summary(self.physical.liberty, self.physical.lef, self.physical.gds)
 
 
-def place_and_route(ctx: PnRContext, directory: Path) -> StageResult:
+def place_and_route(ctx: PnRContext, directory: Path) -> Result:
     scan = next(iter(ctx.upstream.all(ScanTclPackage)), None)
     basename = getattr(ctx.recipe, "output_name", ctx.ref.package_name)
     outputs: dict[str, Path] = {
@@ -67,7 +71,7 @@ def place_and_route(ctx: PnRContext, directory: Path) -> StageResult:
     if scan is not None:
         outputs[ATPG_SIMULATION_DATA] = directory / "atpg-sim-input.json"
     return ctx.write_outputs(
-        StageResult(outputs),
+        Result(outputs),
         netlist=ctx.upstream.one(NetlistPackage).netlist,
         liberty=ctx.physical.liberty,
         lef=ctx.physical.lef,
@@ -77,5 +81,13 @@ def place_and_route(ctx: PnRContext, directory: Path) -> StageResult:
     )
 
 
-Synthesis = Stage("synth", NetlistPackage, SynthesisContext, run=synthesize)
-PnR = Stage("pnr", BackendResultPackage, PnRContext, run=place_and_route)
+class SynthesisRecipe(GeneratedRecipe):
+    result = NetlistPackage
+    context_type = SynthesisContext
+    transform = staticmethod(synthesize)
+
+
+class PnRRecipe(GeneratedRecipe):
+    result = BackendResultPackage
+    context_type = PnRContext
+    transform = staticmethod(place_and_route)

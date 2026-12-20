@@ -58,7 +58,6 @@ the record to that class. External files retain their declared absolute paths.
 | `ref`, `binary_ref`, `is_editable` | Resolved recipe, optional binary reference and workspace status |
 | `payload`, `file_names`, `has_source` | Flow-defined `JSON` data, declared artifact names and source availability |
 | `files`, `source` | Available paths keyed by artifact name, and the optional local checkout |
-| `stage` | Operation name for a typed recipe, otherwise `None` |
 | `schema_version` | Published [result format](../advanced/stages.md#version-a-result) for typed results, otherwise `None` |
 
 Use [a context](runtime.md) for typed access. `JSON` is the recursive

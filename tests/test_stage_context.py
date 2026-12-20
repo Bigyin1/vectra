@@ -15,14 +15,13 @@ from vectra.api.recipes import PackageRecipe
 from vectra.api.records import JSON, Record, Ref
 from vectra.api.runtime import (
     Artifact,
+    Context,
     GitSources,
     Metadata,
     Package,
-    Stage,
-    StageContext,
-    StageResult,
+    Result,
 )
-from vectra.api.runtime.execution import run_stage
+from vectra.api.runtime.execution import run_recipe
 from vectra.api.workspace import Workspace
 
 
@@ -38,11 +37,11 @@ class Indexed(Document):
 
 
 @dataclass(frozen=True)
-class RenderContext(StageContext):
+class RenderContext(Context):
     title: str = "Draft"
 
 
-def render(ctx: RenderContext, directory: Path) -> StageResult:
+def render(ctx: RenderContext, directory: Path) -> Result:
     output = directory / "document.txt"
     output.write_text(ctx.title)
     return Document.create(text=output, pages=1)
@@ -54,13 +53,10 @@ class CopyContext(RenderContext):
             raise InvalidPackage("Expected a text document")
 
 
-SOURCE = Stage("source", Document, RenderContext, run=render)
-COPY = Stage("copy", Document, CopyContext, run=render)
-CHECK = Stage("check", Document, StageContext)
-
-
 class Owner(PackageRecipe):
-    stage = SOURCE
+    result = Document
+    context_type = RenderContext
+    transform = staticmethod(render)
 
 
 def _recipe(root: Path, folder: str, text: str) -> Path:
@@ -78,24 +74,23 @@ class Project(Owner):
     options = {"style": ["plain", "bold"]}
     default_options = {"style": "bold"}
 """
-_COPY = """from tests.test_stage_context import Owner, SOURCE, COPY
-from vectra.api.recipes import PackageRecipe
+_COPY = """from tests.test_stage_context import Owner, CopyContext
 
-class Copy(PackageRecipe):
+class Copy(Owner):
     name = "book-copy"
     version = "1.0"
-    stage = COPY
+    context_type = CopyContext
     requires = ("book/1.0",)
     options = {"color": [True, False]}
     default_options = {"color": True}
 """
-_CHECK = """from tests.test_stage_context import Owner, COPY, CHECK
+_CHECK = """from tests.test_stage_context import Document
 from vectra.api.recipes import PackageRecipe
 
 class Check(PackageRecipe):
     name = "book-check"
     version = "1.0"
-    stage = CHECK
+    result = Document
     upstream = "book-copy/1.0"
 """
 
@@ -104,13 +99,13 @@ class Check(PackageRecipe):
 def test_same_stage_api_for_both_roles(catalog: Catalog, tmp_path: Path) -> None:
     project = locked_recipe(catalog, _recipe(tmp_path, "project", _PROJECT))
     ctx = catalog.context(project, expected=RenderContext, title="First edition")
-    assert isinstance(project, PackageRecipe) and project.stage is SOURCE
+    assert isinstance(project, PackageRecipe) and project.result is Document
     assert ctx.recipe is project
     assert ctx.ref == Ref("book/1.0")
     assert not ctx.dependencies
     assert ctx.recipe_dir == tmp_path / "project"
     assert ctx.options == {"style": "bold"}
-    result = assert_type(ctx.run(), StageResult)
+    result = assert_type(ctx.run(), Result)
     assert result.outputs["text"].read_text() == "First edition"
     other = catalog.context(project, expected=RenderContext)
     with pytest.raises(InvalidPackage, match="context that ran"):
@@ -122,6 +117,9 @@ def test_same_stage_api_for_both_roles(catalog: Catalog, tmp_path: Path) -> None
     recipe = locked_recipe(catalog, _recipe(tmp_path, "copy", _COPY))
     copy = catalog.context(recipe, expected=RenderContext, title="Reprint")
     assert copy.recipe is recipe
+    assert type(copy) is CopyContext
+    assert recipe.result is Document
+    assert type(recipe).transform is render
     assert copy.ref == Ref("book-copy/1.0")
     assert copy.options == {"color": "True"}
     assert copy.dependencies.one(Document).file("text").read_text() == "First edition"
@@ -136,25 +134,25 @@ def test_same_stage_api_for_both_roles(catalog: Catalog, tmp_path: Path) -> None
 @pytest.mark.conan_remote
 def test_recipe_publishes_only_validated_outputs(catalog: Catalog, tmp_path: Path) -> None:
     recipe = locked_recipe(catalog, _recipe(tmp_path, "project", _PROJECT))
-    ctx = catalog.context(recipe, expected=StageContext)
+    ctx = catalog.context(recipe, expected=Context)
     with pytest.raises(InvalidPackage, match="prepared result"):
         ctx.publish()
     result = ctx.run()
     with pytest.raises(InvalidPackage, match="Conflicting artifact paths"):
         ctx.publish(
-            StageResult(
+            Result(
                 {"text": result.outputs["text"], "text/document.txt": result.outputs["text"]},
                 {"pages": 1},
             )
         )
     with pytest.raises(InvalidPackage, match="missing metadata"):
-        ctx.publish(StageResult(result.outputs))
+        ctx.publish(Result(result.outputs))
     with pytest.raises(InvalidPackage, match="requires int"):
-        ctx.publish(StageResult(result.outputs, {"pages": True}))
-    record = assert_type(run_stage(catalog, recipe, publish=True), Record)
+        ctx.publish(Result(result.outputs, {"pages": True}))
+    record = assert_type(run_recipe(catalog, recipe, publish=True), Record)
     assert Document(record).file("text").read_text() == "Draft"
     recipe.lockfile.write_text("{}")
-    with pytest.raises(Conflict, match="changed during the stage"):
+    with pytest.raises(Conflict, match="changed during the run"):
         ctx.publish(result)
 
 
@@ -192,12 +190,12 @@ def test_workspace_chain(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.M
     check.with_name("conan.lock").write_text(
         '{"version":"0.5","requires":["book-copy/1.0","book/1.0"]}'
     )
-    ctx = catalog.context(catalog.read_recipe(check), expected=StageContext)
+    ctx = catalog.context(catalog.read_recipe(check), expected=Context)
     assert ctx.ref == Ref("book-check/1.0")
     assert ctx.upstream.one(Document).file("text").read_text() == "second"
     assert not ctx.dependencies
     with pytest.raises(InvalidPackage, match="without recipe revisions"):
-        ctx.publish(StageResult({"text": check}, {"pages": 1}))
+        ctx.publish(Result({"text": check}, {"pages": 1}))
 
 
 def test_checkout_root_in_workspace(tmp_path: Path) -> None:
@@ -214,19 +212,20 @@ def test_checkout_root_in_workspace(tmp_path: Path) -> None:
 @pytest.mark.conan_remote
 def test_declared_stage_outputs_need_no_transformation(catalog: Catalog, tmp_path: Path) -> None:
     project = locked_recipe(catalog, _recipe(tmp_path, "project", _PROJECT))
-    run_stage(catalog, project, publish=True)
+    run_recipe(catalog, project, publish=True)
     path = _recipe(
         tmp_path,
         "copy",
         _COPY
-        + """    from dataclasses import replace
-    stage = replace(COPY, run=None)
+        + """    transform = None
     artifacts = {"text": "source.txt"}
     payload = {"pages": 2}
 """,
     )
     (path.parent / "source.txt").write_text("prepared")
-    copy = catalog.context(locked_recipe(catalog, path), expected=StageContext)
+    copy = catalog.context(locked_recipe(catalog, path), expected=Context)
+    with pytest.raises(InvalidPackage, match="no transformation"):
+        copy.run()
     release = Document(copy.publish())
     assert release.file("text").read_text() == "prepared"
     assert release.pages == 2
@@ -239,21 +238,20 @@ class NamedFiles(Package):
 @pytest.mark.conan_remote
 def test_named_files_check_result_type(catalog: Catalog, tmp_path: Path) -> None:
     project = locked_recipe(catalog, _recipe(tmp_path, "project", _PROJECT))
-    run_stage(catalog, project, publish=True)
+    run_recipe(catalog, project, publish=True)
     path = _recipe(
         tmp_path,
         "copy",
         _COPY
-        + """    from dataclasses import replace
-    from tests.test_stage_context import NamedFiles
-    stage = replace(COPY, result=NamedFiles)
+        + """    from tests.test_stage_context import NamedFiles
+    result = NamedFiles
 """,
     )
     recipe = locked_recipe(catalog, path)
     copy = catalog.context(recipe, expected=RenderContext, title="Named files")
     with pytest.raises(InvalidPackage, match="Expected NamedFiles"):
         copy.run()
-    named = NamedFiles(copy.publish(StageResult({"text": path}, {"pages": 1})))
+    named = NamedFiles(copy.publish(Result({"text": path}, {"pages": 1})))
     assert named.file("text").read_text() == path.read_text()
     assert named.payload == {"pages": 1}
 
@@ -261,13 +259,12 @@ def test_named_files_check_result_type(catalog: Catalog, tmp_path: Path) -> None
         tmp_path,
         "invalid",
         _COPY
-        + """    from dataclasses import replace
-    from tests.test_stage_context import RenderContext
+        + """    from tests.test_stage_context import RenderContext
     class Reject(RenderContext):
         def validate_inputs(self):
             from vectra.api.errors import InvalidPackage
             raise InvalidPackage(f"Rejected input {self.dependencies['book'].ref}")
-    stage = replace(COPY, context=Reject)
+    context_type = Reject
 """,
     )
     invalid = locked_recipe(catalog, path)
@@ -316,11 +313,8 @@ class Report(Package):
     statistics = Metadata(Statistics)
 
 
-STATS = Stage("stats", Report, StageContext)
-
-
 class StatsOwner(PackageRecipe):
-    stage = STATS
+    result = Report
 
 
 @pytest.mark.conan_remote
@@ -338,25 +332,25 @@ class Stats(StatsOwner):
     consumer = _recipe(
         tmp_path,
         "consumer",
-        """from tests.test_stage_context import StatsOwner, STATS, CHECK
+        """from tests.test_stage_context import StatsOwner, Document
 
 class Check(StatsOwner):
     name = "book-check"
     version = "1.0"
-    stage = CHECK
+    result = Document
     requires = ("book/1.0",)
 """,
     )
-    ctx = catalog.context(locked_recipe(catalog, path), expected=StageContext)
+    ctx = catalog.context(locked_recipe(catalog, path), expected=Context)
     data = {"chapters": [{"page-count": 8}], "counts": {"words": 2000}}
     stats = Statistics.model_validate(data)
     result = Report.create(statistics=stats)
     assert result.metadata == {"statistics": data}
     assert Report.create(statistics=data).metadata == result.metadata
-    with pytest.raises(InvalidPackage, match=r"(?s)stats.*statistics.*chapters\.0\.page-count"):
-        ctx.publish(StageResult({}, {"statistics": {"chapters": [{"page-count": 0}]}}))
+    with pytest.raises(InvalidPackage, match=r"(?s)book/1\.0.*statistics.*chapters\.0\.page-count"):
+        ctx.publish(Result({}, {"statistics": {"chapters": [{"page-count": 0}]}}))
     ctx.publish(result)
-    reader = catalog.context(locked_recipe(catalog, consumer), expected=StageContext)
+    reader = catalog.context(locked_recipe(catalog, consumer), expected=Context)
     report = reader.dependencies.one(Report)
     restored = assert_type(report.statistics, Statistics)
     assert restored == stats

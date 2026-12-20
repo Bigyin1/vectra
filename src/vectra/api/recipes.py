@@ -2,20 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from .._internal.conan.types import class_requirements, requirement_list
 from .._internal.packages.graph import Graph
+from .._internal.packages.metadata import result_schema
 from .._internal.publication import PackageInput
 from .._internal.publication.hooks import ConanHooks
 from .errors import InvalidPackage
 from .records import JSON, Ref
+from .runtime import Context, Package, Result
 
 if TYPE_CHECKING:
     from .catalog import Catalog
-    from .runtime import Stage, StageResult
 
 
 __all__ = ["PackageRecipe"]
@@ -28,22 +29,34 @@ class PackageRecipe(ConanHooks):
     upstream: ClassVar[str | tuple[str, ...]] = ()
     _upstream_names: ClassVar[tuple[str, ...]] = ()
     dev_requires: ClassVar[tuple[str, ...]] = ()
-    stage: ClassVar[Stage | None] = None
+    result: ClassVar[type[Package]] = Package
+    context_type: ClassVar[type[Context]] = Context
+    transform: Callable[[Any, Path], Result] | None = None
     artifacts: ClassVar[Mapping[str, str]] = {}
     payload: ClassVar[JSON] = None
     track_sources: ClassVar[bool] = False
 
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
-        from .runtime import Stage
-
-        if cls.stage is not None and not isinstance(cls.stage, Stage):
-            raise InvalidPackage("Declare a Stage object on the recipe")
+        cls._check_contract()
         if "schema_version" in vars(cls):
             raise InvalidPackage("Declare schema_version on the result package only")
         cls._upstream_names = tuple(Ref(ref).package_name for ref in requirement_list(cls.upstream))
         if cls._upstream_names:
             cls._check_upstream()
+
+    @classmethod
+    def _check_contract(cls) -> None:
+        if "context" in vars(cls):
+            raise InvalidPackage("Conan reserves context. Use context_type for a Vectra context")
+        if not isinstance(cls.result, type) or not issubclass(cls.result, Package):
+            raise InvalidPackage(f"{cls.__name__} requires a Package subclass as result")
+        if cls.result is not Package:
+            result_schema(getattr(cls.result, "schema_version", None), cls.result.__name__)
+        if not isinstance(cls.context_type, type) or not issubclass(cls.context_type, Context):
+            raise InvalidPackage(f"{cls.__name__} requires a Context subclass as context_type")
+        if cls.transform is not None and not callable(cls.transform):
+            raise InvalidPackage(f"{cls.__name__} requires a callable transform")
 
     @classmethod
     def _check_upstream(cls) -> None:
@@ -71,20 +84,18 @@ class PackageRecipe(ConanHooks):
         directory = Path(self.recipe_folder)
         return {name: directory / path for name, path in self._artifact_paths().items()}
 
-    def _publication_input(self, result: StageResult | None = None) -> PackageInput:
+    def _publication_input(self, result: Result | None = None) -> PackageInput:
         """Collect declared or generated files without executing a transformation."""
-        reader = self.stage.result if self.stage else None
-        sources = self.track_sources or (reader is not None and reader._source_policy == "required")
+        reader = self.result
+        sources = self.track_sources or reader._source_policy == "required"
         files = self._declared_files() if result is None else dict(result.outputs)
         external = self.external_names if result is None else result.external_outputs
-        if reader is not None:
-            external |= reader._external_roles.intersection(files)
+        external |= reader._external_roles.intersection(files)
         return PackageInput(
             self._package_ref,
             self._package_payload(result.metadata if result and result.metadata else None),
             source=Path(self.recipe_folder) if sources else None,
-            stage=self.stage.name if self.stage else None,
-            schema_version=reader.schema_version if reader else None,
+            schema_version=getattr(reader, "schema_version", None),
             files=files,
             external_names=external,
         )

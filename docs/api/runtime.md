@@ -40,8 +40,7 @@ Set `deps` to either group. A shared transitive dependency can appear
 in both topological traversals. `is_ancestor` always checks the whole graph.
 Use `ctx.graph.dependencies()` to inspect all direct records together.
 
-Type queries use the exact class declared by
-the package's stage. A recipe without a stage supplies a plain `Package`.
+Type queries match the recipe's exact `result` class. The default is `Package`.
 Both `all()` and `topological()` batch missing Git checkouts into one Conan
 install per query. Repeated queries and subgraphs reuse fetched contents.
 Ancestry uses only the resolved graph and excludes the node itself. It
@@ -53,25 +52,20 @@ See [RTL inputs](rtl.md) for target and top selection. A downstream tool
 can prepare inputs with `dependency_sources(ctx, rtl, target="synth")`
 from `vectra_rtl.context`, using the RTL package selected from its dependencies.
 
-## Stage
-
-`Stage(name, result, context, run=None)` binds a result class and context
-to an optional transformation. See [a complete example](../advanced/stages.md).
-
-## StageContext
+## Context
 
 A working context exposes `recipe`, `recipe_dir`, `lockfile`, `options` and
-`dev`. Read `ctx.stage` for recipes declaring a stage. Override
+`dev`. The recipe selects the context with `context_type`. Override
 `validate_inputs()` to check package combinations before the tool runs.
 
 ```python
 from vectra.api.errors import InvalidPackage
-from vectra.api.runtime import StageContext
+from vectra.api.runtime import Context
 from vectra_stub_flow.be.packages import NetlistPackage
 from vectra_stub_flow.dft.packages import ScanTclPackage
 
 
-class LayoutContext(StageContext):
+class LayoutContext(Context):
     def validate_inputs(self) -> None:
         deps = self.upstream
         netlist = deps.one(NetlistPackage)
@@ -80,11 +74,13 @@ class LayoutContext(StageContext):
                 raise InvalidPackage(f"{scan.ref} does not depend on {netlist.ref}")
 ```
 
-`ctx.run(directory=None)` prepares a result. Call `ctx.publish(result)` on
-the same context. Use `ctx.publish()` for declared files. Development
+`ctx.run(directory=None)` calls the recipe's `transform(ctx, directory)` and
+validates the returned `Result`. Call `ctx.publish(result)` on the same
+context. For recipes without a transformation, use `ctx.publish()` for
+declared files. See [a complete example](../advanced/stages.md). Development
 contexts cannot publish. Publication reuses the context's graph and records
 every declared direct requirement, including packages that the tool never
-opened. For every recipe, even one without a stage, changing or deleting
+opened. Changing or deleting
 `conan.lock` after opening the context stops publication. Open a new context
 and repeat the operation with the new inputs.
 
@@ -128,7 +124,7 @@ path. `files` and `payload` expose the published names and JSON metadata.
 For generated files, Vectra uses the basename and prefixes it with the role
 when basenames collide. A role containing a directory, such as
 `Artifact("rtl/register.sv")`, sets the exact package path. Declared recipe
-files keep their published names. With no `Artifact` fields, `StageResult`
+files keep their published names. With no `Artifact` fields, `Result`
 keys are the published names.
 
 ### Nested metadata
@@ -158,7 +154,7 @@ count: int = report.statistics.cells["sequential"]
 
 `create()` accepts an instance of the declared model or its JSON data.
 Model instances are serialized with field aliases. The serialized data must
-validate against the same model. When constructing `StageResult` directly
+validate against the same model. When constructing `Result` directly
 or setting a recipe's `payload`, supply JSON data.
 
 The stored payload contains JSON. Reading `report.statistics` validates
@@ -189,15 +185,15 @@ returns `None` otherwise. The RTL add-on uses this form for `rtl.source`
 because a project can also supply generated files in its package.
 `rtl.sources(...)` builds the compiler inputs.
 
-Any stage recipe can set `track_sources = True` to record Git coordinates
+Any recipe can set `track_sources = True` to record Git coordinates
 for development. This alone adds no field to its result. Developers can
-open the stage with `workspace.open(ref)` or explicitly inspect the raw
+open the project with `workspace.open(ref)` or explicitly inspect the raw
 record using `catalog.get(ref, with_sources=True)`.
 
-## StageResult
+## Result
 
-`Package.create(...)` returns a `StageResult`. For dynamic file lists, return
-`StageResult(outputs, metadata={}, external_outputs=frozenset())` directly.
+`Package.create(...)` returns a `Result`. For dynamic file lists, return
+`Result(outputs, metadata={}, external_outputs=frozenset())` directly.
 `outputs` maps roles or published names to paths. `external_outputs` selects
 absolute paths to retain on shared storage. The payload key `outputs` is
 reserved for the mapping from artifact roles to published names.
@@ -206,12 +202,12 @@ reserved for the mapping from artifact roles to published names.
 JSON arrays become tuples in memory. Keep the files at these paths unchanged
 until publication.
 
-## run_stage
+## run_recipe
 
-Import `run_stage` from `vectra.api.runtime.execution`.
+Import `run_recipe` from `vectra.api.runtime.execution`.
 
-`run_stage(catalog, recipe, *, publish=False)` selects the recipe's stage
-and returns a local-only `StageResult` in a new directory under `.build`. A shared
+`run_recipe(catalog, recipe, *, publish=False)` runs the recipe's transformation
+and returns a local-only `Result` in a new directory under `.build`. A shared
 storage output can point elsewhere. Local outputs must be regular files. Declare required
 files with `Artifact()` and shared files with `Artifact(external=True)`.
 
