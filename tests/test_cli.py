@@ -621,7 +621,7 @@ def _publish_nested_recipes(catalog: Catalog, checkout: Path) -> tuple[Record, R
     route = stage("route", "result")
     first, second = locked_recipe(catalog, synth), locked_recipe(catalog, route)
     git_commit(checkout, push=True)
-    return first.publish(catalog), second.publish(catalog)
+    return catalog.context(first).publish(), catalog.context(second).publish()
 
 
 @pytest.mark.conan_remote

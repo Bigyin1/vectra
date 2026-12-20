@@ -30,8 +30,11 @@ class Artifact:
     def __set_name__(self, owner: type[Package], name: str) -> None:
         self.role = self.role or name
 
-    def _check_declaration(self, name: str, inherited: str | None) -> None:
-        if inherited is not None and inherited != self.role:
+    def _check_declaration(self, name: str, inherited: Artifact | None) -> None:
+        if inherited is not None and (inherited.role, inherited.external) != (
+            self.role,
+            self.external,
+        ):
             raise InvalidPackage(f"Cannot change inherited artifact {name!r}")
 
     @overload

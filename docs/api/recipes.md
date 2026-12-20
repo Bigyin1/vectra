@@ -42,30 +42,22 @@ class Vectors(PackageRecipe):
     dev_requires = ("controller-pnr/1.0",)
 ```
 
-Publish declared files on a typed recipe through `catalog.context(recipe).publish()`.
-Use the same context to read dependencies and publish declared files.
-For a standalone resource, `recipe.publish(catalog, ...)` opens a fresh
-context and accepts files supplied by the caller.
+Use [StageContext.publish](runtime.md#stagecontext) for both standalone
+resources and stages. Publish the recipe's declared files with
+`catalog.context(recipe).publish()`. To supply prepared files, pass a
+`StageResult` to the same context that resolved the inputs.
 
 ```python
-from pathlib import Path
+from vectra.api.runtime import StageResult
 
-from vectra.api.catalog import Catalog
-from vectra.api.recipes import PackageRecipe
-from vectra.api.records import Record
-
-
-def publish_vectors(catalog: Catalog, recipe: PackageRecipe, path: Path) -> Record:
-    return recipe.publish(catalog, files={"smoke.hex": path})
+ctx = catalog.context(recipe)
+release = ctx.publish(StageResult({"smoke.hex": path}, {"seed": 42}))
 ```
 
-`publish(catalog, *, files=None, payload=None, external_names=None)`
-publishes prepared outputs and returns a `Record`. Omit `files` to use the
-recipe's artifacts. For supplied files, pass external names explicitly and
-use absolute paths on shared storage. Only standalone resources use this method.
-Publish all stages through
-[StageContext.publish](runtime.md#stagecontext) or [run_stage](runtime.md#run_stage).
-The context records the exact inputs used.
+A supplied result replaces the declared file list. Its `external_outputs`
+names must refer to absolute paths on shared storage. Empty result metadata
+uses the recipe's `payload`. For a transformation, pass `ctx.run()` to
+`ctx.publish` or use [run_stage](runtime.md#run_stage).
 
 ## RtlModelsRecipe
 

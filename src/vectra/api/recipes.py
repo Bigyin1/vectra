@@ -10,11 +10,11 @@ from .._internal.packages.graph import Graph
 from .._internal.publication import PackageInput
 from .._internal.publication.hooks import ConanHooks
 from .errors import InvalidPackage
-from .records import JSON, Record, Ref
+from .records import JSON, Ref
 
 if TYPE_CHECKING:
     from .catalog import Catalog
-    from .runtime import Stage
+    from .runtime import Stage, StageResult
 
 
 __all__ = ["PackageRecipe"]
@@ -57,26 +57,22 @@ class PackageRecipe(ConanHooks):
         directory = Path(self.recipe_folder)
         return {name: directory / path for name, path in self._artifact_paths().items()}
 
-    def _publication_input(
-        self,
-        payload: JSON = None,
-        *,
-        files: Mapping[str, Path] | None = None,
-        external_names: frozenset[str] | None = None,
-    ) -> PackageInput:
-        sources = self.track_sources or (
-            self.stage is not None and self.stage.result._source_policy == "required"
-        )
-        if external_names is None:
-            external_names = self.external_names if files is None else frozenset()
+    def _publication_input(self, result: StageResult | None = None) -> PackageInput:
+        """Collect declared or generated files without executing a transformation."""
+        reader = self.stage.result if self.stage else None
+        sources = self.track_sources or (reader is not None and reader._source_policy == "required")
+        files = self._declared_files() if result is None else dict(result.outputs)
+        external = self.external_names if result is None else result.external_outputs
+        if reader is not None:
+            external |= reader._external_roles.intersection(files)
         return PackageInput(
             self._package_ref,
-            self._package_payload(payload),
+            self._package_payload(result.metadata if result and result.metadata else None),
             source=Path(self.recipe_folder) if sources else None,
             stage=self.stage.name if self.stage else None,
-            schema_version=self.stage._schema_version() if self.stage else None,
-            files=self._declared_files() if files is None else dict(files),
-            external_names=external_names,
+            schema_version=reader.schema_version if reader else None,
+            files=files,
+            external_names=external,
         )
 
     def _artifact_paths(self) -> Mapping[str, str]:
@@ -86,23 +82,6 @@ class PackageRecipe(ConanHooks):
     def lockfile(self) -> Path:
         """The checked-in Conan lockfile alongside the recipe."""
         return Path(self.recipe_folder) / "conan.lock"
-
-    def publish(
-        self,
-        catalog: Catalog,
-        *,
-        files: Mapping[str, Path] | None = None,
-        payload: JSON = None,
-        external_names: frozenset[str] | None = None,
-    ) -> Record:
-        """Publish a standalone resource using its locked inputs."""
-        if self.stage is not None:
-            raise InvalidPackage(
-                "Publish stages using StageContext.publish(result) or ctx.publish()"
-            )
-        context = catalog.context(self)
-        record = self._publication_input(payload, files=files, external_names=external_names)
-        return context._publish(record)
 
     def _prepare_publication_files(
         self, files: dict[str, Path], external_names: frozenset[str]

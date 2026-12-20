@@ -87,7 +87,7 @@ def publication_for(recipe_folder: Path) -> Publication | None:
 def require_publication(recipe_folder: Path) -> Publication:
     publication = publication_for(recipe_folder)
     if publication is None:
-        raise InvalidPackage("Use PackageRecipe.publish() to export a Vectra package")
+        raise InvalidPackage("Use catalog.context(recipe).publish() to export a Vectra package")
     return publication
 
 

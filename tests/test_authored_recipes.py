@@ -18,7 +18,7 @@ from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.records import Ref
-from vectra.api.runtime import StageContext
+from vectra.api.runtime import StageContext, StageResult
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -109,11 +109,37 @@ def test_authored_package_can_declare_local_artifacts(catalog: Catalog, tmp_path
     output.parent.mkdir()
     output.write_text("module design; endmodule\n")
 
-    published = locked_recipe(catalog, path).publish(catalog)
+    published = catalog.context(locked_recipe(catalog, path)).publish()
     assert published.payload == {"tool": "example"}
     assert not published.has_source
     packaged = catalog.get(published.ref)
     assert packaged.files["generated/netlist.v"].read_bytes() == output.read_bytes()
+
+
+@pytest.mark.conan_remote
+def test_resource_can_publish_a_prepared_file_set(catalog: Catalog, tmp_path: Path) -> None:
+    path = tmp_path / "conanfile.py"
+    path.write_text("""from vectra.api.recipes import PackageRecipe
+class Resources(PackageRecipe):
+    name = "vectors"
+    version = "1.0"
+    artifacts = {"unused": "missing"}
+    payload = {"seed": 1}
+""")
+    ctx = catalog.context(locked_recipe(catalog, path))
+    vector = tmp_path / "smoke.hex"
+    vector.write_text("ff")
+    shared = tmp_path / "nfs" / "large.hex"
+    result = StageResult(
+        {"smoke.hex": vector, "large.hex": shared},
+        {"seed": 42},
+        external_outputs=frozenset({"large.hex"}),
+    )
+    package = catalog.get(ctx.publish(result).ref)
+    assert package.payload == {"seed": 42}
+    assert package.files.keys() == {"smoke.hex", "large.hex"}
+    assert package.files["smoke.hex"].read_text() == "ff"
+    assert package.files["large.hex"] == shared
 
 
 def test_authored_recipe_requires_an_explicit_lockfile(tmp_path: Path) -> None:
@@ -250,5 +276,5 @@ class Report(PackageRecipe):
     create_lockfile(catalog, tmp_path)
     with pytest.raises(Conflict, match=r"conan\.lock changed"):
         ctx.publish()
-    release = recipe.publish(catalog)
+    release = catalog.context(recipe).publish()
     assert catalog.context(release.ref).dependencies["tools"].ref == second.ref

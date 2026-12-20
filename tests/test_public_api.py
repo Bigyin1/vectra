@@ -72,7 +72,8 @@ def test_public_models_import_independently_of_conan(catalog: Catalog, tmp_path:
         instance = catalog.Catalog(Path(sys.argv[1]))
         recipe = instance.read_recipe(Path(sys.argv[2]))
         assert isinstance(recipe, PackageRecipe)
-        record = recipe.publish(instance, payload=manifest)
+        from vectra.api.runtime import StageResult
+        record = instance.context(recipe).publish(StageResult({}, manifest))
         stored = instance.get(record.ref)
         assert stored.ref == record.ref
         assert stored.payload["views"] == ("rtl", "timing")

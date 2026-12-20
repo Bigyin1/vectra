@@ -445,7 +445,7 @@ class Resource(PackageRecipe):
     payload = {generation}
     dev_requires = ("never-propagated/1.0",)
 """)
-        return locked_recipe(catalog, path).publish(catalog)
+        return catalog.context(locked_recipe(catalog, path)).publish()
 
     original = resource("blocks", "1.2")
     path = tmp_path / "conanfile.py"

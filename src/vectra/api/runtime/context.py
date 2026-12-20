@@ -20,7 +20,6 @@ from ..recipes import PackageRecipe
 from ..records import Record, Ref
 
 if TYPE_CHECKING:
-    from ..._internal.publication import PackageInput
     from ..catalog import Catalog, Graph
     from .stage import Stage, StageResult
 
@@ -184,18 +183,25 @@ class StageContext(RecipeContext):
             directory.mkdir(parents=True, exist_ok=True)
         result = self.stage._transform(self, directory)
         self._check_result(result)
+        self.stage.result._validate_outputs(
+            self.stage.name, result.outputs, result.metadata, result.external_outputs
+        )
         return replace(
             result,
             outputs=frozendict(result.outputs),
             metadata=deepfreeze(dict(result.metadata)),
-            external_outputs=frozenset(result.external_outputs),
+            external_outputs=self.stage.result._external_roles | result.external_outputs,
             _origin=self._origin,
         )
 
     def _check_result(self, result: StageResult) -> None:
         if result._origin is not None and result._origin is not self._origin:
             raise InvalidPackage("Publish this result through the context that ran the stage")
-        self.stage._validate_result(result)
+        reader = self._declared_stage.result if self._declared_stage else Package
+        if result._package is not None and result._package is not reader:
+            raise InvalidPackage(f"Expected {reader.__name__}, got {result._package.__name__}")
+        if "outputs" in result.metadata:
+            raise InvalidPackage("Stage metadata reserves the outputs key")
 
     def publish(self, result: StageResult | None = None) -> Record:
         """Publish prepared files against the inputs resolved for this context."""
@@ -204,18 +210,10 @@ class StageContext(RecipeContext):
         if self.recipe.stage is not self._declared_stage:
             raise Conflict("The recipe stage changed during the run. Open a new context.")
         if result is not None:
-            if self._declared_stage is None:
-                raise InvalidPackage("A prepared result requires a stage")
             self._check_result(result)
-            record = self.stage._prepare_result(self.recipe, result)
-        else:
-            record = self.recipe._publication_input()
-            if self._declared_stage is not None:
-                self.stage._validate_declared(record)
-        return self._publish(record)
-
-    def _publish(self, record: PackageInput) -> Record:
-        """Apply the same file and dependency checks to declared and generated outputs."""
+        record = self.recipe._publication_input(result)
+        if self._declared_stage is not None:
+            self.stage._prepare_files(record, generated=result is not None)
         self.recipe._prepare_publication_files(record.files, record.external_names)
         if not self.lockfile.is_file() or self.lockfile.read_bytes() != self._lock:
             raise Conflict(f"{self.lockfile} changed during the stage. Run the stage again.")

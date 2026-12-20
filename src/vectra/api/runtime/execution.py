@@ -48,9 +48,9 @@ def run_stage(
     with TemporaryDirectory(prefix="vectra-stage-") as temporary:
         directory = Path(temporary)
         result = context.run(directory)
-        external = context.stage._external_roles(result)
         if any(
-            result.outputs[key].resolve().is_relative_to(directory.resolve()) for key in external
+            result.outputs[key].resolve().is_relative_to(directory.resolve())
+            for key in result.external_outputs
         ):
             raise InvalidPackage(
                 "External outputs must be stored outside the stage's temporary directory"

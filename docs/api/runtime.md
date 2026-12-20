@@ -119,8 +119,11 @@ older minor checks each field on access. See [version rules](../advanced/stages.
 `published_schema_version` gives the stored format. `has_output(role)`
 checks availability without downloading files. `file(role)` returns a
 path. `files` and `payload` expose the published names and JSON metadata.
-For a result using file names directly, list mandatory paths in
-`required_outputs` and read each with `file(name)`.
+For generated files, Vectra uses the basename and prefixes it with the role
+when basenames collide. A role containing a directory, such as
+`Artifact("rtl/register.sv")`, sets the exact package path. Declared recipe
+files keep their published names. With no `Artifact` fields, `StageResult`
+keys are the published names.
 
 ### Nested metadata
 
@@ -204,8 +207,7 @@ Import `run_stage` from `vectra.api.runtime.execution`.
 `run_stage(catalog, recipe, *, publish=False)` selects the recipe's stage
 and returns a local-only `StageResult` in a new directory under `.build`. A shared
 storage output can point elsewhere. Local outputs must be regular files. Declare required
-roles in `required_outputs` and absolute shared paths in `external_outputs`
-on the result class.
+files with `Artifact()` and shared files with `Artifact(external=True)`.
 
 With `publish=True`, the transformation runs in a temporary directory.
 Vectra validates the outputs and returns a published `Record`. External

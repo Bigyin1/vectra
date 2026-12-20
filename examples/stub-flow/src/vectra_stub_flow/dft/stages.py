@@ -12,7 +12,7 @@ from vectra.api.runtime import Stage, StageResult
 
 from ..be.packages import BackendResultPackage, NetlistPackage
 from ..common.stage import StubContext
-from .packages import DftOutput, DftRtlPackage, DftSimulationPackage, ScanTclPackage
+from .packages import DftRtlPackage, DftSimulationPackage, ScanTclPackage
 
 
 class DftInsertionContext(StubContext):
@@ -31,15 +31,13 @@ class DftInsertionContext(StubContext):
 
 def insert_dft(ctx: DftInsertionContext, directory: Path) -> StageResult:
     sources = ctx.rtl_sources
-    return StageResult(
-        ctx.write_outputs(
-            {DftOutput.DFT_RTL: directory / "dft.sv"},
-            rtl_sources=sources.files,
-            tops=sources.tops,
-            include_dirs=sources.incdirs,
-            vlibs=tuple(map(str, sources.vlibs)),
-            defines=sources.defines,
-        )
+    return ctx.write_outputs(
+        DftRtlPackage.create(rtl=directory / "dft.sv"),
+        rtl_sources=sources.files,
+        tops=sources.tops,
+        include_dirs=sources.incdirs,
+        vlibs=tuple(map(str, sources.vlibs)),
+        defines=sources.defines,
     )
 
 
@@ -49,12 +47,9 @@ class ScanContext(StubContext):
 
 
 def generate_scan_tcl(ctx: ScanContext, directory: Path) -> StageResult:
-
-    return StageResult(
-        ctx.write_outputs(
-            {DftOutput.SCAN_TCL: directory / "scan.tcl"},
-            netlist=ctx.dependencies.one(NetlistPackage).netlist,
-        )
+    return ctx.write_outputs(
+        ScanTclPackage.create(scan_tcl=directory / "scan.tcl"),
+        netlist=ctx.dependencies.one(NetlistPackage).netlist,
     )
 
 
@@ -63,7 +58,6 @@ class SimulationContext(StubContext):
         self.atpg_data()
 
     def atpg_data(self) -> Path:
-
         layout = self.dependencies.one(BackendResultPackage)
         data = layout.atpg_simulation_data
         if data is None:
@@ -74,14 +68,11 @@ class SimulationContext(StubContext):
 
 
 def simulate_vectors(ctx: SimulationContext, directory: Path) -> StageResult:
-
     layout = ctx.dependencies.one(BackendResultPackage)
-    return StageResult(
-        ctx.write_outputs(
-            {DftOutput.VECTORS: directory / "vectors.json"},
-            netlist=layout.routed_netlist,
-            atpg_simulation_data=ctx.atpg_data(),
-        )
+    return ctx.write_outputs(
+        DftSimulationPackage.create(vectors=directory / "vectors.json"),
+        netlist=layout.routed_netlist,
+        atpg_simulation_data=ctx.atpg_data(),
     )
 
 

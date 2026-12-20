@@ -11,7 +11,7 @@ from vectra.api.runtime import Stage, StageResult
 
 from ..common.stage import StubContext
 from ..dft.packages import DftRtlPackage, ScanTclPackage
-from .packages import BackendOutput, BackendResultPackage, NetlistPackage
+from .packages import ATPG_SIMULATION_DATA, BackendResultPackage, NetlistPackage
 
 
 class SynthesisContext(StubContext):
@@ -30,8 +30,8 @@ def synthesize(ctx: SynthesisContext, directory: Path) -> StageResult:
         sources = dependency_sources(
             ctx, ctx.dependencies.one(RtlPackage), target="synth", exclude_macros=True
         )
-    outputs = ctx.write_outputs(
-        {BackendOutput.NETLIST: directory / "synthesis" / "netlist.v"},
+    return ctx.write_outputs(
+        NetlistPackage.create(netlist=directory / "synthesis" / "netlist.v"),
         rtl=sources.files,
         include_dirs=sources.incdirs,
         defines=sources.defines,
@@ -40,7 +40,6 @@ def synthesize(ctx: SynthesisContext, directory: Path) -> StageResult:
         lef=ctx.physical.lef,
         backend_scripts=ctx.tcl_scripts,
     )
-    return NetlistPackage.create(netlist=outputs[BackendOutput.NETLIST])
 
 
 class PnRContext(StubContext):
@@ -60,15 +59,15 @@ def place_and_route(ctx: PnRContext, directory: Path) -> StageResult:
     scan = next(iter(ctx.dependencies.all(ScanTclPackage)), None)
     basename = getattr(ctx.recipe, "output_name", ctx.ref.package_name)
     outputs: dict[str, Path] = {
-        BackendOutput.GDS: directory / f"{basename}.gds",
-        BackendOutput.LIBERTY: directory / f"{basename}.lib",
-        BackendOutput.LEF: directory / f"{basename}.lef",
-        BackendOutput.ROUTED_NETLIST: directory / "routed.v",
+        BackendResultPackage.gds.role: directory / f"{basename}.gds",
+        BackendResultPackage.liberty.role: directory / f"{basename}.lib",
+        BackendResultPackage.lef.role: directory / f"{basename}.lef",
+        BackendResultPackage.routed_netlist.role: directory / "routed.v",
     }
     if scan is not None:
-        outputs[BackendOutput.ATPG_SIMULATION_DATA] = directory / "atpg-sim-input.json"
-    ctx.write_outputs(
-        outputs,
+        outputs[ATPG_SIMULATION_DATA] = directory / "atpg-sim-input.json"
+    return ctx.write_outputs(
+        StageResult(outputs),
         netlist=ctx.dependencies.one(NetlistPackage).netlist,
         liberty=ctx.physical.liberty,
         lef=ctx.physical.lef,
@@ -76,7 +75,6 @@ def place_and_route(ctx: PnRContext, directory: Path) -> StageResult:
         backend_scripts=ctx.tcl_scripts,
         **({"scan_tcl": scan.scan_tcl} if scan is not None else {}),
     )
-    return StageResult(outputs)
 
 
 Synthesis = Stage("synth", NetlistPackage, SynthesisContext, run=synthesize)

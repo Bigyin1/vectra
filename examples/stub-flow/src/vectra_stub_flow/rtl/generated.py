@@ -5,7 +5,7 @@ from pathlib import Path
 from vectra_rtl import RtlPackage
 from vectra_rtl.context import RtlContext
 
-from vectra.api.runtime import Stage, StageResult
+from vectra.api.runtime import Artifact, Stage, StageResult
 
 
 def generate_register(context: RtlContext, directory: Path) -> StageResult:
@@ -18,11 +18,11 @@ def generate_register(context: RtlContext, directory: Path) -> StageResult:
         "  always_ff @(posedge clk) q <= d;\n"
         "endmodule\n"
     )
-    return StageResult({"rtl/register.sv": output})
+    return GeneratedDesign.create(register=output)
 
 
 class GeneratedDesign(RtlPackage):
-    required_outputs = frozenset({"rtl/register.sv"})
+    register = Artifact("rtl/register.sv")
 
 
 GeneratedRTL = Stage(name="rtl", context=RtlContext, run=generate_register, result=GeneratedDesign)

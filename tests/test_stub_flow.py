@@ -37,7 +37,7 @@ from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Record, Ref
-from vectra.api.runtime import StageContext
+from vectra.api.runtime import StageContext, StageResult
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -276,15 +276,14 @@ def _check_local_stage(app: Typer, home: Path, command: str, recipe: Path) -> No
 
 def _check_incomplete_result(app: Typer, home: Path, recipe: Path) -> None:
     route = import_module("vectra_stub_flow.be.stages").PnR
-    backend = import_module("vectra_stub_flow.be.packages")
     missing_file = recipe.parent / "missing.gds"
     results = (
         (
-            {backend.BackendOutput.LEF: Path("soc.lef")},
+            {"lef": Path("soc.lef")},
             "Stage 'pnr' is missing outputs: gds, liberty, routed-netlist",
         ),
         (
-            dict.fromkeys(route.result.required_outputs, missing_file),
+            dict.fromkeys(("gds", "liberty", "lef", "routed-netlist"), missing_file),
             f"is not a regular file: {missing_file}",
         ),
     )
@@ -294,10 +293,7 @@ def _check_incomplete_result(app: Typer, home: Path, recipe: Path) -> None:
                 patch.object(
                     route.context,
                     "write_outputs",
-                    side_effect=lambda paths, expected=outputs, **_kw: (
-                        paths.clear(),
-                        paths.update(expected),
-                    ),
+                    return_value=StageResult(outputs),
                 ) as run,
                 trace_operations() as trace,
             ):
@@ -1014,7 +1010,7 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
         locked_recipe(Catalog(home), recipe, commit=relative not in _SRAM_NAMES)
         _call(stub_clis["rtl"], home, "publish", recipe)
     catalog = sandbox.catalog
-    locked_recipe(catalog, projects / "backend-scripts/conanfile.py").publish(catalog)
+    catalog.context(locked_recipe(catalog, projects / "backend-scripts/conanfile.py")).publish()
     cpu = _publish_route(stub_clis, conan_server, sandbox, "cpu")
     soc = _publish_route(stub_clis, conan_server, sandbox, "soc")
     tools_home = conan_server.configure(tmp_path / "rtl-tools")
@@ -1157,20 +1153,6 @@ def test_typed_package_rejects_missing_artifact(
         _ = layout.gds
 
 
-@pytest.mark.usefixtures("stub_clis")
-def test_stage_accepts_unmounted_external_output_by_absolute_path(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    scan_stage = import_module("vectra_stub_flow.dft.stages").ScanTcl
-    scan_tcl = import_module("vectra_stub_flow.dft.packages").DftOutput.SCAN_TCL
-    package = scan_stage.result
-    monkeypatch.setattr(package, "external_outputs", frozenset({scan_tcl}))
-    nfs_path = tmp_path / "unmounted" / "scan.tcl"
-    package._validate_outputs(scan_stage.name, {scan_tcl: nfs_path})
-    with pytest.raises(InvalidPackage, match="requires an absolute path"):
-        package._validate_outputs(scan_stage.name, {scan_tcl: Path("scan.tcl")})
-
-
 @pytest.mark.conan_remote
 @pytest.mark.usefixtures("stub_clis")
 def test_backend_package_reads_file_roles_and_nfs_links(catalog: Catalog, tmp_path: Path) -> None:
@@ -1192,7 +1174,7 @@ def test_backend_package_reads_file_roles_and_nfs_links(catalog: Catalog, tmp_pa
     )
     package = backend.BackendResultPackage(publish(catalog, FIXTURE_RECIPE, local))
 
-    assert package.has_output(backend.BackendOutput.GDS)
+    assert package.has_output("gds")
     assert package.gds == nfs
     assert package.atpg_simulation_data.name == atpg_data.name
     assert package.atpg_simulation_data.read_bytes() == b"simulation setup"
@@ -1619,8 +1601,6 @@ def _publish_direct_route(stub_clis: dict[str, Typer], home: Path, cpu: Path) ->
 @pytest.mark.usefixtures("stub_clis")
 def test_generated_rtl_only_runs_explicitly(catalog: Catalog, tmp_path: Path) -> None:
     from vectra_rtl import source_list
-
-    from vectra.api.runtime import StageResult
 
     path = tmp_path / "conanfile.py"
     path.write_text("""from vectra_stub_flow import HardMacro

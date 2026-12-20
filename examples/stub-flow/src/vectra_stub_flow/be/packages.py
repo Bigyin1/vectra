@@ -4,16 +4,7 @@ from pathlib import Path
 
 from vectra.api.runtime import Artifact, Package
 
-
-class BackendOutput:
-    """File roles in the BE results."""
-
-    NETLIST = "netlist"
-    GDS = "gds"
-    LIBERTY = "liberty"
-    LEF = "lef"
-    ROUTED_NETLIST = "routed-netlist"
-    ATPG_SIMULATION_DATA = "atpg-simulation-data"
+ATPG_SIMULATION_DATA = "atpg-simulation-data"
 
 
 class NetlistPackage(Package):
@@ -26,9 +17,9 @@ class BackendResultPackage(Package):
     gds = Artifact()
     liberty = Artifact()
     lef = Artifact()
-    routed_netlist = Artifact(BackendOutput.ROUTED_NETLIST)
+    routed_netlist = Artifact("routed-netlist")
 
     @property
     def atpg_simulation_data(self) -> Path | None:
-        role = BackendOutput.ATPG_SIMULATION_DATA
+        role = ATPG_SIMULATION_DATA
         return self.file(role) if self.has_output(role) else None

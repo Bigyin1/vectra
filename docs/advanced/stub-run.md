@@ -58,7 +58,7 @@ Publish in dependency order, creating each lock as you go.
 2. Lock and publish both SRAM packages against that technology revision.
    Each ships its RTL model and physical views. Publish the `stdlib` and
    `irq-router` RTL recipes with the same command.
-3. Publish `backend-scripts` with `catalog.read_recipe(path).publish(catalog)`.
+3. Publish `backend-scripts` with `catalog.context(catalog.read_recipe(path)).publish()`.
 4. Publish the CPU RTL package and the stages of [one CPU branch](../stub-flow.md#cpu-branches).
    Then publish the SoC RTL package and its stages. The recipes live under
    `rtl/`, `dft/<stage>/` and `backend/<stage>/`.

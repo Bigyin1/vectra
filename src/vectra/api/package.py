@@ -44,35 +44,31 @@ class Package:
 
     schema_version: ClassVar[str]
     _source_policy: ClassVar[Literal["none", "optional", "required"]] = "none"
-    required_outputs: ClassVar[frozenset[str]] = frozenset()
-    external_outputs: ClassVar[frozenset[str]] = frozenset()
-    _artifacts: ClassVar[Mapping[str, str]] = {}
+    _external_roles: ClassVar[frozenset[str]] = frozenset()
+    _artifacts: ClassVar[Mapping[str, Artifact]] = {}
     _metadata_fields: ClassVar[Mapping[str, Metadata[Any]]] = {}
 
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
-        artifacts: dict[str, str] = {}
-        external: set[str] = set()
+        if {"required_outputs", "external_outputs"} & vars(cls).keys():
+            raise InvalidPackage("Declare files with Artifact() or Artifact(external=True)")
+        artifacts: dict[str, Artifact] = {}
         fields: dict[str, Metadata[Any]] = {}
         members = (vars(base).items() for base in reversed(cls.__mro__))
         for name, value in chain.from_iterable(members):
             if isinstance(value, Artifact):
                 value._check_declaration(name, artifacts.get(name))
-                artifacts[name] = value.role
-                if value.external:
-                    external.add(value.role)
+                artifacts[name] = value
             elif isinstance(value, Metadata):
                 value._check_declaration(fields.get(name))
                 fields[name] = value
         cls._artifacts = artifacts
         cls._metadata_fields = fields
-        cls.required_outputs = frozenset(artifacts.values()).union(
-            *(vars(base).get("required_outputs", ()) for base in cls.__mro__)
-        )
-        cls.external_outputs = frozenset(external).union(
-            *(vars(base).get("external_outputs", ()) for base in cls.__mro__)
-        )
-        if len(set(artifacts.values())) != len(artifacts) or fields.keys() & artifacts.keys():
+        cls._external_roles = frozenset(a.role for a in artifacts.values() if a.external)
+        if (
+            len({a.role for a in artifacts.values()}) != len(artifacts)
+            or fields.keys() & artifacts.keys()
+        ):
             raise InvalidPackage(f"Conflicting package fields on {cls.__name__}")
 
     @classmethod
@@ -84,21 +80,16 @@ class Package:
         if unknown:
             raise InvalidPackage(f"Unknown fields on {cls.__name__}: {sorted(unknown)}")
         outputs: dict[str, Path] = {}
-        for name, role in cls._artifacts.items():
+        for name, artifact in cls._artifacts.items():
             value = values.get(name)
             if not isinstance(value, Path):
                 raise InvalidPackage(f"Artifact {name!r} requires a Path")
-            outputs[role] = value
+            outputs[artifact.role] = value
         metadata = {
             name: field._serialize(values, cls.__name__)
             for name, field in cls._metadata_fields.items()
         }
-        return StageResult(outputs, metadata, _package=cls)
-
-    @classmethod
-    def _validate_metadata(cls, stage: str, metadata: JSON) -> None:
-        for field in cls._metadata_fields.values():
-            field.read(metadata, stage)
+        return StageResult(outputs, metadata, external_outputs=cls._external_roles, _package=cls)
 
     def __init__(self, record: Record) -> None:
         self._check_input(record)
@@ -135,19 +126,22 @@ class Package:
 
     @classmethod
     def _validate_outputs(
-        cls, stage: str, outputs: Mapping[str, Path], *, external: frozenset[str] = frozenset()
+        cls, stage: str, outputs: Mapping[str, Path], metadata: JSON, external: frozenset[str]
     ) -> None:
         """Apply the same artifact contract to local and published runs."""
-        missing = cls.required_outputs.difference(outputs)
+        missing = {a.role for a in cls._artifacts.values()} - outputs.keys()
         if missing:
             names = ", ".join(sorted(missing))
             raise InvalidPackage(f"Stage {stage!r} is missing outputs: {names}")
+        external |= cls._external_roles
         for role, path in outputs.items():
-            if role in cls.external_outputs or role in external:
-                if not path.is_absolute():
-                    raise InvalidPackage(f"External output {role!r} requires an absolute path")
-            elif not path.expanduser().is_file():
+            if role in external and not path.is_absolute():
+                raise InvalidPackage(f"External output {role!r} requires an absolute path")
+            if role not in external and not path.expanduser().is_file():
                 raise InvalidPackage(f"Output {role!r} is not a regular file: {path}")
+
+        for field in cls._metadata_fields.values():
+            field.read(metadata, stage)
 
     @property
     def ref(self) -> Ref:

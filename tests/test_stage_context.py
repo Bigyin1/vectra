@@ -137,11 +137,16 @@ def test_same_stage_api_for_both_roles(catalog: Catalog, tmp_path: Path) -> None
 def test_recipe_publishes_only_validated_outputs(catalog: Catalog, tmp_path: Path) -> None:
     recipe = locked_recipe(catalog, _recipe(tmp_path, "project", _PROJECT))
     ctx = catalog.context(recipe, expected=StageContext)
-    with pytest.raises(InvalidPackage, match=r"StageContext\.publish"):
-        recipe.publish(catalog)
     with pytest.raises(InvalidPackage, match="prepared result"):
         ctx.publish()
     result = ctx.run()
+    with pytest.raises(InvalidPackage, match="Conflicting artifact paths"):
+        ctx.publish(
+            StageResult(
+                {"text": result.outputs["text"], "text/document.txt": result.outputs["text"]},
+                {"pages": 1},
+            )
+        )
     with pytest.raises(InvalidPackage, match="missing metadata"):
         ctx.publish(StageResult(result.outputs))
     with pytest.raises(InvalidPackage, match="requires int"):
@@ -156,8 +161,9 @@ def test_recipe_publishes_only_validated_outputs(catalog: Catalog, tmp_path: Pat
 def test_inherited_result_fields(tmp_path: Path) -> None:
     with pytest.raises(InvalidPackage, match="missing metadata"):
         Indexed.create(text=tmp_path, index=tmp_path, pages=1)
-    assert Indexed.required_outputs == {"text", "index"}
-    assert Document.required_outputs == {"text"}
+    result = Indexed.create(text=tmp_path, index=tmp_path, pages=1, format="md")
+    assert result.outputs.keys() == {"text", "index"}
+    assert Document.create(text=tmp_path, pages=1).outputs.keys() == {"text"}
     with pytest.raises(InvalidPackage, match="inherited artifact"):
 
         class Renamed(Document):
@@ -169,7 +175,7 @@ def test_inherited_result_fields(tmp_path: Path) -> None:
             pages = Metadata(str)  # type: ignore[assignment]  # Intentional incompatible override.
 
     with pytest.raises(InvalidPackage, match="missing outputs: text"):
-        Indexed._validate_outputs("index", {"index": tmp_path})
+        Indexed._validate_outputs("index", {"index": tmp_path}, {}, frozenset())
 
 
 @pytest.mark.conan_remote
@@ -227,7 +233,6 @@ def test_declared_stage_outputs_need_no_transformation(catalog: Catalog, tmp_pat
 
 class NamedFiles(Package):
     schema_version = "1.0"
-    required_outputs = frozenset({"text"})
 
 
 @pytest.mark.conan_remote
@@ -279,7 +284,10 @@ def test_declarative_result_contract(tmp_path: Path) -> None:
     result = Summary.create(source=path, passed=True)
     assert result.outputs == {"source-file": path}
     assert result.metadata == {"passed": True}
-    assert Summary.external_outputs == {"source-file"}
+    assert result.external_outputs == {"source-file"}
+    Summary._validate_outputs("report", result.outputs, result.metadata, result.external_outputs)
+    with pytest.raises(InvalidPackage, match="requires an absolute path"):
+        Summary._validate_outputs("report", {"source-file": Path("report.txt")}, {}, frozenset())
     with pytest.raises(InvalidPackage, match="Unknown fields"):
         Summary.create(source=path, typo=True)
     with pytest.raises(InvalidPackage, match="requires a Path"):
