@@ -25,7 +25,6 @@ __all__ = ["PackageRecipe"]
 class PackageRecipe(ConanHooks):
     """Standalone resources and common operations for all Vectra recipes."""
 
-    _recipe_bytes: bytes
     external_names: ClassVar[frozenset[str]] = frozenset()
     upstream: ClassVar[str | tuple[str, ...]] = ()
     _upstream_names: ClassVar[tuple[str, ...]] = ()

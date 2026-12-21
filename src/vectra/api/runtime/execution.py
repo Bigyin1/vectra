@@ -27,9 +27,6 @@ if TYPE_CHECKING:
 C = TypeVar("C", bound=Context, covariant=True)
 
 
-_Snapshot = tuple[tuple[Path, bytes | None], ...]
-
-
 def _contents(path: Path) -> bytes | None:
     try:
         return path.read_bytes()
@@ -37,16 +34,13 @@ def _contents(path: Path) -> bytes | None:
         return None
 
 
-def _check_files(files: _Snapshot) -> None:
-    for path, snapshot in files:
-        if _contents(path) != snapshot:
-            raise Conflict(
-                f"{path} changed during the run. Reload the recipe and prepare it again."
-            )
+def _check_lock(path: Path, expected: bytes | None) -> None:
+    if _contents(path) != expected:
+        raise Conflict(f"{path} changed during the run. Prepare the recipe again.")
 
 
-def _working_graph(catalog: Catalog, recipe: PackageRecipe, files: _Snapshot, dev: bool) -> Graph:
-    _check_files(files)
+def _working_graph(catalog: Catalog, recipe: PackageRecipe, lock: bytes | None, dev: bool) -> Graph:
+    _check_lock(recipe.lockfile, lock)
     return recipe._resolve(catalog, dev=dev)
 
 
@@ -68,16 +62,13 @@ class Execution(Generic[C]):
         self._transform = type(recipe).transform
         self._origin = object()
         self._path = Path(recipe.recipe_folder) / "conanfile.py"
-        lock = recipe.lockfile
-        declaration = (self._path, recipe._recipe_bytes)
-        _check_files((declaration,))
-        self._files: _Snapshot = (declaration, (lock, _contents(lock)))
+        self._lock = _contents(recipe.lockfile)
         settings = {**recipe.context_options(), **options}
         self._context = context_type(
             ref=recipe._package_ref,
             dev=dev,
             _directory=self._path.parent,
-            _resolve=partial(_working_graph, catalog, recipe, self._files, dev),
+            _resolve=partial(_working_graph, catalog, recipe, self._lock, dev),
             **settings,
         )
         self._context.validate_inputs()
@@ -88,7 +79,7 @@ class Execution(Generic[C]):
         return self._context
 
     def _check_recipe(self) -> None:
-        _check_files(self._files)
+        _check_lock(self._recipe.lockfile, self._lock)
         if (
             self._recipe.result is not self._result
             or self._recipe.context_type is not type(self.context)
@@ -165,7 +156,7 @@ class Execution(Generic[C]):
         record = self._prepare_publication(result)
         direct = self._recipe._references
         dependencies = pin_dependencies(self.context._graph, direct) if direct else ()
-        _check_files(self._files)
+        _check_lock(self._recipe.lockfile, self._lock)
         return publish(
             self._catalog,
             self._path,

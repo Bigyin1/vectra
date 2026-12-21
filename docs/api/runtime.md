@@ -108,9 +108,9 @@ if publish:
 
 Publication returns a `Record` and pins all declared direct requirements,
 even inputs the tool never opened. `dev=True` enables development inputs
-and disables publication. The working recipe is captured at `read_recipe()`
-and the lock at `prepare()`. If either file changes, reload the recipe
-and prepare a new execution. Vectra does not snapshot other working files.
+and disables publication. Vectra captures `conan.lock` at `prepare()`.
+If the lock changes, prepare a new execution. The flow is responsible for
+keeping the recipe and other working files consistent through publication.
 
 See [a complete transformation](../advanced/stages.md).
 

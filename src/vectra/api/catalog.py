@@ -67,14 +67,9 @@ class Catalog:
         file = Path(path).expanduser().resolve()
         if file.name != "conanfile.py":
             raise InvalidPackage("A Vectra recipe must be named conanfile.py")
-        try:
-            contents = file.read_bytes()
-        except OSError as error:
-            raise InvalidPackage(f"Could not inspect Conan recipe {file}: {error}") from error
         recipe = self._client.inspect_recipe(file)
         if not isinstance(recipe, PackageRecipe):
             raise InvalidPackage(f"{file} must inherit from PackageRecipe")
-        recipe._recipe_bytes = contents
         return recipe
 
     @overload
@@ -106,7 +101,7 @@ class Catalog:
         **options: object,
     ) -> Execution[Context]:
         """Prepare a working recipe without running its transformation."""
-        if not isinstance(recipe, PackageRecipe) or not hasattr(recipe, "_recipe_bytes"):
+        if not isinstance(recipe, PackageRecipe):
             raise InvalidPackage("Expected a working recipe from read_recipe()")
         if not isinstance(dev, bool):
             raise InvalidPackage("dev must be a boolean")

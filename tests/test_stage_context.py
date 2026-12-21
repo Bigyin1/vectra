@@ -385,21 +385,12 @@ def test_model_metadata_requires_a_serializable_schema() -> None:
 
 
 @pytest.mark.conan_remote
-def test_execution_preserves_recipe_and_lock(catalog: Catalog, tmp_path: Path) -> None:
-    path = _recipe(tmp_path, "project", _PROJECT)
-    recipe = locked_recipe(catalog, path)
-    execution = catalog.prepare(recipe, expected=RenderContext, title="Snapshot")
-    output = execution.run()
-    path.write_text(_PROJECT.replace('"bold"}', '"plain"}'))
-    with pytest.raises(Conflict, match=r"conanfile\.py"):
-        execution.publish(output)
-    with pytest.raises(Conflict, match="conanfile"):
-        _ = execution.context.options
-    with pytest.raises(Conflict, match="conanfile"):
-        catalog.prepare(recipe)
-
-    path.write_text(_PROJECT)
+def test_execution_requires_unchanged_lock(catalog: Catalog, tmp_path: Path) -> None:
+    recipe = locked_recipe(catalog, _recipe(tmp_path, "project", _PROJECT))
+    execution = catalog.prepare(recipe)
     recipe.lockfile.unlink()
+    with pytest.raises(Conflict, match=r"conan\.lock"):
+        _ = execution.context.options
     with pytest.raises(Conflict, match=r"conan\.lock"):
         execution.run(tmp_path / "output")
     assert not (tmp_path / "output").exists()
