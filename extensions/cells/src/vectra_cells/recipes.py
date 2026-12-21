@@ -9,7 +9,7 @@ from vectra_rtl.recipes import RtlModelsRecipe, RtlRecipe
 
 from vectra.api.errors import InvalidPackage
 
-from . import CompiledMemory, TechnologyLibrary
+from .rtl import CompiledMemory, TechnologyLibrary
 
 
 class PhysicalView(str, Enum):

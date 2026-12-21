@@ -5,7 +5,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import ClassVar
 
-from vectra_cells import physical_inputs
+from vectra_cells import PhysicalLibrary, PhysicalMemory
 from vectra_physical import PhysicalFiles, PhysicalInputs, PnRResult
 
 from vectra.api.errors import InvalidPackage
@@ -32,14 +32,20 @@ class StubContext(Context):
 
     @cached_property
     def physical(self) -> PhysicalInputs:
-        return physical_inputs(self, macros=self.build_inputs.all(PnRResult))
+        inputs = self.build_inputs
+        return PhysicalInputs(
+            macros=(
+                *inputs.group("macros").all(PnRResult),
+                *inputs.group("memories").all(PhysicalMemory),
+            ),
+            libraries=inputs.group("technology").all(PhysicalLibrary),
+        )
 
     @property
     def tcl_scripts(self) -> tuple[Path, ...]:
         return tuple(
             path
-            for package in self.build_inputs.all(Package)
-            if not package.interfaces
+            for package in self.build_inputs.group("scripts").direct()
             for path in package.files.values()
             if path.suffix == ".tcl"
         )

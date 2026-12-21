@@ -11,7 +11,7 @@ a Conan graph without installing the producer's Python flow.
 | [`vectra-rtl`](../../extensions/rtl/README.md) | Core | `RtlSources`, recipes, source list assembly and optional CLI tools |
 | [`vectra-physical`](../../extensions/physical/src/vectra_physical) | Core | Netlists, layout and timing interfaces, graph queries |
 | [`vectra-dft`](../../extensions/dft/src/vectra_dft) | Core | `DftRtl`, `ScanTcl`, `DftSimulation` and scan ancestry checks |
-| [`vectra-cells`](../../extensions/cells/src/vectra_cells) | Core, RTL, physical | Memory and library recipes, physical inputs for tools |
+| [`vectra-cells`](../../extensions/cells/src/vectra_cells) | Core, physical | Physical inputs for tools. The `rtl` extra adds models and recipes |
 
 The table shows dependencies within the Vectra workspace. In this checkout
 `uv sync --frozen` installs the development environment. Use
@@ -38,8 +38,9 @@ matching children. Omit `corner` to include unlabelled timing models.
 ## Supply inputs to a tool
 
 The [example flow](../../examples/stub-flow/src/vectra_stub_flow/common/stage.py)
-chooses the macro results. `vectra_cells.physical_inputs` adds direct compiled
-memories and technology libraries from the same context. The returned
+selects macros, memories and libraries by their declared groups. For flows
+that identify memories and libraries by interface alone,
+`vectra_cells.physical_inputs` collects them from the build context. The returned
 `PhysicalInputs` groups Liberty, LEF and GDS paths in consistent order.
 
 ```python
@@ -92,8 +93,14 @@ for the expected file layout. `TechnologyLibraryRecipe` and
 ## Migrating an existing example
 
 Import physical and DFT interfaces from `vectra_physical` and `vectra_dft`.
-Use `vectra_cells` for `CompiledMemory` and `TechnologyLibrary` and
-`vectra_cells.recipes` for their recipe bases. The independent extensions use these IDs.
+Use `PhysicalMemory` and `PhysicalLibrary` from `vectra_cells` for physical
+tools. They require the corresponding marker, timing and layout interfaces.
+A change to the RTL version leaves these readers usable.
+
+Install `vectra-cells[rtl]` for RTL projects and publishers. Import
+`MemoryRtl` and `LibraryRtl` for RTL-only inputs or `CompiledMemory` and
+`TechnologyLibrary` for complete outputs from `vectra_cells.rtl`.
+Recipe bases remain in `vectra_cells.recipes`. The independent extensions use these IDs.
 
 | Former ID | Current ID |
 |---|---|

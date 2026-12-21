@@ -108,7 +108,13 @@ or a full stage reference such as `MacroPnR("demo-cpu--layout/3.2")`.
 For a standalone layout package, pass `MacroPnR(Ref("layout/3.2"))` with
 `Ref` from `vectra.api.records`. Mixing `MacroPnR` and `PnR` raises an error.
 
-The recipe type and the role determine visibility and pinning.
+The recipe type and the role determine visibility and pinning. Stub Flow
+also assigns local group names. In a synthesis or DFT recipe, `Rtl.own(...)`
+selects the `design` group. `Memory(...)` and `TechLib(...)` select
+`memories` and `technology`. All three packages can expose RTL, while
+`ctx.build_inputs.group("design").one(RtlSources)` selects only the design.
+The remaining groups are `macros`, `netlist`, `scan`, `layout` and `scripts`.
+No extra arguments are required in project recipes.
 
 | Input | RTL recipe | Backend or DFT recipe | Pins this choice |
 |---|---|---|---|

@@ -12,7 +12,7 @@ dependencies = [
     "vectra-rtl[cli]>=0.1.0,<0.2",
     "vectra-physical>=0.1.0,<0.2",
     "vectra-dft>=0.1.0,<0.2",
-    "vectra-cells>=0.1.0,<0.2",
+    "vectra-cells[rtl]>=0.1.0,<0.2",
     "typer>=0.24,<1",
 ]
 

@@ -10,8 +10,10 @@ requires-python = ">=3.10"
 dependencies = [
     "vectra>=0.1.0,<0.2",
     "vectra-physical>=0.1.0,<0.2",
-    "vectra-rtl>=0.1.0,<0.2",
 ]
+
+[project.optional-dependencies]
+rtl = ["vectra-rtl>=0.1.0,<0.2"]
 
 [tool.uv.sources]
 vectra = { workspace = true }

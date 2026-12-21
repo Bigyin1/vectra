@@ -22,9 +22,10 @@ class DftSimulation(Interface):
     vectors = Artifact()
 
 
-def scan_tcl(ctx: Context, netlist: Package) -> ScanTcl | None:
+def scan_tcl(ctx: Context, netlist: Package, *, group: str | None = None) -> ScanTcl | None:
     """Select an optional scan script built from the given netlist."""
-    scripts = ctx.build_inputs.all(ScanTcl)
+    inputs = ctx.build_inputs if group is None else ctx.build_inputs.group(group)
+    scripts = inputs.all(ScanTcl)
     if len(scripts) > 1:
         raise InvalidPackage("Expected at most one Scan Tcl input")
     if not scripts:

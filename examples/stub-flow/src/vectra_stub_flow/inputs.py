@@ -8,7 +8,8 @@ from typing import ClassVar, Literal
 
 import vectra_dft as dft
 import vectra_physical as physical
-from vectra_cells import CompiledMemory, TechnologyLibrary
+from vectra_cells import PhysicalLibrary, PhysicalMemory
+from vectra_cells.rtl import LibraryRtl, MemoryRtl
 from vectra_rtl import RtlSources
 
 from vectra.api.errors import InvalidPackage
@@ -55,21 +56,29 @@ class Macro:
         object.__setattr__(self, "pnr", str(pnr_ref))
 
     def rtl_inputs(self) -> Iterator[Input]:
-        yield Input(self.rtl, RtlSources, "runtime")
-        yield Input(self.pnr, PhysicalModel, "dev", pin=True)
+        yield Input(self.rtl, RtlSources, "runtime", group="macros")
+        yield Input(self.pnr, PhysicalModel, "dev", pin=True, group="macros")
 
 
 @dataclass(frozen=True)
 class _Reference:
     ref: str
     reader: ClassVar[type[Package]]
+    rtl_reader: ClassVar[type[Package] | None] = None
+    group: ClassVar[str]
     pinned: ClassVar[bool] = False
     rtl_scope: ClassVar[Literal["runtime", "dev"] | None] = None
 
     def rtl_inputs(self) -> Iterator[Input]:
         if self.rtl_scope is None:
             raise InvalidPackage(f"Unsupported RTL input {self!r}")
-        yield Input(self.ref, self.reader, self.rtl_scope, pin=self.pinned)
+        yield Input(
+            self.ref,
+            self.rtl_reader or self.reader,
+            self.rtl_scope,
+            pin=self.pinned,
+            group=self.group,
+        )
 
 
 @dataclass(frozen=True)
@@ -95,22 +104,26 @@ class _Stage(_Reference):
 
 class Rtl(_Stage):
     stage = "rtl"
+    group = "design"
     reader = RtlSources
     rtl_scope = "runtime"
 
 
 class DftRtl(_Stage):
     stage = "dft-rtl"
+    group = "design"
     reader = dft.DftRtl
 
 
 class Netlist(_Stage):
     stage = "synth"
+    group = "netlist"
     reader = physical.Netlist
 
 
 class ScanTcl(_Stage):
     stage = "scan-tcl"
+    group = "scan"
     reader = dft.ScanTcl
 
 
@@ -118,12 +131,14 @@ class PnR(_Stage):
     """The layout of this design for post-layout simulation."""
 
     stage = "pnr"
+    group = "layout"
     reader = physical.PnRResult
 
 
 class MacroPnR(_Reference):
     """A physical dependency shared between synthesis and PnR."""
 
+    group = "macros"
     reader = physical.PnRResult
     pinned = True
 
@@ -137,7 +152,9 @@ class MacroPnR(_Reference):
 
 
 class Memory(_Reference):
-    reader = CompiledMemory
+    group = "memories"
+    reader = PhysicalMemory
+    rtl_reader = MemoryRtl
     rtl_scope = "runtime"
     pinned = True
 
@@ -147,7 +164,9 @@ class PrivateMemory(Memory):
 
 
 class TechLib(_Reference):
-    reader = TechnologyLibrary
+    group = "technology"
+    reader = PhysicalLibrary
+    rtl_reader = LibraryRtl
     rtl_scope = "runtime"
     pinned = True
 
@@ -157,6 +176,7 @@ class PrivateTechLib(TechLib):
 
 
 class TclScripts(_Reference):
+    group = "scripts"
     reader = Package
     rtl_scope = "dev"
 
@@ -187,4 +207,6 @@ def tool_inputs(
             and component is not None
             and component_name(Ref(item.ref)) == component
         )
-        yield Input(item.ref, item.reader, "build", pin=item.pinned, inherit_pins=inherit)
+        yield Input(
+            item.ref, item.reader, "build", pin=item.pinned, inherit_pins=inherit, group=item.group
+        )

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 
-from vectra_cells import CompiledMemory, TechnologyLibrary
+from vectra_cells import PhysicalLibrary, PhysicalMemory
 from vectra_dft import DftRtl, ScanTcl, scan_tcl
 from vectra_physical import (
     ATPG_SIMULATION_DATA,
@@ -29,21 +29,16 @@ class SynthesisContext(StubContext):
 
     @property
     def design(self) -> RtlSources | DftRtl:
-        designs: tuple[RtlSources | DftRtl, ...] = (
-            *(
-                item
-                for item in self.build_inputs.all(RtlSources)
-                if item.rtl_kind in ("soft-ip", "hard-macro")
-            ),
-            *self.build_inputs.all(DftRtl),
-        )
-        if len(designs) != 1:
-            raise InvalidPackage("Synthesis requires exactly one input: rtl or dft-rtl")
-        return designs[0]
+        designs = self.build_inputs.group("design").direct()
+        if len(designs) == 1:
+            design = designs[0]
+            if isinstance(design, (RtlSources, DftRtl)):
+                return design
+        raise InvalidPackage("Synthesis requires exactly one input: rtl or dft-rtl")
 
     def validate_inputs(self) -> None:
         self.require_own_stage(self.design)
-        self.require_pinned_inputs(PnRResult, CompiledMemory, TechnologyLibrary)
+        self.require_pinned_inputs(PnRResult, PhysicalLibrary, PhysicalMemory)
 
     def input_metadata(self) -> dict[str, JSON]:
         return macro_summary(self.physical, self.physical.liberty, self.physical.lef)
@@ -74,18 +69,18 @@ class PnRContext(StubContext):
 
     @property
     def netlist(self) -> Netlist:
-        return self.build_inputs.one(Netlist)
+        return self.build_inputs.group("netlist").one(Netlist)
 
     @cached_property
     def scan(self) -> ScanTcl | None:
-        return scan_tcl(self, self.netlist)
+        return scan_tcl(self, self.netlist, group="scan")
 
     def validate_inputs(self) -> None:
         netlist, scan = self.netlist, self.scan
         self.require_own_stage(netlist)
         if scan:
             self.require_own_stage(scan)
-        self.require_pinned_inputs(PnRResult, CompiledMemory, TechnologyLibrary)
+        self.require_pinned_inputs(PnRResult, PhysicalLibrary, PhysicalMemory)
 
     def input_metadata(self) -> dict[str, JSON]:
         return macro_summary(

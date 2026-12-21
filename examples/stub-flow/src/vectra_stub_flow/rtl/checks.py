@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from vectra_cells import CompiledMemory
 from vectra_rtl import SourceList
 from vectra_rtl.context import RtlContext
 
@@ -30,10 +29,10 @@ class RtlChecks:
         """Report source files and optional macro abstracts for the lint stub."""
         sources = self.context.sources(module, target=target, exclude_macros=physical)
         report = _source_report(sources)
-        layouts: tuple[PhysicalModel | CompiledMemory, ...] = (
+        layouts: tuple[PhysicalModel, ...] = (
             (
-                *self.context.dev_inputs.all(PhysicalModel),
-                *self.context.dependencies.all(CompiledMemory),
+                *self.context.dev_inputs.group("macros").all(PhysicalModel),
+                *self.context.dependencies.group("memories").all(PhysicalModel),
             )
             if physical
             else ()

@@ -135,7 +135,7 @@ See [compilation rules](../rtl/compilation.md) and [model handling](../rtl/varia
 
 ## RtlSources
 
-`RtlSources(record)` reads the `vectra.rtl` format. A composite `Interface` can include it with `rtl = RtlSources.bind()`. RTL discovery reads its `rtl_kind`. `ref`, `rtl_kind`,
+`RtlSources(record)` reads the `vectra.rtl` format. A composite `Package` can include it with `rtl = RtlSources.bind()`. RTL discovery reads its `rtl_kind`. `ref`, `rtl_kind`,
 `files` and `source` describe the supplied record. Optional `metadata` is an
 `RtlMetadata` object whose `top` identifies a fixed logical design top.
 
@@ -143,8 +143,9 @@ See [compilation rules](../rtl/compilation.md) and [model handling](../rtl/varia
   prepares this release's source list. Use `lockfile` to apply a consumer's lock.
 
 Read direct dependencies through `ctx.dependencies`. For a published design,
-`catalog.context(design.ref).dependencies.one(TechnologyLibrary)` selects the
-technology library by its published format.
+`catalog.context(design.ref).dependencies.one(LibraryRtl)` selects the
+technology library by its published RTL and library interfaces. Import
+`LibraryRtl` from `vectra_cells.rtl`.
 
 ## sort_packages
 

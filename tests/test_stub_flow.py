@@ -20,7 +20,7 @@ from requests import PreparedRequest, Response, Session
 from rich.text import Text
 from typer import Typer
 from typer.testing import CliRunner
-from vectra_cells import TechnologyLibrary
+from vectra_cells.rtl import TechnologyLibrary
 from vectra_rtl import RtlMetadata, RtlSources, source_list
 from vectra_rtl.filters import has_rtl_inputs, is_macro_package, rtl_kind_of
 
@@ -1097,6 +1097,7 @@ def _check_selected_downloads(server: LocalServer, root: Path, ref: Ref) -> None
     with trace_operations() as physical:
         packages = deps.topological(
             interface=RtlSources,
+            prefetch=True,
             select=lambda item: has_rtl_inputs(item) and not is_macro_package(item),
             stop_at=is_macro_package,
         )
@@ -1994,3 +1995,45 @@ class Recipe(HardMacro.RtlRecipe):
         with pytest.raises(InvalidPackage, match=r"cpu--pnr/1.0 was not built from cpu--rtl/2.0"):
             source_list(env.catalog, recipe, target="synth")
     assert trace.installs == trace.package_downloads == 0
+
+
+@pytest.mark.conan_remote
+@pytest.mark.usefixtures("stub_clis")
+@pytest.mark.parametrize("library_rtl_version", ["1.0", "2.0"])
+def test_dft_design_is_independent_of_model_inputs(
+    conan_server: LocalServer, tmp_path: Path, library_rtl_version: str
+) -> None:
+    env = Sandbox(conan_server, tmp_path / "producer")
+    design = env.publish(env.package(Ref("cpu--rtl/1.0"), sources={"sources.yaml": "{}"}))
+    for name in ("library", "memory"):
+        item = env.package(Ref(f"{name}/1.0"), files={"view.lef": name})
+        item.interfaces = {
+            f"vectra.cells.{name}": InterfaceData(version="1.0"),
+            "vectra.physical.layout": InterfaceData(version="1.0", artifacts={"lef": "view.lef"}),
+            "vectra.timing": InterfaceData(version="1.0"),
+            "vectra.rtl": InterfaceData(
+                version=library_rtl_version, metadata={"rtl_kind": "models"}
+            ),
+        }
+        env.publish(item)
+
+    path = tmp_path / "conanfile.py"
+    path.write_text("""from vectra_stub_flow import HardMacro
+from vectra_stub_flow.inputs import Rtl, TechLib, Memory
+class Recipe(HardMacro.DftInsertionRecipe):
+    name = "cpu--dft-rtl"
+    version = "1.0"
+    inputs = (Rtl.own("1.0"), TechLib("library/1.0"), Memory("memory/1.0"))
+""")
+    reader = env.new_catalog()
+    recipe = locked_recipe(reader, path)
+    dft_context = import_module("vectra_stub_flow.dft.stages").DftInsertionContext
+    with trace_operations() as trace:
+        ctx = reader.prepare(recipe, expected=dft_context).context
+        assert ctx.design.ref == design.ref
+        assert tuple(ctx.build_inputs.group("technology")) == ("library",)
+        assert tuple(ctx.build_inputs.group("memories")) == ("memory",)
+        assert trace.package_downloads == trace.source_clones == 0
+        assert ctx.physical.lef.libraries[0].read_text() == "library"
+        assert ctx.physical.lef.macros[0].read_text() == "memory"
+        assert sorted(trace.downloaded_packages) == ["library", "memory"]

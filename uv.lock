@@ -1837,6 +1837,10 @@ source = { editable = "extensions/cells" }
 dependencies = [
     { name = "vectra" },
     { name = "vectra-physical" },
+]
+
+[package.optional-dependencies]
+rtl = [
     { name = "vectra-rtl" },
 ]
 
@@ -1844,8 +1848,9 @@ dependencies = [
 requires-dist = [
     { name = "vectra", editable = "." },
     { name = "vectra-physical", editable = "extensions/physical" },
-    { name = "vectra-rtl", editable = "extensions/rtl" },
+    { name = "vectra-rtl", marker = "extra == 'rtl'", editable = "extensions/rtl" },
 ]
+provides-extras = ["rtl"]
 
 [[package]]
 name = "vectra-dft"
@@ -1908,7 +1913,7 @@ source = { editable = "examples/stub-flow" }
 dependencies = [
     { name = "typer" },
     { name = "vectra", extra = ["cli"] },
-    { name = "vectra-cells" },
+    { name = "vectra-cells", extra = ["rtl"] },
     { name = "vectra-dft" },
     { name = "vectra-physical" },
     { name = "vectra-rtl", extra = ["cli"] },
@@ -1918,7 +1923,7 @@ dependencies = [
 requires-dist = [
     { name = "typer", specifier = ">=0.24,<1" },
     { name = "vectra", extras = ["cli"], editable = "." },
-    { name = "vectra-cells", editable = "extensions/cells" },
+    { name = "vectra-cells", extras = ["rtl"], editable = "extensions/cells" },
     { name = "vectra-dft", editable = "extensions/dft" },
     { name = "vectra-physical", editable = "extensions/physical" },
     { name = "vectra-rtl", extras = ["cli"], editable = "extensions/rtl" },

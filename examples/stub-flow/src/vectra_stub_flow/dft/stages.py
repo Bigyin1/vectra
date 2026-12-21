@@ -20,7 +20,7 @@ class DftInsertionContext(StubContext):
 
     @property
     def design(self) -> RtlSources:
-        return self.build_inputs.one(RtlSources)
+        return self.build_inputs.group("design").one(RtlSources)
 
     def validate_inputs(self) -> None:
         self.require_own_stage(self.design)
@@ -49,13 +49,13 @@ class ScanContext(StubContext):
     command = "scan-tcl"
 
     def validate_inputs(self) -> None:
-        self.require_own_stage(self.build_inputs.one(Netlist))
+        self.require_own_stage(self.build_inputs.group("netlist").one(Netlist))
 
 
 def generate_scan_tcl(ctx: ScanContext, directory: Path) -> Result:
     return ctx.write_outputs(
         ScanTcl.create(scan_tcl=directory / "scan.tcl"),
-        netlist=ctx.build_inputs.one(Netlist).netlist,
+        netlist=ctx.build_inputs.group("netlist").one(Netlist).netlist,
     )
 
 
@@ -63,7 +63,7 @@ class SimulationContext(StubContext):
     command = "dft-sim"
 
     def validate_inputs(self) -> None:
-        layout = self.build_inputs.one(PnRResult)
+        layout = self.build_inputs.group("layout").one(PnRResult)
         self.require_own_stage(layout)
         if not layout.design.has_output(ATPG_SIMULATION_DATA):
             raise InvalidPackage(
@@ -71,11 +71,11 @@ class SimulationContext(StubContext):
             )
 
     def atpg_data(self) -> Path:
-        return self.build_inputs.one(PnRResult).design.file(ATPG_SIMULATION_DATA)
+        return self.build_inputs.group("layout").one(PnRResult).design.file(ATPG_SIMULATION_DATA)
 
 
 def simulate_vectors(ctx: SimulationContext, directory: Path) -> Result:
-    layout = ctx.build_inputs.one(PnRResult)
+    layout = ctx.build_inputs.group("layout").one(PnRResult)
     return ctx.write_outputs(
         DftSimulation.create(vectors=directory / "vectors.json"),
         netlist=layout.routed_netlist,
