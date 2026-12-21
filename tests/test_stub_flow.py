@@ -185,6 +185,8 @@ def test_hard_macro_recipes_select_their_own_contracts(tmp_path: Path) -> None:
 @pytest.mark.usefixtures("stub_clis")
 def test_stub_input_roles_choose_scope_and_pin() -> None:
     roles = import_module("vectra_stub_flow.inputs")
+    standalone = roles.tool_inputs((roles.Netlist("netlist/1.0"),), roles.MacroPnR, owner="layout")
+    assert not next(standalone).inherit_pins
     resources = (
         roles.Memory("sram/1.0"),
         roles.TechLib("cells/1.0"),
@@ -929,7 +931,7 @@ class Recipe(HardMacro.RtlRecipe):
 
     path.write_text(recipe.format(ref="demo-cpu--pnr/1.0"))
     wrong = locked_recipe(catalog, path)
-    message = r"expects RtlSources.*demo-cpu--pnr.*stub.layout 2.1"
+    message = r"expects RtlSources.*demo-cpu--pnr.*vectra.physical.routed-design 2.1"
     with pytest.raises(InvalidPackage, match=message):
         catalog.prepare(wrong)
     with pytest.raises(InvalidPackage, match=message):
@@ -1385,7 +1387,7 @@ def test_typed_package_rejects_missing_artifact() -> None:
         ref,
         {},
         interfaces={
-            "stub.layout": InterfaceData(version="2.0"),
+            "vectra.physical.routed-design": InterfaceData(version="2.0"),
             "vectra.physical.layout": InterfaceData(version="1.0"),
             "vectra.timing": InterfaceData(version="1.0"),
         },
@@ -1408,7 +1410,7 @@ def test_backend_package_reads_file_roles_and_nfs_links(catalog: Catalog, tmp_pa
     local = PackageInput(
         Ref("demo-cpu--pnr/1.0"),
         interfaces={
-            "stub.layout": InterfaceData(version="2.0", artifacts=roles),
+            "vectra.physical.routed-design": InterfaceData(version="2.0", artifacts=roles),
             "vectra.physical.layout": InterfaceData(version="1.0", artifacts={"gds": roles["gds"]}),
             "vectra.timing": InterfaceData(version="1.0"),
         },
@@ -1964,7 +1966,7 @@ def test_mismatched_macro_views_rejected_before_publication(
     env.publish(env.package(Ref("cpu--rtl/2.0"), sources={"sources.yaml": "{}"}))
     layout = env.package(Ref("cpu--pnr/1.0"), files={"liberty": "lib", "lef": "lef"})
     layout.interfaces = {
-        "stub.layout": InterfaceData(version="2.1"),
+        "vectra.physical.routed-design": InterfaceData(version="2.1"),
         "vectra.physical.layout": InterfaceData(version="1.0"),
         "vectra.timing": InterfaceData(version="1.0"),
     }

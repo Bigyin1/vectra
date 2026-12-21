@@ -175,6 +175,7 @@ def rtl_inputs(inputs: tuple[RtlInput, ...]) -> Iterator[Input]:
 def tool_inputs(
     inputs: tuple[ToolInput, ...], layout: type[PnR] | type[MacroPnR], *, owner: str | None = None
 ) -> Iterator[Input]:
+    component = component_name(owner) if owner else None
     for entry in inputs:
         item = entry.resolve(owner) if isinstance(entry, _Own) else entry
         if not isinstance(item, _Reference):
@@ -183,7 +184,7 @@ def tool_inputs(
             raise InvalidPackage(f"Use {layout.__name__} for layout input {item.ref}")
         inherit = (
             isinstance(item, _Stage)
-            and owner is not None
-            and component_name(Ref(item.ref)) == component_name(owner)
+            and component is not None
+            and component_name(Ref(item.ref)) == component
         )
         yield Input(item.ref, item.reader, "build", pin=item.pinned, inherit_pins=inherit)

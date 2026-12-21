@@ -93,6 +93,19 @@ for the expected file layout. `TechnologyLibraryRecipe` and
 
 Import physical and DFT interfaces from `vectra_physical` and `vectra_dft`.
 Use `vectra_cells` for `CompiledMemory` and `TechnologyLibrary` and
-`vectra_cells.recipes` for their recipe bases. The move preserves published
-interface IDs, including the original `stub.*` names, and format versions.
-Only working Python imports and local installation paths need updating.
+`vectra_cells.recipes` for their recipe bases. The independent extensions use these IDs.
+
+| Former ID | Current ID |
+|---|---|
+| `stub.netlist` | `vectra.physical.netlist` |
+| `stub.layout` | `vectra.physical.routed-design` |
+| `stub.dft-rtl` | `vectra.dft.rtl` |
+| `stub.scan-tcl` | `vectra.dft.scan-tcl` |
+| `stub.dft-simulation` | `vectra.dft.simulation` |
+| `stub.memory` | `vectra.cells.memory` |
+| `stub.techlib` | `vectra.cells.library` |
+
+There are no aliases for the old IDs. Republish affected inputs in dependency
+order and refresh consumer locks before publishing their results. Interface
+format versions and the IDs `vectra.rtl`, `vectra.timing` and
+`vectra.physical.layout` stay unchanged.

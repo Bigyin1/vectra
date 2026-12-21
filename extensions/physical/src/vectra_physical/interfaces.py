@@ -48,13 +48,13 @@ ATPG_SIMULATION_DATA = "atpg-simulation-data"
 
 
 class Netlist(Interface):
-    id = "stub.netlist"
+    id = "vectra.physical.netlist"
     version = "3.0"
     netlist = Artifact()
 
 
 class RoutedDesign(Interface):
-    id = "stub.layout"
+    id = "vectra.physical.routed-design"
     version = "2.1"
     optional_roles = (ATPG_SIMULATION_DATA,)
     routed_netlist = Artifact("routed-netlist")

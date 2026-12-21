@@ -125,7 +125,9 @@ A private resource leaves the choice open for subsequent stages. It still
 respects inherited pins and shares the current Conan runtime graph.
 
 Each previous stage of the current design must have the same component
-prefix as its consumer. Two standalone names are also accepted. A `Macro`
+prefix as its consumer. Stub Flow inherits pins automatically when both
+stages have that prefix, as in `cpu--rtl` and `cpu--synth`. Two standalone
+names are also accepted, with no automatic pin inheritance. A `Macro`
 pair with two explicit prefixes must agree on the prefix.
 
 Synthesis and PnR require every inherited layout, memory and technology

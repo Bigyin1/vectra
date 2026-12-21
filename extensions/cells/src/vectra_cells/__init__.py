@@ -7,12 +7,12 @@ from vectra.api.runtime import Context, Interface
 
 
 class MemoryModel(Interface):
-    id = "stub.memory"
+    id = "vectra.cells.memory"
     version = "1.0"
 
 
 class CellLibrary(Interface):
-    id = "stub.techlib"
+    id = "vectra.cells.library"
     version = "1.0"
 
 
