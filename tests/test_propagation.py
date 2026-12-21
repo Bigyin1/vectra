@@ -3,17 +3,24 @@
 from pathlib import Path
 
 import pytest
+import typer
+from typer.testing import CliRunner
 
+from tests.fixture_catalog import FIXTURE_RECIPE
+from tests.fixture_publication import publish
 from tests.helpers import locked_recipe
 from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
 from vectra._internal.conan.lockfile import create_lockfile
+from vectra._internal.packages.history import History, Pin
+from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.records import Ref
 from vectra.api.runtime import Package
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
+from vectra.tools.cli import add_tree_command
 
 pytestmark = pytest.mark.conan_remote
 
@@ -76,8 +83,12 @@ def test_pnr_pin_survives_private_stages_without_exposing_files(
         '"soc--synth/1.0", Package, "build", inherit_pins=True',
         '"cpu--pnr/3.0", Package, "build"',
     )
-    with pytest.raises(Conflict, match=r"soc--synth/1.0.*cpu--pnr/2.0.*soc--pnr/1.0.*cpu--pnr/3.0"):
+    with pytest.raises(
+        Conflict, match=r"soc--synth/1.0.*cpu--pnr/2.0.*soc--pnr/1.0.*cpu--pnr/3.0"
+    ) as conflict:
         create_lockfile(reader._client, pnr)
+    assert "soc--dft/1.0" in str(conflict.value)
+    assert "soc--rtl/1.0" in str(conflict.value)
     assert not pnr.with_name("conan.lock").exists()
     pnr.write_text(pnr.read_text().replace("cpu--pnr/3.0", "cpu--pnr/2.0"))
     create_lockfile(reader._client, pnr)
@@ -354,3 +365,48 @@ def test_pinned_dev_runtime_closure_is_checked_by_conan(
     )
     with pytest.raises(Conflict, match=r"cells/"):
         create_lockfile(env.catalog._client, path)
+
+
+def _explain_pins(catalog: Catalog, path: Path) -> str:
+    app = typer.Typer(callback=lambda: None)
+    add_tree_command(app, catalog_factory=lambda _: catalog)
+    with trace_operations() as trace:
+        result = CliRunner().invoke(app, ["tree", "--explain-pins", "--recipe", str(path)])
+    assert result.exit_code == 0, (result.output, result.exception)
+    assert trace.installs == trace.package_downloads == 0
+    return result.stdout.split("Pinned dependencies", 1)[1]
+
+
+def test_tree_explains_published_diamond_once(conan_server: LocalServer, tmp_path: Path) -> None:
+    env = Sandbox(conan_server, tmp_path / "registry")
+    cpu = env.publish(env.package(Ref("cpu--pnr/2.0")))
+    env.publish(env.package(Ref("helper/1.0")))
+    _publish_stages(env.catalog, tmp_path, cpu.ref)
+    pnr = _recipe(
+        tmp_path,
+        "soc--pnr",
+        '"soc--synth/1.0", Package, "build", inherit_pins=True',
+        '"soc--dft/1.0", Package, "build", inherit_pins=True',
+    )
+    env.catalog.prepare(locked_recipe(env.catalog, pnr)).publish()
+    path = _recipe(tmp_path, "report", '"soc--pnr/1.0", Package, "build", inherit_pins=True')
+    locked_recipe(env.catalog, path)
+    tree = _explain_pins(env.new_catalog(), path)
+    assert "cpu--pnr/2.0" in tree and "soc--pnr/1.0" in tree and "soc--synth/1.0" in tree
+    assert tree.count("soc--dft/1.0") == 2 and "soc--dft/1.0 (*)" in tree
+    assert tree.count("soc--rtl/1.0") == tree.count("[declared here]") == 1
+
+
+def test_tree_marks_incomplete_history(catalog: Catalog, tmp_path: Path) -> None:
+    cpu = publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("cpu--pnr/2.0")))
+    publish(
+        catalog,
+        FIXTURE_RECIPE,
+        PackageInput(Ref("soc--rtl/1.0")),
+        history=History(pins=(Pin(ref=cpu.ref, package_id="abc"),)),
+    )
+    path = _recipe(tmp_path, "soc--synth", '"soc--rtl/1.0", Package, "build", inherit_pins=True')
+    locked_recipe(catalog, path)
+    tree = _explain_pins(catalog, path)
+    assert "soc--rtl/1.0" in tree and "Earlier history unavailable" in tree
+    assert "[declared here]" not in tree

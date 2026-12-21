@@ -191,10 +191,13 @@ class Graph:
     def package_id(self, ref: Ref) -> str:
         return self.loaded_recipe(ref).pref.package_id
 
-    def _inherited_pins(self) -> tuple[SelectedPin, ...]:
+    def _selected_pins(self) -> tuple[SelectedPin, ...]:
         if not self._view.working:
             return ()
-        return cast("ConanHooks", self.loaded_recipe(self.root_ref))._inherited
+        return cast("ConanHooks", self.loaded_recipe(self.root_ref))._pins
+
+    def _inherited_pins(self) -> tuple[SelectedPin, ...]:
+        return tuple(item for item in self._selected_pins() if item.steps["."].via)
 
     def _check_publication_binaries(self) -> None:
         """Reject unavailable archives without downloading the resolved packages."""

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from graphlib import TopologicalSorter
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_serializer, field_validator
 
@@ -42,12 +43,36 @@ class BuildInput(PackageIdentity):
     direct: StrictBool
 
 
+class PinStep(BaseModel):
+    """Where one build declared a pin or inherited it from direct build inputs."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    declared: StrictBool = False
+    via: tuple[str, ...] = ()
+
+
+# The publishing recipe has no revision until Conan exports it. Its own
+# step uses "." and gets the exact binary identity at the next build edge.
+PinSources = dict[str, PinStep]
+
+
+def _validate_sources(steps: PinSources, inputs: set[str]) -> None:
+    if "." not in steps or steps.keys() - inputs - {"."}:
+        raise ValueError("Invalid pin source")
+    for step in steps.values():
+        if set(step.via) - inputs or not (step.declared or step.via):
+            raise ValueError("Invalid pin source edge")
+    # An absent predecessor step denotes an older release without provenance.
+    TopologicalSorter({key: step.via for key, step in steps.items()}).prepare()
+
+
 class History(BaseModel):
     """One validated entry per pin name and per distinct build identity."""
 
     model_config = ConfigDict(frozen=True)
     pins: tuple[Pin, ...] = ()
     build_inputs: tuple[BuildInput, ...] = ()
+    pin_sources: dict[str, PinSources] = {}
 
     @classmethod
     def read(cls, data: Mapping[str, object], owner: Ref) -> History:
@@ -55,14 +80,22 @@ class History(BaseModel):
             raise InvalidPackage(f"Obsolete build history for {owner}. Republish this package.")
         try:
             history = cls.model_validate(data)
-            if len({pin.ref.package_name for pin in history.pins}) != len(history.pins):
-                raise ValueError("Duplicate pin")
-            keys = {(item.ref, item.package_id) for item in history.build_inputs}
-            if len(keys) != len(history.build_inputs):
-                raise ValueError("Duplicate build input")
+            history._validate()
         except (ValueError, InvalidPackage) as error:
             raise InvalidPackage(f"Invalid build history for {owner}: {error}") from error
         return history
+
+    def _validate(self) -> None:
+        if len({pin.ref.package_name for pin in self.pins}) != len(self.pins):
+            raise ValueError("Duplicate pin")
+        keys = {(item.ref, item.package_id) for item in self.build_inputs}
+        if len(keys) != len(self.build_inputs):
+            raise ValueError("Duplicate build input")
+        if self.pin_sources.keys() - {pin.ref.package_name for pin in self.pins}:
+            raise ValueError("Unknown pin in pin_sources")
+        identities = {str(item) for item in self.build_inputs}
+        for steps in self.pin_sources.values():
+            _validate_sources(steps, identities)
 
     def contains(self, ref: Ref, package_id: str | None, *, direct: bool) -> bool:
         return any(

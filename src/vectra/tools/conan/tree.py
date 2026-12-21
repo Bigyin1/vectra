@@ -17,6 +17,7 @@ from ..common.options import RecipeOption
 
 if TYPE_CHECKING:
     from ..._internal.packages.graph import Graph
+    from ..._internal.packages.history import PinSources
     from ...api.recipes import Input
     from ...api.records import Record, Ref
 
@@ -36,7 +37,7 @@ def _package_label(graph: Graph, ref: Ref, *, style: str = "", item: Input | Non
     return label
 
 
-def dependency_tree(graph: Graph) -> Tree:
+def dependency_tree(graph: Graph, *, explain_pins: bool = False) -> Tree:
     """Show resolved package options and expand each subtree once."""
     inputs = getattr(graph.loaded_recipe(graph.root_ref), "_inputs", {})
     expanded: dict[Ref, bool] = {}
@@ -59,17 +60,46 @@ def dependency_tree(graph: Graph) -> Tree:
             add_children(branch.add(label), children)
 
     add_children(root, graph.dependencies())
-    _add_inherited_pins(root, graph)
+    _add_pins(root, graph, explain=explain_pins)
     return root
 
 
-def _add_inherited_pins(root: Tree, graph: Graph) -> None:
-    pins = graph._inherited_pins()
+def _add_pins(root: Tree, graph: Graph, *, explain: bool) -> None:
+    pins = graph._selected_pins() if explain else graph._inherited_pins()
     if not pins:
         return
-    section = root.add(Text("Inherited pins", style="bold"))
+    title = "Pinned dependencies" if explain else "Inherited pins"
+    section = root.add(Text(title, style="bold"))
     for selection in pins:
-        section.add(Text(f"{selection.pin.ref.without_revision()} via {selection.source}"))
+        ref = selection.pin.ref.without_revision()
+        if explain:
+            _explain_pin(section.add(Text(str(ref))), selection.steps)
+        else:
+            parents = (key.partition("#")[0] for key in selection.steps["."].via)
+            section.add(Text(f"{ref} via {', '.join(parents)}"))
+
+
+def _explain_pin(root: Tree, steps: PinSources) -> None:
+    """Expand each published declaration once, even when multiple stages inherit it."""
+    expanded: set[str] = set()
+
+    def expand(branch: Tree, key: str) -> None:
+        step = steps.get(key)
+        if step is None:
+            branch.add(Text("Earlier history unavailable", style="dim"))
+            return
+        if step.declared:
+            branch.add(Text("[declared here]", style="cyan"))
+        for parent in step.via:
+            label = Text(parent.partition("#")[0])
+            if parent in expanded:
+                label.append(" (*)", style="dim")
+                branch.add(label)
+                continue
+            expanded.add(parent)
+            expand(branch.add(label), parent)
+
+    expand(root, ".")
 
 
 def add_tree_command(
@@ -79,10 +109,16 @@ def add_tree_command(
 
     @app.command()
     def tree(
-        ctx: typer.Context, *, path: RecipeOption = Path("conanfile.py"), dev: bool = False
+        ctx: typer.Context,
+        *,
+        path: RecipeOption = Path("conanfile.py"),
+        dev: bool = False,
+        explain_pins: bool = typer.Option(
+            False, "--explain-pins", help="Trace pin declarations through build inputs."
+        ),
     ) -> None:
         """Show the dependency tree. (*) marks a subtree shown above."""
         with command_errors():
             catalog = catalog_factory(ctx)
             graph = catalog.read_recipe(path)._resolve(catalog, dev=dev)
-            Console().print(dependency_tree(graph), soft_wrap=True)
+            Console().print(dependency_tree(graph, explain_pins=explain_pins), soft_wrap=True)

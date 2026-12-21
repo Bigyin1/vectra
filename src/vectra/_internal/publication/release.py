@@ -82,7 +82,11 @@ def release_inputs(graph: Graph, declared: tuple[Ref, ...]) -> ReleaseInputs:
             raise InvalidPackage(f"Publication input {ref} needs an exact published revision")
     root = cast("ConanHooks", graph.loaded_recipe(graph.root_ref))
     graph._check_publication_binaries()
-    history = History(pins=root._pins, build_inputs=_build_inputs(graph))
+    history = History(
+        pins=tuple(item.pin for item in root._pins),
+        pin_sources={item.pin.ref.package_name: item.steps for item in root._pins},
+        build_inputs=_build_inputs(graph),
+    )
     return ReleaseInputs(
         dependencies=tuple(item.ref for item in graph.dependencies(scope="runtime")),
         history=history,

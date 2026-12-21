@@ -178,7 +178,15 @@ through another input has a single entry with `direct: true`.
 pins:
   - ref: "demo-cpu--pnr/1.0#abc123"
     package_id: "c1d2"
-    interfaces: [stub.layout, vectra.physical.layout, vectra.timing]
+    interfaces: [vectra.physical.routed-design, vectra.physical.layout, vectra.timing]
+pin_sources:
+  demo-cpu--pnr:
+    ".":
+      via: ["demo-top--synth/2.0#def456:a1b2"]
+    "demo-top--synth/2.0#def456:a1b2":
+      via: ["demo-top--rtl/1.0#abc123:a3b4"]
+    "demo-top--rtl/1.0#abc123:a3b4":
+      declared: true
 build_inputs:
   - ref: "demo-top--synth/2.0#def456"
     package_id: "a1b2"
@@ -187,6 +195,13 @@ build_inputs:
     package_id: "a3b4"
     direct: false
 ```
+
+`pin_sources` explains each pin. The current recipe uses `.` until it
+has a published revision. Each `via` entry identifies an input by recipe
+revision and package ID. A stage can declare the same pin and inherit it
+from multiple inputs. Shared ancestors appear once per pin. When an older
+package supplies `pins` without `pin_sources`, the pins still apply and
+[`tree --explain-pins`](../cli.md) stops at that package.
 
 **Migration.** Republish packages with the former build history or pin
 fields in dependency order. Refresh the consumer's `conan.lock` after

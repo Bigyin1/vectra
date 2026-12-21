@@ -18,7 +18,7 @@ vectra-stub-rtl --log-level status tree --recipe conanfile.py
 | Command | Arguments and options | Result |
 |---|---|---|
 | `lock [RECIPE] [--dev]` | Optional positional recipe path. `--update` checks the remote for newer revisions. | Creates or refreshes `conan.lock` next to the recipe. Without `--update`, Conan uses locally cached revisions when available. |
-| `tree [--dev]` | `--recipe FILE` | Shows the Conan dependencies resolved using the recipe's lockfile. `(*)` marks a subtree shown earlier. `(editable)` marks a workspace dependency. |
+| `tree [--dev] [--explain-pins]` | `--recipe FILE` | Shows the Conan dependencies resolved using the recipe's lockfile. `(*)` marks a subtree shown earlier. `(editable)` marks a workspace dependency. |
 
 Both commands default to `./conanfile.py`. Create and commit `conan.lock`
 before adding editable dependencies. `lock` requires a profile and rejects
@@ -35,6 +35,20 @@ demo-soc--synth/1.0
 ├── demo-cpu--pnr/1.0 [build, pinned]
 └── Inherited pins
     └── demo-cpu--pnr/1.0 via demo-soc--dft-rtl/1.0
+```
+
+Use `tree --explain-pins` to replace the summary with a trace of both local
+and inherited pins. The trace uses recipe metadata alone. A pin declared
+by several stages shows every source, with `(*)` marking a shared ancestor.
+`Earlier history unavailable` identifies where the recorded chain ends.
+
+```text
+└── Pinned dependencies
+    └── demo-cpu--pnr/1.0
+        ├── [declared here]
+        └── demo-soc--dft-rtl/1.0
+            └── demo-soc--rtl/1.0
+                └── [declared here]
 ```
 
 For RTL, see [`init`](rtl/README.md#create-and-check-a-project) and

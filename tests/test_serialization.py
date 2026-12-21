@@ -26,6 +26,27 @@ from vectra.api.records import JSON, Record, Ref
         ({"upstream_pins": {"lib": "lib/1.0#rev:id"}}, "Republish"),
         ({"pins": [{"ref": "lib/1.0", "package_id": "id"}]}, "exact recipe revision"),
         ({"pins": [{"ref": "lib/1.0#rev", "package_id": "id"}] * 2}, "Duplicate pin"),
+        ({"pin_sources": {"unknown": {}}}, "Unknown pin"),
+        (
+            {
+                "pins": [{"ref": "lib/1.0#rev", "package_id": "id"}],
+                "pin_sources": {"lib": {".": {"via": ["other/1.0#rev:id"]}}},
+            },
+            "Invalid pin source edge",
+        ),
+        (
+            {
+                "pins": [{"ref": "lib/1.0#rev", "package_id": "id"}],
+                "build_inputs": [{"ref": "rtl/1.0#rev", "package_id": "id", "direct": True}],
+                "pin_sources": {
+                    "lib": {
+                        ".": {"via": ["rtl/1.0#rev:id"]},
+                        "rtl/1.0#rev:id": {"via": ["rtl/1.0#rev:id"]},
+                    }
+                },
+            },
+            "cycle",
+        ),
         ({"build_inputs": [{"ref": "lib/1.0#rev", "package_id": "id"}]}, "direct"),
         (
             {"build_inputs": [{"ref": "lib/1.0#rev", "package_id": "id", "direct": True}] * 2},
