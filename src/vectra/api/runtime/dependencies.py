@@ -40,13 +40,17 @@ class Dependencies(Mapping[str, Package]):
     ) -> tuple[Package, ...]:
         """Validate all views first. A group shares one fetch on first file access."""
         selected = tuple((ref, reader_for(ref)) for ref in refs)
-        # A narrower query must not trigger a previous all() group's pending fetch.
+        # A lazy all() must never widen an earlier one() request. Eager queries
+        # can regroup pending readers because they fetch the selection immediately.
+        regroup = not lazy or len(selected) == 1
         missing = {}
         for key in selected:
             ref, reader = key
             existing = self._packages.get(key)
-            if existing is None or existing._access.load is not None:
-                missing[key] = existing if existing is not None else reader(self._graph.info(ref))
+            if existing is None:
+                missing[key] = reader(self._graph.info(ref))
+            elif regroup and existing._access.load is not None:
+                missing[key] = existing
         self._schedule(missing)
         self._packages.update(missing)
         packages = tuple(self._packages[key] for key in selected)

@@ -82,18 +82,25 @@ def test_direct_selects_immediate_inputs_before_download(
     assert fetch.downloaded_packages == ("cell",)
 
 
-def test_narrower_request_does_not_fetch_a_pending_group(
-    conan_server: LocalServer, tmp_path: Path
+@pytest.mark.parametrize("single_first", [False, True])
+def test_single_request_does_not_fetch_a_pending_group(
+    conan_server: LocalServer, tmp_path: Path, single_first: bool
 ) -> None:
     env = Sandbox(conan_server, tmp_path)
     cells = tuple(_publish_layout(env, name, Cell) for name in ("left", "right"))
     top = env.publish(env.package(Ref("top/1.0")), dependencies=cells)
     deps = Catalog(conan_server.configure(tmp_path / "consumer")).context(top.ref).dependencies
     with trace_operations() as trace:
-        views = deps.all(Cell)
+        if single_first:
+            left = deps.one(Cell, name="left")
+            views = deps.all(Cell)
+        else:
+            views = deps.all(Cell)
+            left = deps.one(Cell, name="left")
         assert tuple(p.ref for p in views) == cells
+        assert left is views[0]
         assert not trace.commands
-        assert deps.one(Cell, name="left").layout.read_text() == "left"
+        assert left.layout.read_text() == "left"
         assert trace.downloaded_packages == ("left",)
         assert views[1].layout.read_text() == "right"
         assert list(trace.downloaded_packages) == ["left", "right"]
