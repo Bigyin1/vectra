@@ -8,10 +8,10 @@ from functools import cached_property
 from vectra.api.records import JSON
 from vectra.api.runtime.dependencies import Dependencies
 
-from ..be.packages import BackendResultPackage
+from ..be.packages import PnRResult
 from ..common.reports import input_summary
 from .packages import (
-    CompiledMemoryPackage,
+    CompiledMemory,
     PhysicalFiles,
     PhysicalLayout,
     TechnologyLibrary,
@@ -26,8 +26,8 @@ class PhysicalInputs:
     inputs: Dependencies
 
     @cached_property
-    def macros(self) -> tuple[BackendResultPackage | CompiledMemoryPackage, ...]:
-        return (*self.inputs.all(BackendResultPackage), *self.inputs.all(CompiledMemoryPackage))
+    def macros(self) -> tuple[PnRResult | CompiledMemory, ...]:
+        return (*self.inputs.all(PnRResult), *self.inputs.all(CompiledMemory))
 
     @cached_property
     def libraries(self) -> tuple[TechnologyLibrary, ...]:

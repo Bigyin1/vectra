@@ -1,5 +1,5 @@
 """Public package types shared by the RTL and physical tools."""
 
-from .components.packages import CompiledMemoryPackage, TechnologyLibrary
+from .components.packages import CompiledMemory, TechnologyLibrary
 
-__all__ = ["CompiledMemoryPackage", "TechnologyLibrary"]
+__all__ = ["CompiledMemory", "TechnologyLibrary"]

@@ -123,8 +123,8 @@ dft_inputs = (Input("demo-top--rtl/1.0", RtlSources, "build", inherit_pins=True)
 
 # demo-top--synth/2.0
 synthesis_inputs = (
-    Input("demo-top--dft-rtl/1.0", DftRtlPackage, "build", inherit_pins=True),
-    Input("demo-cpu--pnr/1.0", BackendResultPackage, "build"),
+    Input("demo-top--dft-rtl/1.0", DftRtl, "build", inherit_pins=True),
+    Input("demo-cpu--pnr/1.0", PnRResult, "build"),
 )
 ```
 
@@ -200,7 +200,7 @@ and supply their own Conan coordinates and requirements.
 
 | Attribute | Default | Purpose |
 | --- | --- | --- |
-| `result` | `Package` | Class used to validate and read the published files and metadata |
+| `result` | `Package` | Use an `Interface` subclass for typed outputs or keep `Package` for untyped files |
 | `context_type` | `Context` | Working context supplied to tools and the transformation |
 | `transform` | `None` | Optional `staticmethod(function)` accepting the context and output directory and returning a `Result` |
 
@@ -252,7 +252,7 @@ uses the recipe's `payload`. For a transformation, pass `execution.run()` to
 
 Use `vectra_rtl.recipes.RtlModelsRecipe` for a package that contributes
 models alongside other artifacts. Set `result` to the library's own
-`Package` subclass with `rtl = RtlSources.bind()`. With `track_sources = False`, publish model files under
+`Interface` subclass with `rtl = RtlSources.bind()`. With `track_sources = False`, publish model files under
 `rtl/` or supply `rtl/sources.yaml`. For models in Git set `track_sources = True`
 and keep `sources.yaml` alongside the recipe. A technology library is
 [one example](../stub-flow.md).

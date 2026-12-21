@@ -111,7 +111,7 @@ Follow a request through these packages under `src/vectra`.
   for graph resolution and installation independent of the publishing flow.
 - `api/runtime/context.py` provides tool inputs. `dependencies.py` handles
   queries on the shared graph. `execution.py` owns execution and publication.
-  `api/package.py` defines `Package` and `Result`.
+  `api/package.py` defines `Package`, `Interface` and `Result`.
 - `tools/cli.py` exports the reusable Typer commands. `tools/common` holds
   shared options and context managers. `tools/conan` handles locks, trees
   and workspaces.

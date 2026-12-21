@@ -39,7 +39,7 @@ with `catalog.prepare(recipe).publish()`.
 
 ## Version a result
 
-Give each concrete class a stable, case-sensitive `id` without whitespace
+Give each individual data format a stable, case-sensitive `id` without whitespace
 and a `version` in `major.minor` form. Use the same ID across Python
 renames and independent [readers](../api/runtime.md#consumer-defined-readers)
 of the same format. Subclasses must explicitly choose their ID even if they
@@ -53,8 +53,8 @@ Accessing a required field absent in an older result fails at that point.
 An absent or incompatible schema fails when requesting the typed package.
 No alternate release is selected.
 
-For existing typed packages, move the fields to interfaces, republish
-in dependency order and update consumer locks. Each entry under
-`vectra.interfaces` has its own version. Composite Python classes stay local.
+A composite `Interface` has no ID or version of its own. Each entry under
+`vectra.interfaces` has its own version. Changing a composition in Python
+keeps the existing exports readable when their individual contracts match.
 
 [Result fields](../api/runtime.md#package) · [Recipe API](../api/recipes.md)

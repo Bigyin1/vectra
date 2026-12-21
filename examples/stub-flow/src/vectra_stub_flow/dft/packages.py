@@ -3,19 +3,19 @@
 from vectra.api.runtime import Artifact, Interface
 
 
-class DftRtlPackage(Interface):
+class DftRtl(Interface):
     id = "stub.dft-rtl"
     version = "1.0"
     rtl = Artifact("dft-rtl")
 
 
-class ScanTclPackage(Interface):
+class ScanTcl(Interface):
     id = "stub.scan-tcl"
     version = "1.0"
     scan_tcl = Artifact("scan-tcl")
 
 
-class DftSimulationPackage(Interface):
+class DftSimulation(Interface):
     id = "stub.dft-simulation"
     version = "1.0"
     vectors = Artifact()

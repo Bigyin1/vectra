@@ -11,27 +11,27 @@ from vectra.api.runtime import Result
 
 from ..common.stage import GeneratedRecipe, StubContext
 from ..components.packages import (
-    CompiledMemoryPackage,
+    CompiledMemory,
     PhysicalLayout,
     TechnologyLibrary,
     TimingModels,
 )
-from ..dft.packages import DftRtlPackage, ScanTclPackage
-from .packages import ATPG_SIMULATION_DATA, BackendResultPackage, NetlistPackage, RoutedDesign
+from ..dft.packages import DftRtl, ScanTcl
+from .packages import ATPG_SIMULATION_DATA, Netlist, PnRResult, RoutedDesign
 
 
 class SynthesisContext(StubContext):
     command = "synth"
 
     @property
-    def design(self) -> RtlSources | DftRtlPackage:
-        designs: tuple[RtlSources | DftRtlPackage, ...] = (
+    def design(self) -> RtlSources | DftRtl:
+        designs: tuple[RtlSources | DftRtl, ...] = (
             *(
                 item
                 for item in self.build_inputs.all(RtlSources)
                 if item.rtl_kind in ("soft-ip", "hard-macro")
             ),
-            *self.build_inputs.all(DftRtlPackage),
+            *self.build_inputs.all(DftRtl),
         )
         if len(designs) != 1:
             raise InvalidPackage("Synthesis requires exactly one input: rtl or dft-rtl")
@@ -39,7 +39,7 @@ class SynthesisContext(StubContext):
 
     def validate_inputs(self) -> None:
         self.require_own_stage(self.design)
-        self.require_pinned_inputs(BackendResultPackage, CompiledMemoryPackage, TechnologyLibrary)
+        self.require_pinned_inputs(PnRResult, CompiledMemory, TechnologyLibrary)
 
     def input_metadata(self) -> dict[str, JSON]:
         return self.physical.summary(self.physical.liberty, self.physical.lef)
@@ -47,12 +47,12 @@ class SynthesisContext(StubContext):
 
 def synthesize(ctx: SynthesisContext, directory: Path) -> Result:
     design = ctx.design
-    if isinstance(design, DftRtlPackage):
+    if isinstance(design, DftRtl):
         sources = SourceList(files=(design.rtl,), target="synth")
     else:
         sources = rtl.sources(ctx, root=design, target="synth", exclude_macros=True)
     return ctx.write_outputs(
-        NetlistPackage.create(netlist=directory / "synthesis" / "netlist.v"),
+        Netlist.create(netlist=directory / "synthesis" / "netlist.v"),
         rtl=sources.files,
         include_dirs=sources.incdirs,
         defines=sources.defines,
@@ -69,12 +69,12 @@ class PnRContext(StubContext):
     output_name: str
 
     @property
-    def netlist(self) -> NetlistPackage:
-        return self.build_inputs.one(NetlistPackage)
+    def netlist(self) -> Netlist:
+        return self.build_inputs.one(Netlist)
 
     @property
-    def scan(self) -> ScanTclPackage | None:
-        scripts = self.build_inputs.all(ScanTclPackage)
+    def scan(self) -> ScanTcl | None:
+        scripts = self.build_inputs.all(ScanTcl)
         if len(scripts) > 1:
             raise InvalidPackage("PnR accepts at most one Scan Tcl input")
         return scripts[0] if scripts else None
@@ -86,7 +86,7 @@ class PnRContext(StubContext):
             self.require_own_stage(scan)
             if not self.built_from(scan, netlist):
                 raise InvalidPackage(f"{scan.ref} does not depend on {netlist.ref}")
-        self.require_pinned_inputs(BackendResultPackage, CompiledMemoryPackage, TechnologyLibrary)
+        self.require_pinned_inputs(PnRResult, CompiledMemory, TechnologyLibrary)
 
     def input_metadata(self) -> dict[str, JSON]:
         return self.physical.summary(self.physical.liberty, self.physical.lef, self.physical.gds)
@@ -115,13 +115,13 @@ def place_and_route(ctx: PnRContext, directory: Path) -> Result:
 
 
 class SynthesisRecipe(GeneratedRecipe):
-    result = NetlistPackage
+    result = Netlist
     context_type = SynthesisContext
     transform = staticmethod(synthesize)
 
 
 class PnRRecipe(GeneratedRecipe):
-    result = BackendResultPackage
+    result = PnRResult
     context_type = PnRContext
     transform = staticmethod(place_and_route)
     output_name: str | None = None

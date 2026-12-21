@@ -13,9 +13,9 @@ from vectra.api.recipes import Input
 from vectra.api.records import Ref
 from vectra.api.runtime import Package
 
-from .be.packages import BackendResultPackage, NetlistPackage
-from .components.packages import CompiledMemoryPackage, TechnologyLibrary
-from .dft.packages import DftRtlPackage, ScanTclPackage
+from .be import packages as be
+from .components.packages import CompiledMemory, TechnologyLibrary
+from .dft import packages as dft
 from .rtl.packages import PhysicalModel
 
 
@@ -101,30 +101,30 @@ class Rtl(_Stage):
 
 class DftRtl(_Stage):
     stage = "dft-rtl"
-    reader = DftRtlPackage
+    reader = dft.DftRtl
 
 
 class Netlist(_Stage):
     stage = "synth"
-    reader = NetlistPackage
+    reader = be.Netlist
 
 
 class ScanTcl(_Stage):
     stage = "scan-tcl"
-    reader = ScanTclPackage
+    reader = dft.ScanTcl
 
 
 class PnR(_Stage):
     """The layout of this design for post-layout simulation."""
 
     stage = "pnr"
-    reader = BackendResultPackage
+    reader = be.PnRResult
 
 
 class MacroPnR(_Reference):
     """A physical dependency shared between synthesis and PnR."""
 
-    reader = BackendResultPackage
+    reader = be.PnRResult
     pinned = True
 
     def __init__(self, ref: str | Ref) -> None:
@@ -137,7 +137,7 @@ class MacroPnR(_Reference):
 
 
 class Memory(_Reference):
-    reader = CompiledMemoryPackage
+    reader = CompiledMemory
     rtl_scope = "runtime"
     pinned = True
 

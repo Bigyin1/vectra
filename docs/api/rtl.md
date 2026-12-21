@@ -135,7 +135,7 @@ See [compilation rules](../rtl/compilation.md) and [model handling](../rtl/varia
 
 ## RtlSources
 
-`RtlSources(record)` reads the `vectra.rtl` format. A composite package can bind it alongside other interfaces. RTL discovery reads its `rtl_kind`. `ref`, `rtl_kind`,
+`RtlSources(record)` reads the `vectra.rtl` format. A composite `Interface` can include it with `rtl = RtlSources.bind()`. RTL discovery reads its `rtl_kind`. `ref`, `rtl_kind`,
 `files` and `source` describe the supplied record. Optional `metadata` is an
 `RtlMetadata` object whose `top` identifies a fixed logical design top.
 

@@ -69,7 +69,7 @@ class RtlModelsRecipe(PackageRecipe):
 
     def _interface_metadata(self, name: str, payload: JSON) -> dict[str, JSON]:
         fields = dict(super()._interface_metadata(name, payload))
-        if self.result._contracts()[name].id != RtlSources.id:
+        if self.result._contracts[name].id != RtlSources.id:
             return fields
         for key in ("rtl", "rtl_kind"):
             if key in fields:
@@ -91,7 +91,7 @@ class RtlRecipe(RtlModelsRecipe):
 
     def _interface_metadata(self, name: str, payload: JSON) -> dict[str, JSON]:
         fields = super()._interface_metadata(name, payload)
-        if self.result._contracts()[name].id != RtlSources.id:
+        if self.result._contracts[name].id != RtlSources.id:
             return fields
         if self.rtl_kind == "models":
             raise InvalidPackage("Use RtlModelsRecipe for models in a non-RTL package")

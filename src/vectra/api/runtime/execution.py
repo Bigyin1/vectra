@@ -148,8 +148,6 @@ class Execution(Generic[C]):
         reader = self._result
         if result._package is not None and result._package is not reader:
             raise InvalidPackage(f"Expected {reader.__name__}, got {result._package.__name__}")
-        if "outputs" in result.metadata:
-            raise InvalidPackage("Result metadata reserves the outputs key")
 
     def run_and_publish(self) -> Record:
         """Run in a temporary directory, publish once, then clean up local outputs."""

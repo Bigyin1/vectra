@@ -21,7 +21,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import Ref
-from vectra.api.runtime import Context, Interface, Package, Result
+from vectra.api.runtime import Context, Interface, Result
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 
@@ -33,7 +33,7 @@ class TechnologyData(Interface):
     version = "2.1"
 
 
-class Technology(Package):
+class Technology(Interface):
     technology = TechnologyData.bind()
     rtl = RtlSources.bind()
 

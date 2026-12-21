@@ -4,12 +4,12 @@ from pathlib import Path
 
 from vectra.api.runtime import Artifact, Interface
 
-from ..components.packages import PhysicalPackage
+from ..components.packages import PhysicalData
 
 ATPG_SIMULATION_DATA = "atpg-simulation-data"
 
 
-class NetlistPackage(Interface):
+class Netlist(Interface):
     id = "stub.netlist"
     version = "3.0"
     netlist = Artifact()
@@ -22,7 +22,7 @@ class RoutedDesign(Interface):
     routed_netlist = Artifact("routed-netlist")
 
 
-class BackendResultPackage(PhysicalPackage):
+class PnRResult(PhysicalData):
     design = RoutedDesign.bind()
 
     @property

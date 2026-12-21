@@ -8,7 +8,7 @@ from pathlib import Path
 
 from vectra_rtl import RtlSources
 
-from vectra.api.runtime import Artifact, Interface, Package
+from vectra.api.runtime import Artifact, Interface
 
 
 class PhysicalLayout(Interface):
@@ -40,7 +40,7 @@ class CellLibrary(Interface):
     version = "1.0"
 
 
-class PhysicalPackage(Package):
+class PhysicalData(Interface):
     timing = TimingModels.bind()
     physical = PhysicalLayout.bind()
 
@@ -57,12 +57,12 @@ class PhysicalPackage(Package):
         return self.physical.gds
 
 
-class TechnologyLibrary(PhysicalPackage):
+class TechnologyLibrary(PhysicalData):
     rtl = RtlSources.bind()
     cells = CellLibrary.bind()
 
 
-class CompiledMemoryPackage(PhysicalPackage):
+class CompiledMemory(PhysicalData):
     rtl = RtlSources.bind()
     memory = MemoryModel.bind()
 

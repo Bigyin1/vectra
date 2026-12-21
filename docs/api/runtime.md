@@ -6,13 +6,13 @@
 
 ```python
 from vectra.api.catalog import Catalog
-from vectra_stub_flow.be.packages import NetlistPackage
+from vectra_stub_flow.be.packages import Netlist
 
 catalog = Catalog()
 recipe = catalog.read_recipe("backend/pnr/conanfile.py")
 execution = catalog.prepare(recipe)
 ctx = execution.context
-netlist = ctx.build_inputs.one(NetlistPackage)
+netlist = ctx.build_inputs.one(Netlist)
 print(netlist.ref, netlist.netlist)
 ```
 
@@ -44,9 +44,9 @@ returning unless you request `metadata_only=True`.
 | Query | Meaning |
 | --- | --- |
 | `deps["backend-scripts"]` | One direct package by name |
-| `deps.one(NetlistPackage)` | Exactly one direct match. Missing or ambiguous inputs raise `InvalidPackage` |
-| `deps.one(NetlistPackage, name="demo-cpu--synth")` | Require the name and a compatible result format |
-| `deps.all(NetlistPackage)` | All direct matches, possibly an empty tuple |
+| `deps.one(Netlist)` | Exactly one direct match. Missing or ambiguous inputs raise `InvalidPackage` |
+| `deps.one(Netlist, name="demo-cpu--synth")` | Require the name and a compatible result format |
+| `deps.all(Netlist)` | All direct matches, possibly an empty tuple |
 | `deps.direct()` | All immediate inputs in the group's iteration order |
 | `deps.direct(metadata_only=True)` | Inspect only immediate inputs without downloading their files |
 | `deps.topological()` | This group's direct inputs and their transitive dependencies, producers first |
@@ -65,7 +65,7 @@ For example, a PnR tool can list its inputs and then fetch the netlist it needs.
 for package in ctx.build_inputs.direct(metadata_only=True):
     print(package.ref, package.file_names)
 
-netlist = ctx.build_inputs.one(NetlistPackage)
+netlist = ctx.build_inputs.one(Netlist)
 print(netlist.netlist)
 ```
 
@@ -106,14 +106,13 @@ Editable results have no published build history.
 
 ## Consumer-defined readers
 
-An `Interface` describes the data a tool reads from one package. A `Package`
-can bind several interfaces. The composition is local to the reader and has no
-separate format ID. Conan still identifies the release and its configuration. Binding names are local Python attributes.
-The producer and consumer can define different classes and choose different
-attribute names. Only the interface IDs and compatible versions must match.
+A `Package` represents one resolved Conan package. An `Interface` describes
+the part of it a tool uses. Declare a versioned interface for one data
+format, or compose several interfaces on the same package with `bind()`.
+Both forms work as a recipe's `result`, an input type or a dependency query.
 
 ```python
-from vectra.api.runtime import Artifact, Interface, Metadata, Package
+from vectra.api.runtime import Artifact, Interface, Metadata
 
 
 class Timing(Interface):
@@ -129,7 +128,7 @@ class Layout(Interface):
     lef = Artifact()
 
 
-class PhysicalData(Package):
+class PhysicalData(Interface):
     timing = Timing.bind()
     layout = Layout.bind()
 
@@ -140,22 +139,30 @@ result = PhysicalData.create(
 )
 ```
 
-Declare `result = PhysicalData` on the recipe. The producer validates all
-bindings. Each interface has its own metadata and generated JSON schema
-in `vectra.interfaces` in `conandata.yml`. Shared file roles must identify
-the same output. A package contains at most one entry per interface ID.
+With `result = PhysicalData` the recipe publishes two entries under
+`vectra.interfaces` in `conandata.yml`. Each has its own version, artifact
+roles, metadata and generated schema for declared metadata fields. Shared
+file roles must refer to the same output.
+
+The composition and its binding names are local Python declarations.
+Consumers can choose different names or require a subset of the interfaces.
+To extend a composition, subclass it and add bindings. Each ID must occur
+once. A binding must refer to a single versioned interface. Keep `id`,
+`version`, `Artifact`, `Metadata` and `GitSources` on those individual
+interfaces. Either form can define Python methods.
 
 ```python
 chip = ctx.build_inputs["chip"]
-if chip.has_interface(Timing):
-    timing = chip.interface(Timing)
-    print(timing.published_version, timing.corner, timing.library)
+if chip.has_interface(PhysicalData):
+    data = chip.interface(PhysicalData)
+    print(data.timing.published_version, data.timing.corner, data.layout.lef)
 
 for item in ctx.build_inputs.all(PhysicalData):
     print(item.timing.library, item.layout.lef)
 ```
 
-`has_interface()` tests presence by ID alone. Binding a reader checks only
+`has_interface()` checks that all requested IDs are present, without checking versions
+or fetching files. Calling `interface()` checks compatibility for
 the requested contracts. A tool can read timing from a package with an
 incompatible layout version. Asking for both raises `InvalidPackage`.
 The default policy accepts the same major. An add-on can override it.
@@ -172,7 +179,10 @@ class MigratingTiming(Timing):
 
 A reader that accepts an older format must understand its fields.
 Vectra never imports the producer's classes or selects a different release.
-Republish packages from the previous single-schema format and refresh consumer locks.
+To migrate a composition that already uses `bind()`, change its base class
+from `Package` to `Interface`. Packages published with `vectra.interfaces`
+remain readable with their existing locks. Older single-schema exports
+require republication and a lock refresh.
 
 ## Select inputs before downloading files
 
@@ -196,7 +206,7 @@ Use `package.has_interface(Layout)` to test for a published ID before binding a 
 materialized result, even if an earlier query downloaded them.
 
 ```python
-netlist = ctx.build_inputs.one(NetlistPackage)
+netlist = ctx.build_inputs.one(Netlist)
 inputs = ctx.build_inputs.subgraph(netlist)
 print(tuple(inputs))  # Direct runtime input names of this netlist
 ```
@@ -215,7 +225,7 @@ can use `from vectra_rtl import rtl` and call
 ## Validate inputs
 
 Override `validate_inputs()` to reject incompatible input combinations.
-Use `self.require_pinned_inputs(BackendResultPackage, TechnologyLibrary)`
+Use `self.require_pinned_inputs(PnRResult, TechnologyLibrary)`
 to require direct build inputs for all inherited pins of those formats.
 The check uses the interface IDs recorded in each pin. A transitive package or a
 development input alone cannot satisfy it. The error lists all missing
@@ -225,15 +235,15 @@ pass through this stage without being declared again.
 ```python
 from vectra.api.errors import InvalidPackage
 from vectra.api.runtime import Context
-from vectra_stub_flow.be.packages import NetlistPackage
-from vectra_stub_flow.dft.packages import ScanTclPackage
+from vectra_stub_flow.be.packages import Netlist
+from vectra_stub_flow.dft.packages import ScanTcl
 
 
 class LayoutContext(Context):
     def validate_inputs(self) -> None:
         deps = self.build_inputs
-        netlist = deps.one(NetlistPackage)
-        for scan in deps.all(ScanTclPackage):
+        netlist = deps.one(Netlist)
+        for scan in deps.all(ScanTcl):
             if not self.built_from(scan, netlist):
                 raise InvalidPackage(f"{scan.ref} does not depend on {netlist.ref}")
 ```
@@ -273,10 +283,10 @@ See [a complete transformation](../advanced/stages.md).
 
 ## Package
 
-A `Package` gives tools typed access to a stage result. The catalog and
+A `Package` exposes the Conan identity, files and available interfaces. The catalog and
 publication APIs use [Record](catalog.md#record) for storage metadata.
 Use a context input group to obtain packages.
-Declare individual fields on `Interface` and combine them with `bind()`.
+Declare typed fields on an `Interface` subclass.
 
 ```python
 from pathlib import Path
@@ -386,7 +396,7 @@ record using `catalog.get(ref, with_sources=True)`.
 
 ## Result
 
-`Package.create(...)` returns a `Result`. For dynamic file lists, return
+Calling `create(...)` on a concrete `Interface` returns a `Result`. For dynamic file lists, return
 `Result(outputs, metadata={}, external_outputs=frozenset())` directly.
 `outputs` maps roles or published names to paths. `external_outputs` selects
 absolute paths to retain on shared storage. Each interface records its own mapping from artifact roles to published names.

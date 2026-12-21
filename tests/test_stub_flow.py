@@ -1038,7 +1038,7 @@ def _check_testbench(
 def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
     backend = import_module("vectra_stub_flow.be.packages")
     dft = import_module("vectra_stub_flow.dft.packages")
-    route = backend.BackendResultPackage(reader.get(refs["pnr"]))
+    route = backend.PnRResult(reader.get(refs["pnr"]))
     published = reader.context(refs["pnr"])
     assert published.built_from(route, refs["rtl"])
     assert not published.built_from(route, refs["rtl"], direct=True)
@@ -1049,9 +1049,9 @@ def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
     receipt = json.loads(route.gds.read_text())
     assert receipt["tool_inputs"]["netlist"] == "netlist.v"
     assert receipt["tool_inputs"]["scan_tcl"] == "scan.tcl"
-    scan = dft.ScanTclPackage(reader.get(refs["scan-tcl"]))
+    scan = dft.ScanTcl(reader.get(refs["scan-tcl"]))
     assert json.loads(scan.scan_tcl.read_text())["tool_inputs"] == {"netlist": "netlist.v"}
-    sim = dft.DftSimulationPackage(reader.get(refs["dft-sim"]))
+    sim = dft.DftSimulation(reader.get(refs["dft-sim"]))
     vectors = json.loads(sim.vectors.read_text())
     atpg_data = route.atpg_simulation_data
     assert atpg_data.name == "atpg-sim-input.json"
@@ -1114,7 +1114,7 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
     assert all(sources.macro_inputs[ref].kind == "compiled-memory" for ref in sources.macros[1:])
     assert sources.macros[0] == cpu["rtl"]
     assert tuple(ref.package_name for ref in sources.macros[1:]) == _SRAM_NAMES
-    insertion = json.loads(dft.DftRtlPackage(reader.get(soc["dft-rtl"])).rtl.read_text())
+    insertion = json.loads(dft.DftRtl(reader.get(soc["dft-rtl"])).rtl.read_text())
     assert insertion["tool_inputs"]["rtl_sources"] == [path.name for path in sources.files]
     assert insertion["tool_inputs"] == {
         "rtl_sources": [path.name for path in sources.files],
@@ -1126,7 +1126,7 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
     context = reader.context(soc["synth"])
     assert context.built_from(soc["synth"], cpu["pnr"])
     assert "demo-cpu--pnr" not in reader.context(soc["rtl"]).dependencies
-    route = json.loads(backend.BackendResultPackage(reader.get(soc["pnr"])).gds.read_text())
+    route = json.loads(backend.PnRResult(reader.get(soc["pnr"])).gds.read_text())
     assert route["tool_inputs"]["macro_gds"] == [
         f"{name}.gds" for name in ("demo-cpu", *_SRAM_NAMES)
     ]
@@ -1163,7 +1163,7 @@ def _check_backend_dependencies(reader: Catalog, refs: dict[str, Ref]) -> None:
 def _check_stage_checkouts(reader: Catalog, root: Path, refs: dict[str, Ref]) -> None:
     record = reader.get(refs["synth"], with_sources=True)
     assert record.source and record.source.is_dir()
-    netlist = import_module("vectra_stub_flow.be.packages").NetlistPackage(record)
+    netlist = import_module("vectra_stub_flow.be.packages").Netlist(record)
     assert not hasattr(netlist, "sources") and netlist.netlist.is_file()
 
     workspace = Workspace(reader, root / "workspace/conanws.yml")
@@ -1396,7 +1396,7 @@ def test_typed_package_rejects_missing_artifact(
             "vectra.timing": InterfaceData(version="1.0"),
         },
     )
-    layout = backend.BackendResultPackage(record)
+    layout = backend.PnRResult(record)
     with pytest.raises(InvalidPackage, match="does not provide gds"):
         _ = layout.gds
 
@@ -1422,7 +1422,7 @@ def test_backend_package_reads_file_roles_and_nfs_links(catalog: Catalog, tmp_pa
         files=files,
         external_names=external,
     )
-    package = backend.BackendResultPackage(publish(catalog, FIXTURE_RECIPE, local))
+    package = backend.PnRResult(publish(catalog, FIXTURE_RECIPE, local))
 
     assert package.has_output("gds")
     assert package.gds == nfs
@@ -1885,8 +1885,8 @@ class Generated(GeneratedRtlRecipe):
 @pytest.mark.usefixtures("stub_clis")
 def test_pnr_rejects_unrelated_scan_tcl(catalog: Catalog, tmp_path: Path) -> None:
     for name, module, reader, role in (
-        ("logic", "be", "NetlistPackage", "netlist"),
-        ("script", "dft", "ScanTclPackage", "scan-tcl"),
+        ("logic", "be", "Netlist", "netlist"),
+        ("script", "dft", "ScanTcl", "scan-tcl"),
     ):
         directory = tmp_path / name
         directory.mkdir()

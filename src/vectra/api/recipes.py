@@ -136,7 +136,7 @@ class PackageRecipe(ConanHooks):
 
     def _interface_data(self, files: Mapping[str, Path], payload: JSON) -> dict[str, InterfaceData]:
         result = {}
-        for name, contract in self.result._contracts().items():
+        for name, contract in self.result._contracts.items():
             data = self._interface_metadata(name, payload)
             roles = {a.role for a in contract._artifacts.values()} | set(contract.optional_roles)
             names = {role: self.artifact_roles.get(role, role) for role in sorted(roles)}

@@ -50,8 +50,20 @@ An editable view has no verifiable published history. Local runs warn about
 the unchecked pair and publication rejects editable inputs.
 The RTL team's [PhysicalModel](../examples/stub-flow/src/vectra_stub_flow/rtl/packages.py)
 reads LEF and Liberty through the layout and timing interfaces. The backend publishes
-the full layout using its own `BackendResultPackage` class.
+the full layout using its own `PnRResult` class.
 The RTL source list excludes development and build inputs.
+
+Stub Flow keeps input declarations in `inputs` and result interfaces in
+the corresponding flow's `packages` module. Qualify the names when both
+occur together.
+
+```python
+from vectra_stub_flow import inputs
+from vectra_stub_flow.be import packages as be
+
+declaration = inputs.Netlist.own("2.1")
+netlist = ctx.build_inputs.one(be.Netlist)
+```
 
 ## Read data across different package types
 

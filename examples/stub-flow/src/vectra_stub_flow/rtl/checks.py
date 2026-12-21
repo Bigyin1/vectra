@@ -10,7 +10,7 @@ from vectra_rtl.context import RtlContext
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import JSON
 
-from ..components.packages import CompiledMemoryPackage
+from ..components.packages import CompiledMemory
 from .packages import PhysicalModel
 
 
@@ -30,10 +30,10 @@ class RtlChecks:
         """Report source files and optional macro abstracts for the lint stub."""
         sources = self.context.sources(module, target=target, exclude_macros=physical)
         report = _source_report(sources)
-        layouts: tuple[PhysicalModel | CompiledMemoryPackage, ...] = (
+        layouts: tuple[PhysicalModel | CompiledMemory, ...] = (
             (
                 *self.context.dev_inputs.all(PhysicalModel),
-                *self.context.dependencies.all(CompiledMemoryPackage),
+                *self.context.dependencies.all(CompiledMemory),
             )
             if physical
             else ()

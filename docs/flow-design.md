@@ -21,13 +21,13 @@ package. They can live in separate Git repositories.
 
 ```python
 from vectra.api.catalog import Catalog
-from vectra_stub_flow.be.packages import NetlistPackage
+from vectra_stub_flow.be.packages import Netlist
 
 catalog = Catalog()
 recipe = catalog.read_recipe("backend/pnr/conanfile.py")
 execution = catalog.prepare(recipe)
 ctx = execution.context
-netlist = ctx.build_inputs.one(NetlistPackage)
+netlist = ctx.build_inputs.one(Netlist)
 print(netlist.netlist)
 ```
 

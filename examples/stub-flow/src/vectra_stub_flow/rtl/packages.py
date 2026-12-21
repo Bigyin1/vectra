@@ -1,6 +1,6 @@
 """Consumer-owned subset for physical lint."""
 
-from vectra.api.runtime import Artifact, Interface, Package
+from vectra.api.runtime import Artifact, Interface
 
 from ..components.packages import TimingModels
 
@@ -11,6 +11,6 @@ class Abstract(Interface):
     lef = Artifact()
 
 
-class PhysicalModel(Package):
+class PhysicalModel(Interface):
     timing = TimingModels.bind()
     physical = Abstract.bind()

@@ -9,10 +9,10 @@ from vectra.api.errors import InvalidPackage
 from vectra.api.records import JSON
 from vectra.api.runtime import Result
 
-from ..be.packages import ATPG_SIMULATION_DATA, BackendResultPackage, NetlistPackage
+from ..be.packages import ATPG_SIMULATION_DATA, Netlist, PnRResult
 from ..common.stage import GeneratedRecipe, StubContext
 from ..inputs import PnR
-from .packages import DftRtlPackage, DftSimulationPackage, ScanTclPackage
+from .packages import DftRtl, DftSimulation, ScanTcl
 
 
 class DftInsertionContext(StubContext):
@@ -36,7 +36,7 @@ class DftInsertionContext(StubContext):
 def insert_dft(ctx: DftInsertionContext, directory: Path) -> Result:
     sources = ctx.rtl_sources
     return ctx.write_outputs(
-        DftRtlPackage.create(rtl=directory / "dft.sv"),
+        DftRtl.create(rtl=directory / "dft.sv"),
         rtl_sources=sources.files,
         tops=sources.tops,
         include_dirs=sources.incdirs,
@@ -49,13 +49,13 @@ class ScanContext(StubContext):
     command = "scan-tcl"
 
     def validate_inputs(self) -> None:
-        self.require_own_stage(self.build_inputs.one(NetlistPackage))
+        self.require_own_stage(self.build_inputs.one(Netlist))
 
 
 def generate_scan_tcl(ctx: ScanContext, directory: Path) -> Result:
     return ctx.write_outputs(
-        ScanTclPackage.create(scan_tcl=directory / "scan.tcl"),
-        netlist=ctx.build_inputs.one(NetlistPackage).netlist,
+        ScanTcl.create(scan_tcl=directory / "scan.tcl"),
+        netlist=ctx.build_inputs.one(Netlist).netlist,
     )
 
 
@@ -63,7 +63,7 @@ class SimulationContext(StubContext):
     command = "dft-sim"
 
     def validate_inputs(self) -> None:
-        layout = self.build_inputs.one(BackendResultPackage)
+        layout = self.build_inputs.one(PnRResult)
         self.require_own_stage(layout)
         if not layout.has_output(ATPG_SIMULATION_DATA):
             raise InvalidPackage(
@@ -71,32 +71,32 @@ class SimulationContext(StubContext):
             )
 
     def atpg_data(self) -> Path:
-        return self.build_inputs.one(BackendResultPackage).file(ATPG_SIMULATION_DATA)
+        return self.build_inputs.one(PnRResult).file(ATPG_SIMULATION_DATA)
 
 
 def simulate_vectors(ctx: SimulationContext, directory: Path) -> Result:
-    layout = ctx.build_inputs.one(BackendResultPackage)
+    layout = ctx.build_inputs.one(PnRResult)
     return ctx.write_outputs(
-        DftSimulationPackage.create(vectors=directory / "vectors.json"),
+        DftSimulation.create(vectors=directory / "vectors.json"),
         netlist=layout.routed_netlist,
         atpg_simulation_data=ctx.atpg_data(),
     )
 
 
 class DftInsertionRecipe(GeneratedRecipe):
-    result = DftRtlPackage
+    result = DftRtl
     context_type = DftInsertionContext
     transform = staticmethod(insert_dft)
 
 
 class ScanTclRecipe(GeneratedRecipe):
-    result = ScanTclPackage
+    result = ScanTcl
     context_type = ScanContext
     transform = staticmethod(generate_scan_tcl)
 
 
 class DftSimulationRecipe(GeneratedRecipe):
     layout_input = PnR
-    result = DftSimulationPackage
+    result = DftSimulation
     context_type = SimulationContext
     transform = staticmethod(simulate_vectors)

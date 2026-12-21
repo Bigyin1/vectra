@@ -9,7 +9,7 @@ from vectra_rtl.recipes import RtlModelsRecipe, RtlRecipe
 
 from vectra.api.errors import InvalidPackage
 
-from .packages import CompiledMemoryPackage, TechnologyLibrary
+from .packages import CompiledMemory, TechnologyLibrary
 
 
 class PhysicalView(str, Enum):
@@ -73,5 +73,5 @@ class TechnologyLibraryRecipe(PhysicalComponentRecipe):
 class CompiledMemoryRecipe(PhysicalComponentRecipe, RtlRecipe):
     """Publish one compiled memory configuration with a fixed RTL top."""
 
-    result = CompiledMemoryPackage
+    result = CompiledMemory
     rtl_kind = "compiled-memory"
