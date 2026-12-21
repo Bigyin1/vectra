@@ -1,4 +1,4 @@
-"""Logging and formatting shared by Vectra add-ons."""
+"""Logging and formatting shared by Vectra extensions."""
 
 from .._internal.log_sections import (
     error_detail,

@@ -53,16 +53,16 @@ reads LEF and Liberty through the layout and timing interfaces. The backend publ
 the full layout using its own `PnRResult` class.
 The RTL source list excludes development and build inputs.
 
-Stub Flow keeps input declarations in `inputs` and result interfaces in
-the corresponding flow's `packages` module. Qualify the names when both
+Stub Flow keeps input declarations in `inputs` and imports the result
+interfaces from [independent extensions](api/extensions.md). Qualify the names when both
 occur together.
 
 ```python
 from vectra_stub_flow import inputs
-from vectra_stub_flow.be import packages as be
+import vectra_physical as physical
 
 declaration = inputs.Netlist.own("2.1")
-netlist = ctx.build_inputs.one(be.Netlist)
+netlist = ctx.build_inputs.one(physical.Netlist)
 ```
 
 ## Read data across different package types
@@ -71,7 +71,7 @@ A tool can use the same timing or layout interface for memories, technology
 libraries and routed designs. Stub Flow collects them from direct inputs.
 
 ```python
-from vectra_stub_flow.components import physical
+import vectra_physical as physical
 
 models = physical.libraries(ctx.build_inputs, corner="ss")
 abstracts = physical.layouts(ctx.build_inputs)

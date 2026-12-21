@@ -11,8 +11,7 @@ From the Vectra checkout, use uv to install the library and the example
 commands in the same Python environment as Conan.
 
 ```sh
-uv sync --frozen --extra cli
-uv pip install --no-deps -e examples/stub-flow
+uv sync --frozen
 source .venv/bin/activate
 ```
 

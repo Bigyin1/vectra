@@ -3,16 +3,16 @@
 from functools import cached_property
 from pathlib import Path
 
+from vectra_dft import DftRtl, DftSimulation, ScanTcl
+from vectra_physical import ATPG_SIMULATION_DATA, Netlist, PnRResult
 from vectra_rtl import RtlSources, SourceList, rtl
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import JSON
 from vectra.api.runtime import Result
 
-from ..be.packages import ATPG_SIMULATION_DATA, Netlist, PnRResult
 from ..common.stage import GeneratedRecipe, StubContext
 from ..inputs import PnR
-from .packages import DftRtl, DftSimulation, ScanTcl
 
 
 class DftInsertionContext(StubContext):

@@ -1,12 +1,9 @@
-"""Physical packages used by the stub flow."""
+"""Versioned physical data contracts and local compositions."""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
 from pathlib import Path
-
-from vectra_rtl import RtlSources
 
 from vectra.api.runtime import Artifact, Interface
 
@@ -30,16 +27,6 @@ class TimingModels(Interface):
         return value if isinstance(value, str) else None
 
 
-class MemoryModel(Interface):
-    id = "stub.memory"
-    version = "1.0"
-
-
-class CellLibrary(Interface):
-    id = "stub.techlib"
-    version = "1.0"
-
-
 class PhysicalData(Interface):
     timing = TimingModels.bind()
     physical = PhysicalLayout.bind()
@@ -57,19 +44,30 @@ class PhysicalData(Interface):
         return self.physical.gds
 
 
-class TechnologyLibrary(PhysicalData):
-    rtl = RtlSources.bind()
-    cells = CellLibrary.bind()
+ATPG_SIMULATION_DATA = "atpg-simulation-data"
 
 
-class CompiledMemory(PhysicalData):
-    rtl = RtlSources.bind()
-    memory = MemoryModel.bind()
+class Netlist(Interface):
+    id = "stub.netlist"
+    version = "3.0"
+    netlist = Artifact()
 
 
-@dataclass(frozen=True)
-class PhysicalFiles:
-    """One view across the selected macros and technology libraries."""
+class RoutedDesign(Interface):
+    id = "stub.layout"
+    version = "2.1"
+    optional_roles = (ATPG_SIMULATION_DATA,)
+    routed_netlist = Artifact("routed-netlist")
 
-    macros: tuple[Path, ...]
-    libraries: tuple[Path, ...]
+
+class PnRResult(PhysicalData):
+    design = RoutedDesign.bind()
+
+    @property
+    def routed_netlist(self) -> Path:
+        return self.design.routed_netlist
+
+    @property
+    def atpg_simulation_data(self) -> Path | None:
+        role = ATPG_SIMULATION_DATA
+        return self.file(role) if self.has_output(role) else None

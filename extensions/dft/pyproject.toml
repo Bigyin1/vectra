@@ -1,0 +1,18 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "vectra-dft"
+version = "0.1.0"
+description = "DFT result interfaces and scan input checks for Vectra"
+requires-python = ">=3.10"
+dependencies = [
+    "vectra>=0.1.0,<0.2",
+]
+
+[tool.uv.sources]
+vectra = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/vectra_dft"]

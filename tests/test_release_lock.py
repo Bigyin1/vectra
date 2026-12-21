@@ -80,8 +80,6 @@ def test_editable_workspace_uses_the_existing_release_lock(
     workspace.init()
     monkeypatch.chdir(recipe.parent)
     monkeypatch.setenv("CONAN_HOME", str(catalog._client.home))
-    examples = Path(__file__).resolve().parents[1] / "examples/stub-flow/src"
-    monkeypatch.syspath_prepend(str(examples))
 
     runner, app = CliRunner(), import_module("vectra_stub_flow.rtl.cli").app
     result = runner.invoke(app, ["lock"])

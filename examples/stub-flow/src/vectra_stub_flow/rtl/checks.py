@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from vectra_cells import CompiledMemory
 from vectra_rtl import SourceList
 from vectra_rtl.context import RtlContext
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import JSON
 
-from ..components.packages import CompiledMemory
 from .packages import PhysicalModel
 
 

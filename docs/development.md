@@ -120,12 +120,17 @@ Follow a request through these packages under `src/vectra`.
   The stub flow exercises these APIs as an external consumer.
 
 
+## Python extensions
+
+The uv workspace includes the [extensions](api/extensions.md) in `extensions/`
+and the application in `examples/stub-flow`. The development group installs
+them together. Build the six distributions with `uv build --all-packages`.
+CI checks the installed core first, then adds extensions and runs the example CLI.
+
 ## RTL code map
 
-The uv workspace includes `addons/rtl`. The development group installs it
-alongside the core. `addons/rtl/src/vectra_rtl/tools` implements RTL project
-initialization, completion and checks. The core wheel can run the stage
-runtime tests without this add-on.
+`extensions/rtl/src/vectra_rtl/tools` implements RTL project initialization,
+completion and checks.
 
 The [RTL API](api/rtl.md) prepares tool inputs. See [package sorting](rtl/compilation.md)
 and [optional validation](rtl/slang.md).

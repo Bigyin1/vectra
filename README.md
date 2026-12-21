@@ -14,9 +14,10 @@ flow chooses the synthesis tool, applies constraints, runs the tool and
 identifies the resulting netlist for Vectra to publish.
 
 The core package, `vectra`, provides recipes, dependency resolution and stage
-execution. The optional [`vectra-rtl` add-on](addons/rtl/README.md) provides
-RTL packages, source lists and Slang checks. Flows that only exchange other
-artifacts can install the core on its own.
+execution. Flows can install just the core or combine [Python extensions](docs/api/extensions.md).
+For example, `vectra-rtl` prepares source lists, `vectra-physical` selects
+timing libraries, and `vectra-dft` checks scan inputs. `vectra-cells` combines
+RTL and physical interfaces in recipes for memories and technology libraries.
 
 The same flow can use published dependencies in CI and local Git checkouts
 during development, whether the recipes live in one repository or several.
@@ -149,7 +150,7 @@ Conan selection. A tool can read one format or compose several in an
 `Package` gives access to the selected revision, files and available formats.
 
 The producer publishes file mappings and JSON data. Consumers supply the
-Python code that reads them. An add-on can combine data across a whole
+Python code that reads them. An extension can combine data across a whole
 dependency graph. For example, `vectra_rtl.rtl.sources(ctx, target="sim")`
 selects targets and assembles one source list using the existing resolution.
 

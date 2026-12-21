@@ -36,7 +36,7 @@ remote name to select a registry. See [Conan profiles](../cli.md#selecting-conan
 
 ## Graph access for extensions
 
-Tools normally use [context queries](runtime.md#context). An add-on that needs
+Tools normally use [context queries](runtime.md#context). An extension that needs
 Conan options or individual edges can reuse the context's graph.
 
 ```python

@@ -12,12 +12,15 @@ from shutil import copytree
 from unittest.mock import PropertyMock, patch
 
 import pytest
+import vectra_dft as dft
+import vectra_physical as physical
 import yaml  # type: ignore[import-untyped]
 from conan.api.subapi.workspace import WorkspaceAPI  # type: ignore[import-untyped]
 from requests import PreparedRequest, Response, Session
 from rich.text import Text
 from typer import Typer
 from typer.testing import CliRunner
+from vectra_cells import TechnologyLibrary
 from vectra_rtl import RtlMetadata, RtlSources, source_list
 from vectra_rtl.filters import has_rtl_inputs, is_macro_package, rtl_kind_of
 
@@ -54,8 +57,7 @@ _SOC_SOURCES = _SOC_PHYSICAL | {"cpu.sv", "sram_256x32.sv", "sram_512x64.sv"}
 
 
 @pytest.fixture
-def stub_clis(monkeypatch: pytest.MonkeyPatch) -> dict[str, Typer]:
-    monkeypatch.syspath_prepend(str(_EXAMPLE / "src"))
+def stub_clis() -> dict[str, Typer]:
     apps = {}
     for team in ("rtl", "dft", "be"):
         app = import_module(f"vectra_stub_flow.{team}.cli").app
@@ -1036,15 +1038,13 @@ def _check_testbench(
 
 
 def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
-    backend = import_module("vectra_stub_flow.be.packages")
-    dft = import_module("vectra_stub_flow.dft.packages")
-    route = backend.PnRResult(reader.get(refs["pnr"]))
+    route = physical.PnRResult(reader.get(refs["pnr"]))
     published = reader.context(refs["pnr"])
     assert published.built_from(route, refs["rtl"])
     assert not published.built_from(route, refs["rtl"], direct=True)
     assert published.built_from(route, refs["synth"], direct=True)
     assert not published.dependencies and not published.build_inputs
-    assert route.design.published_version == backend.RoutedDesign.version
+    assert route.design.published_version == physical.RoutedDesign.version
     assert route.routed_netlist.name == "routed.v"
     receipt = json.loads(route.gds.read_text())
     assert receipt["tool_inputs"]["netlist"] == "netlist.v"
@@ -1054,6 +1054,7 @@ def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
     sim = dft.DftSimulation(reader.get(refs["dft-sim"]))
     vectors = json.loads(sim.vectors.read_text())
     atpg_data = route.atpg_simulation_data
+    assert atpg_data is not None
     assert atpg_data.name == "atpg-sim-input.json"
     assert json.loads(atpg_data.read_text())["output"] == atpg_data.name
     assert vectors["tool_inputs"] == {
@@ -1103,8 +1104,6 @@ def _check_selected_downloads(server: LocalServer, root: Path, ref: Ref) -> None
 
 
 def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Ref]) -> None:
-    backend = import_module("vectra_stub_flow.be.packages")
-    dft = import_module("vectra_stub_flow.dft.packages")
     rtl = RtlSources(reader.info(soc["rtl"]))
     assert rtl.rtl_kind == "hard-macro"
     assert rtl.metadata == RtlMetadata(top="soc")
@@ -1126,7 +1125,7 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
     context = reader.context(soc["synth"])
     assert context.built_from(soc["synth"], cpu["pnr"])
     assert "demo-cpu--pnr" not in reader.context(soc["rtl"]).dependencies
-    route = json.loads(backend.PnRResult(reader.get(soc["pnr"])).gds.read_text())
+    route = json.loads(physical.PnRResult(reader.get(soc["pnr"])).gds.read_text())
     assert route["tool_inputs"]["macro_gds"] == [
         f"{name}.gds" for name in ("demo-cpu", *_SRAM_NAMES)
     ]
@@ -1163,7 +1162,7 @@ def _check_backend_dependencies(reader: Catalog, refs: dict[str, Ref]) -> None:
 def _check_stage_checkouts(reader: Catalog, root: Path, refs: dict[str, Ref]) -> None:
     record = reader.get(refs["synth"], with_sources=True)
     assert record.source and record.source.is_dir()
-    netlist = import_module("vectra_stub_flow.be.packages").Netlist(record)
+    netlist = physical.Netlist(record)
     assert not hasattr(netlist, "sources") and netlist.netlist.is_file()
 
     workspace = Workspace(reader, root / "workspace/conanws.yml")
@@ -1271,7 +1270,7 @@ def test_technology_recipe_publishes_packaged_or_shared_views(
     gds.write_text("layout.gds")
     external = "frozenset({PhysicalView.GDS})" if shared_storage else "frozenset()"
     recipe_path.write_text(f"""
-from vectra_stub_flow.component_recipes import PhysicalView, PhysicalViews, TechnologyLibraryRecipe
+from vectra_cells.recipes import PhysicalView, PhysicalViews, TechnologyLibraryRecipe
 
 
 class Recipe(TechnologyLibraryRecipe):
@@ -1318,7 +1317,7 @@ class Recipe(TechnologyLibraryRecipe):
         "custom-library.lef",
         "custom-library.gds",
     }
-    library = import_module("vectra_stub_flow.packages").TechnologyLibrary(record)
+    library = TechnologyLibrary(record)
     if shared_storage:
         assert source_list(reader, library.ref, "cells", target="synth").files == (
             gds.parent / "cells.sv",
@@ -1350,7 +1349,6 @@ class Recipe(PackageRecipe):
         yield Input("custom-library/1.0", Package, "build")
 """)
     inputs = reader.prepare(locked_recipe(reader, consumer)).context.build_inputs
-    physical = import_module("vectra_stub_flow.components.physical")
     assert physical.libraries(inputs, corner="ff") == ()
     assert physical.libraries(inputs, corner="ss")[0].liberty == liberty
     assert physical.layouts(inputs)[0].gds == gds
@@ -1381,11 +1379,7 @@ def test_team_cli_rejects_other_teams_commands_and_lint_recipes(
     assert "Stage 'pnr' is not available in this CLI" in lint.stderr
 
 
-def test_typed_package_rejects_missing_artifact(
-    stub_clis: dict[str, Typer],
-) -> None:
-    assert "be" in stub_clis
-    backend = import_module("vectra_stub_flow.be.packages")
+def test_typed_package_rejects_missing_artifact() -> None:
     ref = Ref("demo-cpu--pnr/1.0")
     record = Record(
         ref,
@@ -1396,7 +1390,7 @@ def test_typed_package_rejects_missing_artifact(
             "vectra.timing": InterfaceData(version="1.0"),
         },
     )
-    layout = backend.PnRResult(record)
+    layout = physical.PnRResult(record)
     with pytest.raises(InvalidPackage, match="does not provide gds"):
         _ = layout.gds
 
@@ -1404,7 +1398,6 @@ def test_typed_package_rejects_missing_artifact(
 @pytest.mark.conan_remote
 @pytest.mark.usefixtures("stub_clis")
 def test_backend_package_reads_file_roles_and_nfs_links(catalog: Catalog, tmp_path: Path) -> None:
-    backend = import_module("vectra_stub_flow.be.packages")
     atpg_data = tmp_path / "tool" / "result.data"
     atpg_data.parent.mkdir()
     atpg_data.write_bytes(b"simulation setup")
@@ -1422,10 +1415,11 @@ def test_backend_package_reads_file_roles_and_nfs_links(catalog: Catalog, tmp_pa
         files=files,
         external_names=external,
     )
-    package = backend.PnRResult(publish(catalog, FIXTURE_RECIPE, local))
+    package = physical.PnRResult(publish(catalog, FIXTURE_RECIPE, local))
 
     assert package.has_output("gds")
     assert package.gds == nfs
+    assert package.atpg_simulation_data is not None
     assert package.atpg_simulation_data.name == atpg_data.name
     assert package.atpg_simulation_data.read_bytes() == b"simulation setup"
     assert package.files["gds/result.data"] == package.gds
@@ -1885,7 +1879,7 @@ class Generated(GeneratedRtlRecipe):
 @pytest.mark.usefixtures("stub_clis")
 def test_pnr_rejects_unrelated_scan_tcl(catalog: Catalog, tmp_path: Path) -> None:
     for name, module, reader, role in (
-        ("logic", "be", "Netlist", "netlist"),
+        ("logic", "physical", "Netlist", "netlist"),
         ("script", "dft", "ScanTcl", "scan-tcl"),
     ):
         directory = tmp_path / name
@@ -1893,7 +1887,7 @@ def test_pnr_rejects_unrelated_scan_tcl(catalog: Catalog, tmp_path: Path) -> Non
         (directory / "output").write_text(name)
         path = directory / "conanfile.py"
         path.write_text(f"""from vectra.api.recipes import PackageRecipe
-from vectra_stub_flow.{module}.packages import {reader}
+from vectra_{module} import {reader}
 
 class Input(PackageRecipe):
     name = "{name}"

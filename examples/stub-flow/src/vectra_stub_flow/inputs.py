@@ -6,6 +6,9 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import ClassVar, Literal
 
+import vectra_dft as dft
+import vectra_physical as physical
+from vectra_cells import CompiledMemory, TechnologyLibrary
 from vectra_rtl import RtlSources
 
 from vectra.api.errors import InvalidPackage
@@ -13,9 +16,6 @@ from vectra.api.recipes import Input
 from vectra.api.records import Ref
 from vectra.api.runtime import Package
 
-from .be import packages as be
-from .components.packages import CompiledMemory, TechnologyLibrary
-from .dft import packages as dft
 from .rtl.packages import PhysicalModel
 
 
@@ -106,7 +106,7 @@ class DftRtl(_Stage):
 
 class Netlist(_Stage):
     stage = "synth"
-    reader = be.Netlist
+    reader = physical.Netlist
 
 
 class ScanTcl(_Stage):
@@ -118,13 +118,13 @@ class PnR(_Stage):
     """The layout of this design for post-layout simulation."""
 
     stage = "pnr"
-    reader = be.PnRResult
+    reader = physical.PnRResult
 
 
 class MacroPnR(_Reference):
     """A physical dependency shared between synthesis and PnR."""
 
-    reader = be.PnRResult
+    reader = physical.PnRResult
     pinned = True
 
     def __init__(self, ref: str | Ref) -> None:

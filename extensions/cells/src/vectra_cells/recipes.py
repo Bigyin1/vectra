@@ -1,4 +1,4 @@
-"""Stub-flow recipes for ready-to-use technology and memory components."""
+"""Recipes for ready-to-use technology and memory components."""
 
 from dataclasses import dataclass
 from enum import Enum
@@ -9,7 +9,7 @@ from vectra_rtl.recipes import RtlModelsRecipe, RtlRecipe
 
 from vectra.api.errors import InvalidPackage
 
-from .packages import CompiledMemory, TechnologyLibrary
+from . import CompiledMemory, TechnologyLibrary
 
 
 class PhysicalView(str, Enum):

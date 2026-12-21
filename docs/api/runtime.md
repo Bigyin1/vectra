@@ -6,7 +6,7 @@
 
 ```python
 from vectra.api.catalog import Catalog
-from vectra_stub_flow.be.packages import Netlist
+from vectra_physical import Netlist
 
 catalog = Catalog()
 recipe = catalog.read_recipe("backend/pnr/conanfile.py")
@@ -165,7 +165,7 @@ for item in ctx.build_inputs.all(PhysicalData):
 or fetching files. Calling `interface()` checks compatibility for
 the requested contracts. A tool can read timing from a package with an
 incompatible layout version. Asking for both raises `InvalidPackage`.
-The default policy accepts the same major. An add-on can override it.
+The default policy accepts the same major. An extension can override it.
 
 ```python
 class MigratingTiming(Timing):
@@ -235,8 +235,8 @@ pass through this stage without being declared again.
 ```python
 from vectra.api.errors import InvalidPackage
 from vectra.api.runtime import Context
-from vectra_stub_flow.be.packages import Netlist
-from vectra_stub_flow.dft.packages import ScanTcl
+from vectra_physical import Netlist
+from vectra_dft import ScanTcl
 
 
 class LayoutContext(Context):
@@ -385,7 +385,7 @@ The Git server must retain that commit. The checkout is fetched when the
 typed result is requested through either input group.
 
 `GitSources(optional=True)` exposes a checkout when one is tracked and
-returns `None` otherwise. The RTL add-on uses this form for `rtl.source`
+returns `None` otherwise. The RTL extension uses this form for `rtl.source`
 because a project can also supply generated files in its package.
 `rtl.sources(...)` builds the compiler inputs.
 

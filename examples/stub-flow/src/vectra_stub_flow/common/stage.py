@@ -5,13 +5,14 @@ from functools import cached_property
 from pathlib import Path
 from typing import ClassVar
 
+from vectra_cells import physical_inputs
+from vectra_physical import PhysicalFiles, PhysicalInputs, PnRResult
+
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import Input, PackageRecipe
 from vectra.api.records import JSON
 from vectra.api.runtime import Context, Package, Result
 
-from ..components.packages import PhysicalFiles
-from ..components.physical import PhysicalInputs
 from ..inputs import MacroPnR, PnR, ToolInput, component_name, tool_inputs
 from .reports import StageReport, input_summary
 
@@ -31,7 +32,7 @@ class StubContext(Context):
 
     @cached_property
     def physical(self) -> PhysicalInputs:
-        return PhysicalInputs(self.build_inputs)
+        return physical_inputs(self, macros=self.build_inputs.all(PnRResult))
 
     @property
     def tcl_scripts(self) -> tuple[Path, ...]:

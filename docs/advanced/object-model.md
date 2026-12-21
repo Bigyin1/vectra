@@ -28,6 +28,6 @@ class, context and optional transformation. `Result` holds prepared
 outputs during a run. Consumers access published data through `Package`
 objects. `Interface` specializes that access for a data format or a composition.
 For example, Stub Flow's `PhysicalData` requests both timing and layout from
-the same package. The RTL classes come from the optional add-on.
+the same package. The RTL classes come from the optional extension.
 
 [API reference](../api/README.md) · [Example](stages.md)

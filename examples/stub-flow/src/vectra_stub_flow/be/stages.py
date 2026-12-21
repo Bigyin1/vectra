@@ -1,23 +1,27 @@
 """Synthesis and physical implementation with optional scan data."""
 
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
+from vectra_cells import CompiledMemory, TechnologyLibrary
+from vectra_dft import DftRtl, ScanTcl, scan_tcl
+from vectra_physical import (
+    ATPG_SIMULATION_DATA,
+    Netlist,
+    PhysicalLayout,
+    PnRResult,
+    RoutedDesign,
+    TimingModels,
+)
 from vectra_rtl import RtlSources, SourceList, rtl
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import JSON
 from vectra.api.runtime import Result
 
+from ..common.reports import macro_summary
 from ..common.stage import GeneratedRecipe, StubContext
-from ..components.packages import (
-    CompiledMemory,
-    PhysicalLayout,
-    TechnologyLibrary,
-    TimingModels,
-)
-from ..dft.packages import DftRtl, ScanTcl
-from .packages import ATPG_SIMULATION_DATA, Netlist, PnRResult, RoutedDesign
 
 
 class SynthesisContext(StubContext):
@@ -42,7 +46,7 @@ class SynthesisContext(StubContext):
         self.require_pinned_inputs(PnRResult, CompiledMemory, TechnologyLibrary)
 
     def input_metadata(self) -> dict[str, JSON]:
-        return self.physical.summary(self.physical.liberty, self.physical.lef)
+        return macro_summary(self.physical, self.physical.liberty, self.physical.lef)
 
 
 def synthesize(ctx: SynthesisContext, directory: Path) -> Result:
@@ -72,24 +76,21 @@ class PnRContext(StubContext):
     def netlist(self) -> Netlist:
         return self.build_inputs.one(Netlist)
 
-    @property
+    @cached_property
     def scan(self) -> ScanTcl | None:
-        scripts = self.build_inputs.all(ScanTcl)
-        if len(scripts) > 1:
-            raise InvalidPackage("PnR accepts at most one Scan Tcl input")
-        return scripts[0] if scripts else None
+        return scan_tcl(self, self.netlist)
 
     def validate_inputs(self) -> None:
         netlist, scan = self.netlist, self.scan
         self.require_own_stage(netlist)
         if scan:
             self.require_own_stage(scan)
-            if not self.built_from(scan, netlist):
-                raise InvalidPackage(f"{scan.ref} does not depend on {netlist.ref}")
         self.require_pinned_inputs(PnRResult, CompiledMemory, TechnologyLibrary)
 
     def input_metadata(self) -> dict[str, JSON]:
-        return self.physical.summary(self.physical.liberty, self.physical.lef, self.physical.gds)
+        return macro_summary(
+            self.physical, self.physical.liberty, self.physical.lef, self.physical.gds
+        )
 
 
 def place_and_route(ctx: PnRContext, directory: Path) -> Result:

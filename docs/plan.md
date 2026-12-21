@@ -11,7 +11,7 @@
 - **The publication stores data.** Artifact roles and JSON metadata travel
   with each published interface. The consumer chooses which interfaces
   to read and which versions it accepts.
-- **RTL is optional.** The add-on traverses RTL-capable dependencies and
+- **RTL is optional.** The extension traverses RTL-capable dependencies and
   prepares compiler inputs. A physical tool can request additional
   dependencies directly from the same graph.
 

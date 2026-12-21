@@ -203,7 +203,7 @@ class PackageRecipe(ConanHooks):
     def _prepare_publication_files(
         self, files: dict[str, Path], external_names: frozenset[str]
     ) -> None:
-        """Allow add-ons to check and supplement the final set of files before export."""
+        """Allow extensions to check and supplement the final set of files before export."""
 
     def _resolve(self, catalog: Catalog, *, dev: bool = False) -> Graph:
         return Graph(

@@ -266,7 +266,7 @@ Set `transform` when a generator produces the RTL files.
 This recipe tracks Git sources by default. Its RTL-specific `rtl_kind`
 defaults to `"soft-ip"`. Use `"hard-macro"` or `"compiled-memory"` for a
 macro with one fixed design top.
-The RTL classification belongs to the add-on.
+The RTL classification belongs to the extension.
 
 For a working recipe or editable package, override
 `source_variables_hook(self, root)` to return variable names and string values

@@ -376,7 +376,7 @@ def test_rtl_package_requires_compatible_schema(version: str | None, message: st
         RtlSources(record)
 
 
-def test_unknown_rtl_kind_is_an_addon_error() -> None:
+def test_unknown_rtl_kind_is_an_extension_error() -> None:
     record = Record(
         Ref("cpu/1.0"),
         has_source=True,

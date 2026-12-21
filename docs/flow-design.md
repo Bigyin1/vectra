@@ -21,7 +21,7 @@ package. They can live in separate Git repositories.
 
 ```python
 from vectra.api.catalog import Catalog
-from vectra_stub_flow.be.packages import Netlist
+from vectra_physical import Netlist
 
 catalog = Catalog()
 recipe = catalog.read_recipe("backend/pnr/conanfile.py")

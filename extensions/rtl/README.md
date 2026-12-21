@@ -4,14 +4,14 @@ This optional Python package adds RTL recipes, source lists, package sorting
 and Slang checks to Vectra. The core can resolve and publish other types of
 packages without installing PySlang.
 
-Use `uv sync --frozen` at the repository root for development. Build both
+Use `uv sync --frozen` at the repository root for development. Build the workspace
 wheels with `uv build --all-packages`. In a flow environment install the
-matching core and add-on wheels together. Use the `cli` extra for Typer
+matching core and extension wheels together. Use the `cli` extra for Typer
 commands and `vectra-rtl[slang]` for optional checks. The [quickstart](../../docs/rtl/README.md) runs the example flow.
 
 ## Upgrading a flow
 
-1. Install the add-on wherever Conan evaluates RTL recipes, including CI.
+1. Install the extension wherever Conan evaluates RTL recipes, including CI.
    Import `RtlRecipe` from `vectra_rtl.recipes`, `RtlContext` from
    `vectra_rtl.context`. The
    [RTL API](../../docs/api/rtl.md) describes source generation and CLI registration.
@@ -25,7 +25,7 @@ commands and `vectra-rtl[slang]` for optional checks. The [quickstart](../../doc
 Packages that only contribute models can inherit `RtlModelsRecipe` and
 declare a separate package type. The stub technology library uses
 `result = TechnologyLibrary`. Its physical
-views belong to `TechnologyLibrary`. The add-on resolves models through
+views belong to `TechnologyLibrary`. The extension resolves models through
 `source_list(catalog, library.ref)`.
 
 The recipe's `result` selects the reader for source resolution. For instance, a technology library

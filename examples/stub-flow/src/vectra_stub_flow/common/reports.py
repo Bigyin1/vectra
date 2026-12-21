@@ -6,9 +6,9 @@ import json
 from collections.abc import Iterable
 from pathlib import Path
 
-from vectra.api.records import JSON, Ref
+from vectra_physical import PhysicalFiles, PhysicalInputs
 
-from ..components.packages import PhysicalFiles
+from vectra.api.records import JSON, Ref
 
 
 def input_summary(ref: Ref, file_names: Iterable[str]) -> dict[str, JSON]:
@@ -39,3 +39,13 @@ class StageReport:
             path.parent.mkdir(parents=True, exist_ok=True)
             data = {"stage": self.stage, "tool_inputs": self.inputs, "output": path.name}
             path.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+
+
+def macro_summary(inputs: PhysicalInputs, *views: PhysicalFiles) -> dict[str, JSON]:
+    """List only the macro files consumed by this tool."""
+    macros: dict[str, JSON] = {}
+    for index, macro in enumerate(inputs.macros):
+        macros[macro.ref.package_name] = input_summary(
+            macro.ref, (view.macros[index].name for view in views)
+        )
+    return {"macros": macros}

@@ -1,4 +1,4 @@
-from vectra_stub_flow.component_recipes import CompiledMemoryRecipe
+from vectra_cells.recipes import CompiledMemoryRecipe
 
 
 class Recipe(CompiledMemoryRecipe):

@@ -37,7 +37,7 @@ It selects manifest cases without changing Conan package IDs.
 `RtlTarget` supplies the standard names `default`, `lint`, `synth`, `fpga`,
 `sim` and `verif`. A custom target is a string declared in the manifest.
 
-Use the RTL add-on directly from a tool context. Both calls reuse the
+Use the RTL extension directly from a tool context. Both calls reuse the
 existing resolution and file cache.
 
 ```python
