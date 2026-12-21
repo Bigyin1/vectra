@@ -24,7 +24,11 @@ __all__ = ["Input", "PackageRecipe"]
 
 @dataclass(frozen=True)
 class Input:
-    """One direct host package, its expected reader and when it is needed."""
+    """One direct host package, its expected reader and when it is needed.
+
+    An upstream input is a build input that brings the previous step's pins.
+    Set propagate to pin this input for subsequent steps of the same chain.
+    """
 
     ref: str
     result: type[Package]
@@ -34,7 +38,7 @@ class Input:
     def __post_init__(self) -> None:
         if not isinstance(self.propagate, bool):
             raise InvalidPackage(f"propagate must be a boolean for {self.ref}")
-        if self.scope not in ("runtime", "build", "dev"):
+        if self.scope not in ("runtime", "build", "upstream", "dev"):
             raise InvalidPackage(f"Unknown input scope {self.scope!r} for {self.ref}")
         if not isinstance(self.result, type) or not issubclass(self.result, Package):
             raise InvalidPackage(f"{self.ref} requires a Package subclass as result")

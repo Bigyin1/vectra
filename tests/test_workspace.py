@@ -264,12 +264,12 @@ class Recipe(PackageRecipe):
     @classmethod
     def resolve_inputs(cls):
         if cls.name == "chip":
-            yield Input("layout/1.0", Package, "build")
+            yield Input("layout/1.0", Package, "upstream")
         if cls.name == "layout":
             yield Input("zulu/1.0", Package, "runtime")
             yield Input("alpha/1.0", Package, "runtime")
-            yield Input("unavailable/1.0", Package, "build")
-            yield Input("editor/1.0", Package, "dev")
+            yield Input("unavailable/1.0", Package, "build", propagate=True)
+            yield Input("editor/1.0", Package, "dev", propagate=True)
 """)
         if name != "chip":
             workspace.add(directory)

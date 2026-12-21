@@ -155,7 +155,7 @@ def test_hard_macro_recipes_select_their_own_contracts(tmp_path: Path) -> None:
     assert rtl_recipe.result is RtlPackage
     recipe = catalog.read_recipe(soc / "backend/pnr/conanfile.py")
     assert isinstance(recipe, hard_macro.PnRRecipe)
-    assert {item.ref for item in recipe.resolve_inputs() if item.scope == "build"} >= {
+    assert {item.ref for item in recipe.resolve_inputs() if item.scope == "upstream"} == {
         "demo-soc-synth/1.0",
         "demo-soc-scan-tcl/1.0",
     }
@@ -968,7 +968,7 @@ def _check_selected_downloads(server: LocalServer, root: Path, ref: Ref) -> None
             sources = RtlPackage(reader.info(ref)).sources(
                 reader, target=target, exclude_macros=target == "synth"
             )
-        assert trace.recipe_downloads == 8  # Includes the propagated CPU PnR constraint.
+        assert trace.recipe_downloads == len(base | macros)
         assert sorted(trace.downloaded_packages) == sorted(expected)
         assert trace.source_clones == (5 if target == "sim" else 4)
         assert trace.installs == 1

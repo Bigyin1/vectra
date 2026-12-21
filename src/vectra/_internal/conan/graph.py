@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from ...api.errors import InvalidPackage
 from ...api.records import Ref
+from ..publication.binary import pinned_runtime_names
 from .types import NativeGraph, NativeNode, NativePackage, declared_requirements, resolved_options
 
 
@@ -24,7 +25,7 @@ class ResolvedConanGraph:
             if str(ref) not in hosts:
                 raise InvalidPackage(f"Conan did not return the recipe for {ref}")
             node = hosts[str(ref)]
-            if node.binary == "Missing" and (node.conanfile.conan_data or {}).get("propagated"):
+            if node.binary == "Missing" and pinned_runtime_names(node.conanfile.conan_data):
                 raise InvalidPackage(
                     f"Missing Conan binary for {ref}:{node.pref.package_id}. "
                     "Check the selected profile and options."

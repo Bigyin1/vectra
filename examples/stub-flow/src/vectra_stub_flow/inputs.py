@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from typing import Literal
 
 from vectra_rtl import RtlPackage
 
@@ -28,11 +29,13 @@ class Rtl:
 @dataclass(frozen=True)
 class Memory:
     ref: str
+    propagate: bool = True
 
 
 @dataclass(frozen=True)
 class TechLib:
     ref: str
+    propagate: bool = True
 
 
 @dataclass(frozen=True)
@@ -62,11 +65,12 @@ def tool_inputs(inputs: tuple[ToolInput, ...]) -> Iterator[Input]:
 
 
 def _resource(item: Memory | TechLib | TclScripts, *, rtl: bool) -> Input:
+    scope: Literal["runtime", "build"] = "runtime" if rtl else "build"
     match item:
-        case Memory(ref):
-            return Input(ref, CompiledMemoryPackage, "runtime" if rtl else "build", propagate=True)
-        case TechLib(ref):
-            return Input(ref, TechnologyLibrary, "runtime" if rtl else "build", propagate=True)
+        case Memory(ref, propagate):
+            return Input(ref, CompiledMemoryPackage, scope, propagate=propagate)
+        case TechLib(ref, propagate):
+            return Input(ref, TechnologyLibrary, scope, propagate=propagate)
         case TclScripts(ref):
             return Input(ref, Package, "dev" if rtl else "build")
         case _:
@@ -74,24 +78,30 @@ def _resource(item: Memory | TechLib | TclScripts, *, rtl: bool) -> Input:
 
 
 def rtl(ref: str) -> Input:
-    return Input(ref, RtlPackage, "build")
+    return Input(ref, RtlPackage, "upstream")
 
 
 def dft_rtl(ref: str) -> Input:
-    return Input(ref, DftRtlPackage, "build")
+    return Input(ref, DftRtlPackage, "upstream")
 
 
 def netlist(ref: str) -> Input:
     from .be.packages import NetlistPackage
 
-    return Input(ref, NetlistPackage, "build")
+    return Input(ref, NetlistPackage, "upstream")
 
 
 def scan_tcl(ref: str) -> Input:
-    return Input(ref, ScanTclPackage, "build")
+    return Input(ref, ScanTclPackage, "upstream")
 
 
 def pnr(ref: str) -> Input:
+    from .be.packages import BackendResultPackage
+
+    return Input(ref, BackendResultPackage, "upstream")
+
+
+def macro_pnr(ref: str) -> Input:
     from .be.packages import BackendResultPackage
 
     return Input(ref, BackendResultPackage, "build", propagate=True)

@@ -189,7 +189,7 @@ class NativeAPI(Protocol):
     def home_folder(self) -> str: ...
 
 
-InputScope = Literal["runtime", "build", "dev"]
+InputScope = Literal["runtime", "build", "upstream", "dev"]
 
 
 def declared_requirements(recipe: NativePackage) -> tuple[str, ...]:

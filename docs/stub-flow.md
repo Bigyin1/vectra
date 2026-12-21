@@ -49,10 +49,15 @@ reads LEF and Liberty from `stub.layout` version `2.x`. The backend publishes
 the full layout using its own `BackendResultPackage` class.
 The RTL source list excludes development and build inputs.
 The first recipe that selects a layout pins it in the regular lock.
-The flow also propagates memory and technology library constraints.
-Conan rejects conflicting selections even across DFT and synthesis.
-Internal RTL utilities, scripts and intermediate results stay private
-to their consumers.
+The helpers `rtl()`, `dft_rtl()`, `netlist()`, `scan_tcl()` and `pnr()`
+declare previous steps of the same design with scope `upstream`.
+Use `macro_pnr()` for another macro's layout. It pins the selected layout
+for later steps without inheriting that macro's internal choices.
+
+`Memory()` and `TechLib()` supply runtime models to RTL and private build
+inputs to physical tools. By default both pin their selection for subsequent
+steps. Use `TechLib("cells/1.0", propagate=False)` or the same option on
+`Memory` to keep a choice local. An existing upstream pin still applies.
 
 The [SoC PnR recipe](../examples/stub-flow/projects/soc/backend/pnr/conanfile.py)
 uses build inputs for its netlist, scan script, CPU layout, memories, technology

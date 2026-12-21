@@ -27,7 +27,7 @@ class PackageInput:
     schema_id: str | None = None
     schema_version: str | None = None
     built_with: tuple[str, ...] = ()
-    propagated: tuple[str, ...] = ()
+    upstream_pins: tuple[str, ...] = ()
     export_options: tuple[str, ...] = ()
     attributes: Mapping[str, object] = field(default_factory=dict)
 
@@ -69,7 +69,7 @@ class Publication:
         self.ref = record.ref
         self.attributes = record.attributes
         self.requirements = tuple(sorted(map(str, dependencies)))
-        self.propagated = record.propagated
+        self.upstream_pins = record.upstream_pins
         self.built_with = record.built_with
         self.metadata = record._metadata()
         self.source = _local_path(record.source) if record.source is not None else None

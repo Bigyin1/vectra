@@ -82,11 +82,12 @@ class Design(PackageRecipe):
 | --- | --- | --- |
 | `runtime` | `ctx.dependencies` | Pinned Conan requirement |
 | `build` | `ctx.build_inputs` | Build history in `conandata.yml` |
-| `dev` | `ctx.dev_inputs` with `dev=True` | Omitted |
+| `upstream` | `ctx.build_inputs` | Build history and inherited pins |
+| `dev` | `ctx.dev_inputs` with `dev=True` | Omitted unless pinned |
 
-All three use the same host graph and profile. A `build` input supplies data
+All four scopes use the same host graph and profile. A `build` input supplies data
 to the working recipe. Executable toolchains in Conan's build context
-(`tool_requires`) remain unsupported. `lock` includes runtime and build
+(`tool_requires`) remain unsupported. `lock` includes runtime, build and upstream
 inputs. `lock --dev` adds the development inputs of the working root.
 Preparing a typed recipe checks the published format ID and major against
 each active input's [reader](runtime.md#consumer-defined-readers) before
@@ -96,31 +97,45 @@ check in ordinary runs. See the
 
 ## Shared constraints
 
-Set `propagate=True` when later packages must agree on an input.
-The scope controls file access. Propagation carries an exact Conan
-requirement through subsequent publications, including private build steps.
+Use `scope="upstream"` to **receive** the choices recorded by a previous
+step. Set `propagate=True` to **record this input** for later steps. The
+two settings are independent. For example, the RTL recipe above pins the
+CPU layout. The following declarations carry that choice through DFT
+and check it at synthesis.
 
-For example, the RTL recipe above pins the CPU layout. Ordinary `lock`
-already requires its recipe. Only `dev=True` gives the working RTL tool
-access to the layout through `ctx.dev_inputs`. If DFT consumes the RTL and
-synthesis consumes DFT, Conan still rejects a different CPU layout at
-synthesis. A tool that needs the GDS must declare its own input.
+```python
+dft_inputs = (Input("demo-top/1.0", RtlPackage, "upstream"),)
+synthesis_inputs = (
+    Input("demo-top-dft/1.0", DftRtlPackage, "upstream"),
+    Input("demo-cpu-pnr/1.0", BackendResultPackage, "build"),
+)
+```
 
-A runtime input is always available to consumers. Mark it for propagation
-when its version must also survive a later build step that hides the
-runtime graph. Keep internal RTL utilities and local scripts private.
+The ordinary RTL lock resolves the pinned development input. Only
+`dev=True` exposes its files. DFT forwards the pin without fetching
+the CPU layout recipe or binary. Synthesis explicitly requests the
+layout, so its choice must match even with `propagate=False`.
 
-Conan includes each shared input's version, recipe revision and package ID
-in the result's package ID (`full_mode`). A lock pins recipe revisions.
-Use the same host profile and options to reproduce a particular binary.
-A successful lock does not guarantee that the selected binary exists.
+Vectra stores each pin as `name/version#revision:package_id` in
+`conandata.yml` under `upstream_pins`. A conflicting direct choice or two
+incompatible upstream pins fail during lock creation or preparation.
+An editable upstream has no published snapshot. Local development warns
+and continues, and publication requires published inputs.
+
+Only `upstream` inherits pins. Two independently built layouts can use
+different private versions of the same memory or physical library.
+Within a single RTL simulation, Conan resolves all runtime requirements
+together, regardless of `propagate`. A pinned direct runtime input also
+participates in the producer's binary ID through Conan's `full_mode`.
+A Conan lock records recipe revisions. Reuse the host profile and options
+to reproduce a particular binary.
 
 ## Runtime-only recipes
 
 For a project with only runtime dependencies, use Conan `requires` with
 one reference or a tuple. Each entry must be an exact `name/version`,
 optionally with `#revision`. Publication pins the resolved revisions.
-To declare build or development inputs, move all references into
+To declare build, upstream or development inputs, move all references into
 `resolve_inputs()`.
 
 ```python

@@ -231,24 +231,20 @@ class Graph:
             for item in package.dependencies.direct_host.values()
         }
         inputs = getattr(package, "_inputs", {})
-        if not root:
-            # Even a constraint that Conan also needs elsewhere is not a tool input.
-            data = package.conan_data or {}
-            if data.get("propagated"):
-                names = {Ref(value).package_name for value in cast(Iterable[str], data["requires"])}
-                selected = {name: key for name, key in selected.items() if name in names}
-            elif inputs:
-                selected = {
-                    name: selected[name]
-                    for name, item in inputs.items()
-                    if item.scope == "runtime" and name in selected
-                }
+        if not root and inputs:
+            # Editable packages only expose their runtime inputs.
+            selected = {
+                name: selected[name]
+                for name, item in inputs.items()
+                if item.scope == "runtime" and name in selected
+            }
         if scope is None or (scope == "runtime" and not inputs):
             return tuple(self.info(key) for key in sorted(selected.values()))
+        scopes = ("build", "upstream") if scope == "build" else (scope,)
         return tuple(
             self.info(selected[name])
             for name, item in inputs.items()
-            if item.scope == scope and name in selected
+            if item.scope in scopes and name in selected
         )
 
     def walk(

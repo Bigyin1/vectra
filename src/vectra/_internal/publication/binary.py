@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
@@ -9,6 +10,15 @@ from conan import ConanFile  # type: ignore[import-untyped]
 from conan.errors import ConanException  # type: ignore[import-untyped]
 from conan.tools.files import update_conandata  # type: ignore[import-untyped]
 from conan.tools.scm import Git  # type: ignore[import-untyped]
+
+
+def pinned_runtime_names(data: Mapping[str, object] | None) -> set[str]:
+    """Only direct runtime requirements can affect the exported binary ID."""
+    if not data or not data.get("upstream_pins"):
+        return set()
+    pins = cast(list[str], data["upstream_pins"])
+    runtime = set(cast(list[str], data.get("requires", ())))
+    return {pin.partition("/")[0] for pin in pins if pin.partition(":")[0] in runtime}
 
 
 class BinaryRecipe(ConanFile):  # type: ignore[misc]
@@ -29,21 +39,18 @@ class BinaryRecipe(ConanFile):  # type: ignore[misc]
         self.version = publication.ref.version
         self.conan_data = {
             "requires": list(publication.requirements),
-            "propagated": list(publication.propagated),
+            "upstream_pins": list(publication.upstream_pins),
         }
 
     def requirements(self) -> None:
         data = self.conan_data or {}
         runtime = cast(list[str], data["requires"])
-        pins = cast(list[str], data.get("propagated", ()))
-        # Direct installs keep constraints in the graph without requesting their binaries.
-        if self.conf.get("user.vectra:direct_install", default=False, check_type=bool):
-            pins = [*pins, *runtime]
-            runtime = []
+        direct = self.conf.get("user.vectra:direct_install", default=False, check_type=bool)
         for ref in runtime:
-            self.requires(ref)
-        for ref in sorted(set(pins).difference(runtime)):
-            self._require_pin(ref)
+            if direct:
+                self._require_pin(ref)
+            else:
+                self.requires(ref)
 
     def _require_pin(self, ref: str) -> None:
         """Keep a host constraint visible without demanding its files downstream."""
@@ -60,8 +67,8 @@ class BinaryRecipe(ConanFile):  # type: ignore[misc]
             "requires": list(publication.requirements),
             "vectra": publication.metadata,
         }
-        if publication.propagated:
-            data["propagated"] = list(publication.propagated)
+        if publication.upstream_pins:
+            data["upstream_pins"] = list(publication.upstream_pins)
         if publication.built_with:
             data["built_with"] = list(publication.built_with)
         if (source := publication.source) is not None:
@@ -90,9 +97,8 @@ class BinaryRecipe(ConanFile):  # type: ignore[misc]
             ) from error
 
     def package_id(self) -> None:
-        """Only shared inputs and this recipe's own options select its binary."""
-        pins = cast(list[str], (self.conan_data or {}).get("propagated", ()))
-        names = {ref.partition("/")[0] for ref in pins}
+        """Keep the package's own options and the selected runtime binary identities."""
+        names = pinned_runtime_names(self.conan_data)
         requirements = self.info.requires
         requirements.remove(*(name for name in requirements.pkg_names if name not in names))
         requirements.full_mode()

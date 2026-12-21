@@ -32,7 +32,7 @@ that same object. It exposes `ref`, `options` (resolved Conan options),
 `dev` and, for working recipes, `recipe_dir`. The recipe selects a context
 subclass through `context_type`.
 
-Use `ctx.dependencies` for runtime inputs, `ctx.build_inputs` for build inputs
+Use `ctx.dependencies` for runtime inputs, `ctx.build_inputs` for build and upstream inputs
 and `ctx.dev_inputs` for enabled development inputs. Each group supports the queries below.
 Iteration yields direct package names in the selected group. Reading a
 package materializes and caches its contents.
@@ -80,7 +80,7 @@ Use `Package` to select untyped resources.
 `direct()`, `all()` and `topological()` batch missing Git checkouts into one Conan
 install per query. Repeated queries and subgraphs reuse fetched contents.
 `built_from(result, source)` reads the selected result’s `built_with` metadata
-without downloading its build inputs. The history includes direct build inputs
+without downloading its build inputs. The history includes direct build and upstream inputs
 and their build histories, regardless of which files the tool opened. It
 excludes runtime and development edges. A source in the current graph must
 match both recipe revision and package ID. For a source outside the graph,
@@ -216,8 +216,8 @@ if publish:
 
 Publication returns a `Record` with runtime requirements pinned and build
 inputs recorded separately. [Shared constraints](recipes.md#shared-constraints)
-participate in Conan resolution without adding files to a consumer's input
-groups. `dev=True` enables development inputs
+follow upstream inputs without adding dependencies to the published graph.
+`dev=True` enables development inputs
 and disables publication. Vectra captures `conan.lock` at `prepare()`.
 If the lock changes, prepare a new execution. The flow is responsible for
 keeping the recipe and other working files consistent through publication.

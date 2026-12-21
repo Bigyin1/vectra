@@ -60,7 +60,9 @@ can contribute packaged models without inheriting `RtlPackage`.
 For compilation use `ctx.sources(target="synth", exclude_macros=True)`.
 It retains the macro references in `SourceList.macros` and skips their files
 and private subtrees. Inputs reached on another RTL path remain available.
-Conan still checks propagated constraints such as a matching PnR version.
+Conan resolves the full runtime graph before file selection. Conflicting
+versions of the same RTL package still fail with `exclude_macros=True`.
+A macro's private PnR selection stays in its own transformation chain.
 
 ## Simulation
 

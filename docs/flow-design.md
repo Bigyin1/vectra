@@ -41,8 +41,9 @@ Run `lock` next to each recipe before publishing it. Publish dependencies
 before consumers. Conan resolves the graph from the lock. Vectra exports
 the runtime requirements and records build input revisions and package IDs.
 Use [shared constraints](api/recipes.md#shared-constraints) for inputs
-that must agree across stages. Conan checks the chosen versions and
-revisions. For relationships such as the ancestry of a netlist, use
+that must agree across stages. Declare the previous result as `upstream`
+to inherit its pins. Vectra checks exact revisions and package IDs
+during Conan resolution. For relationships such as the ancestry of a netlist, use
 [validate_inputs](api/runtime.md#validate-inputs) to reject an invalid combination
 before invoking a tool.
 

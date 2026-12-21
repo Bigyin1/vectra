@@ -13,6 +13,7 @@ from ...api.records import Record, Ref
 from ..conan.client import ConanClient
 from ..conan.graph import ResolvedConanGraph
 from ..conan.types import NativePackage
+from ..publication.binary import pinned_runtime_names
 from .metadata import PackageMetadata
 from .references import from_conan_reference
 from .repository import Repository
@@ -76,7 +77,7 @@ class StoredRecipe:
     ) -> Record:
         """Check the exact binary before exposing a requested Git checkout."""
         fetch_source = with_sources and self.has_source
-        if not self.bundled_files and not fetch_source and not self.data.get("propagated"):
+        if not self.bundled_files and not fetch_source and not pinned_runtime_names(self.data):
             return self.record._with_contents()
         installed = ResolvedConanGraph(
             client.install(

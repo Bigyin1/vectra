@@ -68,7 +68,8 @@ The PnR context exposes `ctx.netlist` and `ctx.scan`. Both come from
 the same `conan.lock`. Publishing PnR records the exact build inputs in
 its metadata. Consumers get the runtime inputs. A flow can also
 [carry a version constraint](docs/api/recipes.md#shared-constraints) through
-several transformations without exposing additional files to the tools.
+successive `upstream` inputs. Each macro keeps its own physical choices.
+All RTL models used in a shared simulation follow one Conan runtime graph.
 The flow checks relationships that matter to its tools. For example,
 the scan script must depend on the netlist chosen for PnR. A separate
 verification package can read the same PnR output and publish a report.
@@ -111,8 +112,9 @@ recipe as editable.
 A project can use CPU RTL for simulation and CPU physical views for synthesis
 and PnR. Each recipe declares exactly the inputs it needs. Physical lint
 can opt into the CPU layout paired with its RTL by `Macro(rtl=..., pnr=...)`.
-An explicit CPU layout pins its revision for downstream stages. Conan
-rejects a conflicting layout when resolving the SoC graph. Use
+The SoC pins that CPU layout for its own downstream stages. Vectra
+checks the selection when a stage reads the previous result through
+`upstream`. Other designs can choose a different CPU layout. Use
 `Rtl("demo-cpu/1.0")` to develop RTL before selecting a layout.
 
 ```mermaid

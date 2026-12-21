@@ -17,6 +17,7 @@ from .preparation import PackageInput, Publication, publishing
 if TYPE_CHECKING:
     from ...api.catalog import Catalog
     from ..packages.graph import Graph
+    from .hooks import ConanHooks
 
 log = logging.getLogger(__name__)
 
@@ -77,7 +78,7 @@ def _upload(catalog: Catalog, native: NativeGraph) -> Record:
 def pin_dependencies(
     graph: Graph, declared: tuple[Ref, ...], record: PackageInput
 ) -> tuple[Ref, ...]:
-    """Export runtime edges, shared pins and the history of private build inputs."""
+    """Export runtime edges, validated chain pins and private build history."""
     if editable := next((item for item in graph.records if item.is_editable), None):
         raise InvalidPackage(f"Publication cannot use editable input {editable.ref}")
     pins = tuple(graph.resolve_ref(ref) for ref in declared)
@@ -86,9 +87,10 @@ def pin_dependencies(
     for ref in pins:
         if ref.revision is None:
             raise InvalidPackage(f"Publication input {ref} needs an exact published revision")
-    record.propagated = _shared_inputs(graph, pins)
-    if record.propagated:
-        # A private producer may have selected options that disappear with its edge.
+    root = cast("ConanHooks", graph.loaded_recipe(graph.root_ref))
+    record.upstream_pins = root._upstream_pins
+    if record.upstream_pins:
+        # Replay runtime options when computing the published package ID.
         record.export_options = graph._resolved.install_options
     record.built_with = _build_history(graph)
     return tuple(item.ref for item in graph.dependencies(scope="runtime"))
@@ -100,17 +102,3 @@ def _build_history(graph: Graph) -> tuple[str, ...]:
         history.add(graph._build_key(item.ref))
         history.update(graph._build_history(item.ref))
     return tuple(sorted(history))
-
-
-def _shared_inputs(graph: Graph, pins: tuple[Ref, ...]) -> tuple[str, ...]:
-    """Carry selected constraints across a private build edge without its entire graph."""
-    inputs = getattr(graph.loaded_recipe(graph.root_ref), "_inputs", {})
-    shared = {
-        str(ref)
-        for ref in pins
-        if ref.package_name in inputs and inputs[ref.package_name].propagate
-    }
-    for ref in pins:
-        data = graph.loaded_recipe(ref).conan_data or {}
-        shared.update(cast(list[str], data.get("propagated", ())))
-    return tuple(sorted(shared))
