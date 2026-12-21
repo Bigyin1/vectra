@@ -31,6 +31,8 @@ def _package_label(graph: Graph, ref: Ref, *, style: str = "", item: Input | Non
         if item.scope == "dev" and not graph.dev:
             traits.append("constraint only")
         label.append(f" [{', '.join(traits)}]", style="cyan")
+    if item is not None and item.group:
+        label.append(f" [group={item.group}]", style="dim")
     if options := graph.options(ref):
         values = ", ".join(f"{name}={value}" for name, value in sorted(options.items()))
         label.append(f" [{values}]", style="dim")

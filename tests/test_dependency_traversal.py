@@ -128,8 +128,11 @@ def test_query_checks_all_reader_versions_before_fetching_files(
         assert trace.package_downloads == 0
         assert all(type(item) is Package for item in deps.topological(metadata_only=True))
 
+    with trace_operations() as lazy:
+        assert len(deps.topological()) == len(deps.direct()) == 2
+        assert not lazy.commands
     with trace_operations() as retry:
-        assert len(deps.topological()) == 2
+        assert len(deps.topological(prefetch=True)) == 2
     assert retry.installs == 1
     assert sorted(retry.downloaded_packages) == ["cell", "memory"]
 
@@ -172,3 +175,64 @@ def test_select_does_not_prune_and_stop_at_preserves_shared_paths(
         assert deps.topological(interface=Cell, select=lambda p: p.ref == shared) == (cell,)
         assert deps.topological(select=lambda _: False) == ()
     assert not repeat.commands
+
+
+def test_dependency_graph_cuts_only_the_selected_edge(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    leaf = _publish_layout(env, "nested", Cell)
+    left = env.publish(env.package(Ref("left/1.0")), dependencies=(leaf,))
+    right = env.publish(env.package(Ref("right/1.0")), dependencies=(leaf,))
+    top = env.publish(env.package(Ref("top/1.0")), dependencies=(left.ref, right.ref))
+    deps = env.new_catalog().context(top.ref).dependencies
+    with trace_operations() as trace:
+        graph = deps.graph(stop_at=lambda p: p.ref == left.ref)
+        nodes = {node.ref: node for node in graph.topological()}
+        assert next(iter(nodes)) == leaf
+        assert {item.ref for item in graph.dependencies()} == {left.ref, right.ref}
+        assert graph.dependencies(nodes[left.ref]) == ()
+        assert graph.dependencies(nodes[right.ref]) == (nodes[leaf],)
+        filtered = deps.graph(select=lambda p: p.ref != leaf)
+        assert not filtered.dependencies(nodes[right.ref])
+        with pytest.raises(InvalidPackage, match="not a node"):
+            filtered.dependencies(nodes[leaf])
+        assert not trace.commands
+
+
+def test_groups_are_local_to_direct_edges(catalog: Catalog, tmp_path: Path) -> None:
+    from tests.fixture_catalog import FIXTURE_RECIPE
+    from tests.fixture_publication import publish
+    from vectra._internal.publication import PackageInput
+
+    child = publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("leaf/1.0")))
+    publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("logic/1.0")), dependencies=(child.ref,))
+    publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("tools/1.0")))
+    path = tmp_path / "conanfile.py"
+    path.write_text("""from vectra.api.recipes import Input, PackageRecipe
+from vectra.api.runtime import Package
+class Recipe(PackageRecipe):
+    name = "top"
+    version = "1.0"
+    @classmethod
+    def resolve_inputs(cls):
+        yield Input("logic/1.0", Package, "runtime", group="design")
+        yield Input("tools/1.0", Package, "runtime", group="tools")
+""")
+    execution = catalog.prepare(locked_recipe(catalog, path))
+    deps = execution.context.dependencies
+    design = deps.group("design")
+    assert tuple(design) == ("logic",)
+    assert [p.ref.package_name for p in design.topological()] == ["leaf", "logic"]
+    assert tuple(deps.group("tools")) == ("tools",)
+    assert not deps.group("unknown")
+    assert not deps.subgraph(deps["logic"]).group("design")
+    with pytest.raises(InvalidPackage, match="Already restricted"):
+        design.group("tools")
+    with pytest.raises(InvalidPackage, match="non-empty"):
+        deps.group("")
+    with pytest.raises(InvalidPackage, match="metadata_only"):
+        deps.direct(metadata_only=True, prefetch=True)
+    release = catalog.context(execution.publish().ref)
+    assert not release.dependencies.group("design")
+    assert set(release.dependencies) == {"logic", "tools"}

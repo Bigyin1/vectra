@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from dataclasses import dataclass
 from functools import cache, partial
 from typing import TYPE_CHECKING, TypeVar, cast, overload
 
@@ -17,14 +18,53 @@ if TYPE_CHECKING:
 T = TypeVar("T", bound=Package)
 
 
-class Dependencies(Mapping[str, Package]):
-    """Direct inputs by name or published format. Fetch files only on demand."""
+@dataclass(frozen=True)
+class DependencyGraph:
+    """Selected packages and direct runtime edges within a single traversal."""
 
-    def __init__(self, graph: Graph, *, scope: InputScope) -> None:
+    _roots: tuple[Package, ...]
+    _nodes: Mapping[Ref, Package]
+    _edges: Mapping[Ref, tuple[Package, ...]]
+
+    def topological(self) -> tuple[Package, ...]:
+        """Return each selected package once, producers first."""
+        return tuple(self._nodes.values())
+
+    def dependencies(self, package: Package | None = None) -> tuple[Package, ...]:
+        """Return selected roots or one node's children, respecting cut points."""
+        if package is None:
+            return self._roots
+        if self._nodes.get(package.ref) is not package:
+            raise InvalidPackage(f"{package.ref} is not a node of this traversal")
+        return self._edges[package.ref]
+
+
+class Dependencies(Mapping[str, Package]):
+    """Direct inputs by name, local purpose or format. Fetch files only on demand."""
+
+    def __init__(self, graph: Graph, *, scope: InputScope, group: str | None = None) -> None:
         self._graph = graph
         self._packages: dict[tuple[Ref, type[Package]], Package] = {}
         self._scope = scope
-        self._direct = {item.ref.package_name: item.ref for item in graph.dependencies(scope=scope)}
+        self._groups: dict[str, Dependencies] = {}
+        self._group = group
+        self._direct = {
+            item.ref.package_name: item.ref
+            for item in graph.dependencies(scope=scope)
+            if group is None or graph._input_group(item.ref.package_name) == group
+        }
+
+    def group(self, name: str) -> Dependencies:
+        """Restrict the direct roots by their purpose in the working recipe."""
+        if not isinstance(name, str) or not name.strip():
+            raise InvalidPackage("Expected a non-empty input group")
+        if self._group is not None and self._group != name:
+            raise InvalidPackage(f"Already restricted to input group {self._group!r}")
+        if self._group == name:
+            return self
+        if name not in self._groups:
+            self._groups[name] = Dependencies(self._graph, scope=self._scope, group=name)
+        return self._groups[name]
 
     def __iter__(self) -> Iterator[str]:
         return iter(self._direct)
@@ -102,7 +142,9 @@ class Dependencies(Mapping[str, Package]):
         self,
         refs: Iterable[Ref],
         interface: type[Package] | None,
+        *,
         metadata_only: bool,
+        prefetch: bool,
         keep: Callable[[Ref], bool],
     ) -> tuple[Package, ...]:
         ids = interface._ids() if interface else frozenset()
@@ -114,8 +156,10 @@ class Dependencies(Mapping[str, Package]):
             return interface or self._graph.reader(ref)
 
         if metadata_only:
+            if prefetch:
+                raise InvalidPackage("Choose either metadata_only or prefetch")
             return tuple(reader(ref)(self._graph.info(ref)) for ref in selected)
-        return self._load(selected, reader, lazy=False)
+        return self._load(selected, reader, lazy=not prefetch)
 
     @overload
     def direct(
@@ -123,6 +167,7 @@ class Dependencies(Mapping[str, Package]):
         *,
         select: Callable[[Package], bool] | None = None,
         metadata_only: bool = False,
+        prefetch: bool = False,
         interface: type[T],
     ) -> tuple[T, ...]: ...
     @overload
@@ -131,6 +176,7 @@ class Dependencies(Mapping[str, Package]):
         *,
         select: Callable[[Package], bool] | None = None,
         metadata_only: bool = False,
+        prefetch: bool = False,
         interface: None = None,
     ) -> tuple[Package, ...]: ...
     def direct(
@@ -138,6 +184,7 @@ class Dependencies(Mapping[str, Package]):
         *,
         select: Callable[[Package], bool] | None = None,
         metadata_only: bool = False,
+        prefetch: bool = False,
         interface: type[Package] | None = None,
     ) -> tuple[Package, ...]:
         """Select direct inputs by metadata before fetching files."""
@@ -145,7 +192,13 @@ class Dependencies(Mapping[str, Package]):
         def keep(ref: Ref) -> bool:
             return select is None or select(self._graph.reader(ref)(self._graph.info(ref)))
 
-        return self._select(self._direct.values(), interface, metadata_only, keep)
+        return self._select(
+            self._direct.values(),
+            interface,
+            metadata_only=metadata_only,
+            prefetch=prefetch,
+            keep=keep,
+        )
 
     def subgraph(self, package: Package) -> Dependencies:
         """Use a direct input's runtime dependencies, sharing the graph and file cache."""
@@ -163,6 +216,7 @@ class Dependencies(Mapping[str, Package]):
         select: Callable[[Package], bool] | None = None,
         stop_at: Callable[[Package], bool] | None = None,
         metadata_only: bool = False,
+        prefetch: bool = False,
         interface: type[T],
     ) -> tuple[T, ...]: ...
     @overload
@@ -172,6 +226,7 @@ class Dependencies(Mapping[str, Package]):
         select: Callable[[Package], bool] | None = None,
         stop_at: Callable[[Package], bool] | None = None,
         metadata_only: bool = False,
+        prefetch: bool = False,
         interface: None = None,
     ) -> tuple[Package, ...]: ...
     def topological(
@@ -180,6 +235,7 @@ class Dependencies(Mapping[str, Package]):
         select: Callable[[Package], bool] | None = None,
         stop_at: Callable[[Package], bool] | None = None,
         metadata_only: bool = False,
+        prefetch: bool = False,
         interface: type[Package] | None = None,
     ) -> tuple[Package, ...]:
         """Select dependencies first, pruning only at stop_at by metadata before fetching files."""
@@ -196,5 +252,39 @@ class Dependencies(Mapping[str, Package]):
             )
         )
         return self._select(
-            refs, interface, metadata_only, lambda ref: select is None or select(describe(ref))
+            refs,
+            interface,
+            metadata_only=metadata_only,
+            prefetch=prefetch,
+            keep=lambda ref: select is None or select(describe(ref)),
         )
+
+    def graph(
+        self,
+        *,
+        select: Callable[[Package], bool] | None = None,
+        stop_at: Callable[[Package], bool] | None = None,
+    ) -> DependencyGraph:
+        """Inspect the induced runtime graph without fetching archives or checkouts."""
+        stopped: set[Ref] = set()
+
+        def cut(package: Package) -> bool:
+            if stop_at is None or not stop_at(package):
+                return False
+            stopped.add(package.ref)
+            return True
+
+        packages = self.topological(select=select, stop_at=cut if stop_at else None)
+        nodes = {item.ref: item for item in packages}
+        edges = {
+            ref: ()
+            if ref in stopped
+            else tuple(
+                nodes[item.ref]
+                for item in self._graph.dependencies(ref, scope="runtime")
+                if item.ref in nodes
+            )
+            for ref in nodes
+        }
+        roots = tuple(nodes[ref] for ref in self._direct.values() if ref in nodes)
+        return DependencyGraph(roots, nodes, edges)

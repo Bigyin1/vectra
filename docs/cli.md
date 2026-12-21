@@ -25,7 +25,7 @@ before adding editable dependencies. `lock` requires a profile and rejects
 active editables. `tree` uses the existing lockfile and respects
 active editables. `tree` shows resolved options such as `demo.cells/1.0 [tracks=9]`
 without downloading binaries or checking out Git sources. Typed direct
-inputs show their scope and any explicit pin. The `Inherited pins` branch
+inputs show their scope, any explicit pin and the local group when declared. The `Inherited pins` branch
 names the stage that supplied each constraint, even if the package is
 absent from the current input list.
 

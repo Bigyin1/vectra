@@ -866,7 +866,7 @@ class Recipe(PackageRecipe):
         base
         + """
         yield Input("cpu--pnr/1.0", Package, "dev", pin=True)
-        yield Input("helper/1.0", Package, "runtime")
+        yield Input("helper/1.0", Package, "runtime", group="utilities")
 """
     )
     catalog.prepare(locked_recipe(catalog, path)).publish()
@@ -877,7 +877,7 @@ class Recipe(PackageRecipe):
         ordinary = runner.invoke(app, args)
         dev = runner.invoke(app, [*args, "--dev"])
     assert trace.installs == trace.package_downloads == 0
-    assert "helper/1.0 [runtime]" in ordinary.stdout
+    assert "helper/1.0 [runtime] [group=utilities]" in ordinary.stdout
     assert "cpu--pnr/1.0 [dev, pinned, constraint only]" in ordinary.stdout
     assert "cpu--pnr/1.0 [dev, pinned]" in dev.stdout
     path.write_text(

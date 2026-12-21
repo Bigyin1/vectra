@@ -36,8 +36,9 @@ remote name to select a registry. See [Conan profiles](../cli.md#selecting-conan
 
 ## Graph access for extensions
 
-Tools normally use [context queries](runtime.md#context). An extension that needs
-Conan options or individual edges can reuse the context's graph.
+Use [context queries](runtime.md#query-a-group-and-its-graph) to inspect
+selected edges and package options. Extensions that need Conan records,
+recipe directories or explicit checkout control can also reuse the underlying graph.
 
 ```python
 from vectra.api.catalog import Graph

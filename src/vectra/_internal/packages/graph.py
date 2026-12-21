@@ -191,6 +191,13 @@ class Graph:
     def package_id(self, ref: Ref) -> str:
         return self.loaded_recipe(ref).pref.package_id
 
+    def _input_group(self, name: str) -> str | None:
+        """Input purposes are local to the recipe that declared the edge."""
+        if not self._view.working:
+            return None
+        inputs = getattr(self.loaded_recipe(self.root_ref), "_inputs", {})
+        return inputs[name].group if name in inputs else None
+
     def _selected_pins(self) -> tuple[SelectedPin, ...]:
         if not self._view.working:
             return ()

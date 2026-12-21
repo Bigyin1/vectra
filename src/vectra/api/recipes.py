@@ -35,10 +35,13 @@ class Input:
     ref: str
     result: type[Package]
     scope: InputScope
+    group: str | None = field(default=None, kw_only=True)
     inherit_pins: bool = field(default=False, kw_only=True)
     pin: bool = field(default=False, kw_only=True)
 
     def __post_init__(self) -> None:
+        if self.group is not None and (not isinstance(self.group, str) or not self.group.strip()):
+            raise InvalidPackage(f"Expected a non-empty input group for {self.ref}")
         if not isinstance(self.inherit_pins, bool) or (self.inherit_pins and self.scope != "build"):
             raise InvalidPackage(f"inherit_pins requires a build input for {self.ref}")
         if not isinstance(self.pin, bool):
