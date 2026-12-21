@@ -25,8 +25,8 @@ class RtlModelsRecipe(PackageRecipe):
     result: ClassVar[type[Package]] = RtlSources
 
     @classmethod
-    def _check_contract(cls) -> None:
-        super()._check_contract()
+    def validate_result_type(cls) -> None:
+        super().validate_result_type()
         if cls.result.interface_type(RtlSources.id) is None:
             raise InvalidPackage("RTL models require the RtlSources interface")
 
@@ -39,7 +39,7 @@ class RtlModelsRecipe(PackageRecipe):
         """
         return {}
 
-    def _artifact_paths(self) -> Mapping[str, str]:
+    def artifact_paths(self) -> Mapping[str, str]:
         if self.track_sources:
             return self.artifacts
         root = Path(self.recipe_folder)
@@ -48,7 +48,7 @@ class RtlModelsRecipe(PackageRecipe):
             paths.setdefault(PACKAGED_SOURCES_MANIFEST, PACKAGED_SOURCES_MANIFEST)
         return paths
 
-    def _prepare_publication_files(
+    def prepare_publication_files(
         self, files: dict[str, Path], external_names: frozenset[str]
     ) -> None:
         if self.track_sources:
@@ -67,9 +67,11 @@ class RtlModelsRecipe(PackageRecipe):
                 raise InvalidPackage(f"{name} must be included in the Conan package")
             files[name] = manifest
 
-    def _interface_metadata(self, name: str, payload: JSON) -> dict[str, JSON]:
-        fields = dict(super()._interface_metadata(name, payload))
-        if self.result._contracts[name].id != RtlSources.id:
+    def interface_metadata(
+        self, interface_id: str, metadata: Mapping[str, JSON]
+    ) -> dict[str, JSON]:
+        fields = dict(super().interface_metadata(interface_id, metadata))
+        if interface_id != RtlSources.id:
             return fields
         for key in ("rtl", "rtl_kind"):
             if key in fields:
@@ -89,9 +91,11 @@ class RtlRecipe(RtlModelsRecipe):
     result: ClassVar[type[Package]] = RtlSources
     context_type: ClassVar[type[RtlContext]] = RtlContext
 
-    def _interface_metadata(self, name: str, payload: JSON) -> dict[str, JSON]:
-        fields = super()._interface_metadata(name, payload)
-        if self.result._contracts[name].id != RtlSources.id:
+    def interface_metadata(
+        self, interface_id: str, metadata: Mapping[str, JSON]
+    ) -> dict[str, JSON]:
+        fields = super().interface_metadata(interface_id, metadata)
+        if interface_id != RtlSources.id:
             return fields
         if self.rtl_kind == "models":
             raise InvalidPackage("Use RtlModelsRecipe for models in a non-RTL package")
@@ -117,7 +121,7 @@ class RtlRecipe(RtlModelsRecipe):
         root = Path(self.recipe_folder).resolve()
         if self.track_sources:
             return SourcesManifest.load(root)
-        manifest = self._artifact_paths().get(PACKAGED_SOURCES_MANIFEST)
+        manifest = self.artifact_paths().get(PACKAGED_SOURCES_MANIFEST)
         if manifest is None:
             return SourcesManifest()
         path = root / manifest

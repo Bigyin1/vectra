@@ -65,6 +65,7 @@ class PackageRecipe(ConanHooks):
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
         cls._check_contract()
+        cls.validate_result_type()
         if removed := {"upstream", "dev_requires"} & vars(cls).keys():
             raise InvalidPackage(
                 f"Replace {', '.join(sorted(removed))} with scoped inputs in resolve_inputs()"
@@ -72,6 +73,10 @@ class PackageRecipe(ConanHooks):
         cls._inputs = cls._index_inputs()
         if {"schema_id", "schema_version"} & vars(cls).keys():
             raise InvalidPackage("Declare interfaces on the result package only")
+
+    @classmethod
+    def validate_result_type(cls) -> None:
+        """Check extension-specific result requirements after core validation."""
 
     @classmethod
     def resolve_inputs(cls) -> Iterable[Input]:
@@ -118,13 +123,21 @@ class PackageRecipe(ConanHooks):
     def declared_files(self) -> dict[str, Path]:
         """Resolve declared artifact paths relative to this recipe directory."""
         directory = Path(self.recipe_folder)
-        return {name: directory / path for name, path in self._artifact_paths().items()}
+        return {name: directory / path for name, path in self.artifact_paths().items()}
 
     def context_options(self) -> Mapping[str, object]:
         """Project recipe settings into fields of the flow's context."""
         return {}
 
-    def _interface_metadata(self, name: str, payload: JSON) -> Mapping[str, JSON]:
+    def interface_metadata(
+        self,
+        interface_id: str,  # noqa: ARG002 - extension hook
+        metadata: Mapping[str, JSON],
+    ) -> Mapping[str, JSON]:
+        """Customize one interface's metadata for editable and published packages."""
+        return metadata
+
+    def _binding_metadata(self, name: str, payload: JSON) -> Mapping[str, JSON]:
         if payload is None:
             return {}
         if not isinstance(payload, Mapping):
@@ -134,14 +147,19 @@ class PackageRecipe(ConanHooks):
             raise InvalidPackage(f"Expected metadata for {name}")
         return data
 
-    def _interface_data(self, files: Mapping[str, Path], payload: JSON) -> dict[str, InterfaceData]:
+    def _interface_data(
+        self, files: Mapping[str, Path], payload: JSON, aliases: Mapping[str, str]
+    ) -> dict[str, InterfaceData]:
         self.result._check_bindings(payload)
         result = {}
         for name, contract in self.result._contracts.items():
-            data = self._interface_metadata(name, payload)
-            roles = {a.role for a in contract._artifacts.values()} | set(contract.optional_roles)
-            names = {role: self.artifact_roles.get(role, role) for role in sorted(roles)}
-            artifacts = {key: value for key, value in names.items() if value in files}
+            data = self.interface_metadata(contract.id, self._binding_metadata(name, payload))
+            roles = self.result._role_keys[name]
+            artifacts = {
+                role: filename
+                for role, key in roles.items()
+                if (filename := aliases.get(key, key)) in files
+            }
             result[contract.id] = InterfaceData(
                 version=contract.version,
                 artifacts=artifacts,
@@ -156,13 +174,16 @@ class PackageRecipe(ConanHooks):
         sources = self.track_sources or reader._source_policy == "required"
         files = self.declared_files() if result is None else dict(result.outputs)
         external = self.external_names if result is None else result.external_outputs
-        external |= reader._external_roles.intersection(files)
+        aliases = self.artifact_roles if result is None else {}
+        external |= frozenset(aliases.get(key, key) for key in reader._external_roles).intersection(
+            files
+        )
         payload = self._package_payload(result.metadata if result and result.metadata else None)
         return PackageInput(
             self.package_ref,
             payload,
             source=Path(self.recipe_folder) if sources else None,
-            interfaces=self._interface_data(files, payload),
+            interfaces=self._interface_data(files, payload, aliases),
             files=files,
             external_names=external,
         )
@@ -193,7 +214,8 @@ class PackageRecipe(ConanHooks):
             if (value := getattr(cls, key, None)) is not None
         }
 
-    def _artifact_paths(self) -> Mapping[str, str]:
+    def artifact_paths(self) -> Mapping[str, str]:
+        """Map published file names to absolute or recipe-relative source paths."""
         return self.artifacts
 
     @property
@@ -201,7 +223,7 @@ class PackageRecipe(ConanHooks):
         """The checked-in Conan lockfile alongside the recipe."""
         return Path(self.recipe_folder) / "conan.lock"
 
-    def _prepare_publication_files(
+    def prepare_publication_files(
         self, files: dict[str, Path], external_names: frozenset[str]
     ) -> None:
         """Allow extensions to check and supplement the final set of files before export."""

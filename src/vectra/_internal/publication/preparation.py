@@ -33,7 +33,15 @@ class PackageInput:
         """Resolve role names once and share files across interface descriptors."""
         if not generated:
             return
-        roles = _filenames(self.files)
+        # Multiple interface roles can refer to one physical file. Keep explicit
+        # paths and external storage independent of bundled output names.
+        unique: dict[tuple[Path, bool], str] = {}
+        aliases = {
+            key: key if "/" in key else unique.setdefault((path, key in self.external_names), key)
+            for key, path in self.files.items()
+        }
+        names = _filenames({k: v for k, v in self.files.items() if aliases[k] == k})
+        roles = {key: names[alias] for key, alias in aliases.items()}
         self.files = {roles[role]: path for role, path in self.files.items()}
         self.external_names = frozenset(roles[role] for role in self.external_names)
         for key, data in self.interfaces.items():

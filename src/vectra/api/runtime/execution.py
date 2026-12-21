@@ -198,14 +198,25 @@ class Execution(Generic[C]):
             self._check_result(result)
         record = self._recipe._publication_input(result)
         if self._result is not Package:
-            roles = {name: role for role, name in self._recipe.artifact_roles.items()}
-            self._result._validate_outputs(
-                str(self.context.ref),
-                {roles.get(k, k): v for k, v in record.files.items()},
-                record.payload,
-                frozenset(roles.get(k, k) for k in record.external_names),
-            )
-        if self._result._artifacts:
+            self._validate_publication(record)
+        if self._result._required_roles:
             record.map_artifacts(generated=result is not None)
-        self._recipe._prepare_publication_files(record.files, record.external_names)
+        self._recipe.prepare_publication_files(record.files, record.external_names)
         return record
+
+    def _validate_publication(self, record: PackageInput) -> None:
+        """Validate the actual role mappings and metadata returned by recipe hooks."""
+        outputs = {}
+        external = set()
+        metadata: dict[str, object] = {}
+        for name, contract in self._result._contracts.items():
+            data = record.interfaces[contract.id]
+            metadata[name] = data.metadata
+            for role, filename in data.artifacts.items():
+                key = self._result._role_keys[name][role]
+                outputs[key] = record.files[filename]
+                if filename in record.external_names:
+                    external.add(key)
+        self._result._validate_outputs(
+            str(record.ref), outputs, metadata.get("", metadata), frozenset(external)
+        )

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from itertools import chain
@@ -104,6 +105,8 @@ class Package:
     _contracts: ClassVar[Mapping[str, type[Interface]]] = {}
     _source_policy: ClassVar[Literal["none", "optional", "required"]] = "none"
     _external_roles: ClassVar[frozenset[str]] = frozenset()
+    _role_keys: ClassVar[Mapping[str, Mapping[str, str]]] = {}
+    _required_roles: ClassVar[frozenset[str]] = frozenset()
     _artifacts: ClassVar[Mapping[str, Artifact]] = {}
 
     def __init_subclass__(cls) -> None:
@@ -179,11 +182,11 @@ class Package:
 
     @classmethod
     def _validate_outputs(
-        cls, owner: str, outputs: Mapping[str, Path], metadata: JSON, external: frozenset[str]
+        cls, owner: str, outputs: Mapping[str, Path], metadata: object, external: frozenset[str]
     ) -> None:
         """Apply the same artifact contract to local and published runs."""
         cls._check_bindings(metadata)
-        missing = {a.role for a in cls._artifacts.values()} - outputs.keys()
+        missing = cls._required_roles - outputs.keys()
         if missing:
             names = ", ".join(sorted(missing))
             raise InvalidPackage(f"Package {owner} is missing outputs: {names}")
@@ -333,7 +336,7 @@ class Interface(Package):
         if self._is_composite():
             return super()._filename(name)
         roles = self.interfaces[self.id].artifacts
-        return roles.get(name, None if self._artifacts else name)
+        return roles.get(name, None if self._artifacts or self.optional_roles else name)
 
     @classmethod
     def _json_schema(cls) -> dict[str, Any]:
@@ -370,28 +373,37 @@ class Interface(Package):
             # Optional Git checkouts belong only to the interface that reads them.
             if any(reader._source_policy == "required" for reader in bindings.values()):
                 cls._source_policy = "required"
-            cls._artifacts = cls._shared_artifacts()
-            cls._external_roles = frozenset(a.role for a in cls._artifacts.values() if a.external)
-            return
-
-        # An empty binding name keeps a standalone contract's metadata at the root.
-        cls._contracts = {"": cls}
-        cls._artifacts = {k: v for k, v in declarations.items() if isinstance(v, Artifact)}
-        cls._metadata_fields = {k: v for k, v in declarations.items() if isinstance(v, Metadata)}
-        cls._external_roles = frozenset(a.role for a in cls._artifacts.values() if a.external)
-        if len({a.role for a in cls._artifacts.values()}) != len(cls._artifacts):
-            raise InvalidPackage(f"Conflicting package fields on {cls.__name__}")
+        else:
+            # A standalone contract keeps metadata at the root.
+            cls._contracts = {"": cls}
+            cls._artifacts = {k: v for k, v in declarations.items() if isinstance(v, Artifact)}
+            cls._metadata_fields = {
+                k: v for k, v in declarations.items() if isinstance(v, Metadata)
+            }
+        cls._declare_roles()
 
     @classmethod
-    def _shared_artifacts(cls) -> dict[str, Artifact]:
-        artifacts: dict[str, Artifact] = {}
-        for reader in cls._contracts.values():
-            for item in reader._artifacts.values():
-                if artifacts.setdefault(item.role, item).external != item.external:
-                    raise InvalidPackage(
-                        f"Conflicting storage for artifact {item.role!r} on {cls.__name__}"
-                    )
-        return artifacts
+    def _declare_roles(cls) -> None:
+        """Qualify only repeated roles in the producer's flat Result namespace."""
+        roles = {
+            name: [*(field.role for field in reader._artifacts.values()), *reader.optional_roles]
+            for name, reader in cls._contracts.items()
+        }
+        counts = Counter(chain.from_iterable(roles.values()))
+        keys = {
+            name: {role: f"{name}.{role}" if counts[role] > 1 else role for role in group}
+            for name, group in roles.items()
+        }
+        if len({key for group in keys.values() for key in group.values()}) != counts.total():
+            raise InvalidPackage(f"Conflicting package fields on {cls.__name__}")
+        cls._role_keys = keys
+        fields = {
+            keys[name][field.role]: field
+            for name, reader in cls._contracts.items()
+            for field in reader._artifacts.values()
+        }
+        cls._required_roles = frozenset(fields)
+        cls._external_roles = frozenset(key for key, field in fields.items() if field.external)
 
     @classmethod
     def _declarations(cls) -> dict[str, Any]:
@@ -429,8 +441,7 @@ class Interface(Package):
                 raise InvalidPackage(f"Expected fields for {name}")
             result = reader.create(**value)
             for role, path in result.outputs.items():
-                if outputs.setdefault(role, path) != path:
-                    raise InvalidPackage(f"Conflicting artifact {role!r}")
+                outputs[cls._role_keys[name][role]] = path
             metadata[name] = result.metadata
         return Result(outputs, metadata, external_outputs=cls._external_roles, _package=cls)
 

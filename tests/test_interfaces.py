@@ -96,11 +96,11 @@ def test_contract_declarations(tmp_path: Path) -> None:
         class Nested(Interface):
             nested = Chip.bind()
 
-    with pytest.raises(InvalidPackage, match="Conflicting artifact"):
-        Chip.create(
-            timing={"liberty": tmp_path / "a", "corner": "ss"},
-            layout={"abstract": tmp_path / "b", "corner": 3},
-        )
+    result = Chip.create(
+        timing={"liberty": tmp_path / "a", "corner": "ss"},
+        layout={"abstract": tmp_path / "b", "corner": 3},
+    )
+    assert result.outputs == {"timing.shared": tmp_path / "a", "layout.shared": tmp_path / "b"}
     with pytest.raises(InvalidPackage, match="shadow inherited"):
         type("Shadow", (Chip,), {"timing": None})
     with pytest.raises(InvalidPackage, match="Unknown bindings"):
@@ -117,17 +117,89 @@ def test_contract_declarations(tmp_path: Path) -> None:
         Input("cells/1.0", Timing, "runtime", inherit_pins=True)
 
 
-def test_shared_artifact_requires_consistent_storage() -> None:
-    class ExternalLayout(Interface):
-        id = "test.external"
-        version = "1.0"
-        abstract = Artifact("shared", external=True)
+class ExternalLayout(Interface):
+    id = "test.external"
+    version = "1.0"
+    abstract = Artifact("shared", external=True)
 
-    with pytest.raises(InvalidPackage, match="Conflicting storage for artifact 'shared'"):
 
-        class Broken(Interface):
-            layout = ExternalLayout.bind()
-            timing = Timing.bind()
+class MixedStorage(Interface):
+    layout = ExternalLayout.bind()
+    timing = Timing.bind()
+
+
+@pytest.mark.conan_remote
+@pytest.mark.parametrize("reader", [Chip, MixedStorage])
+def test_interface_local_artifacts(
+    catalog: Catalog, tmp_path: Path, reader: type[Interface]
+) -> None:
+    recipe = tmp_path / "conanfile.py"
+    recipe.write_text(f"""from tests.test_interfaces import {reader.__name__}
+from vectra.api.recipes import PackageRecipe
+
+class Recipe(PackageRecipe):
+    name = "reports"
+    version = "1.0"
+    result = {reader.__name__}
+""")
+    timing = tmp_path / "report.txt"
+    layout = tmp_path / "physical" / "report.txt"
+    timing.write_text("timing")
+    if reader is Chip:
+        layout.parent.mkdir()
+        layout.write_text("layout")
+        result = Chip.create(
+            timing={"liberty": timing, "corner": "ss"}, layout={"abstract": layout, "corner": 2}
+        )
+    else:
+        result = MixedStorage.create(
+            timing={"liberty": timing, "corner": "ss"}, layout={"abstract": layout}
+        )
+    release = catalog.prepare(locked_recipe(catalog, recipe)).publish(result)
+    package = Package(catalog.get(release.ref))
+    assert package.interface(ConsumerTiming).data.read_text() == "timing"
+    if reader is Chip:
+        assert package.interface(Layout).abstract.read_text() == "layout"
+    else:
+        assert package.interface(ExternalLayout).abstract == layout
+    with pytest.raises(InvalidPackage, match="Ambiguous artifact role"):
+        package.file("shared")
+
+
+@pytest.mark.conan_remote
+def test_public_recipe_hooks(catalog: Catalog, tmp_path: Path) -> None:
+    recipe = tmp_path / "conanfile.py"
+    recipe.write_text("""from tests.test_interfaces import Timing
+from vectra.api.recipes import PackageRecipe
+
+class Recipe(PackageRecipe):
+    name = "timing"
+    version = "1.0"
+    result = Timing
+    payload = {"corner": "ss"}
+
+    @classmethod
+    def validate_result_type(cls):
+        if cls.result.interface_type(Timing.id) is None:
+            raise ValueError("Missing timing")
+
+    def artifact_paths(self):
+        return {"shared": "report.txt"}
+
+    def interface_metadata(self, interface_id, metadata):
+        return {**metadata, "format": interface_id}
+
+    def prepare_publication_files(self, files, external_names):
+        files["extra.txt"] = files["shared"]
+""")
+    (tmp_path / "report.txt").write_text("timing")
+    published = catalog.prepare(locked_recipe(catalog, recipe)).publish()
+    assert published.interfaces[Timing.id].metadata == {"format": Timing.id, "corner": "ss"}
+    assert published.files["extra.txt"].read_text() == "timing"
+
+    recipe.write_text(recipe.read_text().replace('**metadata, "format"', '"format"'))
+    with pytest.raises(InvalidPackage, match="missing metadata 'corner'"):
+        catalog.prepare(locked_recipe(catalog, recipe)).publish()
 
 
 @pytest.mark.conan_remote
@@ -140,7 +212,8 @@ class Recipe(PackageRecipe):
     name = "cells"
     version = "1.0"
     result = Chip
-    artifacts = {"shared": "cells.dat"}
+    artifacts = {"cells.dat": "cells.dat"}
+    artifact_roles = {"layout.shared": "cells.dat", "timing.shared": "cells.dat"}
     payload = {"timing": {"corner": "ss", "extra": 1}, "layout": {"corner": 3}}
 """)
     artifact = tmp_path / "cells.dat"

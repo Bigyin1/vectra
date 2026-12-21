@@ -141,10 +141,26 @@ result = PhysicalData.create(
 
 With `result = PhysicalData` the recipe publishes two entries under
 `vectra.interfaces` in `conandata.yml`. Each has its own version, artifact
-roles, metadata and generated schema for declared metadata fields. Shared
-file roles must refer to the same output and agree on external storage.
-Check optional artifacts on their bound interface, such as `chip.layout.has_output(role)`.
-A package-wide lookup can also match another interface or a published filename.
+roles, metadata and generated schema for declared metadata fields.
+
+An **artifact role** is the name a tool uses to request a file from an
+interface. In the example, `library` is a Python field, `liberty` is its
+role and the published file might be `cells_ss.lib`. Another reader can
+declare `lib = Artifact("liberty")` to access the same file.
+
+Two interfaces can each declare `report = Artifact()`. Use
+`chip.timing.report` and `chip.power.report` to read them independently.
+The files can have the same basename or use different storage. A package-wide
+`chip.file("report")` raises an ambiguity error if the files differ.
+Check optional artifacts on their bound interface with `has_output(role)`.
+
+`create()` qualifies repeated roles as `timing.report` and `power.report`
+in the flat `Result.outputs` mapping. Use those keys when constructing
+`Result` directly. Unique roles keep their short names. For declared
+files, `artifact_roles = {"timing.report": "timing.txt", "power.report": "power.txt"}`
+maps those keys to names in `artifacts`. Both entries can point to the
+same published file. Inside each published interface the role stays
+`report`, so consumers can choose their own binding names.
 
 For a composition, the top-level keys of recipe `payload` and `Result.metadata`
 must match binding names. Vectra rejects unknown names before publication.

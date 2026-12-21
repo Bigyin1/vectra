@@ -19,6 +19,31 @@ Set `name` and `version` explicitly. Flow extensions can read the working
 recipe's `package_ref` and call `declared_files()` for a mapping of artifact
 names to paths resolved against the recipe directory.
 
+### Extension hooks
+
+A reusable recipe can override these methods. Call `super()` when
+extending an existing policy. Keep hooks safe to run during recipe loading.
+
+| Method | When it runs |
+|---|---|
+| `validate_result_type(cls)` | Class method called after core validation. Use `cls.result.interface_type(id)` to check for a required interface. |
+| `artifact_paths(self)` | Supplies declared names and paths for a working recipe. Relative paths resolve from the recipe directory. |
+| `interface_metadata(self, interface_id, metadata)` | Returns metadata for one interface in editable and published recipes. The ID is independent of the local binding name. |
+| `prepare_publication_files(self, files, external_names)` | Checks or supplements the final filename-to-path dictionary in place before export. |
+| `context_options(self)` | Supplies default arguments to the tool context. Explicit preparation options take precedence. |
+
+For example, an extension can attach a convention to one interface
+even when the flow combines it with others.
+
+```python
+class TimingRecipe(PackageRecipe):
+    def interface_metadata(self, interface_id, metadata):
+        data = super().interface_metadata(interface_id, metadata)
+        if interface_id == "example.timing":
+            return {**data, "units": "ns"}
+        return data
+```
+
 ## Working and published recipes
 
 Use the checked-in `conanfile.py` in the project's Python environment with
