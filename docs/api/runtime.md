@@ -177,6 +177,14 @@ class MigratingTiming(Timing):
         return version in {"1.1", "2.0"}
 ```
 
+Extensions can use `reader.interface_type("example.timing")` to find the consumer's
+declaration by ID, including a bound interface in a composition. The method
+returns `None` if the reader declares no such ID. RTL source resolution uses
+this lookup for `vectra.rtl` and applies the selected class's `accepts_version()`
+and source variable hook. If there is no explicit declaration, the standard
+`RtlSources` version policy applies. A custom class can derive directly from
+`Interface` and must understand the RTL metadata and files it accepts.
+
 A reader that accepts an older format must understand its fields.
 Vectra never imports the producer's classes or selects a different release.
 To migrate a composition that already uses `bind()`, change its base class

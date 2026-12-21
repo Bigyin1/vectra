@@ -14,6 +14,7 @@ from vectra.api.catalog import Graph
 from vectra.api.diagnostics import error_detail, section, source_location
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Record, Ref
+from vectra_rtl.packages import RtlSources
 from vectra_rtl.recipes import RtlModelsRecipe
 
 from ...filters import is_macro_package, rtl_kind_of
@@ -67,15 +68,18 @@ def declared_sources(graph: Graph, record: Record, target: str | None) -> Compon
     else:
         root = graph.recipe_source_directory(record)
         manifest, models = SourcesManifest.load(root), ()
+    reader = graph.reader(record.ref)
+    contract = reader.interface_type(RtlSources.id)
+    hook = getattr(contract, "source_variables_hook", None)
+    if hook is None:
+        hook = getattr(reader, "source_variables_hook", None)
     return ComponentSources(
         root,
         manifest,
         target,
         models,
         record.ref,
-        recipe.source_variables_hook
-        if recipe
-        else getattr(graph.reader(record.ref), "source_variables_hook", None),
+        recipe.source_variables_hook if recipe else hook,
         fixed_top,
         soft_ip=rtl_kind_of(record) == "soft-ip",
         auto_incdirs=manifest.auto_incdirs if "auto_incdirs" in manifest.model_fields_set else None,

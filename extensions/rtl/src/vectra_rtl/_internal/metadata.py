@@ -19,9 +19,10 @@ def check_rtl_schema(graph: Graph, record: Record) -> None:
     """Check the selected reader. Other formats can also expose an RTL manifest."""
     from ..packages import RtlSources
 
-    reader = graph.reader(record.ref)
-    contract = reader if issubclass(reader, RtlSources) else RtlSources
+    contract = graph.reader(record.ref).interface_type(RtlSources.id) or RtlSources
     contract.check_interface(record)
+    if rtl_kind_of(record) is None:
+        raise InvalidPackage(f"{record.ref} is not an RTL source package")
 
 
 def rtl_metadata(record: Record) -> RtlMetadata | None:

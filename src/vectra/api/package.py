@@ -136,6 +136,14 @@ class Package:
         return ids
 
     @classmethod
+    def interface_type(cls, interface_id: str) -> type[Interface] | None:
+        """Find the consumer's declaration for an ID, including bound interfaces."""
+        for contract in cls._contracts.values():
+            if contract._identity()[0] == interface_id:
+                return contract
+        return None
+
+    @classmethod
     def _check_input(cls, record: Record) -> None:
         for reader in cls._contracts.values():
             reader._check_version(record)

@@ -2,7 +2,7 @@
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.runtime import Context, Package
-from vectra_rtl import RtlSources, SourceList
+from vectra_rtl import SourceList
 
 from .context import RtlContext, dependency_sources
 
@@ -19,5 +19,4 @@ def sources(
         if not isinstance(ctx, RtlContext):
             raise InvalidPackage("Specify an RTL input as root for this context")
         return ctx.sources(target=target, exclude_macros=exclude_macros)
-    design = root if isinstance(root, RtlSources) else root.interface(RtlSources)
-    return dependency_sources(ctx, design, target=target, exclude_macros=exclude_macros)
+    return dependency_sources(ctx, root, target=target, exclude_macros=exclude_macros)

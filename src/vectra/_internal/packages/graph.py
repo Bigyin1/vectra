@@ -161,7 +161,7 @@ class Graph:
                 False,
                 False,
                 recipes,
-                frozendict({root.package_name: reader}),
+                frozendict({**self._view.direct, root.package_name: reader}),
             )
         )
 

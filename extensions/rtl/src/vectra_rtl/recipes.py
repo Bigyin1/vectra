@@ -27,7 +27,7 @@ class RtlModelsRecipe(PackageRecipe):
     @classmethod
     def _check_contract(cls) -> None:
         super()._check_contract()
-        if RtlSources.id not in cls.result._ids():
+        if cls.result.interface_type(RtlSources.id) is None:
             raise InvalidPackage("RTL models require the RtlSources interface")
 
     def source_variables_hook(self, _root: Path) -> Mapping[str, str]:

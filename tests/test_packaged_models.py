@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 import yaml  # type: ignore[import-untyped]
-from vectra_rtl import RtlSources, source_list
+from vectra_rtl import RtlSources, rtl, source_list
 from vectra_rtl._internal.slang.pipeline import check_sources
 from vectra_rtl.context import RtlContext, dependency_sources
 
@@ -479,6 +479,78 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
 class CustomModels(RtlSources):
     id = "vectra.rtl"
     version = "2.1"
+
+
+class ConsumerModels(Interface):
+    id = "vectra.rtl"
+    version = "3.0"
+
+    @classmethod
+    def accepts_version(cls, version: str) -> bool:
+        return version == "2.1"
+
+    @staticmethod
+    def source_variables_hook(root: Path) -> dict[str, str]:
+        return {"MODEL_DIR": str(root)}
+
+
+class LibraryModels(Interface):
+    models = ConsumerModels.bind()
+
+
+@pytest.mark.conan_remote
+@pytest.mark.parametrize("reader", [ConsumerModels, LibraryModels])
+def test_rtl_uses_consumer_contract_by_id(
+    catalog: Catalog, tmp_path: Path, reader: type[Interface]
+) -> None:
+    model = write_rtl_recipe(
+        tmp_path / "model",
+        Ref("models/1.0"),
+        """    from tests.test_packaged_models import CustomModels as result
+    track_sources = False
+    artifacts = {"rtl/cell.sv": "cell.sv"}
+""",
+    )
+    write_files(
+        model.parent,
+        {
+            "cell.sv": "module cell_model; endmodule",
+            "rtl/sources.yaml": (
+                "filesets: {rtl: {add: ['${MODEL_DIR}/cell.sv']}}\n"
+                "targets: {default: {filesets: [rtl]}}\n"
+            ),
+        },
+    )
+    published = catalog.prepare(locked_recipe(catalog, model)).publish()
+    with pytest.raises(InvalidPackage, match=r"RtlSources expects 1\.0"):
+        source_list(catalog, published.ref)
+
+    project = write_rtl_recipe(
+        tmp_path / "consumer",
+        Ref("consumer/1.0"),
+        f"""    @classmethod
+    def resolve_inputs(cls):
+        from tests.test_packaged_models import {reader.__name__}
+        from vectra.api.recipes import Input
+        yield Input("models/1.0", {reader.__name__}, "runtime")
+""",
+    )
+    write_files(
+        project.parent,
+        {
+            "top.sv": "module top; cell_model dut(); endmodule",
+            "sources.yaml": (
+                "filesets: {rtl: {add: [top.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
+            ),
+        },
+    )
+    ctx = catalog.prepare(locked_recipe(catalog, project), expected=RtlContext).context
+    sources = rtl.sources(ctx)
+    assert [path.name for path in sources.files] == ["cell.sv", "top.sv"]
+    with trace_operations() as trace:
+        models = rtl.sources(ctx, root=ctx.dependencies["models"])
+        assert models.files == sources.files[:1]
+    assert not trace.commands
 
 
 @pytest.mark.conan_remote

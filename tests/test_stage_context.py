@@ -157,6 +157,25 @@ def test_same_stage_api_for_both_roles(catalog: Catalog, tmp_path: Path) -> None
 
 
 @pytest.mark.conan_remote
+def test_subgraph_preserves_reader_for_shared_dependency(catalog: Catalog, tmp_path: Path) -> None:
+    project = locked_recipe(catalog, _recipe(tmp_path, "project", _PROJECT))
+    book = catalog.prepare(project).run_and_publish()
+    copy = locked_recipe(catalog, _recipe(tmp_path, "copy", _COPY))
+    catalog.prepare(copy).run_and_publish()
+
+    check = _CHECK + '        yield Input("book/1.0", TextView, "runtime")\n'
+    recipe = locked_recipe(catalog, _recipe(tmp_path, "check", check))
+    ctx = catalog.prepare(recipe).context
+    assert isinstance(ctx.dependencies["book"], TextView)
+    with trace_operations() as trace:
+        subtree = ctx.build_inputs.subgraph(ctx.build_inputs["book-copy"])
+        original = subtree["book"]
+        assert original.ref == book.ref
+        assert isinstance(original, TextView)
+    assert not trace.commands
+
+
+@pytest.mark.conan_remote
 def test_recipe_publishes_only_validated_outputs(catalog: Catalog, tmp_path: Path) -> None:
     recipe = locked_recipe(catalog, _recipe(tmp_path, "project", _PROJECT))
     execution = catalog.prepare(recipe, expected=Context)

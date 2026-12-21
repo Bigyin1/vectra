@@ -8,8 +8,8 @@ from vectra.api.catalog import Graph
 from vectra.api.config import VectraConfig
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import PackageRecipe
-from vectra.api.runtime import Context
-from vectra_rtl import BuildContext, RtlSources, SourceList
+from vectra.api.runtime import Context, Package
+from vectra_rtl import BuildContext, SourceList
 from vectra_rtl.sources import _prepared_sources
 
 
@@ -45,7 +45,7 @@ class RtlContext(Context):
 
 def dependency_sources(
     context: Context,
-    rtl: RtlSources,
+    rtl: Package,
     *,
     target: str | None,
     exclude_macros: bool = False,
