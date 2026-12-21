@@ -7,10 +7,9 @@ from dataclasses import dataclass, field
 from vectra.api.catalog import Graph
 from vectra.api.config import VectraConfig
 from vectra.api.errors import InvalidPackage
-from vectra.api.package import Package
 from vectra.api.recipes import PackageRecipe
 from vectra.api.runtime import Context
-from vectra_rtl import BuildContext, RtlPackage, SourceList
+from vectra_rtl import BuildContext, RtlSources, SourceList
 from vectra_rtl.sources import _prepared_sources
 
 
@@ -27,7 +26,6 @@ class RtlContext(Context):
         *,
         target: str | None,
         exclude_macros: bool = False,
-        readers: tuple[type[Package], ...] = (),
     ) -> SourceList:
         """Prepare the chosen target without resolving physical results."""
         graph = Graph.from_context(self)
@@ -42,17 +40,15 @@ class RtlContext(Context):
             context=self.build_context,
             exclude_macros=exclude_macros,
             config=self.config,
-            readers=readers,
         )
 
 
 def dependency_sources(
     context: Context,
-    rtl: RtlPackage,
+    rtl: RtlSources,
     *,
-    target: str,
+    target: str | None,
     exclude_macros: bool = False,
-    readers: tuple[type[Package], ...] = (),
 ) -> SourceList:
     """Resolve the direct RTL input on the tool's existing Conan graph."""
     return _prepared_sources(
@@ -62,6 +58,5 @@ def dependency_sources(
         target,
         context=BuildContext(),
         config=None,
-        readers=readers,
         exclude_macros=exclude_macros,
     )

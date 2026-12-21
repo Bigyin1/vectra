@@ -200,7 +200,7 @@ def test_corrupt_recipe_is_an_error(conan_catalog: Catalog, damage: str) -> None
     if damage == "missing":
         del data["vectra"]
     elif damage == "invalid-schema":
-        data["vectra"]["schema_version"] = "broken"
+        data["vectra"]["interfaces"] = {"test": {"version": "broken"}}
     else:
         data["vectra"]["files"] = ["../escape"]
     path.write_text("invalid: [" if damage == "invalid-yaml" else yaml.safe_dump(data))

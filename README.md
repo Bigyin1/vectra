@@ -71,9 +71,9 @@ The PnR context exposes `ctx.netlist` and `ctx.scan`. Both come from
 the same `conan.lock`. Publishing PnR records the exact build inputs in
 its metadata. Consumers get the runtime inputs. A flow can also
 [carry a version constraint](docs/api/recipes.md#shared-constraints) through
-successive `build` inputs with the same `component--` prefix. For example,
-`demo-cpu--pnr` inherits the pins of `demo-cpu--synth`. Standalone packages
-such as `techlib` keep their ordinary Conan names.
+successive `build` inputs with `inherit_pins=True`. Stub Flow sets this for
+earlier stages of the same design. Its `component--stage` naming convention
+lives in the flow. Other flows can choose their own names and rules.
 All RTL models used in a shared simulation follow one Conan runtime graph.
 The flow checks relationships that matter to its tools. For example,
 the scan script must depend on the netlist chosen for PnR. A separate
@@ -138,6 +138,18 @@ flowchart LR
     ram --> pnr
     tech[Technology library] --> pnr
 ```
+
+## Share data across flows
+
+One Conan package can supply several independently versioned interfaces.
+A memory package can supply RTL models for simulation, timing data for
+synthesis and layout files for physical design. All three share a single
+Conan selection. Each tool requests the [interfaces it uses](docs/api/runtime.md#consumer-defined-readers).
+
+The producer publishes file mappings and JSON data. Consumers supply the
+Python code that reads them. An add-on can combine data across a whole
+dependency graph. For example, `vectra_rtl.rtl.sources(ctx, target="sim")`
+selects targets and assembles one source list using the existing resolution.
 
 ## Build a flow in Python
 

@@ -38,7 +38,7 @@ class Recipe(HardMacro.RtlRecipe):
 Use `Rtl("demo-cpu--rtl/1.0")` for a standalone RTL dependency, whether it is
 a soft IP or a hard macro. The producer's `rtl_kind` determines how
 `exclude_macros` treats it. Preparing a recipe with a PnR package in
-`Rtl(...)` raises `InvalidPackage` because the expected result is `RtlPackage`.
+`Rtl(...)` raises `InvalidPackage` because the expected result is `RtlSources`.
 
 Use `Macro("demo-cpu", rtl="1.0", pnr="3.2")` to select `demo-cpu--rtl/1.0`
 and `demo-cpu--pnr/3.2`. For custom names, supply both full references
@@ -49,9 +49,24 @@ the PnR build history against the selected RTL before reading layout files.
 An editable view has no verifiable published history. Local runs warn about
 the unchecked pair and publication rejects editable inputs.
 The RTL team's [PhysicalModel](../examples/stub-flow/src/vectra_stub_flow/rtl/packages.py)
-reads LEF and Liberty from `stub.layout` version `2.x`. The backend publishes
+reads LEF and Liberty through the layout and timing interfaces. The backend publishes
 the full layout using its own `BackendResultPackage` class.
 The RTL source list excludes development and build inputs.
+
+## Read data across different package types
+
+A tool can use the same timing or layout interface for memories, technology
+libraries and routed designs. Stub Flow collects them from direct inputs.
+
+```python
+from vectra_stub_flow.components import physical
+
+models = physical.libraries(ctx.build_inputs, corner="ss")
+abstracts = physical.layouts(ctx.build_inputs)
+```
+
+A library recipe can set `payload = {"timing": {"corner": "ss"}}`.
+Omit the filter to include models without a declared corner.
 
 ## Choose inputs by role
 

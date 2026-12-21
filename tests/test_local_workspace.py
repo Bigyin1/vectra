@@ -69,9 +69,14 @@ def test_native_recipe_reads_project_edits_without_sync(
     with patch("requests.sessions.Session.send", side_effect=AssertionError("Network")):
         graph = Graph(catalog, cpu)
         assert graph.requirements == (util,)
-        assert graph.record.payload == {"changed": True, "rtl_kind": "soft-ip"}
+        assert graph.record.interfaces["vectra.rtl"].metadata == {
+            "changed": True,
+            "rtl_kind": "soft-ip",
+        }
         assert tuple(r.ref for r in graph.get(with_sources=True)) == (util, cpu)
-    assert old.requirements == () and old.record.payload == {"rtl_kind": "soft-ip"}
+    assert old.requirements == () and old.record.interfaces["vectra.rtl"].metadata == {
+        "rtl_kind": "soft-ip"
+    }
 
 
 def test_local_source_and_missing_artifact_paths_come_from_recipe(

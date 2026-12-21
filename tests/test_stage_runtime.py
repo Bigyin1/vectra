@@ -10,6 +10,7 @@ from tests.fixture_stages import IdentityPackage
 from tests.helpers import locked_recipe
 from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
+from vectra._internal.packages.metadata import InterfaceData
 from vectra.api.catalog import Catalog, Graph
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.recipes import PackageRecipe
@@ -18,6 +19,7 @@ from vectra.api.runtime import (
     Artifact,
     Context,
     GitSources,
+    Interface,
     Package,
     Result,
 )
@@ -33,9 +35,9 @@ class ReportFile:
     ARCHIVE = "archive"
 
 
-class Report(Package):
-    schema_id = "test.report"
-    schema_version = "1.0"
+class Report(Interface):
+    id = "test.report"
+    version = "1.0"
     summary = Artifact()
     archive = Artifact(external=True)
 
@@ -104,7 +106,7 @@ class Recipe(ReportRecipe):
     assert env.catalog.context(published.ref).dependencies["docs"].ref == release.ref
     assert report.ref == published.ref
     assert report.has_output(ReportFile.ARCHIVE)
-    assert report.published_schema_version == published.to_dict()["schema_version"] == "1.0"
+    assert report.published_version == published.interfaces["test.report"].version == "1.0"
     assert report.file(ReportFile.ARCHIVE) == tmp_path / "nfs/result.txt"
     assert report.file(ReportFile.SUMMARY).read_text() == "DRAFT"
     assert report.files["summary/result.txt"] == report.file(ReportFile.SUMMARY)
@@ -195,21 +197,23 @@ def test_invalid_recipe_contract(field: str, value: object, message: str) -> Non
 def _report_record(version: str | None) -> Record:
     return Record(
         Ref("docs-report/1.0"),
-        {"outputs": {"summary": "note.txt", "extra": "log.txt"}},
-        schema_id="test.report",
-        schema_version=version,
+        interfaces={
+            "test.report": InterfaceData(
+                version=version or "", artifacts={"summary": "note.txt", "extra": "log.txt"}
+            )
+        },
         file_names=("note.txt", "log.txt"),
     )
 
 
 def test_minor_versions_are_compatible_in_both_directions() -> None:
     class ExtendedReport(Report):
-        schema_id = "test.report"
-        schema_version = "1.10"
+        id = "test.report"
+        version = "1.10"
 
     for consumer, version in ((ExtendedReport, "1.0"), (Report, "1.10")):
         report = consumer(_report_record(version))
-        assert report.published_schema_version == version
+        assert report.published_version == version
         assert report.has_output(ReportFile.SUMMARY)
         assert not report.has_output(ReportFile.ARCHIVE)
         with pytest.raises(InvalidPackage, match="does not provide archive"):
@@ -218,37 +222,38 @@ def test_minor_versions_are_compatible_in_both_directions() -> None:
 
 @pytest.mark.parametrize("version", [None, "1", "2.0.0", "1.x", "-1.0"])
 def test_result_requires_explicit_major_and_minor(version: str | None) -> None:
-    with pytest.raises(InvalidPackage, match=r"schema_version.*docs-report/1\.0"):
+    with pytest.raises(InvalidPackage, match=r"interface version.*docs-report/1\.0"):
         Report(_report_record(version))
 
 
 @pytest.mark.parametrize("schema_id", [None, "", "flow name"])
 def test_typed_records_require_schema_id(schema_id: str | None) -> None:
-    with pytest.raises(InvalidPackage, match="schema_id"):
-        Record(Ref("docs-report/1.0"), schema_id=schema_id, schema_version="1.0")
+    with pytest.raises(InvalidPackage, match="interface ID"):
+        Record(Ref("docs-report/1.0"), interfaces={schema_id or "": InterfaceData(version="1.0")})
 
 
 def test_concrete_reader_must_choose_its_format() -> None:
     class Unspecified(Report):
         pass
 
-    with pytest.raises(InvalidPackage, match="Missing schema_id for Unspecified"):
+    with pytest.raises(InvalidPackage, match="Missing interface ID for Unspecified"):
         Unspecified(_report_record("1.0"))
 
 
 def test_new_major_rejects_an_older_result() -> None:
     class ReportV2(Report):
-        schema_id = "test.report"
-        schema_version = "2.0"
+        id = "test.report"
+        version = "2.0"
 
-    with pytest.raises(InvalidPackage, match=r"published 1\.5.*ReportV2 supports 2\.x"):
+    with pytest.raises(InvalidPackage, match=r"published 1\.5.*ReportV2 expects 2\.0"):
         ReportV2(_report_record("1.5"))
 
 
 def test_schema_is_declared_on_the_result_class() -> None:
-    with pytest.raises(InvalidPackage, match="Missing schema_version"):
+    with pytest.raises(InvalidPackage, match="Missing interface version"):
 
-        class Missing(Package):
+        class Missing(Interface):
+            id = "test.missing"
             pass
 
         class MissingRecipe(PackageRecipe):
@@ -274,9 +279,9 @@ def test_stage_roles_are_strings(tmp_path: Path) -> None:
         Result({"": tmp_path})
 
 
-class SourcePackage(Package):
-    schema_id = "test.source"
-    schema_version = "1.3"
+class SourcePackage(Interface):
+    id = "test.source"
+    version = "1.3"
 
 
 class TypedDocument(PackageRecipe):
@@ -295,7 +300,7 @@ class Recipe(TypedDocument):
     artifacts = {"input.txt": "input.txt"}
 """)
     published = catalog.prepare(locked_recipe(catalog, source_recipe)).publish()
-    assert published.schema_version == "1.3"
+    assert published.interfaces["test.source"].version == "1.3"
     path = tmp_path / "consumer/conanfile.py"
     path.parent.mkdir()
     path.write_text("""from tests.fixture_stages import IdentityRecipe
@@ -308,7 +313,7 @@ class Recipe(IdentityRecipe):
     context = catalog.prepare(locked_recipe(catalog, path)).context
     typed = assert_type(context.dependencies.one(SourcePackage), SourcePackage)
     assert typed.file("input.txt").read_text() == "draft"
-    assert published.schema_version == typed.published_schema_version
+    assert published.interfaces["test.source"].version == typed.published_version
 
 
 @pytest.mark.parametrize(
@@ -338,8 +343,8 @@ class Recipe(TypedDocument):
 
 
 class GitDocument(SourcePackage):
-    schema_id = "test.git"
-    schema_version = "2.0"
+    id = "test.git"
+    version = "2.0"
     sources = GitSources()
 
 
@@ -348,14 +353,13 @@ def test_checkout_visibility_depends_on_the_result_contract(tmp_path: Path) -> N
         Ref("docs/1.0"),
         has_source=True,
         is_editable=True,
-        schema_id="test.git",
-        schema_version="2.0",
+        interfaces={"test.git": InterfaceData(version="2.0")},
     )
     checkout = record._with_contents(source=tmp_path)
 
-    class GeneratedDocument(Package):
-        schema_id = "test.git"
-        schema_version = "2.0"
+    class GeneratedDocument(Interface):
+        id = "test.git"
+        version = "2.0"
 
     assert checkout.source == tmp_path
     assert GitDocument(checkout).sources == tmp_path
@@ -363,7 +367,7 @@ def test_checkout_visibility_depends_on_the_result_contract(tmp_path: Path) -> N
     with pytest.raises(InvalidPackage, match="with_sources=True"):
         _ = GitDocument(record).sources
     with pytest.raises(InvalidPackage, match="Missing Git sources"):
-        GitDocument(Record(Ref("docs/1.0"), schema_id="test.git", schema_version="2.0"))
+        GitDocument(Record(Ref("docs/1.0"), interfaces={"test.git": InterfaceData(version="2.0")}))
 
 
 class GitRecipe(PackageRecipe):
@@ -432,26 +436,26 @@ class Consumer(PackageRecipe):
         ctx = catalog.prepare(recipe).context
         deps = ctx.dependencies
         with trace_operations() as trace:
-            assert len(deps.direct(metadata_only=True, readers=(GitDocument,))) == 2
+            assert len(deps.direct(metadata_only=True, interface=GitDocument)) == 2
             assert not trace.commands and not trace.source_clones
             if query == "all":
                 assert len(deps.all(GitDocument)) == 2
             elif query == "direct":
-                assert len(deps.direct(readers=(GitDocument,))) == 2
+                assert len(deps.direct(interface=GitDocument)) == 2
             else:
-                assert len(deps.topological(readers=(GitDocument,))) == 2
+                assert len(deps.topological(interface=GitDocument)) == 2
             assert [item.ref for item in deps.all(GitDocument)] == [
                 deps["alpha"].ref,
                 deps["beta"].ref,
             ]
-            assert set(deps.all(GitDocument)) == set(deps.topological(readers=(GitDocument,)))
+            assert set(deps.all(GitDocument)) == set(deps.topological(interface=GitDocument))
             assert all(type(item) is Package for item in deps.topological())
             for package in deps.all(GitDocument):
                 assert package.sources is not None
                 assert (package.sources / "label").read_text() == package.ref.package_name
         assert trace.installs == 1
         with trace_operations() as repeat:
-            metadata = deps.topological(metadata_only=True, readers=(GitDocument,))
+            metadata = deps.topological(metadata_only=True, interface=GitDocument)
             assert all(item.has_source and isinstance(item, GitDocument) for item in metadata)
             with pytest.raises(InvalidPackage, match="with_sources=True"):
                 assert isinstance(metadata[0], GitDocument)
@@ -459,6 +463,7 @@ class Consumer(PackageRecipe):
             graph = Graph.from_context(ctx)
             view = graph.for_package(deps["alpha"].ref)
             (record,) = view.get(with_sources=True)
+            assert deps["alpha"].interface(GitDocument).sources == record.source
             assert record is graph.artifact(deps["alpha"].ref)
             assert record.source is not None
             with pytest.raises(InvalidPackage, match="Unknown reference"):

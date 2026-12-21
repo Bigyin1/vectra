@@ -53,12 +53,12 @@ returning unless you request `metadata_only=True`.
 | `deps.topological(select=predicate)` | Return matching packages and continue through all reachable inputs |
 | `deps.topological(stop_at=predicate)` | Stop at each matching package. Include it if selected |
 | `deps.topological(metadata_only=True)` | Return metadata without fetching archives or Git sources |
-| `deps.topological(readers=(PhysicalModel,))` | Use a default reader for matching packages during this traversal |
+| `deps.topological(interface=PhysicalModel)` | Select matching contracts in dependency order |
 | `deps.subgraph(package)` | Query the runtime inputs of one direct package in this group |
 | `ctx.built_from(scan, netlist)` | Whether the published scan result records this netlist as a build input, directly or transitively |
 
 Use `direct()` to inspect one level. Both `direct()` and `topological()` return
-`tuple[Package, ...]` and accept `select`, `readers` and `metadata_only`.
+`tuple[Package, ...]` by default. Pass `interface=T` to get `tuple[T, ...]` for matches.
 For example, a PnR tool can list its inputs and then fetch the netlist it needs.
 
 ```python
@@ -79,8 +79,11 @@ them. Stopping one path leaves other paths open. The root package itself
 is excluded. See
 [graph access for extensions](catalog.md#graph-access-for-extensions).
 
-Type queries select the published `schema_id` and check its major version.
-Use `Package` to select untyped resources.
+Type queries match all requested interface IDs. Use `Package` for any package.
+Plain Conan archives without Vectra metadata expose paths relative to the
+package directory. Their file list becomes available after fetching the archive.
+This path supports published archives whose `conandata.yml` contains neither
+`vectra` nor `requires`. Native editable projects have no archive to inspect.
 `direct()`, `all()` and `topological()` batch missing Git checkouts into one Conan
 install per query. Repeated queries and subgraphs reuse fetched contents.
 
@@ -103,49 +106,73 @@ Editable results have no published build history.
 
 ## Consumer-defined readers
 
-The stub backend publishes `stub.layout` version `2.1` with several artifacts.
-An RTL tool can define a smaller reader in its own module.
+An `Interface` describes the data a tool reads from one package. A `Package`
+can bind several interfaces. The composition is local to the reader and has no
+separate format ID. Conan still identifies the release and its configuration. Binding names are local Python attributes.
+The producer and consumer can define different classes and choose different
+attribute names. Only the interface IDs and compatible versions must match.
 
 ```python
-from vectra.api.runtime import Artifact, Package
+from vectra.api.runtime import Artifact, Interface, Metadata, Package
 
 
-class PhysicalModel(Package):
-    schema_id = "stub.layout"
-    schema_version = "2.0"
-    liberty = Artifact()
+class Timing(Interface):
+    id = "example.timing"
+    version = "1.1"
+    library = Artifact("liberty")
+    corner = Metadata(str)
+
+
+class Layout(Interface):
+    id = "example.layout"
+    version = "2.0"
     lef = Artifact()
 
 
-model = ctx.dev_inputs.one(PhysicalModel, name="demo-cpu--pnr")
-print(model.lef, model.liberty)
+class PhysicalData(Package):
+    timing = Timing.bind()
+    layout = Layout.bind()
+
+
+result = PhysicalData.create(
+    timing={"library": lib_path, "corner": "ss"},
+    layout={"lef": lef_path},
+)
 ```
 
-With `Input("demo-cpu--pnr/1.0", PhysicalModel, "dev")`, name lookup,
-`direct()` and `topological()` also use this reader for the direct input. For transitive inputs
-and native `requires`, choose readers for an individual traversal.
+Declare `result = PhysicalData` on the recipe. The producer validates all
+bindings. Each interface has its own metadata and generated JSON schema
+in `vectra.interfaces` in `conandata.yml`. Shared file roles must identify
+the same output. A package contains at most one entry per interface ID.
 
 ```python
-from vectra_rtl import RtlPackage
+chip = ctx.build_inputs["chip"]
+if chip.has_interface(Timing):
+    timing = chip.interface(Timing)
+    print(timing.published_version, timing.corner, timing.library)
 
-packages = ctx.dependencies.topological(readers=(RtlPackage, PhysicalModel))
+for item in ctx.build_inputs.all(PhysicalData):
+    print(item.timing.library, item.layout.lef)
 ```
 
-Each `schema_id` accepts one default reader per query. Explicit `Input`
-declarations take precedence. Other formats remain in the traversal as
-generic `Package` objects. Use `select` to filter the result. The next query
-and named lookups keep their original readers. Choose a reader with a
-`GitSources` field to materialize Git checkouts.
+`has_interface()` tests presence by ID alone. Binding a reader checks only
+the requested contracts. A tool can read timing from a package with an
+incompatible layout version. Asking for both raises `InvalidPackage`.
+The default policy accepts the same major. An add-on can override it.
 
-`one()` and `all()` always construct the requested class. A matching ID
-with an incompatible major raises `InvalidPackage` before fetching files.
-`one()` requires a name if several inputs share a format.
+```python
+class MigratingTiming(Timing):
+    id = "example.timing"
+    version = "2.0"
 
-Readers share downloaded files. The archive still contains all published
-artifacts, and a reader can access raw files through `files`. The
-[generated recipe](recipes.md#working-and-published-recipes) can be installed
-without the producer's Python flow. Publication validates the producer's full
-result class, including when a reader uses the same ID.
+    @classmethod
+    def accepts_version(cls, version: str) -> bool:
+        return version in {"1.1", "2.0"}
+```
+
+A reader that accepts an older format must understand its fields.
+Vectra never imports the producer's classes or selects a different release.
+Republish packages from the previous single-schema format and refresh consumer locks.
 
 ## Select inputs before downloading files
 
@@ -165,8 +192,7 @@ for package in layouts:
 Combine `select`, `stop_at` and `metadata_only` freely. Predicates receive the
 selected reader initialized with metadata. Use `ref`, `payload`,
 `file_names`, `has_source`, `has_output()` or declared metadata fields.
-A flow can also use `isinstance(package, LayoutMixin)` to select several
-classes sharing a mixin. Read file paths and Git sources only from a
+Use `package.has_interface(Layout)` to test for a published ID before binding a reader. Read file paths and Git sources only from a
 materialized result, even if an earlier query downloaded them.
 
 ```python
@@ -183,15 +209,15 @@ does not create a runtime edge.
 ## RtlContext
 
 See [RTL inputs](rtl.md) for target and top selection. A downstream tool
-can prepare inputs with `dependency_sources(ctx, rtl, target="synth")`
-from `vectra_rtl.context`, using the RTL package selected from its dependencies.
+can use `from vectra_rtl import rtl` and call
+`rtl.sources(ctx, root=design, target="synth")` for a selected input.
 
 ## Validate inputs
 
 Override `validate_inputs()` to reject incompatible input combinations.
 Use `self.require_pinned_inputs(BackendResultPackage, TechnologyLibrary)`
 to require direct build inputs for all inherited pins of those formats.
-The check uses the published `schema_id`. A transitive package or a
+The check uses the interface IDs recorded in each pin. A transitive package or a
 development input alone cannot satisfy it. The error lists all missing
 packages and the stages that supplied their pins. Other formats can
 pass through this stage without being declared again.
@@ -236,7 +262,7 @@ if publish:
 
 Publication returns a `Record` with runtime requirements pinned and build
 inputs recorded separately. [Shared constraints](recipes.md#shared-constraints)
-follow direct build inputs within one component without adding runtime
+follow build inputs marked `inherit_pins=True` without adding runtime
 dependencies to the published graph.
 `dev=True` enables development inputs
 and disables publication. Vectra captures `conan.lock` at `prepare()`.
@@ -250,16 +276,16 @@ See [a complete transformation](../advanced/stages.md).
 A `Package` gives tools typed access to a stage result. The catalog and
 publication APIs use [Record](catalog.md#record) for storage metadata.
 Use a context input group to obtain packages.
-A subclass inherits its parent's fields.
+Declare individual fields on `Interface` and combine them with `bind()`.
 
 ```python
 from pathlib import Path
-from vectra.api.runtime import Artifact, Metadata, Package
+from vectra.api.runtime import Artifact, Metadata, Interface
 
 
-class Layout(Package):
-    schema_id = "example.layout"
-    schema_version = "1.1"
+class Layout(Interface):
+    id = "example.layout"
+    version = "1.1"
     gds = Artifact()
     area = Metadata(float)
 
@@ -284,7 +310,7 @@ For a published role named `files`, use an alias such as `bundle = Artifact("fil
 
 `ref` identifies the resolved recipe. `package_id` and `options` describe the
 selected configuration. They can be `None` when only recipe metadata is available.
-`published_schema_id` and `published_schema_version` give the stored format. `has_output(role)`
+`interfaces` lists the published IDs. Each bound interface exposes `published_version`. `has_output(role)`
 checks availability without downloading files. `file(role)` returns a
 path. `files` and `payload` expose the published names and JSON metadata.
 For generated files, Vectra uses the basename and prefixes it with the role
@@ -299,7 +325,7 @@ Declare a Pydantic model for a field that contains structured data.
 
 ```python
 from pydantic import BaseModel
-from vectra.api.runtime import Metadata, Package
+from vectra.api.runtime import Metadata, Interface
 
 
 class Statistics(BaseModel):
@@ -307,9 +333,9 @@ class Statistics(BaseModel):
     cells: dict[str, int]
 
 
-class SynthesisReport(Package):
-    schema_id = "example.synthesis-report"
-    schema_version = "1.0"
+class SynthesisReport(Interface):
+    id = "example.synthesis-report"
+    version = "1.0"
     statistics = Metadata(Statistics)
 
 
@@ -331,15 +357,15 @@ with the field name and Pydantic's diagnostic.
 
 ## GitSources
 
-Declare a checkout as a field on any result class.
+Declare a checkout as an interface field.
 
 ```python
-from vectra.api.runtime import GitSources, Package
+from vectra.api.runtime import GitSources, Interface
 
 
-class Scripts(Package):
-    schema_id = "example.scripts"
-    schema_version = "1.0"
+class Scripts(Interface):
+    id = "example.scripts"
+    version = "1.0"
     sources = GitSources()
 ```
 
@@ -363,8 +389,7 @@ record using `catalog.get(ref, with_sources=True)`.
 `Package.create(...)` returns a `Result`. For dynamic file lists, return
 `Result(outputs, metadata={}, external_outputs=frozenset())` directly.
 `outputs` maps roles or published names to paths. `external_outputs` selects
-absolute paths to retain on shared storage. The payload key `outputs` is
-reserved for the mapping from artifact roles to published names.
+absolute paths to retain on shared storage. Each interface records its own mapping from artifact roles to published names.
 
 `execution.run()` returns a snapshot with read-only output paths and nested metadata.
 JSON arrays become tuples in memory. Keep the files at these paths unchanged

@@ -49,7 +49,7 @@ class PackageStore:
     def artifact(self, selected: Ref) -> Record:
         recipe = self._recipes[selected._logical]
         if selected not in self._fetched:
-            if recipe.bundled_files:
+            if recipe.needs_archive:
                 binary = self.resolved.package(selected).pref.repr_notime()
                 record = recipe.fetch_binary(self._client, binary)
             else:
@@ -81,7 +81,7 @@ class PackageStore:
             needs_source = ref in sources and recipe.has_source
             if cached is not None and (not needs_source or cached.source is not None):
                 continue
-            if recipe.bundled_files or needs_source:
+            if recipe.needs_archive or needs_source:
                 required.append(recipe)
         if required:
             self._fetched.update(

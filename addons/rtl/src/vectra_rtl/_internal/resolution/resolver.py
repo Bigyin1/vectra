@@ -20,7 +20,7 @@ from vectra.api.package import Package
 from vectra.api.records import Ref
 from vectra_rtl.context import RtlContext
 
-from ..metadata import read_rtl_metadata
+from ..metadata import rtl_metadata
 from ..model import BuildContext, SourceLayout, SourceList, SourceOrderBlock, TopScope
 from .component import ComponentSources
 from .targets import macro_dependencies, select_components
@@ -63,12 +63,10 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     exclude_macros: bool,
     config: VectraConfig | None = None,
     lockfile: Path | None = None,
-    readers: tuple[type[Package], ...] = (),
 ) -> SourceList:
     """Resolve raw inputs once, before tool preparation or a full Slang check."""
     started = perf_counter()
     graph = _source_graph(catalog, project, context=context, config=config, lockfile=lockfile)
-    graph = graph.with_readers(readers)
     recipe = None if isinstance(project, (Ref, Package)) else project
     log.debug("RTL build context for %s: %s", graph.root_ref, dict(context))
     with section(log, "Resolve RTL components for %s", graph.root_ref):
@@ -272,7 +270,7 @@ def _macro_blackboxes(graph: Graph, macros: tuple[Ref, ...]) -> tuple[str, ...]:
         dict.fromkeys(
             configuration.top
             for ref in macros
-            if (configuration := read_rtl_metadata(graph.info(ref).payload)) is not None
+            if (configuration := rtl_metadata(graph.info(ref))) is not None
             and configuration.top is not None
         )
     )

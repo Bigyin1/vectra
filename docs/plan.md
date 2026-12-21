@@ -9,8 +9,8 @@
 - **One context per invocation.** Development tools and transformations use
   the same dependency API. Optional development inputs are root-only.
 - **The publication stores data.** Artifact roles and JSON metadata travel
-  with the recipe. The consumer can supply its own reader for the
-  published schema ID and major version.
+  with each published interface. The consumer chooses which interfaces
+  to read and which versions it accepts.
 - **RTL is optional.** The add-on traverses RTL-capable dependencies and
   prepares compiler inputs. A physical tool can request additional
   dependencies directly from the same graph.

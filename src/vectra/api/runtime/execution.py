@@ -84,11 +84,12 @@ class Execution(Generic[C]):
             selected = graph.resolve_ref(Ref(item.ref))
             info = graph.info(selected)
             try:
-                if item.result is Package and info.schema_id is not None:
-                    raise InvalidPackage(f"Expected an untyped input, got {info.schema_id!r}")
                 item.result._check_input(info)
             except InvalidPackage as error:
-                actual = f"{info.schema_id} {info.schema_version}" if info.schema_id else "Package"
+                actual = (
+                    ", ".join(f"{key} {data.version}" for key, data in info.interfaces.items())
+                    or "Package"
+                )
                 raise InvalidPackage(
                     f"{self.context.ref} expects {item.result.__name__} for {item.scope} input "
                     f"{selected}, got {actual}. {error}"
@@ -199,8 +200,12 @@ class Execution(Generic[C]):
             self._check_result(result)
         record = self._recipe._publication_input(result)
         if self._result is not Package:
+            roles = {name: role for role, name in self._recipe.artifact_roles.items()}
             self._result._validate_outputs(
-                str(self.context.ref), record.files, record.payload, record.external_names
+                str(self.context.ref),
+                {roles.get(k, k): v for k, v in record.files.items()},
+                record.payload,
+                frozenset(roles.get(k, k) for k in record.external_names),
             )
         if self._result._artifacts:
             record.map_artifacts(generated=result is not None)

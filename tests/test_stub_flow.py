@@ -18,7 +18,7 @@ from requests import PreparedRequest, Response, Session
 from rich.text import Text
 from typer import Typer
 from typer.testing import CliRunner
-from vectra_rtl import RtlMetadata, RtlPackage, source_list
+from vectra_rtl import RtlMetadata, RtlSources, source_list
 from vectra_rtl.filters import has_rtl_inputs, is_macro_package, rtl_kind_of
 
 from tests.fixture_catalog import FIXTURE_RECIPE
@@ -36,6 +36,7 @@ from tests.rtl_helpers import set_options
 from tests.sandbox import Sandbox
 from vectra._internal.conan.client import ConanClient
 from vectra._internal.packages.history import BuildInput, History
+from vectra._internal.packages.metadata import InterfaceData
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
@@ -156,13 +157,11 @@ def test_hard_macro_recipes_select_their_own_contracts(tmp_path: Path) -> None:
     rtl_recipe = catalog.read_recipe(soc / "rtl/conanfile.py")
     assert isinstance(rtl_recipe, hard_macro.RtlRecipe)
     assert rtl_recipe.rtl_kind == "hard-macro"
-    assert rtl_recipe.result is RtlPackage
+    assert rtl_recipe.result is RtlSources
     recipe = catalog.read_recipe(soc / "backend/pnr/conanfile.py")
     assert isinstance(recipe, hard_macro.PnRRecipe)
     assert {
-        item.ref
-        for item in recipe.resolve_inputs()
-        if item.scope == "build" and Ref(item.ref).component_name == "demo-soc"
+        item.ref for item in recipe.resolve_inputs() if item.scope == "build" and item.inherit_pins
     } == {
         "demo-soc--synth/1.0",
         "demo-soc--scan-tcl/1.0",
@@ -211,6 +210,12 @@ def test_component_inputs_match_full_references() -> None:
     short = roles.Macro("demo-cpu", rtl="1.0#abc", pnr="3.2#def")
     full = roles.Macro(rtl="demo-cpu--rtl/1.0#abc", pnr="demo-cpu--pnr/3.2#def")
     assert short == full
+    assert roles.stage_ref("demo-cpu", "dft-rtl", "1.0--beta#abc123") == Ref(
+        "demo-cpu--dft-rtl/1.0--beta#abc123"
+    )
+    for name in ("cpu--", "cpu---rtl", "cpu--rtl--extra"):
+        with pytest.raises(InvalidPackage, match="component--stage"):
+            roles.component_name(name)
     assert list(roles.rtl_inputs((short,))) == list(roles.rtl_inputs((full,)))
     assert roles.MacroPnR(Ref("layout/3.2")).ref == "layout/3.2"
 
@@ -221,7 +226,7 @@ def test_component_inputs_match_full_references() -> None:
         roles.MacroPnR("cpu--pnr/3.2#def"),
     )
     expanded = list(roles.tool_inputs(inputs, roles.MacroPnR, owner="demo-soc--pnr"))
-    assert expanded == list(roles.tool_inputs(explicit, roles.MacroPnR))
+    assert expanded == list(roles.tool_inputs(explicit, roles.MacroPnR, owner="demo-soc--pnr"))
     other = list(roles.tool_inputs(inputs, roles.MacroPnR, owner="other--pnr"))
     assert other[0].ref == "other--synth/2.1#abc"
     assert other[-1] == expanded[-1]
@@ -471,9 +476,9 @@ def test_rtl_cli_names_the_failed_checkout_in_a_batch(
             PackageInput(
                 Ref(f"{name}/1.0"),
                 source=root,
-                schema_id="vectra.rtl",
-                schema_version="1.0",
-                payload={"rtl_kind": "soft-ip"},
+                interfaces={
+                    "vectra.rtl": InterfaceData(version="1.0", metadata={"rtl_kind": "soft-ip"})
+                },
             ),
         )
 
@@ -639,7 +644,7 @@ def test_rtl_publish_leaves_source_checks_to_ci(
     assert record["ref"]["revision"]
     assert record["has_source"]
     if kind == "hard-macro":
-        assert record["payload"]["rtl"] == {"top": "top"}
+        assert record["interfaces"]["vectra.rtl"]["metadata"]["rtl"] == {"top": "top"}
 
 
 @pytest.mark.conan_remote
@@ -832,8 +837,8 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
     assert trace.source_clones == 0
     for component in ("stdlib", "irq-router"):
         package = reader.info(Ref(f"{component}/1.0"))
-        assert RtlPackage(package).rtl_kind == "soft-ip"
-        assert package.schema_version == RtlPackage.schema_version
+        assert RtlSources(package).rtl_kind == "soft-ip"
+        assert package.interfaces[RtlSources.id].version == RtlSources.version
     assert _call(
         apps["rtl"],
         home,
@@ -917,12 +922,12 @@ class Recipe(HardMacro.RtlRecipe):
     expected = import_module("vectra_stub_flow").HardMacro.MacroContext
     ctx = catalog.prepare(locked_recipe(catalog, path), expected=expected, dev=True).context
     assert not ctx.macros and not ctx.dev_inputs
-    assert ctx.dependencies.one(RtlPackage).rtl_kind == "hard-macro"
+    assert ctx.dependencies.one(RtlSources, name="demo-cpu--rtl").rtl_kind == "hard-macro"
     assert ctx.sources(target="synth", exclude_macros=True).macros == (cpu["rtl"],)
 
     path.write_text(recipe.format(ref="demo-cpu--pnr/1.0"))
     wrong = locked_recipe(catalog, path)
-    message = r"expects RtlPackage.*demo-cpu--pnr.*stub.layout 2.1"
+    message = r"expects RtlSources.*demo-cpu--pnr.*stub.layout 2.1"
     with pytest.raises(InvalidPackage, match=message):
         catalog.prepare(wrong)
     with pytest.raises(InvalidPackage, match=message):
@@ -942,7 +947,7 @@ class Recipe(HardMacro.RtlRecipe):
         ],
     )
     assert result.exit_code != 0
-    assert "expects RtlPackage" in result.output and "demo-cpu--pnr" in result.output
+    assert "expects RtlSources" in result.output and "demo-cpu--pnr" in result.output
 
 
 def _check_paired_views(catalog: Catalog, path: Path) -> None:
@@ -956,7 +961,7 @@ def _check_paired_views(catalog: Catalog, path: Path) -> None:
     assert macro.rtl.ref.package_name == "demo-cpu--rtl"
     assert macro.pnr.ref.package_name == "demo-cpu--pnr"
     assert isinstance(macro.pnr, import_module("vectra_stub_flow.rtl.packages").PhysicalModel)
-    assert macro.pnr.schema_version == "2.0" and macro.pnr.published_schema_version == "2.1"
+    assert macro.pnr.physical.published_version == "1.0"
     assert macro.pnr is dev.dev_inputs["demo-cpu--pnr"]
     assert not hasattr(macro.pnr, "gds")
     assert dev.built_from(macro.pnr, macro.rtl)
@@ -1039,7 +1044,7 @@ def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
     assert not published.built_from(route, refs["rtl"], direct=True)
     assert published.built_from(route, refs["synth"], direct=True)
     assert not published.dependencies and not published.build_inputs
-    assert route.published_schema_version == backend.BackendResultPackage.schema_version
+    assert route.design.published_version == backend.RoutedDesign.version
     assert route.routed_netlist.name == "routed.v"
     receipt = json.loads(route.gds.read_text())
     assert receipt["tool_inputs"]["netlist"] == "netlist.v"
@@ -1063,7 +1068,7 @@ def _check_selected_downloads(server: LocalServer, root: Path, ref: Ref) -> None
     for target, expected in (("sim", base | macros), ("synth", base)):
         reader = Catalog(server.configure(root / f"downloads-{target}"))
         with trace_operations() as trace:
-            sources = RtlPackage(reader.info(ref)).sources(
+            sources = RtlSources(reader.info(ref)).sources(
                 reader, target=target, exclude_macros=target == "synth"
             )
         assert trace.recipe_downloads == len(base | macros)
@@ -1088,7 +1093,7 @@ def _check_selected_downloads(server: LocalServer, root: Path, ref: Ref) -> None
     assert not metadata.commands
     with trace_operations() as physical:
         packages = deps.topological(
-            readers=(RtlPackage,),
+            interface=RtlSources,
             select=lambda item: has_rtl_inputs(item) and not is_macro_package(item),
             stop_at=is_macro_package,
         )
@@ -1100,7 +1105,7 @@ def _check_selected_downloads(server: LocalServer, root: Path, ref: Ref) -> None
 def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Ref]) -> None:
     backend = import_module("vectra_stub_flow.be.packages")
     dft = import_module("vectra_stub_flow.dft.packages")
-    rtl = RtlPackage(reader.info(soc["rtl"]))
+    rtl = RtlSources(reader.info(soc["rtl"]))
     assert rtl.rtl_kind == "hard-macro"
     assert rtl.metadata == RtlMetadata(top="soc")
     sources = rtl.sources(reader, exclude_macros=True, target="synth")
@@ -1272,6 +1277,7 @@ from vectra_stub_flow.component_recipes import PhysicalView, PhysicalViews, Tech
 class Recipe(TechnologyLibraryRecipe):
     name = "custom-library"
     version = "1.0"
+    payload = {{"timing": {{"corner": "ss"}}}}
     rtl_models = {() if shared_storage else ("cells.sv",)!r}
     views = PhysicalViews(
         liberty="collateral/timing.lib",
@@ -1327,6 +1333,27 @@ class Recipe(TechnologyLibraryRecipe):
     assert library.gds.read_text() == "layout.gds"
     assert (library.gds == gds) is shared_storage
     assert library.lef != collateral / "abstract.lef"
+    _check_physical_interfaces(reader, tmp_path, library.liberty, library.gds)
+
+
+def _check_physical_interfaces(reader: Catalog, tmp_path: Path, liberty: Path, gds: Path) -> None:
+    consumer = tmp_path / "consumer" / "conanfile.py"
+    consumer.parent.mkdir()
+    consumer.write_text("""from vectra.api.recipes import Input, PackageRecipe
+from vectra.api.runtime import Package
+
+class Recipe(PackageRecipe):
+    name = "consumer"
+    version = "1.0"
+    @classmethod
+    def resolve_inputs(cls):
+        yield Input("custom-library/1.0", Package, "build")
+""")
+    inputs = reader.prepare(locked_recipe(reader, consumer)).context.build_inputs
+    physical = import_module("vectra_stub_flow.components.physical")
+    assert physical.libraries(inputs, corner="ff") == ()
+    assert physical.libraries(inputs, corner="ss")[0].liberty == liberty
+    assert physical.layouts(inputs)[0].gds == gds
 
 
 def test_stage_command_validates_the_recipe_stage(
@@ -1363,8 +1390,11 @@ def test_typed_package_rejects_missing_artifact(
     record = Record(
         ref,
         {},
-        schema_id="stub.layout",
-        schema_version="2.0",
+        interfaces={
+            "stub.layout": InterfaceData(version="2.0"),
+            "vectra.physical.layout": InterfaceData(version="1.0"),
+            "vectra.timing": InterfaceData(version="1.0"),
+        },
     )
     layout = backend.BackendResultPackage(record)
     with pytest.raises(InvalidPackage, match="does not provide gds"):
@@ -1384,9 +1414,11 @@ def test_backend_package_reads_file_roles_and_nfs_links(catalog: Catalog, tmp_pa
     external = frozenset({roles["gds"]})
     local = PackageInput(
         Ref("demo-cpu--pnr/1.0"),
-        {"outputs": roles},
-        schema_id="stub.layout",
-        schema_version="2.0",
+        interfaces={
+            "stub.layout": InterfaceData(version="2.0", artifacts=roles),
+            "vectra.physical.layout": InterfaceData(version="1.0", artifacts={"gds": roles["gds"]}),
+            "vectra.timing": InterfaceData(version="1.0"),
+        },
         files=files,
         external_names=external,
     )
@@ -1907,8 +1939,8 @@ def test_development_rtl_stays_out_of_compilation(
     @classmethod
     def resolve_inputs(cls):
         from vectra.api.recipes import Input
-        from vectra_rtl import RtlPackage
-        yield Input("probe/1.0", RtlPackage, "dev")
+        from vectra_rtl import RtlSources
+        yield Input("probe/1.0", RtlSources, "dev")
 """,
     )
     (design / "sources.yaml").write_text(manifest)
@@ -1924,7 +1956,7 @@ def test_development_rtl_stays_out_of_compilation(
         assert ("probe/1.0" in result.stdout) == bool(flags)
 
     ctx = catalog.prepare(catalog.read_recipe(path), expected=RtlContext, dev=True).context
-    assert ctx.dev_inputs.one(RtlPackage).ref.package_name == "probe"
+    assert ctx.dev_inputs.one(RtlSources).ref.package_name == "probe"
     assert [file.name for file in ctx.sources(target="default").files] == ["chip.sv"]
 
 
@@ -1937,8 +1969,11 @@ def test_mismatched_macro_views_rejected_before_publication(
     cpu = env.publish(env.package(Ref("cpu--rtl/1.0"), sources={"sources.yaml": "{}"}))
     env.publish(env.package(Ref("cpu--rtl/2.0"), sources={"sources.yaml": "{}"}))
     layout = env.package(Ref("cpu--pnr/1.0"), files={"liberty": "lib", "lef": "lef"})
-    layout.schema_id = "stub.layout"
-    layout.schema_version = "2.1"
+    layout.interfaces = {
+        "stub.layout": InterfaceData(version="2.1"),
+        "vectra.physical.layout": InterfaceData(version="1.0"),
+        "vectra.timing": InterfaceData(version="1.0"),
+    }
     previous = BuildInput(
         ref=cpu.ref, package_id=env.catalog.resolve(cpu.ref).package_id(cpu.ref), direct=True
     )

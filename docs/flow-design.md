@@ -42,7 +42,7 @@ before consumers. Conan resolves the graph from the lock. Vectra exports
 the runtime requirements and records build input revisions and package IDs.
 Use [shared constraints](api/recipes.md#shared-constraints) for inputs
 that must agree across stages. Use `pin=True` on the input to fix its
-identity. A direct `build` input with the same `component--` prefix
+identity. A direct `build` input with `inherit_pins=True`
 carries those pins forward. Vectra checks exact revisions and package IDs
 during Conan resolution. For relationships such as the ancestry of a netlist, use
 [validate_inputs](api/runtime.md#validate-inputs) to reject an invalid combination

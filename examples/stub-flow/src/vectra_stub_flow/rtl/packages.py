@@ -1,12 +1,16 @@
-"""Physical inputs consumed by RTL tools."""
+"""Consumer-owned subset for physical lint."""
 
-from vectra.api.runtime import Artifact, Package
+from vectra.api.runtime import Artifact, Interface, Package
+
+from ..components.packages import TimingModels
+
+
+class Abstract(Interface):
+    id = "vectra.physical.layout"
+    version = "1.0"
+    lef = Artifact()
 
 
 class PhysicalModel(Package):
-    """The subset of a published layout required for physical lint."""
-
-    schema_id = "stub.layout"
-    schema_version = "2.0"
-    liberty = Artifact()
-    lef = Artifact()
+    timing = TimingModels.bind()
+    physical = Abstract.bind()

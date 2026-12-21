@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from vectra.api.errors import InvalidPackage
-from vectra.api.package import GitSources, Package
+from vectra.api.package import GitSources, Interface
 from vectra.api.records import Record
 from vectra_rtl._internal.model import BuildContext, RtlMetadata, SourceList
 from vectra_rtl.sources import _DEFAULT_CONTEXT, _prepared_sources
@@ -16,25 +16,25 @@ if TYPE_CHECKING:
     from vectra.api.config import VectraConfig
 
 
-class RtlPackage(Package):
+class RtlSources(Interface):
     """Typed access to a published or editable RTL source package.
 
     Construct from a package record returned by the catalog. The package can provide
     a Git checkout or a compiled RTL model. Metadata is available before fetching files.
     """
 
-    schema_id = "vectra.rtl"
-    schema_version = "1.0"
+    id = "vectra.rtl"
+    version = "1.0"
     source = GitSources(optional=True)
 
     def __init__(self, record: Record) -> None:
         from ._internal.metadata import read_rtl_metadata
-        from .filters import has_rtl_inputs, rtl_kind_of
+        from .filters import rtl_kind_of
 
-        if not has_rtl_inputs(record) or rtl_kind_of(record) == "models":
+        if rtl_kind_of(record) is None:
             raise InvalidPackage(f"{record.ref} is not an RTL source package")
         super().__init__(record)
-        self._metadata = read_rtl_metadata(record.payload)
+        self._metadata = read_rtl_metadata(self.payload)
 
     @property
     def rtl_kind(self) -> str | None:
@@ -57,7 +57,6 @@ class RtlPackage(Package):
         exclude_macros: bool = False,
         lockfile: Path | None = None,
         config: VectraConfig | None = None,
-        readers: tuple[type[Package], ...] = (),
     ) -> SourceList:
         """Resolve this release's source list, optionally using the consumer's lockfile."""
         return _prepared_sources(
@@ -68,6 +67,5 @@ class RtlPackage(Package):
             context=context,
             exclude_macros=exclude_macros,
             config=config,
-            readers=readers,
             lockfile=lockfile,
         )

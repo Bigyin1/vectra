@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -9,6 +10,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from .._internal.conan.types import InputScope
 from .._internal.packages.graph import Graph
+from .._internal.packages.metadata import InterfaceData
 from .._internal.publication import PackageInput
 from .._internal.publication.hooks import ConanHooks
 from .errors import InvalidPackage
@@ -26,16 +28,19 @@ __all__ = ["Input", "PackageRecipe"]
 class Input:
     """One direct host package, its expected reader and when it is needed.
 
-    Build inputs from the same component carry their published pins.
+    Build inputs carry their published pins only with inherit_pins=True.
     Set pin=True to also fix this input's identity for later stages.
     """
 
     ref: str
     result: type[Package]
     scope: InputScope
+    inherit_pins: bool = field(default=False, kw_only=True)
     pin: bool = field(default=False, kw_only=True)
 
     def __post_init__(self) -> None:
+        if not isinstance(self.inherit_pins, bool) or (self.inherit_pins and self.scope != "build"):
+            raise InvalidPackage(f"inherit_pins requires a build input for {self.ref}")
         if not isinstance(self.pin, bool):
             raise InvalidPackage(f"pin must be a boolean for {self.ref}")
         if self.scope not in ("runtime", "build", "dev"):
@@ -53,6 +58,7 @@ class PackageRecipe(ConanHooks):
     context_type: ClassVar[type[Context]] = Context
     transform: Callable[[Any, Path], Result] | None = None
     artifacts: ClassVar[Mapping[str, str]] = {}
+    artifact_roles: ClassVar[Mapping[str, str]] = {}
     payload: ClassVar[JSON] = None
     track_sources: ClassVar[bool] = False
 
@@ -65,7 +71,7 @@ class PackageRecipe(ConanHooks):
             )
         cls._inputs = cls._index_inputs()
         if {"schema_id", "schema_version"} & vars(cls).keys():
-            raise InvalidPackage("Declare schema_id and schema_version on the result package only")
+            raise InvalidPackage("Declare interfaces on the result package only")
 
     @classmethod
     def resolve_inputs(cls) -> Iterable[Input]:
@@ -93,7 +99,7 @@ class PackageRecipe(ConanHooks):
         if not isinstance(cls.result, type) or not issubclass(cls.result, Package):
             raise InvalidPackage(f"{cls.__name__} requires a Package subclass as result")
         if cls.result is not Package:
-            cls.result._schema()
+            cls.result._ids()
         if not isinstance(cls.context_type, type) or not issubclass(cls.context_type, Context):
             raise InvalidPackage(f"{cls.__name__} requires a Context subclass as context_type")
         if cls.transform is not None and not callable(cls.transform):
@@ -118,6 +124,31 @@ class PackageRecipe(ConanHooks):
         """Project recipe settings into fields of the flow's context."""
         return {}
 
+    def _interface_metadata(self, name: str, payload: JSON) -> Mapping[str, JSON]:
+        if payload is None:
+            return {}
+        if not isinstance(payload, Mapping):
+            raise InvalidPackage(f"Expected metadata for {self.result.__name__}")
+        data = payload.get(name, {}) if name else payload
+        if not isinstance(data, Mapping):
+            raise InvalidPackage(f"Expected metadata for {name}")
+        return data
+
+    def _interface_data(self, files: Mapping[str, Path], payload: JSON) -> dict[str, InterfaceData]:
+        result = {}
+        for name, contract in self.result._contracts().items():
+            data = self._interface_metadata(name, payload)
+            roles = {a.role for a in contract._artifacts.values()} | set(contract.optional_roles)
+            names = {role: self.artifact_roles.get(role, role) for role in sorted(roles)}
+            artifacts = {key: value for key, value in names.items() if value in files}
+            result[contract.id] = InterfaceData(
+                version=contract.version,
+                artifacts=artifacts,
+                metadata=json.loads(json.dumps(data, allow_nan=False)),
+                metadata_schema=contract._json_schema(),
+            )
+        return result
+
     def _publication_input(self, result: Result | None = None) -> PackageInput:
         """Collect declared or generated files without executing a transformation."""
         reader = self.result
@@ -125,12 +156,12 @@ class PackageRecipe(ConanHooks):
         files = self.declared_files() if result is None else dict(result.outputs)
         external = self.external_names if result is None else result.external_outputs
         external |= reader._external_roles.intersection(files)
+        payload = self._package_payload(result.metadata if result and result.metadata else None)
         return PackageInput(
             self.package_ref,
-            self._package_payload(result.metadata if result and result.metadata else None),
+            payload,
             source=Path(self.recipe_folder) if sources else None,
-            schema_id=getattr(reader, "schema_id", None),
-            schema_version=getattr(reader, "schema_version", None),
+            interfaces=self._interface_data(files, payload),
             files=files,
             external_names=external,
         )

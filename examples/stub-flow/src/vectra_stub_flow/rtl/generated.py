@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from vectra_rtl import RtlPackage
+from vectra_rtl import RtlSources
 from vectra_rtl.context import RtlContext
 
 from vectra.api.runtime import Artifact, Result
@@ -23,9 +23,9 @@ def generate_register(context: RtlContext, directory: Path) -> Result:
     return GeneratedDesign.create(register=output)
 
 
-class GeneratedDesign(RtlPackage):
-    schema_id = "stub.generated-rtl"
-    schema_version = "1.0"
+class GeneratedDesign(RtlSources):
+    id = RtlSources.id
+    version = "1.0"
     register = Artifact("rtl/register.sv")
 
 

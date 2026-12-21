@@ -30,16 +30,6 @@ class Ref:
         ):
             raise InvalidPackage(f"Expected name/version[#revision], got {self.reference!r}")
 
-        _, separator, stage = name.partition("--")
-        if separator and (not stage or stage.startswith("-") or "--" in stage):
-            raise InvalidPackage(f"Expected component--stage, got {name!r}")
-
-    @property
-    def component_name(self) -> str | None:
-        """Return the common prefix of a component's stages, if declared."""
-        name, separator, _ = self.package_name.partition("--")
-        return name if separator else None
-
     @property
     def _logical(self) -> str:
         return self.reference.partition("#")[0]
@@ -55,11 +45,6 @@ class Ref:
     @property
     def revision(self) -> str | None:
         return self.reference.partition("#")[2] or None
-
-    @classmethod
-    def for_stage(cls, component: str, stage: str, version: str) -> Ref:
-        """Compose a component stage reference with an exact version or version#revision."""
-        return cls(f"{component}--{stage}/{version}")
 
     @classmethod
     def from_fields(cls, name: str, version: str, *, revision: str | None = None) -> Ref:

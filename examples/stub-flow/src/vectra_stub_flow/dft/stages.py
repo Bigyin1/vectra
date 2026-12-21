@@ -3,8 +3,7 @@
 from functools import cached_property
 from pathlib import Path
 
-from vectra_rtl import RtlPackage, SourceList
-from vectra_rtl.context import dependency_sources
+from vectra_rtl import RtlSources, SourceList, rtl
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import JSON
@@ -20,15 +19,15 @@ class DftInsertionContext(StubContext):
     command = "dft-rtl"
 
     @property
-    def design(self) -> RtlPackage:
-        return self.build_inputs.one(RtlPackage)
+    def design(self) -> RtlSources:
+        return self.build_inputs.one(RtlSources)
 
     def validate_inputs(self) -> None:
         self.require_own_stage(self.design)
 
     @cached_property
     def rtl_sources(self) -> SourceList:
-        return dependency_sources(self, self.design, target="synth", exclude_macros=True)
+        return rtl.sources(self, root=self.design, target="synth", exclude_macros=True)
 
     def input_metadata(self) -> dict[str, JSON]:
         return {"sources": [path.name for path in self.rtl_sources.files]}

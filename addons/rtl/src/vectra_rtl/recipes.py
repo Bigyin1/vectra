@@ -9,18 +9,26 @@ from typing import ClassVar
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import JSON
+from vectra.api.runtime import Package
 from vectra_rtl._internal.model import MACRO_KINDS, RtlTarget, rtl_kind
 from vectra_rtl._internal.sources.manifest import SourcesManifest
 from vectra_rtl._internal.sources.paths import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
 
 from .context import RtlContext
-from .packages import RtlPackage
+from .packages import RtlSources
 
 
 class RtlModelsRecipe(PackageRecipe):
     """Expose optional RTL models from a package."""
 
     rtl_kind = "models"
+    result: ClassVar[type[Package]] = RtlSources
+
+    @classmethod
+    def _check_contract(cls) -> None:
+        super()._check_contract()
+        if RtlSources.id not in cls.result._ids():
+            raise InvalidPackage("RTL models require the RtlSources interface")
 
     def source_variables_hook(self, _root: Path) -> Mapping[str, str]:
         """Provide path variable overrides for this component's source manifest.
@@ -59,11 +67,10 @@ class RtlModelsRecipe(PackageRecipe):
                 raise InvalidPackage(f"{name} must be included in the Conan package")
             files[name] = manifest
 
-    def _package_payload(self, payload: JSON = None) -> dict[str, JSON]:
-        data = super()._package_payload(payload)
-        if data is not None and not isinstance(data, Mapping):
-            raise InvalidPackage("An RTL recipe requires an object payload")
-        fields = dict(data or {})
+    def _interface_metadata(self, name: str, payload: JSON) -> dict[str, JSON]:
+        fields = dict(super()._interface_metadata(name, payload))
+        if self.result._contracts()[name].id != RtlSources.id:
+            return fields
         for key in ("rtl", "rtl_kind"):
             if key in fields:
                 raise InvalidPackage(
@@ -79,12 +86,14 @@ class RtlRecipe(RtlModelsRecipe):
     track_sources = True
     rtl_kind = "soft-ip"
 
-    result = RtlPackage
+    result: ClassVar[type[Package]] = RtlSources
     context_type: ClassVar[type[RtlContext]] = RtlContext
 
-    def _package_payload(self, payload: JSON = None) -> dict[str, JSON]:
-        fields = super()._package_payload(payload)
-        if self.rtl_kind == "models" or not issubclass(self.result, RtlPackage):
+    def _interface_metadata(self, name: str, payload: JSON) -> dict[str, JSON]:
+        fields = super()._interface_metadata(name, payload)
+        if self.result._contracts()[name].id != RtlSources.id:
+            return fields
+        if self.rtl_kind == "models":
             raise InvalidPackage("Use RtlModelsRecipe for models in a non-RTL package")
         if self.rtl_kind in MACRO_KINDS:
             fields["rtl"] = {"top": self._release_top()}

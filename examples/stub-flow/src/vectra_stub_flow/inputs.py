@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import ClassVar, Literal
 
-from vectra_rtl import RtlPackage
+from vectra_rtl import RtlSources
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import Input
@@ -19,6 +19,22 @@ from .dft.packages import DftRtlPackage, ScanTclPackage
 from .rtl.packages import PhysicalModel
 
 
+def component_name(ref: Ref | str) -> str | None:
+    """Interpret the stub flow's component--stage convention."""
+    package = ref.package_name if isinstance(ref, Ref) else ref
+    name, separator, stage = package.partition("--")
+    if separator and (not stage or stage.startswith("-") or "--" in stage):
+        raise InvalidPackage(f"Expected component--stage, got {package!r}")
+    return name if separator else None
+
+
+def stage_ref(component: str, stage: str, version: str) -> Ref:
+    ref = Ref(f"{component}--{stage}/{version}")
+    if component_name(ref) != component:
+        raise InvalidPackage(f"Invalid component {component!r}")
+    return ref
+
+
 @dataclass(frozen=True, init=False)
 class Macro:
     """Pair two versions of one macro, or supply two full references by keyword."""
@@ -28,18 +44,18 @@ class Macro:
 
     def __init__(self, component: str | None = None, *, rtl: str, pnr: str) -> None:
         if component is not None:
-            rtl_ref = Ref.for_stage(component, Rtl.stage, rtl)
-            pnr_ref = Ref.for_stage(component, PnR.stage, pnr)
+            rtl_ref = stage_ref(component, Rtl.stage, rtl)
+            pnr_ref = stage_ref(component, PnR.stage, pnr)
         else:
             rtl_ref, pnr_ref = Ref(rtl), Ref(pnr)
-            rtl_owner, pnr_owner = rtl_ref.component_name, pnr_ref.component_name
+            rtl_owner, pnr_owner = component_name(rtl_ref), component_name(pnr_ref)
             if rtl_owner and pnr_owner and rtl_owner != pnr_owner:
                 raise InvalidPackage(f"Macro views belong to different components: {rtl} and {pnr}")
         object.__setattr__(self, "rtl", str(rtl_ref))
         object.__setattr__(self, "pnr", str(pnr_ref))
 
     def rtl_inputs(self) -> Iterator[Input]:
-        yield Input(self.rtl, RtlPackage, "runtime")
+        yield Input(self.rtl, RtlSources, "runtime")
         yield Input(self.pnr, PhysicalModel, "dev", pin=True)
 
 
@@ -65,7 +81,7 @@ class _Own:
         component, separator, _ = (owner or "").partition("--")
         if not separator:
             raise InvalidPackage(f"{self.role.__name__}.own() requires a component--stage recipe")
-        return self.role(str(Ref.for_stage(component, self.role.stage, self.version)))
+        return self.role(str(stage_ref(component, self.role.stage, self.version)))
 
 
 class _Stage(_Reference):
@@ -79,7 +95,7 @@ class _Stage(_Reference):
 
 class Rtl(_Stage):
     stage = "rtl"
-    reader = RtlPackage
+    reader = RtlSources
     rtl_scope = "runtime"
 
 
@@ -116,7 +132,7 @@ class MacroPnR(_Reference):
         if isinstance(ref, str):
             component, _, version = ref.partition("/")
             if "--" not in component:
-                ref = Ref.for_stage(component, PnR.stage, version)
+                ref = stage_ref(component, PnR.stage, version)
         super().__init__(str(ref))
 
 
@@ -165,4 +181,9 @@ def tool_inputs(
             raise InvalidPackage(f"Unsupported tool input {item!r}")
         if isinstance(item, (PnR, MacroPnR)) and not isinstance(item, layout):
             raise InvalidPackage(f"Use {layout.__name__} for layout input {item.ref}")
-        yield Input(item.ref, item.reader, "build", pin=item.pinned)
+        inherit = (
+            isinstance(item, _Stage)
+            and owner is not None
+            and component_name(Ref(item.ref)) == component_name(owner)
+        )
+        yield Input(item.ref, item.reader, "build", pin=item.pinned, inherit_pins=inherit)

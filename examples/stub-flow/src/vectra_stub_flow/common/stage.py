@@ -12,7 +12,7 @@ from vectra.api.runtime import Context, Package, Result
 
 from ..components.packages import PhysicalFiles
 from ..components.physical import PhysicalInputs
-from ..inputs import MacroPnR, PnR, ToolInput, tool_inputs
+from ..inputs import MacroPnR, PnR, ToolInput, component_name, tool_inputs
 from .reports import StageReport, input_summary
 
 
@@ -23,7 +23,7 @@ class StubContext(Context):
 
     def require_own_stage(self, package: Package) -> None:
         """A previous stage shares this design's prefix, including standalone pairs."""
-        if self.ref.component_name != package.ref.component_name:
+        if component_name(self.ref) != component_name(package.ref):
             raise InvalidPackage(
                 f"{self.ref} expects a previous stage of the same component, got {package.ref}. "
                 "Check the component--stage prefixes."
@@ -38,6 +38,7 @@ class StubContext(Context):
         return tuple(
             path
             for package in self.build_inputs.all(Package)
+            if not package.interfaces
             for path in package.files.values()
             if path.suffix == ".tcl"
         )

@@ -79,19 +79,16 @@ class ConanHooks(BinaryRecipe):
             pin = Pin(
                 ref=Ref(package.ref.repr_notime()),
                 package_id=package.pref.package_id,
-                schema_id=metadata.get("schema_id"),
+                interfaces=tuple(sorted(metadata.get("interfaces", {}))),
             )
             _add_pin(pins, pin, str(self.ref))
         self._pins = tuple(pins[name].pin for name in sorted(pins))
 
     def _inherited_pins(self) -> dict[str, SelectedPin]:
         pins: dict[str, SelectedPin] = {}
-        component = self.package_ref.component_name
-        if component is None:
-            return pins
         for package in self.dependencies.direct_host.values():
             item = self._inputs[package.ref.name]
-            if item.scope != "build" or Ref(item.ref).component_name != component:
+            if not item.inherit_pins:
                 continue
             if not package.ref.revision:
                 self.output.warning(

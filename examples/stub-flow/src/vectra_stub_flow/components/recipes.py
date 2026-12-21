@@ -55,6 +55,7 @@ class PhysicalComponentRecipe(RtlModelsRecipe):
         for view in views.external:
             if not Path(physical_files[view]).is_absolute():
                 raise InvalidPackage(f"External {view.name} requires an absolute path")
+        cls.artifact_roles = {view.name.lower(): names[view] for view in PhysicalView}
         cls.external_names = frozenset(names[view] for view in views.external)
         models = tuple(f"rtl/{model}" for model in cls.rtl_models)
         cls.artifacts = {

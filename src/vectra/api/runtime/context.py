@@ -68,11 +68,11 @@ class Context:
 
     def require_pinned_inputs(self, *results: type[Package]) -> None:
         """Require direct build inputs for inherited pins of the specified formats."""
-        schemas = {None if result is Package else result._schema()[0] for result in results}
+        contracts = [result._ids() for result in results]
         missing = [
             f"{selection.pin} via {selection.source}"
             for selection in self._graph._inherited_pins()
-            if selection.pin.schema_id in schemas
+            if any(ids.issubset(selection.pin.interfaces) for ids in contracts)
             and selection.pin.ref.package_name not in self.build_inputs
         ]
         if missing:

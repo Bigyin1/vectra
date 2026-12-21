@@ -46,8 +46,7 @@ graph = Graph.from_context(ctx)
 ```
 
 The first access resolves the graph if necessary. Later calls share the same
-graph, selected revisions and downloaded files. `graph.with_readers((MyModels,))`
-creates a view with local reader defaults and shares that cache.
+graph, selected revisions and downloaded files.
 
 `graph.dependencies()` lists all direct inputs. Pass `scope="runtime"`,
 `"build"` or `"dev"` to select one group in declaration order for typed
@@ -73,13 +72,9 @@ skipping must be enabled to avoid downloading unselected archives.
 `#revision` to allow resolution. Use `Ref.from_fields(name, version, revision=None)`
 when the fields are already separate. Read `package_name`, `version` and
 `revision`, call `without_revision()` for a version-only reference, or use
-`to_dict()` to serialize the fields. For `Ref("demo-cpu--dft-rtl/1.0")`,
-`component_name` returns `"demo-cpu"`. A standalone package such as
-`controller/1.0` has `component_name=None`.
-
-Use `Ref.for_stage("demo-cpu", "dft-rtl", "1.0#abc123")` to build
-`demo-cpu--dft-rtl/1.0#abc123`. The last argument accepts an exact version
-with an optional recipe revision. The flow supplies the stage name.
+`to_dict()` to serialize the fields. Vectra treats `--` as part of the Conan name.
+Stub Flow provides `stage_ref(component, stage, version)` and
+`component_name(ref)` in `vectra_stub_flow.inputs`.
 
 A full binary reference includes the package ID and binary revision,
 `name/version#RREV:package_id#PREV`. Pass that string directly to `Catalog.get`.
@@ -89,7 +84,7 @@ A full binary reference includes the package ID and binary revision,
 `vectra.api.records.Record` holds package metadata and any materialized contents.
 Use `file_names` to inspect available artifacts before fetching the package.
 
-For a stage result, `conandata.yml` stores the schema ID and version, artifact roles,
+For a stage result, `conandata.yml` stores the interface IDs and versions, artifact roles,
 file names and flow-defined data. The consumer supplies the Python class.
 When a tool requests the result, Vectra resolves the artifact paths and passes
 the record to that class. External files retain their declared absolute paths.
@@ -100,11 +95,11 @@ the record to that class. External files retain their declared absolute paths.
 | `package_id`, `options` | Selected Conan configuration and its options, when available |
 | `payload`, `file_names`, `has_source` | Flow-defined `JSON` data, declared artifact names and source availability |
 | `files`, `source` | Available paths keyed by artifact name, and the optional local checkout |
-| `schema_id`, `schema_version` | Published [result format](../advanced/stages.md#version-a-result) for typed results, otherwise `None` |
+| `interfaces` | Published interface IDs mapped to version, file roles, metadata and its JSON schema |
 
 Use [a context](runtime.md) for typed access. `JSON` is the recursive
 type alias for payload values. RTL classification belongs to
-[RtlPackage](rtl.md#rtlpackage).
+[RtlSources](rtl.md#rtlsources).
 
 ## Workspace
 

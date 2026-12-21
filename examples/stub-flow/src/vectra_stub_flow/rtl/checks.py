@@ -42,7 +42,9 @@ class RtlChecks:
             "check": "lint",
             **report,
             "macro_files": [
-                path.name for layout in layouts for path in (layout.liberty, layout.lef)
+                path.name
+                for layout in layouts
+                for path in (layout.timing.liberty, layout.physical.lef)
             ],
         }
 

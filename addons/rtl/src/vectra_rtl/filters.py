@@ -13,7 +13,8 @@ from ._internal.sources.paths import PACKAGED_SOURCES_MANIFEST
 
 def rtl_kind_of(package: Package | Record) -> str | None:
     """Return the producer's RTL classification, if declared."""
-    payload = package.payload
+    data = package.interfaces.get("vectra.rtl")
+    payload = data.metadata if data else None
     if not isinstance(payload, Mapping) or "rtl_kind" not in payload:
         return None
     return rtl_kind(payload["rtl_kind"])

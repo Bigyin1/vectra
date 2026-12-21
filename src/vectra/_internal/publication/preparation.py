@@ -15,7 +15,7 @@ from frozendict import frozendict
 from ...api.errors import Conflict, InvalidPackage
 from ...api.records import JSON, Ref
 from ..packages.history import History
-from ..packages.metadata import PackageMetadata
+from ..packages.metadata import InterfaceData, PackageMetadata
 
 
 @dataclass
@@ -27,31 +27,29 @@ class PackageInput:
     source: Path | None = None
     files: dict[str, Path] = field(default_factory=dict)
     external_names: frozenset[str] = frozenset()
-    schema_id: str | None = None
-    schema_version: str | None = None
+    interfaces: dict[str, InterfaceData] = field(default_factory=dict)
 
     def map_artifacts(self, *, generated: bool) -> None:
-        """Map result roles to published filenames, keeping declared paths intact."""
-        if self.payload is not None and not isinstance(self.payload, Mapping):
-            raise InvalidPackage(f"Package {self.ref} requires an object payload")
-        if self.payload and "outputs" in self.payload:
-            raise InvalidPackage("Result metadata reserves the outputs key")
+        """Resolve role names once and share files across interface descriptors."""
         if not generated:
             return
         roles = _filenames(self.files)
         self.files = {roles[role]: path for role, path in self.files.items()}
         self.external_names = frozenset(roles[role] for role in self.external_names)
-        self.payload = {**(self.payload or {}), "outputs": roles}
+        for key, data in self.interfaces.items():
+            names = {role: roles[value] for role, value in data.artifacts.items()}
+            self.interfaces[key] = data.model_copy(update={"artifacts": names})
 
     def _metadata(self) -> dict[str, JSON]:
         if self.external_names - self.files.keys():
             raise InvalidPackage("External artifact names refer to undeclared files")
         metadata = PackageMetadata(
-            payload=json.loads(json.dumps(self.payload, sort_keys=True, allow_nan=False)),
+            payload=None
+            if self.interfaces
+            else json.loads(json.dumps(self.payload, sort_keys=True, allow_nan=False)),
             files=tuple(sorted(self.files.keys() - self.external_names)),
             external_files={name: self.files[name] for name in self.external_names},
-            schema_id=self.schema_id,
-            schema_version=self.schema_version,
+            interfaces=self.interfaces,
         )
         metadata.validate_for(self.ref)
         return metadata.export()

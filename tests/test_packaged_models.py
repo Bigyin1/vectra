@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 import yaml  # type: ignore[import-untyped]
-from vectra_rtl import RtlPackage, source_list
+from vectra_rtl import RtlSources, source_list
 from vectra_rtl._internal.slang.pipeline import check_sources
 from vectra_rtl.context import RtlContext, dependency_sources
 
@@ -15,21 +15,27 @@ from tests.graph_helpers import Graph
 from tests.helpers import locked_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
+from vectra._internal.packages.metadata import InterfaceData
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import Ref
-from vectra.api.runtime import Context, Package, Result
+from vectra.api.runtime import Context, Interface, Package, Result
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 
 _TECH = Ref("demo.techlib/1.0")
 
 
+class TechnologyData(Interface):
+    id = "test.technology"
+    version = "2.1"
+
+
 class Technology(Package):
-    schema_id = "test.technology"
-    schema_version = "2.1"
+    technology = TechnologyData.bind()
+    rtl = RtlSources.bind()
 
 
 def _library_recipe(directory: Path, fields: str) -> Path:
@@ -98,9 +104,8 @@ def test_external_library_models_participate_in_the_source_list(
     )
     project = locked_recipe(reader, path)
     package = reader.get(techlib)
-    assert Technology(package).published_schema_version == "2.1"
-    with pytest.raises(InvalidPackage, match="not an RTL source package"):
-        RtlPackage(package)
+    assert Technology(package).technology.published_version == "2.1"
+    assert RtlSources(package).rtl_kind == "models"
     assert package.source is None
     assert package.files["rtl/stdcells.sv"] == shared / "stdcells.sv"
     assert package.files["stdcells.gds"] == shared / "stdcells.gds"
@@ -138,9 +143,9 @@ def test_rtl_batches_git_sources_and_packaged_models(
     )
     library = env.package(_TECH, files={"rtl/cells.sv": "module cells; endmodule\n"})
 
-    library.schema_id = "vectra.rtl"
-    library.schema_version = "1.0"
-    library.payload = {"rtl_kind": "models"}
+    library.interfaces = {
+        "vectra.rtl": InterfaceData(version="1.0", metadata={"rtl_kind": "models"})
+    }
     env.publish(library)
 
     requirements: tuple[str, ...] = (str(soft.ref.without_revision()), str(_TECH))
@@ -261,9 +266,7 @@ def test_design_pins_its_technology_library_from_its_lockfile(
         git_upstream(git_repository(path.parent), tmp_path / "origin.git")
     library = PackageInput(
         Ref("demo.techlib/2.0"),
-        schema_id="vectra.rtl",
-        schema_version="1.0",
-        payload={"rtl_kind": "models"},
+        interfaces={"vectra.rtl": InterfaceData(version="1.0", metadata={"rtl_kind": "models"})},
     )
     newer = publish(catalog, FIXTURE_RECIPE, library).ref
     assert original != newer
@@ -287,15 +290,15 @@ def test_named_dependency_downloads_only_the_requested_package(
     data = env.publish(env.package(Ref("demo.data/1.0"), files={"data.txt": "dependency"}))
     library = env.package(_TECH, files={"technology.lef": "library"})
 
-    library.schema_id = "vectra.rtl"
-    library.schema_version = "1.0"
-    library.payload = {"rtl_kind": "models"}
+    library.interfaces = {
+        "vectra.rtl": InterfaceData(version="1.0", metadata={"rtl_kind": "models"})
+    }
     technology = env.publish(library, dependencies=(data.ref,))
     design = env.package(Ref("demo.soc/1.0"), sources={"soc.sv": "module soc; endmodule\n"})
 
-    design.schema_id = "vectra.rtl"
-    design.schema_version = "1.0"
-    design.payload = {"rtl_kind": "hard-macro"}
+    design.interfaces = {
+        "vectra.rtl": InterfaceData(version="1.0", metadata={"rtl_kind": "hard-macro"})
+    }
     soc = env.publish(design, dependencies=(technology.ref,))
     reader = env.new_catalog()
 
@@ -361,7 +364,7 @@ targets:
     assert files == {"rtl/memory.sv": model}
     assert set(published.file_names) == {"rtl/memory.sv", "rtl/sources.yaml"}
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
-    sources = RtlPackage(reader.info(published.ref)).sources(reader, target="synth")
+    sources = RtlSources(reader.info(published.ref)).sources(reader, target="synth")
     assert sources.files == (model,)
     assert sources.soft_ip_files == ()
     assert sources.tops == ("memory",)
@@ -369,9 +372,20 @@ targets:
     assert sources.incdirs == (compiled,)
 
     model.write_text("module other; endmodule\n")
-    sources = RtlPackage(reader.info(published.ref)).sources(reader, target="synth")
+    sources = RtlSources(reader.info(published.ref)).sources(reader, target="synth")
     assert sources.tops == ("memory",)
     assert check_sources(sources).issues[0].code == "MissingTop"
+
+
+class LocalModels(RtlSources):
+    id = "vectra.rtl"
+
+    @staticmethod
+    def source_variables_hook(root: Path) -> dict[str, str]:
+        import os
+
+        assert root.name == "rtl"
+        return {"VECTRA_TEST_EDA_HOME": os.environ["VECTRA_TEST_DC_HOME"]}
 
 
 @pytest.mark.conan_remote
@@ -407,19 +421,18 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
     assert published.file_names == ("rtl/sources.yaml",)
     assert not published.has_source
 
-    class LocalModels(RtlPackage):
-        schema_id = "vectra.rtl"
-
-        @staticmethod
-        def source_variables_hook(root: Path) -> dict[str, str]:
-            import os
-
-            assert root.name == "rtl"
-            return {"VECTRA_TEST_EDA_HOME": os.environ["VECTRA_TEST_DC_HOME"]}
-
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     root = tmp_path / "consumer"
-    path = write_rtl_recipe(root, Ref("demo.soc/1.0"), '    requires = ("demo.designware/1.0",)\n')
+    path = write_rtl_recipe(
+        root,
+        Ref("demo.soc/1.0"),
+        """    @classmethod
+    def resolve_inputs(cls):
+        from tests.test_packaged_models import LocalModels
+        from vectra.api.recipes import Input
+        yield Input("demo.designware/1.0", LocalModels, "runtime")
+""",
+    )
     write_files(
         root,
         {
@@ -438,20 +451,24 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
         installation = tmp_path / worker
         write_files(installation, {"models/leaf.v": "module leaf; endmodule\n"})
         monkeypatch.setenv("VECTRA_TEST_DC_HOME", str(installation))
-        sources = source_list(reader, recipe, "top", target="synth", readers=(LocalModels,))
+        sources = source_list(reader, recipe, "top", target="synth")
         assert sources.files == (root / "top.sv",)
         assert sources.vlibs == (installation / "models", root / "models")
         assert sources.package_files == ()
 
     ctx = reader.prepare(recipe, expected=RtlContext).context
-    assert ctx.sources("top", target="synth", readers=(LocalModels,)).vlibs == sources.vlibs
+    assert ctx.sources("top", target="synth").vlibs == sources.vlibs
     with trace_operations() as repeat:
         assert dependency_sources(ctx, ctx.dependencies.one(LocalModels), target="synth").vlibs == (
             installation / "models",
         )
-        assert ctx.sources("top", target="synth").vlibs == (root / "models",)
+        assert ctx.sources("top", target="synth").vlibs == sources.vlibs
     assert not repeat.commands
 
+    path = write_rtl_recipe(root, Ref("demo.soc/1.0"), '    requires = ("demo.designware/1.0",)\n')
+    assert source_list(reader, locked_recipe(reader, path), "top", target="synth").vlibs == (
+        root / "models",
+    )
     workspace = Workspace(reader, tmp_path / "workspace/conanws.yml")
     workspace.add(tmp_path / "designware")
     monkeypatch.chdir(workspace.path.parent)
@@ -459,9 +476,9 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
     assert source_list(reader, recipe, "top", target="synth").vlibs == sources.vlibs
 
 
-class CustomModels(RtlPackage):
-    schema_id = "vectra.rtl"
-    schema_version = "2.1"
+class CustomModels(RtlSources):
+    id = "vectra.rtl"
+    version = "2.1"
 
 
 @pytest.mark.conan_remote
@@ -483,14 +500,14 @@ class Models(RtlRecipe):
     )
     (tmp_path / "cell.sv").write_text("module cell_model; endmodule")
     package = catalog.prepare(locked_recipe(catalog, path)).publish()
-    assert package.schema_version == "2.1"
-    with pytest.raises(InvalidPackage, match=r"RtlPackage supports 1\.x"):
-        RtlPackage(package)
+    assert package.interfaces["vectra.rtl"].version == "2.1"
+    with pytest.raises(InvalidPackage, match=r"RtlSources expects 1\.0"):
+        RtlSources(package)
     models = CustomModels(package)
     assert models.sources(catalog).files[0].name == "cell.sv"
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(CustomModels, "schema_version", "3.0")
-        with pytest.raises(InvalidPackage, match=r"CustomModels supports 3\.x"):
+        patch.setattr(CustomModels, "version", "3.0")
+        with pytest.raises(InvalidPackage, match=r"CustomModels expects 3\.0"):
             models.sources(catalog)
 
 
@@ -511,7 +528,7 @@ def test_physical_only_library_contributes_no_models(catalog: Catalog, tmp_path:
     technology = context.dependencies.one(Technology)
     assert isinstance(technology, Technology)
     assert technology.file("cells.lef").read_text() == "abstract"
-    assert technology.published_schema_version == "2.1"
+    assert technology.technology.published_version == "2.1"
 
 
 @pytest.mark.conan_remote

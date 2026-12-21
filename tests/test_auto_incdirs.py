@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from vectra_rtl import RtlPackage, source_list
+from vectra_rtl import RtlSources, source_list
 from vectra_rtl._internal.slang.options import SlangOptions
 from vectra_rtl._internal.slang.pipeline import check_sources
 from vectra_rtl.recipes import RtlRecipe
@@ -290,6 +290,6 @@ def test_discovery_from_a_published_checkout(catalog: Catalog, tmp_path: Path) -
     record = catalog.prepare(
         locked_recipe(catalog, root / "conanfile.py", commit=True), expected=Context
     ).publish()
-    inputs = RtlPackage(catalog.info(record.ref)).sources(catalog)
+    inputs = RtlSources(catalog.info(record.ref)).sources(catalog)
     assert inputs.incdirs[-1] == inputs.files[0].parent.parent / "platform"
     assert not check_sources(inputs).diagnostics

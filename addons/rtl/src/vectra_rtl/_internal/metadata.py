@@ -17,15 +17,16 @@ if TYPE_CHECKING:
 
 def check_rtl_schema(graph: Graph, record: Record) -> None:
     """Check the selected reader. Other formats can also expose an RTL manifest."""
-    from vectra.api.package import Package
-
-    from ..packages import RtlPackage
+    from ..packages import RtlSources
 
     reader = graph.reader(record.ref)
-    if reader is not Package:
-        reader.check_schema(record)
-    elif rtl_kind_of(record) is not None and record.schema_id in (None, RtlPackage.schema_id):
-        RtlPackage.check_schema(record)
+    contract = reader if issubclass(reader, RtlSources) else RtlSources
+    contract.check_interface(record)
+
+
+def rtl_metadata(record: Record) -> RtlMetadata | None:
+    data = record.interfaces.get("vectra.rtl")
+    return read_rtl_metadata(data.metadata) if data else None
 
 
 def read_rtl_metadata(payload: object) -> RtlMetadata | None:

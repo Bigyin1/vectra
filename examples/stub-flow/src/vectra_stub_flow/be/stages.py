@@ -3,26 +3,34 @@
 from dataclasses import dataclass
 from pathlib import Path
 
-from vectra_rtl import RtlPackage, SourceList
-from vectra_rtl.context import dependency_sources
+from vectra_rtl import RtlSources, SourceList, rtl
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import JSON
 from vectra.api.runtime import Result
 
 from ..common.stage import GeneratedRecipe, StubContext
-from ..components.packages import CompiledMemoryPackage, TechnologyLibrary
+from ..components.packages import (
+    CompiledMemoryPackage,
+    PhysicalLayout,
+    TechnologyLibrary,
+    TimingModels,
+)
 from ..dft.packages import DftRtlPackage, ScanTclPackage
-from .packages import ATPG_SIMULATION_DATA, BackendResultPackage, NetlistPackage
+from .packages import ATPG_SIMULATION_DATA, BackendResultPackage, NetlistPackage, RoutedDesign
 
 
 class SynthesisContext(StubContext):
     command = "synth"
 
     @property
-    def design(self) -> RtlPackage | DftRtlPackage:
-        designs: tuple[RtlPackage | DftRtlPackage, ...] = (
-            *self.build_inputs.all(RtlPackage),
+    def design(self) -> RtlSources | DftRtlPackage:
+        designs: tuple[RtlSources | DftRtlPackage, ...] = (
+            *(
+                item
+                for item in self.build_inputs.all(RtlSources)
+                if item.rtl_kind in ("soft-ip", "hard-macro")
+            ),
             *self.build_inputs.all(DftRtlPackage),
         )
         if len(designs) != 1:
@@ -42,7 +50,7 @@ def synthesize(ctx: SynthesisContext, directory: Path) -> Result:
     if isinstance(design, DftRtlPackage):
         sources = SourceList(files=(design.rtl,), target="synth")
     else:
-        sources = dependency_sources(ctx, design, target="synth", exclude_macros=True)
+        sources = rtl.sources(ctx, root=design, target="synth", exclude_macros=True)
     return ctx.write_outputs(
         NetlistPackage.create(netlist=directory / "synthesis" / "netlist.v"),
         rtl=sources.files,
@@ -88,10 +96,10 @@ def place_and_route(ctx: PnRContext, directory: Path) -> Result:
     scan = ctx.scan
     basename = ctx.output_name
     outputs: dict[str, Path] = {
-        BackendResultPackage.gds.role: directory / f"{basename}.gds",
-        BackendResultPackage.liberty.role: directory / f"{basename}.lib",
-        BackendResultPackage.lef.role: directory / f"{basename}.lef",
-        BackendResultPackage.routed_netlist.role: directory / "routed.v",
+        PhysicalLayout.gds.role: directory / f"{basename}.gds",
+        TimingModels.liberty.role: directory / f"{basename}.lib",
+        PhysicalLayout.lef.role: directory / f"{basename}.lef",
+        RoutedDesign.routed_netlist.role: directory / "routed.v",
     }
     if scan is not None:
         outputs[ATPG_SIMULATION_DATA] = directory / "atpg-sim-input.json"

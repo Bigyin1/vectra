@@ -13,34 +13,12 @@ from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
 from vectra.api.records import JSON, Record, Ref
 
 
-def test_stage_reference_preserves_version_and_revision() -> None:
-    assert Ref.for_stage("demo-cpu", "dft-rtl", "1.0--beta#abc123") == Ref(
-        "demo-cpu--dft-rtl/1.0--beta#abc123"
-    )
-
-
-@pytest.mark.parametrize(
-    ("component", "stage", "version"),
-    [("", "pnr", "1.0"), ("cpu--rtl", "pnr", "1.0"), ("cpu", "", "1.0"), ("cpu", "rtl", "1.0#")],
-)
-def test_invalid_stage_coordinates(component: str, stage: str, version: str) -> None:
-    with pytest.raises(InvalidPackage):
-        Ref.for_stage(component, stage, version)
-
-
-def test_component_prefix_only_applies_to_the_package_name() -> None:
-    assert Ref("demo-cpu--dft-rtl/1.0#abcd").component_name == "demo-cpu"
-    assert Ref("sram-256x32/1.0--beta").component_name is None
-
-
 @pytest.mark.parametrize("name", ["cpu--", "cpu---rtl", "cpu--rtl--extra"])
-def test_invalid_component_separator(name: str) -> None:
-    with pytest.raises(InvalidPackage, match="component--stage"):
-        Ref(f"{name}/1.0")
+def test_conan_names_have_no_component_semantics(name: str) -> None:
+    assert Ref(f"{name}/1.0").package_name == name
 
 
 def test_minimal_record() -> None:

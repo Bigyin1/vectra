@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, Literal, cast
@@ -51,7 +51,6 @@ class _View:
     dev: bool
     recipes: Mapping[str, StoredRecipe]
     direct: Mapping[str, type[Package]]
-    readers: Mapping[str, type[Package]] = field(default_factory=frozendict)
 
 
 class Graph:
@@ -140,19 +139,6 @@ class Graph:
         """Reuse the tool's lazy Conan resolution and downloaded files in an extension."""
         return context._graph
 
-    def with_readers(self, readers: tuple[type[Package], ...]) -> Graph:
-        """Use query-local defaults for formats without an explicit input reader."""
-        if not readers:
-            return self
-        defaults: dict[str, type[Package]] = {}
-        for reader in readers:
-            schema_id, _ = reader._schema()
-            if schema_id in defaults:
-                raise InvalidPackage(f"Multiple readers for {schema_id!r}")
-            defaults[schema_id] = reader
-        readers_by_id = frozendict({**self._view.readers, **defaults})
-        return self._new_view(replace(self._view, readers=readers_by_id))
-
     def for_package(self, package: Package | Ref) -> Graph:
         """Scope the graph to one package, preserving its reader and the shared files."""
         if isinstance(package, Package):
@@ -176,7 +162,6 @@ class Graph:
                 False,
                 recipes,
                 frozendict({root.package_name: reader}),
-                self._view.readers,
             )
         )
 
@@ -195,10 +180,7 @@ class Graph:
         """Resolve the consumer's declaration or its default reader for this format."""
         if self._view.working and ref == self.root_ref:
             return getattr(self.loaded_recipe(ref), "result", Package)
-        schema_id = self.info(ref).schema_id
-        if reader := self._view.direct.get(ref.package_name):
-            return reader
-        return self._view.readers.get(schema_id, Package) if schema_id else Package
+        return self._view.direct.get(ref.package_name, Package)
 
     def loaded_recipe(self, ref: Ref) -> NativePackage:
         """Return the recipe instance from the selected Conan graph."""
@@ -217,7 +199,7 @@ class Graph:
     def _check_publication_binaries(self) -> None:
         """Reject unavailable archives without downloading the resolved packages."""
         for ref, node in self._resolved.nodes.items():
-            if node.binary == "Missing" and self._recipe(ref).bundled_files:
+            if node.binary == "Missing" and self._recipe(ref).needs_archive:
                 raise InvalidPackage(
                     f"Cannot publish {self.root_ref}. Missing Conan binary for "
                     f"{ref}:{node.pref.package_id} with options {self.options(ref)}. "

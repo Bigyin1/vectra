@@ -14,7 +14,7 @@ from .._internal.packages.references import Ref
 from .errors import InvalidPackage
 
 if TYPE_CHECKING:
-    from .._internal.packages.metadata import PackageMetadata
+    from .._internal.packages.metadata import InterfaceData, PackageMetadata
 
 JSON: TypeAlias = (
     bool | int | float | str | Mapping[str, "JSON"] | list["JSON"] | tuple["JSON", ...] | None
@@ -30,8 +30,7 @@ class Record:
     _: KW_ONLY
     file_names: tuple[str, ...] = ()
     has_source: bool = False
-    schema_id: str | None = None
-    schema_version: str | None = None
+    interfaces: Mapping[str, InterfaceData] = field(default_factory=frozendict)
     is_editable: bool = field(default=False, compare=False)
     source: Path | None = field(default=None, compare=False)
     binary_ref: str | None = field(default=None, compare=False)
@@ -61,14 +60,16 @@ class Record:
         data = _metadata or PackageMetadata(
             payload=json.loads(json.dumps(self.payload, allow_nan=False)),
             files=self.file_names,
-            schema_id=self.schema_id,
-            schema_version=self.schema_version,
+            interfaces=self.interfaces,
         )
         data.validate_for(self.ref)
         object.__setattr__(self, "payload", deepfreeze(data.payload))
         object.__setattr__(self, "file_names", tuple(sorted((*data.files, *data.external_files))))
-        object.__setattr__(self, "schema_id", data.schema_id)
-        object.__setattr__(self, "schema_version", data.schema_version)
+        interfaces = {
+            key: value.model_copy(update=deepfreeze(value.model_dump()))
+            for key, value in data.interfaces.items()
+        }
+        object.__setattr__(self, "interfaces", frozendict(interfaces))
         object.__setattr__(self, "_external_files", frozendict(data.external_files))
 
     def __repr__(self) -> str:
@@ -108,10 +109,10 @@ class Record:
             "file_names": self.file_names,
             "has_source": self.has_source,
         }
-        if self.schema_id:
-            result["schema_id"] = self.schema_id
-        if self.schema_version:
-            result["schema_version"] = self.schema_version
+        if self.interfaces:
+            result["interfaces"] = {
+                key: json.loads(json.dumps(dict(value))) for key, value in self.interfaces.items()
+            }
         if self._files is not None:
             result["files"] = {name: str(path) for name, path in self._files.items()}
             result["is_editable"] = self.is_editable

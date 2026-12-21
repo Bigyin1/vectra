@@ -63,7 +63,7 @@ class Catalog:
         stored = self._stored_recipe(binary_recipe(recipe, suffix))
         if with_sources and stored.has_source:
             return stored.install(self._client, with_sources=True, binary=ref)
-        if not stored.bundled_files:
+        if not stored.needs_archive:
             registry.require_binary(self._client, ref)
         return stored.fetch_binary(self._client, ref)
 

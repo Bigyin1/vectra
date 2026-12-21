@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 import yaml  # type: ignore[import-untyped]
-from vectra_rtl import RtlMetadata, RtlPackage, source_list
+from vectra_rtl import RtlMetadata, RtlSources, source_list
 from vectra_rtl.recipes import RtlRecipe
 
 from tests.fixture_catalog import FIXTURE_RECIPE
@@ -78,7 +78,7 @@ targets:
         "requires",
         "vectra",
     }
-    assert RtlPackage(catalog.info(record.ref)).metadata == RtlMetadata(top="design_top")
+    assert RtlSources(catalog.info(record.ref)).metadata == RtlMetadata(top="design_top")
     assert not (project / "record.json").exists()
     assert not (project / "conandata.yml").exists()
 
@@ -329,11 +329,11 @@ def test_native_working_commands_and_standalone_consumer(
     (
         project / "publisher_flow.py"
     ).write_text("""from vectra.api.recipes import Input, PackageRecipe
-from vectra.api.runtime import Artifact, Package
+from vectra.api.runtime import Artifact, Interface, Package
 
-class Layout(Package):
-    schema_id = "demo.physical"
-    schema_version = "1.0"
+class Layout(Interface):
+    id = "demo.physical"
+    version = "1.0"
     lef = Artifact()
 
 class Producer(PackageRecipe):

@@ -6,17 +6,20 @@ from subprocess import run
 from unittest.mock import patch
 
 import pytest
-from vectra_rtl import RtlMetadata, RtlPackage, source_list
+from pydantic import JsonValue
+from vectra_rtl import RtlMetadata, RtlSources, source_list
+from vectra_rtl import rtl as rtl_api
 from vectra_rtl._internal.slang.pipeline import check_sources
 from vectra_rtl.recipes import RtlRecipe
 
 from tests.fixture_git import git_repository, git_upstream
 from tests.helpers import locked_recipe, rtl_recipe, write_rtl_recipe
 from tests.sandbox import Sandbox
+from vectra._internal.packages.metadata import InterfaceData
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage
 from vectra.api.recipes import PackageRecipe
-from vectra.api.records import JSON, Record, Ref
+from vectra.api.records import Record, Ref
 from vectra.api.runtime import Context
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -28,20 +31,22 @@ from vectra.testing.configuration import configured_home
 )
 def test_rtl_package_rejects_non_rtl_records(ref: str, has_source: bool) -> None:
     with pytest.raises(InvalidPackage, match="is not an RTL source package"):
-        RtlPackage(Record(Ref(ref), has_source=has_source))
+        RtlSources(Record(Ref(ref), has_source=has_source))
 
 
 @pytest.mark.parametrize("data", [{"top": ""}, None])
-def test_published_rtl_metadata_rejects_malformed_fields(data: JSON) -> None:
+def test_published_rtl_metadata_rejects_malformed_fields(data: JsonValue) -> None:
     record = Record(
         Ref("ip.cpu/1.0"),
-        {"rtl_kind": "hard-macro", "rtl": data},
         has_source=True,
-        schema_id="vectra.rtl",
-        schema_version="1.0",
+        interfaces={
+            "vectra.rtl": InterfaceData(
+                version="1.0", metadata={"rtl_kind": "hard-macro", "rtl": data}
+            )
+        },
     )
     with pytest.raises(InvalidPackage, match="RTL"):
-        RtlPackage(record)
+        RtlSources(record)
 
 
 @pytest.mark.parametrize(
@@ -92,15 +97,18 @@ targets:
     recipe = locked_recipe(catalog, macro / "conanfile.py", commit=True)
     assert isinstance(recipe, RtlRecipe)
     assert source_list(catalog, recipe, target="synth").tops == ("macro",)
+    assert rtl_api.sources(catalog.prepare(recipe).context, target="synth").tops == ("macro",)
+    with pytest.raises(InvalidPackage, match="Specify an RTL input"):
+        rtl_api.sources(Context(ref=recipe.package_ref, _resolve=lambda: catalog.resolve(recipe)))
     local = source_list(catalog, recipe, target="sim")
     assert local.tops == ("macro_tb",) and local.files == (macro / "tb.sv",)
     published = catalog.prepare(recipe).publish()
-    rtl = RtlPackage(catalog.info(published.ref))
+    rtl = RtlSources(catalog.info(published.ref))
     assert rtl.ref == published.ref and rtl.source is None
     assert rtl.rtl_kind == "hard-macro"
     assert rtl.metadata == RtlMetadata(top="macro")
-    assert published.schema_version == "1.0"
-    assert published.payload == {
+    assert published.interfaces["vectra.rtl"].version == "1.0"
+    assert rtl.payload == {
         "rtl_kind": "hard-macro",
         "rtl": {"top": "macro"},
     }
@@ -108,7 +116,7 @@ targets:
     assert rtl.sources(catalog, target="verif").tops == ("macro",)
     with pytest.raises(InvalidPackage, match="fixes RTL top"):
         rtl.sources(catalog, "other", target="synth")
-    assert RtlPackage(catalog.get(published.ref, with_sources=True)).source is not None
+    assert RtlSources(catalog.get(published.ref, with_sources=True)).source is not None
 
     consumer = tmp_path / "consumer"
     path = write_rtl_recipe(consumer, Ref("ip.soc/1.0"), '    requires = ("ip.macro/1.0",)\n')
@@ -250,8 +258,11 @@ targets:
         },
     )
 
-    macro.schema_version = "1.0"
-    macro.payload = {"rtl_kind": "hard-macro", "rtl": {"top": "macro"}}
+    macro.interfaces = {
+        "vectra.rtl": InterfaceData(
+            version="1.0", metadata={"rtl_kind": "hard-macro", "rtl": {"top": "macro"}}
+        )
+    }
     release = env.publish(macro, dependencies=(shared.ref,))
     consumer = tmp_path / "soc"
     dependencies = (str(release.ref), str(shared.ref))
@@ -351,27 +362,25 @@ def test_rtl_recipe_rejects_misspelled_kind(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("version", "message"),
-    [(None, "Missing schema_version"), ("2.0", "Incompatible result schema")],
+    [(None, "not an RTL source package"), ("2.0", "Incompatible interface")],
 )
 def test_rtl_package_requires_compatible_schema(version: str | None, message: str) -> None:
     record = Record(
         Ref("cpu/1.0"),
-        {"rtl_kind": "soft-ip"},
         has_source=True,
-        schema_id="vectra.rtl" if version else None,
-        schema_version=version,
+        interfaces={"vectra.rtl": InterfaceData(version=version, metadata={"rtl_kind": "soft-ip"})}
+        if version
+        else {},
     )
     with pytest.raises(InvalidPackage, match=message):
-        RtlPackage(record)
+        RtlSources(record)
 
 
 def test_unknown_rtl_kind_is_an_addon_error() -> None:
     record = Record(
         Ref("cpu/1.0"),
-        {"rtl_kind": "typo"},
         has_source=True,
-        schema_id="vectra.rtl",
-        schema_version="1.0",
+        interfaces={"vectra.rtl": InterfaceData(version="1.0", metadata={"rtl_kind": "typo"})},
     )
     with pytest.raises(InvalidPackage, match="Unknown RTL component kind"):
-        RtlPackage(record)
+        RtlSources(record)

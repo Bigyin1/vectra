@@ -883,7 +883,7 @@ class Recipe(PackageRecipe):
     path.write_text(
         base.replace("soc--rtl", "soc--synth")
         + """
-        yield Input("soc--rtl/1.0", Package, "build")
+        yield Input("soc--rtl/1.0", Package, "build",inherit_pins=True)
 """
     )
     locked_recipe(catalog, path)

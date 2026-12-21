@@ -13,6 +13,7 @@ from tests.fixture_publication import export_recipe, publish, registry_refs
 from tests.graph_helpers import Graph
 from tests.native_recipes import LocalRecipe
 from vectra._internal.conan import registry
+from vectra._internal.packages.metadata import InterfaceData
 from vectra._internal.packages.references import from_conan_reference
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
@@ -135,7 +136,9 @@ def test_publish_checks_the_exact_older_revision(catalog: Catalog, tmp_path: Pat
 
 
 def test_exact_binary_lookup_checks_metadata_only_packages(catalog: Catalog) -> None:
-    package = PackageInput(Ref("metrics/1.0"), schema_id="test.metrics", schema_version="1.0")
+    package = PackageInput(
+        Ref("metrics/1.0"), interfaces={"test.metrics": InterfaceData(version="1.0")}
+    )
     published = publish(catalog, FIXTURE_RECIPE, package)
     assert published.binary_ref is not None
     assert catalog.get(published.binary_ref).binary_ref == published.binary_ref

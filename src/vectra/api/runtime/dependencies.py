@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from functools import cache, partial
-from typing import TYPE_CHECKING, TypeVar, cast
+from typing import TYPE_CHECKING, TypeVar, cast, overload
 
 from ..errors import InvalidPackage
 from ..package import Package
@@ -45,16 +45,9 @@ class Dependencies(Mapping[str, Package]):
         for key in selected:
             ref, reader = key
             existing = self._packages.get(key)
-            if existing is None or existing._load is not None:
+            if existing is None or existing._access.load is not None:
                 missing[key] = existing if existing is not None else reader(self._graph.info(ref))
-        sources = {
-            ref
-            for (ref, reader), package in missing.items()
-            if reader._source_policy != "none" and package.has_source
-        }
-        load = self._graph._store.loader(tuple(ref for ref, _ in missing), sources)
-        for (ref, _), package in missing.items():
-            package._load = partial(load, ref)
+        self._schedule(missing)
         self._packages.update(missing)
         packages = tuple(self._packages[key] for key in selected)
         if not lazy:
@@ -62,14 +55,24 @@ class Dependencies(Mapping[str, Package]):
                 package._contents()
         return packages
 
+    def _schedule(self, missing: Mapping[tuple[Ref, type[Package]], Package]) -> None:
+        sources = {
+            ref
+            for (ref, reader), package in missing.items()
+            if reader._source_policy != "none" and package.has_source
+        }
+        load = self._graph._store.loader(tuple(ref for ref, _ in missing), sources)
+        for (ref, _), package in missing.items():
+            package._access.load = partial(load, ref)
+            if ref not in sources and package.has_source:
+                package._access.load_source = partial(self._graph._store.loader((ref,), {ref}), ref)
+
     def _matches(self, result: type[Package], name: str | None = None) -> list[Ref]:
-        # Select by format first. A matching input with a wrong major must fail
-        # validation before download, even for an optional all() query.
-        schema_id = None if result is Package else result._schema()[0]
+        required = result._ids()
         return [
             ref
             for key, ref in self._direct.items()
-            if (name is None or key == name) and self._graph.info(ref).schema_id == schema_id
+            if (name is None or name == key) and required.issubset(self._graph.info(ref).interfaces)
         ]
 
     def __getitem__(self, name: str) -> Package:
@@ -91,28 +94,54 @@ class Dependencies(Mapping[str, Package]):
         """Read every direct input of this format through the requested class."""
         return cast(tuple[T, ...], self._load(self._matches(result), lambda _: result))
 
+    def _select(
+        self,
+        refs: Iterable[Ref],
+        interface: type[Package] | None,
+        metadata_only: bool,
+        keep: Callable[[Ref], bool],
+    ) -> tuple[Package, ...]:
+        ids = interface._ids() if interface else frozenset()
+        selected = [
+            ref for ref in refs if ids.issubset(self._graph.info(ref).interfaces) and keep(ref)
+        ]
+
+        def reader(ref: Ref) -> type[Package]:
+            return interface or self._graph.reader(ref)
+
+        if metadata_only:
+            return tuple(reader(ref)(self._graph.info(ref)) for ref in selected)
+        return self._load(selected, reader, lazy=False)
+
+    @overload
     def direct(
         self,
         *,
         select: Callable[[Package], bool] | None = None,
         metadata_only: bool = False,
-        readers: tuple[type[Package], ...] = (),
+        interface: type[T],
+    ) -> tuple[T, ...]: ...
+    @overload
+    def direct(
+        self,
+        *,
+        select: Callable[[Package], bool] | None = None,
+        metadata_only: bool = False,
+        interface: None = None,
+    ) -> tuple[Package, ...]: ...
+    def direct(
+        self,
+        *,
+        select: Callable[[Package], bool] | None = None,
+        metadata_only: bool = False,
+        interface: type[Package] | None = None,
     ) -> tuple[Package, ...]:
-        """Return just this group's immediate inputs in iteration order.
+        """Select direct inputs by metadata before fetching files."""
 
-        Selection sees metadata before any files are requested. Reader defaults
-        apply only to this query, as in topological().
-        """
-        graph = self._graph.with_readers(readers)
-        refs = self._direct.values()
-        if select is None and not metadata_only:
-            return self._load(refs, graph.reader, lazy=False)
+        def keep(ref: Ref) -> bool:
+            return select is None or select(self._graph.reader(ref)(self._graph.info(ref)))
 
-        metadata = (graph.reader(ref)(graph.info(ref)) for ref in refs)
-        selected = tuple(item for item in metadata if select is None or select(item))
-        if metadata_only:
-            return selected
-        return self._load((item.ref for item in selected), graph.reader, lazy=False)
+        return self._select(self._direct.values(), interface, metadata_only, keep)
 
     def subgraph(self, package: Package) -> Dependencies:
         """Use a direct input's runtime dependencies, sharing the graph and file cache."""
@@ -123,31 +152,45 @@ class Dependencies(Mapping[str, Package]):
             )
         return Dependencies(self._graph.for_package(package), scope="runtime")
 
+    @overload
     def topological(
         self,
         *,
         select: Callable[[Package], bool] | None = None,
         stop_at: Callable[[Package], bool] | None = None,
         metadata_only: bool = False,
-        readers: tuple[type[Package], ...] = (),
+        interface: type[T],
+    ) -> tuple[T, ...]: ...
+    @overload
+    def topological(
+        self,
+        *,
+        select: Callable[[Package], bool] | None = None,
+        stop_at: Callable[[Package], bool] | None = None,
+        metadata_only: bool = False,
+        interface: None = None,
+    ) -> tuple[Package, ...]: ...
+    def topological(
+        self,
+        *,
+        select: Callable[[Package], bool] | None = None,
+        stop_at: Callable[[Package], bool] | None = None,
+        metadata_only: bool = False,
+        interface: type[Package] | None = None,
     ) -> tuple[Package, ...]:
-        """Visit dependencies first. Predicates always see typed metadata without files.
-
-        select controls the result, stop_at cuts outgoing edges independently.
-        A dependency reachable on another path is still visited once.
-        readers supplies default views for this query without filtering the result.
-        """
-        graph = self._graph.with_readers(readers)
+        """Select dependencies first, pruning only at stop_at by metadata before fetching files."""
 
         @cache
         def describe(ref: Ref) -> Package:
-            return graph.reader(ref)(graph.info(ref))
+            return self._graph.reader(ref)(self._graph.info(ref))
 
-        records = graph.walk(
-            self._direct.values(),
-            select=(lambda item: select(describe(item.ref))) if select is not None else None,
-            stop_at=(lambda item: stop_at(describe(item.ref))) if stop_at is not None else None,
+        refs = (
+            record.ref
+            for record in self._graph.walk(
+                self._direct.values(),
+                stop_at=(lambda item: stop_at(describe(item.ref))) if stop_at else None,
+            )
         )
-        if metadata_only:
-            return tuple(describe(item.ref) for item in records)
-        return self._load((item.ref for item in records), graph.reader, lazy=False)
+        return self._select(
+            refs, interface, metadata_only, lambda ref: select is None or select(describe(ref))
+        )

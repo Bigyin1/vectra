@@ -14,7 +14,9 @@ classDiagram
     Context --> Dependencies : input groups
     PackageRecipe --> Input : resolve_inputs
     Dependencies --> Package : materializes
-    Package <|-- RtlPackage
+    Package <|-- Interface
+    Interface <|-- RtlSources
+    Package o-- Interface : binds
 ```
 
 The recipe author chooses the inputs. The flow author supplies the result

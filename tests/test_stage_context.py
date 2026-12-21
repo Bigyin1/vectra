@@ -4,20 +4,22 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, JsonValue
 from typing_extensions import assert_type
 
 from tests.fixture_git import git_repository
 from tests.helpers import locked_recipe
 from tests.operation_trace import trace_operations
+from vectra._internal.packages.metadata import InterfaceData
 from vectra.api.catalog import Catalog, Graph
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.recipes import PackageRecipe
-from vectra.api.records import JSON, Record, Ref
+from vectra.api.records import Record, Ref
 from vectra.api.runtime import (
     Artifact,
     Context,
     GitSources,
+    Interface,
     Metadata,
     Package,
     Result,
@@ -26,31 +28,31 @@ from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 
 
-class Document(Package):
-    schema_id = "test.document"
-    schema_version = "1.0"
+class Document(Interface):
+    id = "test.document"
+    version = "1.0"
     text = Artifact()
     pages = Metadata(int)
 
 
-class TextView(Package):
-    schema_id = "test.document"
-    schema_version = "1.2"
+class TextView(Interface):
+    id = "test.document"
+    version = "1.2"
     body = Artifact("text")
 
 
 def test_package_fields_cannot_hide_reader_api_or_inherited_fields() -> None:
     with pytest.raises(InvalidPackage, match=r"Reserved package field Unsafe\.files"):
-        type("Unsafe", (Package,), {"files": Artifact()})
+        type("Unsafe", (Interface,), {"files": Artifact()})
     with pytest.raises(InvalidPackage, match=r"Reserved package field Unsafe\.package_id"):
-        type("Unsafe", (Package,), {"package_id": Metadata(str)})
+        type("Unsafe", (Interface,), {"package_id": Metadata(str)})
     with pytest.raises(InvalidPackage, match=r"Cannot shadow inherited field Broken\.text"):
         type("Broken", (Document,), {"text": None})
 
 
 class Indexed(Document):
-    schema_id = "test.indexed"
-    schema_version = "1.0"
+    id = "test.indexed"
+    version = "1.0"
     index = Artifact()
     format = Metadata(str)
 
@@ -191,14 +193,16 @@ def test_independent_readers_share_downloads(conan_server: LocalServer, tmp_path
     with trace_operations() as trace:
         inputs = ctx.build_inputs
         (metadata,) = assert_type(
-            inputs.topological(metadata_only=True, readers=(Document,)), tuple[Package, ...]
+            inputs.topological(
+                metadata_only=True,
+            ),
+            tuple[Package, ...],
         )
         assert isinstance(metadata, TextView)
-        assert metadata.published_schema_id == release.to_dict()["schema_id"] == "test.document"
-        assert metadata.published_schema_version == "1.0"
+        assert metadata.id == next(iter(release.interfaces)) == "test.document"
+        assert metadata.published_version == "1.0"
         assert not metadata.files and metadata.has_output("text")
-        with pytest.raises(InvalidPackage, match=r"Multiple readers for 'test\.document'"):
-            inputs.topological(readers=(Document, TextView))
+        assert inputs.topological(interface=Document, metadata_only=True)[0].ref == release.ref
         assert not inputs.all(Indexed)
         assert trace.package_downloads == 0
         view = assert_type(inputs.one(TextView), TextView)
@@ -229,18 +233,18 @@ def test_reader_checks_published_format_before_download(
     check = _recipe(tmp_path, "check", _CHECK.replace("book-copy/", "book/"))
     consumer = locked_recipe(catalog, check)
     # The installed producer has advanced. The stored 1.x format is still readable.
-    monkeypatch.setattr(Document, "schema_version", "2.0")
+    monkeypatch.setattr(Document, "version", "2.0")
     with trace_operations() as trace:
         deps = catalog.prepare(consumer).context.build_inputs
         assert isinstance(deps.topological(metadata_only=True)[0], TextView)
-        with pytest.raises(InvalidPackage, match="Document supports 2"):
+        with pytest.raises(InvalidPackage, match="Document expects 2"):
             deps.all(Document)
-        monkeypatch.setattr(TextView, "schema_id", "test.other")
-        with pytest.raises(InvalidPackage, match=r"schema_id.*test\.document.*test\.other"):
+        monkeypatch.setattr(TextView, "id", "test.other")
+        with pytest.raises(InvalidPackage, match=r"test\.document.*test\.other"):
             catalog.prepare(consumer)
-        monkeypatch.setattr(TextView, "schema_id", "test.document")
-        monkeypatch.setattr(TextView, "schema_version", "3.0")
-        with pytest.raises(InvalidPackage, match="TextView supports 3"):
+        monkeypatch.setattr(TextView, "id", "test.document")
+        monkeypatch.setattr(TextView, "version", "3.0")
+        with pytest.raises(InvalidPackage, match="TextView expects 3"):
             catalog.prepare(consumer)
         assert trace.installs == trace.package_downloads == 0
 
@@ -291,9 +295,9 @@ def test_workspace_chain(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.M
 
 
 def test_checkout_root_in_workspace(tmp_path: Path) -> None:
-    class Scripts(Package):
-        schema_id = "test.scripts"
-        schema_version = "1.0"
+    class Scripts(Interface):
+        id = "test.scripts"
+        version = "1.0"
         sources = GitSources()
 
     root = git_repository(tmp_path / "repo", {"stage/run.tcl": "", "shared/setup.tcl": ""})
@@ -301,8 +305,7 @@ def test_checkout_root_in_workspace(tmp_path: Path) -> None:
         Ref("tools/1.0"),
         has_source=True,
         is_editable=True,
-        schema_id="test.scripts",
-        schema_version="1.0",
+        interfaces={"test.scripts": InterfaceData(version="1.0")},
     )
     record = editable._with_contents(source=root / "stage")
     assert Scripts(record).sources == root
@@ -330,9 +333,9 @@ def test_declared_stage_outputs_need_no_transformation(catalog: Catalog, tmp_pat
     assert release.pages == 2
 
 
-class NamedFiles(Package):
-    schema_id = "test.named-files"
-    schema_version = "1.0"
+class NamedFiles(Interface):
+    id = "test.named-files"
+    version = "1.0"
 
 
 @pytest.mark.conan_remote
@@ -373,9 +376,9 @@ def test_named_files_check_result_type(catalog: Catalog, tmp_path: Path) -> None
 
 
 def test_declarative_result_contract(tmp_path: Path) -> None:
-    class Summary(Package):
-        schema_id = "test.summary"
-        schema_version = "1.1"
+    class Summary(Interface):
+        id = "test.summary"
+        version = "1.1"
         source = Artifact("source-file", external=True)
         passed = Metadata(bool)
 
@@ -393,7 +396,9 @@ def test_declarative_result_contract(tmp_path: Path) -> None:
         Summary.create(source="report.txt", passed=True)
     with pytest.raises(InvalidPackage, match="requires bool"):
         Summary.create(source=path, passed=1)
-    old = Summary(Record(Ref("summary/1.0"), schema_id="test.summary", schema_version="1.0"))
+    old = Summary(
+        Record(Ref("summary/1.0"), interfaces={"test.summary": InterfaceData(version="1.0")})
+    )
     with pytest.raises(InvalidPackage, match="missing metadata"):
         _ = old.passed
     with pytest.raises(InvalidPackage, match="does not provide source-file"):
@@ -409,9 +414,9 @@ class Statistics(BaseModel, strict=True):
     counts: dict[str, int]
 
 
-class Report(Package):
-    schema_id = "test.statistics"
-    schema_version = "1.1"
+class Report(Interface):
+    id = "test.statistics"
+    version = "1.1"
     statistics = Metadata(Statistics)
 
 
@@ -461,11 +466,12 @@ class Check(StatsOwner):
 
 
 def test_model_metadata_validates_on_create_and_access() -> None:
-    bad: JSON = {"chapters": [{"page-count": "bad"}], "counts": {}}
+    bad: JsonValue = {"chapters": [{"page-count": "bad"}], "counts": {}}
     with pytest.raises(InvalidPackage, match=r"(?s)Report.*statistics.*chapters\.0\.page-count"):
         Report.create(statistics=bad)
     record = Record(
-        Ref("book/1.0"), {"statistics": bad}, schema_id="test.statistics", schema_version="1.0"
+        Ref("book/1.0"),
+        interfaces={"test.statistics": InterfaceData(version="1.0", metadata={"statistics": bad})},
     )
     report = Report(record)
     assert report.ref == record.ref
@@ -480,9 +486,9 @@ def test_model_metadata_requires_a_serializable_schema() -> None:
     class Details(BaseModel):
         value: object
 
-    class Result(Package):
-        schema_id = "test.result"
-        schema_version = "1.0"
+    class Result(Interface):
+        id = "test.result"
+        version = "1.0"
         details = Metadata(Details)
 
     with pytest.raises(InvalidPackage, match="Result metadata 'details'"):

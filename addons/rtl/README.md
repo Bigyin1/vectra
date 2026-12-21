@@ -15,9 +15,9 @@ commands and `vectra-rtl[slang]` for optional checks. The [quickstart](../../doc
    Import `RtlRecipe` from `vectra_rtl.recipes`, `RtlContext` from
    `vectra_rtl.context`. The
    [RTL API](../../docs/api/rtl.md) describes source generation and CLI registration.
-2. Republish RTL packages with the updated imports. The default `RtlPackage`
-   uses format `1.0`. It records the classification in `payload.rtl_kind`
-   and reserves `payload.rtl` for the fixed top. Keep compilation settings in `sources.yaml`. An old Conan recipe importing a removed module can fail
+2. Republish RTL packages with the updated imports. The default `RtlSources`
+   uses format `1.0`. It records the classification in its `rtl_kind` metadata field
+   and reserves `rtl` for the fixed top. Keep compilation settings in `sources.yaml`. An old Conan recipe importing a removed module can fail
    to load before its metadata is available.
 3. Refresh each consumer's `conan.lock` for the new RTL revision and
    rebuild downstream results against it.

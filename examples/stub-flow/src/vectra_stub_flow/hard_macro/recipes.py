@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import ClassVar
 
-from vectra_rtl import RtlPackage
+from vectra_rtl import RtlSources
 from vectra_rtl.context import RtlContext
 from vectra_rtl.recipes import RtlRecipe as BaseRtlRecipe
 
@@ -20,7 +20,7 @@ from ..rtl.packages import PhysicalModel
 
 @dataclass(frozen=True)
 class MacroViews:
-    rtl: RtlPackage
+    rtl: RtlSources
     pnr: PhysicalModel | None
 
 
@@ -46,7 +46,7 @@ class MacroContext(RtlContext):
         """Only fetch the views when a tool requests them."""
         return tuple(
             MacroViews(
-                self.dependencies.one(RtlPackage, name=Ref(macro.rtl).package_name),
+                self.dependencies.one(RtlSources, name=Ref(macro.rtl).package_name),
                 self.dev_inputs.one(PhysicalModel, name=Ref(macro.pnr).package_name)
                 if self.dev
                 else None,

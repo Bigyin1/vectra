@@ -62,7 +62,7 @@ changed artifacts if all exported metadata and binary options stay the same.
 ## Typed inputs
 
 Override `resolve_inputs()` on a flow recipe to return a sequence of
-`Input(ref, result, scope, *, pin=False)` from `vectra.api.recipes`. Expand domain objects
+`Input(ref, result, scope, *, pin=False, inherit_pins=False)` from `vectra.api.recipes`. Expand domain objects
 such as a macro with two views into individual requirements. Each package
 name can occur once. Keep the declarations ordered for predictable direct
 queries. Conan determines topological order.
@@ -70,7 +70,7 @@ queries. Conan determines topological order.
 ```python
 from vectra.api.recipes import Input, PackageRecipe
 from vectra.api.runtime import Package
-from vectra_rtl import RtlPackage
+from vectra_rtl import RtlSources
 from vectra_stub_flow.rtl.packages import PhysicalModel
 
 
@@ -80,7 +80,7 @@ class Design(PackageRecipe):
 
     @classmethod
     def resolve_inputs(cls):
-        yield Input("demo-cpu--rtl/1.0", RtlPackage, "runtime")
+        yield Input("demo-cpu--rtl/1.0", RtlSources, "runtime")
         yield Input("scripts/1.0", Package, "build")
         yield Input("demo-cpu--pnr/1.0", PhysicalModel, "dev", pin=True)
 ```
@@ -95,7 +95,7 @@ All three scopes use the same host graph and profile. A `build` input supplies d
 to the working recipe. Executable toolchains in Conan's build context
 (`tool_requires`) remain unsupported. `lock` includes runtime and build
 inputs. `lock --dev` adds the development inputs of the working root.
-Preparing a typed recipe checks the published format ID and major against
+Preparing a typed recipe checks the requested interface IDs and versions against
 each active input's [reader](runtime.md#consumer-defined-readers) before
 invoking the flow's validation hook. Pinned dev inputs also undergo this
 check in ordinary runs. See the
@@ -103,35 +103,33 @@ check in ordinary runs. See the
 
 ## Shared constraints
 
-Use `<component>--<stage>` to group related packages. Both parts can contain
-single hyphens, as in `demo-top--dft-rtl`. Use the separator once and supply
-both parts. Standalone names such as `techlib` and `sram-256x32` need no
-prefix. Each package has its own version and `conan.lock`.
+Each recipe owns a Conan name, version and lock. Choose constraints on
+each input independently.
 
-- **Record a choice** with `pin=True` on an input of any scope. The RTL
-  recipe above pins the CPU layout. Its ordinary lock resolves the layout
-  recipe. Only `dev=True` exposes that development input's files.
-- **Inherit pins** through direct `build` inputs with exactly the same
-  component prefix as the consumer. This happens even with `pin=False`.
-  Runtime, development, standalone and other components' inputs keep
-  their internal choices private.
+- `pin=True` fixes the selected dependency itself for later consumers.
+  A pinned dev input can constrain a release without exposing its files.
+- `inherit_pins=True` forwards pins published by a direct build input.
+  It is valid only for build inputs. Both switches default to false.
+
+Stub Flow sets the second switch for earlier stages of the same component.
+The core attaches no meaning to the separator in `component--stage`.
 
 For example, DFT forwards the CPU layout pin without fetching the layout.
 Synthesis requests the layout explicitly, so its choice must match.
 
 ```python
 # demo-top--dft-rtl/1.0
-dft_inputs = (Input("demo-top--rtl/1.0", RtlPackage, "build"),)
+dft_inputs = (Input("demo-top--rtl/1.0", RtlSources, "build", inherit_pins=True),)
 
 # demo-top--synth/2.0
 synthesis_inputs = (
-    Input("demo-top--dft-rtl/1.0", DftRtlPackage, "build"),
+    Input("demo-top--dft-rtl/1.0", DftRtlPackage, "build", inherit_pins=True),
     Input("demo-cpu--pnr/1.0", BackendResultPackage, "build"),
 )
 ```
 
-Vectra stores each pin with its recipe revision, package ID and optional
-format ID. A flow can check [required build inputs](runtime.md#validate-inputs)
+Vectra stores each pin with its recipe revision, package ID and
+published interface IDs. A flow can check [required build inputs](runtime.md#validate-inputs)
 without fetching inherited packages.
 Incompatible inherited pins or a
 different choice in the visible host graph, including transitive inputs,
@@ -155,7 +153,7 @@ through another input has a single entry with `direct: true`.
 pins:
   - ref: "demo-cpu--pnr/1.0#abc123"
     package_id: "c1d2"
-    schema_id: "stub.layout"
+    interfaces: [stub.layout, vectra.physical.layout, vectra.timing]
 build_inputs:
   - ref: "demo-top--synth/2.0#def456"
     package_id: "a1b2"
@@ -180,12 +178,12 @@ To declare build or development inputs, move all references into
 
 ```python
 from vectra.api.recipes import PackageRecipe
-from vectra.api.runtime import Artifact, Package
+from vectra.api.runtime import Artifact, Interface
 
 
-class VectorFiles(Package):
-    schema_id = "example.vectors"
-    schema_version = "1.0"
+class VectorFiles(Interface):
+    id = "example.vectors"
+    version = "1.0"
     smoke = Artifact("smoke.hex")
 
 
@@ -254,14 +252,14 @@ uses the recipe's `payload`. For a transformation, pass `execution.run()` to
 
 Use `vectra_rtl.recipes.RtlModelsRecipe` for a package that contributes
 models alongside other artifacts. Set `result` to the library's own
-`Package` subclass. With `track_sources = False`, publish model files under
+`Package` subclass with `rtl = RtlSources.bind()`. With `track_sources = False`, publish model files under
 `rtl/` or supply `rtl/sources.yaml`. For models in Git set `track_sources = True`
 and keep `sources.yaml` alongside the recipe. A technology library is
 [one example](../stub-flow.md).
 
 ## RtlRecipe
 
-Import `RtlRecipe` from `vectra_rtl.recipes`. It sets `result = RtlPackage`
+Import `RtlRecipe` from `vectra_rtl.recipes`. It sets `result = RtlSources`
 and `context_type = RtlContext`. Override either field independently.
 Set `transform` when a generator produces the RTL files.
 
@@ -274,7 +272,7 @@ For a working recipe or editable package, override
 `source_variables_hook(self, root)` to return variable names and string values
 for that package's `sources.yaml`. The hook receives the manifest directory.
 For a release, a consumer can define `source_variables_hook(root)` as a static
-method on its selected reader and pass `readers=(MyModels,)` to the RTL source query.
+method on the RTL interface selected in the consumer’s `Input`.
 Hook values take precedence over environment variables. Publication never
 copies the producer's hook or calls it to expand manifest variables.
 See [RTL inputs](rtl.md) and [source paths](../rtl/sources-yaml.md#paths-and-include-directories).

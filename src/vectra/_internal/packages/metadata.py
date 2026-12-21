@@ -16,26 +16,44 @@ if TYPE_CHECKING:
     from ...api.records import JSON
 
 
+class InterfaceData(BaseModel):
+    """One portable interface descriptor shared by publishers and consumers."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    version: str
+    artifacts: Mapping[str, str] = {}
+    metadata: Mapping[str, JsonValue] = {}
+    metadata_schema: Mapping[str, JsonValue] = {}
+
+
 class PackageMetadata(BaseModel):
     """The portable vectra section of conandata.yml, without local checkout paths."""
 
-    model_config = ConfigDict(frozen=True, allow_inf_nan=False)
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     payload: JsonValue
     files: tuple[str, ...] = ()
     external_files: Mapping[str, Path] = {}
-    schema_id: str | None = None
-    schema_version: str | None = None
+    interfaces: Mapping[str, InterfaceData] = {}
 
     def export(self) -> dict[str, JSON]:
         """Omit empty envelope fields. Nested schemas and the payload keep their defaults."""
-        data = self.model_dump(mode="json")
+        data = self.model_dump(mode="json", exclude_defaults=True)
         return {key: value for key, value in data.items() if key == "payload" or value}
 
     def validate_for(self, ref: Ref) -> None:
         """Check release identity and path invariants at both sides of the registry."""
-        if self.schema_version is not None or self.schema_id is not None:
-            result_schema(self.schema_version, ref)
-            result_schema_id(self.schema_id, ref)
+        self._validate_interfaces(ref)
+        self._validate_files()
+
+    def _validate_interfaces(self, ref: Ref) -> None:
+        names = set(self.files) | self.external_files.keys()
+        for key, interface in self.interfaces.items():
+            interface_id(key, ref)
+            interface_version(interface.version, ref)
+            if set(interface.artifacts.values()) - names:
+                raise InvalidPackage(f"Undeclared artifact in {key} for {ref}")
+
+    def _validate_files(self) -> None:
         for name in self.files:
             validate_artifact_name(name)
         if self.external_files.keys() & set(self.files):
@@ -46,27 +64,29 @@ class PackageMetadata(BaseModel):
                 raise InvalidPackage(f"External artifact {name!r} requires an absolute path")
 
 
-def result_schema_id(value: object, owner: object) -> str:
+def interface_id(value: object, owner: object) -> str:
     """Identify a data format independently of the Python reader or recipe."""
     if value is None:
         raise InvalidPackage(
-            f"Missing schema_id for {owner}. Declare it and publish a new release."
+            f"Missing interface ID for {owner}. Declare it and publish a new release."
         )
     if not isinstance(value, str) or not value or any(char.isspace() for char in value):
-        raise InvalidPackage(f"Invalid schema_id for {owner}: {value!r}")
+        raise InvalidPackage(f"Invalid interface ID for {owner}: {value!r}")
     return value
 
 
-def result_schema(value: object, owner: object) -> str:
+def interface_version(value: object, owner: object) -> str:
     """Require an explicit major.minor string, including the minor zero."""
     if value is None:
         raise InvalidPackage(
-            f"Missing schema_version for {owner}. Declare it and publish a new release."
+            f"Missing interface version for {owner}. Declare it and publish a new release."
         )
     if not isinstance(value, str) or not re.fullmatch(
         r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", value
     ):
-        raise InvalidPackage(f"Invalid schema_version for {owner}: {value!r}. Expected major.minor")
+        raise InvalidPackage(
+            f"Invalid interface version for {owner}: {value!r}. Expected major.minor"
+        )
     return value
 
 

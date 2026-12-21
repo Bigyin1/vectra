@@ -10,7 +10,13 @@ from vectra.api.runtime.dependencies import Dependencies
 
 from ..be.packages import BackendResultPackage
 from ..common.reports import input_summary
-from .packages import CompiledMemoryPackage, PhysicalFiles, TechnologyLibrary
+from .packages import (
+    CompiledMemoryPackage,
+    PhysicalFiles,
+    PhysicalLayout,
+    TechnologyLibrary,
+    TimingModels,
+)
 
 
 @dataclass(frozen=True)
@@ -56,3 +62,16 @@ class PhysicalInputs:
                 macro.ref, (view.macros[index].name for view in views)
             )
         return {"macros": macros}
+
+
+def libraries(inputs: Dependencies, *, corner: str | None = None) -> tuple[TimingModels, ...]:
+    """Collect direct timing inputs, optionally selecting a declared corner."""
+    models = inputs.all(TimingModels)
+    if corner is None:
+        return models
+    return tuple(model for model in models if model.corner == corner)
+
+
+def layouts(inputs: Dependencies) -> tuple[PhysicalLayout, ...]:
+    """Read physical abstracts independently of other interfaces."""
+    return inputs.all(PhysicalLayout)

@@ -45,11 +45,11 @@ def test_public_models_import_independently_of_conan(catalog: Catalog, tmp_path:
         assert str(offline) == "public.offline.rtl.default/v1"
         assert "conan" not in sys.modules
 
-        from vectra_rtl import RtlPackage, source_list
+        from vectra_rtl import RtlSources, source_list
 
         assert "networkx" not in sys.modules
         assert "pydantic" not in sys.modules
-        assert callable(source_list) and callable(RtlPackage.sources)
+        assert callable(source_list) and callable(RtlSources.sources)
         assert find_spec("vectra.api.graph") is None
         assert not hasattr(records, "InstalledRecord")
         assert "conan" not in sys.modules

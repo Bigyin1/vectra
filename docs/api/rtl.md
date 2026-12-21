@@ -4,7 +4,7 @@
 
 ## source_list
 
-`vectra_rtl.source_list(catalog, project, top=None, *, target=None, context=BuildContext(), exclude_macros=False, config=None, readers=())`
+`vectra_rtl.source_list(catalog, project, top=None, *, target=None, context=BuildContext(), exclude_macros=False, config=None)`
 prepares a `SourceList` for a tool. Pass a working RTL recipe with its
 `conan.lock` or a published `Ref`. The top overrides the suggested tops.
 An omitted target selects `default`. An undeclared standard target falls
@@ -37,11 +37,19 @@ It selects manifest cases without changing Conan package IDs.
 `RtlTarget` supplies the standard names `default`, `lint`, `synth`, `fpga`,
 `sim` and `verif`. A custom target is a string declared in the manifest.
 
-Use `readers=(MyModels,)` on `source_list()`, `ctx.sources()`,
-`RtlPackage.sources()` or `dependency_sources()` for query-specific defaults.
-This lets a tool supply [path variables](recipes.md#rtlrecipe) for published
-models. A flow can also pass the same tuple when registering `add_slang_command()`.
-A typed RTL input passed to `dependency_sources()` keeps its own reader.
+Use the RTL add-on directly from a tool context. Both calls reuse the
+existing resolution and file cache.
+
+```python
+from vectra_rtl import rtl
+
+simulation = rtl.sources(rtl_ctx, target="sim")
+design = synth_ctx.build_inputs["demo-cpu--rtl"]
+inputs = rtl.sources(synth_ctx, root=design, target="synth", exclude_macros=True)
+```
+
+For published model path variables, supply an RTL interface with a
+[consumer hook](recipes.md#rtlrecipe) in the recipe's direct `Input`.
 
 ## Select RTL dependencies
 
@@ -59,7 +67,7 @@ for package in rtl:
 
 This lists RTL inputs up to and including macro boundaries. The filters
 read the producer's `rtl_kind` and declared contents. A technology library
-can contribute packaged models without inheriting `RtlPackage`.
+can contribute packaged models without inheriting `RtlSources`.
 `is_macro_package` matches hard macros and compiled memories.
 
 For compilation use `ctx.sources(target="synth", exclude_macros=True)`.
@@ -125,10 +133,9 @@ Include directories, defines and Verilog libraries belong to the full input list
 
 See [compilation rules](../rtl/compilation.md) and [model handling](../rtl/variants.md).
 
-## RtlPackage
+## RtlSources
 
-`RtlPackage(record)` reads the `vectra.rtl` format. A specialized format such as
-`stub.memory` uses its own reader. RTL discovery uses `rtl_kind` across formats. `ref`, `rtl_kind`,
+`RtlSources(record)` reads the `vectra.rtl` format. A composite package can bind it alongside other interfaces. RTL discovery reads its `rtl_kind`. `ref`, `rtl_kind`,
 `files` and `source` describe the supplied record. Optional `metadata` is an
 `RtlMetadata` object whose `top` identifies a fixed logical design top.
 

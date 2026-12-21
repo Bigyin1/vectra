@@ -35,7 +35,7 @@ class PackageIdentity(BaseModel):
 
 
 class Pin(PackageIdentity):
-    schema_id: str | None = Field(default=None, pattern=r"^\S+$")
+    interfaces: tuple[str, ...] = ()
 
 
 class BuildInput(PackageIdentity):

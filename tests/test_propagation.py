@@ -52,7 +52,7 @@ def _publish_stages(catalog: Catalog, tmp_path: Path, cpu: Ref) -> None:
     assert catalog.prepare(recipe, dev=True).context.dev_inputs["cpu--pnr"].ref == cpu
     run.publish()
     for name, previous in [("soc--dft", "soc--rtl"), ("soc--synth", "soc--dft")]:
-        path = _recipe(tmp_path, name, f'"{previous}/1.0", Package, "build"')
+        path = _recipe(tmp_path, name, f'"{previous}/1.0", Package, "build", inherit_pins=True')
         catalog.prepare(locked_recipe(catalog, path)).publish()
 
 
@@ -73,7 +73,7 @@ def test_pnr_pin_survives_private_stages_without_exposing_files(
     pnr = _recipe(
         tmp_path,
         "soc--pnr",
-        '"soc--synth/1.0", Package, "build"',
+        '"soc--synth/1.0", Package, "build", inherit_pins=True',
         '"cpu--pnr/3.0", Package, "build"',
     )
     with pytest.raises(Conflict, match=r"soc--synth/1.0.*cpu--pnr/2.0.*soc--pnr/1.0.*cpu--pnr/3.0"):
@@ -112,7 +112,9 @@ def test_shared_rtl_conflicts_but_independent_layouts_can_coexist(
             f'"fpu--pnr/{version}", Package, "dev", pin=True',
         )
         env.catalog.prepare(locked_recipe(env.catalog, rtl)).publish()
-        path = _recipe(tmp_path, f"{name}--pnr", f'"{name}--rtl/1.0", Package, "build"')
+        path = _recipe(
+            tmp_path, f"{name}--pnr", f'"{name}--rtl/1.0", Package, "build", inherit_pins=True'
+        )
         env.catalog.prepare(locked_recipe(env.catalog, path)).publish()
     sim = _recipe(
         tmp_path, "sim", '"cpu--rtl/1.0", Package, "runtime"', '"gpu--rtl/1.0", Package, "runtime"'
@@ -178,7 +180,9 @@ def test_inherited_pin_checks_package_id_during_lock_and_prepare(
         fields='default_options = {"cells/*:tracks": "9"}',
     )
     catalog.prepare(locked_recipe(catalog, source)).publish()
-    layout = _recipe(tmp_path, "chip--route", '"chip--rtl/1.0", Package, "build"')
+    layout = _recipe(
+        tmp_path, "chip--route", '"chip--rtl/1.0", Package, "build", inherit_pins=True'
+    )
     catalog.prepare(locked_recipe(catalog, layout)).publish()
     chip = _recipe(
         tmp_path,
@@ -190,7 +194,7 @@ def test_inherited_pin_checks_package_id_during_lock_and_prepare(
     consumer = _recipe(
         tmp_path,
         "chip--consumer",
-        '"chip--route/1.0", Package, "build"',
+        '"chip--route/1.0", Package, "build", inherit_pins=True',
         '"cells/1.0", Package, "build"',
     )
     with pytest.raises(
@@ -219,8 +223,8 @@ def test_two_stages_disagree_on_recipe_revision(conan_server: LocalServer, tmp_p
     route = _recipe(
         tmp_path,
         "soc--route",
-        '"soc--synth/1.0", Package, "build"',
-        '"soc--scan/1.0", Package, "build"',
+        '"soc--synth/1.0", Package, "build", inherit_pins=True',
+        '"soc--scan/1.0", Package, "build", inherit_pins=True',
     )
     with pytest.raises(Conflict, match=r"soc--synth/1.0.*memory/1.0#.*soc--scan/1.0.*memory/1.0#"):
         create_lockfile(env.catalog._client, route)
@@ -234,6 +238,7 @@ def test_two_stages_disagree_on_recipe_revision(conan_server: LocalServer, tmp_p
         ("soc--rtl", "soc-extra--rtl", "build"),
         ("soc--rtl", "soc", "build"),
         ("design", "layout", "build"),
+        ("design--pnr", "design--rtl", "build"),
     ],
 )
 def test_other_inputs_do_not_inherit_their_internal_pins(
@@ -254,7 +259,7 @@ def test_other_inputs_do_not_inherit_their_internal_pins(
     path = _recipe(
         tmp_path,
         "soc--pnr",
-        f'"{consumer}/1.0", Package, "build"',
+        f'"{consumer}/1.0", Package, "build", inherit_pins=True',
         '"fpu--pnr/2.0", Package, "build"',
     )
     lock = create_lockfile(env.catalog._client, path)
@@ -274,7 +279,7 @@ def test_editable_input_still_checks_the_pinned_version(
     path = _recipe(
         tmp_path,
         "soc--pnr",
-        '"soc--synth/1.0", Package, "build"',
+        '"soc--synth/1.0", Package, "build", inherit_pins=True',
         '"cpu--pnr/1.0", Package, "build"',
     )
     monkeypatch.chdir(path.parent)
@@ -292,7 +297,10 @@ def test_inherited_pin_checks_transitive_host_choices(
     env.publish(env.package(Ref("bundle/1.0")), dependencies=(other.ref,))
     _publish_stages(env.catalog, tmp_path, cpu.ref)
     path = _recipe(
-        tmp_path, "soc--pnr", '"soc--synth/1.0", Package, "build"', '"bundle/1.0", Package, "build"'
+        tmp_path,
+        "soc--pnr",
+        '"soc--synth/1.0", Package, "build", inherit_pins=True',
+        '"bundle/1.0", Package, "build"',
     )
     with pytest.raises(Conflict, match=r"soc--synth/1.0.*cpu--pnr/2.0.*cpu--pnr/3.0"):
         create_lockfile(env.catalog._client, path)

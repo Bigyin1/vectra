@@ -17,7 +17,7 @@ from vectra.api.records import Record, Ref
 from vectra_rtl.recipes import RtlModelsRecipe
 
 from ...filters import is_macro_package, rtl_kind_of
-from ..metadata import is_rtl_model_package, read_rtl_metadata
+from ..metadata import is_rtl_model_package, rtl_metadata
 from ..model import (
     BuildContext,
     OmittedFileset,
@@ -83,7 +83,7 @@ def declared_sources(graph: Graph, record: Record, target: str | None) -> Compon
 
 
 def _published_top(record: Record) -> str | None:
-    configuration = read_rtl_metadata(record.payload)
+    configuration = rtl_metadata(record)
     if not is_macro_package(record):
         return None
     if configuration is None or configuration.top is None:
