@@ -145,8 +145,8 @@ flowchart LR
 One Conan package can supply several independently versioned interfaces.
 A memory package can supply RTL models for simulation, timing data for
 synthesis and layout files for physical design. All three share a single
-Conan selection. A tool can read one format or compose several in an
-[`Interface` class](docs/api/runtime.md#consumer-defined-readers). A generic
+Conan selection. A tool can read one format or compose several in a
+[`Package` subclass](docs/api/runtime.md#consumer-defined-readers). A generic
 `Package` gives access to the selected revision, files and available formats.
 
 The producer publishes file mappings and JSON data. Consumers supply the

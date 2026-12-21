@@ -21,7 +21,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import Ref
-from vectra.api.runtime import Context, Interface, Result
+from vectra.api.runtime import Context, Interface, Package, Result
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 
@@ -33,7 +33,7 @@ class TechnologyData(Interface):
     version = "2.1"
 
 
-class Technology(Interface):
+class Technology(Package):
     technology = TechnologyData.bind()
     rtl = RtlSources.bind()
 
@@ -494,14 +494,14 @@ class ConsumerModels(Interface):
         return {"MODEL_DIR": str(root)}
 
 
-class LibraryModels(Interface):
+class LibraryModels(Package):
     models = ConsumerModels.bind()
 
 
 @pytest.mark.conan_remote
 @pytest.mark.parametrize("reader", [ConsumerModels, LibraryModels])
 def test_rtl_uses_consumer_contract_by_id(
-    catalog: Catalog, tmp_path: Path, reader: type[Interface]
+    catalog: Catalog, tmp_path: Path, reader: type[Package]
 ) -> None:
     model = write_rtl_recipe(
         tmp_path / "model",

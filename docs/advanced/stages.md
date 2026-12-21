@@ -53,7 +53,7 @@ Accessing a required field absent in an older result fails at that point.
 An absent or incompatible schema fails when requesting the typed package.
 No alternate release is selected.
 
-A composite `Interface` has no ID or version of its own. Each entry under
+A composite `Package` has no ID or version of its own. Each entry under
 `vectra.interfaces` has its own version. Changing a composition in Python
 keeps the existing exports readable when their individual contracts match.
 

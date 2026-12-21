@@ -7,7 +7,7 @@ from dataclasses import replace
 from functools import cached_property, partial
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
-from typing import TYPE_CHECKING, Generic, TypeVar
+from typing import TYPE_CHECKING, Generic, TypeVar, cast
 
 from frozendict import deepfreeze, frozendict
 
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from ..._internal.publication import PackageInput
     from ..catalog import Catalog, Graph
     from ..recipes import PackageRecipe
+    from ..records import JSON
 
 C = TypeVar("C", bound=Context, covariant=True)
 
@@ -211,6 +212,7 @@ class Execution(Generic[C]):
         metadata: dict[str, object] = {}
         for name, contract in self._result._contracts.items():
             data = record.interfaces[contract.id]
+            contract._validate_metadata(cast("JSON", data.metadata), str(record.ref))
             metadata[name] = data.metadata
             for role, filename in data.artifacts.items():
                 key = self._result._role_keys[name][role]

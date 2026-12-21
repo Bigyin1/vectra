@@ -38,8 +38,11 @@ Iteration yields direct package names in the selected group. Indexing,
 `one()` and `all()` return readers immediately. Inspecting `ref`, `payload`,
 `package_id`, `options`, `is_editable`, `file_names` or `has_output()` does
 not fetch archives. Reading `files`, an artifact or a Git checkout loads
-the contents. `direct()` and `topological()` fetch their selection before
-returning unless you request `metadata_only=True`.
+the contents. All queries are lazy by default. A grouped query can fetch
+the selected packages together on first file access. Use `prefetch=True`
+on `direct()` or `topological()` for immediate batch loading, or
+`metadata_only=True` to prevent downloads even on access. The two flags
+are mutually exclusive.
 
 | Query | Meaning |
 | --- | --- |
@@ -47,6 +50,8 @@ returning unless you request `metadata_only=True`.
 | `deps.one(Netlist)` | Exactly one direct match. Missing or ambiguous inputs raise `InvalidPackage` |
 | `deps.one(Netlist, name="demo-cpu--synth")` | Require the name and a compatible result format |
 | `deps.all(Netlist)` | All direct matches, possibly an empty tuple |
+| `deps.group("design")` | Restrict direct roots to inputs declared with this local purpose |
+| `deps.graph()` | Inspect the selected runtime edges and dependency order |
 | `deps.direct()` | All immediate inputs in the group's iteration order |
 | `deps.direct(metadata_only=True)` | Inspect only immediate inputs without downloading their files |
 | `deps.topological()` | This group's direct inputs and their transitive dependencies, producers first |
@@ -73,8 +78,8 @@ With `metadata_only=True`, `package.files` is empty even after an earlier
 download. Reading the graph may still fetch Conan recipes. A flow's
 `validate_inputs()` can also request files during preparation.
 
-Only `topological()` follows runtime edges from the selected group and accepts
-`stop_at`. Shared inputs appear once per query, even if several paths reach
+Both `topological()` and `graph()` follow runtime edges from the selected roots
+and accept `stop_at`. Shared inputs appear once per query, even if several paths reach
 them. Stopping one path leaves other paths open. The root package itself
 is excluded. See
 [graph access for extensions](catalog.md#graph-access-for-extensions).
@@ -104,6 +109,32 @@ A `Package` from outside the graph must carry a package ID. Use its
 `ref` explicitly if you only have recipe metadata.
 Editable results have no published build history.
 
+### Query a group and its graph
+
+A working recipe can assign a local purpose to each direct input. For example,
+a DFT tool needs one design even when its memory and library inputs also
+publish RTL models.
+
+```python
+from vectra_rtl import RtlSources
+from vectra_rtl.filters import has_rtl_inputs, is_macro_package
+
+designs = ctx.build_inputs.group("design")
+design = designs.one(RtlSources)
+graph = designs.graph(select=has_rtl_inputs, stop_at=is_macro_package)
+for package in graph.topological():
+    print(package.ref, package.options, [child.ref for child in graph.dependencies(package)])
+```
+
+`graph.dependencies()` returns the selected direct roots. Passing a node
+from this graph returns its selected direct children. A filtered node
+does not create a shortcut edge to its children. A stop point has no
+outgoing edges, even if a different path reaches one of those children.
+
+An unknown group is empty. The group restricts where traversal starts.
+Descendants need no group assignment. Published recipes and subgraphs
+have no access to the working recipe's local group labels.
+
 ## Consumer-defined readers
 
 A `Package` represents one resolved Conan package. An `Interface` describes
@@ -112,7 +143,7 @@ format, or compose several interfaces on the same package with `bind()`.
 Both forms work as a recipe's `result`, an input type or a dependency query.
 
 ```python
-from vectra.api.runtime import Artifact, Interface, Metadata
+from vectra.api.runtime import Artifact, Interface, Metadata, Package
 
 
 class Timing(Interface):
@@ -128,7 +159,7 @@ class Layout(Interface):
     lef = Artifact()
 
 
-class PhysicalData(Interface):
+class PhysicalData(Package):
     timing = Timing.bind()
     layout = Layout.bind()
 
@@ -188,6 +219,11 @@ or fetching files. Calling `interface()` checks compatibility for
 the requested contracts. A tool can read timing from a package with an
 incompatible layout version. Asking for both raises `InvalidPackage`.
 The default policy accepts the same major. An extension can override it.
+For metadata required across all accepted versions, implement the class
+method `validate_metadata(cls, metadata)` and raise `InvalidPackage` on
+invalid values. Input preparation, `check_interface()`, reader construction
+and publication check these invariants without fetching files. Fields
+that an older compatible package can omit stay checked on access.
 
 ```python
 class MigratingTiming(Timing):
@@ -210,7 +246,7 @@ and source variable hook. If there is no explicit declaration, the standard
 A reader that accepts an older format must understand its fields.
 Vectra never imports the producer's classes or selects a different release.
 To migrate a composition that already uses `bind()`, change its base class
-from `Package` to `Interface`. Packages published with `vectra.interfaces`
+from `Interface` to `Package`. Packages published with `vectra.interfaces`
 remain readable with their existing locks. Older single-schema exports
 require republication and a lock refresh.
 
@@ -255,7 +291,7 @@ can use `from vectra_rtl import rtl` and call
 ## Validate inputs
 
 Override `validate_inputs()` to reject incompatible input combinations.
-Use `self.require_pinned_inputs(PnRResult, TechnologyLibrary)`
+Use `self.require_pinned_inputs(PnRResult, PhysicalLibrary)`
 to require direct build inputs for all inherited pins of those formats.
 The check uses the interface IDs recorded in each pin. A transitive package or a
 development input alone cannot satisfy it. The error lists all missing
@@ -426,7 +462,7 @@ record using `catalog.get(ref, with_sources=True)`.
 
 ## Result
 
-Calling `create(...)` on a concrete `Interface` returns a `Result`. For dynamic file lists, return
+Calling `create(...)` on an `Interface` or a composite `Package` returns a `Result`. For dynamic file lists, return
 `Result(outputs, metadata={}, external_outputs=frozenset())` directly.
 `outputs` maps roles or published names to paths. `external_outputs` selects
 absolute paths to retain on shared storage. Each interface records its own mapping from artifact roles to published names.

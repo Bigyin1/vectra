@@ -2,7 +2,7 @@
 
 from vectra_physical import TimingModels
 
-from vectra.api.runtime import Artifact, Interface
+from vectra.api.runtime import Artifact, Interface, Package
 
 
 class Abstract(Interface):
@@ -11,6 +11,6 @@ class Abstract(Interface):
     lef = Artifact()
 
 
-class PhysicalModel(Interface):
+class PhysicalModel(Package):
     timing = TimingModels.bind()
     physical = Abstract.bind()

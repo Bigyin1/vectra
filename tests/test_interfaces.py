@@ -29,7 +29,7 @@ class Layout(Interface):
     corner = Metadata(int)
 
 
-class Chip(Interface):
+class Chip(Package):
     timing = Timing.bind()
     layout = Layout.bind()
 
@@ -50,7 +50,7 @@ class ObsoleteLayout(Layout):
     version = "0.5"
 
 
-class Consumer(Interface):
+class Consumer(Package):
     libraries = ConsumerTiming.bind()
 
 
@@ -78,23 +78,18 @@ def test_inherited_composition_rejects_leaf_declarations(extra: dict[str, object
         type("Mixed", (Consumer,), extra)
 
 
-def test_generic_package_has_no_declaration_api() -> None:
-    assert not hasattr(Package, "create")
-    with pytest.raises(InvalidPackage, match="Declare fields"):
-        type("InvalidBinding", (Package,), {"item": Timing.bind()})
+def test_only_single_interfaces_can_be_bound() -> None:
+    assert not hasattr(Chip, "bind")
+    with pytest.raises(InvalidPackage, match="bindings on a Package"):
+        type("InvalidBinding", (Interface,), {"item": Timing.bind()})
 
 
 def test_contract_declarations(tmp_path: Path) -> None:
     with pytest.raises(InvalidPackage, match="Duplicate interface"):
 
-        class Invalid(Interface):
+        class Invalid(Package):
             first = Timing.bind()
             second = ConsumerTiming.bind()
-
-    with pytest.raises(InvalidPackage, match="nested interfaces"):
-
-        class Nested(Interface):
-            nested = Chip.bind()
 
     result = Chip.create(
         timing={"liberty": tmp_path / "a", "corner": "ss"},
@@ -113,6 +108,8 @@ def test_contract_declarations(tmp_path: Path) -> None:
         type("InvalidName", (Interface,), {"file": Layout.bind()})
     with pytest.raises(InvalidPackage, match="Declare id"):
         type("Old", (Package,), {"schema_id": "obsolete"})
+    with pytest.raises(InvalidPackage, match="non-empty input group"):
+        Input("cells/1.0", Timing, "runtime", group=" ")
     with pytest.raises(InvalidPackage, match="inherit_pins"):
         Input("cells/1.0", Timing, "runtime", inherit_pins=True)
 
@@ -123,16 +120,14 @@ class ExternalLayout(Interface):
     abstract = Artifact("shared", external=True)
 
 
-class MixedStorage(Interface):
+class MixedStorage(Package):
     layout = ExternalLayout.bind()
     timing = Timing.bind()
 
 
 @pytest.mark.conan_remote
 @pytest.mark.parametrize("reader", [Chip, MixedStorage])
-def test_interface_local_artifacts(
-    catalog: Catalog, tmp_path: Path, reader: type[Interface]
-) -> None:
+def test_interface_local_artifacts(catalog: Catalog, tmp_path: Path, reader: type[Package]) -> None:
     recipe = tmp_path / "conanfile.py"
     recipe.write_text(f"""from tests.test_interfaces import {reader.__name__}
 from vectra.api.recipes import PackageRecipe
@@ -301,8 +296,7 @@ class Recipe(PackageRecipe):
         full = assert_type(item.interface(FullConsumer), FullConsumer)
         assert full.libraries.corner == "ss"
         assert full.physical.corner == 3
-        with pytest.raises(InvalidPackage, match="bound interface"):
-            _ = full.published_version
+        assert not hasattr(full, "published_version")
         with pytest.raises(InvalidPackage, match=r"test\.layout"):
             deps.all(Unsupported)
         with pytest.raises(InvalidPackage, match=r"test\.layout"):

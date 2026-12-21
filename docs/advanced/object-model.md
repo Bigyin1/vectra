@@ -16,7 +16,7 @@ classDiagram
     Dependencies --> Package : materializes
     Package <|-- Interface
     Interface <|-- RtlSources
-    Interface <|-- PhysicalData
+    Package <|-- PhysicalData
     Interface <|-- TimingModels
     Interface <|-- PhysicalLayout
     PhysicalData o-- TimingModels : timing
@@ -26,7 +26,8 @@ classDiagram
 The recipe author chooses the inputs. The flow author supplies the result
 class, context and optional transformation. `Result` holds prepared
 outputs during a run. Consumers access published data through `Package`
-objects. `Interface` specializes that access for a data format or a composition.
+objects. Each `Interface` defines one versioned data format. A `Package` subclass
+binds the formats its consumer needs.
 For example, Stub Flow's `PhysicalData` requests both timing and layout from
 the same package. The RTL classes come from the optional extension.
 

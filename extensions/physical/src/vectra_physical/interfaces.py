@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from vectra.api.runtime import Artifact, Interface
+from vectra.api.runtime import Artifact, Interface, Package
 
 
 class PhysicalLayout(Interface):
@@ -27,7 +27,7 @@ class TimingModels(Interface):
         return value if isinstance(value, str) else None
 
 
-class PhysicalData(Interface):
+class PhysicalData(Package):
     timing = TimingModels.bind()
     physical = PhysicalLayout.bind()
 
