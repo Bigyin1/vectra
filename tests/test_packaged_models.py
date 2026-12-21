@@ -68,7 +68,7 @@ targets: {{default: {{filesets: [rtl]}}}}
     recipe = locked_recipe(catalog, path)
     external = {"rtl/stdcells.sv": shared / "stdcells.sv", "stdcells.gds": shared / "stdcells.gds"}
     result = Result({**recipe._declared_files(), **external}, external_outputs=frozenset(external))
-    return catalog.context(recipe, expected=Context).publish(result).ref
+    return catalog.prepare(recipe).publish(result).ref
 
 
 @pytest.mark.conan_remote
@@ -200,7 +200,7 @@ def test_technology_library_models_can_come_from_git(
     gds = write_files(tmp_path / "nfs", {"layout.gds": "layout"})["layout.gds"]
     locked_recipe(catalog, path)
     git_upstream(git_repository(checkout), tmp_path / "origin.git")
-    published = catalog.context(catalog.read_recipe(path), expected=Context).publish(
+    published = catalog.prepare(catalog.read_recipe(path)).publish(
         Result(
             {"timing.lib": directory / "timing.lib", "layout.gds": gds},
             external_outputs=frozenset({"layout.gds"}),
@@ -262,7 +262,7 @@ def test_design_pins_its_technology_library_from_its_lockfile(
     newer = publish(catalog, FIXTURE_RECIPE, library).ref
     assert original != newer
 
-    design = catalog.context(recipe, expected=Context).publish()
+    design = catalog.prepare(recipe).publish()
 
     rtl = RtlPackage(design)
     assert tuple(record.ref for record in rtl.dependencies(catalog, kind="models")) == (original,)
@@ -329,28 +329,28 @@ targets:
     defines: [MEMORY_SYNTH]
     tops: [memory]
 """)
-    ctx = catalog.context(locked_recipe(catalog, path), expected=Context)
+    execution = catalog.prepare(locked_recipe(catalog, path), expected=Context)
     files = {"rtl/memory.sv": model}
     other_manifest = tmp_path / "other.yaml"
     other_manifest.write_text("targets: {synth: {tops: [other]}}\n")
     with pytest.raises(
         InvalidPackage, match=r"Publication must use the declared rtl/sources\.yaml"
     ):
-        ctx.publish(
+        execution.publish(
             Result(
                 {**files, "rtl/sources.yaml": other_manifest},
                 external_outputs=frozenset(files),
             )
         )
     with pytest.raises(InvalidPackage, match=r"rtl/sources\.yaml must be included"):
-        ctx.publish(
+        execution.publish(
             Result(
                 {**files, "rtl/sources.yaml": manifest},
                 external_outputs=frozenset({*files, "rtl/sources.yaml"}),
             )
         )
 
-    published = ctx.publish(Result(files, external_outputs=frozenset(files)))
+    published = execution.publish(Result(files, external_outputs=frozenset(files)))
     assert files == {"rtl/memory.sv": model}
     assert set(published.file_names) == {"rtl/memory.sv", "rtl/sources.yaml"}
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
@@ -396,7 +396,7 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
             )
         },
     )
-    published = catalog.context(locked_recipe(catalog, path), expected=Context).publish()
+    published = catalog.prepare(locked_recipe(catalog, path)).publish()
     assert published.file_names == ("rtl/sources.yaml",)
     assert not published.has_source
 
@@ -455,7 +455,7 @@ class Models(RtlRecipe):
         "filesets: {rtl: {add: [cell.sv]}}\ntargets: {default: {filesets: [rtl]}}\n"
     )
     (tmp_path / "cell.sv").write_text("module cell_model; endmodule")
-    package = catalog.context(locked_recipe(catalog, path), expected=Context).publish()
+    package = catalog.prepare(locked_recipe(catalog, path)).publish()
     assert package.schema_version == "2.1"
     with pytest.raises(InvalidPackage, match=r"RtlPackage supports 1\.x"):
         RtlPackage(package)
@@ -471,7 +471,7 @@ class Models(RtlRecipe):
 def test_physical_only_library_contributes_no_models(catalog: Catalog, tmp_path: Path) -> None:
     library = _library_recipe(tmp_path / "lib", "    artifacts = {'cells.lef': 'cells.lef'}")
     (library.parent / "cells.lef").write_text("abstract")
-    catalog.context(locked_recipe(catalog, library), expected=Context).publish()
+    catalog.prepare(locked_recipe(catalog, library)).publish()
     root = tmp_path / "consumer"
     path = write_rtl_recipe(root, Ref("demo.test/1.0"), '    requires = ("demo.techlib/1.0",)\n')
     (root / "top.sv").write_text("module top; endmodule")
@@ -480,7 +480,7 @@ def test_physical_only_library_contributes_no_models(catalog: Catalog, tmp_path:
     )
     project = locked_recipe(catalog, path)
     assert source_list(catalog, project).files == (root / "top.sv",)
-    context = catalog.context(project)
+    context = catalog.prepare(project).context
     technology = context.dependencies.one(Technology)
     assert isinstance(technology, Technology)
     assert technology.file("cells.lef").read_text() == "abstract"
@@ -493,6 +493,6 @@ def test_declared_model_manifest_must_be_packaged(catalog: Catalog, tmp_path: Pa
     manifest = tmp_path / "rtl/sources.yaml"
     manifest.parent.mkdir()
     manifest.write_text("{}")
-    ctx = catalog.context(locked_recipe(catalog, path))
+    execution = catalog.prepare(locked_recipe(catalog, path))
     with pytest.raises(InvalidPackage, match=r"rtl/sources\.yaml must be included"):
-        ctx.publish()
+        execution.publish()

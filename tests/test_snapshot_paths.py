@@ -34,5 +34,5 @@ def test_publish_and_lockfile_stay_in_original_project_after_chdir(
     assert graph.records == ()
     assert recipe.lockfile == first / "conan.lock"
     assert not (second / "conan.lock").exists()
-    published = catalog.context(recipe).publish()
+    published = catalog.prepare(recipe).publish()
     assert published.files["result"].read_text() == "first artifact"

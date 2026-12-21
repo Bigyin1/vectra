@@ -106,9 +106,9 @@ Follow a request through these packages under `src/vectra`.
 - `api/recipes.py` defines the common package recipe.
   `_internal/publication` pins direct requirements and
   snapshots declared artifacts for export and upload.
-- `api/runtime/context.py` shares a dependency graph across tool calls and
-  publication. `api/package.py` defines `Package` and `Result`. `execution.py`
-  runs a transformation locally or in a temporary directory for publication.
+- `api/runtime/context.py` provides tool inputs. `dependencies.py` handles
+  queries on the shared graph. `execution.py` owns execution and publication.
+  `api/package.py` defines `Package` and `Result`.
 - `tools/cli.py` exports the reusable Typer commands. `tools/common` holds
   shared options and context managers. `tools/conan` handles locks, trees
   and workspaces.
@@ -169,7 +169,7 @@ from vectra.testing import environment
 def test_published_artifact(tmp_path: Path, recipe_path: Path) -> None:
     with environment(tmp_path) as env:
         recipe = env.catalog.read_recipe(recipe_path)
-        published = env.catalog.context(recipe, expected=Context).publish()
+        published = env.catalog.prepare(recipe, expected=Context).publish()
 
         downloaded = env.new_catalog().get(published.ref)
         assert downloaded.files["cpu.gds"].is_file()

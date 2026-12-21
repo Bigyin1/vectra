@@ -28,7 +28,7 @@ def rtl(catalog: Catalog, checkout: Path, git_origin: Path) -> Record:
     assert git_origin.is_dir()
     path = checkout / "conanfile.py"
     git_commit(checkout, {path.name: rtl_recipe(Ref("soc.cpu/1.0"))}, push=True)
-    return catalog.context(locked_recipe(catalog, path, commit=True), expected=Context).publish()
+    return catalog.prepare(locked_recipe(catalog, path, commit=True)).publish()
 
 
 def test_open_reuses_repository_recipe_and_preserves_work(
@@ -66,7 +66,7 @@ def test_open_keeps_declared_exact_version_in_editable_recipe(
     path = checkout / "conanfile.py"
     declaration = f"    requires = ({str(dependency)!r},)\n"
     git_commit(checkout, {path.name: rtl_recipe(Ref("soc.cpu/1.0"), declaration)}, push=True)
-    cpu = catalog.context(locked_recipe(catalog, path, commit=True), expected=Context).publish()
+    cpu = catalog.prepare(locked_recipe(catalog, path, commit=True)).publish()
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     workspace.open(cpu.ref)
     publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("shared.stdlib/1.3")))
@@ -148,8 +148,8 @@ def test_editable_artifact_paths_can_exist_only_after_local_build(
     path = checkout / "conanfile.py"
     declaration = "    artifacts = {'timing/cpu.lib': 'artifacts/timing/cpu.lib'}\n"
     git_commit(checkout, {path.name: rtl_recipe(ref, declaration)}, push=True)
-    ctx = catalog.context(locked_recipe(catalog, path, commit=True), expected=Context)
-    record = ctx.publish(Result({"timing/cpu.lib": artifact}))
+    execution = catalog.prepare(locked_recipe(catalog, path, commit=True), expected=Context)
+    record = execution.publish(Result({"timing/cpu.lib": artifact}))
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     source = workspace.open(record.ref)
     monkeypatch.chdir(workspace.path.parent)

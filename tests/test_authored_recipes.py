@@ -18,7 +18,7 @@ from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.records import Ref
-from vectra.api.runtime import Context, Result
+from vectra.api.runtime import Result
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -57,7 +57,7 @@ targets:
     assert isinstance(recipe, RtlRecipe)
     with patch.object(catalog._client, "run", wraps=catalog._client.run) as commands:
         assert source_list(catalog, recipe, target="synth").files == (project / "design.sv",)
-        record = catalog.context(recipe, expected=Context).publish()
+        record = catalog.prepare(recipe).publish()
     assert [
         call.args[4] for call in commands.call_args_list if call.args[:2] == ("graph", "info")
     ] == [str(project / "conanfile.py")]
@@ -109,7 +109,7 @@ def test_authored_package_can_declare_local_artifacts(catalog: Catalog, tmp_path
     output.parent.mkdir()
     output.write_text("module design; endmodule\n")
 
-    published = catalog.context(locked_recipe(catalog, path)).publish()
+    published = catalog.prepare(locked_recipe(catalog, path)).publish()
     assert published.payload == {"tool": "example"}
     assert not published.has_source
     packaged = catalog.get(published.ref)
@@ -126,7 +126,7 @@ class Resources(PackageRecipe):
     artifacts = {"unused": "missing"}
     payload = {"seed": 1}
 """)
-    ctx = catalog.context(locked_recipe(catalog, path))
+    execution = catalog.prepare(locked_recipe(catalog, path))
     vector = tmp_path / "smoke.hex"
     vector.write_text("ff")
     shared = tmp_path / "nfs" / "large.hex"
@@ -135,7 +135,7 @@ class Resources(PackageRecipe):
         {"seed": 42},
         external_outputs=frozenset({"large.hex"}),
     )
-    package = catalog.get(ctx.publish(result).ref)
+    package = catalog.get(execution.publish(result).ref)
     assert package.payload == {"seed": 42}
     assert package.files.keys() == {"smoke.hex", "large.hex"}
     assert package.files["smoke.hex"].read_text() == "ff"
@@ -189,9 +189,9 @@ class Design(PackageRecipe):
             catalog._client, "export_package", wraps=catalog._client.export_package
         ) as export,
     ):
-        context = catalog.context(recipe)
-        installed = context.dependencies[dependency.package_name]
-        release = context.publish()
+        execution = catalog.prepare(recipe)
+        installed = execution.context.dependencies[dependency.package_name]
+        release = execution.publish()
     assert sum(cmd[:2] == ("graph", "info") for cmd in trace.commands) == 1
     assert catalog.context(release.ref).dependencies["demo.support"].ref == first.ref
     assert installed.ref == first.ref
@@ -200,7 +200,7 @@ class Design(PackageRecipe):
     assert recipe.lockfile.read_bytes() == lock
 
     create_lockfile(catalog, recipe.lockfile.parent)
-    assert catalog.context(recipe).dependencies[dependency.package_name].ref == second.ref
+    assert catalog.prepare(recipe).context.dependencies[dependency.package_name].ref == second.ref
 
 
 @pytest.mark.conan_remote
@@ -225,7 +225,7 @@ class Scan(PackageRecipe):
     reader = env.new_catalog()
     recipe = reader.read_recipe(path)
     with trace_operations() as trace:
-        inputs = dict(reader.context(recipe).dependencies)
+        inputs = dict(reader.prepare(recipe).context.dependencies)
 
     assert inputs[netlist.ref.package_name].files["soc.v"].read_text() == "netlist"
     assert inputs[scripts.ref.package_name].files["scan.tcl"].read_text() == "script"
@@ -270,11 +270,11 @@ class Report(PackageRecipe):
     requires = "tools/1.0"
 """)
     recipe = locked_recipe(catalog, path)
-    ctx = catalog.context(recipe)
-    assert ctx.dependencies["tools"].ref == first.ref
+    execution = catalog.prepare(recipe)
+    assert execution.context.dependencies["tools"].ref == first.ref
     second = publish(catalog, FIXTURE_RECIPE, PackageInput(tools, {"generation": 2}))
     create_lockfile(catalog, tmp_path)
     with pytest.raises(Conflict, match=r"conan\.lock changed"):
-        ctx.publish()
-    release = catalog.context(recipe).publish()
+        execution.publish()
+    release = catalog.prepare(recipe).publish()
     assert catalog.context(release.ref).dependencies["tools"].ref == second.ref

@@ -13,8 +13,6 @@ import typer
 
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
-from vectra.api.records import Record
-from vectra.api.runtime.execution import run_recipe
 from vectra.tools.cli import (
     ConfigOption,
     LogFileOption,
@@ -65,10 +63,11 @@ class StageCommand:
                 raise InvalidPackage(
                     f"Expected stage {expected.context_type.command!r}, got {name!r}"
                 )
-            result = run_recipe(catalog, recipe, publish=publish)
-            if isinstance(result, Record):
-                typer.echo(json.dumps(result.to_dict()))
+            execution = catalog.prepare(recipe, expected=StubContext)
+            if publish:
+                typer.echo(json.dumps(execution.run_and_publish().to_dict()))
             else:
+                result = execution.run()
                 outputs = {key: str(path) for key, path in result.outputs.items()}
                 typer.echo(json.dumps({"stage": expected.context_type.command, "outputs": outputs}))
 
@@ -77,5 +76,5 @@ class StageCommand:
             if not isinstance(recipe, recipes):
                 name = getattr(recipe.context_type, "command", None)
                 raise InvalidPackage(f"Stage {name!r} is not available in this CLI")
-            context = catalog.context(recipe, expected=StubContext)
+            context = catalog.prepare(recipe, expected=StubContext).context
             typer.echo(json.dumps(context.describe_inputs()))

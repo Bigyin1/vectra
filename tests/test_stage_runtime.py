@@ -21,12 +21,10 @@ from vectra.api.runtime import (
     Package,
     Result,
 )
-from vectra.api.runtime.context import RecipeContext
-from vectra.api.runtime.execution import run_recipe
 from vectra.testing import LocalServer
 
 
-class DocumentContext(RecipeContext):
+class DocumentContext(Context):
     pass
 
 
@@ -48,7 +46,7 @@ def build_report(ctx: Context, directory: Path) -> Result:
     return Result(
         {
             ReportFile.SUMMARY: summary,
-            ReportFile.ARCHIVE: ctx.lockfile.parent / "nfs/result.txt",
+            ReportFile.ARCHIVE: ctx.recipe_dir / "nfs/result.txt",
         }
     )
 
@@ -75,7 +73,7 @@ class Recipe(Document):
     version = "1.0"
     artifacts = {"input.txt": "input.txt"}
 """)
-    release = env.catalog.context(
+    release = env.catalog.prepare(
         locked_recipe(env.catalog, source_recipe), expected=Context
     ).publish()
     private = _publish_tools(env, tmp_path)
@@ -91,13 +89,13 @@ class Recipe(ReportRecipe):
     assert isinstance(recipe, ReportRecipe)
     _check_stage_inputs(env.catalog, recipe, release, private)
 
-    local = run_recipe(env.catalog, recipe)
+    local = env.catalog.prepare(recipe).run()
     assert isinstance(local, Result)
     assert local.outputs[ReportFile.SUMMARY].is_relative_to(tmp_path / ".build")
     assert local.outputs[ReportFile.SUMMARY].read_text() == "DRAFT"
 
     with trace_operations() as trace:
-        published = run_recipe(env.new_catalog(), recipe, publish=True)
+        published = env.new_catalog().prepare(recipe).run_and_publish()
     # The report reads the source but never opens the private tools archive.
     assert trace.package_downloads == 1
     assert isinstance(published, Record)
@@ -122,10 +120,10 @@ def _check_stage_inputs(
         trace_operations() as trace,
         pytest.raises(InvalidPackage, match="Expected DocumentContext"),
     ):
-        catalog.context(recipe, expected=DocumentContext)
+        catalog.prepare(recipe, expected=DocumentContext)
     assert not trace.commands
-    context = catalog.context(recipe, expected=Context)
-    inputs = context.dependencies
+    ctx = catalog.prepare(recipe).context
+    inputs = ctx.dependencies
     assert inputs["tools"].ref == private.ref
     assert inputs["docs"].ref == release.ref
     assert "base" not in inputs
@@ -139,9 +137,9 @@ def _check_stage_inputs(
         inputs.one(IdentityPackage)
     with pytest.raises(InvalidPackage, match="exactly one Report"):
         inputs.one(Report)
-    assert inputs.is_ancestor(Ref("base/1.0"), private.ref)
-    assert not inputs.is_ancestor(private.ref, private.ref)
-    assert not inputs.is_ancestor(release.ref, private.ref)
+    assert ctx.is_ancestor(Ref("base/1.0"), private.ref)
+    assert not ctx.is_ancestor(private.ref, private.ref)
+    assert not ctx.is_ancestor(release.ref, private.ref)
 
 
 def _publish_tools(env: Sandbox, tmp_path: Path) -> Record:
@@ -152,7 +150,7 @@ class Base(Document):
     name = "base"
     version = "1.0"
 """)
-    env.catalog.context(locked_recipe(env.catalog, base), expected=Context).publish()
+    env.catalog.prepare(locked_recipe(env.catalog, base)).publish()
     tools = tmp_path / "tools/conanfile.py"
     tools.parent.mkdir()
     (tools.parent / "unused.txt").write_text("private")
@@ -164,7 +162,7 @@ class Recipe(Document):
     artifacts = {"unused.txt": "unused.txt"}
     requires = ("base/1.0",)
 """)
-    return env.catalog.context(locked_recipe(env.catalog, tools), expected=Context).publish()
+    return env.catalog.prepare(locked_recipe(env.catalog, tools)).publish()
 
 
 @pytest.mark.conan_remote
@@ -184,7 +182,8 @@ class Project(Document):
     requires = "base/1.0"
 """)
     recipe = locked_recipe(env.catalog, path)
-    ctx = env.catalog.context(recipe)
+    execution = env.catalog.prepare(recipe)
+    ctx = execution.context
     with trace_operations() as trace:
         assert set(ctx.upstream) == {"tools"}
         assert set(ctx.dependencies) == {"base"}
@@ -195,8 +194,8 @@ class Project(Document):
             ctx.upstream.one(IdentityPackage, name="base")
         assert [p.ref for p in ctx.upstream.topological()] == [base.ref, tools.ref]
         assert [p.ref for p in ctx.dependencies.topological()] == [base.ref]
-        assert ctx.upstream.is_ancestor(base.ref, tools.ref)
-        published = ctx.publish()
+        assert ctx.is_ancestor(base.ref, tools.ref)
+        published = execution.publish()
     assert sum(cmd[:2] == ("graph", "info") for cmd in trace.commands) == 1
     stored = env.new_catalog().context(published.ref)
     assert stored.upstream.one(IdentityPackage).ref == tools.ref
@@ -219,16 +218,16 @@ def test_upstream_package_has_one_role(declarations: dict[str, object]) -> None:
 def _check_changed_lock(env: Sandbox, recipe: PackageRecipe) -> None:
     def change_lock(ctx: Context, directory: Path) -> Result:
         outputs = build_report(ctx, directory)
-        ctx.lockfile.write_text("{}")
+        recipe.lockfile.write_text("{}")
         return outputs
 
-    ctx = env.catalog.context(recipe)
+    execution = env.catalog.prepare(recipe)
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(ReportRecipe, "transform", staticmethod(change_lock))
         with pytest.raises(Conflict, match="recipe changed"):
-            ctx.publish()
+            execution.publish()
         with pytest.raises(Conflict, match=r"conan\.lock changed"):
-            run_recipe(env.catalog, recipe, publish=True)
+            env.catalog.prepare(recipe).run_and_publish()
 
 
 @pytest.mark.parametrize(
@@ -327,7 +326,7 @@ class Recipe(TypedDocument):
     version = "1.0"
     artifacts = {"input.txt": "input.txt"}
 """)
-    published = catalog.context(locked_recipe(catalog, source_recipe), expected=Context).publish()
+    published = catalog.prepare(locked_recipe(catalog, source_recipe)).publish()
     assert published.schema_version == "1.3"
     path = tmp_path / "consumer/conanfile.py"
     path.parent.mkdir()
@@ -338,10 +337,10 @@ class Recipe(IdentityRecipe):
     version = "1.0"
     requires = ("document/1.0",)
 """)
-    context = catalog.context(locked_recipe(catalog, path))
+    context = catalog.prepare(locked_recipe(catalog, path)).context
     typed = assert_type(context.dependencies.one(SourcePackage), SourcePackage)
     assert typed.file("input.txt").read_text() == "draft"
-    assert context.graph.info(published.ref).schema_version == typed.published_schema_version
+    assert published.schema_version == typed.published_schema_version
 
 
 @pytest.mark.parametrize(
@@ -367,7 +366,7 @@ class Recipe(TypedDocument):
 """)
     recipe = locked_recipe(catalog, path)
     with pytest.raises(InvalidPackage, match=error):
-        run_recipe(catalog, recipe)
+        catalog.prepare(recipe).run()
 
 
 class GitDocument(SourcePackage):
@@ -411,7 +410,7 @@ class Recipe(GitRecipe):
     )
     git_upstream(project, tmp_path / "origin.git")
     recipe = locked_recipe(catalog, project / "conanfile.py", commit=True)
-    release = catalog.context(recipe).publish()
+    release = catalog.prepare(recipe).publish()
     path = tmp_path / "conanfile.py"
     path.write_text("""from tests.fixture_stages import IdentityRecipe
 class Consumer(IdentityRecipe):
@@ -419,7 +418,7 @@ class Consumer(IdentityRecipe):
     version = "2.1"
     requires = "scripts/1.0"
 """)
-    ctx = catalog.context(locked_recipe(catalog, path))
+    ctx = catalog.prepare(locked_recipe(catalog, path)).context
     dependency = ctx.dependencies.one(GitDocument)
     assert dependency.ref == release.ref
     assert dependency.sources is not None
@@ -443,7 +442,7 @@ class Recipe(GitRecipe):
             },
         )
         git_upstream(project, tmp_path / f"{name}.git")
-        catalog.context(locked_recipe(catalog, project / "conanfile.py", commit=True)).publish()
+        catalog.prepare(locked_recipe(catalog, project / "conanfile.py", commit=True)).publish()
 
     path = tmp_path / "conanfile.py"
     path.write_text("""from vectra.api.recipes import PackageRecipe
@@ -454,7 +453,7 @@ class Consumer(PackageRecipe):
 """)
     recipe = locked_recipe(catalog, path)
     for direct in (True, False):
-        ctx = catalog.context(recipe)
+        ctx = catalog.prepare(recipe).context
         deps = ctx.dependencies
         with trace_operations() as trace:
             packages = deps.all(GitDocument) if direct else deps.topological()
@@ -466,9 +465,9 @@ class Consumer(PackageRecipe):
                 assert (package.sources / "label").read_text() == package.ref.package_name
         assert trace.installs == 1
         with trace_operations() as repeat:
-            view = ctx.graph.for_package(deps["alpha"].ref)
+            view = ctx._graph.for_package(deps["alpha"].ref)
             (record,) = view.get(with_sources=True)
-            assert record is ctx.graph.artifact(deps["alpha"].ref)
+            assert record is ctx._graph.artifact(deps["alpha"].ref)
             assert record.source is not None
             with pytest.raises(InvalidPackage, match="Unknown reference"):
                 view.info(deps["beta"].ref)
@@ -491,7 +490,7 @@ class Resource(PackageRecipe):
     payload = {generation}
     dev_requires = ("never-propagated/1.0",)
 """)
-        return catalog.context(locked_recipe(catalog, path)).publish()
+        return catalog.prepare(locked_recipe(catalog, path)).publish()
 
     original = resource("blocks", "1.2")
     previous = resource("draft", "1.0")
@@ -505,25 +504,26 @@ class Consumer(PackageRecipe):
     dev_requires = ("drawings/3.0",)
 """)
     recipe = locked_recipe(catalog, path)
-    assert set(catalog.context(recipe).dependencies) == {"blocks"}
-    release = catalog.context(recipe).publish()
+    assert set(catalog.prepare(recipe).context.dependencies) == {"blocks"}
+    release = catalog.prepare(recipe).publish()
     with pytest.raises(CatalogError, match="drawings"):
-        _ = catalog.context(recipe, dev=True).dependencies
+        _ = catalog.prepare(recipe, dev=True).context.dependencies
     assert resource("blocks", "1.2", 2).ref != original.ref
     diagrams = resource("drawings", "3.0")
     create_lockfile(catalog._client, path, dev=True)
     with trace_operations() as trace:
-        dev = catalog.context(recipe, dev=True)
+        execution = catalog.prepare(recipe, dev=True)
+        dev = execution.context
         assert dev.upstream["draft"].ref == previous.ref
         assert set(dev.dependencies) == {"blocks", "drawings"}
         assert dev.dependencies["blocks"].ref == original.ref
         assert dev.dependencies["drawings"].ref == diagrams.ref
-        assert dev.dependencies.is_ancestor(original.ref, dev.ref)
+        assert dev.is_ancestor(original.ref, dev.ref)
         assert dev.dependencies["blocks"] is dev.dependencies["blocks"]
     assert sum(cmd[:2] == ("graph", "info") for cmd in trace.commands) == 1
     with pytest.raises(InvalidPackage, match="development context"):
-        dev.publish()
-    assert catalog.context(recipe).publish().ref == release.ref
+        execution.publish()
+    assert catalog.prepare(recipe).publish().ref == release.ref
     published = catalog.context(release.ref)
     assert set(published.dependencies) == {"blocks"}
     assert published.upstream["draft"].ref == previous.ref

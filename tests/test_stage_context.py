@@ -21,7 +21,6 @@ from vectra.api.runtime import (
     Package,
     Result,
 )
-from vectra.api.runtime.execution import run_recipe
 from vectra.api.workspace import Workspace
 
 
@@ -98,32 +97,32 @@ class Check(PackageRecipe):
 @pytest.mark.conan_remote
 def test_same_stage_api_for_both_roles(catalog: Catalog, tmp_path: Path) -> None:
     project = locked_recipe(catalog, _recipe(tmp_path, "project", _PROJECT))
-    ctx = catalog.context(project, expected=RenderContext, title="First edition")
+    execution = catalog.prepare(project, expected=RenderContext, title="First edition")
+    ctx = execution.context
     assert isinstance(project, PackageRecipe) and project.result is Document
-    assert ctx.recipe is project
+    assert_type(ctx, RenderContext)
     assert ctx.ref == Ref("book/1.0")
     assert not ctx.dependencies
     assert ctx.recipe_dir == tmp_path / "project"
     assert ctx.options == {"style": "bold"}
-    result = assert_type(ctx.run(), Result)
+    result = assert_type(execution.run(), Result)
     assert result.outputs["text"].read_text() == "First edition"
-    other = catalog.context(project, expected=RenderContext)
-    with pytest.raises(InvalidPackage, match="context that ran"):
+    other = catalog.prepare(project, expected=RenderContext)
+    with pytest.raises(InvalidPackage, match="execution that ran"):
         other.publish(result)
-    published = ctx.publish(result)
+    published = execution.publish(result)
     assert assert_type(Document(published).pages, int) == 1
     assert assert_type(Document(published).text, Path).read_text() == "First edition"
 
     recipe = locked_recipe(catalog, _recipe(tmp_path, "copy", _COPY))
-    copy = catalog.context(recipe, expected=RenderContext, title="Reprint")
-    assert copy.recipe is recipe
-    assert type(copy) is CopyContext
+    copy = catalog.prepare(recipe, expected=RenderContext, title="Reprint")
+    assert type(copy.context) is CopyContext
     assert recipe.result is Document
     assert type(recipe).transform is render
-    assert copy.ref == Ref("book-copy/1.0")
-    assert copy.options == {"color": "True"}
-    assert copy.dependencies.one(Document).file("text").read_text() == "First edition"
-    with pytest.raises(InvalidPackage, match="context that ran"):
+    assert copy.context.ref == Ref("book-copy/1.0")
+    assert copy.context.options == {"color": "True"}
+    assert copy.context.dependencies.one(Document).file("text").read_text() == "First edition"
+    with pytest.raises(InvalidPackage, match="execution that ran"):
         copy.publish(result)
     with pytest.raises(InvalidPackage, match="prepared result"):
         copy.publish()
@@ -134,26 +133,26 @@ def test_same_stage_api_for_both_roles(catalog: Catalog, tmp_path: Path) -> None
 @pytest.mark.conan_remote
 def test_recipe_publishes_only_validated_outputs(catalog: Catalog, tmp_path: Path) -> None:
     recipe = locked_recipe(catalog, _recipe(tmp_path, "project", _PROJECT))
-    ctx = catalog.context(recipe, expected=Context)
+    execution = catalog.prepare(recipe, expected=Context)
     with pytest.raises(InvalidPackage, match="prepared result"):
-        ctx.publish()
-    result = ctx.run()
+        execution.publish()
+    result = execution.run()
     with pytest.raises(InvalidPackage, match="Conflicting artifact paths"):
-        ctx.publish(
+        execution.publish(
             Result(
                 {"text": result.outputs["text"], "text/document.txt": result.outputs["text"]},
                 {"pages": 1},
             )
         )
     with pytest.raises(InvalidPackage, match="missing metadata"):
-        ctx.publish(Result(result.outputs))
+        execution.publish(Result(result.outputs))
     with pytest.raises(InvalidPackage, match="requires int"):
-        ctx.publish(Result(result.outputs, {"pages": True}))
-    record = assert_type(run_recipe(catalog, recipe, publish=True), Record)
+        execution.publish(Result(result.outputs, {"pages": True}))
+    record = assert_type(catalog.prepare(recipe).run_and_publish(), Record)
     assert Document(record).file("text").read_text() == "Draft"
     recipe.lockfile.write_text("{}")
     with pytest.raises(Conflict, match="changed during the run"):
-        ctx.publish(result)
+        execution.publish(result)
 
 
 def test_inherited_result_fields(tmp_path: Path) -> None:
@@ -190,12 +189,13 @@ def test_workspace_chain(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.M
     check.with_name("conan.lock").write_text(
         '{"version":"0.5","requires":["book-copy/1.0","book/1.0"]}'
     )
-    ctx = catalog.context(catalog.read_recipe(check), expected=Context)
+    execution = catalog.prepare(catalog.read_recipe(check), expected=Context)
+    ctx = execution.context
     assert ctx.ref == Ref("book-check/1.0")
     assert ctx.upstream.one(Document).file("text").read_text() == "second"
     assert not ctx.dependencies
     with pytest.raises(InvalidPackage, match="without recipe revisions"):
-        ctx.publish(Result({"text": check}, {"pages": 1}))
+        execution.publish(Result({"text": check}, {"pages": 1}))
 
 
 def test_checkout_root_in_workspace(tmp_path: Path) -> None:
@@ -212,7 +212,7 @@ def test_checkout_root_in_workspace(tmp_path: Path) -> None:
 @pytest.mark.conan_remote
 def test_declared_stage_outputs_need_no_transformation(catalog: Catalog, tmp_path: Path) -> None:
     project = locked_recipe(catalog, _recipe(tmp_path, "project", _PROJECT))
-    run_recipe(catalog, project, publish=True)
+    catalog.prepare(project).run_and_publish()
     path = _recipe(
         tmp_path,
         "copy",
@@ -223,7 +223,7 @@ def test_declared_stage_outputs_need_no_transformation(catalog: Catalog, tmp_pat
 """,
     )
     (path.parent / "source.txt").write_text("prepared")
-    copy = catalog.context(locked_recipe(catalog, path), expected=Context)
+    copy = catalog.prepare(locked_recipe(catalog, path), expected=Context)
     with pytest.raises(InvalidPackage, match="no transformation"):
         copy.run()
     release = Document(copy.publish())
@@ -238,7 +238,7 @@ class NamedFiles(Package):
 @pytest.mark.conan_remote
 def test_named_files_check_result_type(catalog: Catalog, tmp_path: Path) -> None:
     project = locked_recipe(catalog, _recipe(tmp_path, "project", _PROJECT))
-    run_recipe(catalog, project, publish=True)
+    catalog.prepare(project).run_and_publish()
     path = _recipe(
         tmp_path,
         "copy",
@@ -248,7 +248,7 @@ def test_named_files_check_result_type(catalog: Catalog, tmp_path: Path) -> None
 """,
     )
     recipe = locked_recipe(catalog, path)
-    copy = catalog.context(recipe, expected=RenderContext, title="Named files")
+    copy = catalog.prepare(recipe, expected=RenderContext, title="Named files")
     with pytest.raises(InvalidPackage, match="Expected NamedFiles"):
         copy.run()
     named = NamedFiles(copy.publish(Result({"text": path}, {"pages": 1})))
@@ -269,7 +269,7 @@ def test_named_files_check_result_type(catalog: Catalog, tmp_path: Path) -> None
     )
     invalid = locked_recipe(catalog, path)
     with pytest.raises(InvalidPackage, match=r"Rejected input book/1\.0"):
-        catalog.context(invalid)
+        catalog.prepare(invalid)
 
 
 def test_declarative_result_contract(tmp_path: Path) -> None:
@@ -341,17 +341,17 @@ class Check(StatsOwner):
     requires = ("book/1.0",)
 """,
     )
-    ctx = catalog.context(locked_recipe(catalog, path), expected=Context)
+    execution = catalog.prepare(locked_recipe(catalog, path), expected=Context)
     data = {"chapters": [{"page-count": 8}], "counts": {"words": 2000}}
     stats = Statistics.model_validate(data)
     result = Report.create(statistics=stats)
     assert result.metadata == {"statistics": data}
     assert Report.create(statistics=data).metadata == result.metadata
     with pytest.raises(InvalidPackage, match=r"(?s)book/1\.0.*statistics.*chapters\.0\.page-count"):
-        ctx.publish(Result({}, {"statistics": {"chapters": [{"page-count": 0}]}}))
-    ctx.publish(result)
-    reader = catalog.context(locked_recipe(catalog, consumer), expected=Context)
-    report = reader.dependencies.one(Report)
+        execution.publish(Result({}, {"statistics": {"chapters": [{"page-count": 0}]}}))
+    execution.publish(result)
+    reader = catalog.prepare(locked_recipe(catalog, consumer), expected=Context)
+    report = reader.context.dependencies.one(Report)
     restored = assert_type(report.statistics, Statistics)
     assert restored == stats
     restored.chapters.clear()
@@ -382,3 +382,52 @@ def test_model_metadata_requires_a_serializable_schema() -> None:
 
     with pytest.raises(InvalidPackage, match="Result metadata 'details'"):
         Result.create(details=Details(value=object()))
+
+
+@pytest.mark.conan_remote
+def test_execution_preserves_recipe_and_lock(catalog: Catalog, tmp_path: Path) -> None:
+    path = _recipe(tmp_path, "project", _PROJECT)
+    recipe = locked_recipe(catalog, path)
+    execution = catalog.prepare(recipe, expected=RenderContext, title="Snapshot")
+    output = execution.run()
+    path.write_text(_PROJECT.replace('"bold"}', '"plain"}'))
+    with pytest.raises(Conflict, match=r"conanfile\.py"):
+        execution.publish(output)
+    with pytest.raises(Conflict, match="conanfile"):
+        _ = execution.context.options
+    with pytest.raises(Conflict, match="conanfile"):
+        catalog.prepare(recipe)
+
+    path.write_text(_PROJECT)
+    recipe.lockfile.unlink()
+    with pytest.raises(Conflict, match=r"conan\.lock"):
+        execution.run(tmp_path / "output")
+    assert not (tmp_path / "output").exists()
+
+
+@pytest.mark.conan_remote
+def test_prepared_run_uses_project_settings(catalog: Catalog, tmp_path: Path) -> None:
+    declaration = (
+        _PROJECT
+        + """
+    def context_options(self):
+        return {"title": "Project title"}
+"""
+    )
+    recipe = locked_recipe(catalog, _recipe(tmp_path, "project", declaration))
+    assert catalog.prepare(recipe, expected=RenderContext).context.title == "Project title"
+    execution = catalog.prepare(recipe, expected=RenderContext, title="Explicit title")
+    published = execution.run_and_publish()
+    assert Document(published).text.read_text() == "Explicit title"
+    view = catalog.context(Ref("book/1.0"))
+    assert view.ref == published.ref
+    assert view.options == {"style": "bold"}
+    hidden = ("catalog", "graph", "recipe", "lockfile", "run", "publish", "run_and_publish")
+    for ctx in (view, execution.context):
+        assert all(not hasattr(ctx, name) for name in hidden)
+    with pytest.raises(InvalidPackage, match="no working recipe"):
+        _ = view.recipe_dir
+    with pytest.raises(InvalidPackage, match="development context"):
+        catalog.prepare(recipe, dev=True).run_and_publish()
+    with pytest.raises(InvalidPackage, match="boolean"):
+        catalog.prepare(recipe, **{"dev": "false"})  # type: ignore[call-overload]

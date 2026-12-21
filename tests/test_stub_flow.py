@@ -886,7 +886,7 @@ def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
     backend = import_module("vectra_stub_flow.be.packages")
     dft = import_module("vectra_stub_flow.dft.packages")
     route = backend.BackendResultPackage(reader.get(refs["pnr"]))
-    assert reader.context(refs["pnr"]).dependencies.is_ancestor(refs["rtl"], refs["pnr"])
+    assert reader.context(refs["pnr"]).is_ancestor(refs["rtl"], refs["pnr"])
     assert route.published_schema_version == backend.BackendResultPackage.schema_version
     assert route.routed_netlist.name == "routed.v"
     receipt = json.loads(route.gds.read_text())
@@ -928,7 +928,7 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
     }
     context = reader.context(soc["synth"])
     layouts = import_module("vectra_stub_flow.components.physical").PhysicalInputs(context).macros
-    assert context.dependencies.is_ancestor(cpu["rtl"], cpu["pnr"])
+    assert context.is_ancestor(cpu["rtl"], cpu["pnr"])
     assert isinstance(layouts[0], backend.BackendResultPackage)
     assert "demo-cpu-pnr" not in reader.context(soc["rtl"]).dependencies
     assert tuple(layout.ref for layout in layouts) == (cpu["pnr"], *sources.macros[1:])
@@ -1014,7 +1014,7 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
         locked_recipe(Catalog(home), recipe, commit=relative not in _SRAM_NAMES)
         _call(stub_clis["rtl"], home, "publish", recipe)
     catalog = sandbox.catalog
-    catalog.context(locked_recipe(catalog, projects / "backend-scripts/conanfile.py")).publish()
+    catalog.prepare(locked_recipe(catalog, projects / "backend-scripts/conanfile.py")).publish()
     cpu = _publish_route(stub_clis, conan_server, sandbox, "cpu")
     soc = _publish_route(stub_clis, conan_server, sandbox, "soc")
     tools_home = conan_server.configure(tmp_path / "rtl-tools")
@@ -1620,15 +1620,15 @@ class Generated(GeneratedRtlRecipe):
     recipe = locked_recipe(catalog, path)
     width = tmp_path / "width.txt"
     width.write_text("8")
-    ctx = catalog.context(recipe, expected=Context)
+    execution = catalog.prepare(recipe, expected=Context)
     with pytest.raises(InvalidPackage, match="prepared result"):
-        ctx.publish()
+        execution.publish()
     with pytest.raises(InvalidPackage, match=r"register\.sv"):
-        ctx.publish(Result({}))
-    result = ctx.run()
+        execution.publish(Result({}))
+    result = execution.run()
     assert isinstance(result, Result)
     width.write_text("invalid if run twice")
-    release = ctx.publish(result)
+    release = execution.publish(result)
     assert set(release.file_names) == {"rtl/sources.yaml", "rtl/register.sv"}
     (generated,) = source_list(catalog, release.ref, target="synth").files
     assert "logic [7:0] d" in generated.read_text()
@@ -1653,7 +1653,7 @@ class Input(PackageRecipe):
     result = {reader}
     artifacts = {{"{role}": "output"}}
 """)
-        catalog.context(locked_recipe(catalog, path)).publish()
+        catalog.prepare(locked_recipe(catalog, path)).publish()
 
     path = tmp_path / "conanfile.py"
     path.write_text("""from vectra_stub_flow import HardMacro
@@ -1665,7 +1665,7 @@ class Layout(HardMacro.PnRRecipe):
 """)
     recipe = locked_recipe(catalog, path)
     with pytest.raises(InvalidPackage, match=r"script/1\.0.*does not depend on logic/1\.0"):
-        catalog.context(recipe)
+        catalog.prepare(recipe)
 
 
 def test_development_rtl_stays_out_of_compilation(
@@ -1679,7 +1679,7 @@ def test_development_rtl_stays_out_of_compilation(
     (tools / "sources.yaml").write_text(manifest)
     (tools / "probe.sv").write_text("module probe; endmodule")
     git_upstream(git_repository(tools), tmp_path / "origin.git")
-    catalog.context(locked_recipe(catalog, path, commit=True)).publish()
+    catalog.prepare(locked_recipe(catalog, path, commit=True)).publish()
 
     design = tmp_path / "design"
     path = write_rtl_recipe(design, Ref("chip/1.0"), '    dev_requires = ("probe/1.0",)\n')
@@ -1695,6 +1695,6 @@ def test_development_rtl_stays_out_of_compilation(
         assert result.exit_code == 0, result.output
         assert ("probe/1.0" in result.stdout) == bool(flags)
 
-    ctx = catalog.context(catalog.read_recipe(path), expected=RtlContext, dev=True)
+    ctx = catalog.prepare(catalog.read_recipe(path), expected=RtlContext, dev=True).context
     assert ctx.dependencies.one(RtlPackage).ref.package_name == "probe"
     assert [file.name for file in ctx.sources(target="default").files] == ["chip.sv"]

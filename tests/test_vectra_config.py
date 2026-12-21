@@ -610,12 +610,14 @@ class Recipe(RtlRecipe):
     options = BuildContext(vendor="example")
     config = VectraConfig()
     with trace_operations() as trace:
-        context = catalog.context(recipe, expected=RtlContext, build_context=options, config=config)
+        context = catalog.prepare(
+            recipe, expected=RtlContext, build_context=options, config=config
+        ).context
         assert isinstance(context, CustomRtlContext)
-        assert context.recipe is recipe
+        assert context.recipe_dir == path.parent
         assert context.build_context is options
         assert context.config is config
-        assert isinstance(catalog.context(recipe), CustomRtlContext)
+        assert isinstance(catalog.prepare(recipe).context, CustomRtlContext)
         with pytest.raises(InvalidPackage, match="working recipe"):
-            catalog.context(Ref("cpu/1.0"), build_context=options)
+            catalog.context(recipe)
     assert not trace.commands

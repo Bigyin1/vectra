@@ -18,7 +18,6 @@ from tests.operation_trace import trace_operations
 from tests.rtl_helpers import set_options
 from vectra.api.catalog import Catalog
 from vectra.api.records import Ref
-from vectra.api.runtime import Context
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -63,7 +62,7 @@ def test_root_controls_package_order_for_all_components(
     expected = (
         sorted_files if enabled else (library / "leaf.sv", library / "width.sv", root / "top.sv")
     )
-    inputs = catalog.context(recipe, expected=RtlContext).sources("top", target=None)
+    inputs = catalog.prepare(recipe, expected=RtlContext).context.sources("top", target=None)
     assert inputs.files == expected
     assert inputs.soft_ip_files == expected[:-1]
     assert sort_packages(inputs).files == sorted_files
@@ -153,7 +152,7 @@ def test_root_controls_published_dependency_ordering(
     if checkout:
         git_repository(library)
         git_upstream(library, tmp_path / "library.git")
-    catalog.context(locked_recipe(catalog, path, commit=checkout), expected=Context).publish()
+    catalog.prepare(locked_recipe(catalog, path, commit=checkout)).publish()
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     root = tmp_path / "root"
     consumer = write_rtl_recipe(root, Ref("ip.top/1.0"), _LIB)

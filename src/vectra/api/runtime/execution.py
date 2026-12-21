@@ -1,54 +1,192 @@
-"""Run locally or publish validated outputs."""
+"""Run a working recipe and publish its outputs against the same inputs."""
 
 from __future__ import annotations
 
+import logging
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, Literal, overload
+from tempfile import TemporaryDirectory, mkdtemp
+from typing import TYPE_CHECKING, Generic, TypeVar
 
+from frozendict import deepfreeze, frozendict
+
+from ... import timed
 from ..._internal.conan.lockfile import validate_release_lockfile
-from ..errors import InvalidPackage
-from ..package import Result
-from ..recipes import PackageRecipe
+from ..._internal.publication.release import pin_dependencies, publish
+from ..errors import Conflict, InvalidPackage
+from ..package import Package, Result
 from ..records import Record
 from .context import Context
 
 if TYPE_CHECKING:
-    from ..catalog import Catalog
+    from ..._internal.publication import PackageInput
+    from ..catalog import Catalog, Graph
+    from ..recipes import PackageRecipe
+
+C = TypeVar("C", bound=Context, covariant=True)
 
 
-@overload
-def run_recipe(
-    catalog: Catalog, recipe: PackageRecipe, *, publish: Literal[False] = False
-) -> Result: ...
+_Snapshot = tuple[tuple[Path, bytes | None], ...]
 
 
-@overload
-def run_recipe(catalog: Catalog, recipe: PackageRecipe, *, publish: Literal[True]) -> Record: ...
+def _contents(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
 
 
-@overload
-def run_recipe(catalog: Catalog, recipe: PackageRecipe, *, publish: bool) -> Result | Record: ...
+def _check_files(files: _Snapshot) -> None:
+    for path, snapshot in files:
+        if _contents(path) != snapshot:
+            raise Conflict(
+                f"{path} changed during the run. Reload the recipe and prepare it again."
+            )
 
 
-def run_recipe(
-    catalog: Catalog,
-    recipe: PackageRecipe,
-    *,
-    publish: bool = False,
-) -> Result | Record:
-    """Run the same transformation locally or publish its result from a temporary directory."""
-    if publish:
-        validate_release_lockfile(recipe.lockfile)
-    context = catalog.context(recipe, expected=Context)
-    if not publish:
-        return context.run()
-    with TemporaryDirectory(prefix="vectra-run-") as temporary:
-        directory = Path(temporary)
-        result = context.run(directory)
-        if any(
-            result.outputs[key].resolve().is_relative_to(directory.resolve())
-            for key in result.external_outputs
+def _working_graph(catalog: Catalog, recipe: PackageRecipe, files: _Snapshot, dev: bool) -> Graph:
+    _check_files(files)
+    return recipe._resolve(catalog, dev=dev)
+
+
+class Execution(Generic[C]):
+    """Own the recipe, lock and transformation for a single prepared invocation."""
+
+    def __init__(
+        self,
+        catalog: Catalog,
+        recipe: PackageRecipe,
+        context_type: type[C],
+        *,
+        dev: bool,
+        **options: object,
+    ) -> None:
+        self._catalog = catalog
+        self._recipe = recipe
+        self._result = recipe.result
+        self._transform = type(recipe).transform
+        self._origin = object()
+        self._path = Path(recipe.recipe_folder) / "conanfile.py"
+        lock = recipe.lockfile
+        declaration = (self._path, recipe._recipe_bytes)
+        _check_files((declaration,))
+        self._files: _Snapshot = (declaration, (lock, _contents(lock)))
+        settings = {**recipe.context_options(), **options}
+        self._context = context_type(
+            ref=recipe._package_ref,
+            dev=dev,
+            _directory=self._path.parent,
+            _resolve=partial(_working_graph, catalog, recipe, self._files, dev),
+            **settings,
+        )
+        self._context.validate_inputs()
+
+    @property
+    def context(self) -> C:
+        """The same read-only inputs are passed to every tool and transformation."""
+        return self._context
+
+    def _check_recipe(self) -> None:
+        _check_files(self._files)
+        if (
+            self._recipe.result is not self._result
+            or self._recipe.context_type is not type(self.context)
+            or type(self._recipe).transform is not self._transform
         ):
-            raise InvalidPackage("External outputs must be stored outside the temporary directory")
-        return context.publish(result)
+            raise Conflict("The recipe changed during the run. Prepare the recipe again.")
+
+    def run(self, directory: Path | None = None) -> Result:
+        """Run once with these inputs and validate the prepared result."""
+        self._check_recipe()
+        if self._transform is None:
+            raise InvalidPackage(f"{self.context.ref} has no transformation")
+        if directory is None:
+            root = self.context.recipe_dir / ".build"
+            root.mkdir(parents=True, exist_ok=True)
+            directory = Path(mkdtemp(prefix=f"{self.context.ref.package_name}-", dir=root))
+        else:
+            directory.mkdir(parents=True, exist_ok=True)
+        with timed(
+            f"Running {self.context.ref} in {directory}", logger=logging.getLogger(__name__)
+        ):
+            result = self._transform(self.context, directory)
+        self._check_result(result)
+        self._result._validate_outputs(
+            str(self.context.ref), result.outputs, result.metadata, result.external_outputs
+        )
+        return replace(
+            result,
+            outputs=frozendict(result.outputs),
+            metadata=deepfreeze(dict(result.metadata)),
+            external_outputs=self._result._external_roles | result.external_outputs,
+            _origin=self._origin,
+        )
+
+    def _check_result(self, result: Result) -> None:
+        if not isinstance(result, Result):
+            raise InvalidPackage(
+                f"{self.context.ref} requires a Result, got {type(result).__name__}"
+            )
+        if result._origin is not None and result._origin is not self._origin:
+            raise InvalidPackage(
+                "Publish this result through the execution that ran the transformation"
+            )
+        reader = self._result
+        if result._package is not None and result._package is not reader:
+            raise InvalidPackage(f"Expected {reader.__name__}, got {result._package.__name__}")
+        if "outputs" in result.metadata:
+            raise InvalidPackage("Result metadata reserves the outputs key")
+
+    def run_and_publish(self) -> Record:
+        """Run in a temporary directory, publish once, then clean up local outputs."""
+        self._check_publishable()
+        with TemporaryDirectory(prefix="vectra-run-") as temporary:
+            directory = Path(temporary).resolve()
+            result = self.run(directory)
+            if any(
+                result.outputs[key].resolve().is_relative_to(directory)
+                for key in result.external_outputs
+            ):
+                raise InvalidPackage(
+                    "External outputs must be stored outside the temporary directory"
+                )
+            return self.publish(result)
+
+    def _check_publishable(self) -> None:
+        if self.context.dev:
+            raise InvalidPackage("Cannot publish from a development context")
+        self._check_recipe()
+        validate_release_lockfile(self._recipe.lockfile)
+
+    def publish(self, result: Result | None = None) -> Record:
+        """Publish prepared files against the original inputs without running any tool."""
+        self._check_publishable()
+        record = self._prepare_publication(result)
+        direct = self._recipe._references
+        dependencies = pin_dependencies(self.context._graph, direct) if direct else ()
+        _check_files(self._files)
+        return publish(
+            self._catalog,
+            self._path,
+            record,
+            dependencies=dependencies,
+            lockfile=self._recipe.lockfile,
+        )
+
+    def _prepare_publication(self, result: Result | None) -> PackageInput:
+        if result is None and self._transform is not None:
+            raise InvalidPackage(
+                f"{self.context.ref} requires a prepared result. Use execution.publish(result)"
+            )
+        if result is not None:
+            self._check_result(result)
+        record = self._recipe._publication_input(result)
+        if self._result is not Package:
+            self._result._validate_outputs(
+                str(self.context.ref), record.files, record.payload, record.external_names
+            )
+        if self._result._artifacts:
+            record.map_artifacts(generated=result is not None)
+        self._recipe._prepare_publication_files(record.files, record.external_names)
+        return record

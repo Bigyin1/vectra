@@ -29,7 +29,7 @@ log = logging.getLogger("vectra." + __name__)
 
 
 def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
-    catalog: Catalog,
+    catalog: Catalog | Graph,
     project: PackageRecipe | Ref,
     top: str | None,
     target: str | None,
@@ -37,11 +37,10 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     context: BuildContext,
     exclude_macros: bool,
     lockfile: Path | None = None,
-    graph: Graph | None = None,
 ) -> SourceList:
     """Resolve raw inputs once, before tool preparation or a full Slang check."""
     started = perf_counter()
-    graph = graph or catalog.resolve(project, lockfile=lockfile)
+    graph = catalog if isinstance(catalog, Graph) else catalog.resolve(project, lockfile=lockfile)
     recipe = None if isinstance(project, Ref) else project
     log.debug("RTL build context for %s: %s", graph.root_ref, dict(context))
     with section(log, "Resolve RTL components for %s", graph.root_ref):

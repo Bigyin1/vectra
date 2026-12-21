@@ -6,10 +6,12 @@ classDiagram
     PackageRecipe <|-- RtlRecipe
     PackageRecipe --> Context : context_type
     PackageRecipe --> Package : result
-    RecipeContext <|-- Context
+    Catalog --> Execution : prepare
+    Execution --> Context : tool inputs
+    Catalog --> Context : inspect release
     Context <|-- RtlContext
-    Context --> Result : runs transform
-    RecipeContext --> Dependencies : upstream and dependencies
+    Execution --> Result : runs transform
+    Context --> Dependencies : upstream and dependencies
     Dependencies --> Package : materializes
     Package <|-- RtlPackage
 ```

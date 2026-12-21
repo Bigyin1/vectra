@@ -27,7 +27,8 @@ remote name to select a registry. See [Conan profiles](../cli.md#selecting-conan
 | Call | Result |
 | --- | --- |
 | `read_recipe(path="conanfile.py")` | Loads a local `PackageRecipe` through Conan. Pass the file path. |
-| `context(recipe, *, expected=None, **options)` | Prepares a [tool context](runtime.md#open-a-tool-context) for a recipe or a published `Ref`. Options go to a working recipe's context constructor. |
+| `prepare(recipe, *, expected=None, dev=False, **options)` | Returns an [Execution](runtime.md#execution) for a working recipe. Access tool inputs through `execution.context`. |
+| `context(ref)` | Resolves a published `Ref` and returns its [input context](runtime.md#context). |
 | `resolve(project, *, lockfile=None)` | Returns a reusable `Graph`. A working recipe uses its own lockfile. A reference accepts a consumer lockfile. |
 | `info(ref)` | Returns a metadata-only `Record`. A version-only reference selects the latest available revision. |
 | `get(ref)` | Fetches package files. Accepts a `Ref`, a recipe reference string or a full binary reference string. |

@@ -93,7 +93,7 @@ targets:
     assert source_list(catalog, recipe, target="synth").tops == ("macro",)
     local = source_list(catalog, recipe, target="sim")
     assert local.tops == ("macro_tb",) and local.files == (macro / "tb.sv",)
-    published = catalog.context(recipe, expected=Context).publish()
+    published = catalog.prepare(recipe).publish()
     rtl = RtlPackage(catalog.info(published.ref))
     assert rtl.ref == published.ref and rtl.source is None
     assert rtl.rtl_kind == "hard-macro"
@@ -178,7 +178,7 @@ targets:
     )
     for project in (macro, soft):
         git_upstream(project, tmp_path / f"{project.name}.git")
-        catalog.context(
+        catalog.prepare(
             locked_recipe(catalog, project / "conanfile.py", commit=True), expected=Context
         ).publish()
 

@@ -57,22 +57,46 @@ and supply their own Conan coordinates and requirements.
 Conan uses `recipe.context` for its host or build context. Set `context_type`
 to customize the Vectra context. See [a complete transformation](../advanced/stages.md).
 
-Use [Context.publish](runtime.md#context) for both standalone
+Override `context_options()` to pass project settings to a typed context.
+A transformation can then read `ctx.output_name` directly.
+
+```python
+from dataclasses import dataclass
+from vectra.api.runtime import Context
+
+
+@dataclass(frozen=True, kw_only=True)
+class LayoutContext(Context):
+    output_name: str
+
+
+class LayoutRecipe(PackageRecipe):
+    context_type = LayoutContext
+    output_name = "layout"
+
+    def context_options(self) -> dict[str, object]:
+        return {"output_name": self.output_name}
+```
+
+Explicit keyword arguments to `catalog.prepare()` override recipe defaults.
+These fields are separate from the Conan options exposed by `ctx.options`.
+
+Use [Execution.publish](runtime.md#execution) for both standalone
 resources and stages. Publish the recipe's declared files with
-`catalog.context(recipe).publish()`. To supply prepared files, pass a
-`Result` to the same context that resolved the inputs.
+`catalog.prepare(recipe).publish()`. To supply prepared files, pass a
+`Result` to the same execution that resolved the inputs.
 
 ```python
 from vectra.api.runtime import Result
 
-ctx = catalog.context(recipe)
-release = ctx.publish(Result({"smoke.hex": path}, {"seed": 42}))
+execution = catalog.prepare(recipe)
+release = execution.publish(Result({"smoke.hex": path}, {"seed": 42}))
 ```
 
 A supplied result replaces the declared file list. Its `external_outputs`
 names must refer to absolute paths on shared storage. Empty result metadata
-uses the recipe's `payload`. For a transformation, pass `ctx.run()` to
-`ctx.publish` or use [run_recipe](runtime.md#run_recipe).
+uses the recipe's `payload`. For a transformation, pass `execution.run()` to
+`execution.publish` or call `execution.run_and_publish()`.
 
 ## RtlModelsRecipe
 

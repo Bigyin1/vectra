@@ -32,6 +32,6 @@ back to its producers. The default SoC recipes request `demo-cpu-pnr/1.0`.
 Publishing another PnR version leaves those declarations unchanged.
 
 The flow checks that a supplied scan script depends on the selected
-synthesis package. It uses `ctx.upstream.is_ancestor` to check this
+synthesis package. It uses `ctx.is_ancestor` to check this
 relationship in Conan's graph. The flow also decides which physical files
 to read. Simulation uses just the RTL inputs.

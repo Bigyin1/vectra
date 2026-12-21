@@ -24,14 +24,15 @@ from vectra_stub_flow.be.packages import NetlistPackage
 
 catalog = Catalog()
 recipe = catalog.read_recipe("backend/pnr/conanfile.py")
-ctx = catalog.context(recipe)
+execution = catalog.prepare(recipe)
+ctx = execution.context
 netlist = ctx.upstream.one(NetlistPackage)
 print(netlist.netlist)
 ```
 
-The same context can run the transformation with `result = ctx.run()`.
-Inspect the local files in `result.outputs` or publish with `ctx.publish(result)`.
-For recipes with declared files and no transformation use `ctx.publish()`.
+Pass `ctx` to tools. Run the transformation with `result = execution.run()`.
+Inspect the local files in `result.outputs` or publish with `execution.publish(result)`.
+For recipes with declared files and no transformation use `execution.publish()`.
 
 ## Choose what to publish
 
@@ -39,9 +40,9 @@ Run `lock` next to each recipe before publishing it. Publish dependencies
 before consumers. Conan resolves the graph from the lock. Vectra exports
 the resolved direct recipe revisions and validates the result schema.
 The consumer author decides which packages are compatible. Use
-[validate_inputs](api/runtime.md#context) to reject an invalid combination
+[validate_inputs](api/runtime.md#validate-inputs) to reject an invalid combination
 before invoking a tool.
 
 For a tool that needs extra inputs, declare `dev_requires` and run `lock --dev`.
-Open `catalog.context(recipe, dev=True)`. Publication requires an ordinary
-context and excludes development requirements.
+Open `catalog.prepare(recipe, dev=True)`. Publication requires an ordinary
+execution and excludes development requirements.

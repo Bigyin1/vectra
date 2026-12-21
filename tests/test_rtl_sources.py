@@ -22,7 +22,6 @@ from vectra.api.catalog import Catalog
 from vectra.api.config import VectraConfig
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
-from vectra.api.runtime import Context
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
@@ -1880,12 +1879,12 @@ targets: {verif: {filesets: [models]}}
     context = rtl.BuildContext(eda_vendor="custom")
     local = rtl.source_list(publisher, recipe, target="verif", context=context)
     assert [file.name for file in local.files] == ["7t.sv", "custom.sv"]
-    first = publisher.context(recipe, expected=Context).publish()
+    first = publisher.prepare(recipe).publish()
 
     profile.write_text(initial_profile + "\n[options]\nip.cells/*:tracks=9\n")
     local = rtl.source_list(publisher, recipe, target="verif", context=context)
     assert [file.name for file in local.files] == ["9t.sv", "custom.sv"]
-    second = publisher.context(recipe, expected=Context).publish()
+    second = publisher.prepare(recipe).publish()
     assert second.ref == first.ref
     assert first.binary_ref is not None
     assert second.binary_ref is not None and second.binary_ref != first.binary_ref

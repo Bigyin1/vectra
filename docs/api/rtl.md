@@ -34,6 +34,8 @@ It selects manifest cases without changing Conan package IDs.
 
 ## Simulation
 
+Prepare a working RTL context with
+`ctx = catalog.prepare(recipe, expected=RtlContext).context`.
 Use `ctx.sources(target="sim")` or `source_list(catalog, recipe, target="sim")`.
 Both return one shared list of files and the tuple of local tops selected by
 the target. See [testbench discovery](../rtl/sources-yaml.md#testbench-discovery).

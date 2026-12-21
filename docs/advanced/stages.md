@@ -34,7 +34,7 @@ class Recipe(PackageRecipe):
 Put the class and transformation in an installed flow module when sharing
 them across recipes. Consumers can retrieve `ctx.dependencies.one(Inventory).report`.
 For pre-existing files omit `transform`, declare `artifacts` keyed by role and publish
-directly through the context.
+with `catalog.prepare(recipe).publish()`.
 
 ## Version a result
 

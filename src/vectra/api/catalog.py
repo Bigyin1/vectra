@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, TypeVar, overload
+from typing import TypeVar, overload
 
 from .._internal.conan import registry, workspace
 from .._internal.conan.client import ConanClient
@@ -13,12 +13,9 @@ from .._internal.packages.references import binary_recipe
 from .errors import InvalidPackage, NotFound
 from .recipes import PackageRecipe
 from .records import Record, Ref
+from .runtime import Context, Execution
 
-if TYPE_CHECKING:
-    from .runtime import Context
-    from .runtime.context import RecipeContext
-
-ContextT = TypeVar("ContextT", bound="RecipeContext")
+ContextT = TypeVar("ContextT", bound=Context)
 
 
 class Catalog:
@@ -70,53 +67,60 @@ class Catalog:
         file = Path(path).expanduser().resolve()
         if file.name != "conanfile.py":
             raise InvalidPackage("A Vectra recipe must be named conanfile.py")
+        try:
+            contents = file.read_bytes()
+        except OSError as error:
+            raise InvalidPackage(f"Could not inspect Conan recipe {file}: {error}") from error
         recipe = self._client.inspect_recipe(file)
         if not isinstance(recipe, PackageRecipe):
             raise InvalidPackage(f"{file} must inherit from PackageRecipe")
+        recipe._recipe_bytes = contents
         return recipe
 
     @overload
-    def context(
+    def prepare(
         self,
-        recipe: PackageRecipe | Ref,
+        recipe: PackageRecipe,
         *,
         expected: type[ContextT],
+        dev: bool = False,
         **options: object,
-    ) -> ContextT: ...
+    ) -> Execution[ContextT]: ...
 
     @overload
-    def context(
-        self, recipe: PackageRecipe, *, expected: None = None, **options: object
-    ) -> Context: ...
-
-    @overload
-    def context(
+    def prepare(
         self,
-        recipe: PackageRecipe | Ref,
+        recipe: PackageRecipe,
         *,
         expected: None = None,
+        dev: bool = False,
         **options: object,
-    ) -> RecipeContext: ...
+    ) -> Execution[Context]: ...
 
-    def context(
+    def prepare(
         self,
-        recipe: PackageRecipe | Ref,
+        recipe: PackageRecipe,
         *,
-        expected: type[RecipeContext] | None = None,
+        expected: type[Context] | None = None,
+        dev: bool = False,
         **options: object,
-    ) -> RecipeContext:
-        """Open one tool invocation, optionally checking the flow's context type."""
-        from .runtime.context import RecipeContext
+    ) -> Execution[Context]:
+        """Prepare a working recipe without running its transformation."""
+        if not isinstance(recipe, PackageRecipe) or not hasattr(recipe, "_recipe_bytes"):
+            raise InvalidPackage("Expected a working recipe from read_recipe()")
+        if not isinstance(dev, bool):
+            raise InvalidPackage("dev must be a boolean")
+        cls = recipe.context_type
+        if expected is not None and not issubclass(cls, expected):
+            raise InvalidPackage(f"Expected {expected.__name__}, got {cls.__name__}")
+        return Execution(self, recipe, cls, dev=dev, **options)
 
-        if isinstance(recipe, PackageRecipe):
-            _check_context(recipe.context_type, expected)
-            return recipe.context_type._from_recipe(self, recipe, **options)
-        if isinstance(recipe, Ref):
-            if options:
-                raise InvalidPackage("Context options require a working recipe")
-            _check_context(RecipeContext, expected)
-            return RecipeContext(catalog=self, ref=recipe)
-        raise InvalidPackage("Expected a package recipe or reference")
+    def context(self, ref: Ref) -> Context:
+        """Inspect the inputs of a selected release without creating a working execution."""
+        if not isinstance(ref, Ref):
+            raise InvalidPackage("Expected a published Ref. Use prepare() for a working recipe")
+        graph = self.resolve(ref)
+        return Context(ref=graph.root_ref, _resolve=lambda: graph)
 
     def resolve(self, project: PackageRecipe | Ref, *, lockfile: Path | None = None) -> Graph:
         """Resolve a local recipe or a reference once for a set of tool queries."""
@@ -126,11 +130,6 @@ class Catalog:
         if lockfile is not None:
             raise InvalidPackage("A working recipe uses its own lockfile")
         return project._resolve(self)
-
-
-def _check_context(cls: type[RecipeContext], expected: type[RecipeContext] | None) -> None:
-    if expected is not None and not issubclass(cls, expected):
-        raise InvalidPackage(f"Expected {expected.__name__}, got {cls.__name__}")
 
 
 __all__ = ["Catalog", "Graph"]

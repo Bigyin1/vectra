@@ -25,6 +25,7 @@ __all__ = ["PackageRecipe"]
 class PackageRecipe(ConanHooks):
     """Standalone resources and common operations for all Vectra recipes."""
 
+    _recipe_bytes: bytes
     external_names: ClassVar[frozenset[str]] = frozenset()
     upstream: ClassVar[str | tuple[str, ...]] = ()
     _upstream_names: ClassVar[tuple[str, ...]] = ()
@@ -83,6 +84,10 @@ class PackageRecipe(ConanHooks):
     def _declared_files(self) -> dict[str, Path]:
         directory = Path(self.recipe_folder)
         return {name: directory / path for name, path in self._artifact_paths().items()}
+
+    def context_options(self) -> Mapping[str, object]:
+        """Project recipe settings into fields of the flow's context."""
+        return {}
 
     def _publication_input(self, result: Result | None = None) -> PackageInput:
         """Collect declared or generated files without executing a transformation."""

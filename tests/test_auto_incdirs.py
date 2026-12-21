@@ -287,7 +287,7 @@ def test_discovery_from_a_published_checkout(catalog: Catalog, tmp_path: Path) -
         },
     )
     git_upstream(root, tmp_path / "library.git")
-    record = catalog.context(
+    record = catalog.prepare(
         locked_recipe(catalog, root / "conanfile.py", commit=True), expected=Context
     ).publish()
     inputs = RtlPackage(catalog.info(record.ref)).sources(catalog)

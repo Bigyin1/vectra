@@ -10,18 +10,29 @@ from vectra_stub_flow.be.packages import NetlistPackage
 
 catalog = Catalog()
 recipe = catalog.read_recipe("backend/pnr/conanfile.py")
-ctx = catalog.context(recipe)
+execution = catalog.prepare(recipe)
+ctx = execution.context
 netlist = ctx.upstream.one(NetlistPackage)
 print(netlist.ref, netlist.netlist)
 ```
 
-Pass `expected=MyContext` to require a specific context class. A working
-recipe accepts context options such as `dev=True`. A published `Ref`
-opens a read-only context for inspecting the release's dependencies.
+Pass `expected=PnRContext` to check the flow's context type and get an
+`Execution[PnRContext]`. Preparation calls `validate_inputs()` once. It
+resolves the working graph on first use, including during validation when
+a hook reads dependencies.
 
-## RecipeContext
+To inspect a release, use `catalog.context(Ref("demo-cpu-pnr/1.0"))`.
+This resolves the reference and returns a base `Context` for the selected
+revision. It has no working directory. Reading `recipe_dir` on a release
+raises `InvalidPackage`.
 
-Working and published contexts expose `catalog`, `ref` and a shared `graph`.
+## Context
+
+Pass `execution.context` to development tools. The transformation receives
+that same object. It exposes `ref`, `options` (resolved Conan options),
+`dev` and, for working recipes, `recipe_dir`. The recipe selects a context
+subclass through `context_type`.
+
 Use `ctx.upstream` for earlier stage results and `ctx.dependencies` for
 `requires` plus enabled `dev_requires`. Both support the queries below.
 Iteration yields direct package names in the selected group. Reading a
@@ -34,11 +45,12 @@ package materializes and caches its contents.
 | `deps.one(NetlistPackage, name="demo-cpu-synth")` | Require both the name and the exact result class |
 | `deps.all(NetlistPackage)` | All direct matches, possibly an empty tuple |
 | `deps.topological()` | This group's direct inputs and their transitive dependencies, producers first |
-| `deps.is_ancestor(netlist.ref, scan.ref)` | Whether the scan recipe depends on that netlist, directly or transitively |
+| `ctx.is_ancestor(netlist, scan)` | Whether the scan recipe depends on that netlist, directly or transitively |
 
 Set `deps` to either group. A shared transitive dependency can appear
-in both topological traversals. `is_ancestor` always checks the whole graph.
-Use `ctx.graph.dependencies()` to inspect all direct records together.
+in both topological traversals. `ctx.is_ancestor` accepts packages or
+references and checks the whole graph. For low-level graph inspection
+outside a tool, see [Catalog.resolve](catalog.md#catalog).
 
 Type queries match the recipe's exact `result` class. The default is `Package`.
 Both `all()` and `topological()` batch missing Git checkouts into one Conan
@@ -52,11 +64,9 @@ See [RTL inputs](rtl.md) for target and top selection. A downstream tool
 can prepare inputs with `dependency_sources(ctx, rtl, target="synth")`
 from `vectra_rtl.context`, using the RTL package selected from its dependencies.
 
-## Context
+## Validate inputs
 
-A working context exposes `recipe`, `recipe_dir`, `lockfile`, `options` and
-`dev`. The recipe selects the context with `context_type`. Override
-`validate_inputs()` to check package combinations before the tool runs.
+Override `validate_inputs()` to reject incompatible input combinations.
 
 ```python
 from vectra.api.errors import InvalidPackage
@@ -70,19 +80,39 @@ class LayoutContext(Context):
         deps = self.upstream
         netlist = deps.one(NetlistPackage)
         for scan in deps.all(ScanTclPackage):
-            if not deps.is_ancestor(netlist.ref, scan.ref):
+            if not self.is_ancestor(netlist, scan):
                 raise InvalidPackage(f"{scan.ref} does not depend on {netlist.ref}")
 ```
 
-`ctx.run(directory=None)` calls the recipe's `transform(ctx, directory)` and
-validates the returned `Result`. Call `ctx.publish(result)` on the same
-context. For recipes without a transformation, use `ctx.publish()` for
-declared files. See [a complete example](../advanced/stages.md). Development
-contexts cannot publish. Publication reuses the context's graph and records
-every declared direct requirement, including packages that the tool never
-opened. Changing or deleting
-`conan.lock` after opening the context stops publication. Open a new context
-and repeat the operation with the new inputs.
+## Execution
+
+Use `catalog.prepare(recipe)` to obtain an `Execution`. A typical CLI
+can run development checks and then choose whether to publish.
+
+```python
+from vectra_stub_flow.be.stages import PnRContext
+
+execution = catalog.prepare(recipe, expected=PnRContext)
+lint(execution.context)
+result = execution.run()
+if publish:
+    release = execution.publish(result)
+```
+
+| Operation | Behavior |
+| --- | --- |
+| `run(directory=None)` | Calls `transform(ctx, directory)` and validates the returned `Result`. Defaults to a fresh directory under `.build`. |
+| `publish()` | Publishes declared files for a recipe without a transformation. |
+| `publish(result)` | Publishes prepared outputs without invoking a tool. A result returned by `run()` belongs to that execution. |
+| `run_and_publish()` | Runs in a temporary directory, publishes once and cleans up. External artifacts must live outside that directory. |
+
+Publication returns a `Record` and pins all declared direct requirements,
+even inputs the tool never opened. `dev=True` enables development inputs
+and disables publication. The working recipe is captured at `read_recipe()`
+and the lock at `prepare()`. If either file changes, reload the recipe
+and prepare a new execution. Vectra does not snapshot other working files.
+
+See [a complete transformation](../advanced/stages.md).
 
 ## Package
 
@@ -103,7 +133,7 @@ class Layout(Package):
 
 
 result = Layout.create(gds=Path("chip.gds"), area=42.0)
-release = ctx.publish(result)
+release = execution.publish(result)
 layout = Layout(release)
 gds: Path = layout.gds
 area: float = layout.area
@@ -148,7 +178,7 @@ class SynthesisReport(Package):
 
 stats = Statistics(area=42.0, cells={"sequential": 300})
 result = SynthesisReport.create(statistics=stats)
-report = SynthesisReport(ctx.publish(result))
+report = SynthesisReport(execution.publish(result))
 count: int = report.statistics.cells["sequential"]
 ```
 
@@ -198,22 +228,6 @@ record using `catalog.get(ref, with_sources=True)`.
 absolute paths to retain on shared storage. The payload key `outputs` is
 reserved for the mapping from artifact roles to published names.
 
-`ctx.run()` returns a snapshot with read-only output paths and nested metadata.
+`execution.run()` returns a snapshot with read-only output paths and nested metadata.
 JSON arrays become tuples in memory. Keep the files at these paths unchanged
 until publication.
-
-## run_recipe
-
-Import `run_recipe` from `vectra.api.runtime.execution`.
-
-`run_recipe(catalog, recipe, *, publish=False)` runs the recipe's transformation
-and returns a local-only `Result` in a new directory under `.build`. A shared
-storage output can point elsewhere. Local outputs must be regular files. Declare required
-files with `Artifact()` and shared files with `Artifact(external=True)`.
-
-With `publish=True`, the transformation runs in a temporary directory.
-Vectra validates the outputs and returns a published `Record`. External
-paths must be absolute and outside that directory. Publication checks
-`conan.lock` against its contents when the context opened. Use `ctx.run()` followed by
-`ctx.publish(result)` when the caller provides configuration or runs
-additional checks between these steps.

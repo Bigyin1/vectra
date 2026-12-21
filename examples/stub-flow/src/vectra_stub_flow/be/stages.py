@@ -1,5 +1,6 @@
 """Synthesis and physical implementation with optional scan data."""
 
+from dataclasses import dataclass
 from pathlib import Path
 
 from vectra_rtl import RtlPackage, SourceList
@@ -44,15 +45,17 @@ def synthesize(ctx: SynthesisContext, directory: Path) -> Result:
     )
 
 
+@dataclass(frozen=True, kw_only=True)
 class PnRContext(StubContext):
     command = "pnr"
+    output_name: str
 
     def validate_inputs(self) -> None:
         netlist = self.upstream.one(NetlistPackage)
         scripts = self.upstream.all(ScanTclPackage)
         if len(scripts) > 1:
             raise InvalidPackage("PnR accepts at most one Scan Tcl input")
-        if scripts and not self.upstream.is_ancestor(netlist.ref, scripts[0].ref):
+        if scripts and not self.is_ancestor(netlist, scripts[0]):
             raise InvalidPackage(f"{scripts[0].ref} does not depend on {netlist.ref}")
 
     def input_metadata(self) -> dict[str, JSON]:
@@ -61,7 +64,7 @@ class PnRContext(StubContext):
 
 def place_and_route(ctx: PnRContext, directory: Path) -> Result:
     scan = next(iter(ctx.upstream.all(ScanTclPackage)), None)
-    basename = getattr(ctx.recipe, "output_name", ctx.ref.package_name)
+    basename = ctx.output_name
     outputs: dict[str, Path] = {
         BackendResultPackage.gds.role: directory / f"{basename}.gds",
         BackendResultPackage.liberty.role: directory / f"{basename}.lib",
@@ -91,3 +94,7 @@ class PnRRecipe(GeneratedRecipe):
     result = BackendResultPackage
     context_type = PnRContext
     transform = staticmethod(place_and_route)
+    output_name: str | None = None
+
+    def context_options(self) -> dict[str, object]:
+        return {"output_name": self.output_name or self.name}

@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from vectra.api.config import VectraConfig
+from vectra.api.errors import InvalidPackage
+from vectra.api.recipes import PackageRecipe
 from vectra.api.runtime import Context
 from vectra_rtl import BuildContext, RtlPackage, SourceList
 from vectra_rtl.sources import _prepared_sources
@@ -21,15 +23,17 @@ class RtlContext(Context):
         self, module: str | None = None, *, target: str | None, exclude_macros: bool = False
     ) -> SourceList:
         """Prepare the chosen target without resolving physical results."""
+        recipe = self._graph.loaded_recipe(self.ref)
+        if not isinstance(recipe, PackageRecipe):
+            raise InvalidPackage(f"Expected a working RTL recipe for {self.ref}")
         return _prepared_sources(
-            self.catalog,
-            self.recipe,
+            self._graph,
+            recipe,
             module,
             target,
             context=self.build_context,
             exclude_macros=exclude_macros,
             config=self.config,
-            graph=self.graph,
         )
 
 
@@ -38,12 +42,11 @@ def dependency_sources(
 ) -> SourceList:
     """Resolve the direct RTL input on the tool's existing Conan graph."""
     return _prepared_sources(
-        context.catalog,
+        context._graph.for_package(rtl.ref),
         rtl.ref,
         None,
         target,
         context=BuildContext(),
         config=None,
         exclude_macros=exclude_macros,
-        graph=context.graph.for_package(rtl.ref),
     )

@@ -50,7 +50,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
 
 
 def _prepared_sources(  # noqa: PLR0913 - Same options for local recipes and releases.
-    catalog: Catalog,
+    catalog: Catalog | Graph,
     project: PackageRecipe | Ref,
     top: str | None,
     target: str | None,
@@ -59,7 +59,6 @@ def _prepared_sources(  # noqa: PLR0913 - Same options for local recipes and rel
     exclude_macros: bool,
     config: VectraConfig | None,
     lockfile: Path | None = None,
-    graph: Graph | None = None,
 ) -> SourceList:
     from vectra_rtl._internal.ordering import prepare_inputs
     from vectra_rtl._internal.resolution.resolver import resolve_sources
@@ -73,7 +72,6 @@ def _prepared_sources(  # noqa: PLR0913 - Same options for local recipes and rel
             context=context,
             exclude_macros=exclude_macros,
             lockfile=lockfile,
-            graph=graph,
         )
         return prepare_inputs(sources, sort_packages=sources._layout.sort_packages)
 

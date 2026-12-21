@@ -33,13 +33,13 @@ def rtl_command(
     """Open one RTL tool invocation with the flow's options and error handling."""
     with command_errors():
         catalog = catalog_for_context(ctx)
-        yield catalog.context(
+        yield catalog.prepare(
             read_rtl_recipe(catalog, path),
             expected=RtlContext,
             dev=dev,
             build_context=build_context,
             config=vectra_config(ctx),
-        )
+        ).context
 
 
 __all__ = [
