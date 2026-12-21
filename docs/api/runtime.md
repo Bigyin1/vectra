@@ -110,7 +110,9 @@ if publish:
 | `run_and_publish()` | Runs in a temporary directory, publishes once and cleans up. External artifacts must live outside that directory. |
 
 Publication returns a `Record` with runtime requirements pinned and build
-inputs recorded separately. `dev=True` enables development inputs
+inputs recorded separately. [Shared constraints](recipes.md#shared-constraints)
+participate in Conan resolution without adding files to a consumer's input
+groups. `dev=True` enables development inputs
 and disables publication. Vectra captures `conan.lock` at `prepare()`.
 If the lock changes, prepare a new execution. The flow is responsible for
 keeping the recipe and other working files consistent through publication.

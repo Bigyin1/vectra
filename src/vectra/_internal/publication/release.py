@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from ...api.errors import Conflict, InvalidPackage
 from ...api.records import Record, Ref
@@ -41,7 +41,10 @@ def publish(
     )
     with publishing(publication), TemporaryDirectory(prefix="vectra-publish-") as temporary:
         native = catalog._client.export_package(
-            publication.recipe_file, lockfile=lockfile, output=Path(temporary)
+            publication.recipe_file,
+            lockfile=lockfile,
+            output=Path(temporary),
+            options=record.export_options,
         )
     return _upload(catalog, native)
 
@@ -74,7 +77,7 @@ def _upload(catalog: Catalog, native: NativeGraph) -> Record:
 def pin_dependencies(
     graph: Graph, declared: tuple[Ref, ...], record: PackageInput
 ) -> tuple[Ref, ...]:
-    """Pin only the declared direct inputs of a graph without editable packages."""
+    """Export runtime edges, shared pins and the history of private build inputs."""
     if editable := next((item for item in graph.records if item.is_editable), None):
         raise InvalidPackage(f"Publication cannot use editable input {editable.ref}")
     pins = tuple(graph.resolve_ref(ref) for ref in declared)
@@ -83,10 +86,31 @@ def pin_dependencies(
     for ref in pins:
         if ref.revision is None:
             raise InvalidPackage(f"Publication input {ref} needs an exact published revision")
-    build = {item.ref for item in graph.dependencies(scope="build")}
+    record.propagated = _shared_inputs(graph, pins)
+    if record.propagated:
+        # A private producer may have selected options that disappear with its edge.
+        record.export_options = graph._resolved.install_options
+    record.built_with = _build_history(graph)
+    return tuple(item.ref for item in graph.dependencies(scope="runtime"))
+
+
+def _build_history(graph: Graph) -> tuple[str, ...]:
     history: set[str] = set()
-    for ref in build:
-        history.add(graph._build_key(ref))
-        history.update(graph._build_history(ref))
-    record.built_with = tuple(sorted(history))
-    return tuple(ref for ref in pins if ref not in build)
+    for item in graph.dependencies(scope="build"):
+        history.add(graph._build_key(item.ref))
+        history.update(graph._build_history(item.ref))
+    return tuple(sorted(history))
+
+
+def _shared_inputs(graph: Graph, pins: tuple[Ref, ...]) -> tuple[str, ...]:
+    """Carry selected constraints across a private build edge without its entire graph."""
+    inputs = getattr(graph.loaded_recipe(graph.root_ref), "_inputs", {})
+    shared = {
+        str(ref)
+        for ref in pins
+        if ref.package_name in inputs and inputs[ref.package_name].propagate
+    }
+    for ref in pins:
+        data = graph.loaded_recipe(ref).conan_data or {}
+        shared.update(cast(list[str], data.get("propagated", ())))
+    return tuple(sorted(shared))

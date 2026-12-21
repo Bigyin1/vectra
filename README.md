@@ -60,7 +60,9 @@ class Recipe(HardMacro.PnRRecipe):
 
 The PnR context exposes `ctx.netlist` and `ctx.scan`. Both come from
 the same `conan.lock`. Publishing PnR records the exact build inputs in
-its metadata. Only runtime dependencies propagate to consumers.
+its metadata. Consumers get the runtime inputs. A flow can also
+[carry a version constraint](docs/api/recipes.md#shared-constraints) through
+several transformations without exposing additional files to the tools.
 The flow checks relationships that matter to its tools. For example,
 the scan script must depend on the netlist chosen for PnR. A separate
 verification package can read the same PnR output and publish a report.
@@ -103,7 +105,9 @@ recipe as editable.
 A project can use CPU RTL for simulation and CPU physical views for synthesis
 and PnR. Each recipe declares exactly the inputs it needs. Physical lint
 can opt into the CPU layout paired with its RTL by `Macro(rtl=..., pnr=...)`.
-That edge stays local to the development command.
+An explicit CPU layout pins its revision for downstream stages. Conan
+rejects a conflicting layout when resolving the SoC graph. Omit `pnr`
+to develop RTL before the layout exists.
 
 ```mermaid
 flowchart LR

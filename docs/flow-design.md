@@ -40,10 +40,12 @@ For recipes with declared files and no transformation use `execution.publish()`.
 Run `lock` next to each recipe before publishing it. Publish dependencies
 before consumers. Conan resolves the graph from the lock. Vectra exports
 the runtime requirements and records build input revisions and package IDs.
-The consumer author decides which packages are compatible. Use
+Use [shared constraints](api/recipes.md#shared-constraints) for inputs
+that must agree across stages. Conan checks the chosen versions and
+revisions. For relationships such as the ancestry of a netlist, use
 [validate_inputs](api/runtime.md#validate-inputs) to reject an invalid combination
 before invoking a tool.
 
 For a tool that needs extra inputs, declare development inputs and run `lock --dev`.
 Open `catalog.prepare(recipe, dev=True)`. Publication requires an ordinary
-execution and excludes development requirements.
+execution. An explicitly propagated development input keeps its constraint.

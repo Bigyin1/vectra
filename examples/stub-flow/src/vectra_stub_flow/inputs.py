@@ -52,7 +52,7 @@ def rtl_inputs(inputs: tuple[RtlInput, ...]) -> Iterator[Input]:
             case Macro(rtl, pnr):
                 yield Input(rtl, RtlPackage, "runtime")
                 if pnr is not None:
-                    yield Input(pnr, BackendResultPackage, "dev")
+                    yield Input(pnr, BackendResultPackage, "dev", propagate=True)
             case _:
                 yield _resource(item, rtl=True)
 
@@ -65,9 +65,9 @@ def tool_inputs(inputs: tuple[ToolInput, ...]) -> Iterator[Input]:
 def _resource(item: Memory | TechLib | TclScripts, *, rtl: bool) -> Input:
     match item:
         case Memory(ref):
-            return Input(ref, CompiledMemoryPackage, "runtime" if rtl else "build")
+            return Input(ref, CompiledMemoryPackage, "runtime" if rtl else "build", propagate=True)
         case TechLib(ref):
-            return Input(ref, TechnologyLibrary, "runtime" if rtl else "build")
+            return Input(ref, TechnologyLibrary, "runtime" if rtl else "build", propagate=True)
         case TclScripts(ref):
             return Input(ref, Package, "dev" if rtl else "build")
         case _:
@@ -91,4 +91,4 @@ def scan_tcl(ref: str) -> Input:
 
 
 def pnr(ref: str) -> Input:
-    return Input(ref, BackendResultPackage, "build")
+    return Input(ref, BackendResultPackage, "build", propagate=True)

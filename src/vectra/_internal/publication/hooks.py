@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from conan import ConanFile  # type: ignore[import-untyped]
 from conan.errors import ConanException  # type: ignore[import-untyped]
@@ -32,7 +32,11 @@ class ConanHooks(ConanFile):  # type: ignore[misc]
                 self.name = publication.ref.package_name
             if self.version is None:
                 self.version = publication.ref.version
-            self.conan_data = {**data, "requires": list(publication.requirements)}
+            self.conan_data = {
+                **data,
+                "requires": list(publication.requirements),
+                "propagated": list(publication.propagated),
+            }
             return
         if "requires" in data:
             return
@@ -49,18 +53,31 @@ class ConanHooks(ConanFile):  # type: ignore[misc]
         if "requires" in data:
             # Conan constructs self.requires from the class before init(). Exported
             # recipes replace that declaration with the same edges at exact revisions.
-            self.requires = type(self.requires)(data["requires"])
+            runtime = cast(list[str], data["requires"])
+            self.requires = type(self.requires)(runtime)
+            pins = cast(list[str], data.get("propagated", ()))
+            for ref in sorted(set(pins).difference(runtime)):
+                self._require_pin(ref)
             return
         active = {"runtime"}
-        # Conan also marks the target of --requires as a consumer. Only
-        # graph roots loaded from a working conanfile run the build here.
         if self._conan_node.recipe == "Consumer":
             active.add("build")
             if self.conf.get("user.vectra:dev", default=False, check_type=bool):
                 active.add("dev")
+        self._working_requirements(active)
+
+    def _working_requirements(self, active: set[str]) -> None:
         for item in self._inputs.values():
             if item.scope in active:
                 self.requires(item.ref)
+            elif item.propagate:
+                self._require_pin(item.ref)
+
+    def _require_pin(self, ref: str) -> None:
+        """Keep a host constraint visible without demanding its files downstream."""
+        self.requires(
+            ref, visible=True, headers=False, libs=False, run=False, package_id_mode="full_mode"
+        )
 
     def layout(self) -> None:
         """Expose project sources through Conan's editable layout."""
@@ -74,6 +91,8 @@ class ConanHooks(ConanFile):  # type: ignore[misc]
             "requires": list(publication.requirements),
             "vectra": publication.metadata,
         }
+        if publication.propagated:
+            data["propagated"] = list(publication.propagated)
         if publication.built_with:
             data["built_with"] = list(publication.built_with)
         if (source := publication.source) is not None:
@@ -105,8 +124,12 @@ class ConanHooks(ConanFile):  # type: ignore[misc]
             ) from error
 
     def package_id(self) -> None:
-        """Let the package's own Conan options select its binary."""
-        self.info.requires.clear()
+        """Only shared inputs and this recipe's own options select its binary."""
+        pins = cast(list[str], (self.conan_data or {}).get("propagated", ()))
+        names = {ref.partition("/")[0] for ref in pins}
+        requirements = self.info.requires
+        requirements.remove(*(name for name in requirements.pkg_names if name not in names))
+        requirements.full_mode()
 
     def package(self) -> None:
         """Copy the selected output files from their original locations."""

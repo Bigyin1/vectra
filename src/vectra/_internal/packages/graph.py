@@ -62,6 +62,7 @@ class Graph:
             ref = Ref(root.ref.repr_notime())
         else:
             graph = client.graph(recipe_file, lockfile=lockfile, dev=dev)
+        self._dev = dev
         self._initialize(
             catalog,
             ref,
@@ -179,12 +180,28 @@ class Graph:
         self, ref: Ref | None = None, *, scope: InputScope | None = None
     ) -> tuple[Record, ...]:
         """Get direct inputs. Scoped queries preserve the flow's declaration order."""
-        package = self.loaded_recipe(self.root_ref if ref is None else ref)
+        target = self.root_ref if ref is None else ref
+        package = self.loaded_recipe(target)
+        root = self._working and target == self.root_ref
+        if scope == "dev" and not (root and self._dev):
+            return ()
         selected = {
             item.ref.name: Ref(item.ref.repr_notime())
             for item in package.dependencies.direct_host.values()
         }
         inputs = getattr(package, "_inputs", {})
+        if not root:
+            # Even a constraint that Conan also needs elsewhere is not a tool input.
+            data = package.conan_data or {}
+            if data.get("propagated"):
+                names = {Ref(value).package_name for value in cast(Iterable[str], data["requires"])}
+                selected = {name: key for name, key in selected.items() if name in names}
+            elif inputs:
+                selected = {
+                    name: selected[name]
+                    for name, item in inputs.items()
+                    if item.scope == "runtime" and name in selected
+                }
         if scope is None or (scope == "runtime" and not inputs):
             return tuple(self.info(key) for key in sorted(selected.values()))
         return tuple(

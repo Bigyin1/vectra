@@ -81,7 +81,12 @@ class ConanClient(ConanCommands):
         )
 
     def export_package(
-        self, path: Path, *, lockfile: Path | None = None, output: Path | None = None
+        self,
+        path: Path,
+        *,
+        lockfile: Path | None = None,
+        output: Path | None = None,
+        options: tuple[str, ...] = (),
     ) -> NativeGraph:
         result = cast(
             Mapping[str, object],
@@ -91,6 +96,7 @@ class ConanClient(ConanCommands):
                 *(("--output-folder", str(output)) if output is not None else ()),
                 "--test-folder=",
                 "--skip-binaries",
+                *(flag for option in options for flag in ("-o:h", option)),
                 "--lockfile",
                 str(lockfile) if lockfile is not None else "",
                 *self.source_args,

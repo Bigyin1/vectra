@@ -76,7 +76,7 @@ class StoredRecipe:
     ) -> Record:
         """Check the exact binary before exposing a requested Git checkout."""
         fetch_source = with_sources and self.has_source
-        if not self.bundled_files and not fetch_source:
+        if not self.bundled_files and not fetch_source and not self.data.get("propagated"):
             return self.record._with_contents()
         installed = ResolvedConanGraph(
             client.install(

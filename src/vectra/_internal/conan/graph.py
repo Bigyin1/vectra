@@ -23,7 +23,13 @@ class ResolvedConanGraph:
                 raise InvalidPackage(f"Conan selected multiple revisions for {ref._logical}")
             if str(ref) not in hosts:
                 raise InvalidPackage(f"Conan did not return the recipe for {ref}")
-            self.nodes[ref] = hosts[str(ref)]
+            node = hosts[str(ref)]
+            if node.binary == "Missing" and (node.conanfile.conan_data or {}).get("propagated"):
+                raise InvalidPackage(
+                    f"Missing Conan binary for {ref}:{node.pref.package_id}. "
+                    "Check the selected profile and options."
+                )
+            self.nodes[ref] = node
         if graph.options_conflicts:
             details = ", ".join(
                 f"{ref} ({', '.join(options)})" for ref, options in graph.options_conflicts.items()

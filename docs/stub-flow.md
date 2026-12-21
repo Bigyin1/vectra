@@ -39,6 +39,12 @@ class Recipe(HardMacro.RtlRecipe):
 the RTL and `pnr=None`. Physical lint enables development inputs and checks
 the PnR history against the selected CPU RTL before reading the layout.
 The RTL source list excludes development and build inputs.
+An explicit `pnr` pins the layout in the regular lock. Omit it until the
+layout is available. The first recipe that selects it establishes the pin.
+The flow also propagates memory and technology library constraints.
+Conan rejects conflicting selections even across DFT and synthesis.
+Internal RTL utilities, scripts and intermediate results stay private
+to their consumers.
 
 The [SoC PnR recipe](../examples/stub-flow/projects/soc/backend/pnr/conanfile.py)
 uses build inputs for its netlist, scan script, CPU layout, memories, technology

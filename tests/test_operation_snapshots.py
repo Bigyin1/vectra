@@ -29,12 +29,16 @@ def test_publish_snapshots_before_conan_commands(
     export = catalog._client.export_package
 
     def change_inputs(
-        path: Path, *, lockfile: Path | None = None, output: Path | None = None
+        path: Path,
+        *,
+        lockfile: Path | None = None,
+        output: Path | None = None,
+        options: tuple[str, ...] = (),
     ) -> NativeGraph:
         local.payload = {"changed": True}
         local.files = {}
         payload.clear()
-        return export(path, lockfile=lockfile, output=output)
+        return export(path, lockfile=lockfile, output=output, options=options)
 
     monkeypatch.setattr(catalog._client, "export_package", change_inputs)
     stored = publish(catalog, FIXTURE_RECIPE, local)
@@ -53,10 +57,14 @@ def test_changed_artifact_prevents_publication(
     export = catalog._client.export_package
 
     def change_file(
-        path: Path, *, lockfile: Path | None = None, output: Path | None = None
+        path: Path,
+        *,
+        lockfile: Path | None = None,
+        output: Path | None = None,
+        options: tuple[str, ...] = (),
     ) -> NativeGraph:
         artifact.write_text("after")
-        return export(path, lockfile=lockfile, output=output)
+        return export(path, lockfile=lockfile, output=output, options=options)
 
     with monkeypatch.context() as patch:
         patch.setattr(catalog._client, "export_package", change_file)

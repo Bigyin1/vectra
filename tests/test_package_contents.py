@@ -197,9 +197,13 @@ def test_incomplete_package_is_rejected_before_upload(
     export = catalog._client.export_package
 
     def incomplete(
-        path: Path, *, lockfile: Path | None = None, output: Path | None = None
+        path: Path,
+        *,
+        lockfile: Path | None = None,
+        output: Path | None = None,
+        options: tuple[str, ...] = (),
     ) -> NativeGraph:
-        native = export(path, lockfile=lockfile, output=output)
+        native = export(path, lockfile=lockfile, output=output, options=options)
         folder = native.root.conanfile.package_folder
         assert folder is not None
         (Path(folder) / "artifacts/result").unlink()

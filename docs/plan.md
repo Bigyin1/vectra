@@ -4,7 +4,7 @@
   inputs. A package version, a recipe revision and an option-dependent
   binary identity have different purposes. The lock pins recipe revisions.
 - **The flow owns compatibility.** Explicit requirements choose results.
-  An ancestry query checks reachability in the resolved graph. It cannot
+  A build ancestry query reads the published input history. It cannot
   prove which files the tool read or certify binary equivalence.
 - **One context per invocation.** Development tools and transformations use
   the same dependency API. Optional development inputs are root-only.

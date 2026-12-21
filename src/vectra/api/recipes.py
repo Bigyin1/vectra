@@ -30,8 +30,11 @@ class Input:
     ref: str
     result: type[Package]
     scope: InputScope
+    propagate: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.propagate, bool):
+            raise InvalidPackage(f"propagate must be a boolean for {self.ref}")
         if self.scope not in ("runtime", "build", "dev"):
             raise InvalidPackage(f"Unknown input scope {self.scope!r} for {self.ref}")
         if not isinstance(self.result, type) or not issubclass(self.result, Package):

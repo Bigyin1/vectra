@@ -20,7 +20,7 @@ Set `name` and `version` explicitly.
 ## Typed inputs
 
 Override `resolve_inputs()` on a flow recipe to return a sequence of
-`Input(ref, result, scope)` from `vectra.api.recipes`. Expand domain objects
+`Input(ref, result, scope, propagate=False)` from `vectra.api.recipes`. Expand domain objects
 such as a macro with two views into individual requirements. Each package
 name can occur once. Keep the declarations ordered for predictable direct
 queries. Conan determines topological order.
@@ -40,10 +40,10 @@ class Design(PackageRecipe):
     def resolve_inputs(cls):
         yield Input("demo-cpu/1.0", RtlPackage, "runtime")
         yield Input("scripts/1.0", Package, "build")
-        yield Input("demo-cpu-pnr/1.0", BackendResultPackage, "dev")
+        yield Input("demo-cpu-pnr/1.0", BackendResultPackage, "dev", propagate=True)
 ```
 
-| Scope | Working context | Published result |
+| Scope | Working context | Publication by default |
 | --- | --- | --- |
 | `runtime` | `ctx.dependencies` | Pinned Conan requirement |
 | `build` | `ctx.build_inputs` | Build history in `conandata.yml` |
@@ -56,6 +56,27 @@ inputs. `lock --dev` adds the development inputs of the working root.
 Preparing a typed recipe checks the exact result class and schema of each
 active input before invoking the flow's validation hook. See the
 [Stub Flow declarations](../../examples/stub-flow/src/vectra_stub_flow/inputs.py).
+
+## Shared constraints
+
+Set `propagate=True` when later packages must agree on an input.
+The scope controls file access. Propagation carries an exact Conan
+requirement through subsequent publications, including private build steps.
+
+For example, the RTL recipe above pins the CPU layout. Ordinary `lock`
+already requires its recipe. Only `dev=True` gives the working RTL tool
+access to the layout through `ctx.dev_inputs`. If DFT consumes the RTL and
+synthesis consumes DFT, Conan still rejects a different CPU layout at
+synthesis. A tool that needs the GDS must declare its own input.
+
+A runtime input is always available to consumers. Mark it for propagation
+when its version must also survive a later build step that hides the
+runtime graph. Keep internal RTL utilities and local scripts private.
+
+Conan includes each shared input's version, recipe revision and package ID
+in the result's package ID (`full_mode`). A lock pins recipe revisions.
+Use the same host profile and options to reproduce a particular binary.
+A successful lock does not guarantee that the selected binary exists.
 
 ## Runtime-only recipes
 

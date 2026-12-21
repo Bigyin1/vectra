@@ -101,6 +101,9 @@ class NativeNode(Protocol):
     def recipe(self) -> str: ...
 
     @property
+    def binary(self) -> str | None: ...
+
+    @property
     def ref(self) -> NativeReference | None: ...
 
     @property
@@ -193,7 +196,7 @@ def declared_requirements(recipe: NativePackage) -> tuple[str, ...]:
     if recipe.conan_data and "requires" in recipe.conan_data:
         return tuple(cast(Iterable[str], recipe.conan_data["requires"]))
     if inputs := getattr(recipe, "_inputs", None):
-        return tuple(item.ref for item in inputs.values() if item.scope != "dev")
+        return tuple(item.ref for item in inputs.values() if item.scope != "dev" or item.propagate)
     # Conan replaces instance.requires during resolution. The class retains the declaration.
     value = getattr(type(recipe), "requires", None)
     return (value,) if isinstance(value, str) else tuple(value or ())
