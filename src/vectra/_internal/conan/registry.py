@@ -8,13 +8,10 @@ from typing import TYPE_CHECKING
 
 from conan.api.model import ListPattern, PkgReference  # type: ignore[import-untyped]
 from conan.errors import ConanException  # type: ignore[import-untyped]
-from conan.internal.errors import (  # type: ignore[import-untyped]
-    ConanReferenceDoesNotExistInDB,
-    NotFoundException,
-)
 
 from ...api.errors import CatalogError, NotFound
 from ..log_sections import error_detail
+from .compat import MISSING_REFERENCE
 from .output import conan_output
 
 if TYPE_CHECKING:
@@ -58,7 +55,7 @@ def _registry(client: ConanCommands, pattern: str) -> Iterator[tuple[_List, _Rem
                 )
             try:
                 yield api.list, next(iter(remotes), None)
-            except (NotFoundException, ConanReferenceDoesNotExistInDB):
+            except MISSING_REFERENCE:
                 return
     except (ConanException, OSError) as exc:
         raise CatalogError(

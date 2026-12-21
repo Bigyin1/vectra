@@ -142,7 +142,6 @@ class WorkspaceEntry(TypedDict):
 
 class _Workspace(Protocol):
     _folder: str | None
-    _ws: object
     packages: Callable[[], dict[NativeReference, WorkspaceEntry] | None]
 
     def enable(self, value: bool) -> None: ...
