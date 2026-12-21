@@ -27,10 +27,11 @@ class MacroContext(RtlContext):
     declarations: tuple[Macro, ...]
 
     def validate_inputs(self) -> None:
-        if self.dev:
-            for macro in self.declarations:
-                if macro.pnr is not None and not self.built_from(Ref(macro.pnr), Ref(macro.rtl)):
-                    raise InvalidPackage(f"{macro.pnr} was not built from {macro.rtl}")
+        if not self.dev:
+            return
+        for macro in self.declarations:
+            if not self.built_from(Ref(macro.pnr), Ref(macro.rtl)):
+                raise InvalidPackage(f"{macro.pnr} was not built from {macro.rtl}")
 
     @property
     def macros(self) -> tuple[MacroViews, ...]:
@@ -39,7 +40,7 @@ class MacroContext(RtlContext):
             MacroViews(
                 self.dependencies.one(RtlPackage, name=Ref(macro.rtl).package_name),
                 self.dev_inputs.one(BackendResultPackage, name=Ref(macro.pnr).package_name)
-                if self.dev and macro.pnr is not None
+                if self.dev
                 else None,
             )
             for macro in self.declarations

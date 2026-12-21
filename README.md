@@ -106,8 +106,8 @@ A project can use CPU RTL for simulation and CPU physical views for synthesis
 and PnR. Each recipe declares exactly the inputs it needs. Physical lint
 can opt into the CPU layout paired with its RTL by `Macro(rtl=..., pnr=...)`.
 An explicit CPU layout pins its revision for downstream stages. Conan
-rejects a conflicting layout when resolving the SoC graph. Omit `pnr`
-to develop RTL before the layout exists.
+rejects a conflicting layout when resolving the SoC graph. Use
+`Rtl("demo-cpu/1.0")` to develop RTL before selecting a layout.
 
 ```mermaid
 flowchart LR

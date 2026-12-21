@@ -818,6 +818,33 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
     assert registry_refs(reader) == before_lint
 
 
+def _check_rtl_input(catalog: Catalog, root: Path, cpu: dict[str, Ref]) -> None:
+    root.mkdir()
+    (root / "sources.yaml").write_text("targets: {synth: {tops: [top]}}\n")
+    path = root / "conanfile.py"
+    recipe = """from vectra_stub_flow import HardMacro
+from vectra_stub_flow.inputs import Rtl
+
+class Recipe(HardMacro.RtlRecipe):
+    name = "rtl-consumer"
+    version = "1.0"
+    inputs = (Rtl("{ref}"),)
+"""
+    path.write_text(recipe.format(ref="demo-cpu/1.0"))
+    expected = import_module("vectra_stub_flow").HardMacro.MacroContext
+    ctx = catalog.prepare(locked_recipe(catalog, path), expected=expected, dev=True).context
+    assert not ctx.macros and not ctx.dev_inputs
+    assert ctx.dependencies.one(RtlPackage).rtl_kind == "hard-macro"
+    assert ctx.sources(target="synth", exclude_macros=True).macros == (cpu["rtl"],)
+
+    path.write_text(recipe.format(ref="demo-cpu-pnr/1.0"))
+    wrong = locked_recipe(catalog, path)
+    with pytest.raises(
+        InvalidPackage, match=r"expects RtlPackage.*demo-cpu-pnr.*BackendResultPackage"
+    ):
+        catalog.prepare(wrong)
+
+
 def _check_paired_views(catalog: Catalog, path: Path) -> None:
     recipe = catalog.read_recipe(path)
     expected = import_module("vectra_stub_flow").HardMacro.MacroContext
@@ -1080,6 +1107,7 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
         _check_rtl_tool_inputs(stub_clis["rtl"], tools_home)
     reader = Catalog(conan_server.configure(tmp_path / "consumer"))
     _check_selected_downloads(conan_server, tmp_path, soc["rtl"])
+    _check_rtl_input(reader, tmp_path / "rtl-input", cpu)
     _check_macro_handoff(reader, cpu, soc)
     _check_backend_dependencies(reader, soc)
     _check_stage_checkouts(reader, tmp_path, soc)

@@ -17,11 +17,11 @@ from .dft.packages import DftRtlPackage, ScanTclPackage
 @dataclass(frozen=True)
 class Macro:
     rtl: str
-    pnr: str | None = None
+    pnr: str
 
 
 @dataclass(frozen=True)
-class SoftRtl:
+class Rtl:
     ref: str
 
 
@@ -40,19 +40,18 @@ class TclScripts:
     ref: str
 
 
-RtlInput = SoftRtl | Macro | Memory | TechLib | TclScripts
+RtlInput = Rtl | Macro | Memory | TechLib | TclScripts
 ToolInput = Input | Memory | TechLib | TclScripts
 
 
 def rtl_inputs(inputs: tuple[RtlInput, ...]) -> Iterator[Input]:
     for item in inputs:
         match item:
-            case SoftRtl(ref):
+            case Rtl(ref):
                 yield Input(ref, RtlPackage, "runtime")
             case Macro(rtl, pnr):
                 yield Input(rtl, RtlPackage, "runtime")
-                if pnr is not None:
-                    yield Input(pnr, BackendResultPackage, "dev", propagate=True)
+                yield Input(pnr, BackendResultPackage, "dev", propagate=True)
             case _:
                 yield _resource(item, rtl=True)
 

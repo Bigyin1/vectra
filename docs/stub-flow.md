@@ -23,7 +23,7 @@ pairs the CPU's RTL and physical views in one declaration.
 
 ```python
 from vectra_stub_flow import HardMacro
-from vectra_stub_flow.inputs import Macro, SoftRtl
+from vectra_stub_flow.inputs import Macro, Rtl
 
 
 class Recipe(HardMacro.RtlRecipe):
@@ -31,16 +31,21 @@ class Recipe(HardMacro.RtlRecipe):
     version = "1.0"
     inputs = (
         Macro(rtl="demo-cpu/1.0", pnr="demo-cpu-pnr/1.0"),
-        SoftRtl("stdlib/1.0"),
+        Rtl("stdlib/1.0"),
     )
 ```
 
-`HardMacro.MacroContext.macros` provides each pair. A normal invocation gets
+Use `Rtl("demo-cpu/1.0")` for a standalone RTL dependency, whether it is
+a soft IP or a hard macro. The producer's `rtl_kind` determines how
+`exclude_macros` treats it. Preparing a recipe with a PnR package in
+`Rtl(...)` raises `InvalidPackage` because the expected result is `RtlPackage`.
+
+Use `Macro(rtl=..., pnr=...)` when both references are known. Only these
+explicit pairs appear in `HardMacro.MacroContext.macros`. A normal invocation gets
 the RTL and `pnr=None`. Physical lint enables development inputs and checks
 the PnR history against the selected CPU RTL before reading the layout.
 The RTL source list excludes development and build inputs.
-An explicit `pnr` pins the layout in the regular lock. Omit it until the
-layout is available. The first recipe that selects it establishes the pin.
+The first recipe that selects a layout pins it in the regular lock.
 The flow also propagates memory and technology library constraints.
 Conan rejects conflicting selections even across DFT and synthesis.
 Internal RTL utilities, scripts and intermediate results stay private
