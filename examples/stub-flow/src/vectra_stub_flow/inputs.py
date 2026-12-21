@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import ClassVar, Literal
 
 from vectra_rtl import RtlPackage
 
@@ -38,12 +38,22 @@ class Macro:
         object.__setattr__(self, "rtl", str(rtl_ref))
         object.__setattr__(self, "pnr", str(pnr_ref))
 
+    def rtl_inputs(self) -> Iterator[Input]:
+        yield Input(self.rtl, RtlPackage, "runtime")
+        yield Input(self.pnr, PhysicalModel, "dev", pin=True)
+
 
 @dataclass(frozen=True)
 class _Reference:
     ref: str
     reader: ClassVar[type[Package]]
     pinned: ClassVar[bool] = False
+    rtl_scope: ClassVar[Literal["runtime", "dev"] | None] = None
+
+    def rtl_inputs(self) -> Iterator[Input]:
+        if self.rtl_scope is None:
+            raise InvalidPackage(f"Unsupported RTL input {self!r}")
+        yield Input(self.ref, self.reader, self.rtl_scope, pin=self.pinned)
 
 
 @dataclass(frozen=True)
@@ -70,6 +80,7 @@ class _Stage(_Reference):
 class Rtl(_Stage):
     stage = "rtl"
     reader = RtlPackage
+    rtl_scope = "runtime"
 
 
 class DftRtl(_Stage):
@@ -111,6 +122,7 @@ class MacroPnR(_Reference):
 
 class Memory(_Reference):
     reader = CompiledMemoryPackage
+    rtl_scope = "runtime"
     pinned = True
 
 
@@ -120,6 +132,7 @@ class PrivateMemory(Memory):
 
 class TechLib(_Reference):
     reader = TechnologyLibrary
+    rtl_scope = "runtime"
     pinned = True
 
 
@@ -129,6 +142,7 @@ class PrivateTechLib(TechLib):
 
 class TclScripts(_Reference):
     reader = Package
+    rtl_scope = "dev"
 
 
 RtlInput = Rtl | Macro | Memory | TechLib | TclScripts
@@ -137,16 +151,9 @@ ToolInput = _Own | _Stage | MacroPnR | Memory | TechLib | TclScripts
 
 def rtl_inputs(inputs: tuple[RtlInput, ...]) -> Iterator[Input]:
     for item in inputs:
-        match item:
-            case Macro(rtl, pnr):
-                yield Input(rtl, RtlPackage, "runtime")
-                yield Input(pnr, PhysicalModel, "dev", pin=True)
-            case TclScripts():
-                yield Input(item.ref, item.reader, "dev")
-            case Rtl() | Memory() | TechLib():
-                yield Input(item.ref, item.reader, "runtime", pin=item.pinned)
-            case _:
-                raise InvalidPackage(f"Unsupported RTL input {item!r}")
+        if not isinstance(item, (_Reference, Macro)):
+            raise InvalidPackage(f"Unsupported RTL input {item!r}")
+        yield from item.rtl_inputs()
 
 
 def tool_inputs(

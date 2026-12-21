@@ -27,6 +27,11 @@ def release_inputs(catalog: Catalog, ref: Ref, top: str) -> SourceList:
     )
 ```
 
+For a working recipe, `source_list()` and the `slang` command use
+`Catalog.prepare()` to check the declared input types and run
+`validate_inputs()` before collecting sources. Tools that already have a
+context can call `ctx.sources()` to reuse its validated graph.
+
 `BuildContext` is an immutable mapping of flow option names to strings.
 It selects manifest cases without changing Conan package IDs.
 `RtlTarget` supplies the standard names `default`, `lint`, `synth`, `fpga`,

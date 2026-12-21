@@ -13,9 +13,12 @@ from time import perf_counter
 from typing import TYPE_CHECKING
 
 from vectra.api.catalog import Graph
+from vectra.api.config import VectraConfig
 from vectra.api.diagnostics import section
+from vectra.api.errors import InvalidPackage
 from vectra.api.package import Package
 from vectra.api.records import Ref
+from vectra_rtl.context import RtlContext
 
 from ..metadata import read_rtl_metadata
 from ..model import BuildContext, SourceLayout, SourceList, SourceOrderBlock, TopScope
@@ -29,6 +32,27 @@ if TYPE_CHECKING:
 log = logging.getLogger("vectra." + __name__)
 
 
+def _source_graph(
+    catalog: Catalog | Graph,
+    project: PackageRecipe | Package | Ref,
+    *,
+    context: BuildContext,
+    config: VectraConfig | None,
+    lockfile: Path | None,
+) -> Graph:
+    """Prepare working inputs once, including the flow's own validation."""
+    if isinstance(catalog, Graph):
+        return catalog
+    if isinstance(project, (Ref, Package)):
+        return catalog.resolve(project, lockfile=lockfile)
+    if lockfile is not None:
+        raise InvalidPackage("A working recipe uses its own lockfile")
+    if not issubclass(project.context_type, RtlContext):
+        return Graph.from_context(catalog.prepare(project).context)
+    execution = catalog.prepare(project, build_context=context, config=config or VectraConfig())
+    return Graph.from_context(execution.context)
+
+
 def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     catalog: Catalog | Graph,
     project: PackageRecipe | Package | Ref,
@@ -37,12 +61,13 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     *,
     context: BuildContext,
     exclude_macros: bool,
+    config: VectraConfig | None = None,
     lockfile: Path | None = None,
     readers: tuple[type[Package], ...] = (),
 ) -> SourceList:
     """Resolve raw inputs once, before tool preparation or a full Slang check."""
     started = perf_counter()
-    graph = catalog if isinstance(catalog, Graph) else catalog.resolve(project, lockfile=lockfile)
+    graph = _source_graph(catalog, project, context=context, config=config, lockfile=lockfile)
     graph = graph.with_readers(readers)
     recipe = None if isinstance(project, (Ref, Package)) else project
     log.debug("RTL build context for %s: %s", graph.root_ref, dict(context))

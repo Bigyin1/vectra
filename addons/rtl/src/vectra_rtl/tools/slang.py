@@ -237,6 +237,7 @@ def add_slang_command(
                 top,
                 target,
                 context=context_factory(ctx),
+                config=config,
                 exclude_macros=exclude_macros,
                 readers=readers,
             )

@@ -82,6 +82,7 @@ def _prepared_sources(  # noqa: PLR0913 - Same options for local recipes and rel
             target,
             context=context,
             exclude_macros=exclude_macros,
+            config=config,
             lockfile=lockfile,
             readers=readers,
         )

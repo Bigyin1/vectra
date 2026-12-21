@@ -197,6 +197,8 @@ def test_stub_input_roles_choose_scope_and_pin() -> None:
     build = list(roles.tool_inputs((roles.Rtl("cpu--rtl/1.0"), *resources), roles.MacroPnR))
     assert all(item.scope == "build" for item in build)
     assert [item.pin for item in build] == [item.pin for item in rtl]
+    with pytest.raises(InvalidPackage, match="Unsupported RTL input"):
+        list(roles.rtl_inputs((roles.Netlist("cpu--synth/1.0"),)))
     with pytest.raises(InvalidPackage, match="Use MacroPnR"):
         list(roles.tool_inputs((roles.PnR("cpu--pnr/1.0"),), roles.MacroPnR))
     with pytest.raises(InvalidPackage, match="Use PnR"):
@@ -899,7 +901,7 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
     assert registry_refs(reader) == before_lint
 
 
-def _check_rtl_input(catalog: Catalog, root: Path, cpu: dict[str, Ref]) -> None:
+def _check_rtl_input(catalog: Catalog, root: Path, cpu: dict[str, Ref], app: Typer) -> None:
     root.mkdir()
     (root / "sources.yaml").write_text("targets: {synth: {tops: [top]}}\n")
     path = root / "conanfile.py"
@@ -920,8 +922,27 @@ class Recipe(HardMacro.RtlRecipe):
 
     path.write_text(recipe.format(ref="demo-cpu--pnr/1.0"))
     wrong = locked_recipe(catalog, path)
-    with pytest.raises(InvalidPackage, match=r"expects RtlPackage.*demo-cpu--pnr.*stub.layout 2.1"):
+    message = r"expects RtlPackage.*demo-cpu--pnr.*stub.layout 2.1"
+    with pytest.raises(InvalidPackage, match=message):
         catalog.prepare(wrong)
+    with pytest.raises(InvalidPackage, match=message):
+        source_list(catalog, wrong, target="synth")
+    result = CliRunner().invoke(
+        app,
+        [
+            "--conan-home",
+            str(catalog._client.home),
+            "slang",
+            "--recipe",
+            str(path),
+            "-t",
+            "synth",
+            "-o",
+            str(root / "slang.yaml"),
+        ],
+    )
+    assert result.exit_code != 0
+    assert "expects RtlPackage" in result.output and "demo-cpu--pnr" in result.output
 
 
 def _check_paired_views(catalog: Catalog, path: Path) -> None:
@@ -1193,7 +1214,7 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
         _check_rtl_tool_inputs(stub_clis["rtl"], tools_home)
     reader = Catalog(conan_server.configure(tmp_path / "consumer"))
     _check_selected_downloads(conan_server, tmp_path, soc["rtl"])
-    _check_rtl_input(reader, tmp_path / "rtl-input", cpu)
+    _check_rtl_input(reader, tmp_path / "rtl-input", cpu, stub_clis["rtl"])
     _check_macro_handoff(reader, cpu, soc)
     _check_backend_dependencies(reader, soc)
     _check_stage_checkouts(reader, tmp_path, soc)
@@ -1939,4 +1960,6 @@ class Recipe(HardMacro.RtlRecipe):
                 InvalidPackage, match=r"cpu--pnr/1.0 was not built from cpu--rtl/2.0"
             ):
                 env.catalog.prepare(recipe, dev=dev)
+        with pytest.raises(InvalidPackage, match=r"cpu--pnr/1.0 was not built from cpu--rtl/2.0"):
+            source_list(env.catalog, recipe, target="synth")
     assert trace.installs == trace.package_downloads == 0
