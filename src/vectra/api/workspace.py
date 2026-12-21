@@ -63,7 +63,7 @@ class Workspace:
             workspace.open_sources(self._catalog._client, recipe.reference, checkout)
         source = repository.recipe_directory(checkout)
         expected = ref.without_revision()
-        if self._catalog.read_recipe(source / "conanfile.py")._package_ref != expected:
+        if self._catalog.read_recipe(source / "conanfile.py").package_ref != expected:
             raise InvalidPackage(f"Workspace recipe at {source} does not match {expected}")
         self.add(source)
         return source

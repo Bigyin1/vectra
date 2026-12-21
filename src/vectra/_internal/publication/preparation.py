@@ -10,8 +10,11 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from frozendict import frozendict
+
 from ...api.errors import Conflict, InvalidPackage
 from ...api.records import JSON, Ref
+from ..packages.history import History
 from ..packages.metadata import PackageMetadata
 
 
@@ -26,11 +29,6 @@ class PackageInput:
     external_names: frozenset[str] = frozenset()
     schema_id: str | None = None
     schema_version: str | None = None
-    built_with: tuple[str, ...] = ()
-    direct_build_inputs: tuple[str, ...] = ()
-    upstream_pins: dict[str, str | None] = field(default_factory=dict)
-    export_options: tuple[str, ...] = ()
-    attributes: Mapping[str, object] = field(default_factory=dict)
 
     def map_artifacts(self, *, generated: bool) -> None:
         """Map result roles to published filenames, keeping declared paths intact."""
@@ -59,45 +57,68 @@ class PackageInput:
         return metadata.export()
 
 
-class Publication:
-    """Prepare Conan export metadata and the files for the package hook."""
+@dataclass(frozen=True)
+class ReleaseInputs:
+    """The graph selections validated before a release transformation starts."""
 
-    def __init__(
-        self, recipe_file: Path, record: PackageInput, dependencies: tuple[Ref, ...]
-    ) -> None:
-        self.recipe_file = recipe_file.resolve()
-        self.export_folder = self.recipe_file.parent
-        self.ref = record.ref
-        self.attributes = record.attributes
-        self.requirements = tuple(sorted(map(str, dependencies)))
-        self.upstream_pins = record.upstream_pins
-        self.built_with = record.built_with
-        self.direct_build_inputs = record.direct_build_inputs
-        self.metadata = record._metadata()
-        self.source = _local_path(record.source) if record.source is not None else None
-        if self.source is not None and not self.source.is_dir():
-            raise InvalidPackage(f"Git source path must be a repository directory: {self.source}")
-        self.files = _bundled_files(record)
-        self._file_stamps = {name: _file_stamp(path) for name, path in self.files.items()}
+    dependencies: tuple[Ref, ...] = ()
+    history: History = field(default_factory=History)
+    options: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Publication:
+    """An immutable snapshot shared by the standalone recipe's export and package hooks."""
+
+    recipe_file: Path
+    ref: Ref
+    inputs: ReleaseInputs
+    declarations: str
+    metadata_json: str
+    source: Path | None
+    files: Mapping[str, Path]
+    _file_stamps: Mapping[str, tuple[int, int, int, int, int]]
+
+    @classmethod
+    def prepare(
+        cls,
+        recipe_file: Path,
+        record: PackageInput,
+        inputs: ReleaseInputs,
+        *,
+        attributes: Mapping[str, object] | None = None,
+    ) -> Publication:
+        metadata = record._metadata()
+        source = _local_path(record.source) if record.source is not None else None
+        if source is not None and not source.is_dir():
+            raise InvalidPackage(f"Git source path must be a repository directory: {source}")
+        files = _bundled_files(record)
+        return cls(
+            recipe_file.resolve(),
+            record.ref,
+            inputs,
+            _declarations(record.ref, attributes or {}),
+            json.dumps(metadata),
+            source,
+            frozendict(files),
+            frozendict({name: _file_stamp(path) for name, path in files.items()}),
+        )
+
+    def conan_data(self) -> dict[str, object]:
+        """Return a fresh mutable copy for Conan's YAML export."""
+        return {
+            "requires": sorted(map(str, self.inputs.dependencies)),
+            "vectra": json.loads(self.metadata_json),
+            **self.inputs.history.export(),
+        }
 
     def write_recipe(self, directory: Path) -> Path:
         """Stage a deterministic Conan recipe with only portable declarations."""
-        declarations: dict[str, object] = {
-            "name": self.ref.package_name,
-            "version": self.ref.version,
-        }
-        for key in ("options", "default_options", "package_type"):
-            if key in self.attributes:
-                declarations[key] = self.attributes[key]
-        try:
-            values = json.loads(json.dumps(declarations, allow_nan=False))
-        except (ValueError, TypeError) as error:
-            raise InvalidPackage(f"Expected literal Conan declarations for {self.ref}") from error
-        fields = "\n".join(f"    {key} = {value!r}" for key, value in values.items())
         template = Path(__file__).with_name("binary.py").read_text(encoding="utf-8")
-        self.export_folder = directory.resolve()
-        path = self.export_folder / "conanfile.py"
-        path.write_text(template.replace("    # Package declarations", fields), encoding="utf-8")
+        path = directory / "conanfile.py"
+        path.write_text(
+            template.replace("    # Package declarations", self.declarations), encoding="utf-8"
+        )
         return path
 
     def copy_files(self, directory: Path) -> None:
@@ -112,24 +133,35 @@ class Publication:
                 raise Conflict(f"Artifact changed during publication: {path}")
 
 
+def _declarations(ref: Ref, attributes: Mapping[str, object]) -> str:
+    values = {"name": ref.package_name, "version": ref.version, **attributes}
+    try:
+        literal = json.loads(json.dumps(values, allow_nan=False))
+    except (ValueError, TypeError) as error:
+        raise InvalidPackage(f"Expected literal Conan declarations for {ref}") from error
+    return "\n".join(f"    {key} = {value!r}" for key, value in literal.items())
+
+
 def _file_stamp(path: Path) -> tuple[int, int, int, int, int]:
     info = path.stat()
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
-_PUBLICATION: ContextVar[Publication | None] = ContextVar("vectra_publication", default=None)
+_PUBLICATION: ContextVar[tuple[Path, Publication] | None] = ContextVar(
+    "vectra_publication", default=None
+)
 
 
 def require_publication(recipe_folder: Path) -> Publication:
-    publication = _PUBLICATION.get()
-    if publication is None or publication.export_folder != recipe_folder.resolve():
+    active = _PUBLICATION.get()
+    if active is None or active[0] != recipe_folder.resolve():
         raise InvalidPackage("Use catalog.prepare(recipe).publish() to export a Vectra package")
-    return publication
+    return active[1]
 
 
 @contextmanager
-def publishing(publication: Publication) -> Iterator[None]:
-    token = _PUBLICATION.set(publication)
+def publishing(publication: Publication, folder: Path | None = None) -> Iterator[None]:
+    token = _PUBLICATION.set(((folder or publication.recipe_file.parent).resolve(), publication))
     try:
         yield
     finally:

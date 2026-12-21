@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
-from functools import partial
+from functools import cached_property, partial
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 from typing import TYPE_CHECKING, Generic, TypeVar
@@ -14,7 +14,8 @@ from frozendict import deepfreeze, frozendict
 from ... import timed
 from ..._internal.conan.lockfile import validate_release_lockfile
 from ..._internal.conan.types import declared_requirements
-from ..._internal.publication.release import pin_dependencies, publish
+from ..._internal.publication.preparation import Publication, ReleaseInputs
+from ..._internal.publication.release import publish, release_inputs
 from ..errors import Conflict, InvalidPackage
 from ..package import Package, Result
 from ..records import Record, Ref
@@ -66,7 +67,7 @@ class Execution(Generic[C]):
         self._lock = _contents(recipe.lockfile)
         settings = {**recipe.context_options(), **options}
         self._context = context_type(
-            ref=recipe._package_ref,
+            ref=recipe.package_ref,
             dev=dev,
             _directory=self._path.parent,
             _resolve=partial(_working_graph, catalog, recipe, self._lock, dev),
@@ -164,26 +165,30 @@ class Execution(Generic[C]):
                 )
             return self.publish(result)
 
-    def _check_publishable(self) -> None:
+    def _check_publishable(self) -> ReleaseInputs:
         if self.context.dev:
             raise InvalidPackage("Cannot publish from a development context")
         self._check_recipe()
+        self._recipe._check_export_hooks()
         validate_release_lockfile(self._recipe.lockfile)
+        return self._release_inputs
+
+    @cached_property
+    def _release_inputs(self) -> ReleaseInputs:
+        direct = tuple(map(Ref, declared_requirements(self._recipe)))
+        return release_inputs(self.context._graph, direct) if direct else ReleaseInputs()
 
     def publish(self, result: Result | None = None) -> Record:
         """Publish prepared files against the original inputs without running any tool."""
-        self._check_publishable()
-        record = self._prepare_publication(result)
-        direct = tuple(map(Ref, declared_requirements(self._recipe)))
-        dependencies = pin_dependencies(self.context._graph, direct, record) if direct else ()
-        _check_lock(self._recipe.lockfile, self._lock)
-        return publish(
-            self._catalog,
+        inputs = self._check_publishable()
+        publication = Publication.prepare(
             self._path,
-            record,
-            dependencies=dependencies,
-            lockfile=self._recipe.lockfile,
+            self._prepare_publication(result),
+            inputs,
+            attributes=self._recipe._export_attributes(),
         )
+        _check_lock(self._recipe.lockfile, self._lock)
+        return publish(self._catalog, publication, lockfile=self._recipe.lockfile)
 
     def _prepare_publication(self, result: Result | None) -> PackageInput:
         if result is None and self._transform is not None:
@@ -193,7 +198,6 @@ class Execution(Generic[C]):
         if result is not None:
             self._check_result(result)
         record = self._recipe._publication_input(result)
-        record.attributes = self._recipe._export_attributes()
         if self._result is not Package:
             self._result._validate_outputs(
                 str(self.context.ref), record.files, record.payload, record.external_names

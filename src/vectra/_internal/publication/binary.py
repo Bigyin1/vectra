@@ -14,11 +14,11 @@ from conan.tools.scm import Git  # type: ignore[import-untyped]
 
 def pinned_runtime_names(data: Mapping[str, object] | None) -> set[str]:
     """Only direct runtime requirements can affect the exported binary ID."""
-    if not data or not data.get("upstream_pins"):
+    if not data or not data.get("pins"):
         return set()
-    pins = cast(list[str], data["upstream_pins"])
+    pins = cast(list[dict[str, str]], data["pins"])
     runtime = set(cast(list[str], data.get("requires", ())))
-    return {pin.partition("/")[0] for pin in pins if pin.partition(":")[0] in runtime}
+    return {pin["ref"].partition("/")[0] for pin in pins if pin["ref"] in runtime}
 
 
 class BinaryRecipe(ConanFile):  # type: ignore[misc]
@@ -37,10 +37,7 @@ class BinaryRecipe(ConanFile):  # type: ignore[misc]
         publication = require_publication(Path(self.recipe_folder))
         self.name = publication.ref.package_name
         self.version = publication.ref.version
-        self.conan_data = {
-            "requires": list(publication.requirements),
-            "upstream_pins": list(publication.upstream_pins),
-        }
+        self.conan_data = publication.conan_data()
 
     def requirements(self) -> None:
         data = self.conan_data or {}
@@ -63,19 +60,7 @@ class BinaryRecipe(ConanFile):  # type: ignore[misc]
         from vectra._internal.publication.preparation import require_publication
 
         publication = require_publication(Path(self.recipe_folder))
-        data: dict[str, object] = {
-            "requires": list(publication.requirements),
-            "vectra": publication.metadata,
-        }
-        if publication.upstream_pins:
-            data["upstream_pins"] = list(publication.upstream_pins)
-            schemas = {key: schema for key, schema in publication.upstream_pins.items() if schema}
-            if schemas:
-                data["pin_schemas"] = schemas
-        if publication.built_with:
-            data["built_with"] = list(publication.built_with)
-        if publication.direct_build_inputs:
-            data["direct_build_inputs"] = list(publication.direct_build_inputs)
+        data = publication.conan_data()
         if (source := publication.source) is not None:
             git = Git(self, str(source))
             url, commit = git.get_url_and_commit(repository=True)

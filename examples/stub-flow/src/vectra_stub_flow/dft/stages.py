@@ -10,7 +10,7 @@ from vectra.api.errors import InvalidPackage
 from vectra.api.records import JSON
 from vectra.api.runtime import Result
 
-from ..be.packages import BackendResultPackage, NetlistPackage
+from ..be.packages import ATPG_SIMULATION_DATA, BackendResultPackage, NetlistPackage
 from ..common.stage import GeneratedRecipe, StubContext
 from ..inputs import PnR
 from .packages import DftRtlPackage, DftSimulationPackage, ScanTclPackage
@@ -64,17 +64,15 @@ class SimulationContext(StubContext):
     command = "dft-sim"
 
     def validate_inputs(self) -> None:
-        self.atpg_data()
-
-    def atpg_data(self) -> Path:
         layout = self.build_inputs.one(BackendResultPackage)
         self.require_own_stage(layout)
-        data = layout.atpg_simulation_data
-        if data is None:
+        if not layout.has_output(ATPG_SIMULATION_DATA):
             raise InvalidPackage(
                 f"{layout.ref} lacks ATPG simulation data. Use a PnR release with Scan Tcl"
             )
-        return data
+
+    def atpg_data(self) -> Path:
+        return self.build_inputs.one(BackendResultPackage).file(ATPG_SIMULATION_DATA)
 
 
 def simulate_vectors(ctx: SimulationContext, directory: Path) -> Result:

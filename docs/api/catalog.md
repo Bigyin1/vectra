@@ -97,6 +97,7 @@ the record to that class. External files retain their declared absolute paths.
 | Fields | Meaning |
 | --- | --- |
 | `ref`, `binary_ref`, `is_editable` | Resolved recipe, optional binary reference and workspace status |
+| `package_id`, `options` | Selected Conan configuration and its options, when available |
 | `payload`, `file_names`, `has_source` | Flow-defined `JSON` data, declared artifact names and source availability |
 | `files`, `source` | Available paths keyed by artifact name, and the optional local checkout |
 | `schema_id`, `schema_version` | Published [result format](../advanced/stages.md#version-a-result) for typed results, otherwise `None` |

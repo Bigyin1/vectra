@@ -42,13 +42,13 @@ def working_sources(recipe: PackageRecipe, target: str | None) -> ComponentSourc
         root = Path(recipe.recipe_folder).resolve()
         manifest, models = SourcesManifest.load(root), ()
     else:
-        root, manifest, models = _packaged_sources(recipe._package_ref, recipe._declared_files())
+        root, manifest, models = _packaged_sources(recipe.package_ref, recipe.declared_files())
     return ComponentSources(
         root,
         manifest,
         target,
         models,
-        recipe._package_ref,
+        recipe.package_ref,
         recipe.source_variables_hook if isinstance(recipe, RtlModelsRecipe) else None,
     )
 

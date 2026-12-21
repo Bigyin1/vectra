@@ -129,8 +129,7 @@ class Catalog:
 
         if isinstance(project, Package):
             graph = Graph(self, project.ref, lockfile=lockfile)
-            graph._direct_readers[project.ref.package_name] = type(project)
-            return graph
+            return graph.for_package(project)
         if isinstance(project, Ref):
             return Graph(self, project, lockfile=lockfile)
         if lockfile is not None:

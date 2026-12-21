@@ -3,38 +3,32 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import cast
-
-from conan.api.model import PkgReference  # type: ignore[import-untyped]
 
 from ...api.errors import Conflict
+from ..packages.history import History, Pin
 from ..packages.references import Ref
 from .binary import BinaryRecipe
 
 
 @dataclass(frozen=True)
-class Pin:
-    key: str
+class SelectedPin:
+    pin: Pin
     source: str
-    schema_id: str | None
-
-    @property
-    def name(self) -> str:
-        return self.key.partition("/")[0]
 
 
-def _add_pin(pins: dict[str, Pin], pin: Pin) -> None:
-    expected = pins.setdefault(pin.name, pin)
-    if expected.key != pin.key:
+def _add_pin(pins: dict[str, SelectedPin], pin: Pin, source: str) -> None:
+    name = pin.ref.package_name
+    previous = pins.setdefault(name, SelectedPin(pin, source))
+    if previous.pin != pin:
         raise Conflict(
-            f"Conflicting upstream pin for {pin.name}: {expected.source} requires {expected.key}, "
-            f"but {pin.source} selects {pin.key}"
+            f"Conflicting upstream pin for {name}: {previous.source} requires {previous.pin}, "
+            f"but {source} selects {pin}"
         )
 
 
 class ConanHooks(BinaryRecipe):
     _pins: tuple[Pin, ...] = ()
-    _inherited: tuple[Pin, ...] = ()
+    _inherited: tuple[SelectedPin, ...] = ()
 
     def init(self) -> None:
         """Expose metadata and local paths for an editable Conan project."""
@@ -71,21 +65,28 @@ class ConanHooks(BinaryRecipe):
             if name not in pins and name not in selected:
                 continue
             if not package.ref.revision:
-                if name in pins and pins[name].key.partition("#")[0] != str(package.ref):
-                    _add_pin(pins, Pin(str(package.ref), str(self.ref), None))
+                if name in pins and pins[name].pin.ref.without_revision() != Ref(str(package.ref)):
+                    raise Conflict(
+                        f"Conflicting upstream pin for {name}: {pins[name].source} requires "
+                        f"{pins[name].pin}, but {self.ref} selects {package.ref}"
+                    )
                 self.output.warning(
                     f"{self.ref}: editable {package.ref} has no published revision. "
                     "Only its version can be checked against inherited pins."
                 )
                 continue
-            key = PkgReference(package.ref, package.pref.package_id).repr_notime()
             metadata = (package.conan_data or {}).get("vectra", {})
-            _add_pin(pins, Pin(key, str(self.ref), metadata.get("schema_id")))
-        self._pins = tuple(pins[name] for name in sorted(pins))
+            pin = Pin(
+                ref=Ref(package.ref.repr_notime()),
+                package_id=package.pref.package_id,
+                schema_id=metadata.get("schema_id"),
+            )
+            _add_pin(pins, pin, str(self.ref))
+        self._pins = tuple(pins[name].pin for name in sorted(pins))
 
-    def _inherited_pins(self) -> dict[str, Pin]:
-        pins: dict[str, Pin] = {}
-        component = self._package_ref.component_name
+    def _inherited_pins(self) -> dict[str, SelectedPin]:
+        pins: dict[str, SelectedPin] = {}
+        component = self.package_ref.component_name
         if component is None:
             return pins
         for package in self.dependencies.direct_host.values():
@@ -98,10 +99,9 @@ class ConanHooks(BinaryRecipe):
                     "Use the published package to check the full chain."
                 )
                 continue
-            data = package.conan_data or {}
-            schemas = cast(dict[str, str], data.get("pin_schemas", {}))
-            for key in cast(list[str], data.get("upstream_pins", ())):
-                _add_pin(pins, Pin(key, str(package.ref), schemas.get(key)))
+            history = History.read(package.conan_data or {}, Ref(package.ref.repr_notime()))
+            for pin in history.pins:
+                _add_pin(pins, pin, str(package.ref))
         return pins
 
     def layout(self) -> None:

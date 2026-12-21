@@ -41,7 +41,7 @@ def test_clean_conan_home_needs_profiles_only_for_dependency_resolution(
     workspace.init()
     workspace.add(recipe.parent)
     assert workspace.members == {ref: recipe.parent}
-    assert catalog.read_recipe(recipe)._package_ref == ref
+    assert catalog.read_recipe(recipe).package_ref == ref
 
     lock = recipe.with_name("conan.lock")
     lock.write_bytes(b"previous lock contents\n")

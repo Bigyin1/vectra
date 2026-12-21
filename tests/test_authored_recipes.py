@@ -1,5 +1,6 @@
 """Resolve working recipes and publish portable Conan packages."""
 
+import json
 import os
 import subprocess
 import sys
@@ -231,9 +232,9 @@ class Scan(PackageRecipe):
     recipe = reader.read_recipe(path)
     with trace_operations() as trace:
         inputs = dict(reader.prepare(recipe).context.dependencies)
-
-    assert inputs[netlist.ref.package_name].files["soc.v"].read_text() == "netlist"
-    assert inputs[scripts.ref.package_name].files["scan.tcl"].read_text() == "script"
+        assert trace.package_downloads == 0
+        assert inputs[netlist.ref.package_name].files["soc.v"].read_text() == "netlist"
+        assert inputs[scripts.ref.package_name].files["scan.tcl"].read_text() == "script"
     assert sum(cmd[:2] == ("graph", "info") for cmd in trace.commands) == 1
     assert trace.package_downloads == 2
     assert trace.installs == 0
@@ -322,9 +323,12 @@ def test_native_working_commands_and_standalone_consumer(
     catalog: Catalog, conan_server: LocalServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     lib = publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("support/1.0")))
+    netlist = publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("netlist/1.0")))
     project = tmp_path / "producer"
     project.mkdir()
-    (project / "publisher_flow.py").write_text("""from vectra.api.recipes import PackageRecipe
+    (
+        project / "publisher_flow.py"
+    ).write_text("""from vectra.api.recipes import Input, PackageRecipe
 from vectra.api.runtime import Artifact, Package
 
 class Layout(Package):
@@ -336,12 +340,16 @@ class Producer(PackageRecipe):
     result = Layout
     options = {"tracks": ["7", "9"]}
     default_options = {"tracks": "9"}
+
+    @classmethod
+    def resolve_inputs(cls):
+        yield Input("support/1.0", Package, "runtime", pin=True)
+        yield Input("netlist/1.0", Package, "build")
 """)
     declaration = """from publisher_flow import Producer
 class Cpu(Producer):
     name = "cpu-layout"
     version = "1.0"
-    requires = ("support/1.0",)
     artifacts = {"lef": "cpu.lef"}
 """
     path = project / "conanfile.py"
@@ -357,16 +365,35 @@ class Cpu(Producer):
         local.syspath_prepend(str(project))
         published = catalog.prepare(catalog.read_recipe(path)).publish()
     assert path.read_text() == declaration
-    assert (
-        "publisher_flow"
-        not in catalog._stored_recipe(published.ref).directory.joinpath("conanfile.py").read_text()
+    stored = catalog._stored_recipe(published.ref)
+    assert "publisher_flow" not in (stored.directory / "conanfile.py").read_text()
+    assert stored.data["pins"] == [{"ref": str(lib.ref), "package_id": lib.package_id}]
+    assert stored.data["build_inputs"] == [
+        {"ref": str(netlist.ref), "package_id": netlist.package_id, "direct": True}
+    ]
+
+    _check_standalone_install(
+        conan_server.configure(tmp_path / "cold"), tmp_path, published.ref, lib.ref
     )
 
-    cache = conan_server.configure(tmp_path / "cold")
-    args = ("--requires", str(published.ref))
-    assert str(lib.ref) in _native(cache, tmp_path, "graph", "info", *args, standalone=True)
+
+def _check_standalone_install(cache: Path, tmp_path: Path, published: Ref, runtime: Ref) -> None:
+    args = ("--requires", str(published))
+    output = tmp_path / "consumer.json"
+    _native(
+        cache,
+        tmp_path,
+        "graph",
+        "info",
+        *args,
+        "--format=json",
+        f"--out-file={output}",
+        standalone=True,
+    )
+    nodes = json.loads(output.read_text())["graph"]["nodes"].values()
+    assert {node["ref"] for node in nodes if node["name"]} == {str(runtime), str(published)}
     _native(cache, tmp_path, "install", *args, "--build=never", standalone=True)
-    assert Catalog(cache).get(published.ref).files["lef"].read_text() == "macro"
+    assert Catalog(cache).get(published).files["lef"].read_text() == "macro"
 
 
 @pytest.mark.conan_remote

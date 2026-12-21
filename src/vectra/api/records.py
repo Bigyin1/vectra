@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, TypeAlias
 from frozendict import deepfreeze, frozendict
 
 from .._internal.packages.references import Ref
+from .errors import InvalidPackage
 
 if TYPE_CHECKING:
     from .._internal.packages.metadata import PackageMetadata
@@ -34,6 +35,8 @@ class Record:
     is_editable: bool = field(default=False, compare=False)
     source: Path | None = field(default=None, compare=False)
     binary_ref: str | None = field(default=None, compare=False)
+    package_id: str | None = field(default=None, compare=False)
+    options: Mapping[str, str] | None = field(default=None, compare=False)
     _files: Mapping[str, Path] | None = field(default=None, compare=False)
     _external_files: Mapping[str, Path] = field(default_factory=frozendict)
     _metadata: InitVar[PackageMetadata | None] = None
@@ -43,6 +46,15 @@ class Record:
 
         if self.source is not None and not self.has_source:
             raise ValueError("The package declares no SCM source")
+        if self.options is not None:
+            object.__setattr__(self, "options", frozendict(self.options))
+        if self.binary_ref:
+            package_id = self.binary_ref.partition(":")[2].partition("#")[0]
+            if self.package_id and self.package_id != package_id:
+                raise InvalidPackage(
+                    f"Binary configuration differs from the selection for {self.ref}"
+                )
+            object.__setattr__(self, "package_id", package_id)
         if self._files is not None:
             # Materialization reuses the already validated, frozen record.
             return
@@ -72,8 +84,9 @@ class Record:
         *,
         files: Mapping[str, Path] | None = None,
         source: Path | None = None,
-        is_editable: bool = False,
         binary_ref: str | None = None,
+        package_id: str | None = None,
+        options: Mapping[str, str] | None = None,
     ) -> Record:
         paths = files or {}
         if set(self.file_names) - self._external_files.keys() != paths.keys():
@@ -82,8 +95,9 @@ class Record:
             self,
             _files=frozendict({**paths, **self._external_files}),
             source=source,
-            is_editable=is_editable,
             binary_ref=binary_ref,
+            package_id=package_id or self.package_id,
+            options=options if options is not None else self.options,
         )
 
     def to_dict(self) -> dict[str, JSON]:

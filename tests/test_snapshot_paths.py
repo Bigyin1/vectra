@@ -30,7 +30,7 @@ def test_publish_and_lockfile_stay_in_original_project_after_chdir(
     recipe = locked_recipe(catalog, Path("conanfile.py"))
     graph = recipe._resolve(catalog)
     monkeypatch.chdir(second)
-    assert graph.root_ref == recipe._package_ref
+    assert graph.root_ref == recipe.package_ref
     assert graph.records == ()
     assert recipe.lockfile == first / "conan.lock"
     assert not (second / "conan.lock").exists()

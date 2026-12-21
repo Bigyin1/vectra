@@ -53,7 +53,7 @@ class Graph(ResolvedGraph):
                 ),
             )
         )
-        self._initialize(catalog, record.ref, graph, lockfile=lockfile, working=True)
+        self._initialize(catalog, record.ref, graph, lockfile=lockfile, mode="working")
 
     @property
     def requirements(self) -> tuple[Ref, ...]:

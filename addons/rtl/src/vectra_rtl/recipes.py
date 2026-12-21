@@ -46,7 +46,7 @@ class RtlModelsRecipe(PackageRecipe):
         if self.track_sources:
             return
         name = PACKAGED_SOURCES_MANIFEST
-        manifest = self._declared_files().get(name)
+        manifest = self.declared_files().get(name)
         supplied = files.get(name)
         if (
             supplied is not None

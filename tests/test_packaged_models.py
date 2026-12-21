@@ -69,7 +69,7 @@ targets: {{default: {{filesets: [rtl]}}}}
 
     recipe = locked_recipe(catalog, path)
     external = {"rtl/stdcells.sv": shared / "stdcells.sv", "stdcells.gds": shared / "stdcells.gds"}
-    result = Result({**recipe._declared_files(), **external}, external_outputs=frozenset(external))
+    result = Result({**recipe.declared_files(), **external}, external_outputs=frozenset(external))
     return catalog.prepare(recipe).publish(result).ref
 
 
@@ -301,10 +301,10 @@ def test_named_dependency_downloads_only_the_requested_package(
 
     with trace_operations() as trace:
         selected = reader.context(soc.ref).dependencies[_TECH.package_name]
-
-    assert selected.ref == technology.ref
-    assert selected.files["technology.lef"].read_text() == "library"
-    assert trace.package_downloads == 1
+        assert selected.ref == technology.ref
+        assert trace.package_downloads == 0
+        assert selected.files["technology.lef"].read_text() == "library"
+    assert trace.downloaded_packages == (_TECH.package_name,)
     assert trace.source_clones == 0
 
 

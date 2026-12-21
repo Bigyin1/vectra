@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from functools import cache
+from functools import cache, partial
 from typing import TYPE_CHECKING, TypeVar, cast
 
 from ..errors import InvalidPackage
@@ -36,22 +36,31 @@ class Dependencies(Mapping[str, Package]):
         return name in self._direct
 
     def _load(
-        self, refs: Iterable[Ref], reader_for: Callable[[Ref], type[Package]]
+        self, refs: Iterable[Ref], reader_for: Callable[[Ref], type[Package]], *, lazy: bool = True
     ) -> tuple[Package, ...]:
-        """Cache each view separately. The graph shares files across all readers."""
+        """Validate all views first. A group shares one fetch on first file access."""
         selected = tuple((ref, reader_for(ref)) for ref in refs)
-        missing = {ref: reader for ref, reader in selected if (ref, reader) not in self._packages}
-        sources: set[Ref] = set()
-        for ref, reader in missing.items():
-            info = self._graph.info(ref)
-            reader._check_input(info)
-            if reader._source_policy != "none" and info.has_source:
-                sources.add(ref)
-        if sources or len(missing) > 1:
-            self._graph._fetch(missing, sources)
-        for ref, reader in missing.items():
-            self._packages[ref, reader] = reader(self._graph.artifact(ref))
-        return tuple(self._packages[key] for key in selected)
+        # A narrower query must not trigger a previous all() group's pending fetch.
+        missing = {}
+        for key in selected:
+            ref, reader = key
+            existing = self._packages.get(key)
+            if existing is None or existing._load is not None:
+                missing[key] = existing if existing is not None else reader(self._graph.info(ref))
+        sources = {
+            ref
+            for (ref, reader), package in missing.items()
+            if reader._source_policy != "none" and package.has_source
+        }
+        load = self._graph._store.loader(tuple(ref for ref, _ in missing), sources)
+        for (ref, _), package in missing.items():
+            package._load = partial(load, ref)
+        self._packages.update(missing)
+        packages = tuple(self._packages[key] for key in selected)
+        if not lazy:
+            for package in packages:
+                package._contents()
+        return packages
 
     def _matches(self, result: type[Package], name: str | None = None) -> list[Ref]:
         # Select by format first. A matching input with a wrong major must fail
@@ -97,13 +106,13 @@ class Dependencies(Mapping[str, Package]):
         graph = self._graph.with_readers(readers)
         refs = self._direct.values()
         if select is None and not metadata_only:
-            return self._load(refs, graph.reader)
+            return self._load(refs, graph.reader, lazy=False)
 
         metadata = (graph.reader(ref)(graph.info(ref)) for ref in refs)
         selected = tuple(item for item in metadata if select is None or select(item))
         if metadata_only:
             return selected
-        return self._load((item.ref for item in selected), graph.reader)
+        return self._load((item.ref for item in selected), graph.reader, lazy=False)
 
     def subgraph(self, package: Package) -> Dependencies:
         """Use a direct input's runtime dependencies, sharing the graph and file cache."""
@@ -141,4 +150,4 @@ class Dependencies(Mapping[str, Package]):
         )
         if metadata_only:
             return tuple(describe(item.ref) for item in records)
-        return self._load((item.ref for item in records), graph.reader)
+        return self._load((item.ref for item in records), graph.reader, lazy=False)

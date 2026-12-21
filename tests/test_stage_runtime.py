@@ -344,8 +344,14 @@ class GitDocument(SourcePackage):
 
 
 def test_checkout_visibility_depends_on_the_result_contract(tmp_path: Path) -> None:
-    record = Record(Ref("docs/1.0"), has_source=True, schema_id="test.git", schema_version="2.0")
-    checkout = record._with_contents(source=tmp_path, is_editable=True)
+    record = Record(
+        Ref("docs/1.0"),
+        has_source=True,
+        is_editable=True,
+        schema_id="test.git",
+        schema_version="2.0",
+    )
+    checkout = record._with_contents(source=tmp_path)
 
     class GeneratedDocument(Package):
         schema_id = "test.git"
@@ -600,6 +606,15 @@ class Library(PackageRecipe):
     default_options = {"tracks": "7"}
 """)
     library = catalog.prepare(locked_recipe(catalog, path)).publish()
+    profile = catalog._client.home / "profiles/default"
+    original = profile.read_text()
+    profile.write_text(original + "\n[options]\ncells/*:tracks=9\n")
+    try:
+        alternative = catalog.prepare(locked_recipe(catalog, path)).publish()
+    finally:
+        profile.write_text(original)
+    seven, nine = Package(library), Package(alternative)
+    assert seven.ref == nine.ref and seven.package_id != nine.package_id
     path.write_text("""from vectra.api.recipes import Input, PackageRecipe
 from vectra.api.runtime import Package
 class Design(PackageRecipe):
@@ -610,6 +625,13 @@ class Design(PackageRecipe):
         yield Input("cells/1.0", Package, "build")
 """)
     design = catalog.prepare(locked_recipe(catalog, path)).publish()
+    outside = catalog.context(design.ref)
+    with pytest.raises(InvalidPackage, match="package ID"):
+        outside.built_from(design.ref, Package(catalog.info(seven.ref)))
+    assert outside.built_from(design.ref, seven.ref)
+    for direct in (True, False):
+        assert outside.built_from(design.ref, seven, direct=direct)
+        assert not outside.built_from(design.ref, nine, direct=direct)
     for tracks in ("7", "9"):
         path.write_text(f"""from vectra.api.recipes import PackageRecipe
 class Consumer(PackageRecipe):
@@ -620,6 +642,8 @@ class Consumer(PackageRecipe):
 """)
         ctx = catalog.prepare(locked_recipe(catalog, path)).context
         assert ctx.built_from(design.ref, library.ref) == (tracks == "7")
+        assert ctx.built_from(design.ref, seven) == (tracks == "7")
+        assert not ctx.built_from(design.ref, nine)
         assert not ctx.built_from(design.ref, Ref("cells/1.0#other"))
 
 

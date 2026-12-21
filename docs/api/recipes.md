@@ -15,7 +15,9 @@ to shared storage in `external_names`. Set `payload` for JSON metadata and
 The [typed result](runtime.md#package) controls what a tool receives.
 `lockfile` points to `conan.lock`.
 
-Set `name` and `version` explicitly.
+Set `name` and `version` explicitly. Flow extensions can read the working
+recipe's `package_ref` and call `declared_files()` for a mapping of artifact
+names to paths resolved against the recipe directory.
 
 ## Working and published recipes
 
@@ -45,9 +47,10 @@ can consume a graph of these releases using Conan alone. A consumer using the
 Vectra API supplies its own [readers](runtime.md#consumer-defined-readers).
 Opening a checkout for development still needs its flow.
 
-Before exporting, Vectra rejects dependencies with bundled artifacts when
-Conan reports a missing binary for the selected profile and options.
-The check uses the resolved graph and does not download the archives.
+Before `run_and_publish()` starts the transformation, Vectra checks the lock,
+rejects editable dependencies and checks that Conan found the required
+binaries for the selected profile and options. This uses the resolved graph
+without downloading archives. `publish()` runs the same checks for prepared files.
 
 The generated recipe describes prebuilt packages. Custom Conan behavior such
 as `configure()`, `requirements()`, `package_id()` and `package()` cannot be
@@ -127,12 +130,9 @@ synthesis_inputs = (
 )
 ```
 
-Vectra stores each pin as `name/version#revision:package_id` under
-`upstream_pins` in `conandata.yml`. For typed packages, `pin_schemas`
-maps the same keys to their format IDs. This lets a flow check
-[required build inputs](runtime.md#validate-inputs) without fetching
-inherited packages. Pins from releases without this information still
-constrain versions but cannot be identified by format.
+Vectra stores each pin with its recipe revision, package ID and optional
+format ID. A flow can check [required build inputs](runtime.md#validate-inputs)
+without fetching inherited packages.
 Incompatible inherited pins or a
 different choice in the visible host graph, including transitive inputs,
 fail during lock creation or preparation. Editable packages have no
@@ -143,6 +143,32 @@ Conan resolves all runtime requirements together, regardless of `pin`.
 A pinned direct runtime input also participates in the producer's binary
 ID through Conan's `full_mode`. Reuse the host profile and options with
 the Conan lock to reproduce a particular binary.
+
+### Build history in `conandata.yml`
+
+`pins` records choices that constrain later stages of this component.
+`build_inputs` records the inputs used to build this particular result.
+Each list is omitted when empty. A build input that is also reachable
+through another input has a single entry with `direct: true`.
+
+```yaml
+pins:
+  - ref: "demo-cpu--pnr/1.0#abc123"
+    package_id: "c1d2"
+    schema_id: "stub.layout"
+build_inputs:
+  - ref: "demo-top--synth/2.0#def456"
+    package_id: "a1b2"
+    direct: true
+  - ref: "demo-top--rtl/1.0#abc123"
+    package_id: "a3b4"
+    direct: false
+```
+
+**Migration.** Republish packages with the former build history or pin
+fields in dependency order. Refresh the consumer's `conan.lock` after
+publishing each input. Vectra identifies obsolete data by package reference
+and stops. Packages without history or pins remain readable.
 
 ## Runtime-only recipes
 

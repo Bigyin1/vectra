@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from itertools import chain
 from pathlib import Path
@@ -45,12 +45,12 @@ class GitSources:
     def __get__(self, instance: Package | None, owner: type[Package]) -> Path | None:
         if instance is None:
             return None
-        path = instance._record.source
+        path = instance._contents().source
         if path is None and not self.optional:
             raise InvalidPackage(
                 f"Fetch {instance.ref} using with_sources=True to read Git sources"
             )
-        if path is not None and instance._record.is_editable:
+        if path is not None and instance.is_editable:
             for directory in (path, *path.parents):
                 if (directory / ".git").exists():
                     return directory
@@ -71,6 +71,7 @@ class Package:
         super().__init_subclass__()
         if {"required_outputs", "external_outputs"} & vars(cls).keys():
             raise InvalidPackage("Declare files with Artifact() or Artifact(external=True)")
+        cls._check_field_names()
         artifacts: dict[str, Artifact] = {}
         fields: dict[str, Metadata[Any]] = {}
         members = (vars(base).items() for base in reversed(cls.__mro__))
@@ -89,6 +90,24 @@ class Package:
             or fields.keys() & artifacts.keys()
         ):
             raise InvalidPackage(f"Conflicting package fields on {cls.__name__}")
+
+    @classmethod
+    def _check_field_names(cls) -> None:
+        reserved = (
+            vars(Package).keys()
+            | Package.__annotations__.keys()
+            | {"published_schema_id", "published_schema_version"}
+        )
+        seen: dict[str, object] = {}
+        members = (vars(base).items() for base in cls.__mro__)
+        for name, value in chain.from_iterable(members):
+            visible = seen.setdefault(name, value)
+            if not isinstance(value, (Artifact, Metadata, GitSources)):
+                continue
+            if name in reserved or name.startswith("_"):
+                raise InvalidPackage(f"Reserved package field {cls.__name__}.{name}")
+            if type(visible) is not type(value):
+                raise InvalidPackage(f"Cannot shadow inherited field {cls.__name__}.{name}")
 
     @classmethod
     def create(cls, **values: object) -> Result:
@@ -112,6 +131,7 @@ class Package:
     def __init__(self, record: Record) -> None:
         self._check_input(record)
         self._record = record
+        self._load: Callable[[], Record] | None = None
         self._roles: Mapping[str, object] | None = None
         if record.schema_id and isinstance(record.payload, Mapping) and "outputs" in record.payload:
             roles = record.payload["outputs"]
@@ -179,6 +199,20 @@ class Package:
         return self._record.ref
 
     @property
+    def is_editable(self) -> bool:
+        return self._record.is_editable
+
+    @property
+    def package_id(self) -> str | None:
+        """Selected Conan configuration, when available without a new resolution."""
+        return self._record.package_id
+
+    @property
+    def options(self) -> Mapping[str, str] | None:
+        """Resolved options, or None for a record without a Conan selection."""
+        return self._record.options
+
+    @property
     def payload(self) -> JSON:
         """Immutable flow-specific metadata, also available before fetching files."""
         return self._record.payload
@@ -193,9 +227,15 @@ class Package:
         """Whether the recipe declares a source checkout."""
         return self._record.has_source
 
+    def _contents(self) -> Record:
+        if self._load is not None:
+            self._record = self._load()
+            self._load = None
+        return self._record
+
     @property
     def files(self) -> Mapping[str, Path]:
-        return self._record.files
+        return self._contents().files
 
     def _filename(self, name: str) -> str | None:
         if self._roles is None:

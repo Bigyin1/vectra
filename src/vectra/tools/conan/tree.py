@@ -27,7 +27,7 @@ def _package_label(graph: Graph, ref: Ref, *, style: str = "", item: Input | Non
         traits: list[str] = [item.scope]
         if item.pin:
             traits.append("pinned")
-        if item.scope == "dev" and not graph._dev:
+        if item.scope == "dev" and not graph.dev:
             traits.append("constraint only")
         label.append(f" [{', '.join(traits)}]", style="cyan")
     if options := graph.options(ref):
@@ -68,8 +68,8 @@ def _add_inherited_pins(root: Tree, graph: Graph) -> None:
     if not pins:
         return
     section = root.add(Text("Inherited pins", style="bold"))
-    for pin in pins:
-        section.add(Text(f"{pin.key.partition('#')[0]} via {pin.source}"))
+    for selection in pins:
+        section.add(Text(f"{selection.pin.ref.without_revision()} via {selection.source}"))
 
 
 def add_tree_command(

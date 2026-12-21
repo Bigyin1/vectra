@@ -11,8 +11,9 @@ from ...api.errors import Conflict, InvalidPackage
 from ...api.records import Record, Ref
 from ..conan import registry
 from ..conan.types import NativeGraph
+from ..packages.history import BuildInput, History
 from ..packages.recipe import StoredRecipe
-from .preparation import PackageInput, Publication, publishing
+from .preparation import Publication, ReleaseInputs, publishing
 
 if TYPE_CHECKING:
     from ...api.catalog import Catalog
@@ -22,30 +23,24 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-def publish(
-    catalog: Catalog,
-    recipe_file: Path,
-    record: PackageInput,
-    *,
-    dependencies: tuple[Ref, ...],
-    lockfile: Path,
-) -> Record:
+def publish(catalog: Catalog, publication: Publication, *, lockfile: Path) -> Record:
     remote = catalog._client.require_remote()
-    log.info("Preparing %s for publication to %s", record.ref, remote)
-    publication = Publication(recipe_file, record, dependencies)
+    log.info("Preparing %s for publication to %s", publication.ref, remote)
     log.debug(
-        "Package %s has %d bundled files, %d external files, and %d pinned requirements",
-        record.ref,
+        "Package %s has %d bundled files and %d pinned requirements",
+        publication.ref,
         len(publication.files),
-        len(record.external_names),
-        len(publication.requirements),
+        len(publication.inputs.dependencies),
     )
-    with publishing(publication), TemporaryDirectory(prefix="vectra-publish-") as temporary:
+    with (
+        TemporaryDirectory(prefix="vectra-publish-") as temporary,
+        publishing(publication, Path(temporary)),
+    ):
         native = catalog._client.export_package(
             publication.write_recipe(Path(temporary)),
             lockfile=lockfile,
             output=Path(temporary),
-            options=record.export_options,
+            options=publication.inputs.options,
         )
     return _upload(catalog, native)
 
@@ -75,10 +70,8 @@ def _upload(catalog: Catalog, native: NativeGraph) -> Record:
     return installed
 
 
-def pin_dependencies(
-    graph: Graph, declared: tuple[Ref, ...], record: PackageInput
-) -> tuple[Ref, ...]:
-    """Export runtime edges, validated chain pins and private build history."""
+def release_inputs(graph: Graph, declared: tuple[Ref, ...]) -> ReleaseInputs:
+    """Check all release edges without downloading archives or starting a tool."""
     if editable := next((item for item in graph.records if item.is_editable), None):
         raise InvalidPackage(f"Publication cannot use editable input {editable.ref}")
     pins = tuple(graph.resolve_ref(ref) for ref in declared)
@@ -89,18 +82,23 @@ def pin_dependencies(
             raise InvalidPackage(f"Publication input {ref} needs an exact published revision")
     root = cast("ConanHooks", graph.loaded_recipe(graph.root_ref))
     graph._check_publication_binaries()
-    record.upstream_pins = {pin.key: pin.schema_id for pin in root._pins}
-    if record.upstream_pins:
-        # Replay runtime options when computing the published package ID.
-        record.export_options = graph._resolved.install_options
-    _record_build_history(graph, record)
-    return tuple(item.ref for item in graph.dependencies(scope="runtime"))
+    history = History(pins=root._pins, build_inputs=_build_inputs(graph))
+    return ReleaseInputs(
+        dependencies=tuple(item.ref for item in graph.dependencies(scope="runtime")),
+        history=history,
+        options=graph._resolved.install_options if history.pins else (),
+    )
 
 
-def _record_build_history(graph: Graph, record: PackageInput) -> None:
-    inputs = graph.dependencies(scope="build")
-    record.direct_build_inputs = tuple(sorted(graph._build_key(item.ref) for item in inputs))
-    history = set(record.direct_build_inputs)
-    for item in inputs:
-        history.update(graph._build_history(item.ref))
-    record.built_with = tuple(sorted(history))
+def _build_inputs(graph: Graph) -> tuple[BuildInput, ...]:
+    direct = graph.dependencies(scope="build")
+    ancestors = {
+        (item.ref, item.package_id)
+        for parent in direct
+        for item in graph._history(parent.ref).build_inputs
+    }
+    parents = {(item.ref, graph.package_id(item.ref)) for item in direct}
+    return tuple(
+        BuildInput(ref=ref, package_id=package_id, direct=(ref, package_id) in parents)
+        for ref, package_id in sorted(ancestors | parents)
+    )

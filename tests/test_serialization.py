@@ -4,16 +4,41 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
+from pathlib import Path
 
 import pytest
 
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish
 from tests.helpers import local_record
+from vectra._internal.packages.recipe import StoredRecipe
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import JSON, Record, Ref
+
+
+@pytest.mark.parametrize(
+    ("history", "message"),
+    [
+        ({"built_with": ["lib/1.0#rev:id"]}, "Republish"),
+        ({"upstream_pins": {"lib": "lib/1.0#rev:id"}}, "Republish"),
+        ({"pins": [{"ref": "lib/1.0", "package_id": "id"}]}, "exact recipe revision"),
+        ({"pins": [{"ref": "lib/1.0#rev", "package_id": "id"}] * 2}, "Duplicate pin"),
+        ({"build_inputs": [{"ref": "lib/1.0#rev", "package_id": "id"}]}, "direct"),
+        (
+            {"build_inputs": [{"ref": "lib/1.0#rev", "package_id": "id", "direct": True}] * 2},
+            "Duplicate build input",
+        ),
+    ],
+)
+def test_invalid_build_history_names_the_package(
+    tmp_path: Path, history: dict[str, object], message: str
+) -> None:
+    data = {"vectra": {"payload": None}, **history}
+    (tmp_path / "conandata.yml").write_text(json.dumps(data))
+    with pytest.raises(InvalidPackage, match=rf"(?s)design/1\.0#rev.*{message}"):
+        StoredRecipe(tmp_path, reference="design/1.0#rev")
 
 
 def test_registry_roundtrip_preserves_content_and_nested_immutability(*, catalog: Catalog) -> None:

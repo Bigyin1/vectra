@@ -39,6 +39,15 @@ class TextView(Package):
     body = Artifact("text")
 
 
+def test_package_fields_cannot_hide_reader_api_or_inherited_fields() -> None:
+    with pytest.raises(InvalidPackage, match=r"Reserved package field Unsafe\.files"):
+        type("Unsafe", (Package,), {"files": Artifact()})
+    with pytest.raises(InvalidPackage, match=r"Reserved package field Unsafe\.package_id"):
+        type("Unsafe", (Package,), {"package_id": Metadata(str)})
+    with pytest.raises(InvalidPackage, match=r"Cannot shadow inherited field Broken\.text"):
+        type("Broken", (Document,), {"text": None})
+
+
 class Indexed(Document):
     schema_id = "test.indexed"
     schema_version = "1.0"
@@ -193,7 +202,11 @@ def test_independent_readers_share_downloads(conan_server: LocalServer, tmp_path
         assert not inputs.all(Indexed)
         assert trace.package_downloads == 0
         view = assert_type(inputs.one(TextView), TextView)
-        assert view is inputs["book"] is inputs.topological()[0]
+        assert view is inputs["book"] is inputs.all(TextView)[0]
+        assert view.ref == release.ref and view.has_output("text")
+        assert view.package_id and not view.is_editable
+        assert trace.package_downloads == 0
+        assert view is inputs.topological()[0]
         assert view.body.read_text() == "Draft"
         original = inputs.one(Document, name="book")
         assert original.text == view.body and original.pages == 1
@@ -285,9 +298,13 @@ def test_checkout_root_in_workspace(tmp_path: Path) -> None:
 
     root = git_repository(tmp_path / "repo", {"stage/run.tcl": "", "shared/setup.tcl": ""})
     editable = Record(
-        Ref("tools/1.0"), has_source=True, schema_id="test.scripts", schema_version="1.0"
+        Ref("tools/1.0"),
+        has_source=True,
+        is_editable=True,
+        schema_id="test.scripts",
+        schema_version="1.0",
     )
-    record = editable._with_contents(source=root / "stage", is_editable=True)
+    record = editable._with_contents(source=root / "stage")
     assert Scripts(record).sources == root
 
 

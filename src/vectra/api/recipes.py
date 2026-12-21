@@ -100,7 +100,8 @@ class PackageRecipe(ConanHooks):
             raise InvalidPackage(f"{cls.__name__} requires a callable transform")
 
     @property
-    def _package_ref(self) -> Ref:
+    def package_ref(self) -> Ref:
+        """Identify the working recipe before it has a published revision."""
         if not self.name or not self.version:
             raise InvalidPackage("Set a package name and version")
         return Ref.from_fields(self.name, self.version)
@@ -108,7 +109,8 @@ class PackageRecipe(ConanHooks):
     def _package_payload(self, payload: JSON = None) -> JSON:
         return self.payload if payload is None else payload
 
-    def _declared_files(self) -> dict[str, Path]:
+    def declared_files(self) -> dict[str, Path]:
+        """Resolve declared artifact paths relative to this recipe directory."""
         directory = Path(self.recipe_folder)
         return {name: directory / path for name, path in self._artifact_paths().items()}
 
@@ -120,11 +122,11 @@ class PackageRecipe(ConanHooks):
         """Collect declared or generated files without executing a transformation."""
         reader = self.result
         sources = self.track_sources or reader._source_policy == "required"
-        files = self._declared_files() if result is None else dict(result.outputs)
+        files = self.declared_files() if result is None else dict(result.outputs)
         external = self.external_names if result is None else result.external_outputs
         external |= reader._external_roles.intersection(files)
         return PackageInput(
-            self._package_ref,
+            self.package_ref,
             self._package_payload(result.metadata if result and result.metadata else None),
             source=Path(self.recipe_folder) if sources else None,
             schema_id=getattr(reader, "schema_id", None),
@@ -134,8 +136,8 @@ class PackageRecipe(ConanHooks):
         )
 
     @classmethod
-    def _export_attributes(cls) -> dict[str, object]:
-        """Keep Conan's declarative binary configuration without importing the flow."""
+    def _check_export_hooks(cls) -> None:
+        """A standalone recipe cannot carry executable hooks from its producer."""
         for hook in (
             "config_options",
             "configure",
@@ -149,6 +151,10 @@ class PackageRecipe(ConanHooks):
         ):
             if getattr(cls, hook, None) is not getattr(PackageRecipe, hook, None):
                 raise InvalidPackage(f"Cannot export custom {hook}() in a standalone Conan recipe")
+
+    @classmethod
+    def _export_attributes(cls) -> dict[str, object]:
+        """Keep Conan's declarative binary configuration without importing the flow."""
         return {
             key: value
             for key in ("options", "default_options", "package_type")
@@ -171,7 +177,7 @@ class PackageRecipe(ConanHooks):
     def _resolve(self, catalog: Catalog, *, dev: bool = False) -> Graph:
         return Graph(
             catalog,
-            self._package_ref,
+            self.package_ref,
             lockfile=self.lockfile,
             dev=dev,
             recipe_file=Path(self.recipe_folder) / "conanfile.py",

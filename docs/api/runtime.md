@@ -34,8 +34,12 @@ subclass through `context_type`.
 
 Use `ctx.dependencies` for runtime inputs, `ctx.build_inputs` for build inputs
 and `ctx.dev_inputs` for enabled development inputs. Each group supports the queries below.
-Iteration yields direct package names in the selected group. Reading a
-package materializes and caches its contents.
+Iteration yields direct package names in the selected group. Indexing,
+`one()` and `all()` return readers immediately. Inspecting `ref`, `payload`,
+`package_id`, `options`, `is_editable`, `file_names` or `has_output()` does
+not fetch archives. Reading `files`, an artifact or a Git checkout loads
+the contents. `direct()` and `topological()` fetch their selection before
+returning unless you request `metadata_only=True`.
 
 | Query | Meaning |
 | --- | --- |
@@ -79,17 +83,23 @@ Type queries select the published `schema_id` and check its major version.
 Use `Package` to select untyped resources.
 `direct()`, `all()` and `topological()` batch missing Git checkouts into one Conan
 install per query. Repeated queries and subgraphs reuse fetched contents.
-`built_from(result, source)` reads the selected result’s `built_with` metadata
-without downloading its build inputs. The history includes direct build inputs
-and their build histories, regardless of which files the tool opened. It
-excludes runtime and development edges. A source in the current graph must
-match both recipe revision and package ID. For a source outside the graph,
-pass an exact `Ref("name/version#revision")` to check that revision alone.
-Pass `direct=True` to `built_from` to check only immediate build edges
-recorded in `direct_build_inputs`. For example, PnR can have synthesis as a
-direct input and RTL as a transitive ancestor. A result without that
-metadata cannot establish a direct match. Editable results have no
-published build history.
+
+### Check build ancestry
+
+`ctx.built_from(result, source)` inspects the result's recorded
+[build history](recipes.md#build-history-in-conandatayml) without fetching
+its inputs. It follows build edges only. All declared build inputs count,
+even if the tool never opened a particular file. With `direct=True` only
+immediate build inputs count.
+
+Pass a `Package` to check a particular configuration. Vectra compares the
+recipe revision and the Conan package ID when selected. A conflicting
+selection in the current graph returns `False`. For a `Ref` in the graph,
+Vectra uses the configuration from that graph. Outside the graph, an exact
+`Ref("name/version#revision")` checks the recipe revision alone.
+A `Package` from outside the graph must carry a package ID. Use its
+`ref` explicitly if you only have recipe metadata.
+Editable results have no published build history.
 
 ## Consumer-defined readers
 
@@ -269,7 +279,11 @@ on shared storage. `Metadata` accepts `str`, `int`, `bool`, `float` and Pydantic
 and publication validate required files and metadata. Reading a compatible
 older minor checks each field on access. See [version rules](../advanced/stages.md#version-a-result).
 
-`ref` identifies the resolved package.
+Field names must leave the `Package` API and inherited descriptors accessible.
+For a published role named `files`, use an alias such as `bundle = Artifact("files")`.
+
+`ref` identifies the resolved recipe. `package_id` and `options` describe the
+selected configuration. They can be `None` when only recipe metadata is available.
 `published_schema_id` and `published_schema_version` give the stored format. `has_output(role)`
 checks availability without downloading files. `file(role)` returns a
 path. `files` and `payload` expose the published names and JSON metadata.

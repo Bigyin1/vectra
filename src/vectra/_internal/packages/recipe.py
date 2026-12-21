@@ -9,11 +9,12 @@ from typing import cast
 import yaml  # type: ignore[import-untyped]
 
 from ...api.errors import CatalogError, Conflict, InvalidPackage
-from ...api.records import Record, Ref
+from ...api.records import Record
 from ..conan.client import ConanClient
 from ..conan.graph import ResolvedConanGraph
-from ..conan.types import NativePackage
+from ..conan.types import NativeNode, NativePackage, resolved_options
 from ..publication.binary import pinned_runtime_names
+from .history import History
 from .metadata import PackageMetadata
 from .references import from_conan_reference
 from .repository import Repository
@@ -27,20 +28,25 @@ class StoredRecipe:
         directory: Path,
         *,
         reference: str,
-        conan_data: Mapping[str, object] | None = None,
-        is_editable: bool = False,
+        node: NativeNode | None = None,
     ) -> None:
         self.reference = reference
         expected = from_conan_reference(reference)
         self.directory = directory
         try:
-            self.is_editable = is_editable
-            data = self._read_data() if conan_data is None else conan_data
+            self.is_editable = node is not None and node.recipe == "Editable"
+            data = self._read_data() if node is None else node.conanfile.conan_data or {}
             if not isinstance(data, Mapping):
                 raise ValueError("Conan data must be a YAML mapping")
             self.data: Mapping[str, object] = data
-            self.record = self._read_record(
-                expected, has_source=bool(data.get("scm")) or self.is_editable
+            self.history = History.read(data, expected)
+            self.record = Record(
+                expected,
+                has_source=bool(data.get("scm")) or self.is_editable,
+                is_editable=self.is_editable,
+                package_id=node.pref.package_id if node and not self.is_editable else None,
+                options=resolved_options(node.conanfile) if node else None,
+                _metadata=self._read_metadata(),
             )
         except (
             OSError,
@@ -60,7 +66,7 @@ class StoredRecipe:
     def repository(self) -> Repository:
         return Repository.from_scm(self.data.get("scm"))
 
-    def _read_record(self, expected: Ref, *, has_source: bool) -> Record:
+    def _read_metadata(self) -> PackageMetadata:
         value = self.data.get("vectra")
         if not isinstance(value, dict):
             raise ValueError("Vectra metadata must be a mapping")
@@ -68,9 +74,7 @@ class StoredRecipe:
             raise ValueError("Git source must be stored in Conan SCM metadata")
         metadata = PackageMetadata.model_validate(value)
         self.bundled_files = metadata.files
-        return Record(
-            expected, has_source=has_source, _metadata=metadata, is_editable=self.is_editable
-        )
+        return metadata
 
     def install(
         self, client: ConanClient, *, with_sources: bool, binary: str | None = None
@@ -105,7 +109,6 @@ class StoredRecipe:
             paths = cast(Mapping[str, str], self.data.get("files", {}))
             return self.record._with_contents(
                 source=working_source,
-                is_editable=True,
                 files={
                     name: (
                         directory / Path(paths.get(name, f"artifacts/{name}")).expanduser()
@@ -122,7 +125,13 @@ class StoredRecipe:
         binary = (
             package.pref.repr_notime() if self.bundled_files or self.record.schema_version else None
         )
-        return self.record._with_contents(source=source, files=files, binary_ref=binary)
+        return self.record._with_contents(
+            source=source,
+            files=files,
+            binary_ref=binary,
+            package_id=package.pref.package_id,
+            options=resolved_options(package),
+        )
 
     def _installed_files(self, package: NativePackage) -> dict[str, Path]:
         if not self.bundled_files:

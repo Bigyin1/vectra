@@ -326,7 +326,7 @@ def test_publish_rejects_missing_input_archive_before_export(
             match=r"Cannot publish chip--rtl/1.0.*Missing Conan binary for cells/1.0#.*tracks.*9",
         ),
     ):
-        execution.publish()
+        execution.run_and_publish()
     assert trace.installs == trace.package_downloads == 0
     assert all(command[0] != "export-pkg" for command in trace.commands)
 

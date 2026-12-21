@@ -40,7 +40,7 @@ class RtlPackage(Package):
     def rtl_kind(self) -> str | None:
         from .filters import rtl_kind_of
 
-        return rtl_kind_of(self._record)
+        return rtl_kind_of(self)
 
     @property
     def metadata(self) -> RtlMetadata | None:

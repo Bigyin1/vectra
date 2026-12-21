@@ -35,6 +35,7 @@ from tests.rtl_corpus.projects import materialize
 from tests.rtl_helpers import set_options
 from tests.sandbox import Sandbox
 from vectra._internal.conan.client import ConanClient
+from vectra._internal.packages.history import BuildInput, History
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
@@ -176,7 +177,7 @@ def test_hard_macro_recipes_select_their_own_contracts(tmp_path: Path) -> None:
     (own_layout,) = sim.resolve_inputs()
     assert own_layout.ref == "demo-soc--pnr/1.0" and not own_layout.pin
     assert recipe.version == "1.0"
-    assert recipe._package_ref == Ref("demo-soc--pnr/1.0")
+    assert recipe.package_ref == Ref("demo-soc--pnr/1.0")
     assert recipe._package_payload() is None
 
 
@@ -1917,8 +1918,10 @@ def test_mismatched_macro_views_rejected_before_publication(
     layout = env.package(Ref("cpu--pnr/1.0"), files={"liberty": "lib", "lef": "lef"})
     layout.schema_id = "stub.layout"
     layout.schema_version = "2.1"
-    layout.built_with = (f"{cpu.ref}:{env.catalog.resolve(cpu.ref).package_id(cpu.ref)}",)
-    env.publish(layout)
+    previous = BuildInput(
+        ref=cpu.ref, package_id=env.catalog.resolve(cpu.ref).package_id(cpu.ref), direct=True
+    )
+    publish(env.catalog, FIXTURE_RECIPE, layout, history=History(build_inputs=(previous,)))
     path = tmp_path / "conanfile.py"
     path.write_text("""from vectra_stub_flow import HardMacro
 from vectra_stub_flow.inputs import Macro
