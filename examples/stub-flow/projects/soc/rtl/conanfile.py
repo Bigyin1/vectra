@@ -6,7 +6,7 @@ class Recipe(HardMacro.RtlRecipe):
     name = "demo-soc--rtl"
     version = "1.0"
     inputs = (
-        Macro(rtl="demo-cpu--rtl/1.0", pnr="demo-cpu--pnr/1.0"),
+        Macro("demo-cpu", rtl="1.0", pnr="1.0"),
         Rtl("stdlib/1.0"),
         Rtl("irq-router/1.0"),
         Memory("sram-256x32/1.0"),

@@ -60,9 +60,12 @@ from vectra_stub_flow.inputs import Netlist, ScanTcl
 class Recipe(HardMacro.PnRRecipe):
     name = "demo-cpu--pnr"
     version = "1.0"
-    inputs = (Netlist("demo-cpu--synth/1.0"), ScanTcl("demo-cpu--scan-tcl/1.0"))
+    inputs = (Netlist.own("1.0"), ScanTcl.own("1.0"))
     output_name = "demo-cpu"
 ```
+
+Stub Flow expands `Netlist.own("1.0")` to `demo-cpu--synth/1.0` using the
+component name from the recipe. Each input has its own version.
 
 The PnR context exposes `ctx.netlist` and `ctx.scan`. Both come from
 the same `conan.lock`. Publishing PnR records the exact build inputs in
@@ -112,8 +115,9 @@ recipe as editable.
 ## Use packages in a small SoC
 
 A project can use CPU RTL for simulation and CPU physical views for synthesis
-and PnR. Each recipe declares exactly the inputs it needs. Physical lint
-can opt into the CPU layout paired with its RTL by `Macro(rtl=..., pnr=...)`.
+and PnR. Each recipe declares exactly the inputs it needs. The RTL recipe
+can pair the two views for physical lint with
+`Macro("demo-cpu", rtl="1.0", pnr="1.0")`.
 The SoC pins that CPU layout for its own downstream stages. Vectra
 checks the selection across `demo-soc--` stages connected by build inputs.
 Other designs can choose a different CPU layout. Use

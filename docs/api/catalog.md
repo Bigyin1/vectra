@@ -77,6 +77,10 @@ when the fields are already separate. Read `package_name`, `version` and
 `component_name` returns `"demo-cpu"`. A standalone package such as
 `controller/1.0` has `component_name=None`.
 
+Use `Ref.for_stage("demo-cpu", "dft-rtl", "1.0#abc123")` to build
+`demo-cpu--dft-rtl/1.0#abc123`. The last argument accepts an exact version
+with an optional recipe revision. The flow supplies the stage name.
+
 A full binary reference includes the package ID and binary revision,
 `name/version#RREV:package_id#PREV`. Pass that string directly to `Catalog.get`.
 

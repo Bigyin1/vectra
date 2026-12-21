@@ -6,7 +6,7 @@ class Recipe(HardMacro.PnRRecipe):
     name = "demo-cpu--pnr"
     version = "3.2"
     inputs = (
-        Netlist("demo-cpu--synth/2.1"),
-        ScanTcl("demo-cpu--scan-tcl/1.2"),
+        Netlist.own("2.1"),
+        ScanTcl.own("1.2"),
     )
     output_name = "demo-cpu"

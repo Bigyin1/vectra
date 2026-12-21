@@ -6,9 +6,9 @@ class Recipe(HardMacro.PnRRecipe):
     name = "demo-soc--pnr"
     version = "1.0"
     inputs = (
-        Netlist("demo-soc--synth/1.0"),
-        ScanTcl("demo-soc--scan-tcl/1.0"),
-        MacroPnR("demo-cpu--pnr/1.0"),
+        Netlist.own("1.0"),
+        ScanTcl.own("1.0"),
+        MacroPnR("demo-cpu/1.0"),
         Memory("sram-256x32/1.0"),
         Memory("sram-512x64/1.0"),
         TechLib("techlib/1.0"),

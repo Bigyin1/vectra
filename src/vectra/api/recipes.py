@@ -77,6 +77,8 @@ class PackageRecipe(ConanHooks):
         inputs: dict[str, Input] = {}
         for item in cls.resolve_inputs():
             name = Ref(item.ref).package_name
+            if name == cls.name:
+                raise InvalidPackage(f"Package {name!r} cannot depend on itself ({item.ref})")
             if name in inputs:
                 raise InvalidPackage(f"Declare input package {name!r} only once")
             inputs[name] = item

@@ -57,6 +57,11 @@ class Ref:
         return self.reference.partition("#")[2] or None
 
     @classmethod
+    def for_stage(cls, component: str, stage: str, version: str) -> Ref:
+        """Compose a component stage reference with an exact version or version#revision."""
+        return cls(f"{component}--{stage}/{version}")
+
+    @classmethod
     def from_fields(cls, name: str, version: str, *, revision: str | None = None) -> Ref:
         """Build a reference without interpreting separators inside the supplied fields."""
         ref = cls(f"{name}/{version}" + (f"#{revision}" if revision is not None else ""))

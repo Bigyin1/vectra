@@ -202,6 +202,42 @@ def test_stub_input_roles_choose_scope_and_pin() -> None:
         list(roles.tool_inputs((roles.MacroPnR("soc--pnr/1.0"),), roles.PnR))
 
 
+@pytest.mark.usefixtures("stub_clis")
+def test_component_inputs_match_full_references() -> None:
+    roles = import_module("vectra_stub_flow.inputs")
+    short = roles.Macro("demo-cpu", rtl="1.0#abc", pnr="3.2#def")
+    full = roles.Macro(rtl="demo-cpu--rtl/1.0#abc", pnr="demo-cpu--pnr/3.2#def")
+    assert short == full
+    assert list(roles.rtl_inputs((short,))) == list(roles.rtl_inputs((full,)))
+    assert roles.MacroPnR(Ref("layout/3.2")).ref == "layout/3.2"
+
+    inputs = (roles.Netlist.own("2.1#abc"), roles.ScanTcl.own("1.2"), roles.MacroPnR("cpu/3.2#def"))
+    explicit = (
+        roles.Netlist("demo-soc--synth/2.1#abc"),
+        roles.ScanTcl("demo-soc--scan-tcl/1.2"),
+        roles.MacroPnR("cpu--pnr/3.2#def"),
+    )
+    expanded = list(roles.tool_inputs(inputs, roles.MacroPnR, owner="demo-soc--pnr"))
+    assert expanded == list(roles.tool_inputs(explicit, roles.MacroPnR))
+    other = list(roles.tool_inputs(inputs, roles.MacroPnR, owner="other--pnr"))
+    assert other[0].ref == "other--synth/2.1#abc"
+    assert other[-1] == expanded[-1]
+
+
+@pytest.mark.usefixtures("stub_clis")
+def test_relative_inputs_are_checked_when_loading_a_recipe() -> None:
+    roles = import_module("vectra_stub_flow.inputs")
+    hard_macro = import_module("vectra_stub_flow").HardMacro
+    netlist = roles.Netlist.own("2.1")
+    with pytest.raises(InvalidPackage, match=r"Netlist\.own.*component--stage"):
+        type("Standalone", (hard_macro.PnRRecipe,), {"name": "layout", "inputs": (netlist,)})
+    with pytest.raises(InvalidPackage, match=r"cpu--synth.*cannot depend on itself"):
+        type("Self", (hard_macro.PnRRecipe,), {"name": "cpu--synth", "inputs": (netlist,)})
+    duplicates = (netlist, roles.Netlist("cpu--synth/2.0"))
+    with pytest.raises(InvalidPackage, match=r"cpu--synth.*only once"):
+        type("Duplicate", (hard_macro.PnRRecipe,), {"name": "cpu--pnr", "inputs": duplicates})
+
+
 def _call(
     app: Typer, home: Path, command: str, recipe_path: Path | None = None, *flags: str
 ) -> dict[str, object]:
@@ -1177,7 +1213,7 @@ def _check_incomplete_inputs(reader: Catalog, directory: Path, soc: Path) -> Non
         recipe.parent.mkdir(parents=True)
         original = (soc / "backend" / stage / "conanfile.py").read_text()
         recipe.write_text(
-            original.replace('        MacroPnR("demo-cpu--pnr/1.0"),', "")
+            original.replace('        MacroPnR("demo-cpu/1.0"),', "")
             .replace('        Memory("sram-256x32/1.0"),', "")
             .replace('        TechLib("techlib/1.0"),', "")
         )
@@ -1186,7 +1222,7 @@ def _check_incomplete_inputs(reader: Catalog, directory: Path, soc: Path) -> Non
         for name in ("demo-cpu--pnr", "sram-256x32", "techlib"):
             assert name in str(exc.value)
         assert "via demo-soc--" in str(exc.value)
-    recipe.write_text(original.replace("demo-soc--synth", "demo-cpu--synth"))
+    recipe.write_text(original.replace('Netlist.own("1.0")', 'Netlist("demo-cpu--synth/1.0")'))
     with pytest.raises(InvalidPackage, match=r"same component.*demo-cpu--synth"):
         reader.prepare(locked_recipe(reader, recipe))
 
@@ -1890,7 +1926,7 @@ from vectra_stub_flow.inputs import Macro
 class Recipe(HardMacro.RtlRecipe):
     name = "soc--rtl"
     version = "1.0"
-    inputs = (Macro("cpu--rtl/2.0", "cpu--pnr/1.0"),)
+    inputs = (Macro("cpu", rtl="2.0", pnr="1.0"),)
 """)
     (tmp_path / "sources.yaml").write_text("targets: {synth: {tops: [soc]}}")
     recipe = locked_recipe(env.catalog, path)

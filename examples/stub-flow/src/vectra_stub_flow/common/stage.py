@@ -81,7 +81,7 @@ class GeneratedRecipe(PackageRecipe):
 
     @classmethod
     def resolve_inputs(cls) -> Iterable[Input]:
-        return tool_inputs(cls.inputs, cls.layout_input)
+        return tool_inputs(cls.inputs, cls.layout_input, owner=cls.name)
 
     track_sources = True
     context_type: ClassVar[type[StubContext]] = StubContext

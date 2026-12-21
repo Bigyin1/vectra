@@ -30,7 +30,7 @@ class Recipe(HardMacro.RtlRecipe):
     name = "demo-soc--rtl"
     version = "1.0"
     inputs = (
-        Macro(rtl="demo-cpu--rtl/1.0", pnr="demo-cpu--pnr/1.0"),
+        Macro("demo-cpu", rtl="1.0", pnr="1.0"),
         Rtl("stdlib/1.0"),
     )
 ```
@@ -40,9 +40,11 @@ a soft IP or a hard macro. The producer's `rtl_kind` determines how
 `exclude_macros` treats it. Preparing a recipe with a PnR package in
 `Rtl(...)` raises `InvalidPackage` because the expected result is `RtlPackage`.
 
-Use `Macro(rtl=..., pnr=...)` when both references are known. Only these
-explicit pairs appear in `HardMacro.MacroContext.macros`. A normal invocation gets
-the RTL and `pnr=None`. Both ordinary preparation and physical lint check
+Use `Macro("demo-cpu", rtl="1.0", pnr="3.2")` to select `demo-cpu--rtl/1.0`
+and `demo-cpu--pnr/3.2`. For custom names, supply both full references
+by keyword, as in `Macro(rtl="cpu--source/1.0", pnr="cpu--layout/3.2")`.
+Only explicit pairs appear in `HardMacro.MacroContext.macros`. A normal
+invocation gets the RTL and `pnr=None`. Both ordinary preparation and physical lint check
 the PnR build history against the selected RTL before reading layout files.
 An editable view has no verifiable published history. Local runs warn about
 the unchecked pair and publication rejects editable inputs.
@@ -53,15 +55,38 @@ The RTL source list excludes development and build inputs.
 
 ## Choose inputs by role
 
-Each input object takes a package reference. The recipe type and the role
-determine visibility and pinning. For example, the SoC backend takes
-`MacroPnR("demo-cpu--pnr/1.0")` and DFT simulation takes
-`PnR("demo-soc--pnr/1.0")`. Mixing those roles raises an error.
+Use `.own(version)` for a previous stage of the current component. For
+example, the PnR recipe for `demo-soc--pnr` can declare
+
+```python
+inputs = (
+    Netlist.own("2.1"),
+    ScanTcl.own("1.2"),
+    MacroPnR("demo-cpu/3.2"),
+)
+```
+
+This selects `demo-soc--synth/2.1`, `demo-soc--scan-tcl/1.2` and
+`demo-cpu--pnr/3.2`. Stub Flow expands these references before Conan
+runs. Use `"2.1#abc123"` to select a recipe revision. The recipe needs
+a `component--stage` name for `.own()`. Duplicate inputs and dependencies
+on the recipe itself are rejected after expansion.
+
+The other relative roles are `Rtl.own(...)` for `rtl`, `DftRtl.own(...)`
+for `dft-rtl` and `PnR.own(...)` for `pnr` in DFT simulation. Full references
+such as `Netlist("demo-soc--synthesis/2.1")` also work.
+
+`MacroPnR` selects an external layout. It accepts a component shorthand
+or a full stage reference such as `MacroPnR("demo-cpu--layout/3.2")`.
+For a standalone layout package, pass `MacroPnR(Ref("layout/3.2"))` with
+`Ref` from `vectra.api.records`. Mixing `MacroPnR` and `PnR` raises an error.
+
+The recipe type and the role determine visibility and pinning.
 
 | Input | RTL recipe | Backend or DFT recipe | Pins this choice |
 |---|---|---|---|
 | `Rtl` | Runtime | Build | No |
-| `Macro(rtl=..., pnr=...)` | Runtime RTL and development layout | — | Layout only |
+| `Macro(component, rtl=..., pnr=...)` | Runtime RTL and development layout | — | Layout only |
 | `DftRtl`, `Netlist`, `ScanTcl` | — | Build | No |
 | `MacroPnR` | — | Build | Yes |
 | `PnR` | — | Build for DFT simulation | No |
