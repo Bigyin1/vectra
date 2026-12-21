@@ -37,6 +37,7 @@ def test_published_rtl_metadata_rejects_malformed_fields(data: JSON) -> None:
         Ref("ip.cpu/1.0"),
         {"rtl_kind": "hard-macro", "rtl": data},
         has_source=True,
+        schema_id="vectra.rtl",
         schema_version="1.0",
     )
     with pytest.raises(InvalidPackage, match="RTL"):
@@ -357,6 +358,7 @@ def test_rtl_package_requires_compatible_schema(version: str | None, message: st
         Ref("cpu/1.0"),
         {"rtl_kind": "soft-ip"},
         has_source=True,
+        schema_id="vectra.rtl" if version else None,
         schema_version=version,
     )
     with pytest.raises(InvalidPackage, match=message):
@@ -364,6 +366,12 @@ def test_rtl_package_requires_compatible_schema(version: str | None, message: st
 
 
 def test_unknown_rtl_kind_is_an_addon_error() -> None:
-    record = Record(Ref("cpu/1.0"), {"rtl_kind": "typo"}, has_source=True, schema_version="1.0")
+    record = Record(
+        Ref("cpu/1.0"),
+        {"rtl_kind": "typo"},
+        has_source=True,
+        schema_id="vectra.rtl",
+        schema_version="1.0",
+    )
     with pytest.raises(InvalidPackage, match="Unknown RTL component kind"):
         RtlPackage(record)

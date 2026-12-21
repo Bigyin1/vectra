@@ -27,6 +27,7 @@ _TECH = Ref("demo.techlib/1.0")
 
 
 class Technology(Package):
+    schema_id = "test.technology"
     schema_version = "2.1"
 
 
@@ -136,6 +137,7 @@ def test_rtl_batches_git_sources_and_packaged_models(
     )
     library = env.package(_TECH, files={"rtl/cells.sv": "module cells; endmodule\n"})
 
+    library.schema_id = "vectra.rtl"
     library.schema_version = "1.0"
     library.payload = {"rtl_kind": "models"}
     env.publish(library)
@@ -257,7 +259,10 @@ def test_design_pins_its_technology_library_from_its_lockfile(
     if recipe.track_sources:
         git_upstream(git_repository(path.parent), tmp_path / "origin.git")
     library = PackageInput(
-        Ref("demo.techlib/2.0"), schema_version="1.0", payload={"rtl_kind": "models"}
+        Ref("demo.techlib/2.0"),
+        schema_id="vectra.rtl",
+        schema_version="1.0",
+        payload={"rtl_kind": "models"},
     )
     newer = publish(catalog, FIXTURE_RECIPE, library).ref
     assert original != newer
@@ -281,11 +286,13 @@ def test_named_dependency_downloads_only_the_requested_package(
     data = env.publish(env.package(Ref("demo.data/1.0"), files={"data.txt": "dependency"}))
     library = env.package(_TECH, files={"technology.lef": "library"})
 
+    library.schema_id = "vectra.rtl"
     library.schema_version = "1.0"
     library.payload = {"rtl_kind": "models"}
     technology = env.publish(library, dependencies=(data.ref,))
     design = env.package(Ref("demo.soc/1.0"), sources={"soc.sv": "module soc; endmodule\n"})
 
+    design.schema_id = "vectra.rtl"
     design.schema_version = "1.0"
     design.payload = {"rtl_kind": "hard-macro"}
     soc = env.publish(design, dependencies=(technology.ref,))
@@ -433,6 +440,7 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
 
 
 class CustomModels(RtlPackage):
+    schema_id = "vectra.rtl"
     schema_version = "2.1"
 
 

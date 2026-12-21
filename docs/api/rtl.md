@@ -114,7 +114,8 @@ See [compilation rules](../rtl/compilation.md) and [model handling](../rtl/varia
 
 ## RtlPackage
 
-`RtlPackage(record)` wraps an RTL-capable package. `ref`, `rtl_kind`,
+`RtlPackage(record)` reads the `vectra.rtl` format. A specialized format such as
+`stub.memory` uses its own reader. RTL discovery uses `rtl_kind` across formats. `ref`, `rtl_kind`,
 `files` and `source` describe the supplied record. Optional `metadata` is an
 `RtlMetadata` object whose `top` identifies a fixed logical design top.
 
@@ -123,7 +124,7 @@ See [compilation rules](../rtl/compilation.md) and [model handling](../rtl/varia
 
 Read direct dependencies through `ctx.dependencies`. For a published design,
 `catalog.context(design.ref).dependencies.one(TechnologyLibrary)` selects the
-technology library by its flow-defined result type.
+technology library by its published format.
 
 ## sort_packages
 

@@ -31,8 +31,9 @@ consumers also need and which are only for development. For example, an
 RTL package usually needs its RTL dependencies whenever it is compiled.
 A finished layout can be consumed without the synthesis tools or scripts.
 The flow's base recipe can declare a transformation, a context for its tools
-and a result class. Consumers read the published files and metadata through
-that result class.
+and a result class. Consumers can define [their own reader](docs/api/runtime.md#consumer-defined-readers)
+for the published format. For example, an RTL tool can read just LEF and
+Liberty from a layout package.
 
 For example, the CPU place and route (PnR) recipe in [Stub Flow](docs/stub-flow.md)
 asks for a specific netlist and scan script. The arrows point from a

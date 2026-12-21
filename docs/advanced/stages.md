@@ -11,6 +11,7 @@ from vectra.api.runtime import Artifact, Context, Package, Result
 
 
 class Inventory(Package):
+    schema_id = "example.inventory"
     schema_version = "1.0"
     report = Artifact("report")
 
@@ -38,11 +39,21 @@ with `catalog.prepare(recipe).publish()`.
 
 ## Version a result
 
-Declare `schema_version` on the result class. Increment the minor version
+Give each concrete class a stable, case-sensitive `schema_id` without whitespace
+and a `schema_version` in `major.minor` form. Use the same ID across Python
+renames and independent [readers](../api/runtime.md#consumer-defined-readers)
+of the same format. Subclasses must explicitly choose their ID even if they
+inherit fields. Keep the ID when changing the major of the same format.
+
+Increment the minor version
 for compatible additions and the major version when a field is renamed,
 removed or changes meaning. Readers accept any minor in the same major.
 Accessing a required field absent in an older result fails at that point.
 An absent or incompatible schema fails when requesting the typed package.
 No alternate release is selected.
+
+For existing typed packages, add the ID, republish in dependency order
+and update consumer locks. The `vectra` section of `conandata.yml` requires
+both fields together. Untyped resources omit both.
 
 [Result fields](../api/runtime.md#package) · [Recipe API](../api/recipes.md)

@@ -20,10 +20,12 @@ class LayoutMixin:
 
 
 class Cell(LayoutMixin, Package):
+    schema_id = "test.cell"
     schema_version = "1.0"
 
 
 class Memory(LayoutMixin, Package):
+    schema_id = "test.memory"
     schema_version = "1.0"
 
 

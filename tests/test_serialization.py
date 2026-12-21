@@ -57,5 +57,9 @@ def test_invalid_envelopes(payload: str, *, catalog: Catalog) -> None:
 
 
 def test_publication_only_records_the_result_contract() -> None:
-    package = PackageInput(Ref("unit/1.0"), schema_version="1.1")
-    assert package._metadata() == {"payload": None, "schema_version": "1.1"}
+    package = PackageInput(Ref("unit/1.0"), schema_id="test.unit", schema_version="1.1")
+    assert package._metadata() == {
+        "payload": None,
+        "schema_id": "test.unit",
+        "schema_version": "1.1",
+    }

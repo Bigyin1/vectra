@@ -12,14 +12,14 @@ from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import Input
 from vectra.api.records import Ref
 
-from ..be.packages import BackendResultPackage
 from ..inputs import Macro, RtlInput, rtl_inputs
+from ..rtl.packages import PhysicalModel
 
 
 @dataclass(frozen=True)
 class MacroViews:
     rtl: RtlPackage
-    pnr: BackendResultPackage | None
+    pnr: PhysicalModel | None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -39,7 +39,7 @@ class MacroContext(RtlContext):
         return tuple(
             MacroViews(
                 self.dependencies.one(RtlPackage, name=Ref(macro.rtl).package_name),
-                self.dev_inputs.one(BackendResultPackage, name=Ref(macro.pnr).package_name)
+                self.dev_inputs.one(PhysicalModel, name=Ref(macro.pnr).package_name)
                 if self.dev
                 else None,
             )

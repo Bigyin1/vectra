@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from .._internal.conan.types import InputScope
 from .._internal.packages.graph import Graph
-from .._internal.packages.metadata import result_schema
 from .._internal.publication import PackageInput
 from .._internal.publication.hooks import ConanHooks
 from .errors import InvalidPackage
@@ -61,8 +60,8 @@ class PackageRecipe(ConanHooks):
                 f"Replace {', '.join(sorted(removed))} with scoped inputs in resolve_inputs()"
             )
         cls._inputs = cls._index_inputs()
-        if "schema_version" in vars(cls):
-            raise InvalidPackage("Declare schema_version on the result package only")
+        if {"schema_id", "schema_version"} & vars(cls).keys():
+            raise InvalidPackage("Declare schema_id and schema_version on the result package only")
 
     @classmethod
     def resolve_inputs(cls) -> Iterable[Input]:
@@ -88,7 +87,7 @@ class PackageRecipe(ConanHooks):
         if not isinstance(cls.result, type) or not issubclass(cls.result, Package):
             raise InvalidPackage(f"{cls.__name__} requires a Package subclass as result")
         if cls.result is not Package:
-            result_schema(getattr(cls.result, "schema_version", None), cls.result.__name__)
+            cls.result._schema()
         if not isinstance(cls.context_type, type) or not issubclass(cls.context_type, Context):
             raise InvalidPackage(f"{cls.__name__} requires a Context subclass as context_type")
         if cls.transform is not None and not callable(cls.transform):
@@ -122,6 +121,7 @@ class PackageRecipe(ConanHooks):
             self._package_ref,
             self._package_payload(result.metadata if result and result.metadata else None),
             source=Path(self.recipe_folder) if sources else None,
+            schema_id=getattr(reader, "schema_id", None),
             schema_version=getattr(reader, "schema_version", None),
             files=files,
             external_names=external,

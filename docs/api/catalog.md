@@ -67,7 +67,7 @@ A full binary reference includes the package ID and binary revision,
 `vectra.api.records.Record` holds package metadata and any materialized contents.
 Use `file_names` to inspect available artifacts before fetching the package.
 
-For a stage result, `conandata.yml` stores the schema version, artifact roles,
+For a stage result, `conandata.yml` stores the schema ID and version, artifact roles,
 file names and flow-defined data. The installed flow supplies the Python class.
 When a tool requests the result, Vectra resolves the artifact paths and passes
 the record to that class. External files retain their declared absolute paths.
@@ -77,7 +77,7 @@ the record to that class. External files retain their declared absolute paths.
 | `ref`, `binary_ref`, `is_editable` | Resolved recipe, optional binary reference and workspace status |
 | `payload`, `file_names`, `has_source` | Flow-defined `JSON` data, declared artifact names and source availability |
 | `files`, `source` | Available paths keyed by artifact name, and the optional local checkout |
-| `schema_version` | Published [result format](../advanced/stages.md#version-a-result) for typed results, otherwise `None` |
+| `schema_id`, `schema_version` | Published [result format](../advanced/stages.md#version-a-result) for typed results, otherwise `None` |
 
 Use [a context](runtime.md) for typed access. `JSON` is the recursive
 type alias for payload values. RTL classification belongs to

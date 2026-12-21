@@ -9,6 +9,7 @@ from typing_extensions import assert_type
 
 from tests.fixture_git import git_repository
 from tests.helpers import locked_recipe
+from tests.operation_trace import trace_operations
 from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.recipes import PackageRecipe
@@ -22,15 +23,25 @@ from vectra.api.runtime import (
     Result,
 )
 from vectra.api.workspace import Workspace
+from vectra.testing import LocalServer
 
 
 class Document(Package):
+    schema_id = "test.document"
     schema_version = "1.0"
     text = Artifact()
     pages = Metadata(int)
 
 
+class TextView(Package):
+    schema_id = "test.document"
+    schema_version = "1.2"
+    body = Artifact("text")
+
+
 class Indexed(Document):
+    schema_id = "test.indexed"
+    schema_version = "1.0"
     index = Artifact()
     format = Metadata(str)
 
@@ -83,7 +94,7 @@ class Copy(Owner):
     options = {"color": [True, False]}
     default_options = {"color": True}
 """
-_CHECK = """from tests.test_stage_context import Document
+_CHECK = """from tests.test_stage_context import Document, TextView
 from vectra.api.recipes import Input, PackageRecipe
 
 class Check(PackageRecipe):
@@ -93,7 +104,7 @@ class Check(PackageRecipe):
 
     @classmethod
     def resolve_inputs(cls):
-        yield Input("book-copy/1.0", Document, "build")
+        yield Input("book-copy/1.0", TextView, "build")
 """
 
 
@@ -158,6 +169,62 @@ def test_recipe_publishes_only_validated_outputs(catalog: Catalog, tmp_path: Pat
         execution.publish(result)
 
 
+@pytest.mark.conan_remote
+def test_independent_readers_share_downloads(conan_server: LocalServer, tmp_path: Path) -> None:
+    producer = Catalog(conan_server.configure(tmp_path / "producer"))
+    recipe = locked_recipe(producer, _recipe(tmp_path, "project", _PROJECT))
+    release = producer.prepare(recipe).run_and_publish()
+    consumer = Catalog(conan_server.configure(tmp_path / "consumer"))
+    check = _recipe(tmp_path, "check", _CHECK.replace("book-copy/", "book/"))
+    query = locked_recipe(consumer, check)
+
+    with trace_operations() as trace:
+        inputs = consumer.prepare(query).context.build_inputs
+        (metadata,) = inputs.topological(metadata_only=True)
+        assert isinstance(metadata, TextView)
+        assert metadata.published_schema_id == release.to_dict()["schema_id"] == "test.document"
+        assert metadata.published_schema_version == "1.0"
+        assert not metadata.files and metadata.has_output("text")
+        assert not inputs.all(Indexed)
+        assert trace.package_downloads == 0
+        view = assert_type(inputs.one(TextView), TextView)
+        assert view is inputs["book"] is inputs.topological()[0]
+        assert view.body.read_text() == "Draft"
+        original = inputs.one(Document, name="book")
+        assert original.text == view.body and original.pages == 1
+        assert inputs.all(TextView) == (view,)
+        assert inputs.all(Document) == (original,)
+        assert trace.package_downloads == 1
+
+    with pytest.raises(InvalidPackage, match="Expected Document, got TextView"):
+        producer.prepare(recipe).publish(TextView.create(body=view.body))
+
+
+@pytest.mark.conan_remote
+def test_reader_checks_published_format_before_download(
+    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recipe = locked_recipe(catalog, _recipe(tmp_path, "project", _PROJECT))
+    catalog.prepare(recipe).run_and_publish()
+    check = _recipe(tmp_path, "check", _CHECK.replace("book-copy/", "book/"))
+    consumer = locked_recipe(catalog, check)
+    # The installed producer has advanced. The stored 1.x format is still readable.
+    monkeypatch.setattr(Document, "schema_version", "2.0")
+    with trace_operations() as trace:
+        deps = catalog.prepare(consumer).context.build_inputs
+        assert isinstance(deps.topological(metadata_only=True)[0], TextView)
+        with pytest.raises(InvalidPackage, match="Document supports 2"):
+            deps.all(Document)
+        monkeypatch.setattr(TextView, "schema_id", "test.other")
+        with pytest.raises(InvalidPackage, match=r"schema_id.*test\.document.*test\.other"):
+            catalog.prepare(consumer)
+        monkeypatch.setattr(TextView, "schema_id", "test.document")
+        monkeypatch.setattr(TextView, "schema_version", "3.0")
+        with pytest.raises(InvalidPackage, match="TextView supports 3"):
+            catalog.prepare(consumer)
+        assert trace.installs == trace.package_downloads == 0
+
+
 def test_inherited_result_fields(tmp_path: Path) -> None:
     with pytest.raises(InvalidPackage, match="missing metadata"):
         Indexed.create(text=tmp_path, index=tmp_path, pages=1)
@@ -196,6 +263,8 @@ def test_workspace_chain(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.M
     ctx = execution.context
     assert ctx.ref == Ref("book-check/1.0")
     assert ctx.build_inputs.one(Document).file("text").read_text() == "second"
+    assert ctx.build_inputs["book-copy"] is ctx.build_inputs.one(TextView)
+    assert ctx.build_inputs.one(TextView).body.read_text() == "second"
     assert not ctx.dependencies
     with pytest.raises(InvalidPackage, match="without recipe revisions"):
         execution.publish(Result({"text": check}, {"pages": 1}))
@@ -203,11 +272,14 @@ def test_workspace_chain(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.M
 
 def test_checkout_root_in_workspace(tmp_path: Path) -> None:
     class Scripts(Package):
+        schema_id = "test.scripts"
         schema_version = "1.0"
         sources = GitSources()
 
     root = git_repository(tmp_path / "repo", {"stage/run.tcl": "", "shared/setup.tcl": ""})
-    editable = Record(Ref("tools/1.0"), has_source=True, schema_version="1.0")
+    editable = Record(
+        Ref("tools/1.0"), has_source=True, schema_id="test.scripts", schema_version="1.0"
+    )
     record = editable._with_contents(source=root / "stage", is_editable=True)
     assert Scripts(record).sources == root
 
@@ -235,6 +307,7 @@ def test_declared_stage_outputs_need_no_transformation(catalog: Catalog, tmp_pat
 
 
 class NamedFiles(Package):
+    schema_id = "test.named-files"
     schema_version = "1.0"
 
 
@@ -277,6 +350,7 @@ def test_named_files_check_result_type(catalog: Catalog, tmp_path: Path) -> None
 
 def test_declarative_result_contract(tmp_path: Path) -> None:
     class Summary(Package):
+        schema_id = "test.summary"
         schema_version = "1.1"
         source = Artifact("source-file", external=True)
         passed = Metadata(bool)
@@ -295,7 +369,7 @@ def test_declarative_result_contract(tmp_path: Path) -> None:
         Summary.create(source="report.txt", passed=True)
     with pytest.raises(InvalidPackage, match="requires bool"):
         Summary.create(source=path, passed=1)
-    old = Summary(Record(Ref("summary/1.0"), schema_version="1.0"))
+    old = Summary(Record(Ref("summary/1.0"), schema_id="test.summary", schema_version="1.0"))
     with pytest.raises(InvalidPackage, match="missing metadata"):
         _ = old.passed
     with pytest.raises(InvalidPackage, match="does not provide source-file"):
@@ -312,6 +386,7 @@ class Statistics(BaseModel, strict=True):
 
 
 class Report(Package):
+    schema_id = "test.statistics"
     schema_version = "1.1"
     statistics = Metadata(Statistics)
 
@@ -365,7 +440,9 @@ def test_model_metadata_validates_on_create_and_access() -> None:
     bad: JSON = {"chapters": [{"page-count": "bad"}], "counts": {}}
     with pytest.raises(InvalidPackage, match=r"(?s)Report.*statistics.*chapters\.0\.page-count"):
         Report.create(statistics=bad)
-    record = Record(Ref("book/1.0"), {"statistics": bad}, schema_version="1.0")
+    record = Record(
+        Ref("book/1.0"), {"statistics": bad}, schema_id="test.statistics", schema_version="1.0"
+    )
     report = Report(record)
     assert report.ref == record.ref
     with pytest.raises(InvalidPackage, match=r"(?s)book/1.0.*statistics.*chapters\.0\.page-count"):
@@ -380,6 +457,7 @@ def test_model_metadata_requires_a_serializable_schema() -> None:
         value: object
 
     class Result(Package):
+        schema_id = "test.result"
         schema_version = "1.0"
         details = Metadata(Details)
 

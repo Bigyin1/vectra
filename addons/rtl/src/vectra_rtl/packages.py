@@ -23,6 +23,7 @@ class RtlPackage(Package):
     a Git checkout or a compiled RTL model. Metadata is available before fetching files.
     """
 
+    schema_id = "vectra.rtl"
     schema_version = "1.0"
     source = GitSources(optional=True)
 

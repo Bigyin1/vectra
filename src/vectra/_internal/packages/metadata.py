@@ -23,6 +23,7 @@ class PackageMetadata(BaseModel):
     payload: JsonValue
     files: tuple[str, ...] = ()
     external_files: Mapping[str, Path] = {}
+    schema_id: str | None = None
     schema_version: str | None = None
 
     def export(self) -> dict[str, JSON]:
@@ -32,8 +33,9 @@ class PackageMetadata(BaseModel):
 
     def validate_for(self, ref: Ref) -> None:
         """Check release identity and path invariants at both sides of the registry."""
-        if self.schema_version is not None:
+        if self.schema_version is not None or self.schema_id is not None:
             result_schema(self.schema_version, ref)
+            result_schema_id(self.schema_id, ref)
         for name in self.files:
             validate_artifact_name(name)
         if self.external_files.keys() & set(self.files):
@@ -42,6 +44,17 @@ class PackageMetadata(BaseModel):
             validate_artifact_name(name, external=True)
             if not path.is_absolute():
                 raise InvalidPackage(f"External artifact {name!r} requires an absolute path")
+
+
+def result_schema_id(value: object, owner: object) -> str:
+    """Identify a data format independently of the Python reader or recipe."""
+    if value is None:
+        raise InvalidPackage(
+            f"Missing schema_id for {owner}. Declare it and publish a new release."
+        )
+    if not isinstance(value, str) or not value or any(char.isspace() for char in value):
+        raise InvalidPackage(f"Invalid schema_id for {owner}: {value!r}")
+    return value
 
 
 def result_schema(value: object, owner: object) -> str:

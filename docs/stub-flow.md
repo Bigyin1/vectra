@@ -44,6 +44,9 @@ Use `Macro(rtl=..., pnr=...)` when both references are known. Only these
 explicit pairs appear in `HardMacro.MacroContext.macros`. A normal invocation gets
 the RTL and `pnr=None`. Physical lint enables development inputs and checks
 the PnR history against the selected CPU RTL before reading the layout.
+The RTL team's [PhysicalModel](../examples/stub-flow/src/vectra_stub_flow/rtl/packages.py)
+reads LEF and Liberty from `stub.layout` version `2.x`. The backend publishes
+the full layout using its own `BackendResultPackage` class.
 The RTL source list excludes development and build inputs.
 The first recipe that selects a layout pins it in the regular lock.
 The flow also propagates memory and technology library constraints.

@@ -29,7 +29,7 @@ queries. Conan determines topological order.
 from vectra.api.recipes import Input, PackageRecipe
 from vectra.api.runtime import Package
 from vectra_rtl import RtlPackage
-from vectra_stub_flow.be.packages import BackendResultPackage
+from vectra_stub_flow.rtl.packages import PhysicalModel
 
 
 class Design(PackageRecipe):
@@ -40,7 +40,7 @@ class Design(PackageRecipe):
     def resolve_inputs(cls):
         yield Input("demo-cpu/1.0", RtlPackage, "runtime")
         yield Input("scripts/1.0", Package, "build")
-        yield Input("demo-cpu-pnr/1.0", BackendResultPackage, "dev", propagate=True)
+        yield Input("demo-cpu-pnr/1.0", PhysicalModel, "dev", propagate=True)
 ```
 
 | Scope | Working context | Publication by default |
@@ -53,8 +53,10 @@ All three use the same host graph and profile. A `build` input supplies data
 to the working recipe. Executable toolchains in Conan's build context
 (`tool_requires`) remain unsupported. `lock` includes runtime and build
 inputs. `lock --dev` adds the development inputs of the working root.
-Preparing a typed recipe checks the exact result class and schema of each
-active input before invoking the flow's validation hook. See the
+Preparing a typed recipe checks the published format ID and major against
+each active input's [reader](runtime.md#consumer-defined-readers) before
+invoking the flow's validation hook. Propagated dev inputs also undergo this
+check in ordinary runs. See the
 [Stub Flow declarations](../../examples/stub-flow/src/vectra_stub_flow/inputs.py).
 
 ## Shared constraints
@@ -92,6 +94,7 @@ from vectra.api.runtime import Artifact, Package
 
 
 class VectorFiles(Package):
+    schema_id = "example.vectors"
     schema_version = "1.0"
     smoke = Artifact("smoke.hex")
 

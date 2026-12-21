@@ -41,7 +41,7 @@ package materializes and caches its contents.
 | --- | --- |
 | `deps["backend-scripts"]` | One direct package by name |
 | `deps.one(NetlistPackage)` | Exactly one direct match. Missing or ambiguous inputs raise `InvalidPackage` |
-| `deps.one(NetlistPackage, name="demo-cpu-synth")` | Require both the name and the exact result class |
+| `deps.one(NetlistPackage, name="demo-cpu-synth")` | Require the name and a compatible result format |
 | `deps.all(NetlistPackage)` | All direct matches, possibly an empty tuple |
 | `deps.topological()` | This group's direct inputs and their transitive dependencies, producers first |
 | `deps.topological(select=predicate)` | Return matching packages and continue through all reachable inputs |
@@ -56,7 +56,8 @@ them. Stopping one path leaves other paths open. The root package itself
 is excluded. Use `ctx.graph` for [low-level graph queries](catalog.md#catalog)
 on the same resolution.
 
-Type queries match the recipe's exact `result` class. The default is `Package`.
+Type queries select the published `schema_id` and check its major version.
+Use `Package` to select untyped resources.
 Both `all()` and `topological()` batch missing Git checkouts into one Conan
 install per query. Repeated queries and subgraphs reuse fetched contents.
 `built_from(result, source)` reads the selected result’s `built_with` metadata
@@ -66,6 +67,38 @@ excludes runtime and development edges. A source in the current graph must
 match both recipe revision and package ID. For a source outside the graph,
 pass an exact `Ref("name/version#revision")` to check that revision alone.
 An editable or older result without history cannot establish a match.
+
+## Consumer-defined readers
+
+The stub backend publishes `stub.layout` version `2.1` with several artifacts.
+An RTL tool can define a smaller reader in its own module.
+
+```python
+from vectra.api.runtime import Artifact, Package
+
+
+class PhysicalModel(Package):
+    schema_id = "stub.layout"
+    schema_version = "2.0"
+    liberty = Artifact()
+    lef = Artifact()
+
+
+model = ctx.dev_inputs.one(PhysicalModel, name="demo-cpu-pnr")
+print(model.lef, model.liberty)
+```
+
+With `Input("demo-cpu-pnr/1.0", PhysicalModel, "dev")`, name lookup and
+`topological()` also use this reader for the direct input. Transitive inputs
+and native `requires` default to their producing recipe's result class.
+`one()` and `all()` always construct the requested class. A matching ID
+with an incompatible major raises `InvalidPackage` before fetching files.
+`one()` requires a name if several inputs share a format.
+
+Readers share downloaded files. The archive still contains all published
+artifacts, and a reader can access raw files through `files`. Conan must
+still be able to load the recipe and its imports. Publication validates the
+producer's full result class, including when a reader uses the same ID.
 
 ## Select inputs before downloading files
 
@@ -171,6 +204,7 @@ from vectra.api.runtime import Artifact, Metadata, Package
 
 
 class Layout(Package):
+    schema_id = "example.layout"
     schema_version = "1.1"
     gds = Artifact()
     area = Metadata(float)
@@ -192,7 +226,7 @@ and publication validate required files and metadata. Reading a compatible
 older minor checks each field on access. See [version rules](../advanced/stages.md#version-a-result).
 
 `ref` identifies the resolved package.
-`published_schema_version` gives the stored format. `has_output(role)`
+`published_schema_id` and `published_schema_version` give the stored format. `has_output(role)`
 checks availability without downloading files. `file(role)` returns a
 path. `files` and `payload` expose the published names and JSON metadata.
 For generated files, Vectra uses the basename and prefixes it with the role
@@ -216,6 +250,7 @@ class Statistics(BaseModel):
 
 
 class SynthesisReport(Package):
+    schema_id = "example.synthesis-report"
     schema_version = "1.0"
     statistics = Metadata(Statistics)
 
@@ -245,6 +280,7 @@ from vectra.api.runtime import GitSources, Package
 
 
 class Scripts(Package):
+    schema_id = "example.scripts"
     schema_version = "1.0"
     sources = GitSources()
 ```

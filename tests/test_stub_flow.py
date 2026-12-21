@@ -393,6 +393,7 @@ def test_rtl_cli_names_the_failed_checkout_in_a_batch(
             PackageInput(
                 Ref(f"{name}/1.0"),
                 source=root,
+                schema_id="vectra.rtl",
                 schema_version="1.0",
                 payload={"rtl_kind": "soft-ip"},
             ),
@@ -855,6 +856,10 @@ def _check_paired_views(catalog: Catalog, path: Path) -> None:
     (macro,) = dev.macros
     assert macro.rtl.ref.package_name == "demo-cpu"
     assert macro.pnr.ref.package_name == "demo-cpu-pnr"
+    assert isinstance(macro.pnr, import_module("vectra_stub_flow.rtl.packages").PhysicalModel)
+    assert macro.pnr.schema_version == "2.0" and macro.pnr.published_schema_version == "2.1"
+    assert macro.pnr is dev.dev_inputs["demo-cpu-pnr"]
+    assert not hasattr(macro.pnr, "gds")
     assert dev.built_from(macro.pnr, macro.rtl)
     assert "demo-cpu-pnr" not in dev.dependencies
 
@@ -1235,6 +1240,7 @@ def test_typed_package_rejects_missing_artifact(
     record = Record(
         ref,
         {},
+        schema_id="stub.layout",
         schema_version="2.0",
     )
     layout = backend.BackendResultPackage(record)
@@ -1256,6 +1262,7 @@ def test_backend_package_reads_file_roles_and_nfs_links(catalog: Catalog, tmp_pa
     local = PackageInput(
         Ref("demo-cpu-pnr/1.0"),
         {"outputs": roles},
+        schema_id="stub.layout",
         schema_version="2.0",
         files=files,
         external_names=external,

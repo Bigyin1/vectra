@@ -38,11 +38,15 @@ class _PhysicalPackage(Package):
 class TechnologyLibrary(_PhysicalPackage):
     """Technology data consumed explicitly by tool stages."""
 
+    schema_id = "stub.techlib"
     schema_version = "1.0"
 
 
 class CompiledMemoryPackage(_PhysicalPackage, RtlPackage):
     """One compiled memory configuration with its own physical views."""
+
+    schema_id = "stub.memory"
+    schema_version = "1.0"
 
     def __init__(self, record: Record) -> None:
         super().__init__(record)

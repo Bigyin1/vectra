@@ -81,13 +81,17 @@ class Execution(Generic[C]):
                 continue
             graph = self.context.graph
             selected = graph.resolve_ref(Ref(item.ref))
-            actual = getattr(graph.loaded_recipe(selected), "result", Package)
-            if actual is not item.result:
+            info = graph.info(selected)
+            try:
+                if item.result is Package and info.schema_id is not None:
+                    raise InvalidPackage(f"Expected an untyped input, got {info.schema_id!r}")
+                item.result._check_input(info)
+            except InvalidPackage as error:
+                actual = getattr(graph.loaded_recipe(selected), "result", Package)
                 raise InvalidPackage(
                     f"{self.context.ref} expects {item.result.__name__} for {item.scope} input "
-                    f"{selected}, got {actual.__name__}"
-                )
-            item.result._check_input(graph.info(selected))
+                    f"{selected}, got {actual.__name__}. {error}"
+                ) from error
 
     @property
     def context(self) -> C:

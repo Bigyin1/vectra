@@ -57,6 +57,7 @@ class Sandbox(TestEnvironment):
             source=source,
             files=paths,
             payload={"rtl_kind": kind} if kind else None,
+            schema_id="vectra.rtl" if kind else None,
             schema_version="1.0" if kind else None,
         )
 

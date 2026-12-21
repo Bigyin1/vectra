@@ -24,6 +24,8 @@ def generate_register(context: RtlContext, directory: Path) -> Result:
 
 
 class GeneratedDesign(RtlPackage):
+    schema_id = "stub.generated-rtl"
+    schema_version = "1.0"
     register = Artifact("rtl/register.sv")
 
 

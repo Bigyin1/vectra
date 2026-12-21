@@ -9,9 +9,9 @@ from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import Input
 from vectra.api.runtime import Package
 
-from .be.packages import BackendResultPackage, NetlistPackage
 from .components.packages import CompiledMemoryPackage, TechnologyLibrary
 from .dft.packages import DftRtlPackage, ScanTclPackage
+from .rtl.packages import PhysicalModel
 
 
 @dataclass(frozen=True)
@@ -51,7 +51,7 @@ def rtl_inputs(inputs: tuple[RtlInput, ...]) -> Iterator[Input]:
                 yield Input(ref, RtlPackage, "runtime")
             case Macro(rtl, pnr):
                 yield Input(rtl, RtlPackage, "runtime")
-                yield Input(pnr, BackendResultPackage, "dev", propagate=True)
+                yield Input(pnr, PhysicalModel, "dev", propagate=True)
             case _:
                 yield _resource(item, rtl=True)
 
@@ -82,6 +82,8 @@ def dft_rtl(ref: str) -> Input:
 
 
 def netlist(ref: str) -> Input:
+    from .be.packages import NetlistPackage
+
     return Input(ref, NetlistPackage, "build")
 
 
@@ -90,4 +92,6 @@ def scan_tcl(ref: str) -> Input:
 
 
 def pnr(ref: str) -> Input:
+    from .be.packages import BackendResultPackage
+
     return Input(ref, BackendResultPackage, "build", propagate=True)

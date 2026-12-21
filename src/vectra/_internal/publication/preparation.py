@@ -24,6 +24,7 @@ class PackageInput:
     source: Path | None = None
     files: dict[str, Path] = field(default_factory=dict)
     external_names: frozenset[str] = frozenset()
+    schema_id: str | None = None
     schema_version: str | None = None
     built_with: tuple[str, ...] = ()
     propagated: tuple[str, ...] = ()
@@ -49,6 +50,7 @@ class PackageInput:
             payload=json.loads(json.dumps(self.payload, sort_keys=True, allow_nan=False)),
             files=tuple(sorted(self.files.keys() - self.external_names)),
             external_files={name: self.files[name] for name in self.external_names},
+            schema_id=self.schema_id,
             schema_version=self.schema_version,
         )
         metadata.validate_for(self.ref)

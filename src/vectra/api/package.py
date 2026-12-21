@@ -60,6 +60,7 @@ class GitSources:
 class Package:
     """A versioned consumer view of a package and its declared artifacts."""
 
+    schema_id: ClassVar[str]
     schema_version: ClassVar[str]
     _source_policy: ClassVar[Literal["none", "optional", "required"]] = "none"
     _external_roles: ClassVar[frozenset[str]] = frozenset()
@@ -117,6 +118,7 @@ class Package:
             if not isinstance(roles, Mapping):
                 raise InvalidPackage(f"{record.ref} has invalid output metadata")
             self._roles = roles
+        self.published_schema_id = record.schema_id
         self.published_schema_version = record.schema_version
 
     @classmethod
@@ -127,12 +129,25 @@ class Package:
             raise InvalidPackage(f"Missing Git sources for {record.ref}")
 
     @classmethod
+    def _schema(cls) -> tuple[str, str]:
+        """Each concrete reader chooses its format explicitly, even when inheriting fields."""
+        from .._internal.packages.metadata import result_schema, result_schema_id
+
+        version = result_schema(getattr(cls, "schema_version", None), cls.__name__)
+        return result_schema_id(vars(cls).get("schema_id"), cls.__name__), version
+
+    @classmethod
     def check_schema(cls, record: Record) -> None:
-        """Accept any minor within the declared major, without fetching artifacts."""
+        """Accept any minor of the same format and major, without fetching artifacts."""
         from .._internal.packages.metadata import result_schema
 
+        schema_id, expected = cls._schema()
         published = result_schema(record.schema_version, record.ref)
-        expected = result_schema(getattr(cls, "schema_version", None), cls.__name__)
+        if record.schema_id != schema_id:
+            raise InvalidPackage(
+                f"Incompatible schema_id for {record.ref}: published {record.schema_id!r}, "
+                f"{cls.__name__} expects {schema_id!r}"
+            )
         major = expected.partition(".")[0]
         if published.partition(".")[0] != major:
             raise InvalidPackage(
