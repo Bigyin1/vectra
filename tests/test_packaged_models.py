@@ -6,6 +6,7 @@ import pytest
 import yaml  # type: ignore[import-untyped]
 from vectra_rtl import RtlPackage, source_list
 from vectra_rtl._internal.slang.pipeline import check_sources
+from vectra_rtl.context import RtlContext, dependency_sources
 
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_git import git_commit, git_repository, git_upstream, write_files
@@ -416,7 +417,7 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
             assert root.name == "rtl"
             return {"VECTRA_TEST_EDA_HOME": os.environ["VECTRA_TEST_DC_HOME"]}
 
-    reader = Catalog(conan_server.configure(tmp_path / "reader"), readers=(LocalModels,))
+    reader = Catalog(conan_server.configure(tmp_path / "reader"))
     root = tmp_path / "consumer"
     path = write_rtl_recipe(root, Ref("demo.soc/1.0"), '    requires = ("demo.designware/1.0",)\n')
     write_files(
@@ -437,10 +438,19 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
         installation = tmp_path / worker
         write_files(installation, {"models/leaf.v": "module leaf; endmodule\n"})
         monkeypatch.setenv("VECTRA_TEST_DC_HOME", str(installation))
-        sources = source_list(reader, recipe, "top", target="synth")
+        sources = source_list(reader, recipe, "top", target="synth", readers=(LocalModels,))
         assert sources.files == (root / "top.sv",)
         assert sources.vlibs == (installation / "models", root / "models")
         assert sources.package_files == ()
+
+    ctx = reader.prepare(recipe, expected=RtlContext).context
+    assert ctx.sources("top", target="synth", readers=(LocalModels,)).vlibs == sources.vlibs
+    with trace_operations() as repeat:
+        assert dependency_sources(ctx, ctx.dependencies.one(LocalModels), target="synth").vlibs == (
+            installation / "models",
+        )
+        assert ctx.sources("top", target="synth").vlibs == (root / "models",)
+    assert not repeat.commands
 
     workspace = Workspace(reader, tmp_path / "workspace/conanws.yml")
     workspace.add(tmp_path / "designware")

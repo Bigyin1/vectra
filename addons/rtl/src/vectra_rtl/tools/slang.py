@@ -12,6 +12,7 @@ from vectra.api.catalog import Catalog
 from vectra.api.config import LogLevel, VectraConfig
 from vectra.api.diagnostics import error_limit, item_limit, strip_ansi_colors
 from vectra.api.errors import CatalogError
+from vectra.api.package import Package
 from vectra.tools.common.context import catalog_for_context, command_errors
 from vectra.tools.common.options import RecipeOption
 from vectra_rtl import BuildContext, SourceList
@@ -183,6 +184,7 @@ def add_slang_command(
     *,
     catalog_factory: Callable[[typer.Context], Catalog] = catalog_for_context,
     context_factory: Callable[[typer.Context], BuildContext] = _empty_build_context,
+    readers: tuple[type[Package], ...] = (),
 ) -> None:
     """Register a full Slang check and YAML report on a flow CLI."""
 
@@ -236,6 +238,7 @@ def add_slang_command(
                 target,
                 context=context_factory(ctx),
                 exclude_macros=exclude_macros,
+                readers=readers,
             )
 
         with command_errors():

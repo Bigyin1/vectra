@@ -976,11 +976,7 @@ def _check_selected_downloads(server: LocalServer, root: Path, ref: Ref) -> None
             _SOC_SOURCES if target == "sim" else _SOC_PHYSICAL
         )
 
-    deps = (
-        Catalog(server.configure(root / "selection"), readers=(RtlPackage,))
-        .context(ref)
-        .dependencies
-    )
+    deps = Catalog(server.configure(root / "selection")).context(ref).dependencies
     with trace_operations() as metadata:
         rtl = deps.topological(select=has_rtl_inputs, metadata_only=True)
         assert {item.ref.package_name for item in rtl} == (base | macros) - {"demo-soc"}
@@ -994,6 +990,7 @@ def _check_selected_downloads(server: LocalServer, root: Path, ref: Ref) -> None
     assert not metadata.commands
     with trace_operations() as physical:
         packages = deps.topological(
+            readers=(RtlPackage,),
             select=lambda item: has_rtl_inputs(item) and not is_macro_package(item),
             stop_at=is_macro_package,
         )

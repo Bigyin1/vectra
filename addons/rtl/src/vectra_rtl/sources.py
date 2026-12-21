@@ -30,6 +30,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     context: BuildContext = _DEFAULT_CONTEXT,
     exclude_macros: bool = False,
     config: VectraConfig | None = None,
+    readers: tuple[type[Package], ...] = (),
 ) -> SourceList:
     """Generate the source list of a local recipe or published RTL package.
 
@@ -43,10 +44,18 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     Published hard macros and compiled memories retain their fixed logical top.
     By default, sort packages within each File Set. Use the slang command for diagnostics.
     Set ``sort_packages`` to ``false`` in the root sources.yaml to keep the declared order.
+    Pass ``readers`` to supply local package views for this query.
     Pass ``config`` to apply the flow's logging options.
     """
     return _prepared_sources(
-        catalog, project, top, target, context=context, exclude_macros=exclude_macros, config=config
+        catalog,
+        project,
+        top,
+        target,
+        context=context,
+        exclude_macros=exclude_macros,
+        config=config,
+        readers=readers,
     )
 
 
@@ -59,6 +68,7 @@ def _prepared_sources(  # noqa: PLR0913 - Same options for local recipes and rel
     context: BuildContext,
     exclude_macros: bool,
     config: VectraConfig | None,
+    readers: tuple[type[Package], ...],
     lockfile: Path | None = None,
 ) -> SourceList:
     from vectra_rtl._internal.ordering import prepare_inputs
@@ -73,6 +83,7 @@ def _prepared_sources(  # noqa: PLR0913 - Same options for local recipes and rel
             context=context,
             exclude_macros=exclude_macros,
             lockfile=lockfile,
+            readers=readers,
         )
         return prepare_inputs(sources, sort_packages=sources._layout.sort_packages)
 

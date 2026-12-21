@@ -46,15 +46,17 @@ package materializes and caches its contents.
 | `deps.topological()` | This group's direct inputs and their transitive dependencies, producers first |
 | `deps.topological(select=predicate)` | Return matching packages and continue through all reachable inputs |
 | `deps.topological(stop_at=predicate)` | Stop at each matching package. Include it if selected |
-| `deps.topological(metadata_only=True)` | Return typed metadata without fetching archives or Git sources |
+| `deps.topological(metadata_only=True)` | Return metadata without fetching archives or Git sources |
+| `deps.topological(readers=(PhysicalModel,))` | Use a default reader for matching packages during this traversal |
 | `deps.subgraph(package)` | Query the runtime inputs of one direct package in this group |
 | `ctx.built_from(scan, netlist)` | Whether the published scan result records this netlist as a build input, directly or transitively |
 
 Each group chooses the starting packages. Traversal then follows runtime
 edges. Shared inputs appear once per query, even if several paths reach
 them. Stopping one path leaves other paths open. The root package itself
-is excluded. Use `ctx.graph` for [low-level graph queries](catalog.md#catalog)
-on the same resolution.
+is excluded. Every traversal returns `tuple[Package, ...]`, including when
+several result formats contribute to one ordered list. See
+[graph access for extensions](catalog.md#graph-access-for-extensions).
 
 Type queries select the published `schema_id` and check its major version.
 Use `Package` to select untyped resources.
@@ -90,18 +92,19 @@ print(model.lef, model.liberty)
 
 With `Input("demo-cpu-pnr/1.0", PhysicalModel, "dev")`, name lookup and
 `topological()` also use this reader for the direct input. For transitive inputs
-and native `requires`, register default readers on the consumer's catalog.
+and native `requires`, choose readers for an individual traversal.
 
 ```python
-from vectra.api.catalog import Catalog
 from vectra_rtl import RtlPackage
 
-catalog = Catalog(readers=(RtlPackage, PhysicalModel))
+packages = ctx.dependencies.topological(readers=(RtlPackage, PhysicalModel))
 ```
 
-The catalog maps each `schema_id` to one default class. Unknown formats
-use generic `Package` for named lookups and traversal. Choose a reader
-with a `GitSources` field to materialize Git checkouts.
+Each `schema_id` accepts one default reader per query. Explicit `Input`
+declarations take precedence. Other formats remain in the traversal as
+generic `Package` objects. Use `select` to filter the result. The next query
+and named lookups keep their original readers. Choose a reader with a
+`GitSources` field to materialize Git checkouts.
 
 `one()` and `all()` always construct the requested class. A matching ID
 with an incompatible major raises `InvalidPackage` before fetching files.

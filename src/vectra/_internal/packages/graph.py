@@ -19,6 +19,7 @@ from .recipe import StoredRecipe
 
 if TYPE_CHECKING:
     from ...api.catalog import Catalog
+    from ...api.runtime import Context
 
 
 log = logging.getLogger(__name__)
@@ -92,7 +93,7 @@ class Graph:
         lockfile: Path | None,
         working: bool,
     ) -> None:
-        self._readers = catalog._readers
+        self._readers: dict[str, type[Package]] = {}
         self._client = catalog._client
         self._lockfile = lockfile
         self._resolved = native
@@ -119,14 +120,39 @@ class Graph:
         ):
             raise InvalidPackage("Working package sources point into package storage")
 
-    def for_package(self, ref: Ref) -> Graph:
-        """Scope lookups to a package and its Conan inputs, sharing the run's fetched files."""
-        root = self.resolve_ref(ref)
+    @staticmethod
+    def from_context(context: Context) -> Graph:
+        """Reuse the tool's lazy Conan resolution and downloaded files in an extension."""
+        return context._graph
+
+    def with_readers(self, readers: tuple[type[Package], ...]) -> Graph:
+        """Use query-local defaults for formats without an explicit input reader."""
+        if not readers:
+            return self
+        defaults: dict[str, type[Package]] = {}
+        for reader in readers:
+            schema_id, _ = reader._schema()
+            if schema_id in defaults:
+                raise InvalidPackage(f"Multiple readers for {schema_id!r}")
+            defaults[schema_id] = reader
+        view = copy(self)
+        view._readers = self._readers | defaults
+        return view
+
+    def for_package(self, package: Package | Ref) -> Graph:
+        """Scope the graph to one package, preserving its reader and the shared files."""
+        if isinstance(package, Package):
+            root = self.resolve_ref(package.ref)
+            reader = type(package)
+            reader._check_input(self.info(root))
+        else:
+            root = self.resolve_ref(package)
+            reader = self.reader(root)
         # A restriction of the existing topological order keeps independent inputs stable.
         visible = {item.ref._logical for item in self.walk((root,))}
         view = copy(self)
         view.root_ref = root
-        view._direct_readers = {root.package_name: self.reader(root)}
+        view._direct_readers = {root.package_name: reader}
         view._working = False
         view._recipes = {key: recipe for key, recipe in self._recipes.items() if key in visible}
         return view

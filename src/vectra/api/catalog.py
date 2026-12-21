@@ -28,14 +28,7 @@ class Catalog:
         *,
         remote: str | None = None,
         timeout: float = 60,
-        readers: tuple[type[Package], ...] = (),
     ) -> None:
-        self._readers: dict[str, type[Package]] = {}
-        for reader in readers:
-            schema_id, _ = reader._schema()
-            if schema_id in self._readers:
-                raise InvalidPackage(f"Multiple default readers for {schema_id!r}")
-            self._readers[schema_id] = reader
         self._client = ConanClient(Path(home) if home is not None else None, remote, timeout)
 
     def info(self, ref: Ref) -> Record:

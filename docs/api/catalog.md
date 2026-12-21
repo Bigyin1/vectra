@@ -20,11 +20,9 @@ a newer recipe revision appears between calls.
 
 ## Catalog
 
-`vectra.api.catalog.Catalog(home=None, *, remote=None, timeout=60, readers=())` uses
+`vectra.api.catalog.Catalog(home=None, *, remote=None, timeout=60)` uses
 the configured Conan client. Pass a path to isolate a Conan home or a
-remote name to select a registry. Supply one default `Package` class per
-schema ID in `readers` for named lookups and graph traversal. Explicit
-typed inputs take precedence. See [Conan profiles](../cli.md#selecting-conan-profiles).
+remote name to select a registry. See [Conan profiles](../cli.md#selecting-conan-profiles).
 
 | Call | Result |
 | --- | --- |
@@ -36,18 +34,33 @@ typed inputs take precedence. See [Conan profiles](../cli.md#selecting-conan-pro
 | `get(ref)` | Fetches package files. Accepts a `Ref`, a recipe reference string or a full binary reference string. |
 | `get(ref, with_sources=True)` | Also obtains the declared Git checkout when available. With a binary reference, the installed package must match the exact pin. |
 
+## Graph access for extensions
+
+Tools normally use [context queries](runtime.md#context). An add-on that needs
+Conan options or individual edges can reuse the context's graph.
+
+```python
+from vectra.api.catalog import Graph
+
+graph = Graph.from_context(ctx)
+```
+
+The first access resolves the graph if necessary. Later calls share the same
+graph, selected revisions and downloaded files. `graph.with_readers((MyModels,))`
+creates a view with local reader defaults and shares that cache.
+
 `graph.dependencies()` lists all direct inputs. Pass `scope="runtime"`,
 `"build"` or `"dev"` to select one group in declaration order for typed
 recipes. Published packages expose only runtime dependencies.
 
 `graph.reader(ref)` returns the selected Python class or generic `Package`.
-`ctx.graph` exposes the same resolution the tool uses. Call
-`graph.walk(roots, select=..., stop_at=...)` with root references to read
+Call `graph.walk(roots, select=..., stop_at=...)` with root references to read
 metadata in dependency order, including the roots. These low-level predicates
 receive `Record` objects. For typed package predicates, use
 [context queries](runtime.md#select-inputs-before-downloading-files).
-`graph.for_package(ref)` scopes queries to the package and its runtime
-closure. Both views share materialized files.
+`graph.for_package(package)` scopes queries to the package and its runtime
+dependencies, keeping the reader selected by the caller. Passing a `Ref`
+uses the graph's reader for that reference.
 
 Conan resolves recipes for the whole graph to enforce versions. During
 installation Vectra requests binaries for selected inputs and keeps

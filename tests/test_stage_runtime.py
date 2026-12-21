@@ -10,7 +10,7 @@ from tests.fixture_stages import IdentityPackage
 from tests.helpers import locked_recipe
 from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
-from vectra.api.catalog import Catalog
+from vectra.api.catalog import Catalog, Graph
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import Record, Ref
@@ -266,6 +266,8 @@ def test_stage_roles_are_strings(tmp_path: Path) -> None:
     class Role(str, Enum):
         SUMMARY = "summary"
 
+    generic = Package(_report_record("1.0"))
+    assert generic.has_output("summary") and generic.has_output("note.txt")
     assert Report(_report_record("1.0")).has_output(Role.SUMMARY)
     assert Report(_report_record("1.0")).has_output("summary")
     with pytest.raises(InvalidPackage, match="non-empty string"):
@@ -419,28 +421,35 @@ class Consumer(PackageRecipe):
     version = "1.0"
     requires = ("beta/1.0", "alpha/1.0")
 """)
-    catalog = Catalog(catalog._client.home, readers=(GitDocument,))
     recipe = locked_recipe(catalog, path)
     for direct in (True, False):
         ctx = catalog.prepare(recipe).context
         deps = ctx.dependencies
         with trace_operations() as trace:
-            assert len(deps.all(GitDocument) if direct else deps.topological()) == 2
-            assert deps.all(GitDocument) == (deps["alpha"], deps["beta"])
-            assert set(deps.all(GitDocument)) == set(deps.topological())
+            if direct:
+                assert len(deps.all(GitDocument)) == 2
+            else:
+                assert len(deps.topological(readers=(GitDocument,))) == 2
+            assert [item.ref for item in deps.all(GitDocument)] == [
+                deps["alpha"].ref,
+                deps["beta"].ref,
+            ]
+            assert set(deps.all(GitDocument)) == set(deps.topological(readers=(GitDocument,)))
+            assert all(type(item) is Package for item in deps.topological())
             for package in deps.all(GitDocument):
                 assert package.sources is not None
                 assert (package.sources / "label").read_text() == package.ref.package_name
         assert trace.installs == 1
         with trace_operations() as repeat:
-            metadata = deps.topological(metadata_only=True)
+            metadata = deps.topological(metadata_only=True, readers=(GitDocument,))
             assert all(item.has_source and isinstance(item, GitDocument) for item in metadata)
             with pytest.raises(InvalidPackage, match="with_sources=True"):
                 assert isinstance(metadata[0], GitDocument)
                 _ = metadata[0].sources
-            view = ctx.graph.for_package(deps["alpha"].ref)
+            graph = Graph.from_context(ctx)
+            view = graph.for_package(deps["alpha"].ref)
             (record,) = view.get(with_sources=True)
-            assert record is ctx.graph.artifact(deps["alpha"].ref)
+            assert record is graph.artifact(deps["alpha"].ref)
             assert record.source is not None
             with pytest.raises(InvalidPackage, match="Unknown reference"):
                 view.info(deps["beta"].ref)

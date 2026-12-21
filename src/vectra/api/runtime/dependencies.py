@@ -36,10 +36,10 @@ class Dependencies(Mapping[str, Package]):
         return name in self._direct
 
     def _load(
-        self, refs: Iterable[Ref], result: type[Package] | None = None
+        self, refs: Iterable[Ref], reader_for: Callable[[Ref], type[Package]]
     ) -> tuple[Package, ...]:
         """Cache each view separately. The graph shares files across all readers."""
-        selected = tuple((ref, result or self._graph.reader(ref)) for ref in refs)
+        selected = tuple((ref, reader_for(ref)) for ref in refs)
         missing = {ref: reader for ref, reader in selected if (ref, reader) not in self._packages}
         sources: set[Ref] = set()
         for ref, reader in missing.items():
@@ -64,7 +64,7 @@ class Dependencies(Mapping[str, Package]):
         ]
 
     def __getitem__(self, name: str) -> Package:
-        return self._load((self._direct[name],))[0]
+        return self._load((self._direct[name],), self._graph.reader)[0]
 
     def one(self, result: type[T], *, name: str | None = None) -> T:
         """Require one direct input. Ambiguity never selects an arbitrary package."""
@@ -76,11 +76,11 @@ class Dependencies(Mapping[str, Package]):
                 f"Matches: {', '.join(map(str, matches)) or 'none'}. "
                 f"Direct {self._scope} inputs: {', '.join(self._direct) or 'none'}"
             )
-        return cast(T, self._load(matches, result)[0])
+        return cast(T, self._load(matches, lambda _: result)[0])
 
     def all(self, result: type[T]) -> tuple[T, ...]:
         """Read every direct input of this format through the requested class."""
-        return cast(tuple[T, ...], self._load(self._matches(result), result))
+        return cast(tuple[T, ...], self._load(self._matches(result), lambda _: result))
 
     def subgraph(self, package: Package) -> Dependencies:
         """Use a direct input's runtime dependencies, sharing the graph and file cache."""
@@ -89,7 +89,7 @@ class Dependencies(Mapping[str, Package]):
             raise InvalidPackage(
                 f"{ref} is not a direct {self._scope} input of {self._graph.root_ref}"
             )
-        return Dependencies(self._graph.for_package(ref), scope="runtime")
+        return Dependencies(self._graph.for_package(package), scope="runtime")
 
     def topological(
         self,
@@ -97,22 +97,25 @@ class Dependencies(Mapping[str, Package]):
         select: Callable[[Package], bool] | None = None,
         stop_at: Callable[[Package], bool] | None = None,
         metadata_only: bool = False,
+        readers: tuple[type[Package], ...] = (),
     ) -> tuple[Package, ...]:
         """Visit dependencies first. Predicates always see typed metadata without files.
 
         select controls the result, stop_at cuts outgoing edges independently.
         A dependency reachable on another path is still visited once.
+        readers supplies default views for this query without filtering the result.
         """
+        graph = self._graph.with_readers(readers)
 
         @cache
         def describe(ref: Ref) -> Package:
-            return self._graph.reader(ref)(self._graph.info(ref))
+            return graph.reader(ref)(graph.info(ref))
 
-        records = self._graph.walk(
+        records = graph.walk(
             self._direct.values(),
             select=(lambda item: select(describe(item.ref))) if select is not None else None,
             stop_at=(lambda item: stop_at(describe(item.ref))) if stop_at is not None else None,
         )
         if metadata_only:
             return tuple(describe(item.ref) for item in records)
-        return self._load(item.ref for item in records)
+        return self._load((item.ref for item in records), graph.reader)

@@ -113,7 +113,7 @@ class Package:
         self._check_input(record)
         self._record = record
         self._roles: Mapping[str, object] | None = None
-        if self._artifacts and isinstance(record.payload, Mapping) and "outputs" in record.payload:
+        if record.schema_id and isinstance(record.payload, Mapping) and "outputs" in record.payload:
             roles = record.payload["outputs"]
             if not isinstance(roles, Mapping):
                 raise InvalidPackage(f"{record.ref} has invalid output metadata")
@@ -200,7 +200,7 @@ class Package:
     def _filename(self, name: str) -> str | None:
         if self._roles is None:
             return name
-        value = self._roles.get(name)
+        value = self._roles.get(name, None if self._artifacts else name)
         return value if isinstance(value, str) else None
 
     def has_output(self, name: str) -> bool:

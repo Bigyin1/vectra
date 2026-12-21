@@ -10,7 +10,7 @@ from typing_extensions import assert_type
 from tests.fixture_git import git_repository
 from tests.helpers import locked_recipe
 from tests.operation_trace import trace_operations
-from vectra.api.catalog import Catalog
+from vectra.api.catalog import Catalog, Graph
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import JSON, Record, Ref
@@ -119,7 +119,7 @@ def test_same_stage_api_for_both_roles(catalog: Catalog, tmp_path: Path) -> None
     assert not ctx.dependencies
     assert ctx.recipe_dir == tmp_path / "project"
     assert ctx.options == {"style": "bold"}
-    assert ctx.graph.reader(ctx.ref) is Document
+    assert Graph.from_context(ctx).reader(ctx.ref) is Document
     result = assert_type(execution.run(), Result)
     assert result.outputs["text"].read_text() == "First edition"
     other = catalog.prepare(project, expected=RenderContext)
@@ -175,17 +175,21 @@ def test_independent_readers_share_downloads(conan_server: LocalServer, tmp_path
     producer = Catalog(conan_server.configure(tmp_path / "producer"))
     recipe = locked_recipe(producer, _recipe(tmp_path, "project", _PROJECT))
     release = producer.prepare(recipe).run_and_publish()
-    consumer = Catalog(conan_server.configure(tmp_path / "consumer"), readers=(Document,))
+    consumer = Catalog(conan_server.configure(tmp_path / "consumer"))
     check = _recipe(tmp_path, "check", _CHECK.replace("book-copy/", "book/"))
-    query = locked_recipe(consumer, check)
+    ctx = consumer.prepare(locked_recipe(consumer, check)).context
 
     with trace_operations() as trace:
-        inputs = consumer.prepare(query).context.build_inputs
-        (metadata,) = inputs.topological(metadata_only=True)
+        inputs = ctx.build_inputs
+        (metadata,) = assert_type(
+            inputs.topological(metadata_only=True, readers=(Document,)), tuple[Package, ...]
+        )
         assert isinstance(metadata, TextView)
         assert metadata.published_schema_id == release.to_dict()["schema_id"] == "test.document"
         assert metadata.published_schema_version == "1.0"
         assert not metadata.files and metadata.has_output("text")
+        with pytest.raises(InvalidPackage, match=r"Multiple readers for 'test\.document'"):
+            inputs.topological(readers=(Document, TextView))
         assert not inputs.all(Indexed)
         assert trace.package_downloads == 0
         view = assert_type(inputs.one(TextView), TextView)
@@ -193,7 +197,9 @@ def test_independent_readers_share_downloads(conan_server: LocalServer, tmp_path
         assert view.body.read_text() == "Draft"
         original = inputs.one(Document, name="book")
         assert original.text == view.body and original.pages == 1
-        assert inputs.all(TextView) == (view,)
+        assert assert_type(inputs.all(TextView), tuple[TextView, ...]) == (view,)
+        assert Graph.from_context(ctx).for_package(original).reader(original.ref) is Document
+        assert Graph.from_context(ctx).reader(original.ref) is TextView
         assert inputs.all(Document) == (original,)
         assert trace.package_downloads == 1
 
@@ -224,11 +230,6 @@ def test_reader_checks_published_format_before_download(
         with pytest.raises(InvalidPackage, match="TextView supports 3"):
             catalog.prepare(consumer)
         assert trace.installs == trace.package_downloads == 0
-
-
-def test_ambiguous_default_readers_are_rejected() -> None:
-    with pytest.raises(InvalidPackage, match=r"Multiple default readers for 'test\.document'"):
-        Catalog(readers=(Document, TextView))
 
 
 def test_inherited_result_fields(tmp_path: Path) -> None:
@@ -500,10 +501,12 @@ def test_prepared_run_uses_project_settings(catalog: Catalog, tmp_path: Path) ->
     view = catalog.context(Ref("book/1.0"))
     assert view.ref == published.ref
     assert view.options == {"style": "bold"}
-    hidden = ("catalog", "_graph", "recipe", "lockfile", "run", "publish", "run_and_publish")
+    hidden = ("catalog", "graph", "recipe", "lockfile", "run", "publish", "run_and_publish")
     for ctx in (view, execution.context):
-        assert ctx.graph.root_ref == ctx.ref
-        assert ctx.graph.options(ctx.ref) == ctx.options
+        graph = Graph.from_context(ctx)
+        assert graph is Graph.from_context(ctx)
+        assert graph.root_ref == ctx.ref
+        assert graph.options(ctx.ref) == ctx.options
         assert all(not hasattr(ctx, name) for name in hidden)
     with pytest.raises(InvalidPackage, match="no working recipe"):
         _ = view.recipe_dir

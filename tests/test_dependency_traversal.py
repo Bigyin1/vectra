@@ -30,6 +30,9 @@ class Memory(LayoutMixin, Package):
     schema_version = "1.0"
 
 
+_READERS = (Cell, Memory)
+
+
 def _publish_layout(env: Sandbox, name: str, result: type[Package]) -> Ref:
     path = env.root / name / "conanfile.py"
     path.parent.mkdir()
@@ -51,6 +54,32 @@ def _has_layout(package: Package) -> bool:
     return isinstance(package, LayoutMixin)
 
 
+def test_query_checks_all_reader_versions_before_fetching_files(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    class NewCell(Cell):
+        schema_id = "test.cell"
+        schema_version = "2.0"
+
+    env = Sandbox(conan_server, tmp_path)
+    cell = _publish_layout(env, "cell", Cell)
+    memory = _publish_layout(env, "memory", Memory)
+    top = env.publish(env.package(Ref("top/1.0")), dependencies=(memory, cell))
+    deps = Catalog(conan_server.configure(tmp_path / "consumer")).context(top.ref).dependencies
+
+    with trace_operations() as trace:
+        with pytest.raises(InvalidPackage, match=r"NewCell supports 2\.x"):
+            deps.topological(readers=(Memory, NewCell))
+        assert not trace.commands
+        assert trace.package_downloads == 0
+        assert all(type(item) is Package for item in deps.topological(metadata_only=True))
+
+    with trace_operations() as retry:
+        assert len(deps.topological(readers=_READERS)) == 2
+    assert retry.installs == 1
+    assert sorted(retry.downloaded_packages) == ["cell", "memory"]
+
+
 def test_select_does_not_prune_and_stop_at_preserves_shared_paths(
     conan_server: LocalServer, tmp_path: Path
 ) -> None:
@@ -60,15 +89,13 @@ def test_select_does_not_prune_and_stop_at_preserves_shared_paths(
     left = env.publish(env.package(Ref("left/1.0")), dependencies=(shared, private))
     right = env.publish(env.package(Ref("right/1.0")), dependencies=(shared,))
     top = env.publish(env.package(Ref("top/1.0")), dependencies=(left.ref, right.ref))
-    deps = (
-        Catalog(conan_server.configure(tmp_path / "consumer"), readers=(Cell, Memory))
-        .context(top.ref)
-        .dependencies
-    )
+    deps = Catalog(conan_server.configure(tmp_path / "consumer")).context(top.ref).dependencies
 
     with trace_operations() as trace:
-        views = deps.topological(select=_has_layout, metadata_only=True)
+        views = deps.topological(readers=_READERS, select=_has_layout, metadata_only=True)
         assert {item.ref for item in views} == {shared, private}
+        assert not deps.topological(select=_has_layout, metadata_only=True)
+        assert len(deps.topological(readers=(Cell,), metadata_only=True)) == 4
         assert all(item.has_output("layout") and item.file_names for item in views)
         refs = [
             item.ref
@@ -81,11 +108,13 @@ def test_select_does_not_prune_and_stop_at_preserves_shared_paths(
     assert not trace.commands
 
     with trace_operations() as selected:
-        (cell,) = deps.topological(select=_has_layout, stop_at=lambda p: p.ref == left.ref)
+        (cell,) = deps.topological(
+            readers=_READERS, select=_has_layout, stop_at=lambda p: p.ref == left.ref
+        )
         assert isinstance(cell, Cell) and cell.layout.read_text() == "shared"
     assert selected.downloaded_packages == ("shared",)
     with trace_operations() as repeat:
         assert deps.subgraph(deps["right"])["shared"].files == cell.files
-        assert deps.topological(select=lambda p: p.ref == shared) == (cell,)
+        assert deps.topological(readers=(Cell,), select=lambda p: p.ref == shared) == (cell,)
         assert deps.topological(select=lambda _: False) == ()
     assert not repeat.commands

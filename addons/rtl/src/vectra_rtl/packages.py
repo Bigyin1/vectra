@@ -57,6 +57,7 @@ class RtlPackage(Package):
         exclude_macros: bool = False,
         lockfile: Path | None = None,
         config: VectraConfig | None = None,
+        readers: tuple[type[Package], ...] = (),
     ) -> SourceList:
         """Resolve this release's source list, optionally using the consumer's lockfile."""
         return _prepared_sources(
@@ -67,5 +68,6 @@ class RtlPackage(Package):
             context=context,
             exclude_macros=exclude_macros,
             config=config,
+            readers=readers,
             lockfile=lockfile,
         )

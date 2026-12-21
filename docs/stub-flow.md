@@ -60,6 +60,27 @@ library and scripts. Its lint report separates `build_inputs` and runtime
 `dependencies`. A consumer downloading the layout can inspect the build
 history without resolving the intermediate packages.
 
+## Inspect the RTL graph
+
+The SoC combines several package formats. Inspect their metadata in one
+dependency-first traversal before downloading any models.
+
+```python
+from vectra_rtl.filters import has_rtl_inputs, rtl_kind_of
+
+packages = ctx.dependencies.topological(
+    select=has_rtl_inputs,
+    stop_at=lambda package: not has_rtl_inputs(package),
+    metadata_only=True,
+)
+for package in packages:
+    print(package.ref, rtl_kind_of(package))
+```
+
+This includes the technology library and both memories. CPU PnR stays
+outside the RTL traversal. For a tool run, `ctx.sources(target="sim")`
+selects the files and applies the target rules.
+
 ## CPU branches
 
 Start with `demo-cpu/1.0`. The example contains multiple versions of some

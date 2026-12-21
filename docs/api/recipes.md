@@ -219,7 +219,7 @@ For a working recipe or editable package, override
 `source_variables_hook(self, root)` to return variable names and string values
 for that package's `sources.yaml`. The hook receives the manifest directory.
 For a release, a consumer can define `source_variables_hook(root)` as a static
-method on its selected reader and register it with `Catalog(readers=(MyModels,))`.
+method on its selected reader and pass `readers=(MyModels,)` to the RTL source query.
 Hook values take precedence over environment variables. Publication never
 copies the producer's hook or calls it to expand manifest variables.
 See [RTL inputs](rtl.md) and [source paths](../rtl/sources-yaml.md#paths-and-include-directories).

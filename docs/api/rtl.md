@@ -4,7 +4,7 @@
 
 ## source_list
 
-`vectra_rtl.source_list(catalog, project, top=None, *, target=None, context=BuildContext(), exclude_macros=False, config=None)`
+`vectra_rtl.source_list(catalog, project, top=None, *, target=None, context=BuildContext(), exclude_macros=False, config=None, readers=())`
 prepares a `SourceList` for a tool. Pass a working RTL recipe with its
 `conan.lock` or a published `Ref`. The top overrides the suggested tops.
 An omitted target selects `default`. An undeclared standard target falls
@@ -31,6 +31,12 @@ def release_inputs(catalog: Catalog, ref: Ref, top: str) -> SourceList:
 It selects manifest cases without changing Conan package IDs.
 `RtlTarget` supplies the standard names `default`, `lint`, `synth`, `fpga`,
 `sim` and `verif`. A custom target is a string declared in the manifest.
+
+Use `readers=(MyModels,)` on `source_list()`, `ctx.sources()`,
+`RtlPackage.sources()` or `dependency_sources()` for query-specific defaults.
+This lets a tool supply [path variables](recipes.md#rtlrecipe) for published
+models. A flow can also pass the same tuple when registering `add_slang_command()`.
+A typed RTL input passed to `dependency_sources()` keeps its own reader.
 
 ## Select RTL dependencies
 
