@@ -11,6 +11,7 @@ from vectra.api.records import JSON
 from vectra.api.runtime import Result
 
 from ..common.stage import GeneratedRecipe, StubContext
+from ..components.packages import CompiledMemoryPackage, TechnologyLibrary
 from ..dft.packages import DftRtlPackage, ScanTclPackage
 from .packages import ATPG_SIMULATION_DATA, BackendResultPackage, NetlistPackage
 
@@ -29,7 +30,8 @@ class SynthesisContext(StubContext):
         return designs[0]
 
     def validate_inputs(self) -> None:
-        _ = self.design
+        self.require_own_stage(self.design)
+        self.require_pinned_inputs(BackendResultPackage, CompiledMemoryPackage, TechnologyLibrary)
 
     def input_metadata(self) -> dict[str, JSON]:
         return self.physical.summary(self.physical.liberty, self.physical.lef)
@@ -71,8 +73,12 @@ class PnRContext(StubContext):
 
     def validate_inputs(self) -> None:
         netlist, scan = self.netlist, self.scan
-        if scan and not self.built_from(scan, netlist):
-            raise InvalidPackage(f"{scan.ref} does not depend on {netlist.ref}")
+        self.require_own_stage(netlist)
+        if scan:
+            self.require_own_stage(scan)
+            if not self.built_from(scan, netlist):
+                raise InvalidPackage(f"{scan.ref} does not depend on {netlist.ref}")
+        self.require_pinned_inputs(BackendResultPackage, CompiledMemoryPackage, TechnologyLibrary)
 
     def input_metadata(self) -> dict[str, JSON]:
         return self.physical.summary(self.physical.liberty, self.physical.lef, self.physical.gds)

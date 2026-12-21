@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Literal
+from typing import ClassVar
 
 from vectra_rtl import RtlPackage
 
@@ -11,6 +11,7 @@ from vectra.api.recipes import Input
 from vectra.api.records import Ref
 from vectra.api.runtime import Package
 
+from .be.packages import BackendResultPackage, NetlistPackage
 from .components.packages import CompiledMemoryPackage, TechnologyLibrary
 from .dft.packages import DftRtlPackage, ScanTclPackage
 from .rtl.packages import PhysicalModel
@@ -28,80 +29,87 @@ class Macro:
 
 
 @dataclass(frozen=True)
-class Rtl:
+class _Reference:
     ref: str
+    reader: ClassVar[type[Package]]
+    pinned: ClassVar[bool] = False
 
 
-@dataclass(frozen=True)
-class Memory:
-    ref: str
-    pin: bool = True
+class Rtl(_Reference):
+    reader = RtlPackage
 
 
-@dataclass(frozen=True)
-class TechLib:
-    ref: str
-    pin: bool = True
+class DftRtl(_Reference):
+    reader = DftRtlPackage
 
 
-@dataclass(frozen=True)
-class TclScripts:
-    ref: str
+class Netlist(_Reference):
+    reader = NetlistPackage
+
+
+class ScanTcl(_Reference):
+    reader = ScanTclPackage
+
+
+class PnR(_Reference):
+    """The layout of this design for post-layout simulation."""
+
+    reader = BackendResultPackage
+
+
+class MacroPnR(_Reference):
+    """A physical dependency shared between synthesis and PnR."""
+
+    reader = BackendResultPackage
+    pinned = True
+
+
+class Memory(_Reference):
+    reader = CompiledMemoryPackage
+    pinned = True
+
+
+class PrivateMemory(Memory):
+    pinned = False
+
+
+class TechLib(_Reference):
+    reader = TechnologyLibrary
+    pinned = True
+
+
+class PrivateTechLib(TechLib):
+    pinned = False
+
+
+class TclScripts(_Reference):
+    reader = Package
 
 
 RtlInput = Rtl | Macro | Memory | TechLib | TclScripts
-ToolInput = Input | Memory | TechLib | TclScripts
+ToolInput = Rtl | DftRtl | Netlist | ScanTcl | PnR | MacroPnR | Memory | TechLib | TclScripts
 
 
 def rtl_inputs(inputs: tuple[RtlInput, ...]) -> Iterator[Input]:
     for item in inputs:
         match item:
-            case Rtl(ref):
-                yield Input(ref, RtlPackage, "runtime")
             case Macro(rtl, pnr):
                 yield Input(rtl, RtlPackage, "runtime")
                 yield Input(pnr, PhysicalModel, "dev", pin=True)
+            case TclScripts():
+                yield Input(item.ref, item.reader, "dev")
+            case Rtl() | Memory() | TechLib():
+                yield Input(item.ref, item.reader, "runtime", pin=item.pinned)
             case _:
-                yield _resource(item, rtl=True)
+                raise InvalidPackage(f"Unsupported RTL input {item!r}")
 
 
-def tool_inputs(inputs: tuple[ToolInput, ...]) -> Iterator[Input]:
+def tool_inputs(
+    inputs: tuple[ToolInput, ...], layout: type[PnR] | type[MacroPnR]
+) -> Iterator[Input]:
     for item in inputs:
-        yield item if isinstance(item, Input) else _resource(item, rtl=False)
-
-
-def _resource(item: Memory | TechLib | TclScripts, *, rtl: bool) -> Input:
-    scope: Literal["runtime", "build"] = "runtime" if rtl else "build"
-    match item:
-        case Memory(ref, pin):
-            return Input(ref, CompiledMemoryPackage, scope, pin=pin)
-        case TechLib(ref, pin):
-            return Input(ref, TechnologyLibrary, scope, pin=pin)
-        case TclScripts(ref):
-            return Input(ref, Package, "dev" if rtl else "build")
-        case _:
-            raise InvalidPackage(f"Unsupported resource {item!r}")
-
-
-def rtl(ref: str) -> Input:
-    return Input(ref, RtlPackage, "build")
-
-
-def dft_rtl(ref: str) -> Input:
-    return Input(ref, DftRtlPackage, "build")
-
-
-def netlist(ref: str) -> Input:
-    from .be.packages import NetlistPackage
-
-    return Input(ref, NetlistPackage, "build")
-
-
-def scan_tcl(ref: str) -> Input:
-    return Input(ref, ScanTclPackage, "build")
-
-
-def pnr(ref: str, *, pin: bool = False) -> Input:
-    from .be.packages import BackendResultPackage
-
-    return Input(ref, BackendResultPackage, "build", pin=pin)
+        if not isinstance(item, _Reference):
+            raise InvalidPackage(f"Unsupported tool input {item!r}")
+        if isinstance(item, (PnR, MacroPnR)) and not isinstance(item, layout):
+            raise InvalidPackage(f"Use {layout.__name__} for layout input {item.ref}")
+        yield Input(item.ref, item.reader, "build", pin=item.pinned)

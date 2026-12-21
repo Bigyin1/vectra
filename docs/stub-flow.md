@@ -42,24 +42,44 @@ a soft IP or a hard macro. The producer's `rtl_kind` determines how
 
 Use `Macro(rtl=..., pnr=...)` when both references are known. Only these
 explicit pairs appear in `HardMacro.MacroContext.macros`. A normal invocation gets
-the RTL and `pnr=None`. Physical lint enables development inputs and checks
-the PnR history against the selected CPU RTL before reading the layout.
+the RTL and `pnr=None`. Both ordinary preparation and physical lint check
+the PnR build history against the selected RTL before reading layout files.
+An editable view has no verifiable published history. Local runs warn about
+the unchecked pair and publication rejects editable inputs.
 The RTL team's [PhysicalModel](../examples/stub-flow/src/vectra_stub_flow/rtl/packages.py)
 reads LEF and Liberty from `stub.layout` version `2.x`. The backend publishes
 the full layout using its own `BackendResultPackage` class.
 The RTL source list excludes development and build inputs.
-The first recipe that selects a layout pins it in the regular lock.
-The helpers `rtl()`, `dft_rtl()`, `netlist()`, `scan_tcl()` and `pnr()`
-declare `build` inputs. A SoC stage inherits pins from other `demo-soc--`
-stages it builds on. Use `pnr("demo-cpu--pnr/1.0", pin=True)` to fix the
-CPU layout for later SoC stages. The CPU's own pins stay private.
-When both references in `Macro` use `component--stage` names, their
-component prefixes must match.
 
-`Memory()` and `TechLib()` supply runtime models to RTL and private build
-inputs to physical tools. By default both pin their selection for subsequent
-steps. Use `TechLib("cells/1.0", pin=False)` or the same option on
-`Memory` to keep a choice local. An inherited pin still applies.
+## Choose inputs by role
+
+Each input object takes a package reference. The recipe type and the role
+determine visibility and pinning. For example, the SoC backend takes
+`MacroPnR("demo-cpu--pnr/1.0")` and DFT simulation takes
+`PnR("demo-soc--pnr/1.0")`. Mixing those roles raises an error.
+
+| Input | RTL recipe | Backend or DFT recipe | Pins this choice |
+|---|---|---|---|
+| `Rtl` | Runtime | Build | No |
+| `Macro(rtl=..., pnr=...)` | Runtime RTL and development layout | — | Layout only |
+| `DftRtl`, `Netlist`, `ScanTcl` | — | Build | No |
+| `MacroPnR` | — | Build | Yes |
+| `PnR` | — | Build for DFT simulation | No |
+| `Memory`, `TechLib` | Runtime | Build | Yes |
+| `PrivateMemory`, `PrivateTechLib` | Runtime | Build | No |
+| `TclScripts` | Development | Build | No |
+
+A private resource leaves the choice open for subsequent stages. It still
+respects inherited pins and shares the current Conan runtime graph.
+
+Each previous stage of the current design must have the same component
+prefix as its consumer. Two standalone names are also accepted. A `Macro`
+pair with two explicit prefixes must agree on the prefix.
+
+Synthesis and PnR require every inherited layout, memory and technology
+library pin as a direct build input. Intermediate stages such as DFT
+insertion can forward those pins without reading the packages. The CPU's
+own internal pins stay private.
 
 The [SoC PnR recipe](../examples/stub-flow/projects/soc/backend/pnr/conanfile.py)
 uses build inputs for its netlist, scan script, CPU layout, memories, technology

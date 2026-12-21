@@ -1,14 +1,14 @@
 from vectra_stub_flow import HardMacro
-from vectra_stub_flow.inputs import Memory, TclScripts, TechLib, netlist, pnr, scan_tcl
+from vectra_stub_flow.inputs import MacroPnR, Memory, Netlist, ScanTcl, TclScripts, TechLib
 
 
 class Recipe(HardMacro.PnRRecipe):
     name = "demo-soc--pnr"
     version = "1.0"
     inputs = (
-        netlist("demo-soc--synth/1.0"),
-        scan_tcl("demo-soc--scan-tcl/1.0"),
-        pnr("demo-cpu--pnr/1.0", pin=True),
+        Netlist("demo-soc--synth/1.0"),
+        ScanTcl("demo-soc--scan-tcl/1.0"),
+        MacroPnR("demo-cpu--pnr/1.0"),
         Memory("sram-256x32/1.0"),
         Memory("sram-512x64/1.0"),
         TechLib("techlib/1.0"),

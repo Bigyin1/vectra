@@ -12,6 +12,7 @@ from vectra.api.runtime import Result
 
 from ..be.packages import BackendResultPackage, NetlistPackage
 from ..common.stage import GeneratedRecipe, StubContext
+from ..inputs import PnR
 from .packages import DftRtlPackage, DftSimulationPackage, ScanTclPackage
 
 
@@ -23,7 +24,7 @@ class DftInsertionContext(StubContext):
         return self.build_inputs.one(RtlPackage)
 
     def validate_inputs(self) -> None:
-        _ = self.design
+        self.require_own_stage(self.design)
 
     @cached_property
     def rtl_sources(self) -> SourceList:
@@ -49,7 +50,7 @@ class ScanContext(StubContext):
     command = "scan-tcl"
 
     def validate_inputs(self) -> None:
-        self.build_inputs.one(NetlistPackage)
+        self.require_own_stage(self.build_inputs.one(NetlistPackage))
 
 
 def generate_scan_tcl(ctx: ScanContext, directory: Path) -> Result:
@@ -67,6 +68,7 @@ class SimulationContext(StubContext):
 
     def atpg_data(self) -> Path:
         layout = self.build_inputs.one(BackendResultPackage)
+        self.require_own_stage(layout)
         data = layout.atpg_simulation_data
         if data is None:
             raise InvalidPackage(
@@ -97,6 +99,7 @@ class ScanTclRecipe(GeneratedRecipe):
 
 
 class DftSimulationRecipe(GeneratedRecipe):
+    layout_input = PnR
     result = DftSimulationPackage
     context_type = SimulationContext
     transform = staticmethod(simulate_vectors)

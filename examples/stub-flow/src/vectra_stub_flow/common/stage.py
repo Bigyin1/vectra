@@ -5,13 +5,14 @@ from functools import cached_property
 from pathlib import Path
 from typing import ClassVar
 
+from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import Input, PackageRecipe
 from vectra.api.records import JSON
 from vectra.api.runtime import Context, Package, Result
 
 from ..components.packages import PhysicalFiles
 from ..components.physical import PhysicalInputs
-from ..inputs import ToolInput, tool_inputs
+from ..inputs import MacroPnR, PnR, ToolInput, tool_inputs
 from .reports import StageReport, input_summary
 
 
@@ -19,6 +20,14 @@ class StubContext(Context):
     """Provide shared inputs on demand and write receipts for the example tool."""
 
     command: ClassVar[str]
+
+    def require_own_stage(self, package: Package) -> None:
+        """A previous stage shares this design's prefix, including standalone pairs."""
+        if self.ref.component_name != package.ref.component_name:
+            raise InvalidPackage(
+                f"{self.ref} expects a previous stage of the same component, got {package.ref}. "
+                "Check the component--stage prefixes."
+            )
 
     @cached_property
     def physical(self) -> PhysicalInputs:
@@ -68,10 +77,11 @@ class GeneratedRecipe(PackageRecipe):
     """Team tools share Git tracking and a context with a CLI command name."""
 
     inputs: ClassVar[tuple[ToolInput, ...]] = ()
+    layout_input: ClassVar[type[PnR] | type[MacroPnR]] = MacroPnR
 
     @classmethod
     def resolve_inputs(cls) -> Iterable[Input]:
-        return tool_inputs(cls.inputs)
+        return tool_inputs(cls.inputs, cls.layout_input)
 
     track_sources = True
     context_type: ClassVar[type[StubContext]] = StubContext

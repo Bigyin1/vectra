@@ -8,6 +8,8 @@ from vectra_rtl import RtlPackage
 from vectra_rtl.context import RtlContext
 from vectra_rtl.recipes import RtlRecipe as BaseRtlRecipe
 
+from vectra import get_logger
+from vectra.api.catalog import Graph
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import Input
 from vectra.api.records import Ref
@@ -27,11 +29,17 @@ class MacroContext(RtlContext):
     declarations: tuple[Macro, ...]
 
     def validate_inputs(self) -> None:
-        if not self.dev:
-            return
         for macro in self.declarations:
-            if not self.built_from(Ref(macro.pnr), Ref(macro.rtl)):
-                raise InvalidPackage(f"{macro.pnr} was not built from {macro.rtl}")
+            rtl, layout = Ref(macro.rtl), Ref(macro.pnr)
+            graph = Graph.from_context(self)
+            if graph.info(rtl).is_editable or graph.info(layout).is_editable:
+                get_logger(__name__).warning(
+                    "Cannot verify the build history of %s against %s with editable inputs",
+                    layout,
+                    rtl,
+                )
+            elif not self.built_from(layout, rtl):
+                raise InvalidPackage(f"{layout} was not built from {rtl}")
 
     @property
     def macros(self) -> tuple[MacroViews, ...]:
