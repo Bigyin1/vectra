@@ -54,8 +54,13 @@ class ConanHooks(ConanFile):  # type: ignore[misc]
             # Conan constructs self.requires from the class before init(). Exported
             # recipes replace that declaration with the same edges at exact revisions.
             runtime = cast(list[str], data["requires"])
-            self.requires = type(self.requires)(runtime)
             pins = cast(list[str], data.get("propagated", ()))
+            # The SDK already chose the files it needs. Keep transitive constraints
+            # in Conan's graph without requesting their binaries a second time.
+            if self.conf.get("user.vectra:direct_install", default=False, check_type=bool):
+                pins = [*pins, *runtime]
+                runtime = []
+            self.requires = type(self.requires)(runtime)
             for ref in sorted(set(pins).difference(runtime)):
                 self._require_pin(ref)
             return

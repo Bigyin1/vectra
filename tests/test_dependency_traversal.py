@@ -1,0 +1,84 @@
+"""Selection and traversal boundaries in one resolved dependency graph."""
+
+from pathlib import Path
+
+import pytest
+
+from tests.helpers import locked_recipe
+from tests.operation_trace import trace_operations
+from tests.sandbox import Sandbox
+from vectra.api.errors import InvalidPackage
+from vectra.api.records import Ref
+from vectra.api.runtime import Artifact, Package
+from vectra.testing import LocalServer
+
+pytestmark = pytest.mark.conan_remote
+
+
+class LayoutMixin:
+    layout = Artifact()
+
+
+class Cell(LayoutMixin, Package):
+    schema_version = "1.0"
+
+
+class Memory(LayoutMixin, Package):
+    schema_version = "1.0"
+
+
+def _publish_layout(env: Sandbox, name: str, result: type[Package]) -> Ref:
+    path = env.root / name / "conanfile.py"
+    path.parent.mkdir()
+    (path.parent / "view.gds").write_text(name)
+    path.write_text(f"""from tests.test_dependency_traversal import {result.__name__}
+from vectra.api.recipes import PackageRecipe
+
+class Recipe(PackageRecipe):
+    name = "{name}"
+    version = "1.0"
+    result = {result.__name__}
+    artifacts = {{"layout": "view.gds"}}
+""")
+    return env.catalog.prepare(locked_recipe(env.catalog, path)).publish().ref
+
+
+def _has_layout(package: Package) -> bool:
+    assert not package.files
+    return isinstance(package, LayoutMixin)
+
+
+def test_select_does_not_prune_and_stop_at_preserves_shared_paths(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    shared = _publish_layout(env, "shared", Cell)
+    private = _publish_layout(env, "private", Memory)
+    left = env.publish(env.package(Ref("left/1.0")), dependencies=(shared, private))
+    right = env.publish(env.package(Ref("right/1.0")), dependencies=(shared,))
+    top = env.publish(env.package(Ref("top/1.0")), dependencies=(left.ref, right.ref))
+    deps = env.new_catalog().context(top.ref).dependencies
+
+    with trace_operations() as trace:
+        views = deps.topological(select=_has_layout, metadata_only=True)
+        assert {item.ref for item in views} == {shared, private}
+        assert all(item.has_output("layout") and item.file_names for item in views)
+        refs = [
+            item.ref
+            for item in deps.topological(stop_at=lambda p: p.ref == left.ref, metadata_only=True)
+        ]
+        assert set(refs) == {shared, left.ref, right.ref}
+        assert refs.index(shared) < refs.index(right.ref)
+        with pytest.raises(InvalidPackage, match="direct runtime input"):
+            deps.subgraph(views[0])
+    assert not trace.commands
+
+    with trace_operations() as selected:
+        (cell,) = deps.topological(select=_has_layout, stop_at=lambda p: p.ref == left.ref)
+        assert isinstance(cell, Cell) and cell.layout.read_text() == "shared"
+    assert selected.downloaded_packages == ("shared",)
+    with trace_operations() as repeat:
+        assert deps.subgraph(deps["right"])["shared"].files == cell.files
+        assert deps.topological(select=lambda p: p.ref == shared) == (cell,)
+        assert deps.topological(select=lambda _: False) == ()
+    assert not repeat.commands

@@ -18,6 +18,7 @@ from rich.text import Text
 from typer import Typer
 from typer.testing import CliRunner
 from vectra_rtl import RtlMetadata, RtlPackage, source_list
+from vectra_rtl.filters import has_rtl_inputs, is_macro_package, rtl_kind_of
 
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_git import (
@@ -923,6 +924,45 @@ def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
     }
 
 
+def _check_selected_downloads(server: LocalServer, root: Path, ref: Ref) -> None:
+    base = {"demo-soc", "stdlib", "irq-router", "techlib"}
+    macros = {"demo-cpu", *_SRAM_NAMES}
+    for target, expected in (("sim", base | macros), ("synth", base)):
+        reader = Catalog(server.configure(root / f"downloads-{target}"))
+        with trace_operations() as trace:
+            sources = RtlPackage(reader.info(ref)).sources(
+                reader, target=target, exclude_macros=target == "synth"
+            )
+        assert trace.recipe_downloads == 8  # Includes the propagated CPU PnR constraint.
+        assert sorted(trace.downloaded_packages) == sorted(expected)
+        assert trace.source_clones == (5 if target == "sim" else 4)
+        assert trace.installs == 1
+        assert {file.name for file in sources.files} >= (
+            _SOC_SOURCES if target == "sim" else _SOC_PHYSICAL
+        )
+
+    deps = Catalog(server.configure(root / "selection")).context(ref).dependencies
+    with trace_operations() as metadata:
+        rtl = deps.topological(select=has_rtl_inputs, metadata_only=True)
+        assert {item.ref.package_name for item in rtl} == (base | macros) - {"demo-soc"}
+        assert {item.ref.package_name for item in rtl if is_macro_package(item)} == macros
+        assert {rtl_kind_of(item) for item in rtl} == {
+            "soft-ip",
+            "hard-macro",
+            "models",
+            "compiled-memory",
+        }
+    assert not metadata.commands
+    with trace_operations() as physical:
+        packages = deps.topological(
+            select=lambda item: has_rtl_inputs(item) and not is_macro_package(item),
+            stop_at=is_macro_package,
+        )
+    assert {item.ref.package_name for item in packages} == base - {"demo-soc"}
+    assert sorted(physical.downloaded_packages) == sorted(base - {"demo-soc"})
+    assert physical.installs == 1
+
+
 def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Ref]) -> None:
     backend = import_module("vectra_stub_flow.be.packages")
     dft = import_module("vectra_stub_flow.dft.packages")
@@ -1039,6 +1079,7 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
         working_dir.chdir(projects / "soc/rtl")
         _check_rtl_tool_inputs(stub_clis["rtl"], tools_home)
     reader = Catalog(conan_server.configure(tmp_path / "consumer"))
+    _check_selected_downloads(conan_server, tmp_path, soc["rtl"])
     _check_macro_handoff(reader, cpu, soc)
     _check_backend_dependencies(reader, soc)
     _check_stage_checkouts(reader, tmp_path, soc)

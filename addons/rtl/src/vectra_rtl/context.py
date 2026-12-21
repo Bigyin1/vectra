@@ -23,11 +23,11 @@ class RtlContext(Context):
         self, module: str | None = None, *, target: str | None, exclude_macros: bool = False
     ) -> SourceList:
         """Prepare the chosen target without resolving physical results."""
-        recipe = self._graph.loaded_recipe(self.ref)
+        recipe = self.graph.loaded_recipe(self.ref)
         if not isinstance(recipe, PackageRecipe):
             raise InvalidPackage(f"Expected a working RTL recipe for {self.ref}")
         return _prepared_sources(
-            self._graph,
+            self.graph,
             recipe,
             module,
             target,
@@ -42,7 +42,7 @@ def dependency_sources(
 ) -> SourceList:
     """Resolve the direct RTL input on the tool's existing Conan graph."""
     return _prepared_sources(
-        context._graph.for_package(rtl.ref),
+        context.graph.for_package(rtl.ref),
         rtl.ref,
         None,
         target,

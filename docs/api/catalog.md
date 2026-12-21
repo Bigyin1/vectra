@@ -38,6 +38,19 @@ remote name to select a registry. See [Conan profiles](../cli.md#selecting-conan
 `"build"` or `"dev"` to select one group in declaration order for typed
 recipes. Published packages expose only runtime dependencies.
 
+`ctx.graph` exposes the same resolution the tool uses. Call
+`graph.walk(roots, select=..., stop_at=...)` with root references to read
+metadata in dependency order, including the roots. These low-level predicates
+receive `Record` objects. For typed package predicates, use
+[context queries](runtime.md#select-inputs-before-downloading-files).
+`graph.for_package(ref)` scopes queries to the package and its runtime
+closure. Both views share materialized files.
+
+Conan resolves recipes for the whole graph to enforce versions. During
+installation Vectra requests binaries for selected inputs and keeps
+indirect Vectra requirements as version constraints. Conan's default binary
+skipping must be enabled to avoid downloading unselected archives.
+
 ## Ref
 
 `vectra.api.records.Ref("controller/1.0#abc123")` names a recipe. Omit

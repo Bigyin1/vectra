@@ -79,7 +79,7 @@ class Execution(Generic[C]):
         for item in self._recipe._inputs.values():
             if item.scope == "dev" and not (self.context.dev or item.propagate):
                 continue
-            graph = self.context._graph
+            graph = self.context.graph
             selected = graph.resolve_ref(Ref(item.ref))
             actual = getattr(graph.loaded_recipe(selected), "result", Package)
             if actual is not item.result:
@@ -171,7 +171,7 @@ class Execution(Generic[C]):
         self._check_publishable()
         record = self._prepare_publication(result)
         direct = tuple(map(Ref, declared_requirements(self._recipe)))
-        dependencies = pin_dependencies(self.context._graph, direct, record) if direct else ()
+        dependencies = pin_dependencies(self.context.graph, direct, record) if direct else ()
         _check_lock(self._recipe.lockfile, self._lock)
         return publish(
             self._catalog,

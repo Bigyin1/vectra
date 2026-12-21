@@ -412,9 +412,14 @@ class Consumer(PackageRecipe):
                 assert (package.sources / "label").read_text() == package.ref.package_name
         assert trace.installs == 1
         with trace_operations() as repeat:
-            view = ctx._graph.for_package(deps["alpha"].ref)
+            metadata = deps.topological(metadata_only=True)
+            assert all(item.has_source and isinstance(item, GitDocument) for item in metadata)
+            with pytest.raises(InvalidPackage, match="with_sources=True"):
+                assert isinstance(metadata[0], GitDocument)
+                _ = metadata[0].sources
+            view = ctx.graph.for_package(deps["alpha"].ref)
             (record,) = view.get(with_sources=True)
-            assert record is ctx._graph.artifact(deps["alpha"].ref)
+            assert record is ctx.graph.artifact(deps["alpha"].ref)
             assert record.source is not None
             with pytest.raises(InvalidPackage, match="Unknown reference"):
                 view.info(deps["beta"].ref)
@@ -473,6 +478,9 @@ class Consumer(PackageRecipe):
         assert set(dev.dev_inputs) == {"drawings"}
         assert dev.dependencies["blocks"].ref == original.ref
         assert dev.dev_inputs["drawings"].ref == diagrams.ref
+        assert dev.dev_inputs.topological() == (dev.dev_inputs["drawings"],)
+        with pytest.raises(InvalidPackage, match="direct build input"):
+            dev.build_inputs.subgraph(dev.dev_inputs["drawings"])
         assert dev.dependencies["blocks"] is dev.dependencies["blocks"]
     assert sum(cmd[:2] == ("graph", "info") for cmd in trace.commands) == 1
     with pytest.raises(InvalidPackage, match="development context"):
@@ -521,6 +529,9 @@ class Recipe(PackageRecipe):
             ctx.build_inputs.one(IdentityPackage, name="base")
         assert [p.ref.package_name for p in ctx.build_inputs.topological()] == ["base", "tools"]
         assert ctx.dependencies.topological() == (ctx.dependencies.one(IdentityPackage),)
+        tools_deps = ctx.build_inputs.subgraph(ctx.build_inputs["tools"])
+        assert tools_deps["base"].ref == ctx.dependencies["base"].ref
+        assert tuple(tools_deps) == ("base",)
         assert sum(cmd[:2] == ("graph", "info") for cmd in trace.commands) == 1
     release = run.publish()
     reader = Catalog(conan_server.configure(tmp_path / "consumer"))

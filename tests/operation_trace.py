@@ -50,6 +50,15 @@ class OperationTrace:
         return sum(urlsplit(url).path.endswith("/conan_package.tgz") for url in self._archives)
 
     @property
+    def downloaded_packages(self) -> tuple[str, ...]:
+        """Package names from successful binary downloads on the test registry."""
+        return tuple(
+            path.split("/v2/conans/")[1].split("/")[0]
+            for url in self._archives
+            if (path := urlsplit(url).path).endswith("/conan_package.tgz")
+        )
+
+    @property
     def source_clones(self) -> int:
         return len(self._clones)
 

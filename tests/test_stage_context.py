@@ -416,8 +416,10 @@ def test_prepared_run_uses_project_settings(catalog: Catalog, tmp_path: Path) ->
     view = catalog.context(Ref("book/1.0"))
     assert view.ref == published.ref
     assert view.options == {"style": "bold"}
-    hidden = ("catalog", "graph", "recipe", "lockfile", "run", "publish", "run_and_publish")
+    hidden = ("catalog", "_graph", "recipe", "lockfile", "run", "publish", "run_and_publish")
     for ctx in (view, execution.context):
+        assert ctx.graph.root_ref == ctx.ref
+        assert ctx.graph.options(ctx.ref) == ctx.options
         assert all(not hasattr(ctx, name) for name in hidden)
     with pytest.raises(InvalidPackage, match="no working recipe"):
         _ = view.recipe_dir

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from functools import cache
 from typing import TYPE_CHECKING, TypeVar, cast
 
 from ..errors import InvalidPackage
@@ -44,14 +45,14 @@ class Dependencies(Mapping[str, Package]):
         """Check the selected contracts before fetching any of their contents."""
         selected = tuple(refs)
         readers = {ref: self._reader(ref) for ref in selected if ref not in self._packages}
-        sources = []
+        sources: set[Ref] = set()
         for ref, reader in readers.items():
             info = self._graph.info(ref)
             reader._check_input(info)
             if reader._source_policy != "none" and info.has_source:
-                sources.append(ref)
-        if sources:
-            self._graph.get(tuple(sources), with_sources=True)
+                sources.add(ref)
+        if sources or len(readers) > 1:
+            self._graph._fetch(readers, sources)
         for ref, reader in readers.items():
             self._packages[ref] = reader(self._graph.artifact(ref))
         return tuple(self._packages[ref] for ref in selected)
@@ -80,6 +81,37 @@ class Dependencies(Mapping[str, Package]):
         matches = (ref for ref in self._direct.values() if self._reader(ref) is result)
         return cast(tuple[T, ...], self._load(matches))
 
-    def topological(self) -> tuple[Package, ...]:
-        """Read the closure of this group's direct inputs in dependency order."""
-        return self._load(item.ref for item in self._graph.walk(self._direct.values()))
+    def subgraph(self, package: Package) -> Dependencies:
+        """Use a direct input's runtime dependencies, sharing the graph and file cache."""
+        ref = package.ref
+        if self._direct.get(ref.package_name) != ref:
+            raise InvalidPackage(
+                f"{ref} is not a direct {self._scope} input of {self._graph.root_ref}"
+            )
+        return Dependencies(self._graph.for_package(ref), scope="runtime")
+
+    def topological(
+        self,
+        *,
+        select: Callable[[Package], bool] | None = None,
+        stop_at: Callable[[Package], bool] | None = None,
+        metadata_only: bool = False,
+    ) -> tuple[Package, ...]:
+        """Visit dependencies first. Predicates always see typed metadata without files.
+
+        select controls the result, stop_at cuts outgoing edges independently.
+        A dependency reachable on another path is still visited once.
+        """
+
+        @cache
+        def describe(ref: Ref) -> Package:
+            return self._reader(ref)(self._graph.info(ref))
+
+        records = self._graph.walk(
+            self._direct.values(),
+            select=(lambda item: select(describe(item.ref))) if select is not None else None,
+            stop_at=(lambda item: stop_at(describe(item.ref))) if stop_at is not None else None,
+        )
+        if metadata_only:
+            return tuple(describe(item.ref) for item in records)
+        return self._load(item.ref for item in records)

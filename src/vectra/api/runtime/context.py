@@ -29,7 +29,8 @@ class Context:
     _directory: Path | None = field(default=None, repr=False)
 
     @cached_property
-    def _graph(self) -> Graph:
+    def graph(self) -> Graph:
+        """The shared Conan resolution for low-level queries and flow extensions."""
         return self._resolve()
 
     @property
@@ -42,26 +43,26 @@ class Context:
     @cached_property
     def options(self) -> Mapping[str, str]:
         """Conan options selected for this package."""
-        return frozendict(self._graph.options(self.ref))
+        return frozendict(self.graph.options(self.ref))
 
     @cached_property
     def dependencies(self) -> Dependencies:
         """Runtime dependencies of the package."""
-        return Dependencies(self._graph, scope="runtime")
+        return Dependencies(self.graph, scope="runtime")
 
     @cached_property
     def build_inputs(self) -> Dependencies:
         """Inputs used to produce this package, absent when consuming the result."""
-        return Dependencies(self._graph, scope="build")
+        return Dependencies(self.graph, scope="build")
 
     @cached_property
     def dev_inputs(self) -> Dependencies:
         """Inputs enabled only for development tools."""
-        return Dependencies(self._graph, scope="dev")
+        return Dependencies(self.graph, scope="dev")
 
     def built_from(self, result: Package | Ref, source: Package | Ref) -> bool:
         """Match a build ancestor by revision and, when selected, Conan package ID."""
-        return self._graph._built_from(
+        return self.graph._built_from(
             result.ref if isinstance(result, Package) else result,
             source.ref if isinstance(source, Package) else source,
         )

@@ -27,7 +27,8 @@ class RtlPackage(Package):
     source = GitSources(optional=True)
 
     def __init__(self, record: Record) -> None:
-        from vectra_rtl._internal.metadata import has_rtl_inputs, read_rtl_metadata, rtl_kind_of
+        from ._internal.metadata import read_rtl_metadata
+        from .filters import has_rtl_inputs, rtl_kind_of
 
         if not has_rtl_inputs(record) or rtl_kind_of(record) == "models":
             raise InvalidPackage(f"{record.ref} is not an RTL source package")
@@ -36,7 +37,7 @@ class RtlPackage(Package):
 
     @property
     def rtl_kind(self) -> str | None:
-        from ._internal.metadata import rtl_kind_of
+        from .filters import rtl_kind_of
 
         return rtl_kind_of(self._record)
 

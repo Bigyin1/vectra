@@ -169,6 +169,16 @@ class Package:
         return self._record.payload
 
     @property
+    def file_names(self) -> tuple[str, ...]:
+        """Published file names, including external artifacts, before download."""
+        return self._record.file_names
+
+    @property
+    def has_source(self) -> bool:
+        """Whether the recipe declares a source checkout."""
+        return self._record.has_source
+
+    @property
     def files(self) -> Mapping[str, Path]:
         return self._record.files
 

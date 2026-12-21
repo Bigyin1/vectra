@@ -32,6 +32,30 @@ It selects manifest cases without changing Conan package IDs.
 `RtlTarget` supplies the standard names `default`, `lint`, `synth`, `fpga`,
 `sim` and `verif`. A custom target is a string declared in the manifest.
 
+## Select RTL dependencies
+
+```python
+from vectra_rtl.filters import has_rtl_inputs, is_macro_package, rtl_kind_of
+
+rtl = ctx.dependencies.topological(
+    select=has_rtl_inputs,
+    stop_at=lambda package: not has_rtl_inputs(package) or is_macro_package(package),
+    metadata_only=True,
+)
+for package in rtl:
+    print(package.ref, rtl_kind_of(package))
+```
+
+This lists RTL inputs up to and including macro boundaries. The filters
+read the producer's `rtl_kind` and declared contents. A technology library
+can contribute packaged models without inheriting `RtlPackage`.
+`is_macro_package` matches hard macros and compiled memories.
+
+For compilation use `ctx.sources(target="synth", exclude_macros=True)`.
+It retains the macro references in `SourceList.macros` and skips their files
+and private subtrees. Inputs reached on another RTL path remain available.
+Conan still checks propagated constraints such as a matching PnR version.
+
 ## Simulation
 
 Prepare a working RTL context with

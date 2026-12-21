@@ -127,6 +127,8 @@ class ConanClient(ConanCommands):
             "--build=never",
             "--conf:host",
             "*:tools.build:download_source=False",
+            "--conf:host",
+            "*:user.vectra:direct_install=True",
             *source_args,
             "--envs-generation=false",
             *(flag for option in options for flag in ("-o:h", option)),

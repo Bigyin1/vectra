@@ -44,11 +44,17 @@ package materializes and caches its contents.
 | `deps.one(NetlistPackage, name="demo-cpu-synth")` | Require both the name and the exact result class |
 | `deps.all(NetlistPackage)` | All direct matches, possibly an empty tuple |
 | `deps.topological()` | This group's direct inputs and their transitive dependencies, producers first |
+| `deps.topological(select=predicate)` | Return matching packages and continue through all reachable inputs |
+| `deps.topological(stop_at=predicate)` | Stop at each matching package. Include it if selected |
+| `deps.topological(metadata_only=True)` | Return typed metadata without fetching archives or Git sources |
+| `deps.subgraph(package)` | Query the runtime inputs of one direct package in this group |
 | `ctx.built_from(scan, netlist)` | Whether the published scan result records this netlist as a build input, directly or transitively |
 
-Set `deps` to any group. A shared transitive dependency can appear
-in multiple topological traversals. For low-level graph inspection
-outside a tool, see [Catalog.resolve](catalog.md#catalog).
+Each group chooses the starting packages. Traversal then follows runtime
+edges. Shared inputs appear once per query, even if several paths reach
+them. Stopping one path leaves other paths open. The root package itself
+is excluded. Use `ctx.graph` for [low-level graph queries](catalog.md#catalog)
+on the same resolution.
 
 Type queries match the recipe's exact `result` class. The default is `Package`.
 Both `all()` and `topological()` batch missing Git checkouts into one Conan
@@ -60,6 +66,39 @@ excludes runtime and development edges. A source in the current graph must
 match both recipe revision and package ID. For a source outside the graph,
 pass an exact `Ref("name/version#revision")` to check that revision alone.
 An editable or older result without history cannot establish a match.
+
+## Select inputs before downloading files
+
+```python
+from vectra.api.runtime import Package
+
+
+def has_layout(package: Package) -> bool:
+    return package.has_output("layout")
+
+
+layouts = ctx.build_inputs.topological(select=has_layout, metadata_only=True)
+for package in layouts:
+    print(package.ref, package.file_names)
+```
+
+Combine `select`, `stop_at` and `metadata_only` freely. Predicates receive the
+recipe's result class initialized with metadata. Use `ref`, `payload`,
+`file_names`, `has_source`, `has_output()` or declared metadata fields.
+A flow can also use `isinstance(package, LayoutMixin)` to select several
+classes sharing a mixin. Read file paths and Git sources only from a
+materialized result, even if an earlier query downloaded them.
+
+```python
+netlist = ctx.build_inputs.one(NetlistPackage)
+inputs = ctx.build_inputs.subgraph(netlist)
+print(tuple(inputs))  # Direct runtime input names of this netlist
+```
+
+The subgraph accepts a direct input with the selected revision, including
+a metadata-only result. A transitive package or a package from another
+group raises `InvalidPackage`. A propagated version constraint alone
+does not create a runtime edge.
 
 ## RtlContext
 

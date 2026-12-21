@@ -117,8 +117,7 @@ class Graph:
         """Scope lookups to a package and its Conan inputs, sharing the run's fetched files."""
         root = self.resolve_ref(ref)
         # A restriction of the existing topological order keeps independent inputs stable.
-        visible = {str(item.ref) for item in self.loaded_recipe(root).dependencies.host.values()}
-        visible.add(root._logical)
+        visible = {item.ref._logical for item in self.walk((root,))}
         view = copy(self)
         view.root_ref = root
         view._working = False
@@ -214,7 +213,7 @@ class Graph:
         self,
         roots: Iterable[Ref],
         *,
-        include: Callable[[Record], bool] | None = None,
+        select: Callable[[Record], bool] | None = None,
         stop_at: Callable[[Record], bool] | None = None,
     ) -> tuple[Record, ...]:
         """Follow reachable edges in consumer order, then return dependencies first."""
@@ -224,10 +223,9 @@ class Graph:
             if ref not in visible:
                 continue
             record = self.info(ref)
-            if include and not include(record):
-                continue
-            result.append(record)
-            if stop_at and stop_at(record):
+            if select is None or select(record):
+                result.append(record)
+            if stop_at is not None and stop_at(record):
                 continue
             visible.update(child.ref for child in self.dependencies(ref))
         return tuple(reversed(result))
@@ -262,20 +260,24 @@ class Graph:
             if refs is None
             else tuple(dict.fromkeys(map(self.resolve_ref, refs)))
         )
+        self._fetch(selected, set(selected) if with_sources else set())
+        return tuple(self.artifact(ref) for ref in selected)
+
+    def _fetch(self, selected: Iterable[Ref], sources: set[Ref]) -> None:
+        """Batch already resolved inputs with the source policy of each result class."""
         required = []
         for ref in selected:
             recipe = self._recipes[ref._logical]
             cached = self._fetched.get(ref)
-            needs_source = with_sources and recipe.has_source
+            needs_source = ref in sources and recipe.has_source
             if cached is not None and (not needs_source or cached.source is not None):
                 continue
             if recipe.bundled_files or needs_source:
                 required.append(recipe)
         if required:
             self._fetched.update(
-                (record.ref, record) for record in self._install(required, with_sources)
+                (record.ref, record) for record in self._install(required, sources)
             )
-        return tuple(self.artifact(ref) for ref in selected)
 
     def resolve_ref(self, ref: Ref) -> Ref:
         """Match a requested reference against this graph's fixed revision selection."""
@@ -289,8 +291,8 @@ class Graph:
             raise InvalidPackage(f"Revision is not part of this graph: {ref}")
         return recipe
 
-    def _install(self, recipes: list[StoredRecipe], with_sources: bool) -> tuple[Record, ...]:
-        selected = {recipe.record.ref for recipe in recipes if with_sources and recipe.has_source}
+    def _install(self, recipes: list[StoredRecipe], checkouts: set[Ref]) -> tuple[Record, ...]:
+        selected = {recipe.record.ref for recipe in recipes if recipe.has_source} & checkouts
         sources = {str(ref): ref in selected for ref in self.topological_refs}
         requires = tuple(recipe.reference for recipe in recipes)
         with locks.install_lockfile(self._resolved.native, self._lockfile) as lockfile:
@@ -302,7 +304,7 @@ class Graph:
         return tuple(
             recipe.installed(
                 installed.package(recipe.record.ref),
-                with_sources=with_sources and recipe.has_source,
+                with_sources=recipe.record.ref in selected,
             )
             for recipe in recipes
         )
@@ -314,5 +316,7 @@ class Graph:
         requested = {recipe.record.ref for recipe in recipes}
         if not requested <= references <= self._resolved.nodes.keys():
             raise Conflict("Installed dependencies differ from the resolved graph")
+        if any(installed.package(ref).pref.package_id != self.package_id(ref) for ref in requested):
+            raise Conflict("Installed package IDs differ from the resolved graph")
         if not set(installed.install_options).issubset(self._resolved.install_options):
             raise Conflict("Installed Conan options differ from the resolved graph")

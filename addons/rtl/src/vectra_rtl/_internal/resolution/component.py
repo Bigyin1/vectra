@@ -16,7 +16,8 @@ from vectra.api.errors import InvalidPackage
 from vectra.api.records import Record, Ref
 from vectra_rtl.recipes import RtlModelsRecipe
 
-from ..metadata import is_macro_package, is_rtl_model_package, read_rtl_metadata, rtl_kind_of
+from ...filters import is_macro_package, rtl_kind_of
+from ..metadata import is_rtl_model_package, read_rtl_metadata
 from ..model import (
     BuildContext,
     OmittedFileset,
