@@ -422,12 +422,16 @@ class Consumer(PackageRecipe):
     requires = ("beta/1.0", "alpha/1.0")
 """)
     recipe = locked_recipe(catalog, path)
-    for direct in (True, False):
+    for query in ("all", "direct", "topological"):
         ctx = catalog.prepare(recipe).context
         deps = ctx.dependencies
         with trace_operations() as trace:
-            if direct:
+            assert len(deps.direct(metadata_only=True, readers=(GitDocument,))) == 2
+            assert not trace.commands and not trace.source_clones
+            if query == "all":
                 assert len(deps.all(GitDocument)) == 2
+            elif query == "direct":
+                assert len(deps.direct(readers=(GitDocument,))) == 2
             else:
                 assert len(deps.topological(readers=(GitDocument,))) == 2
             assert [item.ref for item in deps.all(GitDocument)] == [
@@ -508,7 +512,9 @@ class Consumer(PackageRecipe):
         assert set(dev.dev_inputs) == {"drawings"}
         assert dev.dependencies["blocks"].ref == original.ref
         assert dev.dev_inputs["drawings"].ref == diagrams.ref
-        assert dev.dev_inputs.topological() == (dev.dev_inputs["drawings"],)
+        assert (
+            dev.dev_inputs.direct() == dev.dev_inputs.topological() == (dev.dev_inputs["drawings"],)
+        )
         with pytest.raises(InvalidPackage, match="direct build input"):
             dev.build_inputs.subgraph(dev.dev_inputs["drawings"])
         assert dev.dependencies["blocks"] is dev.dependencies["blocks"]
@@ -550,16 +556,23 @@ class Recipe(PackageRecipe):
         run = env.catalog.prepare(recipe)
         ctx = run.context
         assert not ctx.dev_inputs
+        assert ctx.dev_inputs.direct() == ()
         assert tuple(ctx.dependencies) == ("base",)
         assert tuple(ctx.build_inputs) == ("tools",)
+        assert [p.ref for p in ctx.build_inputs.direct(metadata_only=True)] == [tools.ref]
+        assert trace.package_downloads == 0
         assert trace.installs == 0
         assert ctx.build_inputs.one(IdentityPackage).ref == tools.ref
         assert ctx.build_inputs.all(IdentityPackage) == (ctx.build_inputs["tools"],)
+        assert assert_type(ctx.build_inputs.direct(), tuple[Package, ...]) == (
+            ctx.build_inputs["tools"],
+        )
         with pytest.raises(InvalidPackage, match="Direct build inputs"):
             ctx.build_inputs.one(IdentityPackage, name="base")
         assert [p.ref.package_name for p in ctx.build_inputs.topological()] == ["base", "tools"]
         assert ctx.dependencies.topological() == (ctx.dependencies.one(IdentityPackage),)
         tools_deps = ctx.build_inputs.subgraph(ctx.build_inputs["tools"])
+        assert tools_deps.direct() == (tools_deps["base"],)
         assert tools_deps["base"].ref == ctx.dependencies["base"].ref
         assert tuple(tools_deps) == ("base",)
         assert sum(cmd[:2] == ("graph", "info") for cmd in trace.commands) == 1

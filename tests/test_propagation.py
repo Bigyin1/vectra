@@ -78,6 +78,10 @@ def test_pnr_pin_survives_private_stages_without_exposing_files(
     assert str(cpu.ref) in lock and str(helper.ref) not in lock
     assert "soc-rtl/" not in lock and "dft/" not in lock
     build = reader.prepare(reader.read_recipe(pnr)).context.build_inputs
+    assert [item.ref.package_name for item in build.direct(metadata_only=True)] == [
+        "synth",
+        "cpu-pnr",
+    ]
     assert build["cpu-pnr"].file("cpu.gds").read_text() == "layout"
     assert {item.ref.package_name for item in build.topological()} == {"synth", "cpu-pnr"}
 

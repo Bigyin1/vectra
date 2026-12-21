@@ -54,6 +54,36 @@ def _has_layout(package: Package) -> bool:
     return isinstance(package, LayoutMixin)
 
 
+def test_direct_selects_immediate_inputs_before_download(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    leaf = _publish_layout(env, "nested", Cell)
+    cell = _publish_layout(env, "cell", Cell)
+    memory = _publish_layout(env, "memory", Memory)
+    parent = env.publish(env.package(Ref("parent/1.0")), dependencies=(leaf,))
+    top = env.publish(env.package(Ref("top/1.0")), dependencies=(parent.ref, memory, cell))
+    deps = Catalog(conan_server.configure(tmp_path / "consumer")).context(top.ref).dependencies
+
+    with trace_operations() as inspect:
+        inputs = deps.direct(metadata_only=True, readers=_READERS)
+        assert tuple(p.ref.package_name for p in inputs) == tuple(deps)
+        assert {p.ref for p in inputs} == {cell, memory, parent.ref}
+        assert not deps.direct(select=_has_layout)
+        assert all(not p.files for p in inputs)
+        assert {
+            p.ref for p in deps.direct(select=_has_layout, readers=_READERS, metadata_only=True)
+        } == {cell, memory}
+    assert not inspect.commands
+
+    with trace_operations() as fetch:
+        (view,) = deps.direct(readers=_READERS, select=lambda p: isinstance(p, Cell))
+        assert isinstance(view, Cell) and view.layout.read_text() == "cell"
+        assert view is deps.one(Cell)
+        assert all(not p.files for p in deps.direct(readers=_READERS, metadata_only=True))
+    assert fetch.downloaded_packages == ("cell",)
+
+
 def test_query_checks_all_reader_versions_before_fetching_files(
     conan_server: LocalServer, tmp_path: Path
 ) -> None:
@@ -70,6 +100,8 @@ def test_query_checks_all_reader_versions_before_fetching_files(
     with trace_operations() as trace:
         with pytest.raises(InvalidPackage, match=r"NewCell supports 2\.x"):
             deps.topological(readers=(Memory, NewCell))
+        with pytest.raises(InvalidPackage, match=r"NewCell supports 2\.x"):
+            deps.direct(readers=(Memory, NewCell))
         assert not trace.commands
         assert trace.package_downloads == 0
         assert all(type(item) is Package for item in deps.topological(metadata_only=True))

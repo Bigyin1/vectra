@@ -43,6 +43,8 @@ package materializes and caches its contents.
 | `deps.one(NetlistPackage)` | Exactly one direct match. Missing or ambiguous inputs raise `InvalidPackage` |
 | `deps.one(NetlistPackage, name="demo-cpu-synth")` | Require the name and a compatible result format |
 | `deps.all(NetlistPackage)` | All direct matches, possibly an empty tuple |
+| `deps.direct()` | All immediate inputs in the group's iteration order |
+| `deps.direct(metadata_only=True)` | Inspect only immediate inputs without downloading their files |
 | `deps.topological()` | This group's direct inputs and their transitive dependencies, producers first |
 | `deps.topological(select=predicate)` | Return matching packages and continue through all reachable inputs |
 | `deps.topological(stop_at=predicate)` | Stop at each matching package. Include it if selected |
@@ -51,16 +53,31 @@ package materializes and caches its contents.
 | `deps.subgraph(package)` | Query the runtime inputs of one direct package in this group |
 | `ctx.built_from(scan, netlist)` | Whether the published scan result records this netlist as a build input, directly or transitively |
 
-Each group chooses the starting packages. Traversal then follows runtime
-edges. Shared inputs appear once per query, even if several paths reach
+Use `direct()` to inspect one level. Both `direct()` and `topological()` return
+`tuple[Package, ...]` and accept `select`, `readers` and `metadata_only`.
+For example, a PnR tool can list its inputs and then fetch the netlist it needs.
+
+```python
+for package in ctx.build_inputs.direct(metadata_only=True):
+    print(package.ref, package.file_names)
+
+netlist = ctx.build_inputs.one(NetlistPackage)
+print(netlist.netlist)
+```
+
+With `metadata_only=True`, `package.files` is empty even after an earlier
+download. Reading the graph may still fetch Conan recipes. A flow's
+`validate_inputs()` can also request files during preparation.
+
+Only `topological()` follows runtime edges from the selected group and accepts
+`stop_at`. Shared inputs appear once per query, even if several paths reach
 them. Stopping one path leaves other paths open. The root package itself
-is excluded. Every traversal returns `tuple[Package, ...]`, including when
-several result formats contribute to one ordered list. See
+is excluded. See
 [graph access for extensions](catalog.md#graph-access-for-extensions).
 
 Type queries select the published `schema_id` and check its major version.
 Use `Package` to select untyped resources.
-Both `all()` and `topological()` batch missing Git checkouts into one Conan
+`direct()`, `all()` and `topological()` batch missing Git checkouts into one Conan
 install per query. Repeated queries and subgraphs reuse fetched contents.
 `built_from(result, source)` reads the selected result’s `built_with` metadata
 without downloading its build inputs. The history includes direct build inputs
@@ -90,8 +107,8 @@ model = ctx.dev_inputs.one(PhysicalModel, name="demo-cpu-pnr")
 print(model.lef, model.liberty)
 ```
 
-With `Input("demo-cpu-pnr/1.0", PhysicalModel, "dev")`, name lookup and
-`topological()` also use this reader for the direct input. For transitive inputs
+With `Input("demo-cpu-pnr/1.0", PhysicalModel, "dev")`, name lookup,
+`direct()` and `topological()` also use this reader for the direct input. For transitive inputs
 and native `requires`, choose readers for an individual traversal.
 
 ```python

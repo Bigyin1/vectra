@@ -53,12 +53,12 @@ class StubContext(Context):
         return {
             "stage": self.command,
             "build_inputs": {
-                key: input_summary(package.ref, package.files)
-                for key, package in self.build_inputs.items()
+                package.ref.package_name: input_summary(package.ref, package.file_names)
+                for package in self.build_inputs.direct(metadata_only=True)
             },
             "dependencies": {
-                key: input_summary(package.ref, package.files)
-                for key, package in self.dependencies.items()
+                package.ref.package_name: input_summary(package.ref, package.file_names)
+                for package in self.dependencies.direct(metadata_only=True)
             },
             **self.input_metadata(),
         }

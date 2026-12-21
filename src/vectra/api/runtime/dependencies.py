@@ -82,6 +82,29 @@ class Dependencies(Mapping[str, Package]):
         """Read every direct input of this format through the requested class."""
         return cast(tuple[T, ...], self._load(self._matches(result), lambda _: result))
 
+    def direct(
+        self,
+        *,
+        select: Callable[[Package], bool] | None = None,
+        metadata_only: bool = False,
+        readers: tuple[type[Package], ...] = (),
+    ) -> tuple[Package, ...]:
+        """Return just this group's immediate inputs in iteration order.
+
+        Selection sees metadata before any files are requested. Reader defaults
+        apply only to this query, as in topological().
+        """
+        graph = self._graph.with_readers(readers)
+        refs = self._direct.values()
+        if select is None and not metadata_only:
+            return self._load(refs, graph.reader)
+
+        metadata = (graph.reader(ref)(graph.info(ref)) for ref in refs)
+        selected = tuple(item for item in metadata if select is None or select(item))
+        if metadata_only:
+            return selected
+        return self._load((item.ref for item in selected), graph.reader)
+
     def subgraph(self, package: Package) -> Dependencies:
         """Use a direct input's runtime dependencies, sharing the graph and file cache."""
         ref = package.ref
