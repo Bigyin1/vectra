@@ -11,7 +11,8 @@ classDiagram
     Catalog --> Context : inspect release
     Context <|-- RtlContext
     Execution --> Result : runs transform
-    Context --> Dependencies : upstream and dependencies
+    Context --> Dependencies : input groups
+    PackageRecipe --> Input : resolve_inputs
     Dependencies --> Package : materializes
     Package <|-- RtlPackage
 ```

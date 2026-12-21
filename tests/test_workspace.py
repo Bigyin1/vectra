@@ -244,3 +244,43 @@ def test_open_does_not_adopt_an_unrelated_existing_directory(
     assert (source / "user.txt").read_text() == "keep me"
     assert not (source / "conanfile.py").exists()
     assert not workspace.path.exists()
+
+
+def test_editable_dependency_exposes_only_its_runtime_graph(
+    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = Workspace(catalog, tmp_path / "conanws.yml")
+    for name in ("alpha", "zulu", "layout", "chip"):
+        directory = tmp_path / name
+        directory.mkdir()
+        path = directory / "conanfile.py"
+        path.write_text(f"""from vectra.api.recipes import Input, PackageRecipe
+from vectra.api.runtime import Package
+
+class Recipe(PackageRecipe):
+    name = "{name}"
+    version = "1.0"
+
+    @classmethod
+    def resolve_inputs(cls):
+        if cls.name == "chip":
+            yield Input("layout/1.0", Package, "build")
+        if cls.name == "layout":
+            yield Input("zulu/1.0", Package, "runtime")
+            yield Input("alpha/1.0", Package, "runtime")
+            yield Input("unavailable/1.0", Package, "build")
+            yield Input("editor/1.0", Package, "dev")
+""")
+        if name != "chip":
+            workspace.add(directory)
+
+    monkeypatch.chdir(tmp_path / "chip")
+    recipe = locked_recipe(catalog, Path.cwd() / "conanfile.py")
+    ctx = catalog.prepare(recipe, dev=True).context
+    assert tuple(ctx.build_inputs) == ("layout",)
+    assert not ctx.dev_inputs
+    ordered = [p.ref.package_name for p in ctx.build_inputs.topological()]
+    assert ordered[-1] == "layout" and set(ordered[:-1]) == {"zulu", "alpha"}
+    assert tuple(catalog.context(Ref("layout/1.0")).dependencies) == ("zulu", "alpha")
+    lock = recipe.lockfile.read_text()
+    assert "unavailable" not in lock and "editor" not in lock

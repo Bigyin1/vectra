@@ -16,7 +16,7 @@ from ..._internal.conan.lockfile import validate_release_lockfile
 from ..._internal.publication.release import pin_dependencies, publish
 from ..errors import Conflict, InvalidPackage
 from ..package import Package, Result
-from ..records import Record
+from ..records import Record, Ref
 from .context import Context
 
 if TYPE_CHECKING:
@@ -71,7 +71,22 @@ class Execution(Generic[C]):
             _resolve=partial(_working_graph, catalog, recipe, self._lock, dev),
             **settings,
         )
+        self._validate_types()
         self._context.validate_inputs()
+
+    def _validate_types(self) -> None:
+        for item in self._recipe._inputs:
+            if item.scope == "dev" and not self.context.dev:
+                continue
+            graph = self.context._graph
+            selected = graph.resolve_ref(Ref(item.ref))
+            actual = getattr(graph.loaded_recipe(selected), "result", Package)
+            if actual is not item.result:
+                raise InvalidPackage(
+                    f"{self.context.ref} expects {item.result.__name__} for {item.scope} input "
+                    f"{selected}, got {actual.__name__}"
+                )
+            item.result._check_input(graph.info(selected))
 
     @property
     def context(self) -> C:
@@ -155,7 +170,7 @@ class Execution(Generic[C]):
         self._check_publishable()
         record = self._prepare_publication(result)
         direct = self._recipe._references
-        dependencies = pin_dependencies(self.context._graph, direct) if direct else ()
+        dependencies = pin_dependencies(self.context._graph, direct, record) if direct else ()
         _check_lock(self._recipe.lockfile, self._lock)
         return publish(
             self._catalog,

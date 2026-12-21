@@ -18,13 +18,22 @@ T = TypeVar("T", bound=Package)
 class Dependencies(Mapping[str, Package]):
     """Direct inputs by name or exact result class. Fetch files only on demand."""
 
-    def __init__(self, graph: Graph, *, upstream: bool) -> None:
+    def __init__(self, graph: Graph, *, group: str) -> None:
         self._graph = graph
         self._packages: dict[Ref, Package] = {}
-        self._group = "upstream" if upstream else "dependencies"
-        names = graph._upstream_names
+        self._group = group
         direct = {item.ref.package_name: item.ref for item in graph.dependencies()}
-        self._direct = {key: ref for key, ref in direct.items() if (key in names) == upstream}
+        groups = {
+            "upstream": graph._upstream_names,
+            "build_inputs": graph.build_inputs,
+            "dev_inputs": graph.dev_inputs,
+        }
+        names = (
+            set(direct).difference(*groups.values()) if group == "dependencies" else groups[group]
+        )
+        inputs = getattr(graph.loaded_recipe(graph.root_ref), "_inputs", ())
+        order = dict.fromkeys(Ref(item.ref).package_name for item in inputs) | dict.fromkeys(direct)
+        self._direct = {key: direct[key] for key in order if key in names and key in direct}
         self._complete = len(self._direct) == len(direct)
 
     def __iter__(self) -> Iterator[str]:

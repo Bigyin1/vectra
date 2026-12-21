@@ -71,7 +71,9 @@ def _upload(catalog: Catalog, native: NativeGraph) -> Record:
     return installed
 
 
-def pin_dependencies(graph: Graph, declared: tuple[Ref, ...]) -> tuple[Ref, ...]:
+def pin_dependencies(
+    graph: Graph, declared: tuple[Ref, ...], record: PackageInput
+) -> tuple[Ref, ...]:
     """Pin only the declared direct inputs of a graph without editable packages."""
     if editable := next((item for item in graph.records if item.is_editable), None):
         raise InvalidPackage(f"Publication cannot use editable input {editable.ref}")
@@ -81,4 +83,18 @@ def pin_dependencies(graph: Graph, declared: tuple[Ref, ...]) -> tuple[Ref, ...]
     for ref in pins:
         if ref.revision is None:
             raise InvalidPackage(f"Publication input {ref} needs an exact published revision")
-    return pins
+    return _export_inputs(graph, pins, record)
+
+
+def _export_inputs(graph: Graph, pins: tuple[Ref, ...], record: PackageInput) -> tuple[Ref, ...]:
+    """Keep transitive build provenance separate from the live graph."""
+    runtime = []
+    history: set[str] = set()
+    for ref in pins:
+        if ref.package_name in graph.build_inputs:
+            history.add(graph._build_key(ref))
+            history.update(graph._build_history(ref))
+        else:
+            runtime.append(ref)
+    record.built_with = tuple(sorted(history))
+    return tuple(runtime)

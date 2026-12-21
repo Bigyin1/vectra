@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+from typing import ClassVar
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import PackageRecipe
@@ -79,7 +80,7 @@ class RtlRecipe(RtlModelsRecipe):
     rtl_kind = "soft-ip"
 
     result = RtlPackage
-    context_type = RtlContext
+    context_type: ClassVar[type[RtlContext]] = RtlContext
 
     def _package_payload(self, payload: JSON = None) -> dict[str, JSON]:
         fields = super()._package_payload(payload)

@@ -515,9 +515,10 @@ class Consumer(PackageRecipe):
         execution = catalog.prepare(recipe, dev=True)
         dev = execution.context
         assert dev.upstream["draft"].ref == previous.ref
-        assert set(dev.dependencies) == {"blocks", "drawings"}
+        assert set(dev.dependencies) == {"blocks"}
+        assert set(dev.dev_inputs) == {"drawings"}
         assert dev.dependencies["blocks"].ref == original.ref
-        assert dev.dependencies["drawings"].ref == diagrams.ref
+        assert dev.dev_inputs["drawings"].ref == diagrams.ref
         assert dev.is_ancestor(original.ref, dev.ref)
         assert dev.dependencies["blocks"] is dev.dependencies["blocks"]
     assert sum(cmd[:2] == ("graph", "info") for cmd in trace.commands) == 1
@@ -528,3 +529,126 @@ class Consumer(PackageRecipe):
     assert set(published.dependencies) == {"blocks"}
     assert published.upstream["draft"].ref == previous.ref
     assert published.dependencies["blocks"].ref == original.ref
+
+
+@pytest.mark.conan_remote
+def test_scoped_inputs_share_a_graph_and_publish_only_runtime(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    env = Sandbox(conan_server, tmp_path / "registry")
+    tools = _publish_tools(env, tmp_path)
+    path = tmp_path / "conanfile.py"
+    path.write_text("""from vectra.api.recipes import Input, PackageRecipe
+from tests.fixture_stages import IdentityPackage
+
+class Recipe(PackageRecipe):
+    name = "layout"
+    version = "1.0"
+
+    @classmethod
+    def resolve_inputs(cls):
+        yield Input("tools/1.0", IdentityPackage, "build")
+        yield Input("base/1.0", IdentityPackage, "runtime")
+        yield Input("editor/1.0", IdentityPackage, "dev")
+""")
+    recipe = locked_recipe(env.catalog, path)
+    assert "tools/1.0#" in recipe.lockfile.read_text()
+    assert "editor" not in recipe.lockfile.read_text()
+    with trace_operations() as trace:
+        run = env.catalog.prepare(recipe)
+        ctx = run.context
+        assert not ctx.dev_inputs
+        assert tuple(ctx.dependencies) == ("base",)
+        assert tuple(ctx.build_inputs) == ("tools",)
+        assert trace.installs == 0
+        assert [p.ref.package_name for p in ctx.build_inputs.topological()] == ["base", "tools"]
+        assert sum(cmd[:2] == ("graph", "info") for cmd in trace.commands) == 1
+    release = run.publish()
+    reader = Catalog(conan_server.configure(tmp_path / "consumer"))
+    with trace_operations() as trace:
+        consumer = reader.context(release.ref)
+        assert tuple(consumer.dependencies) == ("base",)
+        assert not consumer.build_inputs and not consumer.dev_inputs
+        assert consumer.built_from(release.ref, tools.ref)
+        with pytest.raises(InvalidPackage, match="exact revision"):
+            consumer.built_from(release.ref, tools.ref.without_revision())
+        assert trace.recipe_downloads == 2
+        assert trace.installs == trace.package_downloads == 0
+
+
+@pytest.mark.conan_remote
+def test_build_history_checks_selected_package_id(catalog: Catalog, tmp_path: Path) -> None:
+    path = tmp_path / "conanfile.py"
+    path.write_text("""from vectra.api.recipes import PackageRecipe
+class Library(PackageRecipe):
+    name = "cells"
+    version = "1.0"
+    options = {"tracks": ["7", "9"]}
+    default_options = {"tracks": "7"}
+""")
+    library = catalog.prepare(locked_recipe(catalog, path)).publish()
+    path.write_text("""from vectra.api.recipes import Input, PackageRecipe
+from vectra.api.runtime import Package
+class Design(PackageRecipe):
+    name = "design"
+    version = "1.0"
+    @classmethod
+    def resolve_inputs(cls):
+        yield Input("cells/1.0", Package, "build")
+""")
+    design = catalog.prepare(locked_recipe(catalog, path)).publish()
+    for tracks in ("7", "9"):
+        path.write_text(f"""from vectra.api.recipes import PackageRecipe
+class Consumer(PackageRecipe):
+    name = "chip"
+    version = "1.0"
+    requires = ("design/1.0", "cells/1.0")
+    default_options = {{"cells/*:tracks": "{tracks}"}}
+""")
+        ctx = catalog.prepare(locked_recipe(catalog, path)).context
+        assert ctx.built_from(design.ref, library.ref) == (tracks == "7")
+        assert not ctx.built_from(design.ref, Ref("cells/1.0#other"))
+
+
+@pytest.mark.conan_remote
+def test_input_type_checked_before_tools_or_downloads(catalog: Catalog, tmp_path: Path) -> None:
+    path = tmp_path / "conanfile.py"
+    path.write_text("""from vectra.api.recipes import PackageRecipe
+class Plain(PackageRecipe):
+    name = "plain"
+    version = "1.0"
+""")
+    catalog.prepare(locked_recipe(catalog, path)).publish()
+    path.write_text("""from vectra.api.recipes import Input, PackageRecipe
+from tests.fixture_stages import IdentityPackage
+class Consumer(PackageRecipe):
+    name = "chip"
+    version = "1.0"
+    @classmethod
+    def resolve_inputs(cls):
+        yield Input("plain/1.0", IdentityPackage, "build")
+""")
+    recipe = locked_recipe(catalog, path)
+    with (
+        trace_operations() as trace,
+        pytest.raises(
+            InvalidPackage, match=r"expects IdentityPackage for build input plain/1\.0.*got Package"
+        ),
+    ):
+        catalog.prepare(recipe)
+    assert trace.installs == 0
+
+
+def test_typed_inputs_reject_ambiguous_names_and_mixed_declarations() -> None:
+    from vectra.api.recipes import Input
+
+    first = Input("chip/1.0", Package, "runtime")
+    other = Input("chip/2.0", Package, "build")
+    with pytest.raises(InvalidPackage, match="only once"):
+        type("Bad", (PackageRecipe,), {"resolve_inputs": classmethod(lambda _cls: (first, other))})
+    with pytest.raises(InvalidPackage, match="separately"):
+        type(
+            "Bad",
+            (PackageRecipe,),
+            {"resolve_inputs": classmethod(lambda _cls: (first,)), "requires": "other/1.0"},
+        )

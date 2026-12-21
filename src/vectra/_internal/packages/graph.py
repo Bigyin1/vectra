@@ -42,6 +42,7 @@ def _graph_recipes(graph: ResolvedConanGraph) -> dict[str, StoredRecipe]:
 class Graph:
     """One Conan resolution and the artifacts fetched from it."""
 
+    build_inputs: frozenset[str] = frozenset()
     dev_inputs: frozenset[str] = frozenset()
 
     def __init__(
@@ -71,9 +72,8 @@ class Graph:
             lockfile=lockfile,
             working=recipe_file is not None,
         )
-        if dev:
-            declared = getattr(graph.root.conanfile, "dev_requires", ())
-            self.dev_inputs = frozenset(Ref(value).package_name for value in declared)
+        if recipe_file is not None:
+            self._set_inputs(graph.root.conanfile, dev=dev)
 
         if log.isEnabledFor(logging.INFO):
             dependencies = [recipe for recipe in self._recipes.values() if recipe.record.ref != ref]
@@ -85,6 +85,17 @@ class Graph:
                 workspace,
                 len(dependencies) - workspace,
             )
+
+    def _set_inputs(self, consumer: NativePackage, *, dev: bool) -> None:
+        inputs = getattr(consumer, "_inputs", ())
+        self.build_inputs = frozenset(
+            Ref(item.ref).package_name for item in inputs if item.scope == "build"
+        )
+        if dev:
+            declared = getattr(consumer, "dev_requires", ()) or tuple(
+                item.ref for item in inputs if item.scope == "dev"
+            )
+            self.dev_inputs = frozenset(Ref(value).package_name for value in declared)
 
     def _initialize(
         self,
@@ -125,6 +136,7 @@ class Graph:
         visible.add(root._logical)
         view = copy(self)
         view.root_ref = root
+        view.build_inputs = frozenset()
         view.dev_inputs = frozenset()
         view._working = False
         view._recipes = {key: recipe for key, recipe in self._recipes.items() if key in visible}
@@ -149,6 +161,25 @@ class Graph:
 
     def package_id(self, ref: Ref) -> str:
         return self.loaded_recipe(ref).pref.package_id
+
+    def _build_history(self, ref: Ref) -> tuple[str, ...]:
+        data = self.loaded_recipe(ref).conan_data or {}
+        return tuple(cast(Iterable[str], data.get("built_with", ())))
+
+    def _build_key(self, ref: Ref) -> str:
+        return f"{self.resolve_ref(ref)}:{self.package_id(ref)}"
+
+    def _built_from(self, result: Ref, source: Ref) -> bool:
+        history = self._build_history(result)
+        if source._logical in self._recipes:
+            if source.revision and self.resolve_ref(source.without_revision()) != source:
+                return False
+            return self._build_key(source) in history
+        if not source.revision:
+            raise InvalidPackage(
+                f"Specify an exact revision for {source} outside the resolved graph"
+            )
+        return any(key.partition(":")[0] == str(source) for key in history)
 
     def options(self, ref: Ref) -> dict[str, str]:
         """Read the selected configuration for the project or a dependency."""

@@ -1,7 +1,8 @@
 from vectra_stub_flow import HardMacro
+from vectra_stub_flow.inputs import dft_rtl
 
 
 class Recipe(HardMacro.SynthesisRecipe):
     name = "demo-cpu-synth"
     version = "2.1"
-    upstream = ("demo-cpu-dft-rtl/1.1",)
+    inputs = (dft_rtl("demo-cpu-dft-rtl/1.1"),)

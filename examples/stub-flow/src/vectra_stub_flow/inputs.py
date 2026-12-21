@@ -1,0 +1,94 @@
+"""Hardware roles belong to the flow. Vectra only sees typed package references."""
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+
+from vectra_rtl import RtlPackage
+
+from vectra.api.errors import InvalidPackage
+from vectra.api.recipes import Input
+from vectra.api.runtime import Package
+
+from .be.packages import BackendResultPackage, NetlistPackage
+from .components.packages import CompiledMemoryPackage, TechnologyLibrary
+from .dft.packages import DftRtlPackage, ScanTclPackage
+
+
+@dataclass(frozen=True)
+class Macro:
+    rtl: str
+    pnr: str | None = None
+
+
+@dataclass(frozen=True)
+class SoftRtl:
+    ref: str
+
+
+@dataclass(frozen=True)
+class Memory:
+    ref: str
+
+
+@dataclass(frozen=True)
+class TechLib:
+    ref: str
+
+
+@dataclass(frozen=True)
+class TclScripts:
+    ref: str
+
+
+RtlInput = SoftRtl | Macro | Memory | TechLib | TclScripts
+ToolInput = Input | Memory | TechLib | TclScripts
+
+
+def rtl_inputs(inputs: tuple[RtlInput, ...]) -> Iterator[Input]:
+    for item in inputs:
+        match item:
+            case SoftRtl(ref):
+                yield Input(ref, RtlPackage, "runtime")
+            case Macro(rtl, pnr):
+                yield Input(rtl, RtlPackage, "runtime")
+                if pnr is not None:
+                    yield Input(pnr, BackendResultPackage, "dev")
+            case _:
+                yield _resource(item, rtl=True)
+
+
+def tool_inputs(inputs: tuple[ToolInput, ...]) -> Iterator[Input]:
+    for item in inputs:
+        yield item if isinstance(item, Input) else _resource(item, rtl=False)
+
+
+def _resource(item: Memory | TechLib | TclScripts, *, rtl: bool) -> Input:
+    match item:
+        case Memory(ref):
+            return Input(ref, CompiledMemoryPackage, "runtime" if rtl else "build")
+        case TechLib(ref):
+            return Input(ref, TechnologyLibrary, "runtime" if rtl else "build")
+        case TclScripts(ref):
+            return Input(ref, Package, "dev" if rtl else "build")
+        case _:
+            raise InvalidPackage(f"Unsupported resource {item!r}")
+
+
+def rtl(ref: str) -> Input:
+    return Input(ref, RtlPackage, "build")
+
+
+def dft_rtl(ref: str) -> Input:
+    return Input(ref, DftRtlPackage, "build")
+
+
+def netlist(ref: str) -> Input:
+    return Input(ref, NetlistPackage, "build")
+
+
+def scan_tcl(ref: str) -> Input:
+    return Input(ref, ScanTclPackage, "build")
+
+
+def pnr(ref: str) -> Input:
+    return Input(ref, BackendResultPackage, "build")

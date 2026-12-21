@@ -26,9 +26,10 @@ during development, whether the recipes live in one repository or several.
 ## Packages form the data flow graph
 
 Each node is a Conan package with its own name, version and recipe.
-A recipe lists results from earlier stages in `upstream` and other inputs
-such as libraries and scripts in `requires`. Both are direct Conan dependencies.
-The recipe decides which role each package plays.
+The flow decides which inputs are needed to build a result, which its
+consumers also need and which are only for development. For example, an
+RTL package usually needs its RTL dependencies whenever it is compiled.
+A finished layout can be consumed without the synthesis tools or scripts.
 The flow's base recipe can declare a transformation, a context for its tools
 and a result class. Consumers read the published files and metadata through
 that result class.
@@ -47,17 +48,19 @@ flowchart LR
 
 ```python
 from vectra_stub_flow import HardMacro
+from vectra_stub_flow.inputs import netlist, scan_tcl
 
 
 class Recipe(HardMacro.PnRRecipe):
     name = "demo-cpu-pnr"
     version = "1.0"
-    upstream = ("demo-cpu-synth/1.0", "demo-cpu-scan-tcl/1.0")
+    inputs = (netlist("demo-cpu-synth/1.0"), scan_tcl("demo-cpu-scan-tcl/1.0"))
     output_name = "demo-cpu"
 ```
 
-Tools read these results through `ctx.upstream` and the remaining inputs
-through `ctx.dependencies`. Both share one Conan graph and one `conan.lock`.
+The PnR context exposes `ctx.netlist` and `ctx.scan`. Both come from
+the same `conan.lock`. Publishing PnR records the exact build inputs in
+its metadata. Only runtime dependencies propagate to consumers.
 The flow checks relationships that matter to its tools. For example,
 the scan script must depend on the netlist chosen for PnR. A separate
 verification package can read the same PnR output and publish a report.
@@ -99,7 +102,7 @@ recipe as editable.
 
 A project can use CPU RTL for simulation and CPU physical views for synthesis
 and PnR. Each recipe declares exactly the inputs it needs. Physical lint
-can opt into the CPU layout through the RTL recipe's `dev_requires`.
+can opt into the CPU layout paired with its RTL by `Macro(rtl=..., pnr=...)`.
 That edge stays local to the development command.
 
 ```mermaid

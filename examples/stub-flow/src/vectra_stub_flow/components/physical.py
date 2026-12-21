@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from vectra.api.records import JSON
-from vectra.api.runtime import Context
+from vectra.api.runtime.dependencies import Dependencies
 
 from ..be.packages import BackendResultPackage
 from ..common.reports import input_summary
@@ -17,16 +17,15 @@ from .packages import CompiledMemoryPackage, PhysicalFiles, TechnologyLibrary
 class PhysicalInputs:
     """The physical packages selected for one stage invocation."""
 
-    context: Context
+    inputs: Dependencies
 
     @cached_property
     def macros(self) -> tuple[BackendResultPackage | CompiledMemoryPackage, ...]:
-        inputs = self.context.dependencies
-        return (*inputs.all(BackendResultPackage), *inputs.all(CompiledMemoryPackage))
+        return (*self.inputs.all(BackendResultPackage), *self.inputs.all(CompiledMemoryPackage))
 
     @cached_property
     def libraries(self) -> tuple[TechnologyLibrary, ...]:
-        return self.context.dependencies.all(TechnologyLibrary)
+        return self.inputs.all(TechnologyLibrary)
 
     @property
     def liberty(self) -> PhysicalFiles:

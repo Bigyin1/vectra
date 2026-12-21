@@ -15,13 +15,57 @@ to shared storage in `external_names`. Set `payload` for JSON metadata and
 The [typed result](runtime.md#package) controls what a tool receives.
 `lockfile` points to `conan.lock`.
 
-Set `name` and `version` explicitly. Use `upstream` for direct results
+Set `name` and `version` explicitly.
+
+## Typed inputs
+
+Override `resolve_inputs()` on a flow recipe to return a sequence of
+`Input(ref, result, scope)` from `vectra.api.recipes`. Expand domain objects
+such as a macro with two views into individual requirements. Each package
+name can occur once. Keep the declarations ordered for predictable direct
+queries. Conan determines topological order.
+
+```python
+from vectra.api.recipes import Input, PackageRecipe
+from vectra.api.runtime import Package
+from vectra_rtl import RtlPackage
+from vectra_stub_flow.be.packages import BackendResultPackage
+
+
+class Design(PackageRecipe):
+    name = "demo-top"
+    version = "1.0"
+
+    @classmethod
+    def resolve_inputs(cls):
+        yield Input("demo-cpu/1.0", RtlPackage, "runtime")
+        yield Input("scripts/1.0", Package, "build")
+        yield Input("demo-cpu-pnr/1.0", BackendResultPackage, "dev")
+```
+
+| Scope | Working context | Published result |
+| --- | --- | --- |
+| `runtime` | `ctx.dependencies` | Pinned Conan requirement |
+| `build` | `ctx.build_inputs` | Build history in `conandata.yml` |
+| `dev` | `ctx.dev_inputs` with `dev=True` | Omitted |
+
+All three use the same host graph and profile. A `build` input supplies data
+to the working recipe. Executable toolchains in Conan's build context
+(`tool_requires`) remain unsupported. `lock` includes runtime and build
+inputs. `lock --dev` adds the development inputs of the working root.
+Preparing a typed recipe checks the exact result class and schema of each
+active input before invoking the flow's validation hook. See the
+[Stub Flow declarations](../../examples/stub-flow/src/vectra_stub_flow/inputs.py).
+
+## String requirements
+
+Use either typed inputs or string declarations on one recipe.
+Use `upstream` for direct results
 from earlier stages and `requires` for other packages. Each accepts one
 reference or a tuple. A package named in `upstream` cannot also occur in
 `requires` or `dev_requires`. Declare optional `dev_requires` as a tuple.
 Use exact `name/version` references, optionally with `#revision`.
-Vectra reads host packages published with Vectra metadata. Build requirements,
-settings and dynamic requirement methods are outside this API.
+Vectra reads host packages published with Vectra metadata.
 Conan locks both groups together. Publication preserves their roles and
 pins each direct revision. Development inputs stay local.
 
@@ -127,8 +171,7 @@ See [RTL inputs](rtl.md) and [source paths](../rtl/sources-yaml.md#paths-and-inc
 ## Migrating a flow
 
 Replace role-based recipe bases with `PackageRecipe`. Give each package
-explicit coordinates, group inputs in `upstream` and `requires` and make
-tool-only inputs opt-in. Move compatibility rules into the flow context.
+explicit coordinates and classify inputs by scope. Move compatibility rules into the flow context.
 Republish changed recipes in dependency order and regenerate `conan.lock`
 for each consumer. Old exported recipes that import removed classes
 require their original environment.

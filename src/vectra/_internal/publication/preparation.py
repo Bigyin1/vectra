@@ -25,6 +25,7 @@ class PackageInput:
     files: dict[str, Path] = field(default_factory=dict)
     external_names: frozenset[str] = frozenset()
     schema_version: str | None = None
+    built_with: tuple[str, ...] = ()
 
     def map_artifacts(self, *, generated: bool) -> None:
         """Map result roles to published filenames, keeping declared paths intact."""
@@ -61,6 +62,7 @@ class Publication:
         self.recipe_file = recipe_file.resolve()
         self.ref = record.ref
         self.requirements = tuple(sorted(map(str, dependencies)))
+        self.built_with = record.built_with
         self.metadata = record._metadata()
         self.source = _local_path(record.source) if record.source is not None else None
         if self.source is not None and not self.source.is_dir():

@@ -197,6 +197,8 @@ def requirement_list(value: str | Iterable[str] | None) -> tuple[str, ...]:
 
 
 def class_requirements(cls: type) -> tuple[str, ...]:
+    if inputs := getattr(cls, "_inputs", ()):
+        return tuple(item.ref for item in inputs if item.scope != "dev")
     # Conan replaces instance.requires during resolution. The class retains the declaration.
     return requirement_list(getattr(cls, "requires", None)) + requirement_list(
         getattr(cls, "upstream", None)

@@ -12,14 +12,13 @@ catalog = Catalog()
 recipe = catalog.read_recipe("backend/pnr/conanfile.py")
 execution = catalog.prepare(recipe)
 ctx = execution.context
-netlist = ctx.upstream.one(NetlistPackage)
+netlist = ctx.build_inputs.one(NetlistPackage)
 print(netlist.ref, netlist.netlist)
 ```
 
 Pass `expected=PnRContext` to check the flow's context type and get an
-`Execution[PnRContext]`. Preparation calls `validate_inputs()` once. It
-resolves the working graph on first use, including during validation when
-a hook reads dependencies.
+`Execution[PnRContext]`. Preparation calls `validate_inputs()` once. Typed input declarations trigger resolution and type checks before this hook.
+Other recipes resolve the graph on first use.
 
 To inspect a release, use `catalog.context(Ref("demo-cpu-pnr/1.0"))`.
 This resolves the reference and returns a base `Context` for the selected
@@ -33,8 +32,9 @@ that same object. It exposes `ref`, `options` (resolved Conan options),
 `dev` and, for working recipes, `recipe_dir`. The recipe selects a context
 subclass through `context_type`.
 
-Use `ctx.upstream` for earlier stage results and `ctx.dependencies` for
-`requires` plus enabled `dev_requires`. Both support the queries below.
+Use `ctx.dependencies` for runtime inputs, `ctx.build_inputs` for build inputs
+and `ctx.dev_inputs` for enabled development inputs. String declarations
+keep `upstream` in `ctx.upstream`. Each group supports the queries below.
 Iteration yields direct package names in the selected group. Reading a
 package materializes and caches its contents.
 
@@ -45,18 +45,24 @@ package materializes and caches its contents.
 | `deps.one(NetlistPackage, name="demo-cpu-synth")` | Require both the name and the exact result class |
 | `deps.all(NetlistPackage)` | All direct matches, possibly an empty tuple |
 | `deps.topological()` | This group's direct inputs and their transitive dependencies, producers first |
-| `ctx.is_ancestor(netlist, scan)` | Whether the scan recipe depends on that netlist, directly or transitively |
+| `ctx.is_ancestor(a, b)` | Whether `b` depends on `a` in the current Conan graph |
+| `ctx.built_from(scan, netlist)` | Whether the published scan result records this netlist as a build input, directly or transitively |
 
-Set `deps` to either group. A shared transitive dependency can appear
-in both topological traversals. `ctx.is_ancestor` accepts packages or
+Set `deps` to any group. A shared transitive dependency can appear
+in multiple topological traversals. `ctx.is_ancestor` accepts packages or
 references and checks the whole graph. For low-level graph inspection
 outside a tool, see [Catalog.resolve](catalog.md#catalog).
 
 Type queries match the recipe's exact `result` class. The default is `Package`.
 Both `all()` and `topological()` batch missing Git checkouts into one Conan
 install per query. Repeated queries and subgraphs reuse fetched contents.
-Ancestry uses only the resolved graph and excludes the node itself. It
-does not inspect tool inputs or compare binary artifacts.
+`built_from(result, source)` reads the selected result’s `built_with` metadata
+without downloading its build inputs. The history includes direct build inputs
+and their build histories, regardless of which files the tool opened. It
+excludes runtime and development edges. A source in the current graph must
+match both recipe revision and package ID. For a source outside the graph,
+pass an exact `Ref("name/version#revision")` to check that revision alone.
+An editable or older result without history cannot establish a match.
 
 ## RtlContext
 
@@ -77,10 +83,10 @@ from vectra_stub_flow.dft.packages import ScanTclPackage
 
 class LayoutContext(Context):
     def validate_inputs(self) -> None:
-        deps = self.upstream
+        deps = self.build_inputs
         netlist = deps.one(NetlistPackage)
         for scan in deps.all(ScanTclPackage):
-            if not self.is_ancestor(netlist, scan):
+            if not self.built_from(scan, netlist):
                 raise InvalidPackage(f"{scan.ref} does not depend on {netlist.ref}")
 ```
 
@@ -106,8 +112,8 @@ if publish:
 | `publish(result)` | Publishes prepared outputs without invoking a tool. A result returned by `run()` belongs to that execution. |
 | `run_and_publish()` | Runs in a temporary directory, publishes once and cleans up. External artifacts must live outside that directory. |
 
-Publication returns a `Record` and pins all declared direct requirements,
-even inputs the tool never opened. `dev=True` enables development inputs
+Publication returns a `Record` with runtime requirements pinned and build
+inputs recorded separately. `dev=True` enables development inputs
 and disables publication. Vectra captures `conan.lock` at `prepare()`.
 If the lock changes, prepare a new execution. The flow is responsible for
 keeping the recipe and other working files consistent through publication.
@@ -118,7 +124,7 @@ See [a complete transformation](../advanced/stages.md).
 
 A `Package` gives tools typed access to a stage result. The catalog and
 publication APIs use [Record](catalog.md#record) for storage metadata.
-Use `ctx.upstream` or `ctx.dependencies` to obtain packages.
+Use a context input group to obtain packages.
 A subclass inherits its parent's fields.
 
 ```python

@@ -782,6 +782,7 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
         "--target",
         "fpga",
     )
+    _check_paired_views(reader, rtl_recipe_path)
     _assert_source_names(physical, _SOC_PHYSICAL)
     assert physical["defines"] == ["SOC_FPGA"]
     macro_files = physical["macro_files"]
@@ -791,13 +792,11 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
         for component in ("demo-cpu", *_SRAM_NAMES)
         for extension in ("lef", "lib")
     }
-    upstream = synth_lint["upstream"]
-    assert isinstance(upstream, dict)
-    assert set(upstream) == {"demo-soc-dft-rtl"}
-    assert isinstance(synth_lint["dependencies"], dict)
-    assert "demo-soc-dft-rtl" not in synth_lint["dependencies"]
-    assert "demo-cpu-pnr" in synth_lint["dependencies"]
-    assert "dft.sv" in upstream["demo-soc-dft-rtl"]["files"]
+    inputs = synth_lint["build_inputs"]
+    assert isinstance(inputs, dict)
+    assert synth_lint["dependencies"] == {}
+    assert "demo-cpu-pnr" in inputs
+    assert "dft.sv" in inputs["demo-soc-dft-rtl"]["files"]
     tool_inputs = json.loads(reader.get(synth).files["netlist.v"].read_text())["tool_inputs"]
     assert tool_inputs["rtl"] == ["dft.sv"]
     assert tool_inputs["macro_liberty"] == [f"{name}.lib" for name in ("demo-cpu", *_SRAM_NAMES)]
@@ -813,6 +812,20 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
         == "scan-tcl"
     )
     assert registry_refs(reader) == before_lint
+
+
+def _check_paired_views(catalog: Catalog, path: Path) -> None:
+    recipe = catalog.read_recipe(path)
+    expected = import_module("vectra_stub_flow").HardMacro.MacroContext
+    ordinary = catalog.prepare(recipe, expected=expected).context
+    assert not ordinary.dev_inputs
+    assert ordinary.macros[0].pnr is None
+    dev = catalog.prepare(recipe, expected=expected, dev=True).context
+    (macro,) = dev.macros
+    assert macro.rtl.ref.package_name == "demo-cpu"
+    assert macro.pnr.ref.package_name == "demo-cpu-pnr"
+    assert dev.built_from(macro.pnr, macro.rtl)
+    assert "demo-cpu-pnr" not in dev.dependencies
 
 
 def _check_macro_views(report: dict[str, object], extensions: tuple[str, ...]) -> None:
@@ -886,7 +899,9 @@ def _check_route_outputs(reader: Catalog, refs: dict[str, Ref]) -> None:
     backend = import_module("vectra_stub_flow.be.packages")
     dft = import_module("vectra_stub_flow.dft.packages")
     route = backend.BackendResultPackage(reader.get(refs["pnr"]))
-    assert reader.context(refs["pnr"]).is_ancestor(refs["rtl"], refs["pnr"])
+    published = reader.context(refs["pnr"])
+    assert published.built_from(route, refs["rtl"])
+    assert not published.dependencies and not published.build_inputs
     assert route.published_schema_version == backend.BackendResultPackage.schema_version
     assert route.routed_netlist.name == "routed.v"
     receipt = json.loads(route.gds.read_text())
@@ -927,11 +942,8 @@ def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Re
         "defines": ["SOC_SYN"],
     }
     context = reader.context(soc["synth"])
-    layouts = import_module("vectra_stub_flow.components.physical").PhysicalInputs(context).macros
-    assert context.is_ancestor(cpu["rtl"], cpu["pnr"])
-    assert isinstance(layouts[0], backend.BackendResultPackage)
+    assert context.built_from(soc["synth"], cpu["pnr"])
     assert "demo-cpu-pnr" not in reader.context(soc["rtl"]).dependencies
-    assert tuple(layout.ref for layout in layouts) == (cpu["pnr"], *sources.macros[1:])
     route = json.loads(backend.BackendResultPackage(reader.get(soc["pnr"])).gds.read_text())
     assert route["tool_inputs"]["macro_gds"] == [
         f"{name}.gds" for name in ("demo-cpu", *_SRAM_NAMES)
@@ -947,14 +959,15 @@ def _check_backend_dependencies(reader: Catalog, refs: dict[str, Ref]) -> None:
     )
     for stage, filename, upstream in _stage_inputs:
         graph = resolve_published(reader, refs[stage])
-        assert set(graph.requirements) == {
+        assert not graph.requirements
+        context = reader.context(refs[stage])
+        for item in (
             scripts.ref,
             technology.ref,
             *upstream,
             *(reader.info(Ref(f"{name}/1.0")).ref for name in (*_SRAM_NAMES, "demo-cpu-pnr")),
-        }
-        rtl_dependencies = graph.dependencies(refs["rtl"])
-        assert technology.ref in {dependency.ref for dependency in rtl_dependencies}
+        ):
+            assert context.built_from(refs[stage], item)
 
         record = reader.get(refs[stage])
         report = json.loads(record.files[filename].read_text())
@@ -1033,12 +1046,13 @@ def test_stub_route_commands_and_lint_reuse_stage_recipes(
     _check_route_outputs(reader, soc)
     _publish_alternative(stub_clis, projects, tools_home)
     _publish_direct_route(stub_clis, tools_home, projects / "cpu")
-    assert (
-        reader.context(Ref("demo-cpu-pnr/4.0"))
-        .upstream.one(import_module("vectra_stub_flow.be.packages").NetlistPackage)
-        .ref.version
-        == "4.0"
-    )
+    _check_direct_history(reader, cpu)
+
+
+def _check_direct_history(reader: Catalog, cpu: dict[str, Ref]) -> None:
+    direct = reader.context(Ref("demo-cpu-pnr/4.0"))
+    assert direct.built_from(direct.ref, reader.info(Ref("demo-cpu-synth/4.0")).ref)
+    assert not direct.built_from(direct.ref, cpu["synth"])
 
 
 @pytest.mark.conan_remote
@@ -1658,10 +1672,12 @@ class Input(PackageRecipe):
     path = tmp_path / "conanfile.py"
     path.write_text("""from vectra_stub_flow import HardMacro
 
+from vectra_stub_flow.inputs import netlist, scan_tcl
+
 class Layout(HardMacro.PnRRecipe):
     name = "layout"
     version = "1.0"
-    upstream = ("logic/1.0", "script/1.0")
+    inputs = (netlist("logic/1.0"), scan_tcl("script/1.0"))
 """)
     recipe = locked_recipe(catalog, path)
     with pytest.raises(InvalidPackage, match=r"script/1\.0.*does not depend on logic/1\.0"):
@@ -1696,5 +1712,5 @@ def test_development_rtl_stays_out_of_compilation(
         assert ("probe/1.0" in result.stdout) == bool(flags)
 
     ctx = catalog.prepare(catalog.read_recipe(path), expected=RtlContext, dev=True).context
-    assert ctx.dependencies.one(RtlPackage).ref.package_name == "probe"
+    assert ctx.dev_inputs.one(RtlPackage).ref.package_name == "probe"
     assert [file.name for file in ctx.sources(target="default").files] == ["chip.sv"]

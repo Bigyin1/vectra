@@ -2,11 +2,12 @@
 
 from ..be.stages import PnRRecipe, SynthesisRecipe
 from ..dft.stages import DftInsertionRecipe, DftSimulationRecipe, ScanTclRecipe
-from .recipes import RtlRecipe
+from .recipes import MacroContext, RtlRecipe
 
 __all__ = [
     "DftInsertionRecipe",
     "DftSimulationRecipe",
+    "MacroContext",
     "PnRRecipe",
     "RtlRecipe",
     "ScanTclRecipe",

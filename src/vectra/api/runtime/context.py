@@ -46,16 +46,33 @@ class Context:
 
     @cached_property
     def dependencies(self) -> Dependencies:
-        """Regular requirements and any enabled development inputs."""
-        return Dependencies(self._graph, upstream=False)
+        """Runtime dependencies of the package."""
+        return Dependencies(self._graph, group="dependencies")
 
     @cached_property
     def upstream(self) -> Dependencies:
         """Direct results from earlier stages, selected explicitly by the recipe."""
-        return Dependencies(self._graph, upstream=True)
+        return Dependencies(self._graph, group="upstream")
+
+    @cached_property
+    def build_inputs(self) -> Dependencies:
+        """Inputs used to produce this package, absent when consuming the result."""
+        return Dependencies(self._graph, group="build_inputs")
+
+    @cached_property
+    def dev_inputs(self) -> Dependencies:
+        """Inputs enabled only for development tools."""
+        return Dependencies(self._graph, group="dev_inputs")
+
+    def built_from(self, result: Package | Ref, source: Package | Ref) -> bool:
+        """Match a build ancestor by revision and, when selected, Conan package ID."""
+        return self._graph._built_from(
+            result.ref if isinstance(result, Package) else result,
+            source.ref if isinstance(source, Package) else source,
+        )
 
     def is_ancestor(self, ancestor: Package | Ref, descendant: Package | Ref) -> bool:
-        """Check strict ancestry across both groups without fetching artifacts."""
+        """Check strict ancestry in the resolved graph without fetching artifacts."""
         graph = self._graph
         source = ancestor.ref if isinstance(ancestor, Package) else ancestor
         destination = descendant.ref if isinstance(descendant, Package) else descendant

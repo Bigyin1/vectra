@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from .._internal.conan.types import class_requirements, requirement_list
 from .._internal.packages.graph import Graph
@@ -19,12 +20,28 @@ if TYPE_CHECKING:
     from .catalog import Catalog
 
 
-__all__ = ["PackageRecipe"]
+__all__ = ["Input", "PackageRecipe"]
+
+
+@dataclass(frozen=True)
+class Input:
+    """One direct host package, its expected reader and when it is needed."""
+
+    ref: str
+    result: type[Package]
+    scope: Literal["runtime", "build", "dev"]
+
+    def __post_init__(self) -> None:
+        if self.scope not in ("runtime", "build", "dev"):
+            raise InvalidPackage(f"Unknown input scope {self.scope!r} for {self.ref}")
+        if not isinstance(self.result, type) or not issubclass(self.result, Package):
+            raise InvalidPackage(f"{self.ref} requires a Package subclass as result")
 
 
 class PackageRecipe(ConanHooks):
     """Standalone resources and common operations for all Vectra recipes."""
 
+    _inputs: ClassVar[tuple[Input, ...]] = ()
     external_names: ClassVar[frozenset[str]] = frozenset()
     upstream: ClassVar[str | tuple[str, ...]] = ()
     _upstream_names: ClassVar[tuple[str, ...]] = ()
@@ -39,11 +56,30 @@ class PackageRecipe(ConanHooks):
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
         cls._check_contract()
+        cls._inputs = tuple(cls.resolve_inputs())
+        if cls._inputs:
+            cls._check_inputs()
         if "schema_version" in vars(cls):
             raise InvalidPackage("Declare schema_version on the result package only")
         cls._upstream_names = tuple(Ref(ref).package_name for ref in requirement_list(cls.upstream))
         if cls._upstream_names:
             cls._check_upstream()
+
+    @classmethod
+    def resolve_inputs(cls) -> Iterable[Input]:
+        """Expand the flow's declarations into ordered, typed Conan requirements."""
+        return ()
+
+    @classmethod
+    def _check_inputs(cls) -> None:
+        if cls.requires or cls.upstream or cls.dev_requires:
+            raise InvalidPackage("Use typed inputs or requires/upstream/dev_requires separately")
+        names: set[str] = set()
+        for item in cls._inputs:
+            name = Ref(item.ref).package_name
+            if name in names:
+                raise InvalidPackage(f"Declare input package {name!r} only once")
+            names.add(name)
 
     @classmethod
     def _check_contract(cls) -> None:
