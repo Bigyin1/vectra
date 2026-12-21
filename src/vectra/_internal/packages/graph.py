@@ -240,11 +240,10 @@ class Graph:
             }
         if scope is None or (scope == "runtime" and not inputs):
             return tuple(self.info(key) for key in sorted(selected.values()))
-        scopes = ("build", "upstream") if scope == "build" else (scope,)
         return tuple(
             self.info(selected[name])
             for name, item in inputs.items()
-            if item.scope in scopes and name in selected
+            if item.scope == scope and name in selected
         )
 
     def walk(

@@ -189,14 +189,14 @@ class NativeAPI(Protocol):
     def home_folder(self) -> str: ...
 
 
-InputScope = Literal["runtime", "build", "upstream", "dev"]
+InputScope = Literal["runtime", "build", "dev"]
 
 
 def declared_requirements(recipe: NativePackage) -> tuple[str, ...]:
     if recipe.conan_data and "requires" in recipe.conan_data:
         return tuple(cast(Iterable[str], recipe.conan_data["requires"]))
     if inputs := getattr(recipe, "_inputs", None):
-        return tuple(item.ref for item in inputs.values() if item.scope != "dev" or item.propagate)
+        return tuple(item.ref for item in inputs.values() if item.scope != "dev" or item.pin)
     # Conan replaces instance.requires during resolution. The class retains the declaration.
     value = getattr(type(recipe), "requires", None)
     return (value,) if isinstance(value, str) else tuple(value or ())

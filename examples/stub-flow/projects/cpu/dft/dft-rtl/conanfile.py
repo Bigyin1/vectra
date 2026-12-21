@@ -3,6 +3,6 @@ from vectra_stub_flow.inputs import rtl
 
 
 class Recipe(HardMacro.DftInsertionRecipe):
-    name = "demo-cpu-dft-rtl"
+    name = "demo-cpu--dft-rtl"
     version = "1.0"
-    inputs = (rtl("demo-cpu/1.0"),)
+    inputs = (rtl("demo-cpu--rtl/1.0"),)

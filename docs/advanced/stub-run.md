@@ -82,7 +82,7 @@ regular files. For shared-storage outputs, the CLI checks the absolute path
 without opening the file, so a worker can run this check without the mount.
 
 With the Conan home configured,
-`vectra-stub-workspace open demo-soc-synth/1.0` opens the backend
+`vectra-stub-workspace open demo-soc--synth/1.0` opens the backend
 checkout and registers the synthesis recipe directory. DFT and backend publication record the exact
 Git commit and recipe directory. Publish from a committed revision that
 consumers can retrieve from Git.

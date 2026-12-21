@@ -77,7 +77,7 @@ class Execution(Generic[C]):
 
     def _validate_types(self) -> None:
         for item in self._recipe._inputs.values():
-            if item.scope == "dev" and not (self.context.dev or item.propagate):
+            if item.scope == "dev" and not (self.context.dev or item.pin):
                 continue
             graph = self.context._graph
             selected = graph.resolve_ref(Ref(item.ref))

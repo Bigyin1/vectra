@@ -73,7 +73,9 @@ skipping must be enabled to avoid downloading unselected archives.
 `#revision` to allow resolution. Use `Ref.from_fields(name, version, revision=None)`
 when the fields are already separate. Read `package_name`, `version` and
 `revision`, call `without_revision()` for a version-only reference, or use
-`to_dict()` to serialize the fields.
+`to_dict()` to serialize the fields. For `Ref("demo-cpu--dft-rtl/1.0")`,
+`component_name` returns `"demo-cpu"`. A standalone package such as
+`controller/1.0` has `component_name=None`.
 
 A full binary reference includes the package ID and binary revision,
 `name/version#RREV:package_id#PREV`. Pass that string directly to `Catalog.get`.

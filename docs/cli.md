@@ -32,7 +32,7 @@ For RTL, see [`init`](rtl/README.md#create-and-check-a-project) and
 Use `lock --dev` to extend an existing lock with the working recipe's
 development inputs (`dev` scope). Combine it with `--update` to resolve afresh. `tree --dev`
 shows the extended graph. A normal `lock` regenerates only the regular
-graph. A [propagated input](api/recipes.md#shared-constraints) participates
+graph. A [pinned input](api/recipes.md#shared-constraints) participates
 in an ordinary lock even when only a development tool uses its files.
 Other development requirements stay local to the working recipe.
 

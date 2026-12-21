@@ -8,6 +8,7 @@ from vectra_rtl import RtlPackage
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import Input
+from vectra.api.records import Ref
 from vectra.api.runtime import Package
 
 from .components.packages import CompiledMemoryPackage, TechnologyLibrary
@@ -20,6 +21,11 @@ class Macro:
     rtl: str
     pnr: str
 
+    def __post_init__(self) -> None:
+        rtl, pnr = Ref(self.rtl), Ref(self.pnr)
+        if rtl.component_name and pnr.component_name and rtl.component_name != pnr.component_name:
+            raise InvalidPackage(f"Macro views belong to different components: {rtl} and {pnr}")
+
 
 @dataclass(frozen=True)
 class Rtl:
@@ -29,13 +35,13 @@ class Rtl:
 @dataclass(frozen=True)
 class Memory:
     ref: str
-    propagate: bool = True
+    pin: bool = True
 
 
 @dataclass(frozen=True)
 class TechLib:
     ref: str
-    propagate: bool = True
+    pin: bool = True
 
 
 @dataclass(frozen=True)
@@ -54,7 +60,7 @@ def rtl_inputs(inputs: tuple[RtlInput, ...]) -> Iterator[Input]:
                 yield Input(ref, RtlPackage, "runtime")
             case Macro(rtl, pnr):
                 yield Input(rtl, RtlPackage, "runtime")
-                yield Input(pnr, PhysicalModel, "dev", propagate=True)
+                yield Input(pnr, PhysicalModel, "dev", pin=True)
             case _:
                 yield _resource(item, rtl=True)
 
@@ -67,10 +73,10 @@ def tool_inputs(inputs: tuple[ToolInput, ...]) -> Iterator[Input]:
 def _resource(item: Memory | TechLib | TclScripts, *, rtl: bool) -> Input:
     scope: Literal["runtime", "build"] = "runtime" if rtl else "build"
     match item:
-        case Memory(ref, propagate):
-            return Input(ref, CompiledMemoryPackage, scope, propagate=propagate)
-        case TechLib(ref, propagate):
-            return Input(ref, TechnologyLibrary, scope, propagate=propagate)
+        case Memory(ref, pin):
+            return Input(ref, CompiledMemoryPackage, scope, pin=pin)
+        case TechLib(ref, pin):
+            return Input(ref, TechnologyLibrary, scope, pin=pin)
         case TclScripts(ref):
             return Input(ref, Package, "dev" if rtl else "build")
         case _:
@@ -78,30 +84,24 @@ def _resource(item: Memory | TechLib | TclScripts, *, rtl: bool) -> Input:
 
 
 def rtl(ref: str) -> Input:
-    return Input(ref, RtlPackage, "upstream")
+    return Input(ref, RtlPackage, "build")
 
 
 def dft_rtl(ref: str) -> Input:
-    return Input(ref, DftRtlPackage, "upstream")
+    return Input(ref, DftRtlPackage, "build")
 
 
 def netlist(ref: str) -> Input:
     from .be.packages import NetlistPackage
 
-    return Input(ref, NetlistPackage, "upstream")
+    return Input(ref, NetlistPackage, "build")
 
 
 def scan_tcl(ref: str) -> Input:
-    return Input(ref, ScanTclPackage, "upstream")
+    return Input(ref, ScanTclPackage, "build")
 
 
-def pnr(ref: str) -> Input:
+def pnr(ref: str, *, pin: bool = False) -> Input:
     from .be.packages import BackendResultPackage
 
-    return Input(ref, BackendResultPackage, "upstream")
-
-
-def macro_pnr(ref: str) -> Input:
-    from .be.packages import BackendResultPackage
-
-    return Input(ref, BackendResultPackage, "build", propagate=True)
+    return Input(ref, BackendResultPackage, "build", pin=pin)

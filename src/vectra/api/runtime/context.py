@@ -52,7 +52,7 @@ class Context:
 
     @cached_property
     def build_inputs(self) -> Dependencies:
-        """Build and upstream inputs in declaration order, private to this recipe."""
+        """Build inputs in declaration order, private to this recipe."""
         return Dependencies(self._graph, scope="build")
 
     @cached_property

@@ -27,15 +27,15 @@ from vectra_stub_flow.inputs import Macro, Rtl
 
 
 class Recipe(HardMacro.RtlRecipe):
-    name = "demo-soc"
+    name = "demo-soc--rtl"
     version = "1.0"
     inputs = (
-        Macro(rtl="demo-cpu/1.0", pnr="demo-cpu-pnr/1.0"),
+        Macro(rtl="demo-cpu--rtl/1.0", pnr="demo-cpu--pnr/1.0"),
         Rtl("stdlib/1.0"),
     )
 ```
 
-Use `Rtl("demo-cpu/1.0")` for a standalone RTL dependency, whether it is
+Use `Rtl("demo-cpu--rtl/1.0")` for a standalone RTL dependency, whether it is
 a soft IP or a hard macro. The producer's `rtl_kind` determines how
 `exclude_macros` treats it. Preparing a recipe with a PnR package in
 `Rtl(...)` raises `InvalidPackage` because the expected result is `RtlPackage`.
@@ -50,14 +50,16 @@ the full layout using its own `BackendResultPackage` class.
 The RTL source list excludes development and build inputs.
 The first recipe that selects a layout pins it in the regular lock.
 The helpers `rtl()`, `dft_rtl()`, `netlist()`, `scan_tcl()` and `pnr()`
-declare previous steps of the same design with scope `upstream`.
-Use `macro_pnr()` for another macro's layout. It pins the selected layout
-for later steps without inheriting that macro's internal choices.
+declare `build` inputs. A SoC stage inherits pins from other `demo-soc--`
+stages it builds on. Use `pnr("demo-cpu--pnr/1.0", pin=True)` to fix the
+CPU layout for later SoC stages. The CPU's own pins stay private.
+When both references in `Macro` use `component--stage` names, their
+component prefixes must match.
 
 `Memory()` and `TechLib()` supply runtime models to RTL and private build
 inputs to physical tools. By default both pin their selection for subsequent
-steps. Use `TechLib("cells/1.0", propagate=False)` or the same option on
-`Memory` to keep a choice local. An existing upstream pin still applies.
+steps. Use `TechLib("cells/1.0", pin=False)` or the same option on
+`Memory` to keep a choice local. An inherited pin still applies.
 
 The [SoC PnR recipe](../examples/stub-flow/projects/soc/backend/pnr/conanfile.py)
 uses build inputs for its netlist, scan script, CPU layout, memories, technology
@@ -88,9 +90,9 @@ selects the files and applies the target rules.
 
 ## CPU branches
 
-Start with `demo-cpu/1.0`. The example contains multiple versions of some
+Start with `demo-cpu--rtl/1.0`. The example contains multiple versions of some
 generated packages. Follow the exact references in the chosen PnR recipe
-back to its producers. The default SoC recipes request `demo-cpu-pnr/1.0`.
+back to its producers. The default SoC recipes request `demo-cpu--pnr/1.0`.
 Publishing another PnR version leaves those declarations unchanged.
 
 The flow checks that a supplied scan script depends on the selected

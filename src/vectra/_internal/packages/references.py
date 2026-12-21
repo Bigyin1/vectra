@@ -14,7 +14,7 @@ _MAX_REFERENCE_LENGTH = 200
 
 @dataclass(frozen=True)
 class Ref:
-    """An opaque Conan package name, an exact version and an optional recipe revision."""
+    """A Conan package name, an exact version and an optional recipe revision."""
 
     reference: str
 
@@ -29,6 +29,16 @@ class Ref:
             or invalid_revision
         ):
             raise InvalidPackage(f"Expected name/version[#revision], got {self.reference!r}")
+
+        _, separator, stage = name.partition("--")
+        if separator and (not stage or stage.startswith("-") or "--" in stage):
+            raise InvalidPackage(f"Expected component--stage, got {name!r}")
+
+    @property
+    def component_name(self) -> str | None:
+        """Return the common prefix of a component's stages, if declared."""
+        name, separator, _ = self.package_name.partition("--")
+        return name if separator else None
 
     @property
     def _logical(self) -> str:

@@ -58,9 +58,9 @@ from vectra_stub_flow.inputs import netlist, scan_tcl
 
 
 class Recipe(HardMacro.PnRRecipe):
-    name = "demo-cpu-pnr"
+    name = "demo-cpu--pnr"
     version = "1.0"
-    inputs = (netlist("demo-cpu-synth/1.0"), scan_tcl("demo-cpu-scan-tcl/1.0"))
+    inputs = (netlist("demo-cpu--synth/1.0"), scan_tcl("demo-cpu--scan-tcl/1.0"))
     output_name = "demo-cpu"
 ```
 
@@ -68,7 +68,9 @@ The PnR context exposes `ctx.netlist` and `ctx.scan`. Both come from
 the same `conan.lock`. Publishing PnR records the exact build inputs in
 its metadata. Consumers get the runtime inputs. A flow can also
 [carry a version constraint](docs/api/recipes.md#shared-constraints) through
-successive `upstream` inputs. Each macro keeps its own physical choices.
+successive `build` inputs with the same `component--` prefix. For example,
+`demo-cpu--pnr` inherits the pins of `demo-cpu--synth`. Standalone packages
+such as `techlib` keep their ordinary Conan names.
 All RTL models used in a shared simulation follow one Conan runtime graph.
 The flow checks relationships that matter to its tools. For example,
 the scan script must depend on the netlist chosen for PnR. A separate
@@ -113,9 +115,9 @@ A project can use CPU RTL for simulation and CPU physical views for synthesis
 and PnR. Each recipe declares exactly the inputs it needs. Physical lint
 can opt into the CPU layout paired with its RTL by `Macro(rtl=..., pnr=...)`.
 The SoC pins that CPU layout for its own downstream stages. Vectra
-checks the selection when a stage reads the previous result through
-`upstream`. Other designs can choose a different CPU layout. Use
-`Rtl("demo-cpu/1.0")` to develop RTL before selecting a layout.
+checks the selection across `demo-soc--` stages connected by build inputs.
+Other designs can choose a different CPU layout. Use
+`Rtl("demo-cpu--rtl/1.0")` to develop RTL before selecting a layout.
 
 ```mermaid
 flowchart LR

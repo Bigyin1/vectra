@@ -119,11 +119,11 @@ targets:
   synth:
     filesets: [rtl]
     dependency_targets:
-      demo-cpu: synth
+      demo-cpu--rtl: synth
       stdlib: fpga
 ```
 
-Here Vectra selects `fpga` for `stdlib` even if `demo-cpu` requests
+Here Vectra selects `fpga` for `stdlib` even if `demo-cpu--rtl` requests
 `synth`. If `stdlib` lacks `fpga`, it uses its local `default` and
 still requests `fpga` downstream. The usual direct overrides apply there.
 

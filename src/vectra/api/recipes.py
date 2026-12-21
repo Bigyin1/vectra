@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
@@ -26,19 +26,19 @@ __all__ = ["Input", "PackageRecipe"]
 class Input:
     """One direct host package, its expected reader and when it is needed.
 
-    An upstream input is a build input that brings the previous step's pins.
-    Set propagate to pin this input for subsequent steps of the same chain.
+    Build inputs from the same component carry their published pins.
+    Set pin=True to also fix this input's identity for later stages.
     """
 
     ref: str
     result: type[Package]
     scope: InputScope
-    propagate: bool = False
+    pin: bool = field(default=False, kw_only=True)
 
     def __post_init__(self) -> None:
-        if not isinstance(self.propagate, bool):
-            raise InvalidPackage(f"propagate must be a boolean for {self.ref}")
-        if self.scope not in ("runtime", "build", "upstream", "dev"):
+        if not isinstance(self.pin, bool):
+            raise InvalidPackage(f"pin must be a boolean for {self.ref}")
+        if self.scope not in ("runtime", "build", "dev"):
             raise InvalidPackage(f"Unknown input scope {self.scope!r} for {self.ref}")
         if not isinstance(self.result, type) or not issubclass(self.result, Package):
             raise InvalidPackage(f"{self.ref} requires a Package subclass as result")

@@ -13,7 +13,19 @@ from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import publish
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
+from vectra.api.errors import InvalidPackage
 from vectra.api.records import JSON, Record, Ref
+
+
+def test_component_prefix_only_applies_to_the_package_name() -> None:
+    assert Ref("demo-cpu--dft-rtl/1.0#abcd").component_name == "demo-cpu"
+    assert Ref("sram-256x32/1.0--beta").component_name is None
+
+
+@pytest.mark.parametrize("name", ["cpu--", "cpu---rtl", "cpu--rtl--extra"])
+def test_invalid_component_separator(name: str) -> None:
+    with pytest.raises(InvalidPackage, match="component--stage"):
+        Ref(f"{name}/1.0")
 
 
 def test_minimal_record() -> None:

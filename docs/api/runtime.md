@@ -20,7 +20,7 @@ Pass `expected=PnRContext` to check the flow's context type and get an
 `Execution[PnRContext]`. Preparation calls `validate_inputs()` once. Typed input declarations trigger resolution and type checks before this hook.
 Other recipes resolve the graph on first use.
 
-To inspect a release, use `catalog.context(Ref("demo-cpu-pnr/1.0"))`.
+To inspect a release, use `catalog.context(Ref("demo-cpu--pnr/1.0"))`.
 This resolves the reference and returns a base `Context` for the selected
 revision. It has no working directory. Reading `recipe_dir` on a release
 raises `InvalidPackage`.
@@ -32,7 +32,7 @@ that same object. It exposes `ref`, `options` (resolved Conan options),
 `dev` and, for working recipes, `recipe_dir`. The recipe selects a context
 subclass through `context_type`.
 
-Use `ctx.dependencies` for runtime inputs, `ctx.build_inputs` for build and upstream inputs
+Use `ctx.dependencies` for runtime inputs, `ctx.build_inputs` for build inputs
 and `ctx.dev_inputs` for enabled development inputs. Each group supports the queries below.
 Iteration yields direct package names in the selected group. Reading a
 package materializes and caches its contents.
@@ -41,7 +41,7 @@ package materializes and caches its contents.
 | --- | --- |
 | `deps["backend-scripts"]` | One direct package by name |
 | `deps.one(NetlistPackage)` | Exactly one direct match. Missing or ambiguous inputs raise `InvalidPackage` |
-| `deps.one(NetlistPackage, name="demo-cpu-synth")` | Require the name and a compatible result format |
+| `deps.one(NetlistPackage, name="demo-cpu--synth")` | Require the name and a compatible result format |
 | `deps.all(NetlistPackage)` | All direct matches, possibly an empty tuple |
 | `deps.direct()` | All immediate inputs in the group's iteration order |
 | `deps.direct(metadata_only=True)` | Inspect only immediate inputs without downloading their files |
@@ -80,7 +80,7 @@ Use `Package` to select untyped resources.
 `direct()`, `all()` and `topological()` batch missing Git checkouts into one Conan
 install per query. Repeated queries and subgraphs reuse fetched contents.
 `built_from(result, source)` reads the selected result’s `built_with` metadata
-without downloading its build inputs. The history includes direct build and upstream inputs
+without downloading its build inputs. The history includes direct build inputs
 and their build histories, regardless of which files the tool opened. It
 excludes runtime and development edges. A source in the current graph must
 match both recipe revision and package ID. For a source outside the graph,
@@ -103,11 +103,11 @@ class PhysicalModel(Package):
     lef = Artifact()
 
 
-model = ctx.dev_inputs.one(PhysicalModel, name="demo-cpu-pnr")
+model = ctx.dev_inputs.one(PhysicalModel, name="demo-cpu--pnr")
 print(model.lef, model.liberty)
 ```
 
-With `Input("demo-cpu-pnr/1.0", PhysicalModel, "dev")`, name lookup,
+With `Input("demo-cpu--pnr/1.0", PhysicalModel, "dev")`, name lookup,
 `direct()` and `topological()` also use this reader for the direct input. For transitive inputs
 and native `requires`, choose readers for an individual traversal.
 
@@ -163,7 +163,7 @@ print(tuple(inputs))  # Direct runtime input names of this netlist
 
 The subgraph accepts a direct input with the selected revision, including
 a metadata-only result. A transitive package or a package from another
-group raises `InvalidPackage`. A propagated version constraint alone
+group raises `InvalidPackage`. An inherited pin alone
 does not create a runtime edge.
 
 ## RtlContext
@@ -216,7 +216,8 @@ if publish:
 
 Publication returns a `Record` with runtime requirements pinned and build
 inputs recorded separately. [Shared constraints](recipes.md#shared-constraints)
-follow upstream inputs without adding dependencies to the published graph.
+follow direct build inputs within one component without adding runtime
+dependencies to the published graph.
 `dev=True` enables development inputs
 and disables publication. Vectra captures `conan.lock` at `prepare()`.
 If the lock changes, prepare a new execution. The flow is responsible for

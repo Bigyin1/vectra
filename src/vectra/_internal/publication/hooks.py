@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from typing import cast
 
+from conan.api.model import PkgReference  # type: ignore[import-untyped]
+
 from ...api.errors import Conflict
+from ..packages.references import Ref
 from .binary import BinaryRecipe
 
 
@@ -34,13 +37,13 @@ class ConanHooks(BinaryRecipe):
         active = {"runtime"}
         consumer = self._conan_node.recipe == "Consumer"
         if consumer:
-            active.update(("build", "upstream"))
+            active.add("build")
             if self.conf.get("user.vectra:dev", default=False, check_type=bool):
                 active.add("dev")
         for item in self._inputs.values():
             if item.scope in active:
                 self.requires(item.ref)
-            elif consumer and item.propagate:
+            elif consumer and item.pin:
                 self._require_pin(item.ref)
 
     def validate(self) -> None:
@@ -48,21 +51,29 @@ class ConanHooks(BinaryRecipe):
         if self._conan_node.recipe != "Consumer" or not self._inputs:
             return
         pins = self._inherited_pins()
-        for package in self.dependencies.direct_host.values():
+        selected = {name for name, item in self._inputs.items() if item.pin}
+        # A visible runtime dependency can select a pinned package transitively.
+        for package in self.dependencies.host.values():
             name = package.ref.name
-            if name not in pins and not self._inputs[name].propagate:
+            if name not in pins and name not in selected:
                 continue
             if not package.ref.revision:
+                if name in pins and pins[name][0].partition("#")[0] != str(package.ref):
+                    _add_pin(pins, str(package.ref), str(self.ref))
                 self.output.warning(f"Cannot verify the exact pin for editable {package.ref}")
                 continue
-            key = f"{package.ref.repr_notime()}:{package.pref.package_id}"
+            key = PkgReference(package.ref, package.pref.package_id).repr_notime()
             _add_pin(pins, key, str(self.ref))
         self._upstream_pins = tuple(sorted(key for key, _ in pins.values()))
 
     def _inherited_pins(self) -> dict[str, tuple[str, str]]:
         pins: dict[str, tuple[str, str]] = {}
+        component = self._package_ref.component_name
+        if component is None:
+            return pins
         for package in self.dependencies.direct_host.values():
-            if self._inputs[package.ref.name].scope != "upstream":
+            item = self._inputs[package.ref.name]
+            if item.scope != "build" or Ref(item.ref).component_name != component:
                 continue
             if not package.ref.revision:
                 self.output.warning(f"Editable upstream {package.ref} has no published pins")
