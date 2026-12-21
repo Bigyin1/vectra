@@ -30,7 +30,7 @@ from vectra.testing.configuration import configured_home
     [("ip.cpu/1.0", False), ("ip.cpu.dft.output/1.0", True)],
 )
 def test_rtl_package_rejects_non_rtl_records(ref: str, has_source: bool) -> None:
-    with pytest.raises(InvalidPackage, match="is not an RTL source package"):
+    with pytest.raises(InvalidPackage, match=r"Missing interface vectra\.rtl"):
         RtlSources(Record(Ref(ref), has_source=has_source))
 
 
@@ -362,7 +362,7 @@ def test_rtl_recipe_rejects_misspelled_kind(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     ("version", "message"),
-    [(None, "not an RTL source package"), ("2.0", "Incompatible interface")],
+    [(None, "Missing interface vectra.rtl"), ("2.0", "Incompatible interface")],
 )
 def test_rtl_package_requires_compatible_schema(version: str | None, message: str) -> None:
     record = Record(
@@ -384,3 +384,45 @@ def test_unknown_rtl_kind_is_an_extension_error() -> None:
     )
     with pytest.raises(InvalidPackage, match="Unknown RTL component kind"):
         RtlSources(record)
+
+
+@pytest.mark.parametrize(
+    ("metadata", "message"),
+    [
+        ({}, "rtl_kind"),
+        ({"rtl_kind": "hard-macro"}, "published RTL top"),
+        ({"rtl_kind": "custom", "macro_boundary": "false"}, "boolean"),
+    ],
+)
+def test_rtl_checks_metadata_before_reading_files(
+    metadata: dict[str, JsonValue], message: str
+) -> None:
+    record = Record(
+        Ref("cells/1.0"), interfaces={"vectra.rtl": InterfaceData(version="1.0", metadata=metadata)}
+    )
+    for check in (RtlSources.check_interface, RtlSources):
+        with pytest.raises(InvalidPackage, match=rf"cells/1.0.*{message}"):
+            check(record)
+
+
+@pytest.mark.conan_remote
+@pytest.mark.parametrize("boundary", [True, False])
+def test_custom_rtl_boundary(catalog: Catalog, tmp_path: Path, *, boundary: bool) -> None:
+    path = write_rtl_recipe(
+        tmp_path / "block",
+        Ref("block/1.0"),
+        f"    rtl_kind = 'analog-wrapper'\n    macro_boundary = {boundary}\n"
+        "    track_sources = False\n    artifacts = {'rtl/model.sv': 'model.sv'}\n",
+    )
+    (path.parent / "rtl").mkdir()
+    (path.parent / "model.sv").write_text("module model; endmodule")
+    (path.parent / "rtl/sources.yaml").write_text(
+        "filesets: {rtl: {add: [model.sv]}}\ntargets: {synth: {filesets: [rtl], tops: [model]}}\n"
+    )
+    release = catalog.prepare(locked_recipe(catalog, path)).publish()
+    assert RtlSources(release).rtl_kind == "analog-wrapper"
+    path = write_rtl_recipe(tmp_path / "root", Ref("root/1.0"), '    requires = ("block/1.0",)\n')
+    (path.parent / "sources.yaml").write_text("{}")
+    result = source_list(catalog, locked_recipe(catalog, path), target="synth", exclude_macros=True)
+    assert (release.ref in result.macros) == boundary
+    assert [f.name for f in result.files] == ([] if boundary else ["model.sv"])

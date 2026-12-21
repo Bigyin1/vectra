@@ -10,7 +10,7 @@ from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import JSON
 from vectra.api.runtime import Package
-from vectra_rtl._internal.model import MACRO_KINDS, RtlTarget, rtl_kind
+from vectra_rtl._internal.model import RtlTarget, rtl_policy
 from vectra_rtl._internal.sources.manifest import SourcesManifest
 from vectra_rtl._internal.sources.paths import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
 
@@ -22,6 +22,7 @@ class RtlModelsRecipe(PackageRecipe):
     """Expose optional RTL models from a package."""
 
     rtl_kind = "models"
+    macro_boundary: bool | None = None
     result: ClassVar[type[Package]] = RtlSources
 
     @classmethod
@@ -73,13 +74,42 @@ class RtlModelsRecipe(PackageRecipe):
         fields = dict(super().interface_metadata(interface_id, metadata))
         if interface_id != RtlSources.id:
             return fields
-        for key in ("rtl", "rtl_kind"):
+        for key in ("rtl", "rtl_kind", "macro_boundary"):
             if key in fields:
                 raise InvalidPackage(
                     f"RtlRecipe reserves the '{key}' payload field for sources.yaml"
                 )
-        fields["rtl_kind"] = rtl_kind(self.rtl_kind)
+        kind, boundary = rtl_policy(self.rtl_kind, self.macro_boundary)
+        fields["rtl_kind"] = kind
+        if self.macro_boundary is not None:
+            fields["macro_boundary"] = boundary
+        if boundary:
+            fields["rtl"] = {"top": self._release_top()}
         return fields
+
+    def _release_top(self) -> str:
+        sources = self._release_sources()
+        tops = {
+            top
+            for name in (RtlTarget.SYNTH, RtlTarget.FPGA, RtlTarget.VERIF)
+            for top in sources.select(name).definition.declared_tops
+        }
+        if len(tops) != 1:
+            raise InvalidPackage(
+                f"An RTL macro boundary requires exactly one unique RTL top across "
+                f"synth, fpga and verif in {SOURCES_MANIFEST}"
+            )
+        return tops.pop()
+
+    def _release_sources(self) -> SourcesManifest:
+        root = Path(self.recipe_folder).resolve()
+        if self.track_sources:
+            return SourcesManifest.load(root)
+        manifest = self.artifact_paths().get(PACKAGED_SOURCES_MANIFEST)
+        if manifest is None:
+            return SourcesManifest()
+        path = root / manifest
+        return SourcesManifest.load(path.parent.resolve(), manifest_path=path)
 
 
 class RtlRecipe(RtlModelsRecipe):
@@ -99,30 +129,4 @@ class RtlRecipe(RtlModelsRecipe):
             return fields
         if self.rtl_kind == "models":
             raise InvalidPackage("Use RtlModelsRecipe for models in a non-RTL package")
-        if self.rtl_kind in MACRO_KINDS:
-            fields["rtl"] = {"top": self._release_top()}
         return fields
-
-    def _release_top(self) -> str:
-        sources = self._release_sources()
-        tops = {
-            top
-            for name in (RtlTarget.SYNTH, RtlTarget.FPGA, RtlTarget.VERIF)
-            for top in sources.select(name).definition.declared_tops
-        }
-        if len(tops) != 1:
-            raise InvalidPackage(
-                f"A hard macro or compiled memory requires exactly one unique RTL top across "
-                f"synth, fpga and verif in {SOURCES_MANIFEST}"
-            )
-        return tops.pop()
-
-    def _release_sources(self) -> SourcesManifest:
-        root = Path(self.recipe_folder).resolve()
-        if self.track_sources:
-            return SourcesManifest.load(root)
-        manifest = self.artifact_paths().get(PACKAGED_SOURCES_MANIFEST)
-        if manifest is None:
-            return SourcesManifest()
-        path = root / manifest
-        return SourcesManifest.load(path.parent.resolve(), manifest_path=path)

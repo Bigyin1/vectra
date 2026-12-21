@@ -87,7 +87,7 @@ changed artifacts if all exported metadata and binary options stay the same.
 ## Typed inputs
 
 Override `resolve_inputs()` on a flow recipe to return a sequence of
-`Input(ref, result, scope, *, pin=False, inherit_pins=False)` from `vectra.api.recipes`. Expand domain objects
+`Input(ref, result, scope, *, group=None, pin=False, inherit_pins=False)` from `vectra.api.recipes`. Expand domain objects
 such as a macro with two views into individual requirements. Each package
 name can occur once. Keep the declarations ordered for predictable direct
 queries. Conan determines topological order.
@@ -106,7 +106,7 @@ class Design(PackageRecipe):
     @classmethod
     def resolve_inputs(cls):
         yield Input("demo-cpu--rtl/1.0", RtlSources, "runtime")
-        yield Input("scripts/1.0", Package, "build")
+        yield Input("scripts/1.0", Package, "build", group="scripts")
         yield Input("demo-cpu--pnr/1.0", PhysicalModel, "dev", pin=True)
 ```
 
@@ -115,6 +115,12 @@ class Design(PackageRecipe):
 | `runtime` | `ctx.dependencies` | Pinned Conan requirement |
 | `build` | `ctx.build_inputs` | Build history in `conandata.yml` |
 | `dev` | `ctx.dev_inputs` with `dev=True` | Omitted unless pinned |
+
+`scope` controls visibility. An optional `group` records why this recipe
+selected the input. The consumer above can call
+`ctx.build_inputs.group("scripts").direct()`. Group names belong to the
+flow. They have no effect on Conan resolution, pin inheritance or published
+metadata. See [group queries](runtime.md#query-a-group-and-its-graph).
 
 All three scopes use the same host graph and profile. A `build` input supplies data
 to the working recipe. Executable toolchains in Conan's build context
@@ -240,7 +246,7 @@ and supply their own Conan coordinates and requirements.
 
 | Attribute | Default | Purpose |
 | --- | --- | --- |
-| `result` | `Package` | Use an `Interface` subclass for typed outputs or keep `Package` for untyped files |
+| `result` | `Package` | Use an `Interface` for one format, a `Package` subclass for a composition or `Package` for untyped files |
 | `context_type` | `Context` | Working context supplied to tools and the transformation |
 | `transform` | `None` | Optional `staticmethod(function)` accepting the context and output directory and returning a `Result` |
 
@@ -292,7 +298,7 @@ uses the recipe's `payload`. For a transformation, pass `execution.run()` to
 
 Use `vectra_rtl.recipes.RtlModelsRecipe` for a package that contributes
 models alongside other artifacts. Set `result` to the library's own
-`Interface` subclass with `rtl = RtlSources.bind()`. With `track_sources = False`, publish model files under
+`Package` subclass with `rtl = RtlSources.bind()`. With `track_sources = False`, publish model files under
 `rtl/` or supply `rtl/sources.yaml`. For models in Git set `track_sources = True`
 and keep `sources.yaml` alongside the recipe. A technology library is
 [one example](../stub-flow.md).
@@ -306,7 +312,11 @@ Set `transform` when a generator produces the RTL files.
 This recipe tracks Git sources by default. Its RTL-specific `rtl_kind`
 defaults to `"soft-ip"`. Use `"hard-macro"` or `"compiled-memory"` for a
 macro with one fixed design top.
-The RTL classification belongs to the extension.
+For a custom classification, set both `rtl_kind` and `macro_boundary`
+on the recipe. For instance, an analog wrapper with `rtl_kind = "analog-wrapper"`
+and `macro_boundary = True` contributes a fixed top and cuts traversal when
+`exclude_macros=True`. Use `False` for ordinary traversal. Unknown labels
+without an explicit policy are rejected to catch typos.
 
 For a working recipe or editable package, override
 `source_variables_hook(self, root)` to return variable names and string values

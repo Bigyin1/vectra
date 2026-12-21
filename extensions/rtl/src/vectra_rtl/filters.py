@@ -2,22 +2,27 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-
+from vectra.api.errors import InvalidPackage
 from vectra.api.package import Package
 from vectra.api.records import Record
 
-from ._internal.model import MACRO_KINDS, rtl_kind
-from ._internal.sources.paths import PACKAGED_SOURCES_MANIFEST
+from ._internal.model import rtl_policy
+
+
+def _policy(package: Package | Record) -> tuple[str, bool] | None:
+    data = package.interfaces.get("vectra.rtl")
+    if data is None:
+        return None
+    try:
+        return rtl_policy(data.metadata.get("rtl_kind"), data.metadata.get("macro_boundary"))
+    except InvalidPackage as error:
+        raise InvalidPackage(f"{package.ref}: {error}") from error
 
 
 def rtl_kind_of(package: Package | Record) -> str | None:
     """Return the producer's RTL classification, if declared."""
-    data = package.interfaces.get("vectra.rtl")
-    payload = data.metadata if data else None
-    if not isinstance(payload, Mapping) or "rtl_kind" not in payload:
-        return None
-    return rtl_kind(payload["rtl_kind"])
+    policy = _policy(package)
+    return policy[0] if policy else None
 
 
 def has_rtl_inputs(package: Package | Record) -> bool:
@@ -27,13 +32,10 @@ def has_rtl_inputs(package: Package | Record) -> bool:
 
 
 def _has_models(kind: str, names: tuple[str, ...]) -> bool:
-    if kind == "models":
-        return any(name.startswith("rtl/") for name in names)
-    if kind == "compiled-memory":
-        return True
-    return kind in ("soft-ip", "hard-macro") and PACKAGED_SOURCES_MANIFEST in names
+    return kind == "compiled-memory" or any(name.startswith("rtl/") for name in names)
 
 
 def is_macro_package(package: Package | Record) -> bool:
-    """Match hard macros and compiled memories."""
-    return rtl_kind_of(package) in MACRO_KINDS
+    """Identify RTL traversal boundaries declared by the producing flow."""
+    policy = _policy(package)
+    return policy[1] if policy else False

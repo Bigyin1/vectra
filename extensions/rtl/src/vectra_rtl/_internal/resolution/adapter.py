@@ -14,13 +14,14 @@ from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import Record, Ref
 from vectra.api.runtime import Context, Package
+from vectra.api.runtime.dependencies import Dependencies, DependencyGraph
 from vectra_rtl.context import RtlContext
 from vectra_rtl.packages import RtlSources
 from vectra_rtl.recipes import RtlModelsRecipe
 
 from ...filters import has_rtl_inputs, is_macro_package, rtl_kind_of
 from ..metadata import is_rtl_model_package, rtl_metadata
-from ..model import MACRO_KINDS, BuildContext, MacroInput
+from ..model import BuildContext, MacroInput
 from ..sources.manifest import SourcesManifest
 from ..sources.paths import HDL_SUFFIXES, PACKAGED_SOURCES_MANIFEST
 from .component import ComponentSources
@@ -103,8 +104,10 @@ def _collect(
     log.info("Collecting RTL sources for %s (target %s)", graph.root_ref, target or "default")
     if recipe is None:
         check_rtl_schema(graph, graph.record)
-    dependencies, macros = rtl_dependencies(graph, exclude_macros=exclude_macros)
-    refs = tuple(item.ref for item in dependencies)
+    dependencies = rtl_dependencies(graph, exclude_macros=exclude_macros)
+    macros = tuple(item.ref for item in dependencies.topological() if is_macro_package(item))
+    skipped = set(macros) if exclude_macros else set()
+    refs = tuple(item.ref for item in dependencies.topological() if item.ref not in skipped)
     log.debug("Selected %d RTL dependencies (exclude macros: %s)", len(refs), exclude_macros)
     selected = refs if recipe else (*refs, graph.root_ref)
     components = {
@@ -121,10 +124,7 @@ def _collect(
     return RtlGraph(
         root_ref=graph.root_ref,
         components=components,
-        children={
-            ref: {child.ref.package_name: child.ref for child in _rtl_children(graph, ref)}
-            for ref in components
-        },
+        children=_rtl_children(graph.root_ref, dependencies),
         options={ref: graph.options(ref) for ref in components},
         macros=macros,
         macro_inputs=macro_dependencies(graph, macros) if exclude_macros else {},
@@ -143,35 +143,31 @@ def check_rtl_schema(graph: Graph, record: Record) -> None:
 def macro_dependencies(graph: Graph, refs: tuple[Ref, ...]) -> dict[Ref, MacroInput]:
     result = {}
     for ref in refs:
-        kind = rtl_kind_of(graph.info(ref))
-        if kind is None or kind not in MACRO_KINDS:
+        info = graph.info(ref)
+        kind = rtl_kind_of(info)
+        if kind is None or not is_macro_package(info):
             raise InvalidPackage(f"Expected a physical component for {ref}")
         result[ref] = MacroInput(kind, graph.package_id(ref))
     return result
 
 
-def rtl_dependencies(
-    graph: Graph, *, exclude_macros: bool
-) -> tuple[tuple[Record, ...], tuple[Ref, ...]]:
-    records = graph.walk(
-        (record.ref for record in graph.dependencies(scope="runtime")),
+def rtl_dependencies(graph: Graph, *, exclude_macros: bool) -> DependencyGraph:
+    dependencies = Dependencies(graph, scope="runtime").graph(
         select=has_rtl_inputs,
         stop_at=lambda item: (
             not has_rtl_inputs(item) or (exclude_macros and is_macro_package(item))
         ),
     )
-    for record in records:
-        check_rtl_schema(graph, record)
-    macros = tuple(record.ref for record in records if is_macro_package(record))
-    if exclude_macros:
-        records = tuple(record for record in records if not is_macro_package(record))
-    return records, macros
+    for item in dependencies.topological():
+        check_rtl_schema(graph, graph.info(item.ref))
+    return dependencies
 
 
-def _rtl_children(graph: Graph, ref: Ref) -> tuple[Record, ...]:
-    return tuple(
-        child for child in graph.dependencies(ref, scope="runtime") if has_rtl_inputs(child)
-    )
+def _rtl_children(root: Ref, graph: DependencyGraph) -> dict[Ref, dict[str, Ref]]:
+    def children(package: Package | None) -> dict[str, Ref]:
+        return {child.ref.package_name: child.ref for child in graph.dependencies(package)}
+
+    return {root: children(None), **{item.ref: children(item) for item in graph.topological()}}
 
 
 def _macro_blackboxes(graph: Graph, macros: tuple[Ref, ...]) -> tuple[str, ...]:
@@ -269,8 +265,8 @@ def _validate_root_targets(
 ) -> None:
     unknown = targets.keys() - {ref.package_name for ref in refs}
     if unknown and exclude_macros:
-        all_rtl, _ = rtl_dependencies(graph, exclude_macros=False)
-        unknown.difference_update(record.ref.package_name for record in all_rtl)
+        all_rtl = rtl_dependencies(graph, exclude_macros=False)
+        unknown.difference_update(item.ref.package_name for item in all_rtl.topological())
     if unknown:
         names = ", ".join(sorted(unknown))
         raise InvalidPackage(f"Unknown RTL dependencies of {graph.root_ref}: {names}")

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.package import GitSources, Interface
-from vectra.api.records import Record
-from vectra_rtl._internal.model import BuildContext, RtlMetadata, SourceList
+from vectra.api.records import JSON
+from vectra_rtl._internal.model import BuildContext, RtlMetadata, SourceList, rtl_policy
 from vectra_rtl.sources import _DEFAULT_CONTEXT, _prepared_sources
 
 if TYPE_CHECKING:
@@ -27,14 +28,14 @@ class RtlSources(Interface):
     version = "1.0"
     source = GitSources(optional=True)
 
-    def __init__(self, record: Record) -> None:
+    @classmethod
+    def validate_metadata(cls, metadata: Mapping[str, JSON]) -> None:
         from ._internal.metadata import read_rtl_metadata
-        from .filters import rtl_kind_of
 
-        if rtl_kind_of(record) is None:
-            raise InvalidPackage(f"{record.ref} is not an RTL source package")
-        super().__init__(record)
-        self._metadata = read_rtl_metadata(self.payload)
+        _, boundary = rtl_policy(metadata.get("rtl_kind"), metadata.get("macro_boundary"))
+        config = read_rtl_metadata(metadata)
+        if boundary and (config is None or config.top is None):
+            raise InvalidPackage("An RTL macro boundary requires a published RTL top")
 
     @property
     def rtl_kind(self) -> str | None:
@@ -45,7 +46,9 @@ class RtlSources(Interface):
     @property
     def metadata(self) -> RtlMetadata | None:
         """The RTL configuration declared in the manifest, if present."""
-        return self._metadata
+        from ._internal.metadata import read_rtl_metadata
+
+        return read_rtl_metadata(self.payload)
 
     def sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
         self,

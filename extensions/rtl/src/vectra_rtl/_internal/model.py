@@ -119,15 +119,27 @@ class SourceLayout:
     auto_incdirs_overrides: Mapping[str, bool] = field(default_factory=frozendict)
 
 
-MACRO_KINDS = frozenset({"hard-macro", "compiled-memory"})
-_RTL_KINDS = MACRO_KINDS | {"soft-ip", "models"}
+_MACRO_DEFAULTS = {
+    "soft-ip": False,
+    "models": False,
+    "hard-macro": True,
+    "compiled-memory": True,
+}
 
 
-def rtl_kind(value: object) -> str:
-    """Validate the RTL tag used for source discovery and macro boundaries."""
-    if not isinstance(value, str) or value not in _RTL_KINDS:
-        raise InvalidPackage(f"Unknown RTL component kind {value!r}. Expected {sorted(_RTL_KINDS)}")
-    return value
+def rtl_policy(kind: object, macro_boundary: object) -> tuple[str, bool]:
+    """Custom classifications must explicitly define their traversal behavior."""
+    if not isinstance(kind, str) or not kind.strip():
+        raise InvalidPackage("Expected a non-empty RTL component kind (rtl_kind)")
+    if macro_boundary is None:
+        if kind not in _MACRO_DEFAULTS:
+            raise InvalidPackage(
+                f"Unknown RTL component kind {kind!r}. Set macro_boundary explicitly"
+            )
+        return kind, _MACRO_DEFAULTS[kind]
+    if not isinstance(macro_boundary, bool):
+        raise InvalidPackage("macro_boundary must be a boolean")
+    return kind, macro_boundary
 
 
 @dataclass(frozen=True)
