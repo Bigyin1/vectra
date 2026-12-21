@@ -11,6 +11,7 @@ from .._internal.packages.graph import Graph as Graph
 from .._internal.packages.recipe import StoredRecipe
 from .._internal.packages.references import binary_recipe
 from .errors import InvalidPackage, NotFound
+from .package import Package
 from .recipes import PackageRecipe
 from .records import Record, Ref
 from .runtime import Context, Execution
@@ -22,8 +23,19 @@ class Catalog:
     """Publish and search packages using an already configured Conan client."""
 
     def __init__(
-        self, home: str | Path | None = None, *, remote: str | None = None, timeout: float = 60
+        self,
+        home: str | Path | None = None,
+        *,
+        remote: str | None = None,
+        timeout: float = 60,
+        readers: tuple[type[Package], ...] = (),
     ) -> None:
+        self._readers: dict[str, type[Package]] = {}
+        for reader in readers:
+            schema_id, _ = reader._schema()
+            if schema_id in self._readers:
+                raise InvalidPackage(f"Multiple default readers for {schema_id!r}")
+            self._readers[schema_id] = reader
         self._client = ConanClient(Path(home) if home is not None else None, remote, timeout)
 
     def info(self, ref: Ref) -> Record:
@@ -117,9 +129,15 @@ class Catalog:
         graph = self.resolve(ref)
         return Context(ref=graph.root_ref, _resolve=lambda: graph)
 
-    def resolve(self, project: PackageRecipe | Ref, *, lockfile: Path | None = None) -> Graph:
+    def resolve(
+        self, project: PackageRecipe | Package | Ref, *, lockfile: Path | None = None
+    ) -> Graph:
         """Resolve a local recipe or a reference once for a set of tool queries."""
 
+        if isinstance(project, Package):
+            graph = Graph(self, project.ref, lockfile=lockfile)
+            graph._direct_readers[project.ref.package_name] = type(project)
+            return graph
         if isinstance(project, Ref):
             return Graph(self, project, lockfile=lockfile)
         if lockfile is not None:

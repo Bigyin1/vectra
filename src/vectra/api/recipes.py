@@ -127,6 +127,28 @@ class PackageRecipe(ConanHooks):
             external_names=external,
         )
 
+    @classmethod
+    def _export_attributes(cls) -> dict[str, object]:
+        """Keep Conan's declarative binary configuration without importing the flow."""
+        for hook in (
+            "config_options",
+            "configure",
+            "package_id",
+            "package_info",
+            "requirements",
+            "package",
+            "export",
+            "source",
+            "validate",
+        ):
+            if getattr(cls, hook, None) is not getattr(PackageRecipe, hook, None):
+                raise InvalidPackage(f"Cannot export custom {hook}() in a standalone Conan recipe")
+        return {
+            key: value
+            for key in ("options", "default_options", "package_type")
+            if (value := getattr(cls, key, None)) is not None
+        }
+
     def _artifact_paths(self) -> Mapping[str, str]:
         return self.artifacts
 

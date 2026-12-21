@@ -35,7 +35,12 @@ and a result class. Consumers can define [their own reader](docs/api/runtime.md#
 for the published format. For example, an RTL tool can read just LEF and
 Liberty from a layout package.
 
-For example, the CPU place and route (PnR) recipe in [Stub Flow](docs/stub-flow.md)
+The checked-in `conanfile.py` works with native Conan commands. During
+[publication](docs/api/recipes.md#working-and-published-recipes), Vectra
+generates a standalone recipe so a consumer can install the result without
+the producer's Python flow.
+
+The CPU place and route (PnR) recipe in [Stub Flow](docs/stub-flow.md)
 asks for a specific netlist and scan script. The arrows point from a
 published input to its consumer.
 

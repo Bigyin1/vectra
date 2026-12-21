@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from functools import cached_property, partial
 from pathlib import Path
@@ -48,12 +48,13 @@ def working_sources(recipe: PackageRecipe, target: str | None) -> ComponentSourc
         manifest,
         target,
         models,
-        recipe if isinstance(recipe, RtlModelsRecipe) else None,
+        recipe._package_ref,
+        recipe.source_variables_hook if isinstance(recipe, RtlModelsRecipe) else None,
     )
 
 
 def declared_sources(graph: Graph, record: Record, target: str | None) -> ComponentSources:
-    native_recipe = graph.loaded_recipe(record.ref)
+    native_recipe = graph.loaded_recipe(record.ref) if record.is_editable else None
     recipe = native_recipe if isinstance(native_recipe, RtlModelsRecipe) else None
     from_checkout = record.has_source
     if record.is_editable:
@@ -71,7 +72,10 @@ def declared_sources(graph: Graph, record: Record, target: str | None) -> Compon
         manifest,
         target,
         models,
-        recipe,
+        record.ref,
+        recipe.source_variables_hook
+        if recipe
+        else getattr(graph.reader(record.ref), "source_variables_hook", None),
         fixed_top,
         soft_ip=rtl_kind_of(record) == "soft-ip",
         auto_incdirs=manifest.auto_incdirs if "auto_incdirs" in manifest.model_fields_set else None,
@@ -95,7 +99,8 @@ class ComponentSources:
     manifest: SourcesManifest
     target: str | None
     models: tuple[Path, ...]
-    recipe: RtlModelsRecipe | None
+    ref: Ref
+    variables_hook: Callable[[Path], Mapping[str, str]] | None
     fixed_top: str | None = None
     overrides: tuple[TargetOverride, ...] = ()
     auto_incdirs: bool | None = None
@@ -111,13 +116,13 @@ class ComponentSources:
             ) from error
 
     def _source_variables(self) -> Mapping[str, str]:
-        if self.recipe is None:
+        if self.variables_hook is None:
             return {}
         try:
-            values = self.recipe.source_variables_hook(self.root)
+            values = self.variables_hook(self.root)
         except (OSError, ValueError, SubprocessError) as error:
             raise InvalidPackage(
-                f"Could not prepare source variables for {self.recipe._package_ref} "
+                f"Could not prepare source variables for {self.ref} "
                 f"in {self.root}: {error_detail(error)}"
             ) from error
         if not isinstance(values, Mapping) or any(

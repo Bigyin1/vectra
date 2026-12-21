@@ -1,5 +1,8 @@
-"""Publish and register the same handwritten recipe through Conan."""
+"""Resolve working recipes and publish portable Conan packages."""
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
@@ -35,7 +38,7 @@ class Design(RtlRecipe):
 
 
 @pytest.mark.conan_remote
-def test_authored_rtl_recipe_is_exported_verbatim_and_reused_as_editable(
+def test_portable_release_keeps_original_recipe_for_editables(
     catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = git_repository(
@@ -61,12 +64,14 @@ targets:
     assert [
         call.args[4] for call in commands.call_args_list if call.args[:2] == ("graph", "info")
     ] == [str(project / "conanfile.py")]
-    assert [call.args[1] for call in commands.call_args_list if call.args[0] == "export-pkg"] == [
-        str(project / "conanfile.py")
-    ]
+    (staged,) = [Path(c.args[1]) for c in commands.call_args_list if c.args[0] == "export-pkg"]
+    assert not staged.exists() and staged != project / "conanfile.py"
+    assert (project / "conanfile.py").read_text() == _RTL
     assert record.has_source and record.ref.revision is not None
     exported = catalog._stored_recipe(record.ref).directory
-    assert (exported / "conanfile.py").read_text() == _RTL
+    portable = (exported / "conanfile.py").read_text()
+    assert "vectra_rtl" not in portable and str(project) not in portable
+    assert "class BinaryRecipe(ConanFile)" in portable
     assert set(yaml.safe_load((exported / "conandata.yml").read_text())) == {
         "scm",
         "requires",
@@ -278,3 +283,101 @@ class Report(PackageRecipe):
         execution.publish()
     release = catalog.prepare(recipe).publish()
     assert catalog.context(release.ref).dependencies["tools"].ref == second.ref
+
+
+def _native(home: Path, folder: Path, *args: str, standalone: bool = False) -> str:
+    """Run the actual Conan CLI without Vectra's in-process session."""
+    script = """import sys
+from conans.conan import run
+if sys.argv.pop(1) == 'standalone':
+    sys.modules.update(dict.fromkeys(('vectra', 'vectra_rtl', 'publisher_flow')))
+else:
+    sys.path.insert(0, sys.argv[1])
+sys.argv.pop(1)
+sys.exit(run())
+"""
+    result = subprocess.run(  # noqa: S603 - fixed CLI entry point and local test projects
+        [
+            sys.executable,
+            "-I",
+            "-c",
+            script,
+            "standalone" if standalone else "local",
+            str(folder),
+            *args,
+        ],
+        cwd=folder,
+        env={**os.environ, "CONAN_HOME": str(home)},
+        text=True,
+        capture_output=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    return result.stdout + result.stderr
+
+
+@pytest.mark.conan_remote
+def test_native_working_commands_and_standalone_consumer(
+    catalog: Catalog, conan_server: LocalServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lib = publish(catalog, FIXTURE_RECIPE, PackageInput(Ref("support/1.0")))
+    project = tmp_path / "producer"
+    project.mkdir()
+    (project / "publisher_flow.py").write_text("""from vectra.api.recipes import PackageRecipe
+from vectra.api.runtime import Artifact, Package
+
+class Layout(Package):
+    schema_id = "demo.physical"
+    schema_version = "1.0"
+    lef = Artifact()
+
+class Producer(PackageRecipe):
+    result = Layout
+    options = {"tracks": ["7", "9"]}
+    default_options = {"tracks": "9"}
+""")
+    declaration = """from publisher_flow import Producer
+class Cpu(Producer):
+    name = "cpu-layout"
+    version = "1.0"
+    requires = ("support/1.0",)
+    artifacts = {"lef": "cpu.lef"}
+"""
+    path = project / "conanfile.py"
+    path.write_text(declaration)
+    (project / "cpu.lef").write_text("macro")
+    home = catalog._client.home
+    assert "cpu-layout" in _native(home, project, "inspect", ".")
+    assert str(lib.ref) in _native(home, project, "graph", "info", ".", "--no-remote")
+    _native(home, project, "lock", "create", ".", "--no-remote")
+    _native(home, project, "install", ".", "--no-remote", "--envs-generation=false")
+    assert str(lib.ref) in (project / "conan.lock").read_text()
+    with monkeypatch.context() as local:
+        local.syspath_prepend(str(project))
+        published = catalog.prepare(catalog.read_recipe(path)).publish()
+    assert path.read_text() == declaration
+    assert (
+        "publisher_flow"
+        not in catalog._stored_recipe(published.ref).directory.joinpath("conanfile.py").read_text()
+    )
+
+    cache = conan_server.configure(tmp_path / "cold")
+    args = ("--requires", str(published.ref))
+    assert str(lib.ref) in _native(cache, tmp_path, "graph", "info", *args, standalone=True)
+    _native(cache, tmp_path, "install", *args, "--build=never", standalone=True)
+    assert Catalog(cache).get(published.ref).files["lef"].read_text() == "macro"
+
+
+@pytest.mark.conan_remote
+def test_custom_package_id_cannot_be_silently_discarded(catalog: Catalog, tmp_path: Path) -> None:
+    path = tmp_path / "conanfile.py"
+    path.write_text("""from vectra.api.recipes import PackageRecipe
+class Custom(PackageRecipe):
+    name = "custom"
+    version = "1.0"
+    def package_id(self):
+        self.info.clear()
+""")
+    with pytest.raises(InvalidPackage, match="custom package_id"):
+        catalog.prepare(locked_recipe(catalog, path)).publish()

@@ -87,10 +87,10 @@ class Execution(Generic[C]):
                     raise InvalidPackage(f"Expected an untyped input, got {info.schema_id!r}")
                 item.result._check_input(info)
             except InvalidPackage as error:
-                actual = getattr(graph.loaded_recipe(selected), "result", Package)
+                actual = f"{info.schema_id} {info.schema_version}" if info.schema_id else "Package"
                 raise InvalidPackage(
                     f"{self.context.ref} expects {item.result.__name__} for {item.scope} input "
-                    f"{selected}, got {actual.__name__}. {error}"
+                    f"{selected}, got {actual}. {error}"
                 ) from error
 
     @property
@@ -193,6 +193,7 @@ class Execution(Generic[C]):
         if result is not None:
             self._check_result(result)
         record = self._recipe._publication_input(result)
+        record.attributes = self._recipe._export_attributes()
         if self._result is not Package:
             self._result._validate_outputs(
                 str(self.context.ref), record.files, record.payload, record.external_names

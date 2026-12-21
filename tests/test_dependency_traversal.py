@@ -7,6 +7,7 @@ import pytest
 from tests.helpers import locked_recipe
 from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
+from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
 from vectra.api.runtime import Artifact, Package
@@ -59,7 +60,11 @@ def test_select_does_not_prune_and_stop_at_preserves_shared_paths(
     left = env.publish(env.package(Ref("left/1.0")), dependencies=(shared, private))
     right = env.publish(env.package(Ref("right/1.0")), dependencies=(shared,))
     top = env.publish(env.package(Ref("top/1.0")), dependencies=(left.ref, right.ref))
-    deps = env.new_catalog().context(top.ref).dependencies
+    deps = (
+        Catalog(conan_server.configure(tmp_path / "consumer"), readers=(Cell, Memory))
+        .context(top.ref)
+        .dependencies
+    )
 
     with trace_operations() as trace:
         views = deps.topological(select=_has_layout, metadata_only=True)

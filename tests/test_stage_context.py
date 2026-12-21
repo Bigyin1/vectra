@@ -119,6 +119,7 @@ def test_same_stage_api_for_both_roles(catalog: Catalog, tmp_path: Path) -> None
     assert not ctx.dependencies
     assert ctx.recipe_dir == tmp_path / "project"
     assert ctx.options == {"style": "bold"}
+    assert ctx.graph.reader(ctx.ref) is Document
     result = assert_type(execution.run(), Result)
     assert result.outputs["text"].read_text() == "First edition"
     other = catalog.prepare(project, expected=RenderContext)
@@ -174,7 +175,7 @@ def test_independent_readers_share_downloads(conan_server: LocalServer, tmp_path
     producer = Catalog(conan_server.configure(tmp_path / "producer"))
     recipe = locked_recipe(producer, _recipe(tmp_path, "project", _PROJECT))
     release = producer.prepare(recipe).run_and_publish()
-    consumer = Catalog(conan_server.configure(tmp_path / "consumer"))
+    consumer = Catalog(conan_server.configure(tmp_path / "consumer"), readers=(Document,))
     check = _recipe(tmp_path, "check", _CHECK.replace("book-copy/", "book/"))
     query = locked_recipe(consumer, check)
 
@@ -223,6 +224,11 @@ def test_reader_checks_published_format_before_download(
         with pytest.raises(InvalidPackage, match="TextView supports 3"):
             catalog.prepare(consumer)
         assert trace.installs == trace.package_downloads == 0
+
+
+def test_ambiguous_default_readers_are_rejected() -> None:
+    with pytest.raises(InvalidPackage, match=r"Multiple default readers for 'test\.document'"):
+        Catalog(readers=(Document, TextView))
 
 
 def test_inherited_result_fields(tmp_path: Path) -> None:

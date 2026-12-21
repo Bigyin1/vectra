@@ -10,6 +10,7 @@ from time import perf_counter
 from typing import TYPE_CHECKING, cast
 
 from ...api.errors import Conflict, InvalidPackage
+from ...api.package import Package
 from ...api.records import Record, Ref
 from ..conan import lockfile as locks
 from ..conan.graph import ResolvedConanGraph
@@ -91,12 +92,17 @@ class Graph:
         lockfile: Path | None,
         working: bool,
     ) -> None:
+        self._readers = catalog._readers
         self._client = catalog._client
         self._lockfile = lockfile
         self._resolved = native
         self.root_ref = ref
         self._working = working
         self._recipes = _graph_recipes(native)
+        inputs = getattr(self.loaded_recipe(ref), "_inputs", {}) if working else {}
+        self._direct_readers: dict[str, type[Package]] = {
+            name: item.result for name, item in inputs.items()
+        }
         if working:
             native.validate_root(ref)
         self._fetched = {
@@ -120,6 +126,7 @@ class Graph:
         visible = {item.ref._logical for item in self.walk((root,))}
         view = copy(self)
         view.root_ref = root
+        view._direct_readers = {root.package_name: self.reader(root)}
         view._working = False
         view._recipes = {key: recipe for key, recipe in self._recipes.items() if key in visible}
         return view
@@ -134,6 +141,15 @@ class Graph:
 
     def info(self, ref: Ref) -> Record:
         return self._recipe(ref).record
+
+    def reader(self, ref: Ref) -> type[Package]:
+        """Resolve the consumer's declaration or its default reader for this format."""
+        if self._working and ref == self.root_ref:
+            return getattr(self.loaded_recipe(ref), "result", Package)
+        schema_id = self.info(ref).schema_id
+        if reader := self._direct_readers.get(ref.package_name):
+            return reader
+        return self._readers.get(schema_id, Package) if schema_id else Package
 
     def loaded_recipe(self, ref: Ref) -> NativePackage:
         """Return the recipe instance from the selected Conan graph."""

@@ -1,4 +1,4 @@
-"""Prepare file outputs and publish them through the authored Conan recipe."""
+"""Prepare file outputs and publish them through a standalone Conan recipe."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def publish(
     )
     with publishing(publication), TemporaryDirectory(prefix="vectra-publish-") as temporary:
         native = catalog._client.export_package(
-            publication.recipe_file,
+            publication.write_recipe(Path(temporary)),
             lockfile=lockfile,
             output=Path(temporary),
             options=record.export_options,

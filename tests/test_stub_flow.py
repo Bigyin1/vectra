@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 from http import HTTPStatus
 from importlib import import_module
 from pathlib import Path
@@ -570,12 +571,7 @@ def test_rtl_publish_reports_native_conan_errors_in_quiet_mode(
     stub_clis: dict[str, Typer], conan_server: LocalServer, tmp_path: Path, failure: str
 ) -> None:
     home = conan_server.configure(tmp_path / "conan")
-    fields = (
-        '    def package(self):\n        raise ValueError("Package hook rejected the artifact")\n'
-        if failure == "export-pkg"
-        else ""
-    )
-    recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.report/1.0"), fields)
+    recipe = write_rtl_recipe(tmp_path / "project", Ref("demo.report/1.0"))
     write_files(
         recipe.parent,
         {
@@ -601,7 +597,16 @@ def test_rtl_publish_reports_native_conan_errors_in_quiet_mode(
         response.url = url
         return response
 
-    with patch.object(Session, "send", autospec=True, side_effect=reject_upload):
+    from vectra._internal.publication.preparation import Publication
+
+    with (
+        patch.object(Session, "send", autospec=True, side_effect=reject_upload),
+        patch.object(
+            Publication, "copy_files", side_effect=ValueError("Package hook rejected the artifact")
+        )
+        if failure == "export-pkg"
+        else nullcontext(),
+    ):
         result = CliRunner().invoke(
             stub_clis["rtl"],
             ["--conan-home", str(home), "--log-level", "status", "publish", str(recipe)],
@@ -840,9 +845,7 @@ class Recipe(HardMacro.RtlRecipe):
 
     path.write_text(recipe.format(ref="demo-cpu-pnr/1.0"))
     wrong = locked_recipe(catalog, path)
-    with pytest.raises(
-        InvalidPackage, match=r"expects RtlPackage.*demo-cpu-pnr.*BackendResultPackage"
-    ):
+    with pytest.raises(InvalidPackage, match=r"expects RtlPackage.*demo-cpu-pnr.*stub.layout 2.1"):
         catalog.prepare(wrong)
 
 
@@ -973,7 +976,11 @@ def _check_selected_downloads(server: LocalServer, root: Path, ref: Ref) -> None
             _SOC_SOURCES if target == "sim" else _SOC_PHYSICAL
         )
 
-    deps = Catalog(server.configure(root / "selection")).context(ref).dependencies
+    deps = (
+        Catalog(server.configure(root / "selection"), readers=(RtlPackage,))
+        .context(ref)
+        .dependencies
+    )
     with trace_operations() as metadata:
         rtl = deps.topological(select=has_rtl_inputs, metadata_only=True)
         assert {item.ref.package_name for item in rtl} == (base | macros) - {"demo-soc"}

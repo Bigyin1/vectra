@@ -105,7 +105,10 @@ Follow a request through these packages under `src/vectra`.
   revision against Conan's selection.
 - `api/recipes.py` defines the common package recipe.
   `_internal/publication` pins direct requirements and
-  snapshots declared artifacts for export and upload.
+  snapshots declared artifacts for export and upload. `hooks.py` supplies
+  working and editable behavior. `binary.py` is the template for the
+  standalone `conanfile.py` staged during publication. Keep the import path
+  for graph resolution and installation independent of the publishing flow.
 - `api/runtime/context.py` provides tool inputs. `dependencies.py` handles
   queries on the shared graph. `execution.py` owns execution and publication.
   `api/package.py` defines `Package` and `Result`.

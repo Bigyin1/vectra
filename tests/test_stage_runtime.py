@@ -419,15 +419,15 @@ class Consumer(PackageRecipe):
     version = "1.0"
     requires = ("beta/1.0", "alpha/1.0")
 """)
+    catalog = Catalog(catalog._client.home, readers=(GitDocument,))
     recipe = locked_recipe(catalog, path)
     for direct in (True, False):
         ctx = catalog.prepare(recipe).context
         deps = ctx.dependencies
         with trace_operations() as trace:
-            packages = deps.all(GitDocument) if direct else deps.topological()
-            assert len(packages) == 2
+            assert len(deps.all(GitDocument) if direct else deps.topological()) == 2
             assert deps.all(GitDocument) == (deps["alpha"], deps["beta"])
-            assert set(packages) == set(deps.topological())
+            assert set(deps.all(GitDocument)) == set(deps.topological())
             for package in deps.all(GitDocument):
                 assert package.sources is not None
                 assert (package.sources / "label").read_text() == package.ref.package_name

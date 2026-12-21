@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 
 from vectra.api.catalog import Graph
 from vectra.api.diagnostics import section
+from vectra.api.package import Package
 from vectra.api.records import Ref
 
 from ..metadata import read_rtl_metadata
@@ -30,7 +31,7 @@ log = logging.getLogger("vectra." + __name__)
 
 def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     catalog: Catalog | Graph,
-    project: PackageRecipe | Ref,
+    project: PackageRecipe | Package | Ref,
     top: str | None,
     target: str | None,
     *,
@@ -41,7 +42,7 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     """Resolve raw inputs once, before tool preparation or a full Slang check."""
     started = perf_counter()
     graph = catalog if isinstance(catalog, Graph) else catalog.resolve(project, lockfile=lockfile)
-    recipe = None if isinstance(project, Ref) else project
+    recipe = None if isinstance(project, (Ref, Package)) else project
     log.debug("RTL build context for %s: %s", graph.root_ref, dict(context))
     with section(log, "Resolve RTL components for %s", graph.root_ref):
         selections, macros = select_components(

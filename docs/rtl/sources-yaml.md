@@ -165,8 +165,9 @@ manifest root, `rtl/*.sv` matches files directly under `rtl`, and
 Use `add` globs that match an input path. Relative paths are based on the
 manifest directory.
 Absolute paths, including shared storage, and
-`${NAME}` substitutions are supported. A recipe's `source_variables_hook(root)` can return a dictionary of
-values that override environment variables for that component.
+`${NAME}` substitutions are supported. The [source variables hook](../api/recipes.md#rtlrecipe)
+can override environment variables for a single package. Working and editable
+packages use the recipe hook. Published packages use the consumer's reader hook.
 Declare `incdirs` on selected File Sets or their matching cases. By default
 these are the only include directories Vectra passes to the tool. To also
 search the whole tree of each selected RTL package, enable

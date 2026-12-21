@@ -29,6 +29,7 @@ class PackageInput:
     built_with: tuple[str, ...] = ()
     propagated: tuple[str, ...] = ()
     export_options: tuple[str, ...] = ()
+    attributes: Mapping[str, object] = field(default_factory=dict)
 
     def map_artifacts(self, *, generated: bool) -> None:
         """Map result roles to published filenames, keeping declared paths intact."""
@@ -64,7 +65,9 @@ class Publication:
         self, recipe_file: Path, record: PackageInput, dependencies: tuple[Ref, ...]
     ) -> None:
         self.recipe_file = recipe_file.resolve()
+        self.export_folder = self.recipe_file.parent
         self.ref = record.ref
+        self.attributes = record.attributes
         self.requirements = tuple(sorted(map(str, dependencies)))
         self.propagated = record.propagated
         self.built_with = record.built_with
@@ -74,6 +77,26 @@ class Publication:
             raise InvalidPackage(f"Git source path must be a repository directory: {self.source}")
         self.files = _bundled_files(record)
         self._file_stamps = {name: _file_stamp(path) for name, path in self.files.items()}
+
+    def write_recipe(self, directory: Path) -> Path:
+        """Stage a deterministic Conan recipe with only portable declarations."""
+        declarations: dict[str, object] = {
+            "name": self.ref.package_name,
+            "version": self.ref.version,
+        }
+        for key in ("options", "default_options", "package_type"):
+            if key in self.attributes:
+                declarations[key] = self.attributes[key]
+        try:
+            values = json.loads(json.dumps(declarations, allow_nan=False))
+        except (ValueError, TypeError) as error:
+            raise InvalidPackage(f"Expected literal Conan declarations for {self.ref}") from error
+        fields = "\n".join(f"    {key} = {value!r}" for key, value in values.items())
+        template = Path(__file__).with_name("binary.py").read_text(encoding="utf-8")
+        self.export_folder = directory.resolve()
+        path = self.export_folder / "conanfile.py"
+        path.write_text(template.replace("    # Package declarations", fields), encoding="utf-8")
+        return path
 
     def copy_files(self, directory: Path) -> None:
         directory = directory.resolve()
@@ -95,16 +118,9 @@ def _file_stamp(path: Path) -> tuple[int, int, int, int, int]:
 _PUBLICATION: ContextVar[Publication | None] = ContextVar("vectra_publication", default=None)
 
 
-def publication_for(recipe_folder: Path) -> Publication | None:
-    publication = _PUBLICATION.get()
-    if publication is not None and publication.recipe_file.parent == recipe_folder.resolve():
-        return publication
-    return None
-
-
 def require_publication(recipe_folder: Path) -> Publication:
-    publication = publication_for(recipe_folder)
-    if publication is None:
+    publication = _PUBLICATION.get()
+    if publication is None or publication.export_folder != recipe_folder.resolve():
         raise InvalidPackage("Use catalog.prepare(recipe).publish() to export a Vectra package")
     return publication
 

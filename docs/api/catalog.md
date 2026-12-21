@@ -20,16 +20,18 @@ a newer recipe revision appears between calls.
 
 ## Catalog
 
-`vectra.api.catalog.Catalog(home=None, *, remote=None, timeout=60)` uses
+`vectra.api.catalog.Catalog(home=None, *, remote=None, timeout=60, readers=())` uses
 the configured Conan client. Pass a path to isolate a Conan home or a
-remote name to select a registry. See [Conan profiles](../cli.md#selecting-conan-profiles).
+remote name to select a registry. Supply one default `Package` class per
+schema ID in `readers` for named lookups and graph traversal. Explicit
+typed inputs take precedence. See [Conan profiles](../cli.md#selecting-conan-profiles).
 
 | Call | Result |
 | --- | --- |
 | `read_recipe(path="conanfile.py")` | Loads a local `PackageRecipe` through Conan. Pass the file path. |
 | `prepare(recipe, *, expected=None, dev=False, **options)` | Returns an [Execution](runtime.md#execution) for a working recipe. Access tool inputs through `execution.context`. |
 | `context(ref)` | Resolves a published `Ref` and returns its [input context](runtime.md#context). |
-| `resolve(project, *, lockfile=None)` | Returns a reusable `Graph`. A working recipe uses its own lockfile. A reference accepts a consumer lockfile. |
+| `resolve(project, *, lockfile=None)` | Returns a reusable `Graph`. A working recipe uses its own lockfile. A reference or a typed package accepts a consumer lockfile. A typed package selects the root reader. |
 | `info(ref)` | Returns a metadata-only `Record`. A version-only reference selects the latest available revision. |
 | `get(ref)` | Fetches package files. Accepts a `Ref`, a recipe reference string or a full binary reference string. |
 | `get(ref, with_sources=True)` | Also obtains the declared Git checkout when available. With a binary reference, the installed package must match the exact pin. |
@@ -38,6 +40,7 @@ remote name to select a registry. See [Conan profiles](../cli.md#selecting-conan
 `"build"` or `"dev"` to select one group in declaration order for typed
 recipes. Published packages expose only runtime dependencies.
 
+`graph.reader(ref)` returns the selected Python class or generic `Package`.
 `ctx.graph` exposes the same resolution the tool uses. Call
 `graph.walk(roots, select=..., stop_at=...)` with root references to read
 metadata in dependency order, including the roots. These low-level predicates
@@ -68,7 +71,7 @@ A full binary reference includes the package ID and binary revision,
 Use `file_names` to inspect available artifacts before fetching the package.
 
 For a stage result, `conandata.yml` stores the schema ID and version, artifact roles,
-file names and flow-defined data. The installed flow supplies the Python class.
+file names and flow-defined data. The consumer supplies the Python class.
 When a tool requests the result, Vectra resolves the artifact paths and passes
 the record to that class. External files retain their declared absolute paths.
 

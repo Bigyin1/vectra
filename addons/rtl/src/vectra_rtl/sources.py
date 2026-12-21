@@ -17,6 +17,7 @@ _DEFAULT_CONTEXT = BuildContext()
 if TYPE_CHECKING:
     from vectra.api.catalog import Catalog, Graph
     from vectra.api.config import VectraConfig
+    from vectra.api.package import Package
     from vectra.api.recipes import PackageRecipe
 
 
@@ -51,7 +52,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
 
 def _prepared_sources(  # noqa: PLR0913 - Same options for local recipes and releases.
     catalog: Catalog | Graph,
-    project: PackageRecipe | Ref,
+    project: PackageRecipe | Package | Ref,
     top: str | None,
     target: str | None,
     *,

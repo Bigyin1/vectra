@@ -17,6 +17,41 @@ The [typed result](runtime.md#package) controls what a tool receives.
 
 Set `name` and `version` explicitly.
 
+## Working and published recipes
+
+Use the checked-in `conanfile.py` in the project's Python environment with
+Vectra and its flow installed. Native Conan commands can inspect the working
+graph and prepare dependencies. For example, from the project directory run
+
+```sh
+conan inspect .
+conan graph info .
+conan lock create . --lockfile-out=conan.lock
+conan install . --lockfile=conan.lock
+```
+
+`lock create` writes a lockfile and `install` can write environment scripts.
+Neither rewrites the recipe. Workspaces use the checked-in recipe as well.
+
+Use `Execution.publish()` to publish prepared artifacts. Vectra stages a
+temporary `conanfile.py` for `conan export-pkg`, reuses the project lock and
+keeps Git coordinates relative to the original checkout. The generated recipe
+preserves the name, version, declarative `options`, `default_options` and
+`package_type`. The pinned runtime graph, shared constraints, build history
+and artifact metadata travel in `conandata.yml`.
+
+With a registry configured, `conan install --requires=demo-cpu-pnr/1.0 --build=never`
+can consume a graph of these releases using Conan alone. A consumer using the
+Vectra API supplies its own [readers](runtime.md#consumer-defined-readers).
+Opening a checkout for development still needs its flow.
+
+The generated recipe describes prebuilt packages. Custom Conan behavior such
+as `configure()`, `requirements()`, `package_id()` and `package()` cannot be
+transferred to the standalone recipe. Publication rejects these overrides.
+Keep transformation logic in the flow. Changes confined to the working Python
+code may leave the exported recipe revision unchanged. Use a new version for
+changed artifacts if all exported metadata and binary options stay the same.
+
 ## Typed inputs
 
 Override `resolve_inputs()` on a flow recipe to return a sequence of
@@ -180,10 +215,13 @@ defaults to `"soft-ip"`. Use `"hard-macro"` or `"compiled-memory"` for a
 macro with one fixed design top.
 The RTL classification belongs to the add-on.
 
-Override
-`source_variables_hook(self, root)` to return a mapping of variable names
-to strings for that package's `sources.yaml`. The hook receives the manifest
-directory and its values take precedence over environment variables.
+For a working recipe or editable package, override
+`source_variables_hook(self, root)` to return variable names and string values
+for that package's `sources.yaml`. The hook receives the manifest directory.
+For a release, a consumer can define `source_variables_hook(root)` as a static
+method on its selected reader and register it with `Catalog(readers=(MyModels,))`.
+Hook values take precedence over environment variables. Publication never
+copies the producer's hook or calls it to expand manifest variables.
 See [RTL inputs](rtl.md) and [source paths](../rtl/sources-yaml.md#paths-and-include-directories).
 
 ## Migrating a flow

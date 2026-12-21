@@ -229,14 +229,14 @@ def test_recipe_declares_requires_and_conandata_tracks_scm(
     data = yaml.safe_load((recipe.directory / "conandata.yml").read_text())
     assert data["vectra"] == {"payload": None}
     assert not (recipe.directory / "record.json").exists()
-    assert set(data) == {"scm", "ref", "requires", "vectra"}
+    assert set(data) == {"scm", "requires", "vectra"}
     native = catalog._client.inspect_recipe(recipe.directory / "conanfile.py")
     assert declared_requirements(native) == (str(dependency.ref),)
     assert data["scm"]["commit"] == _commit(checkout)
     assert recipe.has_source
     assert Graph(catalog, parent.ref).dependencies() == (dependency,)
     assert data["requires"] == [str(dependency.ref)]
-    assert (recipe.directory / "conanfile.py").read_bytes() == FIXTURE_RECIPE.read_bytes()
+    assert "tests." not in (recipe.directory / "conanfile.py").read_text()
     assert catalog.get(parent.ref, with_sources=True).source is not None
 
 

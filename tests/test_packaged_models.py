@@ -406,7 +406,17 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
     assert published.file_names == ("rtl/sources.yaml",)
     assert not published.has_source
 
-    reader = Catalog(conan_server.configure(tmp_path / "reader"))
+    class LocalModels(RtlPackage):
+        schema_id = "vectra.rtl"
+
+        @staticmethod
+        def source_variables_hook(root: Path) -> dict[str, str]:
+            import os
+
+            assert root.name == "rtl"
+            return {"VECTRA_TEST_EDA_HOME": os.environ["VECTRA_TEST_DC_HOME"]}
+
+    reader = Catalog(conan_server.configure(tmp_path / "reader"), readers=(LocalModels,))
     root = tmp_path / "consumer"
     path = write_rtl_recipe(root, Ref("demo.soc/1.0"), '    requires = ("demo.designware/1.0",)\n')
     write_files(
@@ -471,7 +481,7 @@ class Models(RtlRecipe):
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(CustomModels, "schema_version", "3.0")
         with pytest.raises(InvalidPackage, match=r"CustomModels supports 3\.x"):
-            source_list(catalog, package.ref)
+            models.sources(catalog)
 
 
 @pytest.mark.conan_remote

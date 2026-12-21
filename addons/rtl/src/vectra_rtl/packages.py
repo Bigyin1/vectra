@@ -61,7 +61,7 @@ class RtlPackage(Package):
         """Resolve this release's source list, optionally using the consumer's lockfile."""
         return _prepared_sources(
             catalog,
-            self.ref,
+            self,
             module,
             target,
             context=context,

@@ -89,16 +89,29 @@ print(model.lef, model.liberty)
 ```
 
 With `Input("demo-cpu-pnr/1.0", PhysicalModel, "dev")`, name lookup and
-`topological()` also use this reader for the direct input. Transitive inputs
-and native `requires` default to their producing recipe's result class.
+`topological()` also use this reader for the direct input. For transitive inputs
+and native `requires`, register default readers on the consumer's catalog.
+
+```python
+from vectra.api.catalog import Catalog
+from vectra_rtl import RtlPackage
+
+catalog = Catalog(readers=(RtlPackage, PhysicalModel))
+```
+
+The catalog maps each `schema_id` to one default class. Unknown formats
+use generic `Package` for named lookups and traversal. Choose a reader
+with a `GitSources` field to materialize Git checkouts.
+
 `one()` and `all()` always construct the requested class. A matching ID
 with an incompatible major raises `InvalidPackage` before fetching files.
 `one()` requires a name if several inputs share a format.
 
 Readers share downloaded files. The archive still contains all published
-artifacts, and a reader can access raw files through `files`. Conan must
-still be able to load the recipe and its imports. Publication validates the
-producer's full result class, including when a reader uses the same ID.
+artifacts, and a reader can access raw files through `files`. The
+[generated recipe](recipes.md#working-and-published-recipes) can be installed
+without the producer's Python flow. Publication validates the producer's full
+result class, including when a reader uses the same ID.
 
 ## Select inputs before downloading files
 
@@ -116,7 +129,7 @@ for package in layouts:
 ```
 
 Combine `select`, `stop_at` and `metadata_only` freely. Predicates receive the
-recipe's result class initialized with metadata. Use `ref`, `payload`,
+selected reader initialized with metadata. Use `ref`, `payload`,
 `file_names`, `has_source`, `has_output()` or declared metadata fields.
 A flow can also use `isinstance(package, LayoutMixin)` to select several
 classes sharing a mixin. Read file paths and Git sources only from a
