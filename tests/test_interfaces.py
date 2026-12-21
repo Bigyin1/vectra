@@ -9,9 +9,9 @@ from tests.helpers import locked_recipe
 from tests.operation_trace import trace_operations
 from vectra._internal.packages.recipe import StoredRecipe
 from vectra.api.catalog import Catalog
-from vectra.api.errors import InvalidPackage
+from vectra.api.errors import CatalogError, InvalidPackage
 from vectra.api.recipes import Input
-from vectra.api.runtime import Artifact, GitSources, Interface, Metadata, Package
+from vectra.api.runtime import Artifact, GitSources, Interface, Metadata, Package, Result
 from vectra.testing import LocalServer
 
 
@@ -115,6 +115,45 @@ def test_contract_declarations(tmp_path: Path) -> None:
         type("Old", (Package,), {"schema_id": "obsolete"})
     with pytest.raises(InvalidPackage, match="inherit_pins"):
         Input("cells/1.0", Timing, "runtime", inherit_pins=True)
+
+
+def test_shared_artifact_requires_consistent_storage() -> None:
+    class ExternalLayout(Interface):
+        id = "test.external"
+        version = "1.0"
+        abstract = Artifact("shared", external=True)
+
+    with pytest.raises(InvalidPackage, match="Conflicting storage for artifact 'shared'"):
+
+        class Broken(Interface):
+            layout = ExternalLayout.bind()
+            timing = Timing.bind()
+
+
+@pytest.mark.conan_remote
+def test_unknown_metadata_binding_cannot_disappear(catalog: Catalog, tmp_path: Path) -> None:
+    recipe = tmp_path / "conanfile.py"
+    recipe.write_text("""from tests.test_interfaces import Chip
+from vectra.api.recipes import PackageRecipe
+
+class Recipe(PackageRecipe):
+    name = "cells"
+    version = "1.0"
+    result = Chip
+    artifacts = {"shared": "cells.dat"}
+    payload = {"timing": {"corner": "ss", "extra": 1}, "layout": {"corner": 3}}
+""")
+    artifact = tmp_path / "cells.dat"
+    artifact.write_text("shared")
+    execution = catalog.prepare(locked_recipe(catalog, recipe))
+    with pytest.raises(InvalidPackage, match=r"Unknown bindings on Chip.*timming"):
+        execution.publish(Result({"shared": artifact}, {"timming": {"corner": "ss"}}))
+    published = execution.publish()
+    assert published.interfaces[Timing.id].metadata["extra"] == 1
+
+    recipe.write_text(recipe.read_text().replace('"timing"', '"timming"'))
+    with pytest.raises(CatalogError, match=r"Unknown bindings on Chip.*timming"):
+        catalog.read_recipe(recipe)
 
 
 def test_composition_reads_published_interfaces_without_producer_classes(tmp_path: Path) -> None:

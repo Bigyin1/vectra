@@ -135,6 +135,7 @@ class PackageRecipe(ConanHooks):
         return data
 
     def _interface_data(self, files: Mapping[str, Path], payload: JSON) -> dict[str, InterfaceData]:
+        self.result._check_bindings(payload)
         result = {}
         for name, contract in self.result._contracts.items():
             data = self._interface_metadata(name, payload)

@@ -65,13 +65,13 @@ class SimulationContext(StubContext):
     def validate_inputs(self) -> None:
         layout = self.build_inputs.one(PnRResult)
         self.require_own_stage(layout)
-        if not layout.has_output(ATPG_SIMULATION_DATA):
+        if not layout.design.has_output(ATPG_SIMULATION_DATA):
             raise InvalidPackage(
                 f"{layout.ref} lacks ATPG simulation data. Use a PnR release with Scan Tcl"
             )
 
     def atpg_data(self) -> Path:
-        return self.build_inputs.one(PnRResult).file(ATPG_SIMULATION_DATA)
+        return self.build_inputs.one(PnRResult).design.file(ATPG_SIMULATION_DATA)
 
 
 def simulate_vectors(ctx: SimulationContext, directory: Path) -> Result:

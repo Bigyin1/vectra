@@ -9,7 +9,7 @@ from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
 from vectra._internal.packages.metadata import InterfaceData
 from vectra.api.catalog import Catalog
-from vectra.api.records import Ref
+from vectra.api.records import Record, Ref
 from vectra.testing import LocalServer
 
 
@@ -46,3 +46,20 @@ def test_physical_queries_filter_before_fetching(conan_server: LocalServer, tmp_
     assert [item.ref for item in physical.layouts(inputs)] == [parent]
     assert [item.ref for item in physical.layouts(inputs, transitive=True)] == [leaf, parent]
     assert [item.ref for item in physical.libraries(inputs, transitive=True)] == [leaf, parent]
+
+
+def test_unrelated_artifact_cannot_supply_atpg_data() -> None:
+    role = physical.ATPG_SIMULATION_DATA
+    record = Record(
+        Ref("cpu--pnr/1.0"),
+        file_names=("other.json",),
+        interfaces={
+            physical.RoutedDesign.id: InterfaceData(version="2.1"),
+            physical.PhysicalLayout.id: InterfaceData(version="1.0"),
+            physical.TimingModels.id: InterfaceData(version="1.0"),
+            "other": InterfaceData(version="1.0", artifacts={role: "other.json"}),
+        },
+    )
+    result = physical.PnRResult(record)
+    assert result.has_output(role)
+    assert result.atpg_simulation_data is None

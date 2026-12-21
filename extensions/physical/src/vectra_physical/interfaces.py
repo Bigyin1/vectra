@@ -70,4 +70,5 @@ class PnRResult(PhysicalData):
     @property
     def atpg_simulation_data(self) -> Path | None:
         role = ATPG_SIMULATION_DATA
-        return self.file(role) if self.has_output(role) else None
+        design = self.design
+        return design.file(role) if design.has_output(role) else None

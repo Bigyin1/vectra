@@ -166,10 +166,23 @@ class Package:
         return value
 
     @classmethod
+    def _check_bindings(cls, values: object) -> None:
+        if not cls._contracts or "" in cls._contracts or values is None:
+            return
+        if not isinstance(values, Mapping):
+            raise InvalidPackage(f"Expected metadata for {cls.__name__}")
+        if unknown := values.keys() - cls._contracts.keys():
+            raise InvalidPackage(
+                f"Unknown bindings on {cls.__name__}: {sorted(unknown)}. "
+                f"Expected: {sorted(cls._contracts)}"
+            )
+
+    @classmethod
     def _validate_outputs(
         cls, owner: str, outputs: Mapping[str, Path], metadata: JSON, external: frozenset[str]
     ) -> None:
         """Apply the same artifact contract to local and published runs."""
+        cls._check_bindings(metadata)
         missing = {a.role for a in cls._artifacts.values()} - outputs.keys()
         if missing:
             names = ", ".join(sorted(missing))
@@ -357,12 +370,8 @@ class Interface(Package):
             # Optional Git checkouts belong only to the interface that reads them.
             if any(reader._source_policy == "required" for reader in bindings.values()):
                 cls._source_policy = "required"
-            cls._artifacts = {
-                art.role: art for reader in bindings.values() for art in reader._artifacts.values()
-            }
-            cls._external_roles = frozenset().union(
-                *(reader._external_roles for reader in bindings.values())
-            )
+            cls._artifacts = cls._shared_artifacts()
+            cls._external_roles = frozenset(a.role for a in cls._artifacts.values() if a.external)
             return
 
         # An empty binding name keeps a standalone contract's metadata at the root.
@@ -372,6 +381,17 @@ class Interface(Package):
         cls._external_roles = frozenset(a.role for a in cls._artifacts.values() if a.external)
         if len({a.role for a in cls._artifacts.values()}) != len(cls._artifacts):
             raise InvalidPackage(f"Conflicting package fields on {cls.__name__}")
+
+    @classmethod
+    def _shared_artifacts(cls) -> dict[str, Artifact]:
+        artifacts: dict[str, Artifact] = {}
+        for reader in cls._contracts.values():
+            for item in reader._artifacts.values():
+                if artifacts.setdefault(item.role, item).external != item.external:
+                    raise InvalidPackage(
+                        f"Conflicting storage for artifact {item.role!r} on {cls.__name__}"
+                    )
+        return artifacts
 
     @classmethod
     def _declarations(cls) -> dict[str, Any]:
@@ -400,8 +420,7 @@ class Interface(Package):
 
     @classmethod
     def _create_composite(cls, values: Mapping[str, object]) -> Result:
-        if unknown := values.keys() - cls._contracts.keys():
-            raise InvalidPackage(f"Unknown bindings on {cls.__name__}: {sorted(unknown)}")
+        cls._check_bindings(values)
         outputs: dict[str, Path] = {}
         metadata: dict[str, JSON] = {}
         for name, reader in cls._contracts.items():

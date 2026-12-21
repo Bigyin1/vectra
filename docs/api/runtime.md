@@ -142,7 +142,13 @@ result = PhysicalData.create(
 With `result = PhysicalData` the recipe publishes two entries under
 `vectra.interfaces` in `conandata.yml`. Each has its own version, artifact
 roles, metadata and generated schema for declared metadata fields. Shared
-file roles must refer to the same output.
+file roles must refer to the same output and agree on external storage.
+Check optional artifacts on their bound interface, such as `chip.layout.has_output(role)`.
+A package-wide lookup can also match another interface or a published filename.
+
+For a composition, the top-level keys of recipe `payload` and `Result.metadata`
+must match binding names. Vectra rejects unknown names before publication.
+Each individual interface can still carry extra metadata fields.
 
 The composition and its binding names are local Python declarations.
 Consumers can choose different names or require a subset of the interfaces.
