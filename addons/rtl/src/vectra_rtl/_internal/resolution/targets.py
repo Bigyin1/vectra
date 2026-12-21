@@ -204,11 +204,5 @@ def rtl_dependencies(
 
 def _rtl_children(graph: Graph, ref: Ref) -> tuple[Record, ...]:
     return tuple(
-        child
-        for child in graph.dependencies(ref)
-        if has_rtl_inputs(child)
-        and (
-            ref != graph.root_ref
-            or child.ref.package_name not in graph.dev_inputs | graph.build_inputs
-        )
+        child for child in graph.dependencies(ref, scope="runtime") if has_rtl_inputs(child)
     )

@@ -57,17 +57,13 @@ Preparing a typed recipe checks the exact result class and schema of each
 active input before invoking the flow's validation hook. See the
 [Stub Flow declarations](../../examples/stub-flow/src/vectra_stub_flow/inputs.py).
 
-## String requirements
+## Runtime-only recipes
 
-Use either typed inputs or string declarations on one recipe.
-Use `upstream` for direct results
-from earlier stages and `requires` for other packages. Each accepts one
-reference or a tuple. A package named in `upstream` cannot also occur in
-`requires` or `dev_requires`. Declare optional `dev_requires` as a tuple.
-Use exact `name/version` references, optionally with `#revision`.
-Vectra reads host packages published with Vectra metadata.
-Conan locks both groups together. Publication preserves their roles and
-pins each direct revision. Development inputs stay local.
+For a project with only runtime dependencies, use Conan `requires` with
+one reference or a tuple. Each entry must be an exact `name/version`,
+optionally with `#revision`. Publication pins the resolved revisions.
+To declare build or development inputs, move all references into
+`resolve_inputs()`.
 
 ```python
 from vectra.api.recipes import PackageRecipe
@@ -84,9 +80,7 @@ class Vectors(PackageRecipe):
     version = "1.0"
     result = VectorFiles
     artifacts = {"smoke.hex": "vectors/smoke.hex"}
-    upstream = "controller/1.0"
     requires = ("vector-templates/1.0",)
-    dev_requires = ("controller-pnr/1.0",)
 ```
 
 The flow can set three attributes on its base recipe. Projects inherit them

@@ -45,26 +45,6 @@ class RtlPackage(Package):
         """The RTL configuration declared in the manifest, if present."""
         return self._metadata
 
-    def dependencies(
-        self,
-        catalog: Catalog,
-        *,
-        kind: str,
-        lockfile: Path | None = None,
-    ) -> tuple[Record, ...]:
-        """Get direct component requirements of this release that match a kind.
-
-        Use a downstream stage's lockfile to keep resolution consistent with its
-        upstream inputs. Only the matching packages' files are retrieved.
-        """
-        from ._internal.metadata import check_rtl_schema, rtl_kind_of
-
-        graph = catalog.resolve(self.ref, lockfile=lockfile)
-        selected = [record for record in graph.dependencies() if rtl_kind_of(record) == kind]
-        for record in selected:
-            check_rtl_schema(graph, record)
-        return tuple(graph.artifact(record.ref) for record in selected)
-
     def sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
         self,
         catalog: Catalog,

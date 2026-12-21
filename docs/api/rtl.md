@@ -96,8 +96,10 @@ See [compilation rules](../rtl/compilation.md) and [model handling](../rtl/varia
 
 - `sources(catalog, module=None, *, target=None, context=BuildContext(), exclude_macros=False, lockfile=None, config=None)`
   prepares this release's source list. Use `lockfile` to apply a consumer's lock.
-- `dependencies(catalog, *, kind, lockfile=None)` retrieves direct dependencies
-  matching a [string RTL kind](recipes.md#rtlrecipe) and returns a tuple of records.
+
+Read direct dependencies through `ctx.dependencies`. For a published design,
+`catalog.context(design.ref).dependencies.one(TechnologyLibrary)` selects the
+technology library by its flow-defined result type.
 
 ## sort_packages
 

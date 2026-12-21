@@ -33,8 +33,7 @@ that same object. It exposes `ref`, `options` (resolved Conan options),
 subclass through `context_type`.
 
 Use `ctx.dependencies` for runtime inputs, `ctx.build_inputs` for build inputs
-and `ctx.dev_inputs` for enabled development inputs. String declarations
-keep `upstream` in `ctx.upstream`. Each group supports the queries below.
+and `ctx.dev_inputs` for enabled development inputs. Each group supports the queries below.
 Iteration yields direct package names in the selected group. Reading a
 package materializes and caches its contents.
 
@@ -45,12 +44,10 @@ package materializes and caches its contents.
 | `deps.one(NetlistPackage, name="demo-cpu-synth")` | Require both the name and the exact result class |
 | `deps.all(NetlistPackage)` | All direct matches, possibly an empty tuple |
 | `deps.topological()` | This group's direct inputs and their transitive dependencies, producers first |
-| `ctx.is_ancestor(a, b)` | Whether `b` depends on `a` in the current Conan graph |
 | `ctx.built_from(scan, netlist)` | Whether the published scan result records this netlist as a build input, directly or transitively |
 
 Set `deps` to any group. A shared transitive dependency can appear
-in multiple topological traversals. `ctx.is_ancestor` accepts packages or
-references and checks the whole graph. For low-level graph inspection
+in multiple topological traversals. For low-level graph inspection
 outside a tool, see [Catalog.resolve](catalog.md#catalog).
 
 Type queries match the recipe's exact `result` class. The default is `Package`.

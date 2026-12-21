@@ -30,7 +30,7 @@ For RTL, see [`init`](rtl/README.md#create-and-check-a-project) and
 [`slang`](rtl/slang.md).
 
 Use `lock --dev` to extend an existing lock with the working recipe's
-development inputs (`dev` scope or `dev_requires`). Combine it with `--update` to resolve afresh. `tree --dev`
+development inputs (`dev` scope). Combine it with `--update` to resolve afresh. `tree --dev`
 shows the extended graph. A normal `lock` regenerates only the regular
 graph. Publication excludes development edges even when the lock
 contains their revisions.

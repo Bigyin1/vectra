@@ -7,7 +7,7 @@ Conan itself currently ships without typing metadata.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from typing import TYPE_CHECKING, Protocol, TypedDict, cast
+from typing import TYPE_CHECKING, Literal, Protocol, TypedDict, cast
 
 if TYPE_CHECKING:
     from conan.api.model import ListPattern, PkgReference  # type: ignore[import-untyped]
@@ -186,23 +186,17 @@ class NativeAPI(Protocol):
     def home_folder(self) -> str: ...
 
 
+InputScope = Literal["runtime", "build", "dev"]
+
+
 def declared_requirements(recipe: NativePackage) -> tuple[str, ...]:
     if recipe.conan_data and "requires" in recipe.conan_data:
         return tuple(cast(Iterable[str], recipe.conan_data["requires"]))
-    return class_requirements(type(recipe))
-
-
-def requirement_list(value: str | Iterable[str] | None) -> tuple[str, ...]:
-    return (value,) if isinstance(value, str) else tuple(value or ())
-
-
-def class_requirements(cls: type) -> tuple[str, ...]:
-    if inputs := getattr(cls, "_inputs", ()):
-        return tuple(item.ref for item in inputs if item.scope != "dev")
+    if inputs := getattr(recipe, "_inputs", None):
+        return tuple(item.ref for item in inputs.values() if item.scope != "dev")
     # Conan replaces instance.requires during resolution. The class retains the declaration.
-    return requirement_list(getattr(cls, "requires", None)) + requirement_list(
-        getattr(cls, "upstream", None)
-    )
+    value = getattr(type(recipe), "requires", None)
+    return (value,) if isinstance(value, str) else tuple(value or ())
 
 
 def resolved_options(package: NativePackage) -> dict[str, str]:

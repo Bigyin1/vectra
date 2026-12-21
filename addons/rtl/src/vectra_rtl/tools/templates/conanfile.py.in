@@ -11,6 +11,3 @@ class Recipe(RtlRecipe):
     #     "stdlib/1.0",
     #     "sram-256x32/2.0",
     # )
-
-    # Extra inputs for local tools. Run lock --dev to include them.
-    # dev_requires = ("cpu-pnr/1.0",)

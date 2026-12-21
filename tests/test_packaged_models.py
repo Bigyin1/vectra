@@ -264,8 +264,7 @@ def test_design_pins_its_technology_library_from_its_lockfile(
 
     design = catalog.prepare(recipe).publish()
 
-    rtl = RtlPackage(design)
-    assert tuple(record.ref for record in rtl.dependencies(catalog, kind="models")) == (original,)
+    assert catalog.context(design.ref).dependencies.one(Technology).ref == original
     with pytest.raises(Conflict):
         Graph(
             catalog,
@@ -275,7 +274,7 @@ def test_design_pins_its_technology_library_from_its_lockfile(
 
 
 @pytest.mark.conan_remote
-def test_component_dependencies_download_only_matching_packages(
+def test_named_dependency_downloads_only_the_requested_package(
     conan_server: LocalServer, tmp_path: Path
 ) -> None:
     env = Sandbox(conan_server, tmp_path / "selective-dependencies", namespace="demo")
@@ -293,7 +292,7 @@ def test_component_dependencies_download_only_matching_packages(
     reader = env.new_catalog()
 
     with trace_operations() as trace:
-        (selected,) = RtlPackage(soc).dependencies(reader, kind="models")
+        selected = reader.context(soc.ref).dependencies[_TECH.package_name]
 
     assert selected.ref == technology.ref
     assert selected.files["technology.lef"].read_text() == "library"

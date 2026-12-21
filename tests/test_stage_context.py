@@ -84,13 +84,16 @@ class Copy(Owner):
     default_options = {"color": True}
 """
 _CHECK = """from tests.test_stage_context import Document
-from vectra.api.recipes import PackageRecipe
+from vectra.api.recipes import Input, PackageRecipe
 
 class Check(PackageRecipe):
     name = "book-check"
     version = "1.0"
     result = Document
-    upstream = "book-copy/1.0"
+
+    @classmethod
+    def resolve_inputs(cls):
+        yield Input("book-copy/1.0", Document, "build")
 """
 
 
@@ -192,7 +195,7 @@ def test_workspace_chain(catalog: Catalog, tmp_path: Path, monkeypatch: pytest.M
     execution = catalog.prepare(catalog.read_recipe(check), expected=Context)
     ctx = execution.context
     assert ctx.ref == Ref("book-check/1.0")
-    assert ctx.upstream.one(Document).file("text").read_text() == "second"
+    assert ctx.build_inputs.one(Document).file("text").read_text() == "second"
     assert not ctx.dependencies
     with pytest.raises(InvalidPackage, match="without recipe revisions"):
         execution.publish(Result({"text": check}, {"pages": 1}))

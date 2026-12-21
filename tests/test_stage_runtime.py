@@ -137,9 +137,6 @@ def _check_stage_inputs(
         inputs.one(IdentityPackage)
     with pytest.raises(InvalidPackage, match="exactly one Report"):
         inputs.one(Report)
-    assert ctx.is_ancestor(Ref("base/1.0"), private.ref)
-    assert not ctx.is_ancestor(private.ref, private.ref)
-    assert not ctx.is_ancestor(release.ref, private.ref)
 
 
 def _publish_tools(env: Sandbox, tmp_path: Path) -> Record:
@@ -163,56 +160,6 @@ class Recipe(Document):
     requires = ("base/1.0",)
 """)
     return env.catalog.prepare(locked_recipe(env.catalog, tools)).publish()
-
-
-@pytest.mark.conan_remote
-def test_upstream_and_other_inputs_share_one_graph(
-    conan_server: LocalServer, tmp_path: Path
-) -> None:
-    env = Sandbox(conan_server, tmp_path / "registry")
-    tools = _publish_tools(env, tmp_path)
-    base = env.catalog.info(Ref("base/1.0"))
-    path = tmp_path / "conanfile.py"
-    path.write_text(f"""from tests.test_stage_runtime import Document
-
-class Project(Document):
-    name = "manual"
-    version = "1.0"
-    upstream = "{tools.ref}"
-    requires = "base/1.0"
-""")
-    recipe = locked_recipe(env.catalog, path)
-    execution = env.catalog.prepare(recipe)
-    ctx = execution.context
-    with trace_operations() as trace:
-        assert set(ctx.upstream) == {"tools"}
-        assert set(ctx.dependencies) == {"base"}
-        assert ctx.upstream.one(IdentityPackage).ref == tools.ref
-        assert ctx.dependencies.one(IdentityPackage).ref == base.ref
-        assert ctx.upstream.all(IdentityPackage) == (ctx.upstream["tools"],)
-        with pytest.raises(InvalidPackage, match=r"ctx\.upstream"):
-            ctx.upstream.one(IdentityPackage, name="base")
-        assert [p.ref for p in ctx.upstream.topological()] == [base.ref, tools.ref]
-        assert [p.ref for p in ctx.dependencies.topological()] == [base.ref]
-        assert ctx.is_ancestor(base.ref, tools.ref)
-        published = execution.publish()
-    assert sum(cmd[:2] == ("graph", "info") for cmd in trace.commands) == 1
-    stored = env.new_catalog().context(published.ref)
-    assert stored.upstream.one(IdentityPackage).ref == tools.ref
-    assert stored.dependencies.one(IdentityPackage).ref == base.ref
-
-
-@pytest.mark.parametrize(
-    "declarations",
-    [
-        {"upstream": "netlist/1.0", "requires": "netlist/2.0"},
-        {"upstream": "netlist/1.0", "dev_requires": ("netlist/1.0",)},
-        {"upstream": ("netlist/1.0", "netlist/2.0")},
-    ],
-)
-def test_upstream_package_has_one_role(declarations: dict[str, object]) -> None:
-    with pytest.raises(InvalidPackage, match="upstream package 'netlist'"):
-        type("Layout", (PackageRecipe,), declarations)
 
 
 def _check_changed_lock(env: Sandbox, recipe: PackageRecipe) -> None:
@@ -483,25 +430,32 @@ def test_development_inputs_are_local_and_extend_the_lock(catalog: Catalog, tmp_
         root = tmp_path / name
         root.mkdir(exist_ok=True)
         path = root / "conanfile.py"
-        path.write_text(f"""from vectra.api.recipes import PackageRecipe
+        path.write_text(f"""from vectra.api.recipes import Input, PackageRecipe
+from vectra.api.runtime import Package
 class Resource(PackageRecipe):
     name = "{name}"
     version = "{version}"
     payload = {generation}
-    dev_requires = ("never-propagated/1.0",)
+
+    @classmethod
+    def resolve_inputs(cls):
+        yield Input("never-propagated/1.0", Package, "dev")
 """)
         return catalog.prepare(locked_recipe(catalog, path)).publish()
 
     original = resource("blocks", "1.2")
     previous = resource("draft", "1.0")
     path = tmp_path / "conanfile.py"
-    path.write_text("""from vectra.api.recipes import PackageRecipe
+    path.write_text("""from vectra.api.recipes import Input, PackageRecipe
+from vectra.api.runtime import Package
 class Consumer(PackageRecipe):
     name = "manual"
     version = "2.0"
-    requires = ("blocks/1.2",)
-    upstream = ("draft/1.0",)
-    dev_requires = ("drawings/3.0",)
+    @classmethod
+    def resolve_inputs(cls):
+        yield Input("blocks/1.2", Package, "runtime")
+        yield Input("draft/1.0", Package, "build")
+        yield Input("drawings/3.0", Package, "dev")
 """)
     recipe = locked_recipe(catalog, path)
     assert set(catalog.prepare(recipe).context.dependencies) == {"blocks"}
@@ -514,12 +468,11 @@ class Consumer(PackageRecipe):
     with trace_operations() as trace:
         execution = catalog.prepare(recipe, dev=True)
         dev = execution.context
-        assert dev.upstream["draft"].ref == previous.ref
+        assert dev.build_inputs["draft"].ref == previous.ref
         assert set(dev.dependencies) == {"blocks"}
         assert set(dev.dev_inputs) == {"drawings"}
         assert dev.dependencies["blocks"].ref == original.ref
         assert dev.dev_inputs["drawings"].ref == diagrams.ref
-        assert dev.is_ancestor(original.ref, dev.ref)
         assert dev.dependencies["blocks"] is dev.dependencies["blocks"]
     assert sum(cmd[:2] == ("graph", "info") for cmd in trace.commands) == 1
     with pytest.raises(InvalidPackage, match="development context"):
@@ -527,7 +480,8 @@ class Consumer(PackageRecipe):
     assert catalog.prepare(recipe).publish().ref == release.ref
     published = catalog.context(release.ref)
     assert set(published.dependencies) == {"blocks"}
-    assert published.upstream["draft"].ref == previous.ref
+    assert published.built_from(release.ref, previous.ref)
+    assert not published.build_inputs and not published.dev_inputs
     assert published.dependencies["blocks"].ref == original.ref
 
 
@@ -561,7 +515,12 @@ class Recipe(PackageRecipe):
         assert tuple(ctx.dependencies) == ("base",)
         assert tuple(ctx.build_inputs) == ("tools",)
         assert trace.installs == 0
+        assert ctx.build_inputs.one(IdentityPackage).ref == tools.ref
+        assert ctx.build_inputs.all(IdentityPackage) == (ctx.build_inputs["tools"],)
+        with pytest.raises(InvalidPackage, match="Direct build inputs"):
+            ctx.build_inputs.one(IdentityPackage, name="base")
         assert [p.ref.package_name for p in ctx.build_inputs.topological()] == ["base", "tools"]
+        assert ctx.dependencies.topological() == (ctx.dependencies.one(IdentityPackage),)
         assert sum(cmd[:2] == ("graph", "info") for cmd in trace.commands) == 1
     release = run.publish()
     reader = Catalog(conan_server.configure(tmp_path / "consumer"))
@@ -652,3 +611,9 @@ def test_typed_inputs_reject_ambiguous_names_and_mixed_declarations() -> None:
             (PackageRecipe,),
             {"resolve_inputs": classmethod(lambda _cls: (first,)), "requires": "other/1.0"},
         )
+
+
+@pytest.mark.parametrize("field", ["upstream", "dev_requires"])
+def test_removed_fields_cannot_silently_drop_dependencies(field: str) -> None:
+    with pytest.raises(InvalidPackage, match="resolve_inputs"):
+        type("Bad", (PackageRecipe,), {field: ("missing/1.0",)})

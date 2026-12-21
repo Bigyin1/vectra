@@ -13,7 +13,7 @@ from ...api.errors import Conflict, InvalidPackage
 from ...api.records import Record, Ref
 from ..conan import lockfile as locks
 from ..conan.graph import ResolvedConanGraph
-from ..conan.types import NativePackage, resolved_options
+from ..conan.types import InputScope, NativePackage, resolved_options
 from .recipe import StoredRecipe
 
 if TYPE_CHECKING:
@@ -42,9 +42,6 @@ def _graph_recipes(graph: ResolvedConanGraph) -> dict[str, StoredRecipe]:
 class Graph:
     """One Conan resolution and the artifacts fetched from it."""
 
-    build_inputs: frozenset[str] = frozenset()
-    dev_inputs: frozenset[str] = frozenset()
-
     def __init__(
         self,
         catalog: Catalog,
@@ -72,8 +69,6 @@ class Graph:
             lockfile=lockfile,
             working=recipe_file is not None,
         )
-        if recipe_file is not None:
-            self._set_inputs(graph.root.conanfile, dev=dev)
 
         if log.isEnabledFor(logging.INFO):
             dependencies = [recipe for recipe in self._recipes.values() if recipe.record.ref != ref]
@@ -85,17 +80,6 @@ class Graph:
                 workspace,
                 len(dependencies) - workspace,
             )
-
-    def _set_inputs(self, consumer: NativePackage, *, dev: bool) -> None:
-        inputs = getattr(consumer, "_inputs", ())
-        self.build_inputs = frozenset(
-            Ref(item.ref).package_name for item in inputs if item.scope == "build"
-        )
-        if dev:
-            declared = getattr(consumer, "dev_requires", ()) or tuple(
-                item.ref for item in inputs if item.scope == "dev"
-            )
-            self.dev_inputs = frozenset(Ref(value).package_name for value in declared)
 
     def _initialize(
         self,
@@ -136,8 +120,6 @@ class Graph:
         visible.add(root._logical)
         view = copy(self)
         view.root_ref = root
-        view.build_inputs = frozenset()
-        view.dev_inputs = frozenset()
         view._working = False
         view._recipes = {key: recipe for key, recipe in self._recipes.items() if key in visible}
         return view
@@ -193,16 +175,23 @@ class Graph:
             return record.source.resolve()
         return self._recipe(record.ref).repository.recipe_directory(record.source)
 
-    @property
-    def _upstream_names(self) -> frozenset[str]:
-        """Direct stage inputs of this root, recorded when the recipe was exported."""
-        data = self.loaded_recipe(self.root_ref).conan_data or {}
-        return frozenset(cast(Iterable[str], data.get("upstream", ())))
-
-    def dependencies(self, ref: Ref | None = None) -> tuple[Record, ...]:
+    def dependencies(
+        self, ref: Ref | None = None, *, scope: InputScope | None = None
+    ) -> tuple[Record, ...]:
+        """Get direct inputs. Scoped queries preserve the flow's declaration order."""
         package = self.loaded_recipe(self.root_ref if ref is None else ref)
-        refs = (Ref(item.ref.repr_notime()) for item in package.dependencies.direct_host.values())
-        return tuple(self.info(key) for key in sorted(refs))
+        selected = {
+            item.ref.name: Ref(item.ref.repr_notime())
+            for item in package.dependencies.direct_host.values()
+        }
+        inputs = getattr(package, "_inputs", {})
+        if scope is None or (scope == "runtime" and not inputs):
+            return tuple(self.info(key) for key in sorted(selected.values()))
+        return tuple(
+            self.info(selected[name])
+            for name, item in inputs.items()
+            if item.scope == scope and name in selected
+        )
 
     def walk(
         self,

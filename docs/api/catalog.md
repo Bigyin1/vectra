@@ -33,6 +33,11 @@ remote name to select a registry. See [Conan profiles](../cli.md#selecting-conan
 | `info(ref)` | Returns a metadata-only `Record`. A version-only reference selects the latest available revision. |
 | `get(ref)` | Fetches package files. Accepts a `Ref`, a recipe reference string or a full binary reference string. |
 | `get(ref, with_sources=True)` | Also obtains the declared Git checkout when available. With a binary reference, the installed package must match the exact pin. |
+
+`graph.dependencies()` lists all direct inputs. Pass `scope="runtime"`,
+`"build"` or `"dev"` to select one group in declaration order for typed
+recipes. Published packages expose only runtime dependencies.
+
 ## Ref
 
 `vectra.api.records.Ref("controller/1.0#abc123")` names a recipe. Omit

@@ -153,7 +153,10 @@ def test_hard_macro_recipes_select_their_own_contracts(tmp_path: Path) -> None:
     assert rtl_recipe.result is RtlPackage
     recipe = catalog.read_recipe(soc / "backend/pnr/conanfile.py")
     assert isinstance(recipe, hard_macro.PnRRecipe)
-    assert {Ref("demo-soc-synth/1.0"), Ref("demo-soc-scan-tcl/1.0")} <= set(recipe._references)
+    assert {item.ref for item in recipe.resolve_inputs() if item.scope == "build"} >= {
+        "demo-soc-synth/1.0",
+        "demo-soc-scan-tcl/1.0",
+    }
     assert recipe.version == "1.0"
     assert recipe._package_ref == Ref("demo-soc-pnr/1.0")
     assert recipe._package_payload() is None
@@ -1698,7 +1701,17 @@ def test_development_rtl_stays_out_of_compilation(
     catalog.prepare(locked_recipe(catalog, path, commit=True)).publish()
 
     design = tmp_path / "design"
-    path = write_rtl_recipe(design, Ref("chip/1.0"), '    dev_requires = ("probe/1.0",)\n')
+    path = write_rtl_recipe(
+        design,
+        Ref("chip/1.0"),
+        """
+    @classmethod
+    def resolve_inputs(cls):
+        from vectra.api.recipes import Input
+        from vectra_rtl import RtlPackage
+        yield Input("probe/1.0", RtlPackage, "dev")
+""",
+    )
     (design / "sources.yaml").write_text(manifest)
     (design / "chip.sv").write_text("module chip; endmodule")
     app = stub_clis["rtl"]

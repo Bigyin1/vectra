@@ -10,6 +10,7 @@ from ..package import Package
 from ..records import Ref
 
 if TYPE_CHECKING:
+    from ..._internal.conan.types import InputScope
     from ..catalog import Graph
 
 T = TypeVar("T", bound=Package)
@@ -18,23 +19,11 @@ T = TypeVar("T", bound=Package)
 class Dependencies(Mapping[str, Package]):
     """Direct inputs by name or exact result class. Fetch files only on demand."""
 
-    def __init__(self, graph: Graph, *, group: str) -> None:
+    def __init__(self, graph: Graph, *, scope: InputScope) -> None:
         self._graph = graph
         self._packages: dict[Ref, Package] = {}
-        self._group = group
-        direct = {item.ref.package_name: item.ref for item in graph.dependencies()}
-        groups = {
-            "upstream": graph._upstream_names,
-            "build_inputs": graph.build_inputs,
-            "dev_inputs": graph.dev_inputs,
-        }
-        names = (
-            set(direct).difference(*groups.values()) if group == "dependencies" else groups[group]
-        )
-        inputs = getattr(graph.loaded_recipe(graph.root_ref), "_inputs", ())
-        order = dict.fromkeys(Ref(item.ref).package_name for item in inputs) | dict.fromkeys(direct)
-        self._direct = {key: direct[key] for key in order if key in names and key in direct}
-        self._complete = len(self._direct) == len(direct)
+        self._scope = scope
+        self._direct = {item.ref.package_name: item.ref for item in graph.dependencies(scope=scope)}
 
     def __iter__(self) -> Iterator[str]:
         return iter(self._direct)
@@ -82,7 +71,7 @@ class Dependencies(Mapping[str, Package]):
             raise InvalidPackage(
                 f"{self._graph.root_ref} requires exactly one {result.__name__}{requested}. "
                 f"Matches: {', '.join(map(str, matches)) or 'none'}. "
-                f"Direct inputs in ctx.{self._group}: {', '.join(self._direct) or 'none'}"
+                f"Direct {self._scope} inputs: {', '.join(self._direct) or 'none'}"
             )
         return cast(T, self._load(matches)[0])
 
@@ -93,10 +82,4 @@ class Dependencies(Mapping[str, Package]):
 
     def topological(self) -> tuple[Package, ...]:
         """Read the closure of this group's direct inputs in dependency order."""
-        if not self._direct:
-            return ()
-        if not self._complete:
-            return self._load(item.ref for item in self._graph.walk(self._direct.values()))
-        return self._load(
-            ref for ref in self._graph.topological_refs if ref != self._graph.root_ref
-        )
+        return self._load(item.ref for item in self._graph.walk(self._direct.values()))

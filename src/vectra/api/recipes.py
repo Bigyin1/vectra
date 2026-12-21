@@ -5,9 +5,9 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Literal
+from typing import TYPE_CHECKING, Any, ClassVar
 
-from .._internal.conan.types import class_requirements, requirement_list
+from .._internal.conan.types import InputScope
 from .._internal.packages.graph import Graph
 from .._internal.packages.metadata import result_schema
 from .._internal.publication import PackageInput
@@ -29,7 +29,7 @@ class Input:
 
     ref: str
     result: type[Package]
-    scope: Literal["runtime", "build", "dev"]
+    scope: InputScope
 
     def __post_init__(self) -> None:
         if self.scope not in ("runtime", "build", "dev"):
@@ -41,11 +41,8 @@ class Input:
 class PackageRecipe(ConanHooks):
     """Standalone resources and common operations for all Vectra recipes."""
 
-    _inputs: ClassVar[tuple[Input, ...]] = ()
+    _inputs: ClassVar[Mapping[str, Input]] = {}
     external_names: ClassVar[frozenset[str]] = frozenset()
-    upstream: ClassVar[str | tuple[str, ...]] = ()
-    _upstream_names: ClassVar[tuple[str, ...]] = ()
-    dev_requires: ClassVar[tuple[str, ...]] = ()
     result: ClassVar[type[Package]] = Package
     context_type: ClassVar[type[Context]] = Context
     transform: Callable[[Any, Path], Result] | None = None
@@ -56,14 +53,13 @@ class PackageRecipe(ConanHooks):
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
         cls._check_contract()
-        cls._inputs = tuple(cls.resolve_inputs())
-        if cls._inputs:
-            cls._check_inputs()
+        if removed := {"upstream", "dev_requires"} & vars(cls).keys():
+            raise InvalidPackage(
+                f"Replace {', '.join(sorted(removed))} with scoped inputs in resolve_inputs()"
+            )
+        cls._inputs = cls._index_inputs()
         if "schema_version" in vars(cls):
             raise InvalidPackage("Declare schema_version on the result package only")
-        cls._upstream_names = tuple(Ref(ref).package_name for ref in requirement_list(cls.upstream))
-        if cls._upstream_names:
-            cls._check_upstream()
 
     @classmethod
     def resolve_inputs(cls) -> Iterable[Input]:
@@ -71,15 +67,16 @@ class PackageRecipe(ConanHooks):
         return ()
 
     @classmethod
-    def _check_inputs(cls) -> None:
-        if cls.requires or cls.upstream or cls.dev_requires:
-            raise InvalidPackage("Use typed inputs or requires/upstream/dev_requires separately")
-        names: set[str] = set()
-        for item in cls._inputs:
+    def _index_inputs(cls) -> Mapping[str, Input]:
+        inputs: dict[str, Input] = {}
+        for item in cls.resolve_inputs():
             name = Ref(item.ref).package_name
-            if name in names:
+            if name in inputs:
                 raise InvalidPackage(f"Declare input package {name!r} only once")
-            names.add(name)
+            inputs[name] = item
+        if inputs and cls.requires:
+            raise InvalidPackage("Use typed inputs or Conan requires separately")
+        return inputs
 
     @classmethod
     def _check_contract(cls) -> None:
@@ -94,24 +91,11 @@ class PackageRecipe(ConanHooks):
         if cls.transform is not None and not callable(cls.transform):
             raise InvalidPackage(f"{cls.__name__} requires a callable transform")
 
-    @classmethod
-    def _check_upstream(cls) -> None:
-        regular = requirement_list(getattr(cls, "requires", None))
-        names = {Ref(ref).package_name for ref in (*regular, *cls.dev_requires)}
-        for name in cls._upstream_names:
-            if name in names:
-                raise InvalidPackage(f"Declare upstream package {name!r} only once, in upstream")
-            names.add(name)
-
     @property
     def _package_ref(self) -> Ref:
         if not self.name or not self.version:
             raise InvalidPackage("Set a package name and version")
         return Ref.from_fields(self.name, self.version)
-
-    @property
-    def _references(self) -> tuple[Ref, ...]:
-        return tuple(map(Ref, class_requirements(type(self))))
 
     def _package_payload(self, payload: JSON = None) -> JSON:
         return self.payload if payload is None else payload

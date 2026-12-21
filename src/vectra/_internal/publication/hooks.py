@@ -11,7 +11,6 @@ from conan.tools.files import update_conandata  # type: ignore[import-untyped]
 from conan.tools.scm import Git  # type: ignore[import-untyped]
 
 from ...api.records import JSON
-from ..conan.types import requirement_list
 from ..log_sections import error_detail
 from .preparation import publication_for, require_publication
 
@@ -41,7 +40,6 @@ class ConanHooks(ConanFile):  # type: ignore[misc]
         self.conan_data = {
             **data,
             "vectra": record._metadata(),
-            "upstream": self._upstream_names,
             "files": {name: str(path) for name, path in record.files.items()},
         }
 
@@ -53,25 +51,14 @@ class ConanHooks(ConanFile):  # type: ignore[misc]
             # recipes replace that declaration with the same edges at exact revisions.
             self.requires = type(self.requires)(data["requires"])
             return
-        dev = self.conf.get("user.vectra:dev", default=False, check_type=bool)
-        if self._inputs:
-            self._apply_inputs(dev=dev)
-            return
-        for reference in requirement_list(self.upstream):
-            self.requires(reference)
-        if dev:
-            for reference in self.dev_requires:
-                self.requires(reference)
-
-    def _apply_inputs(self, *, dev: bool) -> None:
         active = {"runtime"}
         # Conan also marks the target of --requires as a consumer. Only
         # graph roots loaded from a working conanfile run the build here.
         if self._conan_node.recipe == "Consumer":
             active.add("build")
-            if dev:
+            if self.conf.get("user.vectra:dev", default=False, check_type=bool):
                 active.add("dev")
-        for item in self._inputs:
+        for item in self._inputs.values():
             if item.scope in active:
                 self.requires(item.ref)
 
@@ -89,8 +76,6 @@ class ConanHooks(ConanFile):  # type: ignore[misc]
         }
         if publication.built_with:
             data["built_with"] = list(publication.built_with)
-        if self._upstream_names:
-            data["upstream"] = list(self._upstream_names)
         if (source := publication.source) is not None:
             git = Git(self, str(source))
             url, commit = git.get_url_and_commit(repository=True)
