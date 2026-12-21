@@ -846,3 +846,49 @@ def test_custom_bench_patterns_match_cli_and_completion(
             == expected
         )
         assert _complete(app, (*args, "")) == expected
+
+
+def test_tree_shows_scopes_and_pin_sources(catalog: Catalog, tmp_path: Path) -> None:
+    for name in ("cpu--pnr", "helper"):
+        publish(catalog, FIXTURE_RECIPE, PackageInput(Ref(f"{name}/1.0")))
+    path = tmp_path / "conanfile.py"
+    base = """from vectra.api.recipes import Input, PackageRecipe
+from vectra.api.runtime import Package
+
+class Recipe(PackageRecipe):
+    version = "1.0"
+    name = "soc--rtl"
+
+    @classmethod
+    def resolve_inputs(cls):
+"""
+    path.write_text(
+        base
+        + """
+        yield Input("cpu--pnr/1.0", Package, "dev", pin=True)
+        yield Input("helper/1.0", Package, "runtime")
+"""
+    )
+    catalog.prepare(locked_recipe(catalog, path)).publish()
+    app = typer.Typer(callback=lambda: None)
+    add_tree_command(app, catalog_factory=lambda _: catalog)
+    args = ["tree", "--recipe", str(path)]
+    with trace_operations() as trace:
+        ordinary = runner.invoke(app, args)
+        dev = runner.invoke(app, [*args, "--dev"])
+    assert trace.installs == trace.package_downloads == 0
+    assert "helper/1.0 [runtime]" in ordinary.stdout
+    assert "cpu--pnr/1.0 [dev, pinned, constraint only]" in ordinary.stdout
+    assert "cpu--pnr/1.0 [dev, pinned]" in dev.stdout
+    path.write_text(
+        base.replace("soc--rtl", "soc--synth")
+        + """
+        yield Input("soc--rtl/1.0", Package, "build")
+"""
+    )
+    locked_recipe(catalog, path)
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert "soc--rtl/1.0 [build]" in result.stdout
+    assert "Inherited pins" in result.stdout
+    assert "cpu--pnr/1.0 via soc--rtl/1.0" in result.stdout

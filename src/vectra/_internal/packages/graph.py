@@ -20,6 +20,7 @@ from .recipe import StoredRecipe
 if TYPE_CHECKING:
     from ...api.catalog import Catalog
     from ...api.runtime import Context
+    from ..publication.hooks import ConanHooks, Pin
 
 
 log = logging.getLogger(__name__)
@@ -186,15 +187,31 @@ class Graph:
     def package_id(self, ref: Ref) -> str:
         return self.loaded_recipe(ref).pref.package_id
 
-    def _build_history(self, ref: Ref) -> tuple[str, ...]:
+    def _inherited_pins(self) -> tuple[Pin, ...]:
+        if not self._working:
+            return ()
+        return cast("ConanHooks", self.loaded_recipe(self.root_ref))._inherited
+
+    def _check_publication_binaries(self) -> None:
+        """Reject unavailable archives without downloading the resolved packages."""
+        for ref, node in self._resolved.nodes.items():
+            if node.binary == "Missing" and self._recipe(ref).bundled_files:
+                raise InvalidPackage(
+                    f"Cannot publish {self.root_ref}. Missing Conan binary for "
+                    f"{ref}:{node.pref.package_id} with options {self.options(ref)}. "
+                    "Publish this configuration or change the selected profile and options."
+                )
+
+    def _build_history(self, ref: Ref, *, direct: bool = False) -> tuple[str, ...]:
         data = self.loaded_recipe(ref).conan_data or {}
-        return tuple(cast(Iterable[str], data.get("built_with", ())))
+        key = "direct_build_inputs" if direct else "built_with"
+        return tuple(cast(Iterable[str], data.get(key, ())))
 
     def _build_key(self, ref: Ref) -> str:
         return f"{self.resolve_ref(ref)}:{self.package_id(ref)}"
 
-    def _built_from(self, result: Ref, source: Ref) -> bool:
-        history = self._build_history(result)
+    def _built_from(self, result: Ref, source: Ref, *, direct: bool) -> bool:
+        history = self._build_history(result, direct=direct)
         if source._logical in self._recipes:
             if source.revision and self.resolve_ref(source.without_revision()) != source:
                 return False

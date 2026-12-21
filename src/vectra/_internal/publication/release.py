@@ -88,17 +88,19 @@ def pin_dependencies(
         if ref.revision is None:
             raise InvalidPackage(f"Publication input {ref} needs an exact published revision")
     root = cast("ConanHooks", graph.loaded_recipe(graph.root_ref))
-    record.upstream_pins = root._upstream_pins
+    graph._check_publication_binaries()
+    record.upstream_pins = {pin.key: pin.schema_id for pin in root._pins}
     if record.upstream_pins:
         # Replay runtime options when computing the published package ID.
         record.export_options = graph._resolved.install_options
-    record.built_with = _build_history(graph)
+    _record_build_history(graph, record)
     return tuple(item.ref for item in graph.dependencies(scope="runtime"))
 
 
-def _build_history(graph: Graph) -> tuple[str, ...]:
-    history: set[str] = set()
-    for item in graph.dependencies(scope="build"):
-        history.add(graph._build_key(item.ref))
+def _record_build_history(graph: Graph, record: PackageInput) -> None:
+    inputs = graph.dependencies(scope="build")
+    record.direct_build_inputs = tuple(sorted(graph._build_key(item.ref) for item in inputs))
+    history = set(record.direct_build_inputs)
+    for item in inputs:
         history.update(graph._build_history(item.ref))
-    return tuple(sorted(history))
+    record.built_with = tuple(sorted(history))

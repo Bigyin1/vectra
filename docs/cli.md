@@ -24,7 +24,18 @@ Both commands default to `./conanfile.py`. Create and commit `conan.lock`
 before adding editable dependencies. `lock` requires a profile and rejects
 active editables. `tree` uses the existing lockfile and respects
 active editables. `tree` shows resolved options such as `demo.cells/1.0 [tracks=9]`
-without downloading binaries or checking out Git sources.
+without downloading binaries or checking out Git sources. Typed direct
+inputs show their scope and any explicit pin. The `Inherited pins` branch
+names the stage that supplied each constraint, even if the package is
+absent from the current input list.
+
+```text
+demo-soc--synth/1.0
+├── demo-soc--dft-rtl/1.0 [build]
+├── demo-cpu--pnr/1.0 [build, pinned]
+└── Inherited pins
+    └── demo-cpu--pnr/1.0 via demo-soc--dft-rtl/1.0
+```
 
 For RTL, see [`init`](rtl/README.md#create-and-check-a-project) and
 [`slang`](rtl/slang.md).
@@ -34,7 +45,11 @@ development inputs (`dev` scope). Combine it with `--update` to resolve afresh. 
 shows the extended graph. A normal `lock` regenerates only the regular
 graph. A [pinned input](api/recipes.md#shared-constraints) participates
 in an ordinary lock even when only a development tool uses its files.
-Other development requirements stay local to the working recipe.
+The label `[dev, pinned, constraint only]` means the input is hidden from
+`ctx.dev_inputs` in an ordinary run. Conan still resolves its runtime
+requirements in the same host graph. A version conflict there can stop a
+regular `lock`. Keep private implementation inputs of a layout in `build`.
+Leave a development input unpinned if only `--dev` should resolve it.
 
 ## Workspace commands
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import cast
 
 from conan.api.model import PkgReference  # type: ignore[import-untyped]
@@ -11,18 +12,29 @@ from ..packages.references import Ref
 from .binary import BinaryRecipe
 
 
-def _add_pin(pins: dict[str, tuple[str, str]], key: str, source: str) -> None:
-    name = key.partition("/")[0]
-    expected, origin = pins.setdefault(name, (key, source))
-    if expected != key:
+@dataclass(frozen=True)
+class Pin:
+    key: str
+    source: str
+    schema_id: str | None
+
+    @property
+    def name(self) -> str:
+        return self.key.partition("/")[0]
+
+
+def _add_pin(pins: dict[str, Pin], pin: Pin) -> None:
+    expected = pins.setdefault(pin.name, pin)
+    if expected.key != pin.key:
         raise Conflict(
-            f"Conflicting upstream pin for {name}: {origin} requires {expected}, "
-            f"but {source} selects {key}"
+            f"Conflicting upstream pin for {pin.name}: {expected.source} requires {expected.key}, "
+            f"but {pin.source} selects {pin.key}"
         )
 
 
 class ConanHooks(BinaryRecipe):
-    _upstream_pins: tuple[str, ...] = ()
+    _pins: tuple[Pin, ...] = ()
+    _inherited: tuple[Pin, ...] = ()
 
     def init(self) -> None:
         """Expose metadata and local paths for an editable Conan project."""
@@ -51,6 +63,7 @@ class ConanHooks(BinaryRecipe):
         if self._conan_node.recipe != "Consumer" or not self._inputs:
             return
         pins = self._inherited_pins()
+        self._inherited = tuple(pins.values())
         selected = {name for name, item in self._inputs.items() if item.pin}
         # A visible runtime dependency can select a pinned package transitively.
         for package in self.dependencies.host.values():
@@ -58,16 +71,20 @@ class ConanHooks(BinaryRecipe):
             if name not in pins and name not in selected:
                 continue
             if not package.ref.revision:
-                if name in pins and pins[name][0].partition("#")[0] != str(package.ref):
-                    _add_pin(pins, str(package.ref), str(self.ref))
-                self.output.warning(f"Cannot verify the exact pin for editable {package.ref}")
+                if name in pins and pins[name].key.partition("#")[0] != str(package.ref):
+                    _add_pin(pins, Pin(str(package.ref), str(self.ref), None))
+                self.output.warning(
+                    f"{self.ref}: editable {package.ref} has no published revision. "
+                    "Only its version can be checked against inherited pins."
+                )
                 continue
             key = PkgReference(package.ref, package.pref.package_id).repr_notime()
-            _add_pin(pins, key, str(self.ref))
-        self._upstream_pins = tuple(sorted(key for key, _ in pins.values()))
+            metadata = (package.conan_data or {}).get("vectra", {})
+            _add_pin(pins, Pin(key, str(self.ref), metadata.get("schema_id")))
+        self._pins = tuple(pins[name] for name in sorted(pins))
 
-    def _inherited_pins(self) -> dict[str, tuple[str, str]]:
-        pins: dict[str, tuple[str, str]] = {}
+    def _inherited_pins(self) -> dict[str, Pin]:
+        pins: dict[str, Pin] = {}
         component = self._package_ref.component_name
         if component is None:
             return pins
@@ -76,11 +93,15 @@ class ConanHooks(BinaryRecipe):
             if item.scope != "build" or Ref(item.ref).component_name != component:
                 continue
             if not package.ref.revision:
-                self.output.warning(f"Editable upstream {package.ref} has no published pins")
+                self.output.warning(
+                    f"{self.ref}: cannot inherit pins from editable build input {package.ref}. "
+                    "Use the published package to check the full chain."
+                )
                 continue
             data = package.conan_data or {}
+            schemas = cast(dict[str, str], data.get("pin_schemas", {}))
             for key in cast(list[str], data.get("upstream_pins", ())):
-                _add_pin(pins, key, str(package.ref))
+                _add_pin(pins, Pin(key, str(package.ref), schemas.get(key)))
         return pins
 
     def layout(self) -> None:

@@ -69,8 +69,13 @@ class BinaryRecipe(ConanFile):  # type: ignore[misc]
         }
         if publication.upstream_pins:
             data["upstream_pins"] = list(publication.upstream_pins)
+            schemas = {key: schema for key, schema in publication.upstream_pins.items() if schema}
+            if schemas:
+                data["pin_schemas"] = schemas
         if publication.built_with:
             data["built_with"] = list(publication.built_with)
+        if publication.direct_build_inputs:
+            data["direct_build_inputs"] = list(publication.direct_build_inputs)
         if (source := publication.source) is not None:
             git = Git(self, str(source))
             url, commit = git.get_url_and_commit(repository=True)

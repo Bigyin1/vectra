@@ -45,6 +45,10 @@ can consume a graph of these releases using Conan alone. A consumer using the
 Vectra API supplies its own [readers](runtime.md#consumer-defined-readers).
 Opening a checkout for development still needs its flow.
 
+Before exporting, Vectra rejects dependencies with bundled artifacts when
+Conan reports a missing binary for the selected profile and options.
+The check uses the resolved graph and does not download the archives.
+
 The generated recipe describes prebuilt packages. Custom Conan behavior such
 as `configure()`, `requirements()`, `package_id()` and `package()` cannot be
 transferred to the standalone recipe. Publication rejects these overrides.
@@ -124,7 +128,12 @@ synthesis_inputs = (
 ```
 
 Vectra stores each pin as `name/version#revision:package_id` under
-`upstream_pins` in `conandata.yml`. Incompatible inherited pins or a
+`upstream_pins` in `conandata.yml`. For typed packages, `pin_schemas`
+maps the same keys to their format IDs. This lets a flow check
+[required build inputs](runtime.md#validate-inputs) without fetching
+inherited packages. Pins from releases without this information still
+constrain versions but cannot be identified by format.
+Incompatible inherited pins or a
 different choice in the visible host graph, including transitive inputs,
 fail during lock creation or preparation. Editable packages have no
 published pins. Vectra checks known versions and warns when it cannot

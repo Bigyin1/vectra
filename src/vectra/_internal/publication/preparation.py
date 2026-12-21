@@ -27,7 +27,8 @@ class PackageInput:
     schema_id: str | None = None
     schema_version: str | None = None
     built_with: tuple[str, ...] = ()
-    upstream_pins: tuple[str, ...] = ()
+    direct_build_inputs: tuple[str, ...] = ()
+    upstream_pins: dict[str, str | None] = field(default_factory=dict)
     export_options: tuple[str, ...] = ()
     attributes: Mapping[str, object] = field(default_factory=dict)
 
@@ -71,6 +72,7 @@ class Publication:
         self.requirements = tuple(sorted(map(str, dependencies)))
         self.upstream_pins = record.upstream_pins
         self.built_with = record.built_with
+        self.direct_build_inputs = record.direct_build_inputs
         self.metadata = record._metadata()
         self.source = _local_path(record.source) if record.source is not None else None
         if self.source is not None and not self.source.is_dir():

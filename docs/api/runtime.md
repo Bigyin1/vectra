@@ -85,7 +85,11 @@ and their build histories, regardless of which files the tool opened. It
 excludes runtime and development edges. A source in the current graph must
 match both recipe revision and package ID. For a source outside the graph,
 pass an exact `Ref("name/version#revision")` to check that revision alone.
-An editable or older result without history cannot establish a match.
+Pass `direct=True` to `built_from` to check only immediate build edges
+recorded in `direct_build_inputs`. For example, PnR can have synthesis as a
+direct input and RTL as a transitive ancestor. A result without that
+metadata cannot establish a direct match. Editable results have no
+published build history.
 
 ## Consumer-defined readers
 
@@ -175,6 +179,12 @@ from `vectra_rtl.context`, using the RTL package selected from its dependencies.
 ## Validate inputs
 
 Override `validate_inputs()` to reject incompatible input combinations.
+Use `self.require_pinned_inputs(BackendResultPackage, TechnologyLibrary)`
+to require direct build inputs for all inherited pins of those formats.
+The check uses the published `schema_id`. A transitive package or a
+development input alone cannot satisfy it. The error lists all missing
+packages and the stages that supplied their pins. Other formats can
+pass through this stage without being declared again.
 
 ```python
 from vectra.api.errors import InvalidPackage

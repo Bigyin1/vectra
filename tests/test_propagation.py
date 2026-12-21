@@ -11,6 +11,7 @@ from vectra._internal.conan.lockfile import create_lockfile
 from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.records import Ref
+from vectra.api.runtime import Package
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 
@@ -83,7 +84,11 @@ def test_pnr_pin_survives_private_stages_without_exposing_files(
     lock = pnr.with_name("conan.lock").read_text()
     assert str(cpu.ref) in lock and str(helper.ref) not in lock
     assert "soc--rtl/" not in lock and "soc--dft/" not in lock
-    build = reader.prepare(reader.read_recipe(pnr)).context.build_inputs
+    context = reader.prepare(reader.read_recipe(pnr)).context
+    with trace_operations() as query:
+        context.require_pinned_inputs(Package)
+    assert query.package_downloads == query.installs == 0
+    build = context.build_inputs
     assert [item.ref.package_name for item in build.direct(metadata_only=True)] == [
         "soc--synth",
         "cpu--pnr",
@@ -290,4 +295,54 @@ def test_inherited_pin_checks_transitive_host_choices(
         tmp_path, "soc--pnr", '"soc--synth/1.0", Package, "build"', '"bundle/1.0", Package, "build"'
     )
     with pytest.raises(Conflict, match=r"soc--synth/1.0.*cpu--pnr/2.0.*cpu--pnr/3.0"):
+        create_lockfile(env.catalog._client, path)
+
+
+@pytest.mark.parametrize("scope", ["dev", "runtime", "build"])
+def test_publish_rejects_missing_input_archive_before_export(
+    catalog: Catalog, tmp_path: Path, scope: str
+) -> None:
+    cells = _recipe(
+        tmp_path,
+        "cells",
+        fields=(
+            'options = {"tracks": ["7", "9"]}\n    default_options = {"tracks": "7"}'
+            '\n    artifacts = {"lib": "file.lib"}'
+        ),
+    )
+    (cells.parent / "file.lib").write_text("only seven tracks")
+    catalog.prepare(locked_recipe(catalog, cells)).publish()
+    path = _recipe(
+        tmp_path,
+        "chip--rtl",
+        f'"cells/1.0", Package, "{scope}", pin=True',
+        fields='default_options = {"cells/*:tracks": "9"}',
+    )
+    execution = catalog.prepare(locked_recipe(catalog, path))
+    with (
+        trace_operations() as trace,
+        pytest.raises(
+            InvalidPackage,
+            match=r"Cannot publish chip--rtl/1.0.*Missing Conan binary for cells/1.0#.*tracks.*9",
+        ),
+    ):
+        execution.publish()
+    assert trace.installs == trace.package_downloads == 0
+    assert all(command[0] != "export-pkg" for command in trace.commands)
+
+
+def test_pinned_dev_runtime_closure_is_checked_by_conan(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    env = Sandbox(conan_server, tmp_path / "registry")
+    env.publish(env.package(Ref("cells/1.0")))
+    cells = env.publish(env.package(Ref("cells/2.0")))
+    env.publish(env.package(Ref("cpu--pnr/1.0")), dependencies=(cells.ref,))
+    path = _recipe(
+        tmp_path,
+        "chip--rtl",
+        '"cells/1.0", Package, "runtime"',
+        '"cpu--pnr/1.0", Package, "dev", pin=True',
+    )
+    with pytest.raises(Conflict, match=r"cells/"):
         create_lockfile(env.catalog._client, path)
