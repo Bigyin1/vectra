@@ -12,18 +12,16 @@ from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING
 
-from vectra.api.catalog import Graph
 from vectra.api.config import VectraConfig
 from vectra.api.diagnostics import section
-from vectra.api.errors import InvalidPackage
 from vectra.api.package import Package
 from vectra.api.records import Ref
-from vectra_rtl.context import RtlContext
+from vectra.api.runtime import Context
 
-from ..metadata import rtl_metadata
 from ..model import BuildContext, SourceLayout, SourceList, SourceOrderBlock, TopScope
+from .adapter import RtlGraph, prepare_graph
 from .component import ComponentSources
-from .targets import macro_dependencies, select_components
+from .targets import select_components
 
 if TYPE_CHECKING:
     from vectra.api.catalog import Catalog
@@ -32,30 +30,9 @@ if TYPE_CHECKING:
 log = logging.getLogger("vectra." + __name__)
 
 
-def _source_graph(
-    catalog: Catalog | Graph,
-    project: PackageRecipe | Package | Ref,
-    *,
-    context: BuildContext,
-    config: VectraConfig | None,
-    lockfile: Path | None,
-) -> Graph:
-    """Prepare working inputs once, including the flow's own validation."""
-    if isinstance(catalog, Graph):
-        return catalog
-    if isinstance(project, (Ref, Package)):
-        return catalog.resolve(project, lockfile=lockfile)
-    if lockfile is not None:
-        raise InvalidPackage("A working recipe uses its own lockfile")
-    if not issubclass(project.context_type, RtlContext):
-        return Graph.from_context(catalog.prepare(project).context)
-    execution = catalog.prepare(project, build_context=context, config=config or VectraConfig())
-    return Graph.from_context(execution.context)
-
-
 def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
-    catalog: Catalog | Graph,
-    project: PackageRecipe | Package | Ref,
+    catalog: Catalog | Context,
+    project: PackageRecipe | Package | Ref | None,
     top: str | None,
     target: str | None,
     *,
@@ -66,20 +43,25 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
 ) -> SourceList:
     """Resolve raw inputs once, before tool preparation or a full Slang check."""
     started = perf_counter()
-    graph = _source_graph(catalog, project, context=context, config=config, lockfile=lockfile)
-    recipe = None if isinstance(project, (Ref, Package)) else project
+    graph = prepare_graph(
+        catalog,
+        project,
+        context=context,
+        config=config,
+        lockfile=lockfile,
+        target=target,
+        exclude_macros=exclude_macros,
+    )
     log.debug("RTL build context for %s: %s", graph.root_ref, dict(context))
     with section(log, "Resolve RTL components for %s", graph.root_ref):
-        selections, macros = select_components(
-            graph, target, top, recipe=recipe, exclude_macros=exclude_macros
-        )
+        selections = select_components(graph, top)
         blocks = _resolve_components(graph, selections, context)
         sources = _merge_sources(
             graph.root_ref,
             blocks,
-            macros,
+            graph.macros,
             selections=selections,
-            macro_names=_macro_blackboxes(graph, macros) if exclude_macros else (),
+            macro_names=graph.macro_names,
         )
     log.info(
         "Collected RTL inputs (files=%d, include directories=%d, Verilog libraries=%d) in %.1f ms",
@@ -90,15 +72,11 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     )
     if sources.tops:
         log.info("Selected RTL tops: %s", ", ".join(sources.tops))
-    return (
-        replace(sources, macro_inputs=macro_dependencies(graph, macros))
-        if exclude_macros
-        else sources
-    )
+    return replace(sources, macro_inputs=graph.macro_inputs) if exclude_macros else sources
 
 
 def _resolve_components(
-    graph: Graph,
+    graph: RtlGraph,
     selections: Mapping[Ref, ComponentSources],
     context: BuildContext,
 ) -> dict[Ref, SourceList]:
@@ -111,7 +89,7 @@ def _resolve_components(
             selection.configuration.name,
             ", ".join(selection.configuration.filesets),
         ):
-            resolved[ref] = selection.resolve(ref, graph.options(ref), context)
+            resolved[ref] = selection.resolve(ref, graph.options[ref], context)
             _log_skipped_models(ref, resolved[ref])
 
     return resolved
@@ -263,14 +241,3 @@ def _merge_defines(groups: Mapping[Ref, tuple[str, ...]]) -> tuple[str, ...]:
             details = ", ".join(f"{value!r} ({origins[value]})" for value in definitions_for_name)
             log.warning("Conflicting RTL definitions for %s: %s", name, details)
     return tuple(origins)
-
-
-def _macro_blackboxes(graph: Graph, macros: tuple[Ref, ...]) -> tuple[str, ...]:
-    return tuple(
-        dict.fromkeys(
-            configuration.top
-            for ref in macros
-            if (configuration := rtl_metadata(graph.info(ref))) is not None
-            and configuration.top is not None
-        )
-    )

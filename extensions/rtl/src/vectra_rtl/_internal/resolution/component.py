@@ -8,17 +8,11 @@ from dataclasses import dataclass
 from functools import cached_property, partial
 from pathlib import Path
 from subprocess import SubprocessError
-from typing import TYPE_CHECKING
 
-from vectra.api.catalog import Graph
 from vectra.api.diagnostics import error_detail, section, source_location
 from vectra.api.errors import InvalidPackage
-from vectra.api.records import Record, Ref
-from vectra_rtl.packages import RtlSources
-from vectra_rtl.recipes import RtlModelsRecipe
+from vectra.api.records import Ref
 
-from ...filters import is_macro_package, rtl_kind_of
-from ..metadata import is_rtl_model_package, rtl_metadata
 from ..model import (
     BuildContext,
     OmittedFileset,
@@ -29,72 +23,9 @@ from ..model import (
 )
 from ..sources.fileset import FileInputs, FileSet, resolve_fileset, unselected_inputs
 from ..sources.manifest import SelectedTarget, SourcesManifest
-from ..sources.paths import HDL_SUFFIXES, PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST, SourcePaths
-
-if TYPE_CHECKING:
-    from vectra.api.recipes import PackageRecipe
+from ..sources.paths import SOURCES_MANIFEST, SourcePaths
 
 log = logging.getLogger("vectra." + __name__)
-
-
-def working_sources(recipe: PackageRecipe, target: str | None) -> ComponentSources:
-    models: tuple[Path, ...]
-    if recipe.track_sources:
-        root = Path(recipe.recipe_folder).resolve()
-        manifest, models = SourcesManifest.load(root), ()
-    else:
-        root, manifest, models = _packaged_sources(recipe.package_ref, recipe.declared_files())
-    return ComponentSources(
-        root,
-        manifest,
-        target,
-        models,
-        recipe.package_ref,
-        recipe.source_variables_hook if isinstance(recipe, RtlModelsRecipe) else None,
-    )
-
-
-def declared_sources(graph: Graph, record: Record, target: str | None) -> ComponentSources:
-    native_recipe = graph.loaded_recipe(record.ref) if record.is_editable else None
-    recipe = native_recipe if isinstance(native_recipe, RtlModelsRecipe) else None
-    from_checkout = record.has_source
-    if record.is_editable:
-        from_checkout = (
-            recipe.track_sources if recipe is not None else not is_rtl_model_package(record)
-        )
-    fixed_top = _published_top(record)
-    if not from_checkout:
-        root, manifest, models = _packaged_sources(record.ref, record.files)
-    else:
-        root = graph.recipe_source_directory(record)
-        manifest, models = SourcesManifest.load(root), ()
-    reader = graph.reader(record.ref)
-    contract = reader.interface_type(RtlSources.id)
-    hook = getattr(contract, "source_variables_hook", None)
-    if hook is None:
-        hook = getattr(reader, "source_variables_hook", None)
-    return ComponentSources(
-        root,
-        manifest,
-        target,
-        models,
-        record.ref,
-        recipe.source_variables_hook if recipe else hook,
-        fixed_top,
-        soft_ip=rtl_kind_of(record) == "soft-ip",
-        auto_incdirs=manifest.auto_incdirs if "auto_incdirs" in manifest.model_fields_set else None,
-    )
-
-
-def _published_top(record: Record) -> str | None:
-    configuration = rtl_metadata(record)
-    if not is_macro_package(record):
-        return None
-    if configuration is None or configuration.top is None:
-        raise InvalidPackage(
-            f"Hard macro or compiled memory {record.ref} requires a published RTL top"
-        )
-    return configuration.top
 
 
 @dataclass(frozen=True)
@@ -212,22 +143,3 @@ class ComponentSources:
                 yield OmittedFileset(
                     ref, name, partial(unselected_inputs, paths, definition, cases)
                 )
-
-
-def _packaged_sources(
-    ref: Ref,
-    files: Mapping[str, Path],
-) -> tuple[Path, SourcesManifest, tuple[Path, ...]]:
-    if manifest := files.get(PACKAGED_SOURCES_MANIFEST):
-        root = manifest.parent.resolve()
-        return root, SourcesManifest.load(root, manifest_path=manifest), ()
-    models = tuple(
-        path.resolve()
-        for name, path in files.items()
-        if name.startswith("rtl/") and path.suffix.lower() in HDL_SUFFIXES
-    )
-    if not models:
-        raise InvalidPackage(f"RTL component {ref} has no models under rtl/")
-    if missing := next((path for path in models if not path.is_file()), None):
-        raise InvalidPackage(f"Missing RTL model {missing} for {ref}")
-    return models[0].parent, SourcesManifest(), models

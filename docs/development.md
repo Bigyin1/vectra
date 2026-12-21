@@ -40,6 +40,15 @@ mkdir -p .benchmarks
 uv run --frozen pytest tests/performance -m performance --benchmark-json=.benchmarks/results.json
 ```
 
+## RTL resolution
+
+The [RTL adapter](../extensions/rtl/src/vectra_rtl/_internal/resolution/adapter.py)
+collects runtime inputs from a tool context or a catalog. It stops at excluded
+macros before fetching files and captures the selected components, their
+direct dependencies, options and macro metadata in dependency order.
+Target selection and file list assembly use this snapshot. Keep Conan
+queries in the adapter so target changes can be tested independently.
+
 ## RTL corpus
 
 The dedicated `rtl-corpus` CI job runs tests marked `rtl_corpus` with Verilator.
