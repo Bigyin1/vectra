@@ -34,6 +34,35 @@ To inspect just the generated HDL, run from [projects/fabric](projects/fabric)
 dart bin/generate.dart .build/demo large true
 ```
 
+## Declare inputs and validate a stage
+
+The [input helpers](src/vectra_aegis_flow/inputs.py) bind each role to its
+reader and the `build` scope. The example recipes share two ordered tuples.
+`IMPLEMENTATION` selects Fabric and the PDK for synthesis, tile generation
+and PnR. `TILES` selects the same three physical packages for PnR and GDS.
+
+```python
+from vectra_aegis_flow import inputs as build
+
+# PnR
+inputs = (*build.IMPLEMENTATION, build.netlist("aegis-synth/1.0"), *build.TILES)
+
+# GDS assembly
+inputs = (build.PDK, build.placement("aegis-pnr/1.0"), *build.TILES)
+```
+
+A recipe can supply its own selection with `build.pdk("lab-pdk/2.0")`
+or `build.tiles("logic/1.0", "memory/2.0", "io/1.0")`. Each helper returns
+a regular Vectra `Input` or a tuple of inputs.
+
+Generators and tools such as synthesis use the standard `Context`.
+The flow defines specialized contexts for recipe parameters and checks
+that run during `catalog.prepare()`. For example, GDS assembly calls
+`require_same_inputs(ctx, placement, Pdk, Tile)`. The [flow check](src/vectra_aegis_flow/compatibility.py)
+compares the complete direct selections for each contract by recipe revision
+and package ID. Order is irrelevant for compatibility. Diagnostics list
+only differing packages, with resolved options when available.
+
 ## Four binaries from one recipe
 
 Choose the fabric through the Conan host profile used during lock creation,
@@ -59,9 +88,9 @@ placeholder. The Dart source stays with the producer.
 A direct consumer can also choose its own defaults in the recipe.
 
 ```python
-from vectra_aegis_flow.fabric import fabric
+from vectra_aegis_flow import inputs as build
 
-inputs = (fabric("aegis-fabric/1.0", variant="large", config_clk=True),)
+inputs = (build.fabric(build.FABRIC_REF, variant="large", config_clk=True), build.PDK)
 ```
 
 The helper declares a `build` input with defaults for the Fabric options.
@@ -107,7 +136,8 @@ The remaining recipes declare a transformation with the context it needs.
   exactly one tile.
 - [GDS assembly](projects/gds/conanfile.py) checks its tiles against the
   published PnR inputs. It reads placement, tile and PDK files. Fabric is
-  only a transitive build dependency here.
+  only a transitive build dependency here. Physical verification checks that
+  its PDK matches the one used for GDS assembly.
 - Mapping reads the technology map and device description. Bitstream generation
   and simulation each check the device used by the previous stage.
 

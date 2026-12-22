@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from vectra_rtl import BuildContext, RtlInputs, RtlProvider, RtlResolver
 
 from vectra.api.errors import InvalidPackage
-from vectra.api.recipes import Input, PackageRecipe, Transformation
+from vectra.api.recipes import Input, PackageRecipe
 from vectra.api.runtime import Artifact, Context, Interface, Metadata, Package, Result
 
 
@@ -98,17 +98,9 @@ class ImplementationFabric(Package):
     )
 
 
-class FabricContext(Context):
-    @property
-    def variant(self) -> str:
-        return self.options["variant"]
-
-    @property
-    def config_clk(self) -> bool:
-        return self.options["config_clk"] == "True"
-
-
-def _generate_rtl(ctx: FabricContext, directory: Path) -> Geometry:
+def _generate_rtl(ctx: Context, directory: Path) -> Geometry:
+    variant = ctx.options["variant"]
+    config_clk = ctx.options["config_clk"] == "True"
     dart = shutil.which("dart")
     if not dart or not (ctx.recipe_dir / ".dart_tool/package_config.json").is_file():
         raise InvalidPackage(
@@ -119,20 +111,20 @@ def _generate_rtl(ctx: FabricContext, directory: Path) -> Geometry:
         dart,
         "bin/generate.dart",
         str(directory.resolve()),
-        ctx.variant,
-        str(ctx.config_clk).lower(),
+        variant,
+        str(config_clk).lower(),
     ]
     try:
         subprocess.run(command, cwd=ctx.recipe_dir, check=True, timeout=60)  # noqa: S603
     except (OSError, subprocess.SubprocessError) as error:
         raise InvalidPackage(f"ROHD generation failed for {ctx.ref}: {error}") from error
     device = Geometry.model_validate_json((directory / "device.json").read_bytes())
-    if (device.variant, device.config_clk) != (ctx.variant, ctx.config_clk):
+    if (device.variant, device.config_clk) != (variant, config_clk):
         raise InvalidPackage("Generated device does not match the requested Conan options")
     return device
 
 
-def generate(ctx: FabricContext, directory: Path) -> Result:
+def generate(ctx: Context, directory: Path) -> Result:
     device = _generate_rtl(ctx, directory)
     synth = directory / "synth.tcl"
     synth.write_text(f"hierarchy -top {device.top}\n")
@@ -150,4 +142,4 @@ def generate(ctx: FabricContext, directory: Path) -> Result:
 
 class FabricRecipe(PackageRecipe):
     result = (GeneratedRtl, DeviceDescriptor, FabricScripts, FpgaTechnology)
-    transform = Transformation(FabricContext, generate)
+    transform = staticmethod(generate)

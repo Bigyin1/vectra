@@ -179,8 +179,8 @@ def test_synthesis_selects_fabric_in_recipe_without_profile_options(
     path = root / "synth/conanfile.py"
     path.write_text(
         path.read_text().replace(
-            'fabric("aegis-fabric/1.0")',
-            'fabric("aegis-fabric/1.0", variant="large", config_clk=True)',
+            "build.IMPLEMENTATION",
+            '(build.fabric(build.FABRIC_REF, variant="large", config_clk=True), build.PDK)',
         )
     )
     builder = Catalog(conan_server.configure(tmp_path / "builder"))
@@ -198,7 +198,7 @@ def test_synthesis_selects_fabric_in_recipe_without_profile_options(
 def test_downstream_rejects_substituted_inputs(conan_server: LocalServer, tmp_path: Path) -> None:
     root = copytree(PROJECTS, tmp_path / "producer")
     builder = client(conan_server, tmp_path / "build", "small")
-    for stage in ("fabric", *IMPLEMENTATION):
+    for stage in ("fabric", *IMPLEMENTATION, "gds"):
         release(builder, root, stage)
 
     # Different Conan names are allowed to coexist. The flow checks their roles.
@@ -212,22 +212,47 @@ def test_downstream_rejects_substituted_inputs(conan_server: LocalServer, tmp_pa
         release(builder, root, alias)
 
     consumer = client(conan_server, tmp_path / "consumer", "small")
+    _check_substitutions(consumer, root)
+
+
+def _check_substitutions(consumer: Catalog, root: Path) -> None:
     for stage, original, substitute in (
-        ("pnr", "demo-pdk", "other-pdk"),
-        ("gds", "aegis-tile-bram", "other-bram"),
+        (
+            "pnr",
+            "build.IMPLEMENTATION",
+            '(build.fabric(build.FABRIC_REF), build.pdk("other-pdk/1.0"))',
+        ),
+        ("pv", "build.PDK", 'build.pdk("other-pdk/1.0")'),
     ):
         recipe = root / stage / "conanfile.py"
         recipe.write_text(recipe.read_text().replace(original, substitute))
-        locked = locked_recipe(consumer, recipe)
-        with trace_operations() as trace, pytest.raises(InvalidPackage, match=substitute):
-            consumer.prepare(locked)
+        with (
+            trace_operations() as trace,
+            pytest.raises(InvalidPackage, match=r"Pdk.*other-pdk.*demo-pdk"),
+        ):
+            consumer.prepare(locked_recipe(consumer, recipe))
         assert trace.package_downloads == 0
 
-    recipe = root / "gds/conanfile.py"
-    lines = recipe.read_text().splitlines(keepends=True)
-    recipe.write_text("".join(line for line in lines if "other-bram" not in line))
-    with pytest.raises(InvalidPackage, match="needs all 3 tiles"):
-        consumer.prepare(locked_recipe(consumer, recipe))
+    gds = root / "gds/conanfile.py"
+    original = gds.read_text()
+    for replacement in (
+        'build.tiles("aegis-tile-logic/1.0", "other-bram/1.0", "aegis-tile-io/1.0")',
+        'build.tiles("aegis-tile-logic/1.0", "aegis-tile-io/1.0")',
+    ):
+        gds.write_text(original.replace("build.TILES", replacement))
+        with (
+            trace_operations() as trace,
+            pytest.raises(InvalidPackage, match="Tile mismatch") as exc,
+        ):
+            consumer.prepare(locked_recipe(consumer, gds))
+        assert trace.package_downloads == 0
+        message = str(exc.value)
+        assert "aegis-tile-bram/1.0#" in message
+        assert ("other-bram/1.0#" in message) == ("other-bram" in replacement)
+        assert "aegis-tile-logic" not in message and "aegis-tile-io" not in message
+
+    gds.write_text(original.replace("build.TILES", "reversed(build.TILES)"))
+    consumer.prepare(locked_recipe(consumer, gds))
 
 
 def test_bitstream_requires_the_mapping_device(conan_server: LocalServer, tmp_path: Path) -> None:
@@ -241,6 +266,11 @@ def test_bitstream_requires_the_mapping_device(conan_server: LocalServer, tmp_pa
     fabric.write_text(fabric.read_text().replace("aegis-fabric", "other-fabric"))
     release(builder, root, "fabric")
     recipe = root / "bitstream/conanfile.py"
-    recipe.write_text(recipe.read_text().replace("aegis-fabric", "other-fabric"))
-    with pytest.raises(InvalidPackage, match=r"blinky-map.*was not built for other-fabric"):
+    recipe.write_text(
+        recipe.read_text().replace("build.DEVICE", 'build.descriptor("other-fabric/1.0")')
+    )
+    with pytest.raises(InvalidPackage, match=r"DeviceDescriptor.*blinky-map") as exc:
         builder.prepare(locked_recipe(builder, recipe))
+    assert "other-fabric/1.0#" in str(exc.value)
+    assert "aegis-fabric/1.0#" in str(exc.value)
+    assert "variant=small" in str(exc.value)

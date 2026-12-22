@@ -1,15 +1,13 @@
-from vectra_aegis_flow.physical import Pdk, PhysicalContext, Tapeout, verify
+from vectra_aegis_flow import inputs as build
+from vectra_aegis_flow.physical import VerificationContext, verify
 from vectra_aegis_flow.stubs import Report
 
-from vectra.api.recipes import Input, PackageRecipe, Transformation
+from vectra.api.recipes import PackageRecipe, Transformation
 
 
 class Recipe(PackageRecipe):
     name = "aegis-pv"
     version = "1.0"
-    inputs = (
-        Input("aegis-gds/1.0", Tapeout, "build"),
-        Input("demo-pdk/1.0", Pdk, "build"),
-    )
+    inputs = (build.tapeout("aegis-gds/1.0"), build.PDK)
     result = Report
-    transform = Transformation(PhysicalContext, verify)
+    transform = Transformation(VerificationContext, verify)

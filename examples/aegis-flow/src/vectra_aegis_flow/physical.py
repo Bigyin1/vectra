@@ -11,8 +11,9 @@ from vectra_rtl import rtl
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import PackageRecipe, Transformation
-from vectra.api.runtime import Artifact, Context, Interface, Metadata, Package, Result
+from vectra.api.runtime import Artifact, Context, Interface, Metadata, Result
 
+from .compatibility import require_same_inputs
 from .fabric import FABRIC_RTL, DeviceDescriptor, FabricScripts, GeneratedRtl, ImplementationFabric
 from .stubs import Report, emit
 
@@ -53,46 +54,32 @@ class Tapeout(Interface):
     gds = Artifact()
 
 
-class PhysicalContext(Context):
-    @property
-    def pdk(self) -> Pdk:
-        return self.build_inputs.one(Pdk)
-
-    def require_inputs(self, result: Package, *inputs: Package) -> None:
-        for item in inputs:
-            if not self.built_from(result, item, direct=True):
-                raise InvalidPackage(f"{result.ref} was not built directly with {item.ref}")
-
-
-class ImplementationContext(PhysicalContext):
-    @property
-    def fabric(self) -> ImplementationFabric:
-        return self.build_inputs.one(ImplementationFabric)
-
-
 @dataclass(frozen=True, kw_only=True)
-class TileContext(ImplementationContext):
+class TileContext(Context):
     module: str
 
     def validate_inputs(self) -> None:
-        if self.module not in self.fabric.interface(DeviceDescriptor).geometry.tiles:
-            raise InvalidPackage(f"{self.fabric.ref} does not contain {self.module}")
+        fabric = self.build_inputs.one(ImplementationFabric)
+        if self.module not in fabric.interface(DeviceDescriptor).geometry.tiles:
+            raise InvalidPackage(f"{fabric.ref} does not contain {self.module}")
 
 
 def harden(ctx: TileContext, directory: Path) -> Result:
     module = ctx.module
-    scripts = ctx.fabric.interface(FabricScripts)
+    fabric = ctx.build_inputs.one(ImplementationFabric)
+    scripts = fabric.interface(FabricScripts)
+    pdk = ctx.build_inputs.one(Pdk)
     netlist = emit(
         directory,
         f"{module}.v",
-        ctx.fabric.interface(GeneratedRtl).rtl,
+        fabric.interface(GeneratedRtl).rtl,
         scripts.synth,
-        ctx.pdk.liberty,
+        pdk.liberty,
     )
-    lef = emit(directory, f"{module}.lef", netlist, scripts.pnr, ctx.pdk.tech_lef)
+    lef = emit(directory, f"{module}.lef", netlist, scripts.pnr, pdk.tech_lef)
     return Result.combine(
-        TimingModels.create(liberty=emit(directory, f"{module}.lib", netlist, ctx.pdk.liberty)),
-        PhysicalLayout.create(lef=lef, gds=emit(directory, f"{module}.gds", lef, ctx.pdk.cells)),
+        TimingModels.create(liberty=emit(directory, f"{module}.lib", netlist, pdk.liberty)),
+        PhysicalLayout.create(lef=lef, gds=emit(directory, f"{module}.gds", lef, pdk.cells)),
         TileInfo.create(module=module),
     )
 
@@ -106,56 +93,57 @@ class TileRecipe(PackageRecipe):
         return {"module": self.module}
 
 
-def synthesize(ctx: ImplementationContext, directory: Path) -> Result:
-    design = ctx.fabric
+def synthesize(ctx: Context, directory: Path) -> Result:
+    design = ctx.build_inputs.one(ImplementationFabric)
+    pdk = ctx.build_inputs.one(Pdk)
     inputs = rtl.sources(ctx, root=design, target="synth", resolver=FABRIC_RTL)
     script = design.interface(FabricScripts).synth
-    return Netlist.create(
-        netlist=emit(directory, "synth.v", *inputs.files, script, ctx.pdk.liberty)
-    )
+    return Netlist.create(netlist=emit(directory, "synth.v", *inputs.files, script, pdk.liberty))
 
 
-class AssemblyContext(ImplementationContext):
+class AssemblyContext(Context):
     def validate_inputs(self) -> None:
         tiles = self.build_inputs.all(Tile)
         for producer in (self.build_inputs.one(Netlist), *tiles):
-            self.require_inputs(producer, self.fabric, self.pdk)
-        modules = self.fabric.interface(DeviceDescriptor).geometry.tiles
-        if sorted(tile.module for tile in tiles) != sorted(modules):
-            raise InvalidPackage(f"{self.ref} requires one tile for each of {modules}")
+            require_same_inputs(self, producer, ImplementationFabric, Pdk)
+        fabric = self.build_inputs.one(ImplementationFabric)
+        expected = sorted(fabric.interface(DeviceDescriptor).geometry.tiles)
+        selected = sorted(tile.module for tile in tiles)
+        if selected != expected:
+            raise InvalidPackage(f"{self.ref} requires tiles {expected}, selected {selected}")
 
 
 def place(ctx: AssemblyContext, directory: Path) -> Result:
     netlist = ctx.build_inputs.one(Netlist).netlist
-    script = ctx.fabric.interface(FabricScripts).pnr
+    fabric = ctx.build_inputs.one(ImplementationFabric)
+    script = fabric.interface(FabricScripts).pnr
+    pdk = ctx.build_inputs.one(Pdk)
     files = [path for tile in ctx.build_inputs.all(Tile) for path in (tile.lef, tile.liberty)]
-    layout = emit(directory, "placed.def", netlist, script, ctx.pdk.tech_lef, *files)
+    layout = emit(directory, "placed.def", netlist, script, pdk.tech_lef, *files)
     return Result.combine(
-        Placement.create(
-            layout=layout, timing=emit(directory, "timing.rpt", layout, ctx.pdk.liberty)
-        ),
+        Placement.create(layout=layout, timing=emit(directory, "timing.rpt", layout, pdk.liberty)),
         RoutedDesign.create(routed_netlist=emit(directory, "routed.v", netlist, layout)),
     )
 
 
-class StreamContext(PhysicalContext):
+class StreamContext(Context):
     def validate_inputs(self) -> None:
-        placement = self.build_inputs.one(Placement)
-        self.require_inputs(placement, self.pdk)
-        placed = self.build_dependencies(placement).all(Tile)
-        tiles = self.build_inputs.all(Tile)
-        if len(tiles) != len(placed):
-            raise InvalidPackage(f"{self.ref} needs all {len(placed)} tiles from {placement.ref}")
-        self.require_inputs(placement, *tiles)
+        require_same_inputs(self, self.build_inputs.one(Placement), Pdk, Tile)
 
 
 def stream(ctx: StreamContext, directory: Path) -> Result:
     layout = ctx.build_inputs.one(Placement).layout
+    pdk = ctx.build_inputs.one(Pdk)
     macros = (tile.gds for tile in ctx.build_inputs.all(Tile))
-    return Tapeout.create(gds=emit(directory, "fabric.gds", layout, ctx.pdk.cells, *macros))
+    return Tapeout.create(gds=emit(directory, "fabric.gds", layout, pdk.cells, *macros))
 
 
-def verify(ctx: PhysicalContext, directory: Path) -> Result:
+class VerificationContext(Context):
+    def validate_inputs(self) -> None:
+        require_same_inputs(self, self.build_inputs.one(Tapeout), Pdk)
+
+
+def verify(ctx: VerificationContext, directory: Path) -> Result:
     tapeout = ctx.build_inputs.one(Tapeout)
-    ctx.require_inputs(tapeout, ctx.pdk)
-    return Report.create(report=emit(directory, "drc.rpt", tapeout.gds, ctx.pdk.rules))
+    rules = ctx.build_inputs.one(Pdk).rules
+    return Report.create(report=emit(directory, "drc.rpt", tapeout.gds, rules))

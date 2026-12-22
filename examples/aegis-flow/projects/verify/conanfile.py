@@ -1,14 +1,13 @@
-from vectra_aegis_flow.fabric import GeneratedRtl
+from vectra_aegis_flow import inputs as build
 from vectra_aegis_flow.fpga import verify
 from vectra_aegis_flow.stubs import Report
 
-from vectra.api.recipes import Input, PackageRecipe, Transformation
-from vectra.api.runtime import Context
+from vectra.api.recipes import PackageRecipe
 
 
 class Recipe(PackageRecipe):
     name = "aegis-verify"
     version = "1.0"
-    inputs = (Input("aegis-fabric/1.0", GeneratedRtl, "build"),)
+    inputs = (build.RTL,)
     result = Report
-    transform = Transformation(Context, verify)
+    transform = staticmethod(verify)
