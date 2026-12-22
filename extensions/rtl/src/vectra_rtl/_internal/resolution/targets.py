@@ -23,9 +23,7 @@ def select_components(graph: RtlGraph, top: str | None) -> dict[Ref, ComponentSo
     root = graph.components[graph.root_ref]
     if top is not None:
         if root.fixed_top is not None and root.fixed_top != top:
-            raise InvalidPackage(
-                f"Hard macro or compiled memory {graph.root_ref} fixes RTL top {root.fixed_top!r}"
-            )
+            raise InvalidPackage(f"Package {graph.root_ref} fixes RTL top {root.fixed_top!r}")
         root = replace(root, fixed_top=top)
     return _select_sources(graph, root)
 

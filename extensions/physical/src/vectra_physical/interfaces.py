@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
+from typing import ClassVar
 
 from vectra.api.runtime import Artifact, Interface, Package
 
@@ -28,20 +29,22 @@ class TimingModels(Interface):
 
 
 class PhysicalData(Package):
-    timing = TimingModels.bind()
-    physical = PhysicalLayout.bind()
+    requires: ClassVar[tuple[type[Interface], ...]] = (
+        TimingModels,
+        PhysicalLayout,
+    )
 
     @property
     def liberty(self) -> Path:
-        return self.timing.liberty
+        return self.interface(TimingModels).liberty
 
     @property
     def lef(self) -> Path:
-        return self.physical.lef
+        return self.interface(PhysicalLayout).lef
 
     @property
     def gds(self) -> Path:
-        return self.physical.gds
+        return self.interface(PhysicalLayout).gds
 
 
 ATPG_SIMULATION_DATA = "atpg-simulation-data"
@@ -61,7 +64,11 @@ class RoutedDesign(Interface):
 
 
 class PnRResult(PhysicalData):
-    design = RoutedDesign.bind()
+    requires: ClassVar[tuple[type[Interface], ...]] = (RoutedDesign,)
+
+    @property
+    def design(self) -> RoutedDesign:
+        return self.interface(RoutedDesign)
 
     @property
     def routed_netlist(self) -> Path:

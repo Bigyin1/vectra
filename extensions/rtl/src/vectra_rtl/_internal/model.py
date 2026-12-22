@@ -108,7 +108,6 @@ class SourceLayout:
     """Provenance before package sorting, shared by all top selections."""
 
     groups: tuple[SourceOrderBlock, ...] = ()
-    soft_ip_refs: frozenset[Ref] = frozenset()
     top_scopes: tuple[TopScope, ...] = ()
     library_owners: tuple[tuple[Path, Ref], ...] = ()
     omitted_filesets: tuple[OmittedFileset, ...] = ()
@@ -117,37 +116,6 @@ class SourceLayout:
     auto_incdirs: bool = False
     sort_packages: bool = True
     auto_incdirs_overrides: Mapping[str, bool] = field(default_factory=frozendict)
-
-
-_MACRO_DEFAULTS = {
-    "soft-ip": False,
-    "models": False,
-    "hard-macro": True,
-    "compiled-memory": True,
-}
-
-
-def rtl_policy(kind: object, macro_boundary: object) -> tuple[str, bool]:
-    """Custom classifications must explicitly define their traversal behavior."""
-    if not isinstance(kind, str) or not kind.strip():
-        raise InvalidPackage("Expected a non-empty RTL component kind (rtl_kind)")
-    if macro_boundary is None:
-        if kind not in _MACRO_DEFAULTS:
-            raise InvalidPackage(
-                f"Unknown RTL component kind {kind!r}. Set macro_boundary explicitly"
-            )
-        return kind, _MACRO_DEFAULTS[kind]
-    if not isinstance(macro_boundary, bool):
-        raise InvalidPackage("macro_boundary must be a boolean")
-    return kind, macro_boundary
-
-
-@dataclass(frozen=True)
-class MacroInput:
-    """Physical component metadata from the already resolved Conan graph."""
-
-    kind: str
-    package_id: str
 
 
 @dataclass(frozen=True)
@@ -174,8 +142,8 @@ class SourceList:
     context: BuildContext = _DEFAULT_CONTEXT
     incdirs: tuple[Path, ...] = ()
     defines: tuple[str, ...] = ()
-    macros: tuple[Ref, ...] = ()
-    macro_inputs: Mapping[Ref, MacroInput] = field(default_factory=frozendict, kw_only=True)
+    dependencies: tuple[Ref, ...] = field(default=(), kw_only=True)
+    omitted_dependencies: tuple[Ref, ...] = field(default=(), kw_only=True)
     tops: tuple[str, ...] = ()
     package_files: tuple[Path, ...] = ()
     vlibs: tuple[Path, ...] = ()
@@ -200,13 +168,13 @@ class SourceList:
             raise InvalidPackage(f"Skipped library also selected by ordinary add: {conflict}")
         self._check_library_overlap()
 
-    @cached_property
-    def soft_ip_files(self) -> tuple[Path, ...]:
-        """Compilation paths of selected soft IP dependencies in final tool order."""
+    def files_for(self, *refs: Ref) -> tuple[Path, ...]:
+        """Compilation paths owned by the selected packages in final tool order."""
+        selected = set(refs)
         owned = {
             path
             for group in self._layout.groups
-            if group.component in self._layout.soft_ip_refs
+            if group.component in selected
             for path in group.files
         }
         return tuple(path for path in self.files if path in owned)
@@ -286,7 +254,7 @@ class SourceList:
 
 @dataclass(frozen=True)
 class RtlMetadata:
-    """Fixed logical design top of a released hard macro or compiled memory."""
+    """Optional fixed logical top for a published RTL package."""
 
     top: str | None = None
 

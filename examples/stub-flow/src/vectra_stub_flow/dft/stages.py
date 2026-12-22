@@ -13,6 +13,7 @@ from vectra.api.runtime import Result
 
 from ..common.stage import GeneratedRecipe, StubContext
 from ..inputs import PnR
+from ..rtl.policy import PHYSICAL_RTL
 
 
 class DftInsertionContext(StubContext):
@@ -27,7 +28,7 @@ class DftInsertionContext(StubContext):
 
     @cached_property
     def rtl_sources(self) -> SourceList:
-        return rtl.sources(self, root=self.design, target="synth", exclude_macros=True)
+        return rtl.sources(self, root=self.design, target="synth", resolver=PHYSICAL_RTL)
 
     def input_metadata(self) -> dict[str, JSON]:
         return {"sources": [path.name for path in self.rtl_sources.files]}

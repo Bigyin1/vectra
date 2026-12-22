@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from vectra.api.records import Ref
 from vectra_rtl._internal.model import BuildContext, SourceList
+from vectra_rtl.providers import DEFAULT_RESOLVER, RtlResolver
 
 _DEFAULT_CONTEXT = BuildContext()
 
@@ -29,7 +30,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     *,
     target: str | None = None,
     context: BuildContext = _DEFAULT_CONTEXT,
-    exclude_macros: bool = False,
+    resolver: RtlResolver = DEFAULT_RESOLVER,
     config: VectraConfig | None = None,
 ) -> SourceList:
     """Generate the source list of a local recipe or published RTL package.
@@ -39,9 +40,8 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     The requested mode still determines which targets to select in dependencies.
     An explicit top overrides the suggested tops.
 
-    With ``exclude_macros``, macro branches contribute their exact references.
+    The resolver selects runtime dependencies, cuts branches and adapts external models.
     Shared inputs reachable along another branch still contribute files.
-    Published hard macros and compiled memories retain their fixed logical top.
     By default, sort packages within each File Set. Use the slang command for diagnostics.
     Set ``sort_packages`` to ``false`` in the root sources.yaml to keep the declared order.
     Pass ``config`` to apply the flow's logging options.
@@ -52,7 +52,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
         top,
         target,
         context=context,
-        exclude_macros=exclude_macros,
+        resolver=resolver,
         config=config,
     )
 
@@ -64,7 +64,7 @@ def _prepared_sources(  # noqa: PLR0913 - Same options for local recipes and rel
     target: str | None,
     *,
     context: BuildContext,
-    exclude_macros: bool,
+    resolver: RtlResolver,
     config: VectraConfig | None,
     lockfile: Path | None = None,
 ) -> SourceList:
@@ -78,7 +78,7 @@ def _prepared_sources(  # noqa: PLR0913 - Same options for local recipes and rel
             top,
             target,
             context=context,
-            exclude_macros=exclude_macros,
+            resolver=resolver,
             config=config,
             lockfile=lockfile,
         )

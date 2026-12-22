@@ -7,9 +7,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from itertools import chain
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, TypeVar, cast, overload
-
-from typing_extensions import Self
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypeVar, cast
 
 from .errors import InvalidPackage
 from .fields import Artifact, Metadata
@@ -28,13 +26,32 @@ class Result:
 
     external_outputs: frozenset[str] = field(default=frozenset(), kw_only=True)
     _origin: object | None = field(default=None, repr=False, compare=False, kw_only=True)
-    _package: type[Package] | None = field(default=None, repr=False, kw_only=True)
+    _interfaces: tuple[type[Interface], ...] = field(default=(), repr=False, kw_only=True)
 
     def __post_init__(self) -> None:
         if self.external_outputs - self.outputs.keys():
             raise InvalidPackage("External outputs must be declared in the result")
         if any(not isinstance(key, str) or not key for key in self.outputs):
             raise InvalidPackage("Outputs require non-empty string roles")
+
+    @classmethod
+    def combine(cls, *parts: Result) -> Result:
+        """Combine independently produced interfaces, qualifying overlapping roles by ID."""
+        if any(len(part._interfaces) != 1 or part._origin is not None for part in parts):
+            raise InvalidPackage(
+                "Combine two or more individual interface results before execution"
+            )
+        contracts = tuple(part._interfaces[0] for part in parts)
+        layout = _ResultLayout(contracts)
+        outputs: dict[str, Path] = {}
+        metadata: dict[str, JSON] = {}
+        for contract, part in zip(contracts, parts, strict=True):
+            keys = layout._role_keys[contract.id]
+            outputs.update((keys[role], path) for role, path in part.outputs.items())
+            metadata[contract.id] = part.metadata
+        return cls(
+            outputs, metadata, external_outputs=layout._external_roles, _interfaces=contracts
+        )
 
 
 class GitSources:
@@ -85,18 +102,16 @@ class _Access:
         return self.record
 
 
-class _Binding(Generic[ContractT]):
-    def __init__(self, reader: type[ContractT]) -> None:
-        self.reader = reader
-
-    @overload
-    def __get__(self, instance: None, owner: type[Package]) -> _Binding[ContractT]: ...
-    @overload
-    def __get__(self, instance: Package, owner: type[Package]) -> ContractT: ...
-    def __get__(
-        self, instance: Package | None, owner: type[Package]
-    ) -> ContractT | _Binding[ContractT]:
-        return self if instance is None else instance.interface(self.reader)
+def _contracts(readers: tuple[type[Interface], ...]) -> dict[str, type[Interface]]:
+    contracts = {}
+    for reader in readers:
+        if not isinstance(reader, type) or not issubclass(reader, Interface):
+            raise InvalidPackage("Expected an Interface subclass")
+        key, _ = reader._identity()
+        if key in contracts:
+            raise InvalidPackage(f"Duplicate interface {key}")
+        contracts[key] = reader
+    return contracts
 
 
 class Package:
@@ -104,10 +119,7 @@ class Package:
 
     _contracts: ClassVar[Mapping[str, type[Interface]]] = {}
     _source_policy: ClassVar[Literal["none", "optional", "required"]] = "none"
-    _external_roles: ClassVar[frozenset[str]] = frozenset()
-    _role_keys: ClassVar[Mapping[str, Mapping[str, str]]] = {}
-    _required_roles: ClassVar[frozenset[str]] = frozenset()
-    _artifacts: ClassVar[Mapping[str, Artifact]] = {}
+    requires: ClassVar[tuple[type[Interface], ...]] = ()
 
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
@@ -116,45 +128,23 @@ class Package:
         if {"required_outputs", "external_outputs"} & vars(cls).keys():
             raise InvalidPackage("Declare files with Artifact() or Artifact(external=True)")
         cls._declare_fields()
-        cls._declare_roles()
 
     @classmethod
     def _declare_fields(cls) -> None:
-        declarations = cls._declarations()
-        bindings = {k: v.reader for k, v in declarations.items() if isinstance(v, _Binding)}
-        if len(bindings) != len(declarations) or any(
+        if cls._declarations() or any(
             hasattr(cls, key) for key in ("id", "version", "optional_roles")
         ):
-            raise InvalidPackage(
-                f"Composite {cls.__name__} can only bind interfaces. Declare fields on an Interface"
-            )
-        cls._contracts = bindings
-        cls._ids()
-        if any(reader._source_policy == "required" for reader in bindings.values()):
+            raise InvalidPackage(f"Composite {cls.__name__}: Declare fields on an Interface")
+        inherited = tuple(
+            contract
+            for base in cls.__bases__
+            if issubclass(base, Package)
+            for contract in base._contracts.values()
+        )
+        cls._contracts = _contracts((*inherited, *vars(cls).get("requires", ())))
+        cls.requires = tuple(cls._contracts.values())
+        if any(reader._source_policy == "required" for reader in cls.requires):
             cls._source_policy = "required"
-
-    @classmethod
-    def _declare_roles(cls) -> None:
-        """Qualify only repeated roles in the producer's flat Result namespace."""
-        roles = {
-            name: [*(field.role for field in reader._artifacts.values()), *reader.optional_roles]
-            for name, reader in cls._contracts.items()
-        }
-        counts = Counter(chain.from_iterable(roles.values()))
-        keys = {
-            name: {role: f"{name}.{role}" if counts[role] > 1 else role for role in group}
-            for name, group in roles.items()
-        }
-        if len({key for group in keys.values() for key in group.values()}) != counts.total():
-            raise InvalidPackage(f"Conflicting package fields on {cls.__name__}")
-        cls._role_keys = keys
-        fields = {
-            keys[name][field.role]: field
-            for name, reader in cls._contracts.items()
-            for field in reader._artifacts.values()
-        }
-        cls._required_roles = frozenset(fields)
-        cls._external_roles = frozenset(key for key, field in fields.items() if field.external)
 
     @classmethod
     def _declarations(cls) -> dict[str, Any]:
@@ -165,7 +155,7 @@ class Package:
             inherited = fields.get(name)
             if inherited is not None and type(value) is not type(inherited):
                 raise InvalidPackage(f"Cannot shadow inherited field {cls.__name__}.{name}")
-            if not isinstance(value, (Artifact, Metadata, GitSources, _Binding)):
+            if not isinstance(value, (Artifact, Metadata, GitSources)):
                 continue
             if name.startswith("_") or name in {"id", "version"} or hasattr(Interface, name):
                 raise InvalidPackage(f"Reserved package field {cls.__name__}.{name}")
@@ -173,24 +163,6 @@ class Package:
                 value._check_declaration(name, inherited)
             fields[name] = value
         return fields
-
-    @classmethod
-    def create(cls, **values: object) -> Result:
-        """Collect the files and metadata of this package's bound interfaces."""
-        if not cls._contracts:
-            raise InvalidPackage("Use Result for untyped packages")
-        cls._check_bindings(values)
-        outputs: dict[str, Path] = {}
-        metadata: dict[str, JSON] = {}
-        for name, reader in cls._contracts.items():
-            value = values.get(name, {})
-            if not isinstance(value, Mapping):
-                raise InvalidPackage(f"Expected fields for {name}")
-            result = reader.create(**value)
-            for role, path in result.outputs.items():
-                outputs[cls._role_keys[name][role]] = path
-            metadata[name] = result.metadata
-        return Result(outputs, metadata, external_outputs=cls._external_roles, _package=cls)
 
     @classmethod
     def check_interface(cls, record: Record) -> None:
@@ -207,15 +179,11 @@ class Package:
 
     @classmethod
     def _ids(cls) -> frozenset[str]:
-        contracts = cls._contracts
-        ids = frozenset(reader._identity()[0] for reader in contracts.values())
-        if len(ids) != len(contracts):
-            raise InvalidPackage(f"Duplicate interface on {cls.__name__}")
-        return ids
+        return frozenset(reader._identity()[0] for reader in cls._contracts.values())
 
     @classmethod
     def interface_type(cls, interface_id: str) -> type[Interface] | None:
-        """Find the consumer's declaration for an ID, including bound interfaces."""
+        """Find the consumer's declaration for an ID, including composite readers."""
         for contract in cls._contracts.values():
             if contract._identity()[0] == interface_id:
                 return contract
@@ -242,42 +210,6 @@ class Package:
         value = reader(self._record)
         value._access = self._access
         return value
-
-    @classmethod
-    def _check_bindings(cls, values: object) -> None:
-        if not cls._contracts or "" in cls._contracts or values is None:
-            return
-        if not isinstance(values, Mapping):
-            raise InvalidPackage(f"Expected metadata for {cls.__name__}")
-        if unknown := values.keys() - cls._contracts.keys():
-            raise InvalidPackage(
-                f"Unknown bindings on {cls.__name__}: {sorted(unknown)}. "
-                f"Expected: {sorted(cls._contracts)}"
-            )
-
-    @classmethod
-    def _validate_outputs(
-        cls, owner: str, outputs: Mapping[str, Path], metadata: object, external: frozenset[str]
-    ) -> None:
-        """Apply the same artifact contract to local and published runs."""
-        cls._check_bindings(metadata)
-        missing = cls._required_roles - outputs.keys()
-        if missing:
-            names = ", ".join(sorted(missing))
-            raise InvalidPackage(f"Package {owner} is missing outputs: {names}")
-        cls._validate_paths(outputs, external | cls._external_roles)
-        for name, contract in cls._contracts.items():
-            data = metadata.get(name) if name and isinstance(metadata, Mapping) else metadata
-            for item in contract._metadata_fields.values():
-                item.read(data, owner)
-
-    @staticmethod
-    def _validate_paths(outputs: Mapping[str, Path], external: frozenset[str]) -> None:
-        for role, path in outputs.items():
-            if role in external and not path.is_absolute():
-                raise InvalidPackage(f"External output {role!r} requires an absolute path")
-            if role not in external and not path.expanduser().is_file():
-                raise InvalidPackage(f"Output {role!r} is not a regular file: {path}")
 
     @property
     def ref(self) -> Ref:
@@ -349,10 +281,7 @@ class Interface(Package):
     version: ClassVar[str]
     _metadata_fields: ClassVar[Mapping[str, Metadata[Any]]] = {}
 
-    @classmethod
-    def bind(cls) -> _Binding[Self]:
-        """Require one versioned interface in a flat composition."""
-        return _Binding(cls)
+    _artifacts: ClassVar[Mapping[str, Artifact]] = {}
 
     @classmethod
     def _identity(cls) -> tuple[str, str]:
@@ -426,8 +355,8 @@ class Interface(Package):
     @classmethod
     def _declare_fields(cls) -> None:
         declarations = cls._declarations()
-        if any(isinstance(v, _Binding) for v in declarations.values()):
-            raise InvalidPackage("Declare interface bindings on a Package subclass")
+        if cls.requires:
+            raise InvalidPackage("Declare requires on a Package subclass")
         cls._contracts = {"": cls}
         cls._artifacts = {k: v for k, v in declarations.items() if isinstance(v, Artifact)}
         cls._metadata_fields = {k: v for k, v in declarations.items() if isinstance(v, Metadata)}
@@ -448,4 +377,86 @@ class Interface(Package):
             name: field._serialize(values, cls.__name__)
             for name, field in cls._metadata_fields.items()
         }
-        return Result(outputs, metadata, external_outputs=cls._external_roles, _package=cls)
+        return Result(
+            outputs,
+            metadata,
+            external_outputs=frozenset(a.role for a in cls._artifacts.values() if a.external),
+            _interfaces=(cls,),
+        )
+
+
+class _ResultLayout:
+    """Map interface-local roles into the flat file list used by Conan."""
+
+    def __init__(self, declaration: type[Package] | tuple[type[Interface], ...]) -> None:
+        self.declaration = declaration
+        if isinstance(declaration, tuple):
+            if not declaration or len(declaration) == 1:
+                raise InvalidPackage(
+                    "Declare a single interface directly or a tuple of at least two"
+                )
+            self._contracts: Mapping[str, type[Interface]] = _contracts(declaration)
+        else:
+            declaration._ids()
+            self._contracts = declaration._contracts
+        self.name = ", ".join(item.__name__ for item in self._contracts.values()) or "Package"
+        self.requires_source = any(
+            item._source_policy == "required" for item in self._contracts.values()
+        )
+        self._declare_roles()
+
+    def _declare_roles(self) -> None:
+        """Qualify only repeated roles in the producer's flat Result namespace."""
+        roles = {
+            name: [*(field.role for field in reader._artifacts.values()), *reader.optional_roles]
+            for name, reader in self._contracts.items()
+        }
+        counts = Counter(chain.from_iterable(roles.values()))
+        keys = {
+            name: {role: f"{name}.{role}" if counts[role] > 1 else role for role in group}
+            for name, group in roles.items()
+        }
+        if len({key for group in keys.values() for key in group.values()}) != counts.total():
+            raise InvalidPackage(f"Conflicting package fields on {self.name}")
+        self._role_keys = keys
+        fields = {
+            keys[name][field.role]: field
+            for name, reader in self._contracts.items()
+            for field in reader._artifacts.values()
+        }
+        self._required_roles = frozenset(fields)
+        self._external_roles = frozenset(key for key, field in fields.items() if field.external)
+
+    def _check_metadata(self, values: object) -> None:
+        if not self._contracts or "" in self._contracts or values is None:
+            return
+        if not isinstance(values, Mapping):
+            raise InvalidPackage(f"Expected metadata for {self.name}")
+        if unknown := values.keys() - self._contracts.keys():
+            raise InvalidPackage(
+                f"Unknown interfaces on {self.name}: {sorted(unknown)}. "
+                f"Expected: {sorted(self._contracts)}"
+            )
+
+    def _validate_outputs(
+        self, owner: str, outputs: Mapping[str, Path], metadata: object, external: frozenset[str]
+    ) -> None:
+        """Apply the same artifact contract to local and published runs."""
+        self._check_metadata(metadata)
+        missing = self._required_roles - outputs.keys()
+        if missing:
+            names = ", ".join(sorted(missing))
+            raise InvalidPackage(f"Package {owner} is missing outputs: {names}")
+        self._validate_paths(outputs, external | self._external_roles)
+        for name, contract in self._contracts.items():
+            data = metadata.get(name) if name and isinstance(metadata, Mapping) else metadata
+            for item in contract._metadata_fields.values():
+                item.read(data, owner)
+
+    @staticmethod
+    def _validate_paths(outputs: Mapping[str, Path], external: frozenset[str]) -> None:
+        for role, path in outputs.items():
+            if role in external and not path.is_absolute():
+                raise InvalidPackage(f"External output {role!r} requires an absolute path")
+            if role not in external and not path.expanduser().is_file():
+                raise InvalidPackage(f"Output {role!r} is not a regular file: {path}")

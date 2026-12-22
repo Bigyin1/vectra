@@ -12,5 +12,15 @@ class Abstract(Interface):
 
 
 class PhysicalModel(Package):
-    timing = TimingModels.bind()
-    physical = Abstract.bind()
+    requires = (
+        TimingModels,
+        Abstract,
+    )
+
+    @property
+    def physical(self) -> Abstract:
+        return self.interface(Abstract)
+
+    @property
+    def timing(self) -> TimingModels:
+        return self.interface(TimingModels)

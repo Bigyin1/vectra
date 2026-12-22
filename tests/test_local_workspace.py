@@ -71,12 +71,9 @@ def test_native_recipe_reads_project_edits_without_sync(
         assert graph.requirements == (util,)
         assert graph.record.interfaces["vectra.rtl"].metadata == {
             "changed": True,
-            "rtl_kind": "soft-ip",
         }
         assert tuple(r.ref for r in graph.get(with_sources=True)) == (util, cpu)
-    assert old.requirements == () and old.record.interfaces["vectra.rtl"].metadata == {
-        "rtl_kind": "soft-ip"
-    }
+    assert old.requirements == () and old.record.interfaces["vectra.rtl"].metadata == {}
 
 
 def test_local_source_and_missing_artifact_paths_come_from_recipe(

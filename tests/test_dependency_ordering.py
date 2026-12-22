@@ -64,7 +64,7 @@ def test_root_controls_package_order_for_all_components(
     )
     inputs = catalog.prepare(recipe, expected=RtlContext).context.sources("top", target=None)
     assert inputs.files == expected
-    assert inputs.soft_ip_files == expected[:-1]
+    assert inputs.files_for(*inputs.dependencies) == expected[:-1]
     assert sort_packages(inputs).files == sorted_files
     (root / "top.sv").write_text("module top; leaf dut(); logic [`ROOT_WIDTH:0] a; endmodule\n")
     (root / "width.sv").write_text("`define ROOT_WIDTH 3\n")
@@ -118,7 +118,7 @@ def test_manual_root_preserves_every_transitive_group(
         middle / "words.sv",
         root / "top.sv",
     )
-    assert result.soft_ip_files == result.files[:-1]
+    assert result.files_for(*result.dependencies) == result.files[:-1]
     assert not result.incdirs
     assert not Path("ignored.log").exists()
     assert not Path(".vectra/reports").exists()
@@ -159,7 +159,7 @@ def test_root_controls_published_dependency_ordering(
     write_files(root, {"sources.yaml": _FILES, "top.sv": _TOP})
     set_options(root, sort_packages=False)
     result = source_list(reader, locked_recipe(reader, consumer), "top")
-    assert result.soft_ip_files == result.files[:2]
+    assert result.files_for(*result.dependencies) == result.files[:2]
     assert result.incdirs == (result.files[0].parent / "inc",)
     assert [item.name for item in result.files] == ["leaf.sv", "width.sv", "top.sv"]
     assert [item.name for item in sort_packages(result).files] == ["width.sv", "leaf.sv", "top.sv"]

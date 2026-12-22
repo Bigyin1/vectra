@@ -8,18 +8,22 @@ from . import CellLibrary, MemoryModel, PhysicalLibrary, PhysicalMemory
 
 
 class LibraryRtl(Package):
-    rtl = RtlSources.bind()
-    cells = CellLibrary.bind()
+    requires = (
+        RtlSources,
+        CellLibrary,
+    )
 
 
 class MemoryRtl(Package):
-    rtl = RtlSources.bind()
-    memory = MemoryModel.bind()
+    requires = (
+        RtlSources,
+        MemoryModel,
+    )
 
 
 class TechnologyLibrary(PhysicalLibrary):
-    rtl = RtlSources.bind()
+    requires = (RtlSources,)
 
 
 class CompiledMemory(PhysicalMemory):
-    rtl = RtlSources.bind()
+    requires = (RtlSources,)

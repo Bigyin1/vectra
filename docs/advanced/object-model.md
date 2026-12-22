@@ -5,7 +5,7 @@ classDiagram
     ConanFile <|-- PackageRecipe
     PackageRecipe <|-- RtlRecipe
     PackageRecipe --> Context : context_type
-    PackageRecipe --> Package : result
+    PackageRecipe --> Interface : result formats
     Catalog --> Execution : prepare
     Execution --> Context : tool inputs
     Catalog --> Context : inspect release
@@ -19,15 +19,15 @@ classDiagram
     Package <|-- PhysicalData
     Interface <|-- TimingModels
     Interface <|-- PhysicalLayout
-    PhysicalData o-- TimingModels : timing
-    PhysicalData o-- PhysicalLayout : physical
+    PhysicalData o-- TimingModels : requires
+    PhysicalData o-- PhysicalLayout : requires
 ```
 
 The recipe author chooses the inputs. The flow author supplies the result
-class, context and optional transformation. `Result` holds prepared
+formats, context and optional transformation. `Result` holds prepared
 outputs during a run. Consumers access published data through `Package`
 objects. Each `Interface` defines one versioned data format. A `Package` subclass
-binds the formats its consumer needs.
+lists the formats its consumer needs with `requires`.
 For example, Stub Flow's `PhysicalData` requests both timing and layout from
 the same package. The RTL classes come from the optional extension.
 

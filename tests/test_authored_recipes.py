@@ -34,7 +34,7 @@ from vectra_rtl.recipes import RtlRecipe
 class Design(RtlRecipe):
     name = "demo.design"
     version = "1.2"
-    rtl_kind = 'hard-macro'
+    fixed_top = True
 """
 
 

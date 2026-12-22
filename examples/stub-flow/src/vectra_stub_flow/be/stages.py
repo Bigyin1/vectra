@@ -22,6 +22,7 @@ from vectra.api.runtime import Result
 
 from ..common.reports import macro_summary
 from ..common.stage import GeneratedRecipe, StubContext
+from ..rtl.policy import PHYSICAL_RTL
 
 
 class SynthesisContext(StubContext):
@@ -49,7 +50,7 @@ def synthesize(ctx: SynthesisContext, directory: Path) -> Result:
     if isinstance(design, DftRtl):
         sources = SourceList(files=(design.rtl,), target="synth")
     else:
-        sources = rtl.sources(ctx, root=design, target="synth", exclude_macros=True)
+        sources = rtl.sources(ctx, root=design, target="synth", resolver=PHYSICAL_RTL)
     return ctx.write_outputs(
         Netlist.create(netlist=directory / "synthesis" / "netlist.v"),
         rtl=sources.files,
@@ -117,7 +118,7 @@ class SynthesisRecipe(GeneratedRecipe):
 
 
 class PnRRecipe(GeneratedRecipe):
-    result = PnRResult
+    result = (PhysicalLayout, TimingModels, RoutedDesign)
     context_type = PnRContext
     transform = staticmethod(place_and_route)
     output_name: str | None = None

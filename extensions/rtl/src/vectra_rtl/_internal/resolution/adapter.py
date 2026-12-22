@@ -17,11 +17,11 @@ from vectra.api.runtime import Context, Package
 from vectra.api.runtime.dependencies import Dependencies, DependencyGraph
 from vectra_rtl.context import RtlContext
 from vectra_rtl.packages import RtlSources
+from vectra_rtl.providers import RtlProvider, RtlResolver
 from vectra_rtl.recipes import RtlModelsRecipe
 
-from ...filters import has_rtl_inputs, is_macro_package, rtl_kind_of
-from ..metadata import is_rtl_model_package, rtl_metadata
-from ..model import BuildContext, MacroInput
+from ..metadata import rtl_metadata
+from ..model import BuildContext
 from ..sources.manifest import SourcesManifest
 from ..sources.paths import HDL_SUFFIXES, PACKAGED_SOURCES_MANIFEST
 from .component import ComponentSources
@@ -40,9 +40,8 @@ class RtlGraph:
     components: Mapping[Ref, ComponentSources]
     children: Mapping[Ref, Mapping[str, Ref]]
     options: Mapping[Ref, Mapping[str, str]]
-    macros: tuple[Ref, ...]
-    macro_inputs: Mapping[Ref, MacroInput]
-    macro_names: tuple[str, ...]
+    omitted: tuple[Ref, ...]
+    blackboxes: tuple[str, ...]
 
 
 def prepare_graph(  # noqa: PLR0913 - Catalog and context have different entry points.
@@ -52,7 +51,7 @@ def prepare_graph(  # noqa: PLR0913 - Catalog and context have different entry p
     context: BuildContext,
     config: VectraConfig | None,
     lockfile: Path | None,
-    exclude_macros: bool,
+    resolver: RtlResolver,
     target: str | None,
 ) -> RtlGraph:
     """Reuse the active tool graph, or prepare a working or published project."""
@@ -62,7 +61,7 @@ def prepare_graph(  # noqa: PLR0913 - Catalog and context have different entry p
         graph, recipe = _resolve_project(
             catalog, project, context=context, config=config, lockfile=lockfile
         )
-    return _collect(graph, recipe, exclude_macros, target)
+    return _collect(graph, recipe, resolver, target)
 
 
 def _active_project(
@@ -99,68 +98,85 @@ def _resolve_project(
 
 
 def _collect(
-    graph: Graph, recipe: PackageRecipe | None, exclude_macros: bool, target: str | None
+    graph: Graph, recipe: PackageRecipe | None, resolver: RtlResolver, target: str | None
 ) -> RtlGraph:
     log.info("Collecting RTL sources for %s (target %s)", graph.root_ref, target or "default")
     if recipe is None:
         check_rtl_schema(graph, graph.record)
-    dependencies = rtl_dependencies(graph, exclude_macros=exclude_macros)
-    macros = tuple(item.ref for item in dependencies.topological() if is_macro_package(item))
-    skipped = set(macros) if exclude_macros else set()
-    refs = tuple(item.ref for item in dependencies.topological() if item.ref not in skipped)
-    log.debug("Selected %d RTL dependencies (exclude macros: %s)", len(refs), exclude_macros)
-    selected = refs if recipe else (*refs, graph.root_ref)
-    components = {
-        record.ref: declared_sources(graph, record)
-        for record in graph.get(selected, with_sources=True)
-    }
-    if recipe:
-        components[graph.root_ref] = working_sources(recipe)
-
+    dependencies = _rtl_dependencies(graph, resolver)
+    packages = dependencies.topological()
+    omitted = {p.ref: p for p in packages if resolver.select and not resolver.select(p)}
+    blackboxes = tuple(
+        name
+        for item in omitted.values()
+        if resolver.blackboxes
+        for name in resolver.blackboxes(item)
+    )
+    components = _components(graph, recipe, resolver, packages, omitted=omitted)
     root = replace(components[graph.root_ref], target=target)
     components[graph.root_ref] = root
     if targets := root.configuration.definition.dependency_targets:
-        _validate_root_targets(graph, refs, exclude_macros, targets)
+        _validate_root_targets(graph, tuple(p.ref for p in packages), resolver, targets)
     return RtlGraph(
         root_ref=graph.root_ref,
         components=components,
         children=_rtl_children(graph.root_ref, dependencies),
         options={ref: graph.options(ref) for ref in components},
-        macros=macros,
-        macro_inputs=macro_dependencies(graph, macros) if exclude_macros else {},
-        macro_names=_macro_blackboxes(graph, macros) if exclude_macros else (),
+        omitted=tuple(omitted),
+        blackboxes=blackboxes,
     )
+
+
+def _validate_providers(graph: Graph, providers: Mapping[Ref, RtlProvider | None]) -> None:
+    for ref, provider in providers.items():
+        if provider is None:
+            check_rtl_schema(graph, graph.info(ref))
+
+
+def _components(
+    graph: Graph,
+    recipe: PackageRecipe | None,
+    resolver: RtlResolver,
+    packages: tuple[Package, ...],
+    *,
+    omitted: Mapping[Ref, Package],
+) -> dict[Ref, ComponentSources]:
+    providers = {p.ref: resolver.provider(p) for p in packages if p.ref not in omitted}
+    _validate_providers(graph, providers)
+    log.debug("Selected %d RTL dependencies, omitted %d", len(providers), len(omitted))
+    requested = tuple(providers) if recipe else (*providers, graph.root_ref)
+    records = {r.ref: r for r in graph.get(requested, with_sources=True)} if requested else {}
+    components = {}
+    for package in packages:
+        ref = package.ref
+        if ref in omitted:
+            # Keep the node for target propagation without loading its files.
+            components[ref] = ComponentSources.empty(ref)
+        elif (provider := providers[ref]) is not None:
+            components[ref] = ComponentSources.external(Package(records[ref]), provider)
+        else:
+            components[ref] = declared_sources(graph, records[ref])
+    if recipe is None:
+        components[graph.root_ref] = declared_sources(graph, records[graph.root_ref])
+    else:
+        components[graph.root_ref] = working_sources(recipe)
+
+    return components
 
 
 def check_rtl_schema(graph: Graph, record: Record) -> None:
     """Check the selected reader. Other formats can also expose an RTL manifest."""
     contract = graph.reader(record.ref).interface_type(RtlSources.id) or RtlSources
     contract.check_interface(record)
-    if rtl_kind_of(record) is None:
-        raise InvalidPackage(f"{record.ref} is not an RTL source package")
 
 
-def macro_dependencies(graph: Graph, refs: tuple[Ref, ...]) -> dict[Ref, MacroInput]:
-    result = {}
-    for ref in refs:
-        info = graph.info(ref)
-        kind = rtl_kind_of(info)
-        if kind is None or not is_macro_package(info):
-            raise InvalidPackage(f"Expected a physical component for {ref}")
-        result[ref] = MacroInput(kind, graph.package_id(ref))
-    return result
+def _rtl_dependencies(graph: Graph, resolver: RtlResolver) -> DependencyGraph:
+    def stop(package: Package) -> bool:
+        if not resolver.supports(package):
+            return True
+        return resolver.stop_at is not None and resolver.stop_at(package)
 
-
-def rtl_dependencies(graph: Graph, *, exclude_macros: bool) -> DependencyGraph:
-    dependencies = Dependencies(graph, scope="runtime").graph(
-        select=has_rtl_inputs,
-        stop_at=lambda item: (
-            not has_rtl_inputs(item) or (exclude_macros and is_macro_package(item))
-        ),
-    )
-    for item in dependencies.topological():
-        check_rtl_schema(graph, graph.info(item.ref))
-    return dependencies
+    return Dependencies(graph, scope="runtime").graph(select=resolver.supports, stop_at=stop)
 
 
 def _rtl_children(root: Ref, graph: DependencyGraph) -> dict[Ref, dict[str, Ref]]:
@@ -168,17 +184,6 @@ def _rtl_children(root: Ref, graph: DependencyGraph) -> dict[Ref, dict[str, Ref]
         return {child.ref.package_name: child.ref for child in graph.dependencies(package)}
 
     return {root: children(None), **{item.ref: children(item) for item in graph.topological()}}
-
-
-def _macro_blackboxes(graph: Graph, macros: tuple[Ref, ...]) -> tuple[str, ...]:
-    return tuple(
-        dict.fromkeys(
-            configuration.top
-            for ref in macros
-            if (configuration := rtl_metadata(graph.info(ref))) is not None
-            and configuration.top is not None
-        )
-    )
 
 
 def working_sources(recipe: PackageRecipe) -> ComponentSources:
@@ -202,11 +207,9 @@ def declared_sources(graph: Graph, record: Record) -> ComponentSources:
     native_recipe = graph.loaded_recipe(record.ref) if record.is_editable else None
     recipe = native_recipe if isinstance(native_recipe, RtlModelsRecipe) else None
     from_checkout = record.has_source
-    if record.is_editable:
-        from_checkout = (
-            recipe.track_sources if recipe is not None else not is_rtl_model_package(record)
-        )
-    fixed_top = _published_top(record)
+    if record.is_editable and recipe is not None:
+        from_checkout = recipe.track_sources
+    metadata = rtl_metadata(record)
     if not from_checkout:
         root, manifest, models = _packaged_sources(record.ref, record.files)
     else:
@@ -224,21 +227,9 @@ def declared_sources(graph: Graph, record: Record) -> ComponentSources:
         models,
         record.ref,
         recipe.source_variables_hook if recipe else hook,
-        fixed_top,
-        soft_ip=rtl_kind_of(record) == "soft-ip",
+        metadata.top if metadata else None,
         auto_incdirs=manifest.auto_incdirs if "auto_incdirs" in manifest.model_fields_set else None,
     )
-
-
-def _published_top(record: Record) -> str | None:
-    configuration = rtl_metadata(record)
-    if not is_macro_package(record):
-        return None
-    if configuration is None or configuration.top is None:
-        raise InvalidPackage(
-            f"Hard macro or compiled memory {record.ref} requires a published RTL top"
-        )
-    return configuration.top
 
 
 def _packaged_sources(
@@ -261,11 +252,11 @@ def _packaged_sources(
 
 
 def _validate_root_targets(
-    graph: Graph, refs: tuple[Ref, ...], exclude_macros: bool, targets: Mapping[str, str]
+    graph: Graph, refs: tuple[Ref, ...], resolver: RtlResolver, targets: Mapping[str, str]
 ) -> None:
     unknown = targets.keys() - {ref.package_name for ref in refs}
-    if unknown and exclude_macros:
-        all_rtl = rtl_dependencies(graph, exclude_macros=False)
+    if unknown and resolver.stop_at is not None:
+        all_rtl = _rtl_dependencies(graph, replace(resolver, stop_at=None))
         unknown.difference_update(item.ref.package_name for item in all_rtl.topological())
     if unknown:
         names = ", ".join(sorted(unknown))

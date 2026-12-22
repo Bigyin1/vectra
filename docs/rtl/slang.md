@@ -16,7 +16,9 @@ vectra-stub-rtl slang -t verif --compat-vcs -o build/verif.yaml
 ```
 
 The command prepares the same ordered inputs as the flow, then runs one
-compilation. Use `--exclude-macros` to leave out hard macro models.
+compilation. Stub Flow registers `--exclude-macros` for its physical input policy.
+Other flows can register their own filter with
+`add_slang_command(app, resolver_option=("--filter", policy))`.
 
 ## Compiler options
 

@@ -13,6 +13,7 @@ from tests.operation_trace import trace_operations
 from vectra._internal.packages.metadata import InterfaceData
 from vectra.api.catalog import Catalog, Graph
 from vectra.api.errors import Conflict, InvalidPackage
+from vectra.api.package import _ResultLayout
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import Record, Ref
 from vectra.api.runtime import (
@@ -285,7 +286,7 @@ def test_inherited_result_fields(tmp_path: Path) -> None:
             pages = Metadata(str)  # type: ignore[assignment]  # Intentional incompatible override.
 
     with pytest.raises(InvalidPackage, match="missing outputs: text"):
-        Indexed._validate_outputs("index", {"index": tmp_path}, {}, frozenset())
+        _ResultLayout(Indexed)._validate_outputs("index", {"index": tmp_path}, {}, frozenset())
 
 
 @pytest.mark.conan_remote
@@ -406,9 +407,13 @@ def test_declarative_result_contract(tmp_path: Path) -> None:
     assert result.outputs == {"source-file": path}
     assert result.metadata == {"passed": True}
     assert result.external_outputs == {"source-file"}
-    Summary._validate_outputs("report", result.outputs, result.metadata, result.external_outputs)
+    _ResultLayout(Summary)._validate_outputs(
+        "report", result.outputs, result.metadata, result.external_outputs
+    )
     with pytest.raises(InvalidPackage, match="requires an absolute path"):
-        Summary._validate_outputs("report", {"source-file": Path("report.txt")}, {}, frozenset())
+        _ResultLayout(Summary)._validate_outputs(
+            "report", {"source-file": Path("report.txt")}, {}, frozenset()
+        )
     with pytest.raises(InvalidPackage, match="Unknown fields"):
         Summary.create(source=path, typo=True)
     with pytest.raises(InvalidPackage, match="requires a Path"):

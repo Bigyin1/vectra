@@ -17,7 +17,7 @@ from ..._internal.conan.types import declared_requirements
 from ..._internal.publication.preparation import Publication, ReleaseInputs
 from ..._internal.publication.release import publish, release_inputs
 from ..errors import Conflict, InvalidPackage
-from ..package import Package, Result
+from ..package import Result
 from ..records import Record, Ref
 from .context import Context
 
@@ -61,7 +61,7 @@ class Execution(Generic[C]):
     ) -> None:
         self._catalog = catalog
         self._recipe = recipe
-        self._result = recipe.result
+        self._result = recipe._layout
         self._transform = type(recipe).transform
         self._origin = object()
         self._path = Path(recipe.recipe_folder) / "conanfile.py"
@@ -104,7 +104,7 @@ class Execution(Generic[C]):
     def _check_recipe(self) -> None:
         _check_lock(self._recipe.lockfile, self._lock)
         if (
-            self._recipe.result is not self._result
+            self._recipe.result is not self._result.declaration
             or self._recipe.context_type is not type(self.context)
             or type(self._recipe).transform is not self._transform
         ):
@@ -147,8 +147,9 @@ class Execution(Generic[C]):
                 "Publish this result through the execution that ran the transformation"
             )
         reader = self._result
-        if result._package is not None and result._package is not reader:
-            raise InvalidPackage(f"Expected {reader.__name__}, got {result._package.__name__}")
+        if result._interfaces and set(result._interfaces) != set(reader._contracts.values()):
+            actual = ", ".join(item.__name__ for item in result._interfaces)
+            raise InvalidPackage(f"Expected {reader.name}, got {actual}")
 
     def run_and_publish(self) -> Record:
         """Run in a temporary directory, publish once, then clean up local outputs."""
@@ -198,7 +199,7 @@ class Execution(Generic[C]):
         if result is not None:
             self._check_result(result)
         record = self._recipe._publication_input(result)
-        if self._result is not Package:
+        if self._result._contracts:
             self._validate_publication(record)
         if self._result._required_roles:
             record.map_artifacts(generated=result is not None)

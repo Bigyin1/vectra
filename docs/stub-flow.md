@@ -36,8 +36,12 @@ class Recipe(HardMacro.RtlRecipe):
 ```
 
 Use `Rtl("demo-cpu--rtl/1.0")` for a standalone RTL dependency, whether it is
-a soft IP or a hard macro. The producer's `rtl_kind` determines how
-`exclude_macros` treats it. Preparing a recipe with a PnR package in
+a soft IP or a hard macro. The [physical input policy](../examples/stub-flow/src/vectra_stub_flow/rtl/policy.py)
+cuts branches marked by `stub.hard-macro` or `vectra.cells.memory` for synthesis,
+DFT insertion and physical lint. Simulation includes their models.
+For older Stub Flow releases that used `rtl_kind`, republish macro RTL with
+the marker and refresh consumer locks before relying on physical filtering.
+Preparing a recipe with a PnR package in
 `Rtl(...)` raises `InvalidPackage` because the expected result is `RtlSources`.
 
 Use `Macro("demo-cpu", rtl="1.0", pnr="3.2")` to select `demo-cpu--rtl/1.0`
@@ -153,7 +157,8 @@ The SoC combines several package formats. Inspect their metadata in one
 dependency-first traversal before downloading any models.
 
 ```python
-from vectra_rtl.filters import has_rtl_inputs, rtl_kind_of
+from vectra_rtl.filters import has_rtl_inputs
+from vectra_stub_flow.rtl.policy import is_physical_block
 
 packages = ctx.dependencies.topological(
     select=has_rtl_inputs,
@@ -161,7 +166,7 @@ packages = ctx.dependencies.topological(
     metadata_only=True,
 )
 for package in packages:
-    print(package.ref, rtl_kind_of(package))
+    print(package.ref, is_physical_block(package))
 ```
 
 This includes the technology library and both memories. CPU PnR stays

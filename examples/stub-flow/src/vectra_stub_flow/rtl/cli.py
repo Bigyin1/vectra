@@ -31,6 +31,7 @@ from vectra.tools.cli import (
 
 from ..common.cli import RecipePath, configure_team, team_app
 from .checks import RtlChecks
+from .policy import PHYSICAL_RTL
 
 _ROOT_RECIPE = Path("conanfile.py")
 
@@ -70,7 +71,9 @@ app = team_app(
     callback=_configure_rtl,
 )
 add_init_rtl_project_command(app)
-add_slang_command(app, context_factory=_build_context)
+add_slang_command(
+    app, context_factory=_build_context, resolver_option=("--exclude-macros", PHYSICAL_RTL)
+)
 
 
 @app.command()

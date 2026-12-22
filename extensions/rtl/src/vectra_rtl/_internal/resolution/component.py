@@ -12,6 +12,8 @@ from subprocess import SubprocessError
 from vectra.api.diagnostics import error_detail, section, source_location
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
+from vectra.api.runtime import Package
+from vectra_rtl.providers import RtlProvider
 
 from ..model import (
     BuildContext,
@@ -22,7 +24,7 @@ from ..model import (
     TargetOverride,
 )
 from ..sources.fileset import FileInputs, FileSet, resolve_fileset, unselected_inputs
-from ..sources.manifest import SelectedTarget, SourcesManifest
+from ..sources.manifest import SelectedTarget, SourcesManifest, Target
 from ..sources.paths import SOURCES_MANIFEST, SourcePaths
 
 log = logging.getLogger("vectra." + __name__)
@@ -39,11 +41,34 @@ class ComponentSources:
     fixed_top: str | None = None
     overrides: tuple[TargetOverride, ...] = ()
     auto_incdirs: bool | None = None
-    soft_ip: bool = False
+    provider: RtlProvider | None = None
+    package: Package | None = None
+    omitted: bool = False
+
+    @classmethod
+    def empty(cls, ref: Ref) -> ComponentSources:
+        return cls(Path(), SourcesManifest(), None, (), ref, None, omitted=True)
+
+    @classmethod
+    def external(cls, package: Package, provider: RtlProvider) -> ComponentSources:
+        return cls(
+            Path(),
+            SourcesManifest(),
+            None,
+            (),
+            package.ref,
+            None,
+            package=package,
+            provider=provider,
+        )
 
     @cached_property
     def configuration(self) -> SelectedTarget:
         try:
+            if self.provider is not None or self.omitted:
+                # A transparent node forwards the requested mode, even for custom targets.
+                name = self.target or "default"
+                return SelectedTarget(name, Target(), name)
             return self.manifest.select(self.target)
         except InvalidPackage as error:
             raise InvalidPackage(
@@ -76,6 +101,12 @@ class ComponentSources:
         options: Mapping[str, str],
         context: BuildContext,
     ) -> SourceList:
+        if self.omitted:
+            return SourceList(files=(), target=self.configuration.name, context=context)
+        if self.provider is not None and self.package is not None:
+            return self.provider.sources(
+                self.package, target=self.target or "default", context=context
+            )
         if log.isEnabledFor(logging.DEBUG) and self.manifest.filesets:
             log.debug("Source manifest: %s", source_location(self.root / SOURCES_MANIFEST))
         log.debug("Preparing source variables for %s", ref)

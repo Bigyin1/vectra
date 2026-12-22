@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from vectra.api.config import VectraConfig
 from vectra.api.runtime import Context, Package
 from vectra_rtl import BuildContext, SourceList
+from vectra_rtl.providers import DEFAULT_RESOLVER, RtlResolver
 from vectra_rtl.sources import _prepared_sources
 
 
@@ -22,7 +23,7 @@ class RtlContext(Context):
         module: str | None = None,
         *,
         target: str | None,
-        exclude_macros: bool = False,
+        resolver: RtlResolver = DEFAULT_RESOLVER,
     ) -> SourceList:
         """Prepare the chosen target without resolving physical results."""
         return _prepared_sources(
@@ -31,7 +32,7 @@ class RtlContext(Context):
             module,
             target,
             context=self.build_context,
-            exclude_macros=exclude_macros,
+            resolver=resolver,
             config=self.config,
         )
 
@@ -41,7 +42,7 @@ def dependency_sources(
     rtl: Package,
     *,
     target: str | None,
-    exclude_macros: bool = False,
+    resolver: RtlResolver = DEFAULT_RESOLVER,
 ) -> SourceList:
     """Resolve the direct RTL input on the tool's existing Conan graph."""
     return _prepared_sources(
@@ -51,5 +52,5 @@ def dependency_sources(
         target,
         context=BuildContext(),
         config=None,
-        exclude_macros=exclude_macros,
+        resolver=resolver,
     )

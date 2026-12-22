@@ -34,8 +34,10 @@ class TechnologyData(Interface):
 
 
 class Technology(Package):
-    technology = TechnologyData.bind()
-    rtl = RtlSources.bind()
+    requires = (
+        TechnologyData,
+        RtlSources,
+    )
 
 
 def _library_recipe(directory: Path, fields: str) -> Path:
@@ -104,21 +106,26 @@ def test_external_library_models_participate_in_the_source_list(
     )
     project = locked_recipe(reader, path)
     package = reader.get(techlib)
-    assert Technology(package).technology.published_version == "2.1"
-    assert RtlSources(package).rtl_kind == "models"
+    assert Technology(package).interface(TechnologyData).published_version == "2.1"
+    assert RtlSources(package).metadata is None
     assert package.source is None
     assert package.files["rtl/stdcells.sv"] == shared / "stdcells.sv"
     assert package.files["stdcells.gds"] == shared / "stdcells.gds"
 
-    sources = source_list(reader, project, "top", exclude_macros=True, target="synth")
+    sources = source_list(reader, project, "top", target="synth")
     assert sources.files == (
         package.files["rtl/support.sv"],
         shared / "stdcells.sv",
         root / "top.sv",
     )
-    assert sources.soft_ip_files == ()
+    assert (
+        sources.files_for(
+            *(ref for ref in sources.dependencies if ref.package_name != _TECH.package_name)
+        )
+        == ()
+    )
     assert sources.incdirs == (shared / "include",)
-    assert sources.macros == ()
+    assert sources.omitted_dependencies == ()
 
     (shared / "stdcells.sv").unlink()
     with pytest.raises(InvalidPackage, match=r"Missing source path.*shared/stdcells\.sv"):
@@ -177,7 +184,12 @@ def _check_rtl_fetches(reader: Catalog, project: PackageRecipe, *, editable: boo
     if editable:
         expected.add("local.sv")
     assert {path.name for path in sources.files} == expected
-    assert {path.name for path in sources.soft_ip_files} == expected - {"top.sv", "cells.sv"}
+    assert {
+        path.name
+        for path in sources.files_for(
+            *(ref for ref in sources.dependencies if ref.package_name != _TECH.package_name)
+        )
+    } == expected - {"top.sv", "cells.sv"}
     assert cold.source_clones == 1
     assert warm.source_clones == warm.recipe_downloads == warm.package_downloads == 0
     for trace in (cold, warm):
@@ -239,12 +251,12 @@ def test_technology_library_models_can_come_from_git(
     [
         pytest.param(
             "demo.soc/1.0",
-            "    rtl_kind = 'hard-macro'\n",
+            "    fixed_top = True\n",
             id="rtl",
         ),
         pytest.param(
             "demo.sram/1.0",
-            "    track_sources = False\n    rtl_kind = 'compiled-memory'\n",
+            "    track_sources = False\n    fixed_top = True\n",
             id="memory",
         ),
     ],
@@ -258,7 +270,7 @@ def test_design_pins_its_technology_library_from_its_lockfile(
         Ref(coordinates),
         fields + "    requires = ('demo.techlib/1.0',)\n",
     )
-    source_dir = path.parent / "rtl" if "compiled-memory" in fields else path.parent
+    source_dir = path.parent / "rtl" if "track_sources" in fields else path.parent
     source_dir.mkdir(exist_ok=True)
     (source_dir / "sources.yaml").write_text("targets: {synth: {tops: [design]}}\n")
     recipe = locked_recipe(catalog, path)
@@ -325,7 +337,7 @@ def test_external_memory_model_with_a_manifest(
         tmp_path / "memory",
         Ref("demo.memory/1.0"),
         "    track_sources = False\n"
-        "    rtl_kind = 'compiled-memory'\n"
+        "    fixed_top = True\n"
         "    artifacts = {'report.txt': 'report.txt'}\n",
     )
     (path.parent / "report.txt").write_text("Optional publication output")
@@ -366,7 +378,12 @@ targets:
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     sources = RtlSources(reader.info(published.ref)).sources(reader, target="synth")
     assert sources.files == (model,)
-    assert sources.soft_ip_files == ()
+    assert (
+        sources.files_for(
+            *(ref for ref in sources.dependencies if ref.package_name != _TECH.package_name)
+        )
+        == ()
+    )
     assert sources.tops == ("memory",)
     assert sources.defines == ("MEMORY_SYNTH",)
     assert sources.incdirs == (compiled,)
@@ -495,7 +512,7 @@ class ConsumerModels(Interface):
 
 
 class LibraryModels(Package):
-    models = ConsumerModels.bind()
+    requires = (ConsumerModels,)
 
 
 @pytest.mark.conan_remote
@@ -600,7 +617,7 @@ def test_physical_only_library_contributes_no_models(catalog: Catalog, tmp_path:
     technology = context.dependencies.one(Technology)
     assert isinstance(technology, Technology)
     assert technology.file("cells.lef").read_text() == "abstract"
-    assert technology.technology.published_version == "2.1"
+    assert technology.interface(TechnologyData).published_version == "2.1"
 
 
 @pytest.mark.conan_remote

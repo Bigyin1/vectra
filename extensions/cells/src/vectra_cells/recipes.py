@@ -5,11 +5,13 @@ from enum import Enum
 from pathlib import Path
 from typing import ClassVar
 
-from vectra_rtl.recipes import RtlModelsRecipe, RtlRecipe
+from vectra_physical import PhysicalLayout, TimingModels
+from vectra_rtl import RtlSources
+from vectra_rtl.recipes import RtlModelsRecipe
 
 from vectra.api.errors import InvalidPackage
 
-from .rtl import CompiledMemory, TechnologyLibrary
+from . import CellLibrary, MemoryModel
 
 
 class PhysicalView(str, Enum):
@@ -67,11 +69,11 @@ class PhysicalComponentRecipe(RtlModelsRecipe):
 class TechnologyLibraryRecipe(PhysicalComponentRecipe):
     """Publish technology models and their physical views as one component."""
 
-    result = TechnologyLibrary
+    result = (CellLibrary, PhysicalLayout, TimingModels, RtlSources)
 
 
-class CompiledMemoryRecipe(PhysicalComponentRecipe, RtlRecipe):
+class CompiledMemoryRecipe(PhysicalComponentRecipe):
     """Publish one compiled memory configuration with a fixed RTL top."""
 
-    result = CompiledMemory
-    rtl_kind = "compiled-memory"
+    result = (MemoryModel, PhysicalLayout, TimingModels, RtlSources)
+    fixed_top = True

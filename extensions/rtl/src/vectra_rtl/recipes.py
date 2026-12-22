@@ -7,10 +7,10 @@ from pathlib import Path
 from typing import ClassVar
 
 from vectra.api.errors import InvalidPackage
+from vectra.api.package import Interface, Package
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import JSON
-from vectra.api.runtime import Package
-from vectra_rtl._internal.model import RtlTarget, rtl_policy
+from vectra_rtl._internal.model import RtlTarget
 from vectra_rtl._internal.sources.manifest import SourcesManifest
 from vectra_rtl._internal.sources.paths import PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST
 
@@ -21,14 +21,15 @@ from .packages import RtlSources
 class RtlModelsRecipe(PackageRecipe):
     """Expose optional RTL models from a package."""
 
-    rtl_kind = "models"
-    macro_boundary: bool | None = None
-    result: ClassVar[type[Package]] = RtlSources
+    fixed_top = False
+    result: ClassVar[type[Package] | tuple[type[Interface], ...]] = RtlSources
 
     @classmethod
     def validate_result_type(cls) -> None:
         super().validate_result_type()
-        if cls.result.interface_type(RtlSources.id) is None:
+        if not isinstance(cls.fixed_top, bool):
+            raise InvalidPackage("fixed_top must be a boolean")
+        if not any(item.id == RtlSources.id for item in cls.result_interfaces()):
             raise InvalidPackage("RTL models require the RtlSources interface")
 
     def source_variables_hook(self, _root: Path) -> Mapping[str, str]:
@@ -74,16 +75,9 @@ class RtlModelsRecipe(PackageRecipe):
         fields = dict(super().interface_metadata(interface_id, metadata))
         if interface_id != RtlSources.id:
             return fields
-        for key in ("rtl", "rtl_kind", "macro_boundary"):
-            if key in fields:
-                raise InvalidPackage(
-                    f"RtlRecipe reserves the '{key}' payload field for sources.yaml"
-                )
-        kind, boundary = rtl_policy(self.rtl_kind, self.macro_boundary)
-        fields["rtl_kind"] = kind
-        if self.macro_boundary is not None:
-            fields["macro_boundary"] = boundary
-        if boundary:
+        if "rtl" in fields:
+            raise InvalidPackage("RtlRecipe reserves the 'rtl' payload field for sources.yaml")
+        if self.fixed_top:
             fields["rtl"] = {"top": self._release_top()}
         return fields
 
@@ -96,7 +90,7 @@ class RtlModelsRecipe(PackageRecipe):
         }
         if len(tops) != 1:
             raise InvalidPackage(
-                f"An RTL macro boundary requires exactly one unique RTL top across "
+                f"A fixed RTL top requires exactly one unique RTL top across "
                 f"synth, fpga and verif in {SOURCES_MANIFEST}"
             )
         return tops.pop()
@@ -116,17 +110,5 @@ class RtlRecipe(RtlModelsRecipe):
     """Publish a Git-backed RTL project with optional typed RTL metadata."""
 
     track_sources = True
-    rtl_kind = "soft-ip"
 
-    result: ClassVar[type[Package]] = RtlSources
     context_type: ClassVar[type[RtlContext]] = RtlContext
-
-    def interface_metadata(
-        self, interface_id: str, metadata: Mapping[str, JSON]
-    ) -> dict[str, JSON]:
-        fields = super().interface_metadata(interface_id, metadata)
-        if interface_id != RtlSources.id:
-            return fields
-        if self.rtl_kind == "models":
-            raise InvalidPackage("Use RtlModelsRecipe for models in a non-RTL package")
-        return fields

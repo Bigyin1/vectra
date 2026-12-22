@@ -21,6 +21,7 @@ from vectra_rtl._internal.slang.diagnostics import Counts, RtlDiagnostic, SlangR
 from vectra_rtl._internal.slang.options import SlangOptions
 from vectra_rtl._internal.slang.pipeline import check_sources
 from vectra_rtl._internal.slang.timing import slang_run, timed
+from vectra_rtl.providers import DEFAULT_RESOLVER, RtlResolver
 
 from .completion import RtlTarget, _empty_build_context, rtl_top_argument
 from .report import write_report
@@ -169,9 +170,6 @@ def show_check(report: SlangReport, *, single_unit: bool, verbose: bool) -> None
     _summary(report)
 
 
-_ExcludeMacros = Annotated[
-    bool, typer.Option("--exclude-macros", help="Leave out hard macro RTL models.")
-]
 _SlangOutput = Annotated[
     Path | None,
     typer.Option("--output", "-o", dir_okay=False, writable=True, help="Write YAML to this file."),
@@ -181,6 +179,8 @@ _SlangOutput = Annotated[
 def add_slang_command(
     app: typer.Typer,
     *,
+    resolver: RtlResolver = DEFAULT_RESOLVER,
+    resolver_option: tuple[str, RtlResolver] | None = None,
     catalog_factory: Callable[[typer.Context], Catalog] = catalog_for_context,
     context_factory: Callable[[typer.Context], BuildContext] = _empty_build_context,
 ) -> None:
@@ -193,7 +193,14 @@ def add_slang_command(
         *,
         path: RecipeOption = Path("conanfile.py"),
         target: RtlTarget = None,
-        exclude_macros: _ExcludeMacros = False,
+        filter_inputs: Annotated[
+            bool,
+            typer.Option(
+                resolver_option[0] if resolver_option else "--filter-inputs",
+                hidden=resolver_option is None,
+                help="Apply the flow's RTL branch filter.",
+            ),
+        ] = False,
         local_only: Annotated[
             bool,
             typer.Option(
@@ -236,7 +243,7 @@ def add_slang_command(
                 target,
                 context=context_factory(ctx),
                 config=config,
-                exclude_macros=exclude_macros,
+                resolver=resolver_option[1] if filter_inputs and resolver_option else resolver,
             )
 
         with command_errors():

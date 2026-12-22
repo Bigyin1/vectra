@@ -21,8 +21,9 @@ from rich.text import Text
 from typer import Typer
 from typer.testing import CliRunner
 from vectra_cells.rtl import TechnologyLibrary
-from vectra_rtl import RtlMetadata, RtlSources, source_list
-from vectra_rtl.filters import has_rtl_inputs, is_macro_package, rtl_kind_of
+from vectra_rtl import RtlMetadata, RtlResolver, RtlSources, source_list
+from vectra_rtl.filters import has_rtl_inputs
+from vectra_stub_flow.rtl.policy import PHYSICAL_RTL, HardMacroRtl, is_physical_block
 
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_git import (
@@ -158,8 +159,8 @@ def test_hard_macro_recipes_select_their_own_contracts(tmp_path: Path) -> None:
     soc = _EXAMPLE / "projects/soc"
     rtl_recipe = catalog.read_recipe(soc / "rtl/conanfile.py")
     assert isinstance(rtl_recipe, hard_macro.RtlRecipe)
-    assert rtl_recipe.rtl_kind == "hard-macro"
-    assert rtl_recipe.result is RtlSources
+    assert rtl_recipe.fixed_top
+    assert rtl_recipe.result == (RtlSources, HardMacroRtl)
     recipe = catalog.read_recipe(soc / "backend/pnr/conanfile.py")
     assert isinstance(recipe, hard_macro.PnRRecipe)
     assert {
@@ -617,7 +618,7 @@ def test_rtl_publish_leaves_source_checks_to_ci(
     recipe = write_rtl_recipe(
         tmp_path / "project",
         Ref("demo.release/1.0"),
-        f"    rtl_kind = {kind!r}\n",
+        f"    fixed_top = {kind == 'hard-macro'}\n",
     )
     write_files(
         recipe.parent,
@@ -841,7 +842,7 @@ def _check_lint(apps: dict[str, Typer], home: Path, projects: Path, synth: Ref) 
     assert trace.source_clones == 0
     for component in ("stdlib", "irq-router"):
         package = reader.info(Ref(f"{component}/1.0"))
-        assert RtlSources(package).rtl_kind == "soft-ip"
+        assert not is_physical_block(RtlSources(package))
         assert package.interfaces[RtlSources.id].version == RtlSources.version
     assert _call(
         apps["rtl"],
@@ -926,8 +927,8 @@ class Recipe(HardMacro.RtlRecipe):
     expected = import_module("vectra_stub_flow").HardMacro.MacroContext
     ctx = catalog.prepare(locked_recipe(catalog, path), expected=expected, dev=True).context
     assert not ctx.macros and not ctx.dev_inputs
-    assert ctx.dependencies.one(RtlSources, name="demo-cpu--rtl").rtl_kind == "hard-macro"
-    assert ctx.sources(target="synth", exclude_macros=True).macros == (cpu["rtl"],)
+    assert is_physical_block(ctx.dependencies.one(RtlSources, name="demo-cpu--rtl"))
+    assert ctx.sources(target="synth", resolver=PHYSICAL_RTL).omitted_dependencies == (cpu["rtl"],)
 
     path.write_text(recipe.format(ref="demo-cpu--pnr/1.0"))
     wrong = locked_recipe(catalog, path)
@@ -1072,7 +1073,7 @@ def _check_selected_downloads(server: LocalServer, root: Path, ref: Ref) -> None
         reader = Catalog(server.configure(root / f"downloads-{target}"))
         with trace_operations() as trace:
             sources = RtlSources(reader.info(ref)).sources(
-                reader, target=target, exclude_macros=target == "synth"
+                reader, target=target, resolver=PHYSICAL_RTL if target == "synth" else RtlResolver()
             )
         assert trace.recipe_downloads == len(base | macros)
         assert sorted(trace.downloaded_packages) == sorted(expected)
@@ -1086,20 +1087,17 @@ def _check_selected_downloads(server: LocalServer, root: Path, ref: Ref) -> None
     with trace_operations() as metadata:
         rtl = deps.topological(select=has_rtl_inputs, metadata_only=True)
         assert {item.ref.package_name for item in rtl} == (base | macros) - {"demo-soc--rtl"}
-        assert {item.ref.package_name for item in rtl if is_macro_package(item)} == macros
-        assert {rtl_kind_of(item) for item in rtl} == {
-            "soft-ip",
-            "hard-macro",
-            "models",
-            "compiled-memory",
+        assert {item.ref.package_name for item in rtl if is_physical_block(item)} == macros
+        assert {item.ref.package_name for item in rtl if item.has_interface(HardMacroRtl)} == {
+            "demo-cpu--rtl"
         }
     assert not metadata.commands
     with trace_operations() as physical:
         packages = deps.topological(
             interface=RtlSources,
             prefetch=True,
-            select=lambda item: has_rtl_inputs(item) and not is_macro_package(item),
-            stop_at=is_macro_package,
+            select=lambda item: has_rtl_inputs(item) and not is_physical_block(item),
+            stop_at=is_physical_block,
         )
     assert {item.ref.package_name for item in packages} == base - {"demo-soc--rtl"}
     assert sorted(physical.downloaded_packages) == sorted(base - {"demo-soc--rtl"})
@@ -1108,14 +1106,13 @@ def _check_selected_downloads(server: LocalServer, root: Path, ref: Ref) -> None
 
 def _check_macro_handoff(reader: Catalog, cpu: dict[str, Ref], soc: dict[str, Ref]) -> None:
     rtl = RtlSources(reader.info(soc["rtl"]))
-    assert rtl.rtl_kind == "hard-macro"
+    assert is_physical_block(rtl)
     assert rtl.metadata == RtlMetadata(top="soc")
-    sources = rtl.sources(reader, exclude_macros=True, target="synth")
+    sources = rtl.sources(reader, resolver=PHYSICAL_RTL, target="synth")
     assert {path.name for path in sources.files} == _SOC_PHYSICAL
-    assert sources.macro_inputs[cpu["rtl"]].kind == "hard-macro"
-    assert all(sources.macro_inputs[ref].kind == "compiled-memory" for ref in sources.macros[1:])
-    assert sources.macros[0] == cpu["rtl"]
-    assert tuple(ref.package_name for ref in sources.macros[1:]) == _SRAM_NAMES
+    assert len(sources.blackboxes) == 1 + len(_SRAM_NAMES)
+    assert sources.omitted_dependencies[0] == cpu["rtl"]
+    assert tuple(ref.package_name for ref in sources.omitted_dependencies[1:]) == _SRAM_NAMES
     insertion = json.loads(dft.DftRtl(reader.get(soc["dft-rtl"])).rtl.read_text())
     assert insertion["tool_inputs"]["rtl_sources"] == [path.name for path in sources.files]
     assert insertion["tool_inputs"] == {
@@ -1279,7 +1276,7 @@ from vectra_cells.recipes import PhysicalView, PhysicalViews, TechnologyLibraryR
 class Recipe(TechnologyLibraryRecipe):
     name = "custom-library"
     version = "1.0"
-    payload = {{"timing": {{"corner": "ss"}}}}
+    payload = {{"vectra.timing": {{"corner": "ss"}}}}
     rtl_models = {() if shared_storage else ("cells.sv",)!r}
     views = PhysicalViews(
         liberty="collateral/timing.lib",

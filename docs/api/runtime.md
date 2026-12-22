@@ -117,11 +117,11 @@ publish RTL models.
 
 ```python
 from vectra_rtl import RtlSources
-from vectra_rtl.filters import has_rtl_inputs, is_macro_package
+from vectra_rtl.filters import has_rtl_inputs
 
 designs = ctx.build_inputs.group("design")
 design = designs.one(RtlSources)
-graph = designs.graph(select=has_rtl_inputs, stop_at=is_macro_package)
+graph = designs.graph(select=has_rtl_inputs, stop_at=lambda p: not has_rtl_inputs(p))
 for package in graph.topological():
     print(package.ref, package.options, [child.ref for child in graph.dependencies(package)])
 ```
@@ -139,11 +139,12 @@ have no access to the working recipe's local group labels.
 
 A `Package` represents one resolved Conan package. An `Interface` describes
 the part of it a tool uses. Declare a versioned interface for one data
-format, or compose several interfaces on the same package with `bind()`.
-Both forms work as a recipe's `result`, an input type or a dependency query.
+format. Publish multiple formats by listing them in a recipe. A consumer
+can require several on the same package by declaring a local reader.
 
 ```python
-from vectra.api.runtime import Artifact, Interface, Metadata, Package
+from vectra.api.recipes import PackageRecipe
+from vectra.api.runtime import Artifact, Interface, Metadata, Package, Result
 
 
 class Timing(Interface):
@@ -159,59 +160,54 @@ class Layout(Interface):
     lef = Artifact()
 
 
+class LibraryRecipe(PackageRecipe):
+    result = (Timing, Layout)
+
+
+def library_result(lib_path, lef_path):
+    return Result.combine(
+        Timing.create(library=lib_path, corner="ss"),
+        Layout.create(lef=lef_path),
+    )
+
+
 class PhysicalData(Package):
-    timing = Timing.bind()
-    layout = Layout.bind()
-
-
-result = PhysicalData.create(
-    timing={"library": lib_path, "corner": "ss"},
-    layout={"lef": lef_path},
-)
+    requires = (Timing, Layout)
 ```
 
-With `result = PhysicalData` the recipe publishes two entries under
-`vectra.interfaces` in `conandata.yml`. Each has its own version, artifact
-roles, metadata and generated schema for declared metadata fields.
+The recipe publishes two entries under `vectra.interfaces` in
+`conandata.yml`. Each has its own version, artifacts and metadata.
+`Result.combine()` accepts individual results in any order. Vectra
+checks the set of interfaces against the recipe before publishing.
+Use `result = Timing` for one interface.
 
 An **artifact role** is the name a tool uses to request a file from an
 interface. In the example, `library` is a Python field, `liberty` is its
 role and the published file might be `cells_ss.lib`. Another reader can
 declare `lib = Artifact("liberty")` to access the same file.
 
-Two interfaces can each declare `report = Artifact()`. Use
-`chip.timing.report` and `chip.power.report` to read them independently.
-The files can have the same basename or use different storage. A package-wide
-`chip.file("report")` raises an ambiguity error if the files differ.
-Check optional artifacts on their bound interface with `has_output(role)`.
+Two interfaces can each declare `report = Artifact()`. Read them with
+`chip.interface(Timing).report` and `chip.interface(Power).report`.
+A package-wide `chip.file("report")` raises an ambiguity error if the files differ.
 
-`create()` qualifies repeated roles as `timing.report` and `power.report`
-in the flat `Result.outputs` mapping. Use those keys when constructing
-`Result` directly. Unique roles keep their short names. For declared
-files, `artifact_roles = {"timing.report": "timing.txt", "power.report": "power.txt"}`
-maps those keys to names in `artifacts`. Both entries can point to the
-same published file. Inside each published interface the role stays
-`report`, so consumers can choose their own binding names.
+`Result.combine()` prefixes repeated artifact roles with the interface ID,
+for example `example.timing.report`. Unique roles keep their short names.
+Use the same keys in `artifact_roles` for declared files. Metadata in a
+multi-interface recipe's `payload` uses interface IDs as keys. Inside the
+published interface the role stays `report`.
 
-For a composition, the top-level keys of recipe `payload` and `Result.metadata`
-must match binding names. Vectra rejects unknown names before publication.
-Each individual interface can still carry extra metadata fields.
-
-The composition and its binding names are local Python declarations.
-Consumers can choose different names or require a subset of the interfaces.
-To extend a composition, subclass it and add bindings. Each ID must occur
-once. A binding must refer to a single versioned interface. Keep `id`,
-`version`, `Artifact`, `Metadata` and `GitSources` on those individual
-interfaces. Either form can define Python methods.
+A reader's `requires` lists the interfaces needed on one package. Subclasses
+add requirements to those inherited from their bases. Each ID must occur
+once. A recipe's Conan `requires` lists dependencies on other packages.
 
 ```python
 chip = ctx.build_inputs["chip"]
 if chip.has_interface(PhysicalData):
     data = chip.interface(PhysicalData)
-    print(data.timing.published_version, data.timing.corner, data.layout.lef)
+    print(data.interface(Timing).corner, data.interface(Layout).lef)
 
 for item in ctx.build_inputs.all(PhysicalData):
-    print(item.timing.library, item.layout.lef)
+    print(item.interface(Timing).library, item.interface(Layout).lef)
 ```
 
 `has_interface()` checks that all requested IDs are present, without checking versions
@@ -236,7 +232,7 @@ class MigratingTiming(Timing):
 ```
 
 Extensions can use `reader.interface_type("example.timing")` to find the consumer's
-declaration by ID, including a bound interface in a composition. The method
+declaration by ID, including the interfaces required by a reader. The method
 returns `None` if the reader declares no such ID. RTL source resolution uses
 this lookup for `vectra.rtl` and applies the selected class's `accepts_version()`
 and source variable hook. If there is no explicit declaration, the standard
@@ -245,10 +241,10 @@ and source variable hook. If there is no explicit declaration, the standard
 
 A reader that accepts an older format must understand its fields.
 Vectra never imports the producer's classes or selects a different release.
-To migrate a composition that already uses `bind()`, change its base class
-from `Interface` to `Package`. Packages published with `vectra.interfaces`
-remain readable with their existing locks. Older single-schema exports
-require republication and a lock refresh.
+When migrating, replace named interface bindings with a tuple on the
+recipe and use `package.interface(T)` for access. Use interface IDs for
+metadata and for qualifying repeated artifact roles. Existing releases
+retain their published per-interface data.
 
 ## Select inputs before downloading files
 
@@ -462,7 +458,7 @@ record using `catalog.get(ref, with_sources=True)`.
 
 ## Result
 
-Calling `create(...)` on an `Interface` or a composite `Package` returns a `Result`. For dynamic file lists, return
+Calling `create(...)` on an `Interface` returns a `Result`. For dynamic file lists, return
 `Result(outputs, metadata={}, external_outputs=frozenset())` directly.
 `outputs` maps roles or published names to paths. `external_outputs` selects
 absolute paths to retain on shared storage. Each interface records its own mapping from artifact roles to published names.

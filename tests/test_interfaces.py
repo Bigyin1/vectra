@@ -1,6 +1,7 @@
 """Structural contracts and consumer-selected interface compatibility."""
 
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 from typing_extensions import assert_type
@@ -10,7 +11,7 @@ from tests.operation_trace import trace_operations
 from vectra._internal.packages.recipe import StoredRecipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage
-from vectra.api.recipes import Input
+from vectra.api.recipes import Input, PackageRecipe
 from vectra.api.runtime import Artifact, GitSources, Interface, Metadata, Package, Result
 from vectra.testing import LocalServer
 
@@ -30,8 +31,10 @@ class Layout(Interface):
 
 
 class Chip(Package):
-    timing = Timing.bind()
-    layout = Layout.bind()
+    requires: ClassVar[tuple[type[Interface], ...]] = (
+        Timing,
+        Layout,
+    )
 
 
 class ConsumerTiming(Interface):
@@ -51,15 +54,15 @@ class ObsoleteLayout(Layout):
 
 
 class Consumer(Package):
-    libraries = ConsumerTiming.bind()
+    requires: ClassVar[tuple[type[Interface], ...]] = (ConsumerTiming,)
 
 
 class FullConsumer(Consumer):
-    physical = Layout.bind()
+    requires: ClassVar[tuple[type[Interface], ...]] = (Layout,)
 
 
 class Unsupported(Consumer):
-    physical = ObsoleteLayout.bind()
+    requires: ClassVar[tuple[type[Interface], ...]] = (ObsoleteLayout,)
 
 
 @pytest.mark.parametrize(
@@ -78,34 +81,27 @@ def test_inherited_composition_rejects_leaf_declarations(extra: dict[str, object
         type("Mixed", (Consumer,), extra)
 
 
-def test_only_single_interfaces_can_be_bound() -> None:
-    assert not hasattr(Chip, "bind")
-    with pytest.raises(InvalidPackage, match="bindings on a Package"):
-        type("InvalidBinding", (Interface,), {"item": Timing.bind()})
-
-
 def test_contract_declarations(tmp_path: Path) -> None:
     with pytest.raises(InvalidPackage, match="Duplicate interface"):
-
-        class Invalid(Package):
-            first = Timing.bind()
-            second = ConsumerTiming.bind()
-
-    result = Chip.create(
-        timing={"liberty": tmp_path / "a", "corner": "ss"},
-        layout={"abstract": tmp_path / "b", "corner": 3},
-    )
-    assert result.outputs == {"timing.shared": tmp_path / "a", "layout.shared": tmp_path / "b"}
-    with pytest.raises(InvalidPackage, match="shadow inherited"):
-        type("Shadow", (Chip,), {"timing": None})
-    with pytest.raises(InvalidPackage, match="Unknown bindings"):
-        Chip.create(extra={})
-    with pytest.raises(InvalidPackage, match="Expected fields"):
-        Chip.create(timing=tmp_path)
+        type("Invalid", (Package,), {"requires": (Timing, ConsumerTiming)})
+    with pytest.raises(InvalidPackage, match="Interface subclass"):
+        type("Invalid", (Package,), {"requires": (Chip,)})
+    with pytest.raises(InvalidPackage, match="requires on a Package"):
+        type("Invalid", (Interface,), {"requires": (Timing,)})
+    timing = Timing.create(liberty=tmp_path / "a", corner="ss")
+    result = Result.combine(timing, Layout.create(abstract=tmp_path / "b", corner=3))
+    assert result.outputs == {
+        "test.timing.shared": tmp_path / "a",
+        "test.layout.shared": tmp_path / "b",
+    }
+    with pytest.raises(InvalidPackage, match="Duplicate interface"):
+        Result.combine(timing, timing)
+    with pytest.raises(InvalidPackage, match="individual"):
+        Result.combine(timing, Result({}))
     with pytest.raises(InvalidPackage, match="Declare fields"):
         type("InvalidField", (Package,), {"item": Artifact()})
     with pytest.raises(InvalidPackage, match="Reserved"):
-        type("InvalidName", (Interface,), {"file": Layout.bind()})
+        type("InvalidName", (Interface,), {"file": Artifact()})
     with pytest.raises(InvalidPackage, match="Declare id"):
         type("Old", (Package,), {"schema_id": "obsolete"})
     with pytest.raises(InvalidPackage, match="non-empty input group"):
@@ -121,8 +117,10 @@ class ExternalLayout(Interface):
 
 
 class MixedStorage(Package):
-    layout = ExternalLayout.bind()
-    timing = Timing.bind()
+    requires: ClassVar[tuple[type[Interface], ...]] = (
+        ExternalLayout,
+        Timing,
+    )
 
 
 @pytest.mark.conan_remote
@@ -143,12 +141,12 @@ class Recipe(PackageRecipe):
     if reader is Chip:
         layout.parent.mkdir()
         layout.write_text("layout")
-        result = Chip.create(
-            timing={"liberty": timing, "corner": "ss"}, layout={"abstract": layout, "corner": 2}
+        result = Result.combine(
+            Timing.create(liberty=timing, corner="ss"), Layout.create(abstract=layout, corner=2)
         )
     else:
-        result = MixedStorage.create(
-            timing={"liberty": timing, "corner": "ss"}, layout={"abstract": layout}
+        result = Result.combine(
+            Timing.create(liberty=timing, corner="ss"), ExternalLayout.create(abstract=layout)
         )
     release = catalog.prepare(locked_recipe(catalog, recipe)).publish(result)
     package = Package(catalog.get(release.ref))
@@ -200,27 +198,27 @@ class Recipe(PackageRecipe):
 @pytest.mark.conan_remote
 def test_unknown_metadata_binding_cannot_disappear(catalog: Catalog, tmp_path: Path) -> None:
     recipe = tmp_path / "conanfile.py"
-    recipe.write_text("""from tests.test_interfaces import Chip
+    recipe.write_text("""from tests.test_interfaces import Layout, Timing
 from vectra.api.recipes import PackageRecipe
 
 class Recipe(PackageRecipe):
     name = "cells"
     version = "1.0"
-    result = Chip
+    result = (Timing, Layout)
     artifacts = {"cells.dat": "cells.dat"}
-    artifact_roles = {"layout.shared": "cells.dat", "timing.shared": "cells.dat"}
-    payload = {"timing": {"corner": "ss", "extra": 1}, "layout": {"corner": 3}}
+    artifact_roles = {"test.layout.shared": "cells.dat", "test.timing.shared": "cells.dat"}
+    payload = {"test.timing": {"corner": "ss", "extra": 1}, "test.layout": {"corner": 3}}
 """)
     artifact = tmp_path / "cells.dat"
     artifact.write_text("shared")
     execution = catalog.prepare(locked_recipe(catalog, recipe))
-    with pytest.raises(InvalidPackage, match=r"Unknown bindings on Chip.*timming"):
+    with pytest.raises(InvalidPackage, match=r"Unknown interfaces on Timing, Layout.*timming"):
         execution.publish(Result({"shared": artifact}, {"timming": {"corner": "ss"}}))
     published = execution.publish()
     assert published.interfaces[Timing.id].metadata["extra"] == 1
 
-    recipe.write_text(recipe.read_text().replace('"timing"', '"timming"'))
-    with pytest.raises(CatalogError, match=r"Unknown bindings on Chip.*timming"):
+    recipe.write_text(recipe.read_text().replace('"test.timing"', '"timming"'))
+    with pytest.raises(CatalogError, match=r"Unknown interfaces on Timing, Layout.*timming"):
         catalog.read_recipe(recipe)
 
 
@@ -240,7 +238,7 @@ vectra:
     package = Package(record)
     assert package.has_interface(Consumer)
     assert not package.has_interface(FullConsumer)
-    assert package.interface(Consumer).libraries.corner == "ss"
+    assert package.interface(Consumer).interface(ConsumerTiming).corner == "ss"
     with pytest.raises(InvalidPackage, match=r"Missing interface test\.layout"):
         FullConsumer.check_interface(record)
 
@@ -248,26 +246,29 @@ vectra:
 def _publish_chip(conan_server: LocalServer, tmp_path: Path) -> None:
     producer = Catalog(conan_server.configure(tmp_path / "producer"))
     path = tmp_path / "conanfile.py"
-    path.write_text("""from tests.test_interfaces import Chip
+    path.write_text("""from tests.test_interfaces import Layout, Timing
 from vectra.api.recipes import PackageRecipe
 
 class Recipe(PackageRecipe):
     name = "cells"
     version = "1.0"
-    result = Chip
+    result = (Timing, Layout)
 """)
     artifact = tmp_path / "cells.dat"
     artifact.write_text("shared")
-    result = Chip.create(
-        timing={"liberty": artifact, "corner": "ss"}, layout={"abstract": artifact, "corner": 3}
+    result = Result.combine(
+        Timing.create(liberty=artifact, corner="ss"), Layout.create(abstract=artifact, corner=3)
     )
-    release = producer.prepare(locked_recipe(producer, path)).publish(result)
+    execution = producer.prepare(locked_recipe(producer, path))
+    with pytest.raises(InvalidPackage, match="Expected Timing, Layout"):
+        execution.publish(Timing.create(liberty=artifact, corner="ss"))
+    release = execution.publish(result)
     assert release.file_names == ("cells.dat",)
     assert set(release.interfaces) == {"test.timing", "test.layout"}
     schema = release.interfaces[Timing.id].metadata_schema
     required = schema["required"]
     assert isinstance(required, tuple) and "corner" in required
-    assert Chip(release).layout.corner == 3
+    assert Chip(release).interface(Layout).corner == 3
 
 
 @pytest.mark.conan_remote
@@ -294,8 +295,8 @@ class Recipe(PackageRecipe):
         with pytest.raises(InvalidPackage, match=r"test\.layout"):
             item.interface(Unsupported)
         full = assert_type(item.interface(FullConsumer), FullConsumer)
-        assert full.libraries.corner == "ss"
-        assert full.physical.corner == 3
+        assert full.interface(ConsumerTiming).corner == "ss"
+        assert full.interface(Layout).corner == 3
         assert not hasattr(full, "published_version")
         with pytest.raises(InvalidPackage, match=r"test\.layout"):
             deps.all(Unsupported)
@@ -309,20 +310,28 @@ class Recipe(PackageRecipe):
         direct = assert_type(
             deps.direct(interface=FullConsumer, metadata_only=True), tuple[FullConsumer, ...]
         )
-        assert direct[0].physical.published_version == "1.0"
-        assert assert_type(deps.all(FullConsumer), tuple[FullConsumer, ...])[0].physical.corner == 3
-        assert assert_type(deps.one(FullConsumer), FullConsumer).libraries.corner == "ss"
+        assert direct[0].interface(Layout).published_version == "1.0"
+        assert (
+            assert_type(deps.all(FullConsumer), tuple[FullConsumer, ...])[0]
+            .interface(Layout)
+            .corner
+            == 3
+        )
+        assert (
+            assert_type(deps.one(FullConsumer), FullConsumer).interface(ConsumerTiming).corner
+            == "ss"
+        )
         ordered = assert_type(
             deps.topological(interface=FullConsumer, metadata_only=True),
             tuple[FullConsumer, ...],
         )
-        assert ordered[0].libraries.corner == "ss"
+        assert ordered[0].interface(ConsumerTiming).corner == "ss"
         assert not trace.commands
-        timing = assert_type(deps.one(Consumer).libraries, ConsumerTiming)
+        timing = assert_type(deps.one(Consumer).interface(ConsumerTiming), ConsumerTiming)
         assert timing.published_version == "2.0"
         assert timing.data.read_text() == "shared"
         assert item.interface(Layout).abstract == timing.data
-        assert full.physical.abstract == full.libraries.data == timing.data
+        assert full.interface(Layout).abstract == full.interface(ConsumerTiming).data == timing.data
         assert trace.package_downloads == 1
 
 
@@ -361,3 +370,12 @@ class Design(PackageRecipe):
     with pytest.raises(InvalidPackage, match=r"Missing interface test\.timing"):
         deps["tools"].interface(FullConsumer)
     assert deps["tools"].file("scripts/run.tcl").read_text() == "run"
+
+
+def test_tuple_result_checks_interfaces_before_publication() -> None:
+    with pytest.raises(InvalidPackage, match="Duplicate interface"):
+        type("Duplicate", (PackageRecipe,), {"result": (Timing, ConsumerTiming)})
+    with pytest.raises(InvalidPackage, match="single interface"):
+        type("Missing", (PackageRecipe,), {"result": ()})
+    with pytest.raises(InvalidPackage, match="Interface subclass"):
+        type("Nested", (PackageRecipe,), {"result": (Layout, Chip)})

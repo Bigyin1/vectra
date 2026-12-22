@@ -13,9 +13,11 @@ from vectra.api.catalog import Graph
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import Input
 from vectra.api.records import Ref
+from vectra.api.runtime import Interface
 
 from ..inputs import Macro, RtlInput, rtl_inputs
 from ..rtl.packages import PhysicalModel
+from ..rtl.policy import HardMacroRtl
 
 
 @dataclass(frozen=True)
@@ -56,7 +58,8 @@ class MacroContext(RtlContext):
 
 
 class RtlRecipe(BaseRtlRecipe):
-    rtl_kind = "hard-macro"
+    result: ClassVar[tuple[type[Interface], ...]] = (RtlSources, HardMacroRtl)
+    fixed_top = True
     context_type = MacroContext
     inputs: ClassVar[tuple[RtlInput, ...]] = ()
 

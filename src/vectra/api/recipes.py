@@ -14,6 +14,7 @@ from .._internal.packages.metadata import InterfaceData
 from .._internal.publication import PackageInput
 from .._internal.publication.hooks import ConanHooks
 from .errors import InvalidPackage
+from .package import Interface, _ResultLayout
 from .records import JSON, Ref
 from .runtime import Context, Package, Result
 
@@ -49,7 +50,9 @@ class Input:
         if self.scope not in ("runtime", "build", "dev"):
             raise InvalidPackage(f"Unknown input scope {self.scope!r} for {self.ref}")
         if not isinstance(self.result, type) or not issubclass(self.result, Package):
-            raise InvalidPackage(f"{self.ref} requires a Package subclass as result")
+            raise InvalidPackage(
+                f"{self.ref} requires a Package subclass as result or a tuple of interfaces"
+            )
 
 
 class PackageRecipe(ConanHooks):
@@ -57,7 +60,8 @@ class PackageRecipe(ConanHooks):
 
     _inputs: ClassVar[Mapping[str, Input]] = {}
     external_names: ClassVar[frozenset[str]] = frozenset()
-    result: ClassVar[type[Package]] = Package
+    result: ClassVar[type[Package] | tuple[type[Interface], ...]] = Package
+    _layout: ClassVar[_ResultLayout] = _ResultLayout(Package)
     context_type: ClassVar[type[Context]] = Context
     transform: Callable[[Any, Path], Result] | None = None
     artifacts: ClassVar[Mapping[str, str]] = {}
@@ -76,6 +80,11 @@ class PackageRecipe(ConanHooks):
         cls._inputs = cls._index_inputs()
         if {"schema_id", "schema_version"} & vars(cls).keys():
             raise InvalidPackage("Declare interfaces on the result package only")
+
+    @classmethod
+    def result_interfaces(cls) -> tuple[type[Interface], ...]:
+        """Interfaces declared by this recipe, including a single result."""
+        return tuple(cls._layout._contracts.values())
 
     @classmethod
     def validate_result_type(cls) -> None:
@@ -104,10 +113,13 @@ class PackageRecipe(ConanHooks):
     def _check_contract(cls) -> None:
         if "context" in vars(cls):
             raise InvalidPackage("Conan reserves context. Use context_type for a Vectra context")
-        if not isinstance(cls.result, type) or not issubclass(cls.result, Package):
-            raise InvalidPackage(f"{cls.__name__} requires a Package subclass as result")
-        if cls.result is not Package:
-            cls.result._ids()
+        if not isinstance(cls.result, tuple) and (
+            not isinstance(cls.result, type) or not issubclass(cls.result, Package)
+        ):
+            raise InvalidPackage(
+                f"{cls.__name__} requires a Package subclass as result or a tuple of interfaces"
+            )
+        cls._layout = _ResultLayout(cls.result)
         if not isinstance(cls.context_type, type) or not issubclass(cls.context_type, Context):
             raise InvalidPackage(f"{cls.__name__} requires a Context subclass as context_type")
         if cls.transform is not None and not callable(cls.transform):
@@ -140,11 +152,11 @@ class PackageRecipe(ConanHooks):
         """Customize one interface's metadata for editable and published packages."""
         return metadata
 
-    def _binding_metadata(self, name: str, payload: JSON) -> Mapping[str, JSON]:
+    def _interface_payload(self, name: str, payload: JSON) -> Mapping[str, JSON]:
         if payload is None:
             return {}
         if not isinstance(payload, Mapping):
-            raise InvalidPackage(f"Expected metadata for {self.result.__name__}")
+            raise InvalidPackage(f"Expected metadata for {self._layout.name}")
         data = payload.get(name, {}) if name else payload
         if not isinstance(data, Mapping):
             raise InvalidPackage(f"Expected metadata for {name}")
@@ -153,11 +165,11 @@ class PackageRecipe(ConanHooks):
     def _interface_data(
         self, files: Mapping[str, Path], payload: JSON, aliases: Mapping[str, str]
     ) -> dict[str, InterfaceData]:
-        self.result._check_bindings(payload)
+        self._layout._check_metadata(payload)
         result = {}
-        for name, contract in self.result._contracts.items():
-            data = self.interface_metadata(contract.id, self._binding_metadata(name, payload))
-            roles = self.result._role_keys[name]
+        for name, contract in self._layout._contracts.items():
+            data = self.interface_metadata(contract.id, self._interface_payload(name, payload))
+            roles = self._layout._role_keys[name]
             artifacts = {
                 role: filename
                 for role, key in roles.items()
@@ -173,8 +185,8 @@ class PackageRecipe(ConanHooks):
 
     def _publication_input(self, result: Result | None = None) -> PackageInput:
         """Collect declared or generated files without executing a transformation."""
-        reader = self.result
-        sources = self.track_sources or reader._source_policy == "required"
+        reader = self._layout
+        sources = self.track_sources or reader.requires_source
         files = self.declared_files() if result is None else dict(result.outputs)
         external = self.external_names if result is None else result.external_outputs
         aliases = self.artifact_roles if result is None else {}

@@ -28,7 +28,7 @@ extending an existing policy. Keep hooks safe to run during recipe loading.
 |---|---|
 | `validate_result_type(cls)` | Class method called after core validation. Use `cls.result.interface_type(id)` to check for a required interface. |
 | `artifact_paths(self)` | Supplies declared names and paths for a working recipe. Relative paths resolve from the recipe directory. |
-| `interface_metadata(self, interface_id, metadata)` | Returns metadata for one interface in editable and published recipes. The ID is independent of the local binding name. |
+| `interface_metadata(self, interface_id, metadata)` | Returns metadata for one interface in editable and published recipes. Use the ID to distinguish formats. |
 | `prepare_publication_files(self, files, external_names)` | Checks or supplements the final filename-to-path dictionary in place before export. |
 | `context_options(self)` | Supplies default arguments to the tool context. Explicit preparation options take precedence. |
 
@@ -246,7 +246,7 @@ and supply their own Conan coordinates and requirements.
 
 | Attribute | Default | Purpose |
 | --- | --- | --- |
-| `result` | `Package` | Use an `Interface` for one format, a `Package` subclass for a composition or `Package` for untyped files |
+| `result` | `Package` | Use an `Interface` for one format, a tuple of interfaces for several formats or `Package` for untyped files |
 | `context_type` | `Context` | Working context supplied to tools and the transformation |
 | `transform` | `None` | Optional `staticmethod(function)` accepting the context and output directory and returning a `Result` |
 
@@ -297,8 +297,8 @@ uses the recipe's `payload`. For a transformation, pass `execution.run()` to
 ## RtlModelsRecipe
 
 Use `vectra_rtl.recipes.RtlModelsRecipe` for a package that contributes
-models alongside other artifacts. Set `result` to the library's own
-`Package` subclass with `rtl = RtlSources.bind()`. With `track_sources = False`, publish model files under
+models alongside other artifacts. Include `RtlSources` in the recipe's
+`result`, for example `result = (RtlSources, TimingModels)`. With `track_sources = False`, publish model files under
 `rtl/` or supply `rtl/sources.yaml`. For models in Git set `track_sources = True`
 and keep `sources.yaml` alongside the recipe. A technology library is
 [one example](../stub-flow.md).
@@ -309,14 +309,12 @@ Import `RtlRecipe` from `vectra_rtl.recipes`. It sets `result = RtlSources`
 and `context_type = RtlContext`. Override either field independently.
 Set `transform` when a generator produces the RTL files.
 
-This recipe tracks Git sources by default. Its RTL-specific `rtl_kind`
-defaults to `"soft-ip"`. Use `"hard-macro"` or `"compiled-memory"` for a
-macro with one fixed design top.
-For a custom classification, set both `rtl_kind` and `macro_boundary`
-on the recipe. For instance, an analog wrapper with `rtl_kind = "analog-wrapper"`
-and `macro_boundary = True` contributes a fixed top and cuts traversal when
-`exclude_macros=True`. Use `False` for ordinary traversal. Unknown labels
-without an explicit policy are rejected to catch typos.
+This recipe tracks Git sources by default. Set `fixed_top = True` to
+publish the one logical top declared across synth, fpga and verif.
+This setting is independent of dependency traversal. The consuming
+flow can [select or cut branches](rtl.md#select-rtl-dependencies) per tool.
+Use `cls.result_interfaces()` in `validate_result_type()` to inspect the
+formats declared by either a single result or a tuple.
 
 For a working recipe or editable package, override
 `source_variables_hook(self, root)` to return variable names and string values

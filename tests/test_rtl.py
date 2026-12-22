@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import pytest
 from pydantic import JsonValue
-from vectra_rtl import RtlMetadata, RtlSources, source_list
+from vectra_rtl import RtlMetadata, RtlResolver, RtlSources, source_list
 from vectra_rtl import rtl as rtl_api
 from vectra_rtl._internal.slang.pipeline import check_sources
 from vectra_rtl.recipes import RtlRecipe
@@ -20,9 +20,22 @@ from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import Record, Ref
-from vectra.api.runtime import Context
+from vectra.api.runtime import Context, Package
 from vectra.testing import LocalServer
 from vectra.testing.configuration import configured_home
+
+
+def _fixed(package: Package) -> bool:
+    return package.interface(RtlSources).metadata is not None
+
+
+def _tops(package: Package) -> tuple[str, ...]:
+    metadata = package.interface(RtlSources).metadata
+    assert metadata and metadata.top
+    return (metadata.top,)
+
+
+_FILTER = RtlResolver(select=lambda item: not _fixed(item), stop_at=_fixed, blackboxes=_tops)
 
 
 @pytest.mark.parametrize(
@@ -64,7 +77,7 @@ def test_published_rtl_metadata_rejects_malformed_fields(data: JsonValue) -> Non
 )
 def test_rtl_recipe_validates_its_macro_top(tmp_path: Path, manifest: str, message: str) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    path = write_rtl_recipe(tmp_path, Ref("ip.dev/1.0"), "    rtl_kind = 'hard-macro'\n")
+    path = write_rtl_recipe(tmp_path, Ref("ip.dev/1.0"), "    fixed_top = True\n")
     (tmp_path / "sources.yaml").write_text(manifest)
     with pytest.raises(CatalogError, match=message):
         catalog.read_recipe(path)
@@ -77,7 +90,7 @@ def test_published_rtl_source_lists_use_recipe_dependencies(
     macro = git_repository(
         tmp_path / "macro",
         {
-            "conanfile.py": rtl_recipe(Ref("ip.macro/1.0"), "    rtl_kind = 'hard-macro'\n"),
+            "conanfile.py": rtl_recipe(Ref("ip.macro/1.0"), "    fixed_top = True\n"),
             "sources.yaml": """\
 filesets: {rtl: {add: [rtl]}, testbench: {add: [tb.sv]}}
 targets:
@@ -105,11 +118,9 @@ targets:
     published = catalog.prepare(recipe).publish()
     rtl = RtlSources(catalog.info(published.ref))
     assert rtl.ref == published.ref and rtl.source is None
-    assert rtl.rtl_kind == "hard-macro"
     assert rtl.metadata == RtlMetadata(top="macro")
     assert published.interfaces["vectra.rtl"].version == "1.0"
     assert rtl.payload == {
-        "rtl_kind": "hard-macro",
         "rtl": {"top": "macro"},
     }
     assert rtl.sources(catalog, target="synth").files[0].name == "macro_impl.sv"
@@ -159,7 +170,7 @@ def test_macro_model_and_parameterized_soft_ip_under_consumer_mode_flags(
         {
             "conanfile.py": rtl_recipe(
                 Ref("ip.cpu/1.0"),
-                "    rtl_kind = 'hard-macro'\n",
+                "    fixed_top = True\n",
             ),
             "model.sv": "module cpu(output wire ready); assign ready = 1'b1; endmodule\n",
             "test_model.sv": "module cpu(output wire ready); assign ready = 1'b0; endmodule\n",
@@ -283,21 +294,21 @@ def test_source_list_cuts_macro_branches_and_keeps_shared_modules(
     env, project, macro = macro_project
     reader = env.new_catalog()
     with patch.object(reader._client, "install", wraps=reader._client.install) as fetch:
-        abstract = source_list(reader, project, "soc", exclude_macros=True, target="synth")
+        abstract = source_list(reader, project, "soc", resolver=_FILTER, target="synth")
     assert tuple(path.name for path in abstract.files) == (
         "shared.sv",
         "only_macro.sv",
         "top.sv",
         "unrelated.sv",
     )
-    assert abstract.soft_ip_files == (abstract.files[0],)
+    assert abstract.files_for(*abstract.dependencies) == (abstract.files[0],)
     assert abstract.tops == ("soc",)
-    assert not abstract.defines and abstract.macros == (macro,)
+    assert not abstract.defines and abstract.omitted_dependencies == (macro,)
     assert not any(call.args[1].get(str(macro)) for call in fetch.call_args_list)
 
-    other = source_list(reader, project, "unrelated", exclude_macros=True, target="synth")
+    other = source_list(reader, project, "unrelated", resolver=_FILTER, target="synth")
     assert other.files == abstract.files
-    assert other.macros == abstract.macros
+    assert other.omitted_dependencies == abstract.omitted_dependencies
     assert other.tops == ("unrelated",)
     full = source_list(reader, project, "soc", target="synth")
     assert tuple(path.name for path in full.files) == (
@@ -308,7 +319,7 @@ def test_source_list_cuts_macro_branches_and_keeps_shared_modules(
         "top.sv",
         "unrelated.sv",
     )
-    assert full.soft_ip_files == abstract.soft_ip_files
+    assert full.files_for(*abstract.dependencies) == abstract.files_for(*abstract.dependencies)
     assert full.defines == ("MACRO_DETAIL",)
 
 
@@ -327,7 +338,7 @@ def test_root_target_does_not_restore_an_excluded_macro(
         f"      {macro.package_name}: synth\n"
     )
     reader = env.new_catalog()
-    physical = source_list(reader, project, "soc", exclude_macros=True)
+    physical = source_list(reader, project, "soc", resolver=_FILTER)
     assert physical.blackboxes == ("macro",)
     assert "macro.sv" not in {file.name for file in physical.files}
     assert not physical.defines
@@ -347,16 +358,16 @@ def test_single_unit_only_tracks_excluded_macro_top(
 ) -> None:
     env, project, _ = macro_project
     reader = env.new_catalog()
-    source = source_list(reader, project, "soc", exclude_macros=True)
+    source = source_list(reader, project, "soc", resolver=_FILTER)
     assert source.blackboxes == ("macro",)
     full = source_list(reader, project, "soc")
     assert full.blackboxes == ()
 
 
-def test_rtl_recipe_rejects_misspelled_kind(tmp_path: Path) -> None:
+def test_rtl_recipe_rejects_invalid_fixed_top(tmp_path: Path) -> None:
     catalog = Catalog(configured_home(tmp_path / "conan"))
-    recipe = write_rtl_recipe(tmp_path, Ref("ip.dev/1.0"), "    rtl_kind = 'hard-mcaro'\n")
-    with pytest.raises(CatalogError, match="Unknown RTL component kind"):
+    recipe = write_rtl_recipe(tmp_path, Ref("ip.dev/1.0"), "    fixed_top = 1\n")
+    with pytest.raises(CatalogError, match="fixed_top must be a boolean"):
         catalog.read_recipe(recipe)
 
 
@@ -376,22 +387,11 @@ def test_rtl_package_requires_compatible_schema(version: str | None, message: st
         RtlSources(record)
 
 
-def test_unknown_rtl_kind_is_an_extension_error() -> None:
-    record = Record(
-        Ref("cpu/1.0"),
-        has_source=True,
-        interfaces={"vectra.rtl": InterfaceData(version="1.0", metadata={"rtl_kind": "typo"})},
-    )
-    with pytest.raises(InvalidPackage, match="Unknown RTL component kind"):
-        RtlSources(record)
-
-
 @pytest.mark.parametrize(
     ("metadata", "message"),
     [
-        ({}, "rtl_kind"),
-        ({"rtl_kind": "hard-macro"}, "published RTL top"),
-        ({"rtl_kind": "custom", "macro_boundary": "false"}, "boolean"),
+        ({"rtl": {"top": 4}}, "RTL top"),
+        ({"rtl": {"unexpected": True}}, "Invalid RTL package configuration"),
     ],
 )
 def test_rtl_checks_metadata_before_reading_files(
@@ -411,7 +411,7 @@ def test_custom_rtl_boundary(catalog: Catalog, tmp_path: Path, *, boundary: bool
     path = write_rtl_recipe(
         tmp_path / "block",
         Ref("block/1.0"),
-        f"    rtl_kind = 'analog-wrapper'\n    macro_boundary = {boundary}\n"
+        f"    fixed_top = {boundary}\n"
         "    track_sources = False\n    artifacts = {'rtl/model.sv': 'model.sv'}\n",
     )
     (path.parent / "rtl").mkdir()
@@ -420,9 +420,33 @@ def test_custom_rtl_boundary(catalog: Catalog, tmp_path: Path, *, boundary: bool
         "filesets: {rtl: {add: [model.sv]}}\ntargets: {synth: {filesets: [rtl], tops: [model]}}\n"
     )
     release = catalog.prepare(locked_recipe(catalog, path)).publish()
-    assert RtlSources(release).rtl_kind == "analog-wrapper"
+    assert (RtlSources(release).metadata is not None) == boundary
     path = write_rtl_recipe(tmp_path / "root", Ref("root/1.0"), '    requires = ("block/1.0",)\n')
     (path.parent / "sources.yaml").write_text("{}")
-    result = source_list(catalog, locked_recipe(catalog, path), target="synth", exclude_macros=True)
-    assert (release.ref in result.macros) == boundary
+    result = source_list(catalog, locked_recipe(catalog, path), target="synth", resolver=_FILTER)
+    assert (release.ref in result.omitted_dependencies) == boundary
     assert [f.name for f in result.files] == ([] if boundary else ["model.sv"])
+
+
+@pytest.mark.conan_remote
+def test_select_and_stop_are_independent(
+    macro_project: tuple[Sandbox, PackageRecipe, Ref], tmp_path: Path
+) -> None:
+    env, _, block = macro_project
+    root = tmp_path / "single-path"
+    path = write_rtl_recipe(root, Ref("design/1.0"), f"    requires = ({str(block)!r},)\n")
+    (root / "sources.yaml").write_text("targets: {synth: {}}")
+    project = locked_recipe(env.catalog, path)
+    for include, stop, expected in (
+        (True, False, ["shared.sv", "macro.sv", "private.sv"]),
+        (False, False, ["shared.sv"]),
+        (True, True, ["macro.sv", "private.sv"]),
+        (False, True, []),
+    ):
+        policy = RtlResolver(
+            select=None if include else lambda item: item.ref != block,
+            stop_at=_fixed if stop else None,
+        )
+        sources = source_list(env.catalog, project, target="synth", resolver=policy)
+        assert [path.name for path in sources.files] == expected
+        assert (block in sources.omitted_dependencies) != include

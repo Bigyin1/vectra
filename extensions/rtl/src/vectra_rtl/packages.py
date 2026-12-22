@@ -6,10 +6,10 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from vectra.api.errors import InvalidPackage
 from vectra.api.package import GitSources, Interface
 from vectra.api.records import JSON
-from vectra_rtl._internal.model import BuildContext, RtlMetadata, SourceList, rtl_policy
+from vectra_rtl._internal.model import BuildContext, RtlMetadata, SourceList
+from vectra_rtl.providers import DEFAULT_RESOLVER, RtlResolver
 from vectra_rtl.sources import _DEFAULT_CONTEXT, _prepared_sources
 
 if TYPE_CHECKING:
@@ -32,16 +32,7 @@ class RtlSources(Interface):
     def validate_metadata(cls, metadata: Mapping[str, JSON]) -> None:
         from ._internal.metadata import read_rtl_metadata
 
-        _, boundary = rtl_policy(metadata.get("rtl_kind"), metadata.get("macro_boundary"))
-        config = read_rtl_metadata(metadata)
-        if boundary and (config is None or config.top is None):
-            raise InvalidPackage("An RTL macro boundary requires a published RTL top")
-
-    @property
-    def rtl_kind(self) -> str | None:
-        from .filters import rtl_kind_of
-
-        return rtl_kind_of(self)
+        read_rtl_metadata(metadata)
 
     @property
     def metadata(self) -> RtlMetadata | None:
@@ -57,7 +48,7 @@ class RtlSources(Interface):
         *,
         target: str | None = None,
         context: BuildContext = _DEFAULT_CONTEXT,
-        exclude_macros: bool = False,
+        resolver: RtlResolver = DEFAULT_RESOLVER,
         lockfile: Path | None = None,
         config: VectraConfig | None = None,
     ) -> SourceList:
@@ -68,7 +59,7 @@ class RtlSources(Interface):
             module,
             target,
             context=context,
-            exclude_macros=exclude_macros,
+            resolver=resolver,
             config=config,
             lockfile=lockfile,
         )
