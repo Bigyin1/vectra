@@ -23,6 +23,7 @@ from vectra.tools.cli import (
     recipe_command,
 )
 
+from .reports import describe_inputs
 from .stage import GeneratedRecipe, StubContext
 
 RecipePath = Annotated[Path, typer.Argument(exists=True, dir_okay=False, readable=True)]
@@ -77,4 +78,4 @@ class StageCommand:
                 name = getattr(recipe.context_type, "command", None)
                 raise InvalidPackage(f"Stage {name!r} is not available in this CLI")
             context = catalog.prepare(recipe, expected=StubContext).context
-            typer.echo(json.dumps(context.describe_inputs()))
+            typer.echo(json.dumps(describe_inputs(context)))

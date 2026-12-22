@@ -7,13 +7,14 @@ from vectra_dft import DftRtl, DftSimulation, ScanTcl
 from vectra_dft.physical import SimulationInputs, simulation_inputs
 from vectra_physical import Netlist, RoutedDesign
 from vectra_rtl import RtlSources
+from vectra_stub_tools.reports import write_outputs
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import JSON
 from vectra.api.runtime import Result
 
 from ..common.stage import DesignContext, GeneratedRecipe, StubContext
-from ..inputs import Groups, PnR
+from ..inputs import Groups
 
 
 class DftInsertionContext(DesignContext):
@@ -30,7 +31,8 @@ class DftInsertionContext(DesignContext):
 
 def insert_dft(ctx: DftInsertionContext, directory: Path) -> Result:
     sources = ctx.rtl_sources
-    return ctx.write_outputs(
+    return write_outputs(
+        ctx.command,
         DftRtl.create(rtl=directory / "dft.sv"),
         rtl_sources=sources.files,
         tops=sources.tops,
@@ -52,7 +54,8 @@ class ScanContext(StubContext):
 
 
 def generate_scan_tcl(ctx: ScanContext, directory: Path) -> Result:
-    return ctx.write_outputs(
+    return write_outputs(
+        ctx.command,
         ScanTcl.create(scan_tcl=directory / "scan.tcl"),
         netlist=ctx.netlist.netlist,
     )
@@ -72,7 +75,8 @@ class SimulationContext(StubContext):
 
 
 def simulate_vectors(ctx: SimulationContext, directory: Path) -> Result:
-    return ctx.write_outputs(
+    return write_outputs(
+        ctx.command,
         DftSimulation.create(vectors=directory / "vectors.json"),
         netlist=ctx.simulation.routed_netlist,
         atpg_simulation_data=ctx.simulation.atpg_data,
@@ -92,7 +96,7 @@ class ScanTclRecipe(GeneratedRecipe):
 
 
 class DftSimulationRecipe(GeneratedRecipe):
-    layout_input = PnR
+    own_layout = True
     result = DftSimulation
     context_type = SimulationContext
     transform = staticmethod(simulate_vectors)

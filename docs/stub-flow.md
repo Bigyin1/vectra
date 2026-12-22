@@ -3,7 +3,8 @@
 [Recipes](../examples/stub-flow/projects) · [Run the example](advanced/stub-run.md)
 
 The [flow](../examples/stub-flow/src/vectra_stub_flow) uses Python functions
-in place of EDA tools. It publishes real Conan packages. Each row describes
+in place of EDA tools. Its [synthesis example](api/extensions.md#use-synthesis-without-a-flow)
+also runs independently of Stub Flow. It publishes real Conan packages. Each row describes
 a direct request. The projects choose versions in their own `conanfile.py`.
 
 | Consumer | Inputs |
@@ -23,7 +24,7 @@ pairs the CPU's RTL and physical views in one declaration.
 
 ```python
 from vectra_stub_flow import HardMacro
-from vectra_stub_flow.inputs import Macro, Rtl
+from vectra_stub_flow.inputs import Macro, rtl
 
 
 class Recipe(HardMacro.RtlRecipe):
@@ -31,11 +32,11 @@ class Recipe(HardMacro.RtlRecipe):
     version = "1.0"
     inputs = (
         Macro("demo-cpu", rtl="1.0", pnr="1.0"),
-        Rtl("stdlib/1.0"),
+        rtl.source("stdlib/1.0"),
     )
 ```
 
-Use `Rtl("demo-cpu--rtl/1.0")` for a standalone RTL dependency, whether it is
+Use `rtl.source("demo-cpu--rtl/1.0")` for a standalone RTL dependency, whether it is
 a soft IP or a hard macro. The [physical input policy](../examples/stub-flow/src/vectra_stub_flow/rtl/policy.py)
 cuts branches tagged `hard-macro` or `compiled-memory` for synthesis,
 DFT insertion and physical lint. Simulation includes their models.
@@ -44,10 +45,10 @@ the flow. The macro recipe sets `tags = ("hard-macro",)` and `fixed_top = True`.
 These settings classify the release and fix its exported top independently.
 The physical filter treats packages with unknown or absent tags as ordinary
 RTL. Extend the flow predicate to recognize other vendors' labels. Direct
-build inputs use the groups declared by `Memory` and `TechLib` regardless
+build inputs use the groups declared by `build.memory` and `build.technology` regardless
 of package tags.
 Preparing a recipe with a PnR package in
-`Rtl(...)` raises `InvalidPackage` because the expected result is `RtlSources`.
+`rtl.source(...)` raises `InvalidPackage` because the expected result is `RtlSources`.
 
 Use `Macro("demo-cpu", rtl="1.0", pnr="3.2")` to select `demo-cpu--rtl/1.0`
 and `demo-cpu--pnr/3.2`. For custom names, supply both full references
@@ -95,52 +96,64 @@ Use `.own(version)` for a previous stage of the current component. For
 example, the PnR recipe for `demo-soc--pnr` can declare
 
 ```python
+from vectra_stub_flow.inputs import Netlist, ScanTcl, build
+
 inputs = (
     Netlist.own("2.1"),
     ScanTcl.own("1.2"),
-    MacroPnR("demo-cpu/3.2"),
+    build.macro_pnr("demo-cpu/3.2"),
 )
 ```
 
 This selects `demo-soc--synth/2.1`, `demo-soc--scan-tcl/1.2` and
 `demo-cpu--pnr/3.2`. Stub Flow expands these references before Conan
 runs. Use `"2.1#abc123"` to select a recipe revision. The recipe needs
-a `component--stage` name for `.own()`. Duplicate inputs and dependencies
+a [`component--stage` name](../examples/stub-flow/src/vectra_stub_flow/naming.py) for `.own()`. Duplicate inputs and dependencies
 on the recipe itself are rejected after expansion.
 
 The other relative roles are `Rtl.own(...)` for `rtl`, `DftRtl.own(...)`
 for `dft-rtl` and `PnR.own(...)` for `pnr` in DFT simulation. Full references
 such as `Netlist("demo-soc--synthesis/2.1")` also work.
 
-`MacroPnR` selects an external layout. It accepts a component shorthand
-or a full stage reference such as `MacroPnR("demo-cpu--layout/3.2")`.
-For a standalone layout package, pass `MacroPnR(Ref("layout/3.2"))` with
-`Ref` from `vectra.api.records`. Mixing `MacroPnR` and `PnR` raises an error.
+`build.macro_pnr` selects an external layout. It accepts a component shorthand
+or a full stage reference such as `build.macro_pnr("demo-cpu--layout/3.2")`.
+For a standalone layout package, pass `build.macro_pnr(Ref("layout/3.2"))` with
+`Ref` from `vectra.api.records`. Mixing `build.macro_pnr` and `PnR` raises an error.
 
-The recipe type and the role determine visibility and pinning. Stub Flow
+The input helpers determine visibility and pinning. Stub Flow
 also assigns local group names. In a synthesis or DFT recipe, `Rtl.own(...)`
-selects the `design` group. `Memory(...)` and `TechLib(...)` select
+selects the `design` group. `build.memory(...)` and `build.technology(...)` select
 `memories` and `technology`. All three packages can expose RTL, while
 `ctx.build_inputs.group("design").one(RtlSources)` selects only the design.
 The remaining groups are `macros`, `netlist`, `scan`, `layout` and `scripts`.
 No extra arguments are required in project recipes.
 
-Stub Flow defines the group names in [Groups](../examples/stub-flow/src/vectra_stub_flow/inputs.py).
+Stub Flow defines the group names in [Groups](../examples/stub-flow/src/vectra_stub_flow/inputs/).
 DFT insertion and synthesis share its [DesignContext](api/rtl.md#use-a-design-input).
 Both read `ctx.rtl_sources`. Synthesis uses the DFT provider when the recipe
 declares `DftRtl`. Declaring `Rtl` selects the original sources even when the
 same package also publishes the transformed design.
 
-| Input | RTL recipe | Backend or DFT recipe | Pins this choice |
-|---|---|---|---|
-| `Rtl` | Runtime | Build | No |
-| `Macro(component, rtl=..., pnr=...)` | Runtime RTL and development layout | — | Layout only |
-| `DftRtl`, `Netlist`, `ScanTcl` | — | Build | No |
-| `MacroPnR` | — | Build | Yes |
-| `PnR` | — | Build for DFT simulation | No |
-| `Memory`, `TechLib` | Runtime | Build | Yes |
-| `PrivateMemory`, `PrivateTechLib` | Runtime | Build | No |
-| `TclScripts` | Development | Build | No |
+Import `rtl` for RTL recipes and `build` for backend and DFT recipes from
+`vectra_stub_flow.inputs`. Their functions immediately return typed inputs.
+Using a helper from the wrong module fails while loading the recipe.
+Stage references such as `Netlist.own(...)` need the consuming recipe's name
+and expand when its class is defined.
+
+| RTL recipe | Backend or DFT recipe | Pins this choice |
+|---|---|---|
+| `rtl.source(...)` | `Rtl(...)` or `Rtl.own(...)` | No |
+| `Macro(component, rtl=..., pnr=...)` | — | Layout only |
+| — | `DftRtl`, `Netlist`, `ScanTcl` | No |
+| — | `build.macro_pnr(...)` | Yes |
+| — | `PnR` for DFT simulation | No |
+| `rtl.memory(...)`, `rtl.technology(...)` | `build.memory(...)`, `build.technology(...)` | Yes |
+| `rtl.private_memory(...)`, `rtl.private_technology(...)` | `build.private_memory(...)`, `build.private_technology(...)` | No |
+| `rtl.scripts(...)` | `build.scripts(...)` | No |
+
+RTL helpers declare runtime dependencies except for `rtl.scripts(...)`,
+which selects development files. The layout in a `Macro` pair is also a
+development input. Backend and DFT helpers declare build inputs.
 
 A private resource leaves the choice open for subsequent stages. It still
 respects inherited pins and shares the current Conan runtime graph.
@@ -194,13 +207,13 @@ interface with Git sources and `sources.yaml` or packaged RTL under `rtl/`.
 
 ```python
 from vectra_stub_flow import HardMacro
-from vectra_stub_flow.inputs import Rtl
+from vectra_stub_flow.inputs import rtl
 
 
 class Soc(HardMacro.RtlRecipe):
     name = "soc--rtl"
     version = "1.0"
-    inputs = (Rtl("vendor-uart/2.1"),)
+    inputs = (rtl.source("vendor-uart/2.1"),)
 ```
 
 The consumer installs its own flow and RTL extension. The UART needs no

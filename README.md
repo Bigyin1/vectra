@@ -19,6 +19,10 @@ For example, `vectra-rtl` prepares source lists, `vectra-physical` selects
 timing libraries, and `vectra-dft` checks scan inputs. `vectra-cells` combines
 RTL and physical interfaces in recipes for memories and technology libraries.
 
+A standalone [synthesis recipe](docs/api/extensions.md#use-synthesis-without-a-flow)
+can run with the default context. A team can share the same tool and add
+its own naming, pinning and CLI conventions through a Python flow.
+
 The same flow can use published dependencies in CI and local Git checkouts
 during development, whether the recipes live in one repository or several.
 
@@ -122,7 +126,7 @@ can pair the two views for physical lint with
 The SoC pins that CPU layout for its own downstream stages. Vectra
 checks the selection across `demo-soc--` stages connected by build inputs.
 Other designs can choose a different CPU layout. Use
-`Rtl("demo-cpu--rtl/1.0")` to develop RTL before selecting a layout.
+`rtl.source("demo-cpu--rtl/1.0")` to develop RTL before selecting a layout.
 
 ```mermaid
 flowchart LR

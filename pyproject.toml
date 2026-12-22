@@ -36,7 +36,7 @@ dev = [
 ]
 
 [tool.uv.workspace]
-members = ["extensions/*", "examples/stub-flow"]
+members = ["extensions/*", "examples/stub-flow", "examples/stub-tools"]
 
 [tool.uv.sources]
 vectra-rtl = { workspace = true }
@@ -83,7 +83,7 @@ python_version = "3.10"
 # pytest-benchmark exposes a typed fixture with an untyped pedantic method.
 untyped_calls_exclude = ["pytest_benchmark"]
 strict = true
-files = ["src", "extensions", "examples/stub-flow/src", "tests"]
+files = ["src", "extensions", "examples/stub-flow/src", "examples/stub-tools/src", "tests"]
 
 [[tool.mypy.overrides]]
 module = ["pyslang", "pyslang.*"]

@@ -186,53 +186,81 @@ def test_hard_macro_recipes_select_their_own_contracts(tmp_path: Path) -> None:
 @pytest.mark.usefixtures("stub_clis")
 def test_stub_input_roles_choose_scope_and_pin() -> None:
     roles = import_module("vectra_stub_flow.inputs")
-    standalone = roles.tool_inputs((roles.Netlist("netlist/1.0"),), roles.MacroPnR, owner="layout")
+    from vectra_stub_flow.inputs import build, rtl
+
+    standalone = roles.tool_inputs((roles.Netlist("netlist/1.0"),), owner="layout")
     assert not next(standalone).inherit_pins
-    resources = (
-        roles.Memory("sram/1.0"),
-        roles.TechLib("cells/1.0"),
-        roles.PrivateMemory("local-sram/1.0"),
-        roles.PrivateTechLib("local-cells/1.0"),
-        roles.TclScripts("tools/1.0"),
+    runtime = list(
+        roles.rtl_inputs(
+            (
+                rtl.source("cpu--rtl/1.0"),
+                rtl.memory("sram/1.0"),
+                rtl.technology("cells/1.0"),
+                rtl.private_memory("local-sram/1.0"),
+                rtl.private_technology("local-cells/1.0"),
+                rtl.scripts("tools/1.0"),
+            )
+        )
     )
-    rtl = list(roles.rtl_inputs((roles.Rtl("cpu--rtl/1.0"), *resources)))
-    assert [item.scope for item in rtl] == ["runtime"] * 5 + ["dev"]
-    assert [item.pin for item in rtl] == [False, True, True, False, False, False]
-    build = list(roles.tool_inputs((roles.Rtl("cpu--rtl/1.0"), *resources), roles.MacroPnR))
-    assert all(item.scope == "build" for item in build)
-    assert [item.pin for item in build] == [item.pin for item in rtl]
+    assert [item.scope for item in runtime] == ["runtime"] * 5 + ["dev"]
+    assert [item.pin for item in runtime] == [False, True, True, False, False, False]
+    tools = list(
+        roles.tool_inputs(
+            (
+                roles.Rtl("cpu--rtl/1.0"),
+                build.memory("sram/1.0"),
+                build.technology("cells/1.0"),
+                build.private_memory("local-sram/1.0"),
+                build.private_technology("local-cells/1.0"),
+                build.scripts("tools/1.0"),
+            )
+        )
+    )
+    assert all(item.scope == "build" for item in tools)
+    assert [item.pin for item in tools] == [item.pin for item in runtime]
     with pytest.raises(InvalidPackage, match="Unsupported RTL input"):
         list(roles.rtl_inputs((roles.Netlist("cpu--synth/1.0"),)))
-    with pytest.raises(InvalidPackage, match="Use MacroPnR"):
-        list(roles.tool_inputs((roles.PnR("cpu--pnr/1.0"),), roles.MacroPnR))
+    with pytest.raises(InvalidPackage, match=r"Use build\.macro_pnr"):
+        list(roles.tool_inputs((roles.PnR("cpu--pnr/1.0"),)))
     with pytest.raises(InvalidPackage, match="Use PnR"):
-        list(roles.tool_inputs((roles.MacroPnR("soc--pnr/1.0"),), roles.PnR))
+        list(roles.tool_inputs((build.macro_pnr("soc--pnr/1.0"),), own_layout=True))
+    with pytest.raises(InvalidPackage, match="use the rtl"):
+        list(roles.rtl_inputs((build.memory("sram/1.0"),)))
+    with pytest.raises(InvalidPackage, match="use the build"):
+        list(roles.tool_inputs((rtl.scripts("tools/1.0"),)))
 
 
 @pytest.mark.usefixtures("stub_clis")
 def test_component_inputs_match_full_references() -> None:
+    from vectra_stub_flow import naming
+    from vectra_stub_flow.inputs import build
+
     roles = import_module("vectra_stub_flow.inputs")
     short = roles.Macro("demo-cpu", rtl="1.0#abc", pnr="3.2#def")
     full = roles.Macro(rtl="demo-cpu--rtl/1.0#abc", pnr="demo-cpu--pnr/3.2#def")
     assert short == full
-    assert roles.stage_ref("demo-cpu", "dft-rtl", "1.0--beta#abc123") == Ref(
+    assert naming.stage_ref("demo-cpu", "dft-rtl", "1.0--beta#abc123") == Ref(
         "demo-cpu--dft-rtl/1.0--beta#abc123"
     )
     for name in ("cpu--", "cpu---rtl", "cpu--rtl--extra"):
         with pytest.raises(InvalidPackage, match="component--stage"):
-            roles.component_name(name)
+            naming.component_name(name)
     assert list(roles.rtl_inputs((short,))) == list(roles.rtl_inputs((full,)))
-    assert roles.MacroPnR(Ref("layout/3.2")).ref == "layout/3.2"
+    assert build.macro_pnr(Ref("layout/3.2")).ref == "layout/3.2"
 
-    inputs = (roles.Netlist.own("2.1#abc"), roles.ScanTcl.own("1.2"), roles.MacroPnR("cpu/3.2#def"))
+    inputs = (
+        roles.Netlist.own("2.1#abc"),
+        roles.ScanTcl.own("1.2"),
+        build.macro_pnr("cpu/3.2#def"),
+    )
     explicit = (
         roles.Netlist("demo-soc--synth/2.1#abc"),
         roles.ScanTcl("demo-soc--scan-tcl/1.2"),
-        roles.MacroPnR("cpu--pnr/3.2#def"),
+        build.macro_pnr("cpu--pnr/3.2#def"),
     )
-    expanded = list(roles.tool_inputs(inputs, roles.MacroPnR, owner="demo-soc--pnr"))
-    assert expanded == list(roles.tool_inputs(explicit, roles.MacroPnR, owner="demo-soc--pnr"))
-    other = list(roles.tool_inputs(inputs, roles.MacroPnR, owner="other--pnr"))
+    expanded = list(roles.tool_inputs(inputs, owner="demo-soc--pnr"))
+    assert expanded == list(roles.tool_inputs(explicit, owner="demo-soc--pnr"))
+    other = list(roles.tool_inputs(inputs, owner="other--pnr"))
     assert other[0].ref == "other--synth/2.1#abc"
     assert other[-1] == expanded[-1]
 
@@ -367,7 +395,7 @@ def _check_local_stage(app: Typer, home: Path, command: str, recipe: Path) -> No
 
 
 def _check_incomplete_result(app: Typer, home: Path, recipe: Path) -> None:
-    route = import_module("vectra_stub_flow.be.stages").PnRRecipe
+    backend = import_module("vectra_stub_flow.be.stages")
     missing_file = recipe.parent / "missing.gds"
     results = (
         (
@@ -383,7 +411,7 @@ def _check_incomplete_result(app: Typer, home: Path, recipe: Path) -> None:
         for flags in ([], ["--publish"]):
             with (
                 patch.object(
-                    route.context_type,
+                    backend,
                     "write_outputs",
                     return_value=Result(outputs),
                 ) as run,
@@ -916,12 +944,12 @@ def _check_rtl_input(catalog: Catalog, root: Path, cpu: dict[str, Ref], app: Typ
     (root / "sources.yaml").write_text("targets: {synth: {tops: [top]}}\n")
     path = root / "conanfile.py"
     recipe = """from vectra_stub_flow import HardMacro
-from vectra_stub_flow.inputs import Rtl
+from vectra_stub_flow.inputs import rtl
 
 class Recipe(HardMacro.RtlRecipe):
     name = "rtl-consumer"
     version = "1.0"
-    inputs = (Rtl("{ref}"),)
+    inputs = (rtl.source("{ref}"),)
 """
     path.write_text(recipe.format(ref="demo-cpu--rtl/1.0"))
     expected = import_module("vectra_stub_flow").HardMacro.MacroContext
@@ -1239,9 +1267,9 @@ def _check_incomplete_inputs(reader: Catalog, directory: Path, soc: Path) -> Non
         recipe.parent.mkdir(parents=True)
         original = (soc / "backend" / stage / "conanfile.py").read_text()
         recipe.write_text(
-            original.replace('        MacroPnR("demo-cpu/1.0"),', "")
-            .replace('        Memory("sram-256x32/1.0"),', "")
-            .replace('        TechLib("techlib/1.0"),', "")
+            original.replace('        build.macro_pnr("demo-cpu/1.0"),', "")
+            .replace('        build.memory("sram-256x32/1.0"),', "")
+            .replace('        build.technology("techlib/1.0"),', "")
         )
         with pytest.raises(InvalidPackage, match="pinned packages") as exc:
             reader.prepare(locked_recipe(reader, recipe))
@@ -2017,11 +2045,11 @@ def test_dft_design_is_independent_of_model_inputs(
 
     path = tmp_path / "conanfile.py"
     path.write_text("""from vectra_stub_flow import HardMacro
-from vectra_stub_flow.inputs import Rtl, TechLib, Memory
+from vectra_stub_flow.inputs import Rtl, build
 class Recipe(HardMacro.DftInsertionRecipe):
     name = "cpu--dft-rtl"
     version = "1.0"
-    inputs = (Rtl.own("1.0"), TechLib("library/1.0"), Memory("memory/1.0"))
+    inputs = (Rtl.own("1.0"), build.technology("library/1.0"), build.memory("memory/1.0"))
 """)
     reader = env.new_catalog()
     recipe = locked_recipe(reader, path)
@@ -2071,6 +2099,8 @@ class Recipe(HardMacro.SynthesisRecipe):
         assert [file.name for file in sources.files] == [expected]
         with trace_operations() as repeat:
             assert ctx.rtl_sources is sources
+            assert ctx.synthesis_inputs.sources is sources
+            assert ctx.synthesis_inputs is ctx.synthesis_inputs
             assert not repeat.commands
 
 

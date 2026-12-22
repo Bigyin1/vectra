@@ -100,12 +100,12 @@ def _publish_fifo(env: Sandbox, *, version: str = "1.0", interface: str = "1.0")
 
 
 def _consumer(directory: Path, *refs: str) -> Path:
-    inputs = ", ".join(f"Rtl({ref!r})" for ref in refs)
+    inputs = ", ".join(f"rtl.source({ref!r})" for ref in refs)
     return write_files(
         directory,
         {
             "conanfile.py": f"""from vectra_stub_flow import HardMacro
-from vectra_stub_flow.inputs import Rtl
+from vectra_stub_flow.inputs import rtl
 
 class Soc(HardMacro.RtlRecipe):
     name = "soc--rtl"

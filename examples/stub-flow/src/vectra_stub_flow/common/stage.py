@@ -5,21 +5,21 @@ from functools import cached_property
 from pathlib import Path
 from typing import ClassVar
 
-from vectra_physical import PhysicalFiles, PhysicalInputs
+from vectra_physical import PhysicalInputs
 from vectra_rtl import RtlResolver, SourceList, rtl
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import Input, PackageRecipe
 from vectra.api.records import JSON
-from vectra.api.runtime import Context, Package, Result
+from vectra.api.runtime import Context, Package
 
-from ..inputs import Groups, MacroPnR, PnR, Role, component_name, tool_inputs
+from ..inputs import Groups, StageInput, tool_inputs
+from ..naming import component_name
 from ..rtl.policy import PHYSICAL_RTL
-from .reports import StageReport, input_summary
 
 
 class StubContext(Context):
-    """Provide shared inputs on demand and write receipts for the example tool."""
+    """Select shared inputs for the backend and DFT tools on demand."""
 
     command: ClassVar[str]
 
@@ -49,35 +49,9 @@ class StubContext(Context):
             if path.suffix == ".tcl"
         )
 
-    def write_outputs(
-        self,
-        result: Result,
-        **tool_inputs: Path | tuple[Path | str, ...] | PhysicalFiles,
-    ) -> Result:
-        report = StageReport(self.command)
-        for name, value in tool_inputs.items():
-            report.add(name, value)
-        report.write(result.outputs.values())
-        return result
-
     def input_metadata(self) -> dict[str, JSON]:
         """Optional flow-specific information for inspecting inputs without running the stage."""
         return {}
-
-    def describe_inputs(self) -> dict[str, JSON]:
-        """Inspect the inputs without running the stage."""
-        return {
-            "stage": self.command,
-            "build_inputs": {
-                package.ref.package_name: input_summary(package.ref, package.file_names)
-                for package in self.build_inputs.direct(metadata_only=True)
-            },
-            "dependencies": {
-                package.ref.package_name: input_summary(package.ref, package.file_names)
-                for package in self.dependencies.direct(metadata_only=True)
-            },
-            **self.input_metadata(),
-        }
 
 
 class DesignContext(StubContext):
@@ -113,12 +87,12 @@ class DesignContext(StubContext):
 class GeneratedRecipe(PackageRecipe):
     """Team tools share Git tracking and a context with a CLI command name."""
 
-    inputs: ClassVar[tuple[Input | Role, ...]] = ()
-    layout_input: ClassVar[type[PnR] | type[MacroPnR]] = MacroPnR
+    inputs: ClassVar[tuple[Input | StageInput, ...]] = ()
+    own_layout: ClassVar[bool] = False
 
     @classmethod
     def resolve_inputs(cls) -> Iterable[Input]:
-        return tool_inputs(cls.inputs, cls.layout_input, owner=cls.name)
+        return tool_inputs(cls.inputs, owner=cls.name, own_layout=cls.own_layout)
 
     track_sources = True
     context_type: ClassVar[type[StubContext]] = StubContext

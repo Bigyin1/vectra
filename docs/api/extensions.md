@@ -69,6 +69,53 @@ In the tool or transformation, import `Constraints` and read
 checks compatibility when preparing the recipe and fetches the file on
 demand. The same shortcut works [alongside Stub Flow roles](../stub-flow.md#add-an-extension-input).
 
+## Use synthesis without a flow
+
+The [standalone example](../../examples/stub-tools/src/vectra_stub_tools/synthesis.py)
+ships in the `vectra-stub-tools` wheel. It depends only on Vectra, RTL and
+physical interfaces. Its stub writes a JSON record of the selected inputs
+to the netlist path. It does not synthesize hardware.
+
+```python
+from vectra.api.recipes import Input
+from vectra_physical import TimingModels
+from vectra_rtl import RtlSources
+from vectra_stub_tools.synthesis import SynthesisRecipe
+
+
+class Recipe(SynthesisRecipe):
+    name = "mapped"
+    version = "1.0"
+    inputs = (
+        Input("core/1.0", RtlSources, "build"),
+        Input("library/1.0", TimingModels, "build"),
+    )
+```
+
+The standalone recipe uses the default `Context`. Its `synthesis_inputs(ctx)`
+function selects one direct build input declared with the RTL interface and
+requests the `synth` target. Zero or multiple designs produce an error before
+file downloads. It selects Liberty and LEF through the timing and layout
+interfaces requested by the recipe. A library declared with `TimingModels`
+can also publish RTL models without becoming a second design.
+
+The tool consumes `SynthesisInputs`. A developer can supply a source list
+directly without creating a catalog or loading a recipe.
+
+```python
+from pathlib import Path
+from vectra_rtl import SourceList
+from vectra_stub_tools.synthesis import SynthesisInputs, synthesize
+
+sources = SourceList((Path("core.sv"),), target="synth")
+result = synthesize(SynthesisInputs(sources=sources), Path("out"))
+```
+
+[Stub Flow](../../examples/stub-flow/src/vectra_stub_flow/be/stages.py)
+calls the same function with its own selection of original or DFT RTL,
+macro views, libraries and Tcl scripts. Its CLI and development tools can
+inspect `ctx.synthesis_inputs` before launching the transformation.
+
 ## Query a dependency graph
 
 A tool that only needs Liberty can import one extension. Pass the input

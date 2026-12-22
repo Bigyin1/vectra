@@ -16,6 +16,7 @@ members = [
     "vectra-physical",
     "vectra-rtl",
     "vectra-stub-flow",
+    "vectra-stub-tools",
 ]
 
 [[package]]
@@ -1930,6 +1931,7 @@ dependencies = [
     { name = "vectra-dft", extra = ["physical", "rtl"] },
     { name = "vectra-physical" },
     { name = "vectra-rtl", extra = ["cli"] },
+    { name = "vectra-stub-tools" },
 ]
 
 [package.metadata]
@@ -1940,4 +1942,22 @@ requires-dist = [
     { name = "vectra-dft", extras = ["rtl", "physical"], editable = "extensions/dft" },
     { name = "vectra-physical", editable = "extensions/physical" },
     { name = "vectra-rtl", extras = ["cli"], editable = "extensions/rtl" },
+    { name = "vectra-stub-tools", editable = "examples/stub-tools" },
+]
+
+[[package]]
+name = "vectra-stub-tools"
+version = "0.1.0"
+source = { editable = "examples/stub-tools" }
+dependencies = [
+    { name = "vectra" },
+    { name = "vectra-physical" },
+    { name = "vectra-rtl" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "vectra", editable = "." },
+    { name = "vectra-physical", editable = "extensions/physical" },
+    { name = "vectra-rtl", editable = "extensions/rtl" },
 ]

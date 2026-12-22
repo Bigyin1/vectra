@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "End-to-end Vectra hardware flow with Python tool stubs"
 requires-python = ">=3.10"
 dependencies = [
+    "vectra-stub-tools>=0.1.0,<0.2",
     "vectra[cli]>=0.1.0,<0.2",
     "vectra-rtl[cli]>=0.1.0,<0.2",
     "vectra-physical>=0.1.0,<0.2",
@@ -17,6 +18,7 @@ dependencies = [
 ]
 
 [tool.uv.sources]
+vectra-stub-tools = { workspace = true }
 vectra = { workspace = true }
 vectra-rtl = { workspace = true }
 vectra-physical = { workspace = true }

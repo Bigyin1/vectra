@@ -27,6 +27,17 @@ raises `InvalidPackage`.
 
 ## Context
 
+A working `Execution` owns one context for its lifetime. Use it to select
+inputs and check their relationships. A recipe chooses a context type only
+when tools need shared project-specific queries. A published package contains
+artifacts and metadata. Its consumer opens a fresh context for the selected
+graph without loading the producer's Python context.
+
+When writing a reusable tool, separate the selection of dependencies from
+the operation on files. For example, the [synthesis recipe](extensions.md#use-synthesis-without-a-flow)
+selects `SynthesisInputs` from the context. The tool takes those arguments
+and an output directory. The execution validates the returned `Result`.
+
 Pass `execution.context` to development tools. The transformation receives
 that same object. It exposes `ref`, `options` (resolved Conan options),
 `dev` and, for working recipes, `recipe_dir`. The recipe selects a context

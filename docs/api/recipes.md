@@ -142,7 +142,7 @@ Preparing a typed recipe checks the requested interface IDs and versions against
 each active input's [reader](runtime.md#consumer-defined-readers) before
 invoking the flow's validation hook. Pinned dev inputs also undergo this
 check in ordinary runs. See the
-[Stub Flow declarations](../../examples/stub-flow/src/vectra_stub_flow/inputs.py).
+[Stub Flow declarations](../../examples/stub-flow/src/vectra_stub_flow/inputs/).
 
 ## Shared constraints
 

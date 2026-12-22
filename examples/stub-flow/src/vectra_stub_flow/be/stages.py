@@ -15,6 +15,8 @@ from vectra_physical import (
     TimingModels,
 )
 from vectra_rtl import RtlResolver
+from vectra_stub_tools.reports import write_outputs
+from vectra_stub_tools.synthesis import SynthesisInputs, synthesize
 
 from vectra.api.records import JSON
 from vectra.api.runtime import Result
@@ -42,19 +44,18 @@ class SynthesisContext(DesignContext):
     def input_metadata(self) -> dict[str, JSON]:
         return macro_summary(self.physical, self.physical.liberty, self.physical.lef)
 
+    @cached_property
+    def synthesis_inputs(self) -> SynthesisInputs:
+        return SynthesisInputs(
+            sources=self.rtl_sources,
+            liberty=self.physical.liberty,
+            lef=self.physical.lef,
+            scripts=self.tcl_scripts,
+        )
 
-def synthesize(ctx: SynthesisContext, directory: Path) -> Result:
-    sources = ctx.rtl_sources
-    return ctx.write_outputs(
-        Netlist.create(netlist=directory / "synthesis" / "netlist.v"),
-        rtl=sources.files,
-        include_dirs=sources.incdirs,
-        defines=sources.defines,
-        vlibs=sources.vlibs,
-        liberty=ctx.physical.liberty,
-        lef=ctx.physical.lef,
-        backend_scripts=ctx.tcl_scripts,
-    )
+
+def _run_synthesis(ctx: SynthesisContext, directory: Path) -> Result:
+    return synthesize(ctx.synthesis_inputs, directory)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -94,7 +95,8 @@ def place_and_route(ctx: PnRContext, directory: Path) -> Result:
     }
     if scan is not None:
         outputs[ATPG_SIMULATION_DATA] = directory / "atpg-sim-input.json"
-    return ctx.write_outputs(
+    return write_outputs(
+        ctx.command,
         Result(outputs),
         netlist=ctx.netlist.netlist,
         liberty=ctx.physical.liberty,
@@ -108,7 +110,7 @@ def place_and_route(ctx: PnRContext, directory: Path) -> Result:
 class SynthesisRecipe(GeneratedRecipe):
     result = Netlist
     context_type = SynthesisContext
-    transform = staticmethod(synthesize)
+    transform = staticmethod(_run_synthesis)
 
 
 class PnRRecipe(GeneratedRecipe):

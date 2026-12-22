@@ -2,6 +2,12 @@
 
 [Overview](../README.md) · [SoC example](stub-flow.md) · [Python API](api/README.md)
 
+A flow is an optional collection of Python conventions, recipes and
+commands. The graph comes from the dependencies of each Conan recipe.
+Start with a [standalone tool](api/extensions.md#use-synthesis-without-a-flow).
+Share a flow when projects need the same rules for choosing inputs,
+validating earlier results or running commands.
+
 ## Choose a recipe
 
 Start with `PackageRecipe`. Give the recipe a Conan name and version.
