@@ -5,6 +5,7 @@ from pathlib import Path
 from vectra_rtl import RtlSources
 from vectra_rtl.context import RtlContext
 
+from vectra.api.recipes import Transformation
 from vectra.api.runtime import Artifact, Result
 
 from ..hard_macro.recipes import RtlRecipe
@@ -32,4 +33,4 @@ class GeneratedDesign(RtlSources):
 class GeneratedRtlRecipe(RtlRecipe):
     track_sources = False
     result = GeneratedDesign
-    transform = staticmethod(generate_register)
+    transform = Transformation(RtlContext, generate_register)

@@ -289,12 +289,17 @@ For per-run values on the base context, return a mapping such as
 `{"parameters": {"mode": "fast"}}` from `context_options()`. See
 [tool parameters](runtime.md#tool-parameters).
 
-Override `context_options()` to pass project settings to a typed context.
-A transformation can then read `ctx.output_name` directly.
+### Transformation
+
+If the function requires a specific context, pair them with
+`Transformation(ContextType, function)`. The recipe uses this context
+automatically. A type checker can now check both arguments together.
 
 ```python
 from dataclasses import dataclass
-from vectra.api.runtime import Context
+from pathlib import Path
+from vectra.api.recipes import PackageRecipe, Transformation
+from vectra.api.runtime import Context, Result
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -302,13 +307,29 @@ class LayoutContext(Context):
     output_name: str
 
 
+def write_report(ctx: LayoutContext, directory: Path) -> Result:
+    report = directory / "report.txt"
+    report.write_text(ctx.output_name)
+    return Result({"report": report})
+
+
 class LayoutRecipe(PackageRecipe):
-    context_type = LayoutContext
+    transform = Transformation(LayoutContext, write_report)
     output_name = "layout"
 
     def context_options(self) -> dict[str, object]:
         return {"output_name": self.output_name}
 ```
+
+The recipe may select a subclass of the required context through
+`context_type`. An incompatible explicit choice fails when the recipe
+class loads. The binding checks the actual context before calling the
+tool. Static checking of the function signature requires type annotations.
+
+A function accepting the base `Context` can still be assigned directly.
+For a function with a narrower parameter, replace the separate
+`context_type` and `staticmethod` declarations with the binding above.
+Recipes without a transformation can still set `context_type` for their tools.
 
 Explicit keyword arguments to `catalog.prepare()` override recipe defaults.
 These fields are separate from the Conan options exposed by `ctx.options`.

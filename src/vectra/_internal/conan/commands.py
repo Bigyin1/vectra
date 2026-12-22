@@ -155,8 +155,7 @@ class ConanCommands:
         """Load a Conan recipe without resolving its dependencies."""
         try:
             with conan_output():
-                api = ConanAPI(cache_folder=str(self.home))
-                return cast(NativePackage, api.local.inspect(str(path), remotes=[], lockfile=None))
+                return self.api().local.inspect(str(path), remotes=[], lockfile=None)
         except (ConanException, OSError) as exc:
             raise CatalogError(
                 f"Could not inspect Conan recipe {path}: {error_detail(exc)}"
@@ -199,9 +198,16 @@ def _command_detail(arguments: tuple[str, ...], message: str) -> str:
     return message
 
 
+def command_graph(output: object) -> NativeGraph:
+    """Decode Conan's common graph, install and export-pkg response."""
+    if not isinstance(output, Mapping) or output.get("graph") is None:
+        raise CatalogError("Conan did not return a dependency graph")
+    return cast(NativeGraph, output["graph"])
+
+
 def _check_command_result(result: Mapping[str, object]) -> None:
     if "graph" in result:
-        cast(NativeGraph, result["graph"]).report_graph_error()
+        command_graph(result).report_graph_error()
     error = result.get("conan_error")
     if isinstance(error, Exception):
         raise error

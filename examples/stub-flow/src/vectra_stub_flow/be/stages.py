@@ -18,6 +18,7 @@ from vectra_rtl import RtlResolver
 from vectra_stub_tools.reports import write_outputs
 from vectra_stub_tools.synthesis import SynthesisInputs, synthesize
 
+from vectra.api.recipes import Transformation
 from vectra.api.records import JSON
 from vectra.api.runtime import Result
 
@@ -109,14 +110,12 @@ def place_and_route(ctx: PnRContext, directory: Path) -> Result:
 
 class SynthesisRecipe(GeneratedRecipe):
     result = Netlist
-    context_type = SynthesisContext
-    transform = staticmethod(_run_synthesis)
+    transform = Transformation(SynthesisContext, _run_synthesis)
 
 
 class PnRRecipe(GeneratedRecipe):
     result = (PhysicalLayout, TimingModels, RoutedDesign)
-    context_type = PnRContext
-    transform = staticmethod(place_and_route)
+    transform = Transformation(PnRContext, place_and_route)
     output_name: str | None = None
 
     def context_options(self) -> dict[str, object]:

@@ -5,6 +5,8 @@ classDiagram
     ConanFile <|-- PackageRecipe
     PackageRecipe <|-- RtlRecipe
     PackageRecipe --> Context : context_type
+    PackageRecipe --> Transformation : optional binding
+    Transformation --> Context : required input type
     PackageRecipe --> Interface : result formats
     Catalog --> Execution : prepare
     Execution --> Context : tool inputs

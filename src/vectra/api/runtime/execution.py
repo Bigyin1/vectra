@@ -9,7 +9,7 @@ from functools import cached_property, partial
 from inspect import getattr_static
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
-from typing import TYPE_CHECKING, Any, Generic, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
 from frozendict import deepfreeze, frozendict
 
@@ -20,14 +20,13 @@ from ..._internal.publication.preparation import Publication, ReleaseInputs
 from ..._internal.publication.release import publish, release_inputs
 from ..errors import Conflict, InvalidPackage
 from ..package import Result
-from ..records import Record, Ref
+from ..records import JSON, Record, Ref
 from .context import Context
 
 if TYPE_CHECKING:
     from ..._internal.publication import PackageInput
     from ..catalog import Catalog, Graph
     from ..recipes import PackageRecipe
-    from ..records import JSON
 
 C = TypeVar("C", bound=Context, covariant=True)
 
@@ -108,7 +107,7 @@ class Execution(Generic[C]):
 
     def _validate_types(self) -> None:
         for item in self._recipe._inputs.values():
-            if item.scope == "dev" and not (self.context.dev or item.pin):
+            if not item._active(root=True, dev=self.context.dev) and not item.pin:
                 continue
             graph = self.context._graph
             selected = graph.resolve_ref(Ref(item.ref))
@@ -239,11 +238,11 @@ class Execution(Generic[C]):
         """Validate the actual role mappings and metadata returned by recipe hooks."""
         outputs = {}
         external = set()
-        metadata: dict[str, object] = {}
+        metadata: dict[str, JSON] = {}
         for name, contract in self._result._contracts.items():
             data = record.interfaces[contract.id]
-            contract._validate_metadata(cast("JSON", data.metadata), str(record.ref))
-            metadata[name] = data.metadata
+            contract._validate_metadata(data.payload, str(record.ref))
+            metadata[name] = data.payload
             for role, filename in data.artifacts.items():
                 key = self._result._role_keys[name][role]
                 outputs[key] = record.files[filename]

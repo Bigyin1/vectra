@@ -11,6 +11,7 @@ from rich.console import Console
 from rich.text import Text
 from rich.tree import Tree
 
+from ..._internal.packages.history import ROOT
 from ...api.catalog import Catalog
 from ..common.context import catalog_for_context, command_errors
 from ..common.options import RecipeOption
@@ -41,7 +42,7 @@ def _package_label(graph: Graph, ref: Ref, *, style: str = "", item: Input | Non
 
 def dependency_tree(graph: Graph, *, explain_pins: bool = False) -> Tree:
     """Show resolved package options and expand each subtree once."""
-    inputs = getattr(graph.loaded_recipe(graph.root_ref), "_inputs", {})
+    inputs = graph._declarations
     expanded: dict[Ref, bool] = {}
     root = Tree(_package_label(graph, graph.root_ref, style="bold"), guide_style="dim")
 
@@ -77,7 +78,7 @@ def _add_pins(root: Tree, graph: Graph, *, explain: bool) -> None:
         if explain:
             _explain_pin(section.add(Text(str(ref))), selection.steps)
         else:
-            parents = (key.partition("#")[0] for key in selection.steps["."].via)
+            parents = (key.partition("#")[0] for key in selection.root.via)
             section.add(Text(f"{ref} via {', '.join(parents)}"))
 
 
@@ -101,7 +102,7 @@ def _explain_pin(root: Tree, steps: PinSources) -> None:
             expanded.add(parent)
             expand(branch.add(label), parent)
 
-    expand(root, ".")
+    expand(root, ROOT)
 
 
 def add_tree_command(

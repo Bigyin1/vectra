@@ -6,7 +6,7 @@ import json
 from collections.abc import Callable, Iterable, Iterator, Mapping, Set
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, ClassVar, Generic, TypeVar, get_args
 
 from .._internal.conan.types import InputScope
 from .._internal.packages.graph import Graph
@@ -22,7 +22,32 @@ if TYPE_CHECKING:
     from .catalog import Catalog
 
 
-__all__ = ["Input", "PackageRecipe"]
+__all__ = ["Input", "PackageRecipe", "Transformation"]
+
+C = TypeVar("C", bound=Context)
+
+
+@dataclass(frozen=True)
+class Transformation(Generic[C]):
+    """Pair a specialized tool with the context its callable accepts."""
+
+    context_type: type[C]
+    run: Callable[[C, Path], Result]
+
+    def __post_init__(self) -> None:
+        _check_context_type(self.context_type, "Transformation")
+        if not callable(self.run):
+            raise InvalidPackage("Transformation requires a callable tool")
+
+    def __call__(self, ctx: Context, directory: Path) -> Result:
+        if not isinstance(ctx, self.context_type):
+            raise InvalidPackage(f"Expected {self.context_type.__name__}, got {type(ctx).__name__}")
+        return self.run(ctx, directory)
+
+
+def _check_context_type(value: type[Context], owner: str) -> None:
+    if not isinstance(value, type) or not issubclass(value, Context):
+        raise InvalidPackage(f"{owner} requires a Context subclass as context_type")
 
 
 @dataclass(frozen=True)
@@ -51,10 +76,14 @@ class Input:
             raise InvalidPackage(f"inherit_pins requires a build input for {self.ref}")
         if not isinstance(self.pin, bool):
             raise InvalidPackage(f"pin must be a boolean for {self.ref}")
-        if self.scope not in ("runtime", "build", "dev"):
+        if self.scope not in get_args(InputScope):
             raise InvalidPackage(f"Unknown input scope {self.scope!r} for {self.ref}")
         if not isinstance(self.result, type) or not issubclass(self.result, Package):
             raise InvalidPackage(f"{self.ref} requires a Package subclass as result")
+
+    def _active(self, *, root: bool, dev: bool) -> bool:
+        """Runtime inputs follow every consumer. Only the working root builds or runs tools."""
+        return self.scope == "runtime" or (root and (self.scope == "build" or dev))
 
 
 class PackageRecipe(ConanHooks):
@@ -62,12 +91,11 @@ class PackageRecipe(ConanHooks):
 
     # A flow with its own resolve_inputs() chooses the declaration format.
     inputs: ClassVar[object] = ()
-    _inputs: ClassVar[Mapping[str, Input]] = {}
     external_names: ClassVar[frozenset[str]] = frozenset()
     result: ClassVar[type[Package] | tuple[type[Interface], ...]] = Package
     _layout: ClassVar[_ResultLayout] = _ResultLayout(Package)
     context_type: ClassVar[type[Context]] = Context
-    transform: Callable[[Any, Path], Result] | None = None
+    transform: Callable[[Context, Path], Result] | None = None
     artifacts: ClassVar[Mapping[str, str]] = {}
     artifact_roles: ClassVar[Mapping[str, str]] = {}
     payload: ClassVar[JSON] = None
@@ -139,17 +167,26 @@ class PackageRecipe(ConanHooks):
     def _check_contract(cls) -> None:
         if "context" in vars(cls):
             raise InvalidPackage("Conan reserves context. Use context_type for a Vectra context")
-        if not isinstance(cls.result, tuple) and (
-            not isinstance(cls.result, type) or not issubclass(cls.result, Package)
-        ):
-            raise InvalidPackage(
-                f"{cls.__name__} requires a Package subclass as result or a tuple of interfaces"
-            )
         cls._layout = _ResultLayout(cls.result)
-        if not isinstance(cls.context_type, type) or not issubclass(cls.context_type, Context):
-            raise InvalidPackage(f"{cls.__name__} requires a Context subclass as context_type")
-        if cls.transform is not None and not callable(cls.transform):
+        cls._check_transform()
+
+    @classmethod
+    def _check_transform(cls) -> None:
+        _check_context_type(cls.context_type, cls.__name__)
+        tool = cls.transform
+        if tool is not None and not callable(tool):
             raise InvalidPackage(f"{cls.__name__} requires a callable transform")
+        if not isinstance(tool, Transformation):
+            return
+        required = tool.context_type
+        if issubclass(cls.context_type, required):
+            return
+        if "context_type" in vars(cls) or not issubclass(required, cls.context_type):
+            raise InvalidPackage(
+                f"{cls.__name__} transformation requires {required.__name__}, "
+                f"got {cls.context_type.__name__}"
+            )
+        cls.context_type = required
 
     @property
     def package_ref(self) -> Ref:
@@ -178,23 +215,13 @@ class PackageRecipe(ConanHooks):
         """Customize one interface's metadata for editable and published packages."""
         return metadata
 
-    def _interface_payload(self, name: str, payload: JSON) -> Mapping[str, JSON]:
-        if payload is None:
-            return {}
-        if not isinstance(payload, Mapping):
-            raise InvalidPackage(f"Expected metadata for {self._layout.name}")
-        data = payload.get(name, {}) if name else payload
-        if not isinstance(data, Mapping):
-            raise InvalidPackage(f"Expected metadata for {name}")
-        return data
-
     def _interface_data(
         self, files: Mapping[str, Path], payload: JSON, aliases: Mapping[str, str]
     ) -> dict[str, InterfaceData]:
-        self._layout._check_metadata(payload)
+        payloads = self._layout.interface_payloads(payload)
         result = {}
         for name, contract in self._layout._contracts.items():
-            data = self.interface_metadata(contract.id, self._interface_payload(name, payload))
+            data = self.interface_metadata(contract.id, payloads[name])
             roles = self._layout._role_keys[name]
             artifacts = {
                 role: filename

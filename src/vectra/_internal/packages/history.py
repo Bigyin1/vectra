@@ -53,11 +53,12 @@ class PinStep(BaseModel):
 
 # The publishing recipe has no revision until Conan exports it. Its own
 # step uses "." and gets the exact binary identity at the next build edge.
+ROOT = "."
 PinSources = dict[str, PinStep]
 
 
 def _validate_sources(steps: PinSources, inputs: set[str]) -> None:
-    if "." not in steps or steps.keys() - inputs - {"."}:
+    if ROOT not in steps or steps.keys() - inputs - {ROOT}:
         raise ValueError("Invalid pin source")
     for step in steps.values():
         if set(step.via) - inputs or not (step.declared or step.via):
@@ -76,6 +77,8 @@ class History(BaseModel):
 
     @classmethod
     def read(cls, data: Mapping[str, object], owner: Ref) -> History:
+        if "vectra" not in data:
+            return cls()
         if {"upstream_pins", "pin_schemas", "built_with", "direct_build_inputs"} & data.keys():
             raise InvalidPackage(f"Obsolete build history for {owner}. Republish this package.")
         try:

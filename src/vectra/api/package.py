@@ -7,15 +7,19 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from itertools import chain
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypeVar, cast
+from typing import TYPE_CHECKING, Any, ClassVar, Literal, TypeVar
 
 from .errors import InvalidPackage
 from .fields import Artifact, Metadata
 
 if TYPE_CHECKING:
+    from pydantic import BaseModel, JsonValue
+
     from .._internal.packages.history import Pin
     from .._internal.packages.metadata import InterfaceData
     from .records import JSON, Record, Ref
+
+    _MetadataField = Metadata[str | int | bool | float | BaseModel]
 
 
 @dataclass(frozen=True)
@@ -60,9 +64,6 @@ class GitSources:
 
     def __init__(self, *, optional: bool = False) -> None:
         self.optional = optional
-
-    def __set_name__(self, owner: type[Package], name: str) -> None:
-        owner._source_policy = "optional" if self.optional else "required"
 
     def __get__(self, instance: Package | None, owner: type[Package]) -> Path | None:
         if instance is None:
@@ -115,6 +116,46 @@ def _contracts(readers: tuple[type[Interface], ...]) -> dict[str, type[Interface
     return contracts
 
 
+@dataclass
+class _Fields:
+    """Collect and validate each descriptor once, in inheritance order."""
+
+    artifacts: dict[str, Artifact] = field(default_factory=dict)
+    metadata: dict[str, _MetadataField] = field(default_factory=dict)
+    sources: dict[str, GitSources] = field(default_factory=dict)
+
+    @classmethod
+    def collect(cls, owner: type[Package]) -> _Fields:
+        fields = cls()
+        members = (vars(base).items() for base in reversed(owner.__mro__))
+        for name, value in chain.from_iterable(members):
+            inherited = (
+                fields.artifacts.get(name) or fields.metadata.get(name) or fields.sources.get(name)
+            )
+            if inherited is not None and type(value) is not type(inherited):
+                raise InvalidPackage(f"Cannot shadow inherited field {owner.__name__}.{name}")
+            if isinstance(value, (Artifact, Metadata, GitSources)):
+                fields._add(owner, name, value)
+        return fields
+
+    def _add(
+        self,
+        owner: type[Package],
+        name: str,
+        value: Artifact | _MetadataField | GitSources,
+    ) -> None:
+        if name.startswith("_") or name in {"id", "version"} or hasattr(Interface, name):
+            raise InvalidPackage(f"Reserved package field {owner.__name__}.{name}")
+        if isinstance(value, Artifact):
+            value._check_declaration(name, self.artifacts.get(name))
+            self.artifacts[name] = value
+        elif isinstance(value, Metadata):
+            value._check_declaration(name, self.metadata.get(name))
+            self.metadata[name] = value
+        else:
+            self.sources[name] = value
+
+
 class Package:
     """Access one Conan selection, with or without published interfaces."""
 
@@ -134,8 +175,12 @@ class Package:
 
     @classmethod
     def _declare_fields(cls) -> None:
-        if cls._declarations() or any(
-            hasattr(cls, key) for key in ("id", "version", "optional_roles")
+        fields = _Fields.collect(cls)
+        if (
+            fields.artifacts
+            or fields.metadata
+            or fields.sources
+            or any(hasattr(cls, key) for key in ("id", "version", "optional_roles"))
         ):
             raise InvalidPackage(f"Composite {cls.__name__}: Declare fields on an Interface")
         inherited = tuple(
@@ -148,24 +193,6 @@ class Package:
         cls.requires_interfaces = tuple(cls._contracts.values())
         if any(reader._source_policy == "required" for reader in cls.requires_interfaces):
             cls._source_policy = "required"
-
-    @classmethod
-    def _declarations(cls) -> dict[str, Any]:
-        """Collect descriptors in inheritance order without invoking them."""
-        fields: dict[str, Any] = {}
-        members = (vars(base).items() for base in reversed(cls.__mro__))
-        for name, value in chain.from_iterable(members):
-            inherited = fields.get(name)
-            if inherited is not None and type(value) is not type(inherited):
-                raise InvalidPackage(f"Cannot shadow inherited field {cls.__name__}.{name}")
-            if not isinstance(value, (Artifact, Metadata, GitSources)):
-                continue
-            if name.startswith("_") or name in {"id", "version"} or hasattr(Interface, name):
-                raise InvalidPackage(f"Reserved package field {cls.__name__}.{name}")
-            if isinstance(value, (Artifact, Metadata)):
-                value._check_declaration(name, inherited)
-            fields[name] = value
-        return fields
 
     @classmethod
     def check_interface(cls, record: Record) -> None:
@@ -296,9 +323,7 @@ class Interface(Package):
     optional_roles: ClassVar[tuple[str, ...]] = ()
     id: ClassVar[str]
     version: ClassVar[str]
-    _metadata_fields: ClassVar[Mapping[str, Metadata[Any]]] = {}
-
-    _artifacts: ClassVar[Mapping[str, Artifact]] = {}
+    _fields: ClassVar[_Fields]
 
     @classmethod
     def _identity(cls) -> tuple[str, str]:
@@ -328,12 +353,10 @@ class Interface(Package):
                 f"{cls.__name__} expects {expected}"
             )
 
-        cls._validate_metadata(cast("JSON", data.metadata), str(record.ref))
+        cls._validate_metadata(data.payload, str(record.ref))
 
     @classmethod
-    def _validate_metadata(cls, metadata: JSON, owner: str) -> None:
-        if not isinstance(metadata, Mapping):
-            raise InvalidPackage(f"Expected metadata for {cls.id} on {owner}")
+    def _validate_metadata(cls, metadata: Mapping[str, JSON], owner: str) -> None:
         try:
             cls.validate_metadata(metadata)
         except InvalidPackage as error:
@@ -349,57 +372,67 @@ class Interface(Package):
 
     @property
     def payload(self) -> JSON:
-        return cast("JSON", self.interfaces[self.id].metadata)
+        return self.interfaces[self.id].payload
 
     def _filename(self, name: str) -> str | None:
         roles = self.interfaces[self.id].artifacts
-        return roles.get(name, None if self._artifacts or self.optional_roles else name)
+        return roles.get(name, None if self._fields.artifacts or self.optional_roles else name)
 
     @classmethod
-    def _json_schema(cls) -> dict[str, Any]:
+    def _json_schema(cls) -> dict[str, JsonValue]:
         from pydantic import create_model
 
-        if not cls._metadata_fields:
+        if not cls._fields.metadata:
             return {}
+        # Pydantic accepts dynamic field definitions alongside reserved keyword arguments.
         fields: dict[str, Any] = {
-            key: (item.kind, ...) for key, item in cls._metadata_fields.items()
+            key: (item.kind, ...) for key, item in cls._fields.metadata.items()
         }
-        return cast(
-            dict[str, Any],
-            create_model(cls.__name__, **fields).model_json_schema(mode="serialization"),
-        )
+        schema: type[BaseModel] = create_model(cls.__name__, **fields)
+        return schema.model_json_schema(mode="serialization")
 
     @classmethod
     def _declare_fields(cls) -> None:
-        declarations = cls._declarations()
         if cls.requires_interfaces:
             raise InvalidPackage("Declare interface requirements on a Package subclass")
         cls._contracts = {"": cls}
-        cls._artifacts = {k: v for k, v in declarations.items() if isinstance(v, Artifact)}
-        cls._metadata_fields = {k: v for k, v in declarations.items() if isinstance(v, Metadata)}
+        cls._fields = _Fields.collect(cls)
+        sources = cls._fields.sources.values()
+        if sources:
+            cls._source_policy = (
+                "optional" if all(item.optional for item in sources) else "required"
+            )
 
     @classmethod
     def create(cls, **values: object) -> Result:
         """Validate one interface's fields and create a transformation result."""
-        unknown = values.keys() - cls._artifacts.keys() - cls._metadata_fields.keys()
+        unknown = values.keys() - cls._fields.artifacts.keys() - cls._fields.metadata.keys()
         if unknown:
             raise InvalidPackage(f"Unknown fields on {cls.__name__}: {sorted(unknown)}")
         outputs: dict[str, Path] = {}
-        for name, artifact in cls._artifacts.items():
+        for name, artifact in cls._fields.artifacts.items():
             value = values.get(name)
             if not isinstance(value, Path):
                 raise InvalidPackage(f"Artifact {name!r} requires a Path")
             outputs[artifact.role] = value
         metadata = {
             name: field._serialize(values, cls.__name__)
-            for name, field in cls._metadata_fields.items()
+            for name, field in cls._fields.metadata.items()
         }
         return Result(
             outputs,
             metadata,
-            external_outputs=frozenset(a.role for a in cls._artifacts.values() if a.external),
+            external_outputs=frozenset(
+                a.role for a in cls._fields.artifacts.values() if a.external
+            ),
             _interfaces=(cls,),
         )
+
+
+def _payload(value: JSON, name: str) -> Mapping[str, JSON]:
+    if not isinstance(value, Mapping):
+        raise InvalidPackage(f"Expected metadata for {name}")
+    return value
 
 
 class _ResultLayout:
@@ -408,12 +441,16 @@ class _ResultLayout:
     def __init__(self, declaration: type[Package] | tuple[type[Interface], ...]) -> None:
         self.declaration = declaration
         if isinstance(declaration, tuple):
+            self.reader = Package
             if not declaration or len(declaration) == 1:
                 raise InvalidPackage(
                     "Declare a single interface directly or a tuple of at least two"
                 )
             self._contracts: Mapping[str, type[Interface]] = _contracts(declaration)
         else:
+            if not isinstance(declaration, type) or not issubclass(declaration, Package):
+                raise InvalidPackage("Result requires a Package subclass or a tuple of interfaces")
+            self.reader = declaration
             declaration._ids()
             self._contracts = declaration._contracts
         self.name = ", ".join(item.__name__ for item in self._contracts.values()) or "Package"
@@ -425,7 +462,10 @@ class _ResultLayout:
     def _declare_roles(self) -> None:
         """Qualify only repeated roles in the producer's flat Result namespace."""
         roles = {
-            name: [*(field.role for field in reader._artifacts.values()), *reader.optional_roles]
+            name: [
+                *(field.role for field in reader._fields.artifacts.values()),
+                *reader.optional_roles,
+            ]
             for name, reader in self._contracts.items()
         }
         counts = Counter(chain.from_iterable(roles.values()))
@@ -439,7 +479,7 @@ class _ResultLayout:
         fields = {
             keys[name][field.role]: field
             for name, reader in self._contracts.items()
-            for field in reader._artifacts.values()
+            for field in reader._fields.artifacts.values()
         }
         self._required_roles = frozenset(fields)
         self._external_roles = frozenset(key for key, field in fields.items() if field.external)
@@ -459,31 +499,35 @@ class _ResultLayout:
                     f"{owner}: artifact role {role!r} refers to undeclared file {filename!r}"
                 )
 
-    def _check_metadata(self, values: object) -> None:
-        if not self._contracts or "" in self._contracts or values is None:
-            return
-        if not isinstance(values, Mapping):
-            raise InvalidPackage(f"Expected metadata for {self.name}")
-        if unknown := values.keys() - self._contracts.keys():
+    def interface_payloads(self, values: JSON) -> dict[str, Mapping[str, JSON]]:
+        """Normalize single and composite payloads for both creation and publication."""
+        if not self._contracts:
+            return {}
+        if values is None:
+            values = {}
+        payload = _payload(values, self.name)
+        if "" in self._contracts:
+            return {"": payload}
+        if unknown := payload.keys() - self._contracts.keys():
             raise InvalidPackage(
                 f"Unknown interfaces on {self.name}: {sorted(unknown)}. "
                 f"Expected: {sorted(self._contracts)}"
             )
+        return {name: _payload(payload.get(name, {}), name) for name in self._contracts}
 
     def _validate_outputs(
-        self, owner: str, outputs: Mapping[str, Path], metadata: object, external: frozenset[str]
+        self, owner: str, outputs: Mapping[str, Path], metadata: JSON, external: frozenset[str]
     ) -> None:
         """Apply the same artifact contract to local and published runs."""
-        self._check_metadata(metadata)
+        payloads = self.interface_payloads(metadata)
         missing = self._required_roles - outputs.keys()
         if missing:
             names = ", ".join(sorted(missing))
             raise InvalidPackage(f"Package {owner} is missing outputs: {names}")
         self._validate_paths(outputs, external | self._external_roles)
         for name, contract in self._contracts.items():
-            data = metadata.get(name) if name and isinstance(metadata, Mapping) else metadata
-            for item in contract._metadata_fields.values():
-                item.read(data, owner)
+            for item in contract._fields.metadata.values():
+                item.read(payloads[name], owner)
 
     @staticmethod
     def _validate_paths(outputs: Mapping[str, Path], external: frozenset[str]) -> None:

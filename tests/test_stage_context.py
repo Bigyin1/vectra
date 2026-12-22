@@ -14,7 +14,7 @@ from vectra._internal.packages.metadata import InterfaceData
 from vectra.api.catalog import Catalog, Graph
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.package import _ResultLayout
-from vectra.api.recipes import PackageRecipe
+from vectra.api.recipes import PackageRecipe, Transformation
 from vectra.api.records import Record, Ref
 from vectra.api.runtime import (
     Artifact,
@@ -77,8 +77,22 @@ class CopyContext(RenderContext):
 
 class Owner(PackageRecipe):
     result = Document
-    context_type = RenderContext
-    transform = staticmethod(render)
+    transform = Transformation(RenderContext, render)
+
+
+def test_transformation_requires_compatible_context() -> None:
+    assert Owner.context_type is RenderContext
+
+    class Specialized(Owner):
+        context_type = CopyContext
+
+    assert Specialized.context_type is CopyContext
+    with pytest.raises(InvalidPackage, match="requires RenderContext, got Context"):
+        type("Wrong", (Owner,), {"context_type": Context})
+    with pytest.raises(InvalidPackage, match="requires RenderContext, got Context"):
+        type("Wrong", (PackageRecipe,), {"transform": Owner.transform, "context_type": Context})
+    with pytest.raises(InvalidPackage, match="callable tool"):
+        Transformation(RenderContext, None)  # type: ignore[arg-type]  # Invalid user declaration.
 
 
 def _recipe(root: Path, folder: str, text: str) -> Path:
@@ -145,7 +159,8 @@ def test_same_stage_api_for_both_roles(catalog: Catalog, tmp_path: Path) -> None
     copy = catalog.prepare(recipe, expected=RenderContext, title="Reprint")
     assert type(copy.context) is CopyContext
     assert recipe.result is Document
-    assert type(recipe).transform is render
+    assert type(recipe).transform is Owner.transform
+    assert Owner.transform.run is render
     assert copy.context.ref == Ref("book-copy/1.0")
     assert copy.context.options == {"color": "True"}
     assert copy.context.dependencies.one(Document).file("text").read_text() == "First edition"
@@ -269,6 +284,18 @@ def test_reader_checks_published_format_before_download(
         with pytest.raises(InvalidPackage, match="TextView expects 3"):
             catalog.prepare(consumer)
         assert trace.installs == trace.package_downloads == 0
+
+
+def test_optional_checkout_does_not_hide_required_git_sources() -> None:
+    class Both(Interface):
+        id = "test.checkouts"
+        version = "1.0"
+        sources = GitSources()
+        extra = GitSources(optional=True)
+
+    record = Record(Ref("files/1.0"), interfaces={Both.id: InterfaceData(version="1.0")})
+    with pytest.raises(InvalidPackage, match="Missing Git sources"):
+        Both(record)
 
 
 def test_inherited_result_fields(tmp_path: Path) -> None:

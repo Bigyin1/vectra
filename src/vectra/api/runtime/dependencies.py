@@ -76,14 +76,14 @@ class Dependencies(Mapping[str, Package]):
         return name in self._direct
 
     def _load(
-        self, refs: Iterable[Ref], reader_for: Callable[[Ref], type[Package]], *, lazy: bool = True
-    ) -> tuple[Package, ...]:
+        self, refs: Iterable[Ref], reader_for: Callable[[Ref], type[T]], *, lazy: bool = True
+    ) -> tuple[T, ...]:
         """Validate all views first. A group shares one fetch on first file access."""
         selected = tuple((ref, reader_for(ref)) for ref in refs)
         # A lazy all() must never widen an earlier one() request. Eager queries
         # can regroup pending readers because they fetch the selection immediately.
         regroup = not lazy or len(selected) == 1
-        missing = {}
+        missing: dict[tuple[Ref, type[Package]], Package] = {}
         for key in selected:
             ref, reader = key
             existing = self._packages.get(key)
@@ -97,7 +97,8 @@ class Dependencies(Mapping[str, Package]):
         if not lazy:
             for package in packages:
                 package._contents()
-        return packages
+        # The cache key includes the exact reader used to construct each value.
+        return cast(tuple[T, ...], packages)
 
     def _schedule(self, missing: Mapping[tuple[Ref, type[Package]], Package]) -> None:
         sources = {
@@ -141,12 +142,12 @@ class Dependencies(Mapping[str, Package]):
                 f"Matches: {', '.join(map(str, matches)) or 'none'}. "
                 f"Direct {self._scope} inputs: {', '.join(self._direct) or 'none'}"
             )
-        return cast(T, self._load(matches, lambda _: result)[0])
+        return self._load(matches, lambda _: result)[0]
 
     def all(self, result: type[T], *, declared_only: bool = False) -> tuple[T, ...]:
         """Read direct matches in order, optionally requiring the recipe to request them."""
         matches = self._matches(result, declared_only=declared_only)
-        return cast(tuple[T, ...], self._load(matches, lambda _: result))
+        return self._load(matches, lambda _: result)
 
     def _select(
         self,

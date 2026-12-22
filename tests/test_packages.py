@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 import yaml  # type: ignore[import-untyped]
+from conan.errors import ConanException  # type: ignore[import-untyped]
 from dulwich.repo import Repo
 
 from tests.fixture_catalog import FIXTURE_RECIPE
@@ -18,6 +19,7 @@ from tests.native_recipes import LocalRecipe
 from vectra._internal.conan.types import declared_requirements
 from vectra._internal.packages.recipe import StoredRecipe
 from vectra._internal.publication import PackageInput
+from vectra._internal.publication.binary import pinned_runtime_names
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage, NotFound
 from vectra.api.records import Record, Ref
@@ -238,6 +240,41 @@ def test_recipe_declares_requires_and_conandata_tracks_scm(
     assert data["requires"] == [str(dependency.ref)]
     assert "tests." not in (recipe.directory / "conanfile.py").read_text()
     assert catalog.get(parent.ref, with_sources=True).source is not None
+
+
+def test_native_conan_private_names_do_not_become_vectra_inputs(
+    catalog: Catalog, tmp_path: Path
+) -> None:
+    path = tmp_path / "conanfile.py"
+    path.write_text("""from conan import ConanFile
+
+class Foreign(ConanFile):
+    name = "foreign"
+    version = "1.0"
+    _inputs = ["rtl/foo.v"]
+    requires = "cells/1.0"
+""")
+    (tmp_path / "conandata.yml").write_text("pins: [Y1, Y2]\nfiles: [rtl/foo.v]\n")
+    recipe = catalog._client.inspect_recipe(path)
+    assert declared_requirements(recipe) == ("cells/1.0",)
+    assert not pinned_runtime_names(recipe.conan_data)
+    stored = StoredRecipe(tmp_path, reference="foreign/1.0#rev")
+    assert stored.native and not stored.history.pins and not stored.inputs
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("pins", "invalid", "list of Vectra pins"),
+        ("pins", ["Y1"], "package reference"),
+        ("requires", "cells/1.0", "sequence of package references"),
+    ],
+)
+def test_standalone_recipe_rejects_malformed_pin_data(
+    field: str, value: object, message: str
+) -> None:
+    with pytest.raises(ConanException, match=message):
+        pinned_runtime_names({"vectra": {"payload": None}, field: value})
 
 
 def test_native_conandata_requirements_can_be_inspected(catalog: Catalog, tmp_path: Path) -> None:

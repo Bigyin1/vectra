@@ -42,7 +42,7 @@ and an output directory. The execution validates the returned `Result`.
 Pass `execution.context` to development tools. The transformation receives
 that same object. It exposes `ref`, `options` (resolved Conan options),
 `dev` and, for working recipes, `recipe_dir`. The recipe selects a context
-subclass through `context_type`.
+subclass through [Transformation](recipes.md#transformation) or `context_type`.
 
 `ctx.package` describes the selected root. In a working project it exposes the
 declared files and metadata available before running the transformation.

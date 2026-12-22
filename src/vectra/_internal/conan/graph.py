@@ -5,7 +5,15 @@ from __future__ import annotations
 from ...api.errors import InvalidPackage
 from ...api.records import Ref
 from ..publication.binary import pinned_runtime_names
-from .types import NativeGraph, NativeNode, NativePackage, declared_requirements, resolved_options
+from .types import (
+    NativeGraph,
+    NativeNode,
+    NativePackage,
+    declared_requirements,
+    is_editable,
+    missing_binary,
+    resolved_options,
+)
 
 
 class ResolvedConanGraph:
@@ -25,7 +33,7 @@ class ResolvedConanGraph:
             if str(ref) not in hosts:
                 raise InvalidPackage(f"Conan did not return the recipe for {ref}")
             node = hosts[str(ref)]
-            if node.binary == "Missing" and pinned_runtime_names(node.conanfile.conan_data):
+            if missing_binary(node) and pinned_runtime_names(node.conanfile.conan_data):
                 raise InvalidPackage(
                     f"Missing Conan binary for {ref}:{node.pref.package_id}. "
                     "Check the selected profile and options."
@@ -62,7 +70,7 @@ class ResolvedConanGraph:
 
     @property
     def editable_references(self) -> set[Ref]:
-        return {ref for ref, node in self.nodes.items() if node.recipe == "Editable"}
+        return {ref for ref, node in self.nodes.items() if is_editable(node)}
 
     def package(self, ref: Ref) -> NativePackage:
         if ref not in self.nodes:

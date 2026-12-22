@@ -10,6 +10,7 @@ from vectra_rtl import RtlSources
 from vectra_stub_tools.reports import write_outputs
 
 from vectra.api.errors import InvalidPackage
+from vectra.api.recipes import Transformation
 from vectra.api.records import JSON
 from vectra.api.runtime import Result
 
@@ -85,18 +86,15 @@ def simulate_vectors(ctx: SimulationContext, directory: Path) -> Result:
 
 class DftInsertionRecipe(GeneratedRecipe):
     result = DftRtl
-    context_type = DftInsertionContext
-    transform = staticmethod(insert_dft)
+    transform = Transformation(DftInsertionContext, insert_dft)
 
 
 class ScanTclRecipe(GeneratedRecipe):
     result = ScanTcl
-    context_type = ScanContext
-    transform = staticmethod(generate_scan_tcl)
+    transform = Transformation(ScanContext, generate_scan_tcl)
 
 
 class DftSimulationRecipe(GeneratedRecipe):
     own_layout = True
     result = DftSimulation
-    context_type = SimulationContext
-    transform = staticmethod(simulate_vectors)
+    transform = Transformation(SimulationContext, simulate_vectors)

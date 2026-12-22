@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import cast
 
 from ...api.errors import CatalogError, NotFound
-from .commands import ConanCommands
+from .commands import ConanCommands, command_graph
 from .lockfile import development_args
 from .types import NativeGraph, declared_requirements
 
@@ -52,8 +51,7 @@ class ConanClient(ConanCommands):
         dev: bool = False,
     ) -> NativeGraph:
         consumer = (str(path),) if path is not None else _require_args(requires)
-        result = cast(
-            Mapping[str, object],
+        graph = command_graph(
             self.run(
                 "graph",
                 "info",
@@ -67,7 +65,6 @@ class ConanClient(ConanCommands):
                 *self.source_args,
             ),
         )
-        graph = cast(NativeGraph, result["graph"])
         if not update and lockfile is None and self.remote and self._floating_requirements(graph):
             # A pinned recipe can still depend on packages without a pinned revision.
             return self.graph(path, requires=requires, update=True, dev=dev)
@@ -88,8 +85,7 @@ class ConanClient(ConanCommands):
         output: Path | None = None,
         options: tuple[str, ...] = (),
     ) -> NativeGraph:
-        result = cast(
-            Mapping[str, object],
+        return command_graph(
             self.run(
                 "export-pkg",
                 str(path),
@@ -102,7 +98,6 @@ class ConanClient(ConanCommands):
                 *self.source_args,
             ),
         )
-        return cast(NativeGraph, result["graph"])
 
     def install(
         self,
@@ -135,8 +130,7 @@ class ConanClient(ConanCommands):
             *self.source_args,
         )
         output = self.run(*arguments, workspace=False) if pinned else self.run(*arguments)
-        result = cast(Mapping[str, object], output)
-        return cast(NativeGraph, result["graph"])
+        return command_graph(output)
 
     def upload(self, reference: str) -> None:
         self.run("upload", reference, "--remote", self.require_remote(), "--confirm")

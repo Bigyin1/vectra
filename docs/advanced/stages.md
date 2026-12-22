@@ -28,9 +28,11 @@ class Recipe(PackageRecipe):
     version = "1.0"
     requires = ("backend-scripts/1.0",)
     result = Inventory
-    context_type = Context
     transform = staticmethod(inventory)
 ```
+
+The function accepts the base `Context`. For specialized inputs, use
+[a typed transformation](../api/recipes.md#transformation).
 
 Put the class and transformation in an installed flow module when sharing
 them across recipes. Consumers can retrieve `ctx.dependencies.one(Inventory).report`.

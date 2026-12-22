@@ -5,20 +5,26 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING
 
 import yaml  # type: ignore[import-untyped]
+from pydantic import TypeAdapter
 
 from ...api.errors import CatalogError, Conflict, InvalidPackage
 from ...api.records import Record
 from ..conan.client import ConanClient
 from ..conan.graph import ResolvedConanGraph
-from ..conan.types import NativeNode, NativePackage, resolved_options
-from ..publication.binary import pinned_runtime_names
+from ..conan.types import NativeNode, NativePackage, is_editable, project_recipe, resolved_options
+from ..publication.binary import runtime_refs
 from .history import History
 from .metadata import PackageMetadata
 from .references import from_conan_reference
 from .repository import Repository
+
+if TYPE_CHECKING:
+    from ...api.recipes import Input
+
+_EDITABLE_FILES = TypeAdapter(dict[str, str])
 
 
 class StoredRecipe:
@@ -35,20 +41,26 @@ class StoredRecipe:
         expected = from_conan_reference(reference)
         self.directory = directory
         try:
-            self.is_editable = node is not None and node.recipe == "Editable"
+            self.is_editable = node is not None and is_editable(node)
+            self.project = project_recipe(node.conanfile) if node and self.is_editable else None
             data = self._read_data() if node is None else node.conanfile.conan_data or {}
             if not isinstance(data, Mapping):
                 raise ValueError("Conan data must be a YAML mapping")
             self.data: Mapping[str, object] = data
             self.native = "vectra" not in data and "requires" not in data
-            self.history = History() if self.native else History.read(data, expected)
+            self.history = History.read(data, expected)
+            metadata = PackageMetadata.read(data)
+            self.bundled_files = metadata.files
+            self.paths = (
+                _EDITABLE_FILES.validate_python(data.get("files", {})) if self.project else {}
+            )
             self.record = Record(
                 expected,
                 has_source=not self.native and (bool(data.get("scm")) or self.is_editable),
                 is_editable=self.is_editable,
                 package_id=node.pref.package_id if node and not self.is_editable else None,
                 options=resolved_options(node.conanfile) if node else None,
-                _metadata=self._read_metadata(),
+                _metadata=metadata,
             )
         except (
             OSError,
@@ -72,25 +84,23 @@ class StoredRecipe:
     def needs_archive(self) -> bool:
         return self.native or bool(self.bundled_files)
 
-    def _read_metadata(self) -> PackageMetadata:
-        if self.native:
-            self.bundled_files: tuple[str, ...] = ()
-            return PackageMetadata(payload=None)
-        value = self.data.get("vectra")
-        if not isinstance(value, dict):
-            raise ValueError("Vectra metadata must be a mapping")
-        if any(name in value for name in ("source", "source_path", "scm")):
-            raise ValueError("Git source must be stored in Conan SCM metadata")
-        metadata = PackageMetadata.model_validate(value)
-        self.bundled_files = metadata.files
-        return metadata
+    @property
+    def inputs(self) -> Mapping[str, Input]:
+        return self.project._inputs if self.project else {}
+
+    @property
+    def _has_runtime_pin(self) -> bool:
+        if not self.history.pins:
+            return False
+        runtime = set(runtime_refs(self.data))
+        return any(str(pin.ref) in runtime for pin in self.history.pins)
 
     def install(
         self, client: ConanClient, *, with_sources: bool, binary: str | None = None
     ) -> Record:
         """Check the exact binary before exposing a requested Git checkout."""
         fetch_source = with_sources and self.has_source
-        if not self.needs_archive and not fetch_source and not pinned_runtime_names(self.data):
+        if not self.needs_archive and not fetch_source and not self._has_runtime_pin:
             return self.record._with_contents()
         installed = ResolvedConanGraph(
             client.install(
@@ -117,12 +127,11 @@ class StoredRecipe:
                 if package.folders.source_folder
                 else directory / (package.folders.source or ".")
             ).resolve()
-            paths = cast(Mapping[str, str], self.data.get("files", {}))
             return self.record._with_contents(
                 source=working_source,
                 files={
                     name: (
-                        directory / Path(paths.get(name, f"artifacts/{name}")).expanduser()
+                        directory / Path(self.paths.get(name, f"artifacts/{name}")).expanduser()
                     ).resolve()
                     for name in self.bundled_files
                 },

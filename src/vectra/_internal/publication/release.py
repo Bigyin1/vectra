@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from ...api.errors import Conflict, InvalidPackage
 from ...api.records import Record, Ref
@@ -18,7 +18,6 @@ from .preparation import Publication, ReleaseInputs, publishing
 if TYPE_CHECKING:
     from ...api.catalog import Catalog
     from ..packages.graph import Graph
-    from .hooks import ConanHooks
 
 log = logging.getLogger(__name__)
 
@@ -80,11 +79,11 @@ def release_inputs(graph: Graph, declared: tuple[Ref, ...]) -> ReleaseInputs:
     for ref in pins:
         if ref.revision is None:
             raise InvalidPackage(f"Publication input {ref} needs an exact published revision")
-    root = cast("ConanHooks", graph.loaded_recipe(graph.root_ref))
+    selections = graph._selected_pins()
     graph._check_publication_binaries()
     history = History(
-        pins=tuple(item.pin for item in root._pins),
-        pin_sources={item.pin.ref.package_name: item.steps for item in root._pins},
+        pins=tuple(item.pin for item in selections),
+        pin_sources={item.pin.ref.package_name: item.steps for item in selections},
         build_inputs=_build_inputs(graph),
     )
     return ReleaseInputs(

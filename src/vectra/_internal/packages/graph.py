@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal
 
 from frozendict import frozendict
 
@@ -15,15 +15,22 @@ from ...api.errors import InvalidPackage
 from ...api.package import Package
 from ...api.records import Record, Ref
 from ..conan.graph import ResolvedConanGraph
-from ..conan.types import InputScope, NativePackage, resolved_options
+from ..conan.types import (
+    InputScope,
+    NativePackage,
+    missing_binary,
+    project_recipe,
+    resolved_options,
+)
 from .history import History
 from .recipe import StoredRecipe
 from .store import PackageStore
 
 if TYPE_CHECKING:
     from ...api.catalog import Catalog
+    from ...api.recipes import Input, PackageRecipe
     from ...api.runtime import Context
-    from ..publication.hooks import ConanHooks, SelectedPin
+    from ..publication.hooks import SelectedPin
 
 
 log = logging.getLogger(__name__)
@@ -51,6 +58,27 @@ class _View:
     dev: bool
     recipes: Mapping[str, StoredRecipe]
     direct: Mapping[str, type[Package]]
+    project: PackageRecipe | None = None
+
+
+@dataclass(frozen=True)
+class _Selection:
+    """A reference alone asks for a revision. A reader also selects a configuration."""
+
+    ref: Ref
+    reader: type[Package] | None = None
+    package_id: str | None = None
+
+    @classmethod
+    def of(cls, value: Package | Ref) -> _Selection:
+        if isinstance(value, Package):
+            return cls(value.ref, type(value), value.package_id)
+        return cls(value)
+
+    def matches(self, selected: Record) -> bool:
+        if self.ref.revision and selected.ref != self.ref:
+            return False
+        return self.package_id is None or self.package_id == selected.package_id
 
 
 class Graph:
@@ -110,9 +138,10 @@ class Graph:
         if working:
             native.validate_root(ref)
         recipes = frozendict(_graph_recipes(native))
-        inputs = getattr(native.native.root.conanfile, "_inputs", {}) if working else {}
+        project = project_recipe(native.native.root.conanfile) if working else None
+        inputs = project._inputs if project else {}
         direct = frozendict({name: item.result for name, item in inputs.items()})
-        self._view = _View(ref, working, mode == "dev", recipes, direct)
+        self._view = _View(ref, working, mode == "dev", recipes, direct, project)
         self._store = PackageStore(catalog._client, native, recipes, lockfile)
 
     def _new_view(self, view: _View) -> Graph:
@@ -141,15 +170,14 @@ class Graph:
 
     def for_package(self, package: Package | Ref) -> Graph:
         """Scope the graph to one package, preserving its reader and the shared files."""
-        if isinstance(package, Package):
-            root = self.resolve_ref(package.ref)
-            if not self._matches_selection(package):
-                raise InvalidPackage(f"{root} has a different package ID in this graph")
-            reader = type(package)
-            reader._check_input(self.info(root))
-        else:
-            root = self.resolve_ref(package)
-            reader = self.reader(root)
+        selection = _Selection.of(package)
+        selected = self.info(selection.ref)
+        root = selected.ref
+        if not selection.matches(selected):
+            raise InvalidPackage(f"{root} has a different package ID in this graph")
+        reader = selection.reader or self.reader(root)
+        if selection.reader:
+            reader._check_input(selected)
         # A restriction of the existing topological order keeps independent inputs stable.
         recipes = self._view.recipes
         if root != self.root_ref:
@@ -178,9 +206,8 @@ class Graph:
 
     def reader(self, ref: Ref) -> type[Package]:
         """Resolve the consumer's declaration or its default reader for this format."""
-        if self._view.working and ref == self.root_ref:
-            result = getattr(self.loaded_recipe(ref), "result", Package)
-            return Package if isinstance(result, tuple) else result
+        if self._view.project and ref == self.root_ref:
+            return self._view.project._layout.reader
         return self._view.direct.get(ref.package_name, Package)
 
     def loaded_recipe(self, ref: Ref) -> NativePackage:
@@ -192,30 +219,30 @@ class Graph:
     def package_id(self, ref: Ref) -> str:
         return self.loaded_recipe(ref).pref.package_id
 
+    @property
+    def _declarations(self) -> Mapping[str, Input]:
+        return self._view.project._inputs if self._view.project else {}
+
     def _declares(self, name: str, required: frozenset[str]) -> bool:
         """Only direct edges of the working root carry local input declarations."""
-        reader = self._view.direct.get(name)
-        return self._view.working and reader is not None and required.issubset(reader._ids())
+        item = self._declarations.get(name)
+        return item is not None and required.issubset(item.result._ids())
 
     def _input_group(self, name: str) -> str | None:
         """Input purposes are local to the recipe that declared the edge."""
-        if not self._view.working:
-            return None
-        inputs = getattr(self.loaded_recipe(self.root_ref), "_inputs", {})
-        return inputs[name].group if name in inputs else None
+        item = self._declarations.get(name)
+        return item.group if item else None
 
     def _selected_pins(self) -> tuple[SelectedPin, ...]:
-        if not self._view.working:
-            return ()
-        return cast("ConanHooks", self.loaded_recipe(self.root_ref))._pins
+        return self._view.project._pins if self._view.project else ()
 
     def _inherited_pins(self) -> tuple[SelectedPin, ...]:
-        return tuple(item for item in self._selected_pins() if item.steps["."].via)
+        return tuple(item for item in self._selected_pins() if item.root.via)
 
     def _check_publication_binaries(self) -> None:
         """Reject unavailable archives without downloading the resolved packages."""
         for ref, node in self._resolved.nodes.items():
-            if node.binary == "Missing" and self._recipe(ref).needs_archive:
+            if missing_binary(node) and self._recipe(ref).needs_archive:
                 raise InvalidPackage(
                     f"Cannot publish {self.root_ref}. Missing Conan binary for "
                     f"{ref}:{node.pref.package_id} with options {self.options(ref)}. "
@@ -226,30 +253,33 @@ class Graph:
         return self._recipe(ref).history
 
     def _built_from(self, result: Package | Ref, source: Package | Ref, *, direct: bool) -> bool:
-        result_ref = result.ref if isinstance(result, Package) else result
-        if isinstance(result, Package) and not self._matches_selection(result):
+        target = _Selection.of(result)
+        if target.reader and not self._matches_selection(target):
             return False
-        ref = source.ref if isinstance(source, Package) else source
-        package_id = source.package_id if isinstance(source, Package) else None
+        origin = _Selection.of(source)
+        ref, package_id = origin.ref, origin.package_id
         if ref._logical in self._view.recipes:
-            if not self._matches_selection(source):
+            if not self._matches_selection(origin):
                 return False
             ref = self.resolve_ref(ref)
             package_id = self.package_id(ref)
         elif not ref.revision:
             raise InvalidPackage(f"Specify an exact revision for {ref} outside the resolved graph")
-        elif isinstance(source, Package) and package_id is None:
+        elif origin.reader and package_id is None:
             raise InvalidPackage(
                 f"No package ID selected for {ref}. Pass an exact Ref to check only the revision."
             )
-        return self._history(result_ref).contains(ref, package_id, direct=direct)
+        return self._history(target.ref).contains(ref, package_id, direct=direct)
 
-    def _matches_selection(self, value: Package | Ref) -> bool:
-        ref = value.ref if isinstance(value, Package) else value
-        selected = self.info(ref.without_revision())
-        if ref.revision and selected.ref != ref:
-            return False
-        return not isinstance(value, Package) or value.package_id in (None, selected.package_id)
+    def _matches_selection(self, value: _Selection) -> bool:
+        return value.matches(self.info(value.ref.without_revision()))
+
+    def _selected_ref(self, package: Package) -> Ref:
+        selection = _Selection.of(package)
+        selected = self.info(selection.ref.without_revision())
+        if not selection.matches(selected):
+            raise InvalidPackage(f"{package.ref} differs from the selected package")
+        return selected.ref
 
     def options(self, ref: Ref) -> dict[str, str]:
         """Read the selected configuration for the project or a dependency."""
@@ -276,13 +306,13 @@ class Graph:
             item.ref.name: Ref(item.ref.repr_notime())
             for item in package.dependencies.direct_host.values()
         }
-        inputs = getattr(package, "_inputs", {})
+        inputs = self._declarations if root else self._recipe(target).inputs
         if not root and inputs:
             # Editable packages only expose their runtime inputs.
             selected = {
                 name: selected[name]
                 for name, item in inputs.items()
-                if item.scope == "runtime" and name in selected
+                if item._active(root=False, dev=False) and name in selected
             }
         if scope is None or (scope == "runtime" and not inputs):
             return tuple(self.info(key) for key in sorted(selected.values()))

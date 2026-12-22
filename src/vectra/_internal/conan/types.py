@@ -7,10 +7,12 @@ Conan itself currently ships without typing metadata.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from typing import TYPE_CHECKING, Literal, Protocol, TypedDict, cast
+from typing import TYPE_CHECKING, Literal, Protocol, TypedDict
 
 if TYPE_CHECKING:
     from conan.api.model import ListPattern, PkgReference  # type: ignore[import-untyped]
+
+    from ...api.recipes import PackageRecipe
 
 
 class NativeReference(Protocol):
@@ -150,6 +152,8 @@ class _Workspace(Protocol):
 
 
 class _Local(Protocol):
+    def inspect(self, path: str, *, remotes: list[_Remote], lockfile: None) -> NativePackage: ...
+
     def editable_list(self) -> Mapping[NativeReference, object]: ...
 
 
@@ -191,11 +195,34 @@ class NativeAPI(Protocol):
 InputScope = Literal["runtime", "build", "dev"]
 
 
+def project_recipe(package: NativePackage) -> PackageRecipe | None:
+    """Only authored Vectra recipes own local input declarations and hooks."""
+    from ...api.recipes import PackageRecipe
+
+    return package if isinstance(package, PackageRecipe) else None
+
+
+def is_editable(node: NativeNode) -> bool:
+    return node.recipe == "Editable"
+
+
+def missing_binary(node: NativeNode) -> bool:
+    return node.binary == "Missing"
+
+
 def declared_requirements(recipe: NativePackage) -> tuple[str, ...]:
-    if recipe.conan_data and "requires" in recipe.conan_data:
-        return tuple(cast(Iterable[str], recipe.conan_data["requires"]))
-    if inputs := getattr(recipe, "_inputs", None):
-        return tuple(item.ref for item in inputs.values() if item.scope != "dev" or item.pin)
+    project = project_recipe(recipe)
+    if project and project._inputs:
+        return tuple(
+            item.ref
+            for item in project._inputs.values()
+            if item._active(root=True, dev=False) or item.pin
+        )
+    data = recipe.conan_data
+    if data and "vectra" in data and "requires" in data:
+        from ..publication.binary import runtime_refs
+
+        return runtime_refs(data)
     # Conan replaces instance.requires during resolution. The class retains the declaration.
     value = getattr(type(recipe), "requires", None)
     return (value,) if isinstance(value, str) else tuple(value or ())

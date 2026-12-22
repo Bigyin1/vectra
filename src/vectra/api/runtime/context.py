@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from frozendict import frozendict
 
@@ -18,6 +18,11 @@ from .dependencies import Dependencies
 if TYPE_CHECKING:
     from ..catalog import Graph
     from ..recipes import PackageRecipe
+
+
+@runtime_checkable
+class _SourceVariables(Protocol):
+    def source_variables_hook(self, directory: Path, /) -> Mapping[str, str]: ...
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -103,19 +108,17 @@ class Context:
         for package in packages:
             if self.working and package.ref == self.ref and package._access is self.package._access:
                 continue
-            if not self._graph._matches_selection(package):
-                raise InvalidPackage(f"{package.ref} differs from the selected package")
-            selected[package.ref] = self._graph.resolve_ref(package.ref)
+            selected[package.ref] = self._graph._selected_ref(package)
         return selected
 
     def source_directory(self, package: Package) -> Path | None:
         """Return the directory containing the recipe inside a materialized checkout."""
         if self.working and package.ref == self.ref:
             return self.recipe_dir if package.has_source else None
-        if package.is_editable and not getattr(
-            self._graph.loaded_recipe(package.ref), "track_sources", True
-        ):
-            return None
+        if package.is_editable:
+            project = self._graph._recipe(package.ref).project
+            if project and not project.track_sources:
+                return None
         if not package.has_source:
             return None
         return self._graph.recipe_source_directory(package._contents())
@@ -124,15 +127,16 @@ class Context:
         self, package: Package, interface: type[Package], directory: Path
     ) -> Mapping[str, str]:
         """Run local path hooks in a working tree or use the consumer's reader."""
-        owner: object = interface
+        owner: PackageRecipe | type[Package] | None = interface
         if self._working and package.ref == self.ref:
             owner = self._working
         elif package.is_editable:
-            owner = self._graph.loaded_recipe(package.ref)
-        hook = getattr(owner, "source_variables_hook", None)
-        if hook is None:
-            hook = getattr(type(package), "source_variables_hook", None)
-        return hook(directory) if hook else {}
+            owner = self._graph._recipe(package.ref).project
+        providers: tuple[object, ...] = (owner, type(package))
+        for provider in providers:
+            if isinstance(provider, _SourceVariables):
+                return provider.source_variables_hook(directory)
+        return {}
 
     @cached_property
     def options(self) -> Mapping[str, str]:

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from pydantic import BaseModel, ConfigDict, JsonValue, field_validator
 
@@ -24,6 +24,11 @@ class InterfaceData(BaseModel):
     artifacts: Mapping[str, str] = {}
     metadata: Mapping[str, JsonValue] = {}
     metadata_schema: Mapping[str, JsonValue] = {}
+
+    @property
+    def payload(self) -> Mapping[str, JSON]:
+        """Record freezes validated JSON arrays to tuples before exposing them."""
+        return cast("Mapping[str, JSON]", self.metadata)
 
 
 def package_tags(values: tuple[str, ...]) -> tuple[str, ...]:
@@ -46,6 +51,18 @@ class PackageMetadata(BaseModel):
     tags: tuple[str, ...] = ()
 
     _normalize_tags = field_validator("tags")(package_tags)
+
+    @classmethod
+    def read(cls, data: Mapping[str, object]) -> PackageMetadata:
+        """A missing Vectra envelope is allowed only on ordinary Conan packages."""
+        if "vectra" not in data and "requires" not in data:
+            return cls(payload=None)
+        value = data.get("vectra")
+        if not isinstance(value, Mapping):
+            raise InvalidPackage("Vectra metadata must be a mapping")
+        if {"source", "source_path", "scm"} & value.keys():
+            raise InvalidPackage("Git source must be stored in Conan SCM metadata")
+        return cls.model_validate(value)
 
     def export(self) -> dict[str, JSON]:
         """Omit empty envelope fields. Nested schemas and the payload keep their defaults."""

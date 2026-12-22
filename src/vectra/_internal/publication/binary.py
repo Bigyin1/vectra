@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from conan import ConanFile  # type: ignore[import-untyped]
 from conan.errors import ConanException  # type: ignore[import-untyped]
@@ -12,13 +12,29 @@ from conan.tools.files import update_conandata  # type: ignore[import-untyped]
 from conan.tools.scm import Git  # type: ignore[import-untyped]
 
 
+def runtime_refs(data: Mapping[str, object]) -> tuple[str, ...]:
+    """Decode the exported list without importing Vectra in Conan consumers."""
+    refs = data.get("requires", ())
+    if not isinstance(refs, (list, tuple)) or not all(isinstance(ref, str) for ref in refs):
+        raise ConanException("Expected a sequence of package references in requires")
+    return tuple(refs)
+
+
 def pinned_runtime_names(data: Mapping[str, object] | None) -> set[str]:
     """Only direct runtime requirements can affect the exported binary ID."""
-    if not data or not data.get("pins"):
+    if not data or "vectra" not in data:
         return set()
-    pins = cast(list[dict[str, str]], data["pins"])
-    runtime = set(cast(list[str], data.get("requires", ())))
-    return {pin["ref"].partition("/")[0] for pin in pins if pin["ref"] in runtime}
+    pins = data.get("pins", ())
+    if not isinstance(pins, (list, tuple)):
+        raise ConanException("Expected a list of Vectra pins")
+    runtime = set(runtime_refs(data))
+    names = set()
+    for pin in pins:
+        if not isinstance(pin, Mapping) or not isinstance(pin.get("ref"), str):
+            raise ConanException("Expected a package reference in Vectra pins")
+        if pin["ref"] in runtime:
+            names.add(pin["ref"].partition("/")[0])
+    return names
 
 
 class BinaryRecipe(ConanFile):  # type: ignore[misc]
@@ -40,8 +56,7 @@ class BinaryRecipe(ConanFile):  # type: ignore[misc]
         self.conan_data = publication.conan_data()
 
     def requirements(self) -> None:
-        data = self.conan_data or {}
-        runtime = cast(list[str], data["requires"])
+        runtime = runtime_refs(self.conan_data or {})
         direct = self.conf.get("user.vectra:direct_install", default=False, check_type=bool)
         for ref in runtime:
             if direct:

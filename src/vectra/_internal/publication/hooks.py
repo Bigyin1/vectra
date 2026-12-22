@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, ClassVar
 
 from ...api.errors import Conflict
-from ..packages.history import History, Pin, PinSources, PinStep
+from ..packages.history import ROOT, History, Pin, PinSources, PinStep
+from ..packages.metadata import PackageMetadata
 from ..packages.references import Ref
 from .binary import BinaryRecipe
+
+if TYPE_CHECKING:
+    from ...api.recipes import Input
 
 
 @dataclass(frozen=True)
@@ -16,20 +22,24 @@ class SelectedPin:
     steps: PinSources
 
     @property
+    def root(self) -> PinStep:
+        return self.steps[ROOT]
+
+    @property
     def source(self) -> str:
-        return ", ".join(self.steps["."].via)
+        return ", ".join(self.root.via)
 
     @classmethod
     def inherited(cls, pin: Pin, parent: str, history: History) -> SelectedPin:
         steps = history.pin_sources.get(pin.ref.package_name, {})
-        renamed = {parent if key == "." else key: step for key, step in steps.items()}
-        return cls(pin, {".": PinStep(via=(parent,)), **renamed})
+        renamed = {parent if key == ROOT else key: step for key, step in steps.items()}
+        return cls(pin, {ROOT: PinStep(via=(parent,)), **renamed})
 
     def describe(self, owner: str) -> str:
         """Show each edge once, including both branches of a diamond."""
         edges = []
         for key, step in self.steps.items():
-            label = owner if key == "." else key
+            label = owner if key == ROOT else key
             if step.declared:
                 edges.append(f"{label} [declared here]")
             if step.via:
@@ -37,12 +47,12 @@ class SelectedPin:
         return " | ".join(edges)
 
     def merged(self, other: SelectedPin) -> SelectedPin:
-        left, right = self.steps["."], other.steps["."]
+        left, right = self.root, other.root
         root = PinStep(
             declared=left.declared or right.declared,
             via=tuple(sorted(set(left.via + right.via))),
         )
-        return SelectedPin(self.pin, {**self.steps, **other.steps, ".": root})
+        return SelectedPin(self.pin, {**self.steps, **other.steps, ROOT: root})
 
 
 def _add_pin(pins: dict[str, SelectedPin], incoming: SelectedPin, owner: str) -> None:
@@ -60,6 +70,7 @@ def _add_pin(pins: dict[str, SelectedPin], incoming: SelectedPin, owner: str) ->
 
 
 class ConanHooks(BinaryRecipe):
+    _inputs: ClassVar[Mapping[str, Input]] = {}
     _pins: tuple[SelectedPin, ...] = ()
 
     def init(self) -> None:
@@ -72,14 +83,10 @@ class ConanHooks(BinaryRecipe):
         }
 
     def requirements(self) -> None:
-        active = {"runtime"}
         consumer = self._conan_node.recipe == "Consumer"
-        if consumer:
-            active.add("build")
-            if self.conf.get("user.vectra:dev", default=False, check_type=bool):
-                active.add("dev")
+        dev = consumer and self.conf.get("user.vectra:dev", default=False, check_type=bool)
         for item in self._inputs.values():
-            if item.scope in active:
+            if item._active(root=consumer, dev=dev):
                 self.requires(item.ref)
             elif consumer and item.pin:
                 self._require_pin(item.ref)
@@ -98,14 +105,14 @@ class ConanHooks(BinaryRecipe):
             if not package.ref.revision:
                 self._check_editable_pin(Ref(str(package.ref)), pins.get(name))
                 continue
-            metadata = (package.conan_data or {}).get("vectra", {})
+            metadata = PackageMetadata.read(package.conan_data or {})
             pin = Pin(
                 ref=Ref(package.ref.repr_notime()),
                 package_id=package.pref.package_id,
-                interfaces=tuple(sorted(metadata.get("interfaces", {}))),
+                interfaces=tuple(sorted(metadata.interfaces)),
             )
             if name in selected or pin != pins[name].pin:
-                local = SelectedPin(pin, {".": PinStep(declared=True)})
+                local = SelectedPin(pin, {ROOT: PinStep(declared=True)})
                 _add_pin(pins, local, str(self.ref))
         self._pins = tuple(pins[name] for name in sorted(pins))
 
