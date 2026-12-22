@@ -5,6 +5,7 @@
 ## Essentials
 
 - [How a flow works](flow-design.md) — choose a recipe and decide where to declare dependencies.
+- [Generate an FPGA with Dart and ROHD](../examples/aegis-flow/README.md) — publish generated RTL and exercise the physical and bitstream flows.
 - [Follow an SoC through the flow](stub-flow.md) — see how several tools use results from the same dependencies.
 - [Everyday commands](cli.md) — lock dependencies, inspect the graph and use local checkouts.
 - [Project settings](configuration.md) — configure `vectra.yaml` and logging.

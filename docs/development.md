@@ -132,8 +132,9 @@ Follow a request through these packages under `src/vectra`.
 ## Python extensions
 
 The uv workspace includes the [extensions](api/extensions.md) in `extensions/`
-and the application in `examples/stub-flow`. The development group installs
-them together. Build the six distributions with `uv build --all-packages`.
+and the [SoC](stub-flow.md) and [FPGA](../examples/aegis-flow/README.md) examples.
+The development group installs them together. Build the distributions with
+`uv build --all-packages`.
 CI checks the installed core first, then adds extensions and runs the example CLI.
 
 ## RTL code map

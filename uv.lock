@@ -11,6 +11,7 @@ resolution-markers = [
 [manifest]
 members = [
     "vectra",
+    "vectra-aegis-flow",
     "vectra-cells",
     "vectra-dft",
     "vectra-physical",
@@ -1799,6 +1800,7 @@ dev = [
     { name = "pytest-cov" },
     { name = "ruff" },
     { name = "typer" },
+    { name = "vectra-aegis-flow" },
     { name = "vectra-rtl", extra = ["slang"] },
     { name = "vectra-stub-flow" },
 ]
@@ -1827,8 +1829,28 @@ dev = [
     { name = "pytest-cov", specifier = ">=6" },
     { name = "ruff", specifier = ">=0.14" },
     { name = "typer", specifier = ">=0.24,<1" },
+    { name = "vectra-aegis-flow", editable = "examples/aegis-flow" },
     { name = "vectra-rtl", extras = ["slang"], editable = "extensions/rtl" },
     { name = "vectra-stub-flow", editable = "examples/stub-flow" },
+]
+
+[[package]]
+name = "vectra-aegis-flow"
+version = "0.1.0"
+source = { editable = "examples/aegis-flow" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "vectra" },
+    { name = "vectra-physical" },
+    { name = "vectra-rtl" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pydantic", specifier = ">=2.14,<3" },
+    { name = "vectra", editable = "." },
+    { name = "vectra-physical", editable = "extensions/physical" },
+    { name = "vectra-rtl", editable = "extensions/rtl" },
 ]
 
 [[package]]

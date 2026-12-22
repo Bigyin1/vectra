@@ -50,6 +50,25 @@ jobs:
           version: "0.13.4"
       - run: uv sync --frozen
       - run: uv run --frozen pytest --cov=vectra --cov=vectra_rtl --cov=vectra_physical --cov=vectra_dft --cov=vectra_cells --cov-fail-under=95
+  aegis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.13.4"
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: "3.11.2"
+      - run: uv sync --frozen
+      - name: Prepare and check the ROHD producer
+        working-directory: examples/aegis-flow/projects/fabric
+        run: |
+          dart pub get --enforce-lockfile
+          dart format --output=none --set-exit-if-changed bin lib
+          dart analyze
+      - run: uv run --frozen pytest -m aegis tests/test_aegis_flow.py
   rtl-corpus:
     runs-on: ubuntu-latest
     timeout-minutes: 10
