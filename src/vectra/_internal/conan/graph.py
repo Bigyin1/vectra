@@ -19,7 +19,7 @@ class ResolvedConanGraph:
 
     def __init__(self, graph: NativeGraph) -> None:
         self.native = graph
-        hosts = self._host_nodes()
+        self.hosts = self._host_nodes()
         self.nodes: dict[Ref, NativeNode] = {}
         selected: dict[str, Ref] = {}
         for package in graph.root.conanfile.dependencies.host.topological_sort.values():
@@ -27,9 +27,9 @@ class ResolvedConanGraph:
             ref = Ref(package.ref.repr_notime())
             if selected.setdefault(ref._logical, ref) != ref:
                 raise InvalidPackage(f"Conan selected multiple revisions for {ref._logical}")
-            if str(ref) not in hosts:
+            if str(ref) not in self.hosts:
                 raise InvalidPackage(f"Conan did not return the recipe for {ref}")
-            node = hosts[str(ref)]
+            node = self.hosts[str(ref)]
             data = package.conan_data or {}
             if missing_binary(node) and "vectra" in data and data.get("package_id_mode"):
                 raise InvalidPackage(f"Missing Conan binary for {ref}:{node.pref.package_id}")

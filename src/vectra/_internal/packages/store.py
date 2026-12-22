@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from functools import cache
+from functools import cache, cached_property
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ...api.errors import InvalidPackage
@@ -27,6 +28,7 @@ class PackageStore:
         self._client = client
         self.resolved = graph
         self._recipes = recipes
+        self._build_recipes: dict[Ref, StoredRecipe] = {}
         self._fetched = {
             ref: self._recipes[ref._logical].installed(graph.package(ref), with_sources=True)
             for ref in graph.editable_references
@@ -40,6 +42,26 @@ class PackageStore:
             for record in self._fetched.values()
         ):
             raise InvalidPackage("Working package sources point into package storage")
+
+    @cached_property
+    def host_order(self) -> tuple[Ref, ...]:
+        """Conan order including producers whose archives were skipped."""
+        return tuple(
+            Ref(node.ref.repr_notime())
+            for node in self.resolved.native.ordered_iterate()
+            if node.ref is not None and node.ref.repr_notime() in self.resolved.hosts
+        )
+
+    def build_recipe(self, ref: Ref) -> StoredRecipe:
+        """Read metadata for a skipped input only when queried."""
+        if ref not in self._build_recipes:
+            node = self.resolved.hosts.get(str(ref))
+            if node is None or node.conanfile.recipe_folder is None:
+                raise InvalidPackage(f"Missing build input in Conan graph: {ref}")
+            self._build_recipes[ref] = StoredRecipe(
+                Path(node.conanfile.recipe_folder), reference=str(ref), node=node
+            )
+        return self._build_recipes[ref]
 
     def artifact(self, selected: Ref) -> Record:
         if selected not in self._fetched:

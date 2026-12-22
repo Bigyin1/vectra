@@ -10,6 +10,7 @@ from vectra_physical import (
     ATPG_SIMULATION_DATA,
     Netlist,
     PhysicalLayout,
+    PnRResult,
     RoutedDesign,
     TimingModels,
 )
@@ -17,6 +18,7 @@ from vectra_rtl import RtlResolver
 from vectra_stub_tools.reports import write_outputs
 from vectra_stub_tools.synthesis import SynthesisInputs, synthesize
 
+from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import Transformation
 from vectra.api.records import JSON
 from vectra.api.runtime import Result
@@ -72,6 +74,24 @@ class PnRContext(StubContext):
         self.require_own_stage(netlist)
         if scan:
             self.require_own_stage(scan)
+        if not netlist.is_editable:
+            self._check_macro_inputs(netlist)
+
+    def _check_macro_inputs(self, netlist: Netlist) -> None:
+        previous = {
+            macro.ref.package_name: macro
+            for macro in self.build_dependencies(netlist).all(PnRResult)
+        }
+        selected = self.build_inputs.group(Groups.MACROS)
+        for macro in previous.values():
+            if macro.ref.package_name not in selected:
+                raise InvalidPackage(
+                    f"{self.ref} needs a direct macro input for {macro.ref} used by {netlist.ref}"
+                )
+        for macro in selected.all(PnRResult):
+            used = previous.get(macro.ref.package_name)
+            if used is None or (used.ref, used.package_id) != (macro.ref, macro.package_id):
+                raise InvalidPackage(f"{netlist.ref} was not built directly with {macro.ref}")
 
     def input_metadata(self) -> dict[str, JSON]:
         return macro_summary(

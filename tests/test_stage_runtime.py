@@ -540,6 +540,16 @@ class Consumer(PackageRecipe):
     assert published.dependencies["blocks"].ref == original.ref
 
 
+def _check_published_inputs(consumer: Context, tools: Ref) -> None:
+    assert consumer.built_from(consumer.ref, tools)
+    assert consumer.built_from(consumer.ref, tools.without_revision())
+    history = consumer.build_dependencies(consumer.ref)
+    assert tuple(history) == ("tools",)
+    assert [p.ref for p in history.all(IdentityPackage)] == [tools]
+    assert [p.ref for p in history.topological()] == [tools]
+    assert not history.group("scripts")
+
+
 @pytest.mark.conan_remote
 def test_scoped_inputs_share_a_graph_and_publish_only_runtime(
     conan_server: LocalServer, tmp_path: Path
@@ -570,6 +580,8 @@ class Recipe(PackageRecipe):
         assert ctx.dev_inputs.direct() == ()
         assert tuple(ctx.dependencies) == ("base",)
         assert tuple(ctx.build_inputs) == ("tools",)
+        with pytest.raises(InvalidPackage, match="working recipe"):
+            ctx.build_dependencies(ctx.ref)
         assert [p.ref for p in ctx.build_inputs.direct(metadata_only=True)] == [tools.ref]
         assert trace.package_downloads == 0
         assert trace.installs == 0
@@ -593,8 +605,7 @@ class Recipe(PackageRecipe):
         consumer = reader.context(release.ref)
         assert tuple(consumer.dependencies) == ("base",)
         assert not consumer.build_inputs and not consumer.dev_inputs
-        assert consumer.built_from(release.ref, tools.ref)
-        assert consumer.built_from(release.ref, tools.ref.without_revision())
+        _check_published_inputs(consumer, tools.ref)
         assert trace.recipe_downloads == 3
         assert trace.installs == trace.package_downloads == 0
 
@@ -633,6 +644,9 @@ class Design(PackageRecipe):
     with pytest.raises(InvalidPackage, match="package ID"):
         outside.built_from(design.ref, Package(catalog.info(seven.ref)))
     assert outside.built_from(design.ref, seven.ref)
+    assert outside.build_dependencies(design.ref)["cells"].package_id == seven.package_id
+    with pytest.raises(InvalidPackage, match="different package ID"):
+        outside.build_dependencies(design.ref).subgraph(nine)
     for direct in (True, False):
         assert outside.built_from(design.ref, seven, direct=direct)
         assert not outside.built_from(design.ref, nine, direct=direct)

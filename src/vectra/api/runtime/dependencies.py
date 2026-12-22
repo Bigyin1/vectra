@@ -20,7 +20,7 @@ T = TypeVar("T", bound=Package)
 
 @dataclass(frozen=True)
 class DependencyGraph:
-    """Selected packages and direct runtime edges within a single traversal."""
+    """Selected packages and direct edges within a single traversal."""
 
     _roots: tuple[Package, ...]
     _nodes: Mapping[Ref, Package]
@@ -101,6 +101,8 @@ class Dependencies(Mapping[str, Package]):
         return cast(tuple[T, ...], packages)
 
     def _schedule(self, missing: Mapping[tuple[Ref, type[Package]], Package]) -> None:
+        if self._graph._build_only or not missing:
+            return
         sources = {
             ref
             for (ref, reader), package in missing.items()
@@ -167,6 +169,8 @@ class Dependencies(Mapping[str, Package]):
         def reader(ref: Ref) -> type[Package]:
             return interface or self._graph.reader(ref)
 
+        if self._graph._build_only and prefetch:
+            raise InvalidPackage("Published build inputs are metadata-only")
         if metadata_only:
             if prefetch:
                 raise InvalidPackage("Choose either metadata_only or prefetch")
@@ -213,12 +217,14 @@ class Dependencies(Mapping[str, Package]):
         )
 
     def subgraph(self, package: Package) -> Dependencies:
-        """Use a direct input's runtime dependencies, sharing the graph and file cache."""
+        """Follow a direct input's runtime edges, or build edges in a build query."""
         ref = package.ref
         if self._direct.get(ref.package_name) != ref:
             raise InvalidPackage(
                 f"{ref} is not a direct {self._scope} input of {self._graph.root_ref}"
             )
+        if self._graph._build_only:
+            return Dependencies(self._graph._build_view(package), scope="build")
         return Dependencies(self._graph.for_package(package), scope="runtime")
 
     @overload
@@ -278,7 +284,7 @@ class Dependencies(Mapping[str, Package]):
         stop_at: Callable[[Package], bool] | None = None,
         metadata_only: bool = False,
     ) -> DependencyGraph:
-        """Inspect the induced runtime graph without fetching archives or checkouts."""
+        """Inspect the induced graph without fetching archives or checkouts."""
         stopped: set[Ref] = set()
 
         def cut(package: Package) -> bool:
@@ -291,12 +297,13 @@ class Dependencies(Mapping[str, Package]):
             select=select, stop_at=cut if stop_at else None, metadata_only=metadata_only
         )
         nodes = {item.ref: item for item in packages}
+        scope: InputScope = "build" if self._graph._build_only else "runtime"
         edges = {
             ref: ()
             if ref in stopped
             else tuple(
                 nodes[item.ref]
-                for item in self._graph.dependencies(ref, scope="runtime")
+                for item in self._graph.dependencies(ref, scope=scope)
                 if item.ref in nodes
             )
             for ref in nodes

@@ -279,6 +279,8 @@ class Recipe(PackageRecipe):
     recipe = locked_recipe(catalog, Path.cwd() / "conanfile.py")
     ctx = catalog.prepare(recipe, dev=True).context
     assert tuple(ctx.build_inputs) == ("demo--layout",)
+    with pytest.raises(InvalidPackage, match="Editable package"):
+        ctx.build_dependencies(ctx.build_inputs["demo--layout"])
     assert not ctx.dev_inputs
     ordered = [p.ref.package_name for p in ctx.build_inputs.topological()]
     assert ordered[-1] == "demo--layout" and set(ordered[:-1]) == {"zulu", "alpha"}

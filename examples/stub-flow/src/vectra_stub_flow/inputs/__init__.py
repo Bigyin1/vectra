@@ -67,7 +67,7 @@ class Macro:
 
     def rtl_inputs(self) -> Iterator[Input]:
         yield Input(self.rtl, RtlSources, "runtime", group=Groups.MACROS)
-        yield Input(self.pnr, PhysicalModel, "dev", group=Groups.MACROS)
+        yield Input(self.pnr, PhysicalModel, "build", group=Groups.MACROS)
 
 
 @dataclass(frozen=True)

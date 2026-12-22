@@ -121,8 +121,9 @@ A project can use CPU RTL for simulation and CPU physical views for synthesis
 and PnR. Each recipe declares exactly the inputs it needs. The RTL recipe
 can pair the two views for physical lint with
 `Macro("demo-cpu", rtl="1.0", pnr="1.0")`.
-The layout in this pair is a development input. Synthesis and PnR
-declare the layouts they consume directly. Use
+The RTL release records the layout as a build input so Conan can detect
+a conflicting CPU layout in later stages. Synthesis and PnR still declare
+the layouts they read. Use
 `rtl.source("demo-cpu--rtl/1.0")` to develop RTL before selecting a layout.
 
 ```mermaid
@@ -136,7 +137,8 @@ flowchart LR
     end
     layout[CPU PnR] --> synth
     layout --> pnr
-    layout -. dev .-> lint
+    layout -->|build| rtl
+    layout --> lint
     ram --> pnr
     tech[Technology library] --> pnr
 ```

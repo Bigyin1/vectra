@@ -111,7 +111,8 @@ class Design(PackageRecipe):
     inputs = (
         Input("demo-cpu--rtl/1.0", RtlSources, "runtime"),
         Input("scripts/1.0", Package, "build", group="scripts"),
-        Input("demo-cpu--pnr/1.0", PhysicalLayout, "dev"),
+        Input("demo-cpu--pnr/1.0", PhysicalLayout, "build"),
+        Input("editor/1.0", Package, "dev"),
     )
 ```
 
@@ -165,8 +166,10 @@ before invoking the flow's validation hook.
 Declare the inputs each stage actually reads. Conan resolves shared names
 once across the host graph, including the build inputs of published packages.
 Conflicting versions stop resolution even when the binary can be skipped.
-An RTL development tool's choice of layout has no effect on a published
-RTL package. A later stage that uses a layout declares it explicitly.
+If a layout is part of RTL validation for release, declare it as `build`.
+If a developer only needs it for local experiments, `dev` leaves it out
+of the published graph. A later stage that reads layout files declares
+that layout explicitly in either case.
 
 ```python
 from vectra.api.recipes import Input
@@ -189,7 +192,8 @@ revisions. Keep the host profile and options to reproduce a binary.
 
 The standalone recipe declares the exact direct references in `requires`.
 The `build` list identifies which of those references supplied build
-inputs. `ctx.built_from(...)` follows those edges in the selected Conan graph.
+inputs. Use [build ancestry queries](runtime.md#check-build-ancestry)
+to list those inputs or test a specific relationship in the selected graph.
 This describes declared relationships. It cannot tell which files a tool
 actually opened. The graph needs access to upstream recipes, even for
 packages whose binaries are skipped.

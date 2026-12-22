@@ -97,7 +97,7 @@ def lint(
 ) -> None:
     """Lint a module or the recipe top with optional macro abstracts."""
     with (
-        rtl_command(ctx, path, build_context=_build_context(ctx), dev=physical) as context,
+        rtl_command(ctx, path, build_context=_build_context(ctx)) as context,
         timed("Running RTL lint"),
     ):
         report = RtlChecks(context).lint(

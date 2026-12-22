@@ -127,6 +127,30 @@ def test_build_diamond_resolves_each_recipe_once(
     assert trace.recipe_downloads == 8
     assert trace.downloaded_packages == ("layout",)
     assert trace.installs == 0
+    _check_diamond_history(reader, top, leaf)
+
+
+def _check_diamond_history(reader: Catalog, top: Ref, leaf: Ref) -> None:
+    ctx = reader.context(top)
+    with trace_operations() as inspect:
+        inputs = ctx.build_dependencies(top)
+        assert tuple(inputs) == ("left2", "right2")
+        ordered = inputs.topological()
+        assert len(ordered) == 7
+        assert ordered[0].ref == leaf
+        assert tuple(inputs.subgraph(inputs["left2"])) == ("left1", "right1")
+        assert tuple(ctx.build_dependencies(inputs["left2"])) == ("left1", "right1")
+        assert ctx.built_from(inputs["left2"], ordered[0])
+        assert inputs["left2"].file_names == ("result",)
+        assert not inputs["left2"].files
+        with pytest.raises(InvalidPackage, match="metadata-only"):
+            inputs.direct(prefetch=True)
+        dag = inputs.graph()
+        assert dag.dependencies() == inputs.direct()
+        assert len(dag.dependencies(inputs["left2"])) == 2
+        assert len(inputs.topological(stop_at=lambda pkg: pkg.ref.package_name.endswith("1"))) == 4
+    assert not inspect.commands
+    assert inspect.materializations == inspect.package_downloads == 0
 
 
 def test_build_version_conflict_stops_native_lock(catalog: Catalog, tmp_path: Path) -> None:

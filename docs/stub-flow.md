@@ -14,8 +14,8 @@ a direct request. The projects choose versions in their own `conanfile.py`.
 | CPU Scan Tcl | CPU synthesis |
 | CPU PnR | CPU synthesis and Scan Tcl |
 | CPU DFT simulation | CPU PnR |
-| SoC RTL | CPU RTL, standard library, IRQ router, two memories and technology library |
-| SoC physical lint | The same RTL graph plus CPU PnR as a development input |
+| SoC RTL | CPU RTL, standard library, IRQ router, two memories and technology library, plus CPU PnR as a build input |
+| SoC physical lint | The SoC RTL graph and the CPU layout selected by the RTL recipe |
 | SoC synthesis | SoC DFT RTL, CPU PnR, both memories, technology library and backend scripts |
 | SoC PnR | SoC synthesis and Scan Tcl, CPU PnR, both memories, technology library and backend scripts |
 
@@ -53,9 +53,11 @@ Preparing a recipe with a PnR package in
 Use `Macro("demo-cpu", rtl="1.0", pnr="3.2")` to select `demo-cpu--rtl/1.0`
 and `demo-cpu--pnr/3.2`. For custom names, supply both full references
 by keyword, as in `Macro(rtl="cpu--source/1.0", pnr="cpu--layout/3.2")`.
-Only explicit pairs appear in `HardMacro.MacroContext.macros`. A normal
-invocation gets the RTL and `pnr=None`. Physical lint checks
-the PnR build history against the selected RTL before reading layout files.
+Only explicit pairs appear in `HardMacro.MacroContext.macros`. The ordinary
+lock includes both views. During preparation, Stub Flow checks that the
+selected PnR was built from the selected RTL. Physical lint reads the layout
+on demand. Declaring the pair does not run lint. For early development
+without a layout, use `rtl.source("demo-cpu--rtl/1.0")`.
 An editable view has no verifiable published history. Local runs warn about
 the unchecked pair and publication rejects editable inputs.
 The RTL team's [PhysicalModel](../examples/stub-flow/src/vectra_stub_flow/rtl/packages.py)
@@ -148,10 +150,10 @@ and expand when its class is defined.
 | `rtl.memory(...)`, `rtl.technology(...)` | `build.memory(...)`, `build.technology(...)` |
 | `rtl.scripts(...)` | `build.scripts(...)` |
 
-RTL helpers declare runtime dependencies except for scripts and the layout
-in a `Macro` pair. These development inputs require `lock --dev`. Backend
-and DFT helpers declare build inputs. Conan checks shared versions across
-the graph. Each stage declares the inputs it needs directly.
+In a `Macro` pair, RTL is a runtime input and PnR is a build input.
+Only `rtl.scripts(...)` needs `lock --dev` among the RTL helpers.
+Backend and DFT helpers declare build inputs. Conan checks shared versions
+across the graph. Each stage declares the inputs it needs directly.
 
 Stub Flow checks that previous stages of the current design have the same
 component prefix as their consumer. Two standalone names are also accepted.
@@ -161,7 +163,10 @@ The [SoC PnR recipe](../examples/stub-flow/projects/soc/backend/pnr/conanfile.py
 uses build inputs for its netlist, scan script, CPU layout, memories, technology
 library and scripts. Its lint report separates `build_inputs` and runtime
 `dependencies`. A consumer downloading the layout can inspect the build
-graph without downloading the intermediate archives.
+graph without downloading the intermediate archives. Stub Flow uses
+`ctx.build_dependencies(netlist).all(PnRResult)` to check that PnR and the
+published synthesis result use the same direct macro layouts. This check
+also catches a missing layout that would cause no Conan version conflict.
 
 ## Add an extension input
 

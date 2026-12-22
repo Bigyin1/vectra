@@ -158,6 +158,10 @@ class Context:
         """Inputs enabled only for development tools."""
         return Dependencies(self._graph, scope="dev")
 
+    def build_dependencies(self, package: Package | Ref) -> Dependencies:
+        """Inspect published build inputs and their build ancestors as metadata only."""
+        return Dependencies(self._graph._build_view(package), scope="build")
+
     def built_from(
         self, result: Package | Ref, source: Package | Ref, *, direct: bool = False
     ) -> bool:

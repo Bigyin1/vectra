@@ -146,6 +146,33 @@ through Conan’s source API. Repeated queries and subgraphs reuse fetched conte
 
 ### Check build ancestry
 
+Use `ctx.build_dependencies(package)` to inspect the build inputs of a
+published package in the resolved graph. Pass a `Package` or a `Ref`.
+For example, a PnR recipe can check which macro layouts synthesis used.
+
+```python
+from vectra_physical import Netlist, PnRResult
+
+netlist = ctx.build_inputs.one(Netlist)
+history = ctx.build_dependencies(netlist)
+for layout in history.all(PnRResult):
+    print(layout.ref, layout.package_id)
+
+for ancestor in history.topological():
+    print(ancestor.ref)
+```
+
+Indexing, `one()`, `all()` and `direct()` inspect direct build inputs.
+`subgraph()`, `topological()` and `graph()` follow only build edges.
+By comparison, `ctx.build_inputs.topological()` starts at the working
+recipe's build inputs and follows their runtime dependencies.
+
+The history query reads metadata from the existing Conan graph, including
+recipes whose binaries Conan skipped. It does not retrieve files or run
+another resolution. `prefetch=True` raises `InvalidPackage`. Local groups,
+reader declarations and `dev` inputs stay with the producer. For the
+working recipe use `ctx.build_inputs`.
+
 `ctx.built_from(result, source)` traverses the [selected build graph](recipes.md#build-ancestry)
 without downloading the input archives. It follows build edges only. All declared build inputs count,
 even if the tool never opened a particular file. With `direct=True` only
