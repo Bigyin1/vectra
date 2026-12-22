@@ -11,8 +11,14 @@ dependencies = [
     "vectra>=0.1.0,<0.2",
 ]
 
+[project.optional-dependencies]
+rtl = ["vectra-rtl>=0.1.0,<0.2"]
+physical = ["vectra-physical>=0.1.0,<0.2"]
+
 [tool.uv.sources]
 vectra = { workspace = true }
+vectra-rtl = { workspace = true }
+vectra-physical = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/vectra_dft"]

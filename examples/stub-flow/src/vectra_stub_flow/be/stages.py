@@ -1,10 +1,11 @@
 """Synthesis and physical implementation with optional scan data."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path
 
 from vectra_dft import DftRtl, ScanTcl, scan_tcl
+from vectra_dft.rtl import DftRtlProvider
 from vectra_physical import (
     ATPG_SIMULATION_DATA,
     Netlist,
@@ -13,9 +14,9 @@ from vectra_physical import (
     RoutedDesign,
     TimingModels,
 )
-from vectra_rtl import RtlSources, SourceList, rtl
+from vectra_rtl import RtlResolver
+from vectra_rtl.context import RtlInputContext
 
-from vectra.api.errors import InvalidPackage
 from vectra.api.records import JSON
 from vectra.api.runtime import Result
 
@@ -24,19 +25,18 @@ from ..common.stage import GeneratedRecipe, StubContext
 from ..rtl.policy import PHYSICAL_RTL
 
 
-class SynthesisContext(StubContext):
+class SynthesisContext(RtlInputContext, StubContext):
     command = "synth"
 
-    @property
-    def design(self) -> RtlSources | DftRtl:
-        designs = self.build_inputs.group("design").direct()
-        if len(designs) == 1:
-            design = designs[0]
-            if isinstance(design, (RtlSources, DftRtl)):
-                return design
-        raise InvalidPackage("Synthesis requires exactly one input: rtl or dft-rtl")
+    @cached_property
+    def resolver(self) -> RtlResolver:
+        # A release can provide both original and transformed RTL.
+        if self.design.interface_type(DftRtl.id):
+            return replace(PHYSICAL_RTL, providers=(DftRtlProvider(),))
+        return PHYSICAL_RTL
 
     def validate_inputs(self) -> None:
+        super().validate_inputs()
         self.require_own_stage(self.design)
         self.require_pinned_inputs(PhysicalData)
 
@@ -45,11 +45,7 @@ class SynthesisContext(StubContext):
 
 
 def synthesize(ctx: SynthesisContext, directory: Path) -> Result:
-    design = ctx.design
-    if isinstance(design, DftRtl):
-        sources = SourceList(files=(design.rtl,), target="synth")
-    else:
-        sources = rtl.sources(ctx, root=design, target="synth", resolver=PHYSICAL_RTL)
+    sources = ctx.rtl_sources
     return ctx.write_outputs(
         Netlist.create(netlist=directory / "synthesis" / "netlist.v"),
         rtl=sources.files,

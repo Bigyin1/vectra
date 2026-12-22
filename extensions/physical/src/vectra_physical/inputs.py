@@ -8,7 +8,7 @@ from pathlib import Path
 from vectra.api.runtime import Package
 from vectra.api.runtime.dependencies import Dependencies
 
-from .interfaces import PhysicalData, PhysicalLayout, TimingModels
+from .interfaces import PhysicalData, PhysicalLayout, PnRResult, TimingModels
 
 
 @dataclass(frozen=True)
@@ -25,6 +25,16 @@ class PhysicalInputs:
 
     macros: tuple[PhysicalData, ...]
     libraries: tuple[PhysicalData, ...]
+
+    @classmethod
+    def from_groups(
+        cls, *, macros: Dependencies, memories: Dependencies, libraries: Dependencies
+    ) -> PhysicalInputs:
+        """Keep routed macros before memory instances and technology files separate."""
+        return cls(
+            macros=(*macros.all(PnRResult), *memories.all(PhysicalData)),
+            libraries=libraries.all(PhysicalData),
+        )
 
     @property
     def liberty(self) -> PhysicalFiles:

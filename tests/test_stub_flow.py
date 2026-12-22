@@ -2035,3 +2035,36 @@ class Recipe(HardMacro.DftInsertionRecipe):
         assert ctx.physical.lef.libraries[0].read_text() == "library"
         assert ctx.physical.lef.macros[0].read_text() == "memory"
         assert sorted(trace.downloaded_packages) == ["library", "memory"]
+
+
+@pytest.mark.conan_remote
+@pytest.mark.usefixtures("stub_clis")
+def test_synthesis_honors_the_selected_interface_on_a_dual_release(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    from vectra_stub_flow.be.stages import SynthesisContext
+
+    env = Sandbox(conan_server, tmp_path / "producer")
+    item = env.package(
+        Ref("chip--both/1.0"),
+        files={"rtl/original.sv": "module chip; endmodule", "scan.sv": "module scan; endmodule"},
+    )
+    item.interfaces = {
+        RtlSources.id: InterfaceData(version="1.0"),
+        dft.DftRtl.id: InterfaceData(version="1.0", artifacts={"dft-rtl": "scan.sv"}),
+    }
+    env.publish(item)
+    path = tmp_path / "conanfile.py"
+    reader = env.new_catalog()
+    for role, expected in (("Rtl", "original.sv"), ("DftRtl", "scan.sv")):
+        path.write_text(f"""from vectra_stub_flow import HardMacro
+from vectra_stub_flow.inputs import {role}
+
+class Recipe(HardMacro.SynthesisRecipe):
+    name = "chip--synth"
+    version = "1.0"
+    inputs = ({role}("chip--both/1.0"),)
+""")
+        recipe = locked_recipe(reader, path)
+        ctx = reader.prepare(recipe, expected=SynthesisContext).context
+        assert [file.name for file in ctx.rtl_sources.files] == [expected]

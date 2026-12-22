@@ -5,7 +5,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import ClassVar
 
-from vectra_physical import PhysicalData, PhysicalFiles, PhysicalInputs, PnRResult
+from vectra_physical import PhysicalFiles, PhysicalInputs
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import Input, PackageRecipe
@@ -32,12 +32,10 @@ class StubContext(Context):
     @cached_property
     def physical(self) -> PhysicalInputs:
         inputs = self.build_inputs
-        return PhysicalInputs(
-            macros=(
-                *inputs.group("macros").all(PnRResult),
-                *inputs.group("memories").all(PhysicalData),
-            ),
-            libraries=inputs.group("technology").all(PhysicalData),
+        return PhysicalInputs.from_groups(
+            macros=inputs.group("macros"),
+            memories=inputs.group("memories"),
+            libraries=inputs.group("technology"),
         )
 
     @property

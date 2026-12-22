@@ -4,11 +4,14 @@ from pathlib import Path
 
 import pytest
 import vectra_physical as physical
+from vectra_dft.physical import SimulationContext
 
+from tests.helpers import locked_recipe
 from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
 from vectra._internal.packages.metadata import InterfaceData
 from vectra.api.catalog import Catalog
+from vectra.api.errors import InvalidPackage
 from vectra.api.records import Record, Ref
 from vectra.testing import LocalServer
 
@@ -63,3 +66,47 @@ def test_unrelated_artifact_cannot_supply_atpg_data() -> None:
     result = physical.PnRResult(record)
     assert result.has_output(role)
     assert result.atpg_simulation_data is None
+
+
+@pytest.mark.conan_remote
+@pytest.mark.parametrize("with_atpg", [False, True])
+def test_simulation_needs_only_routed_design(
+    conan_server: LocalServer, tmp_path: Path, with_atpg: bool
+) -> None:
+    env = Sandbox(conan_server, tmp_path / "producer")
+    item = env.package(Ref("route/1.0"), files={"impl.v": "netlist", "setup.json": "setup"})
+    roles = {"routed-netlist": "impl.v"}
+    if with_atpg:
+        roles[physical.ATPG_SIMULATION_DATA] = "setup.json"
+    item.interfaces = {physical.RoutedDesign.id: InterfaceData(version="2.1", artifacts=roles)}
+    env.publish(item)
+    path = tmp_path / "conanfile.py"
+    path.write_text("""from vectra.api.recipes import Input, PackageRecipe
+from vectra_dft.physical import SimulationContext
+from vectra_physical import RoutedDesign
+
+class Check(SimulationContext):
+    layout_group = "implementation"
+
+class Recipe(PackageRecipe):
+    name = "vectors"
+    version = "1.0"
+    context_type = Check
+
+    @classmethod
+    def resolve_inputs(cls):
+        yield Input("route/1.0", RoutedDesign, "build", group="implementation")
+""")
+    reader = env.new_catalog()
+    recipe = locked_recipe(reader, path)
+    with trace_operations() as trace:
+        if not with_atpg:
+            with pytest.raises(InvalidPackage, match=r"route/1\.0.*lacks ATPG"):
+                reader.prepare(recipe)
+            assert trace.package_downloads == 0
+            return
+        ctx = reader.prepare(recipe, expected=SimulationContext).context
+        assert trace.package_downloads == 0
+        assert ctx.atpg_data.read_text() == "setup"
+        assert ctx.layout.routed_netlist.read_text() == "netlist"
+        assert trace.downloaded_packages == ("route",)

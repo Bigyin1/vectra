@@ -10,7 +10,7 @@ a Conan graph without installing the producer's Python flow.
 | --- | --- | --- |
 | [`vectra-rtl`](../../extensions/rtl/README.md) | Core | `RtlSources`, recipes, source list assembly and optional CLI tools |
 | [`vectra-physical`](../../extensions/physical/src/vectra_physical) | Core | Netlists, layout and timing interfaces, graph queries |
-| [`vectra-dft`](../../extensions/dft/src/vectra_dft) | Core | `DftRtl`, `ScanTcl`, `DftSimulation` and scan ancestry checks |
+| [`vectra-dft`](../../extensions/dft/src/vectra_dft) | Core | DFT results and scan ancestry checks. Optional RTL adapter and simulation context |
 | [`vectra-cells`](../../extensions/cells/src/vectra_cells) | Core, physical | Cell labels and, with the `rtl` extra, memory and technology recipes |
 
 The table shows dependencies within the Vectra workspace. In this checkout
@@ -58,19 +58,23 @@ memory can supply the same timing and layout interfaces as a technology library.
 The project decides which group receives it, even when the producer omits tags.
 
 ```python
-from vectra_physical import PhysicalData, PhysicalInputs, PnRResult
+from vectra_physical import PhysicalInputs
 
 build = ctx.build_inputs
-inputs = PhysicalInputs(
-    macros=(
-        *build.group("macros").all(PnRResult),
-        *build.group("memories").all(PhysicalData),
-    ),
-    libraries=build.group("technology").all(PhysicalData),
+inputs = PhysicalInputs.from_groups(
+    macros=build.group("macros"),
+    memories=build.group("memories"),
+    libraries=build.group("technology"),
 )
 macro_lefs = inputs.lef.macros
 library_lefs = inputs.lef.libraries
 ```
+
+Vectra supplies the group lookup. The flow assigns names to the direct inputs
+in its recipe. The physical extension accepts the resulting groups under any
+names. It puts routed macros before memories and keeps libraries separate.
+For other arrangements construct `PhysicalInputs(macros=..., libraries=...)`
+directly from tuples of `PhysicalData`.
 
 ## Combine independently developed interfaces
 
@@ -87,8 +91,19 @@ scan = scan_tcl(ctx, netlist)
 script = scan.scan_tcl if scan else None
 ```
 
-The two distributions can evolve independently. The flow owns its commands,
-transformations, naming conventions and pin policy.
+The base `vectra-dft` wheel requires only Vectra. Install the extras used by
+your tools.
+
+- `vectra-dft[rtl]` provides `vectra_dft.rtl.DftRtlProvider`. It reads the
+  `dft-rtl` artifact and contributes it to the [RTL source list](rtl.md#use-a-design-input).
+- `vectra-dft[physical]` provides `vectra_dft.physical.SimulationContext`.
+  It selects a `RoutedDesign` and checks its ATPG artifact in metadata before
+  fetching files. The tool reads `ctx.layout.routed_netlist` and `ctx.atpg_data`.
+  Override `layout_group` to change the default group name `layout`.
+
+A flow can require more interfaces in the input declaration. Stub Flow
+requests a full `PnRResult` and checks the component name. Call
+`super().validate_inputs()` when adding checks in a context subclass.
 
 ## Use a recipe without Stub Flow
 

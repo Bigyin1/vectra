@@ -125,6 +125,11 @@ selects the `design` group. `Memory(...)` and `TechLib(...)` select
 The remaining groups are `macros`, `netlist`, `scan`, `layout` and `scripts`.
 No extra arguments are required in project recipes.
 
+DFT insertion and synthesis share [RtlInputContext](api/rtl.md#use-a-design-input).
+Both read `ctx.rtl_sources`. Synthesis uses the DFT provider when the recipe
+declares `DftRtl`. Declaring `Rtl` selects the original sources even when the
+same package also publishes the transformed design.
+
 | Input | RTL recipe | Backend or DFT recipe | Pins this choice |
 |---|---|---|---|
 | `Rtl` | Runtime | Build | No |
@@ -185,7 +190,7 @@ generated packages. Follow the exact references in the chosen PnR recipe
 back to its producers. The default SoC recipes request `demo-cpu--pnr/1.0`.
 Publishing another PnR version leaves those declarations unchanged.
 
-The flow checks that a supplied scan script depends on the selected
-synthesis package. It uses `ctx.built_from(scan, netlist)` to check this
-relationship in the scan package metadata. The flow also decides which physical files
-to read. Simulation uses just the RTL inputs.
+The flow asks `vectra_dft.scan_tcl()` to check that a supplied scan script
+depends on the selected synthesis package. This uses the scan package's
+build history. RTL simulation uses the RTL inputs. Vector simulation uses
+the routed netlist and requires ATPG data on the routed design.

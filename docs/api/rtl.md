@@ -51,6 +51,45 @@ inputs = rtl.sources(synth_ctx, root=design, target="synth")
 For published model path variables, supply an RTL interface with a
 [consumer hook](recipes.md#rtlrecipe) in the recipe's direct `Input`.
 
+## Use a design input
+
+For synthesis, DFT insertion or another tool that consumes an existing
+design, set the recipe's `context_type` to `vectra_rtl.context.RtlInputContext`
+or a subclass. By default it expects one build input in the `design` group
+and requests the `synth` target. A flow can change both names and register
+providers for additional formats.
+
+```python
+from vectra.api.recipes import Input, PackageRecipe
+from vectra_dft import DftRtl
+from vectra_dft.rtl import DftRtlProvider
+from vectra_rtl import RtlResolver
+from vectra_rtl.context import RtlInputContext
+
+
+class ToolContext(RtlInputContext):
+    design_group = "logic"
+    rtl_target = "synth"
+    resolver = RtlResolver(providers=(DftRtlProvider(),))
+
+
+class Recipe(PackageRecipe):
+    name = "chip--synth"
+    version = "1.0"
+    context_type = ToolContext
+
+    @classmethod
+    def resolve_inputs(cls):
+        yield Input("chip--dft-rtl/1.0", DftRtl, "build", group="logic")
+```
+
+Preparation checks the group and whether the resolver supports the selected
+package. `ctx.design` retains the recipe's reader. The first access to
+`ctx.rtl_sources` builds a `SourceList` from that design and its runtime
+dependencies. Tools and the transformation share it for this invocation.
+See the [Stub Flow synthesis context](../../examples/stub-flow/src/vectra_stub_flow/be/stages.py)
+for selecting a resolver from the declared input interface.
+
 ## Select RTL dependencies
 
 `RtlResolver` attaches a flow's adapter and traversal choices to one call.
