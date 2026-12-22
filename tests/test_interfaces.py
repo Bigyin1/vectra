@@ -115,8 +115,8 @@ def test_contract_declarations(tmp_path: Path) -> None:
         type("Old", (Package,), {"schema_id": "obsolete"})
     with pytest.raises(InvalidPackage, match="non-empty input group"):
         Input("cells/1.0", Timing, "runtime", group=" ")
-    with pytest.raises(InvalidPackage, match="inherit_pins"):
-        Input("cells/1.0", Timing, "runtime", inherit_pins=True)
+    with pytest.raises(InvalidPackage, match="unscoped"):
+        Input("cells/1.0", Timing, "runtime", options={"foo/*:v": True})
 
 
 class ExternalLayout(Interface):

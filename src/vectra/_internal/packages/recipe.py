@@ -15,8 +15,6 @@ from ...api.records import Record
 from ..conan.client import ConanClient
 from ..conan.graph import ResolvedConanGraph
 from ..conan.types import NativeNode, NativePackage, is_editable, project_recipe, resolved_options
-from ..publication.binary import runtime_refs
-from .history import History
 from .metadata import PackageMetadata
 from .references import from_conan_reference
 from .repository import Repository
@@ -48,7 +46,6 @@ class StoredRecipe:
                 raise ValueError("Conan data must be a YAML mapping")
             self.data: Mapping[str, object] = data
             self.native = "vectra" not in data and "requires" not in data
-            self.history = History.read(data, expected)
             metadata = PackageMetadata.read(data)
             self.bundled_files = metadata.files
             self.paths = (
@@ -88,31 +85,22 @@ class StoredRecipe:
     def inputs(self) -> Mapping[str, Input]:
         return self.project._inputs if self.project else {}
 
-    @property
-    def _has_runtime_pin(self) -> bool:
-        if not self.history.pins:
-            return False
-        runtime = set(runtime_refs(self.data))
-        return any(str(pin.ref) in runtime for pin in self.history.pins)
-
     def install(
         self, client: ConanClient, *, with_sources: bool, binary: str | None = None
     ) -> Record:
         """Check the exact binary before exposing a requested Git checkout."""
         fetch_source = with_sources and self.has_source
-        if not self.needs_archive and not fetch_source and not self._has_runtime_pin:
+        if not self.needs_archive and not fetch_source:
             return self.record._with_contents()
-        installed = ResolvedConanGraph(
-            client.install(
-                (self.reference,), {self.reference: fetch_source}, pinned=binary is not None
-            )
-        )
-        if self.record.ref in installed.editable_references:
+        resolved = ResolvedConanGraph(client.graph((self.reference,), pinned=binary is not None))
+        if self.record.ref in resolved.editable_references:
             raise Conflict("Workspace changed; resolve the project again")
-        package = installed.package(self.record.ref)
+        package = resolved.package(self.record.ref)
         if binary and package.pref.repr_notime() != binary:
             raise Conflict(f"Installed binary differs from the locked result {binary}")
-        return self.installed(package, with_sources=fetch_source)
+        archives = {self.reference: resolved.nodes[self.record.ref]} if self.needs_archive else {}
+        paths = client.materialize(resolved.native, archives, (package,) if fetch_source else ())
+        return self.materialized(package, paths.get(self.reference), with_sources=fetch_source)
 
     def installed(self, package: NativePackage, *, with_sources: bool) -> Record:
         """Read paths from the native package, keeping editable paths outside the cache."""
@@ -136,7 +124,15 @@ class StoredRecipe:
                     for name in self.bundled_files
                 },
             )
-        files = self._installed_files(package)
+        path = Path(package.package_folder) if package.package_folder else None
+        return self.materialized(package, path, with_sources=with_sources)
+
+    def materialized(
+        self, package: NativePackage, directory: Path | None, *, with_sources: bool
+    ) -> Record:
+        if self.needs_archive and directory is None:
+            raise CatalogError(f"Package files are unavailable for {self.reference}")
+        files = self._files_in(directory) if directory and self.needs_archive else {}
         source = None
         if with_sources:
             if package.folders.source_folder is None:
@@ -152,13 +148,6 @@ class StoredRecipe:
             package_id=package.pref.package_id,
             options=resolved_options(package),
         )
-
-    def _installed_files(self, package: NativePackage) -> dict[str, Path]:
-        if not self.needs_archive:
-            return {}
-        if package.package_folder is None:
-            raise CatalogError(f"Package files are unavailable for {self.reference}")
-        return self._files_in(Path(package.package_folder))
 
     def fetch_binary(self, client: ConanClient, binary: str) -> Record:
         """Materialize an already selected binary without installing its dependencies."""

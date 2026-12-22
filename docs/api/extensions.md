@@ -153,7 +153,7 @@ package naming convention or set of group names.
 | Decision | Owner in this example |
 |---|---|
 | Package names, versions and options to request | The project recipe |
-| Input groups, naming conventions, pinning and CLI commands | The flow |
+| Input groups, naming conventions and CLI commands | The flow |
 | Package revisions and dependency conflicts | Conan |
 | Graph queries, history, interface checks and lazy access to files | Vectra |
 | Which interfaces a tool needs | The tool requests individual interfaces or a composite reader with `requires_interfaces` |
@@ -264,7 +264,6 @@ Recipe bases remain in `vectra_cells.recipes`. The independent extensions use th
 
 Use `requires_interfaces` on consumer readers. Conan recipe dependencies
 still use `requires`. Move classification into [flow selection rules](runtime.md#package-tags).
-Published build histories that contain tags inside pin entries must be regenerated.
 Package-level tags remain valid.
 
 There are no aliases for the old IDs. Republish affected inputs in dependency

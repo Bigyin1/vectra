@@ -228,9 +228,9 @@ def test_warm_operations_do_not_redownload_recipes(
     downloads = [args[1] for args in calls if args[0] == "download"]
     assert not downloads
     assert sum(args[:2] == ("graph", "info") for args in calls) == (
-        operation in ("resolve", "publish")
+        operation in ("resolve", "publish", "get")
     )
-    assert sum(args[0] == "install" for args in calls) == (operation == "get")
+    assert not any(args[0] == "install" for args in calls)
 
 
 def test_graph_batch_downloads_sources_and_artifacts_into_a_fresh_reader(
@@ -278,7 +278,7 @@ def test_graph_batch_downloads_sources_and_artifacts_into_a_fresh_reader(
         assert graph.catalog is reader
         shutil.rmtree(git_origin)
         assert graph.get((parent.ref,), with_sources=True)[0] is fetched[1]
-        assert command.call_count == 1 and command.call_args.args[0] == "install"
+        command.assert_not_called()
 
 
 def test_remote_latest_and_locked_graphs_survive_new_revisions(

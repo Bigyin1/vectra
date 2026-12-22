@@ -18,8 +18,3 @@ def stage_ref(component: str, stage: str, version: str) -> Ref:
     if component_name(ref) != component:
         raise InvalidPackage(f"Invalid component {component!r}")
     return ref
-
-
-def inherits_pins(owner: str | None, ref: str) -> bool:
-    """Only inherit pins between explicitly named stages of the same component."""
-    return owner is not None and component_name(Ref(ref)) == owner

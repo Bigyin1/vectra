@@ -293,7 +293,7 @@ def test_source_list_cuts_macro_branches_and_keeps_shared_modules(
 ) -> None:
     env, project, macro = macro_project
     reader = env.new_catalog()
-    with patch.object(reader._client, "install", wraps=reader._client.install) as fetch:
+    with patch.object(reader._client, "materialize", wraps=reader._client.materialize) as fetch:
         abstract = source_list(reader, project, "soc", resolver=_FILTER, target="synth")
     assert tuple(path.name for path in abstract.files) == (
         "shared.sv",
@@ -304,7 +304,11 @@ def test_source_list_cuts_macro_branches_and_keeps_shared_modules(
     assert abstract.files_for(*abstract.dependencies) == (abstract.files[0],)
     assert abstract.tops == ("soc",)
     assert not abstract.defines and abstract.omitted_dependencies == (macro,)
-    assert not any(call.args[1].get(str(macro)) for call in fetch.call_args_list)
+    assert all(
+        package.ref.repr_notime() != str(macro)
+        for call in fetch.call_args_list
+        for package in call.args[2]
+    )
 
     other = source_list(reader, project, "unrelated", resolver=_FILTER, target="synth")
     assert other.files == abstract.files

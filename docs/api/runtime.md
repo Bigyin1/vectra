@@ -141,14 +141,13 @@ Plain Conan archives without Vectra metadata expose paths relative to the
 package directory. Their file list becomes available after fetching the archive.
 This path supports published archives whose `conandata.yml` contains neither
 `vectra` nor `requires`. Native editable projects have no archive to inspect.
-`direct()`, `all()` and `topological()` batch missing Git checkouts into one Conan
-install per query. Repeated queries and subgraphs reuse fetched contents.
+`direct()`, `all()` and `topological()` batch missing Git checkouts
+through Conan’s source API. Repeated queries and subgraphs reuse fetched contents.
 
 ### Check build ancestry
 
-`ctx.built_from(result, source)` inspects the result's recorded
-[build history](recipes.md#build-history-in-conandatayml) without fetching
-its inputs. It follows build edges only. All declared build inputs count,
+`ctx.built_from(result, source)` traverses the [selected build graph](recipes.md#build-ancestry)
+without downloading the input archives. It follows build edges only. All declared build inputs count,
 even if the tool never opened a particular file. With `direct=True` only
 immediate build inputs count.
 
@@ -308,7 +307,7 @@ retain their published per-interface data.
 
 A producer can publish optional, case-sensitive strings with `tags = ("vendor.sram",)`.
 Consumers see a frozen set in `package.tags`, empty by default. Tags have no
-effect on interface matching, version checks or inherited pins.
+effect on interface matching or version checks.
 
 Use a working recipe's input groups when the project knows each dependency's
 purpose. A memory and a technology library can expose the same interfaces
@@ -363,8 +362,7 @@ print(tuple(inputs))  # Direct runtime input names of this netlist
 
 The subgraph accepts a direct input with the selected revision, including
 a metadata-only result. A transitive package or a package from another
-group raises `InvalidPackage`. An inherited pin alone
-does not create a runtime edge.
+group raises `InvalidPackage`.
 
 ## RtlContext
 
@@ -375,12 +373,8 @@ can use `from vectra_rtl import rtl` and call
 ## Validate inputs
 
 Override `validate_inputs()` to reject incompatible input combinations.
-Use `self.require_pinned_inputs(PhysicalData)`
-to require direct build inputs for all inherited pins of those formats.
-The check uses the interface IDs recorded in each pin. A transitive package or a
-development input alone cannot satisfy it. The error lists all missing
-packages and the stages that supplied their pins. Other formats can
-pass through this stage without being declared again.
+For example, the flow can require a scan script to have been built
+from the chosen netlist.
 
 ```python
 from vectra.api.errors import InvalidPackage
@@ -420,10 +414,9 @@ if publish:
 | `publish(result)` | Publishes prepared outputs without invoking a tool. A result returned by `run()` belongs to that execution. |
 | `run_and_publish()` | Runs in a temporary directory, publishes once and cleans up. External artifacts must live outside that directory. |
 
-Publication returns a `Record` with runtime requirements pinned and build
-inputs recorded separately. [Shared constraints](recipes.md#shared-constraints)
-follow build inputs marked `inherit_pins=True` without adding runtime
-dependencies to the published graph.
+Publication returns a `Record`. The standalone recipe keeps both runtime and
+build dependencies in the [Conan graph](recipes.md#shared-constraints).
+Only runtime inputs become dependencies of the published context.
 `dev=True` enables development inputs
 and disables publication. Vectra captures `conan.lock` at `prepare()`.
 If the lock changes, prepare a new execution. The flow is responsible for

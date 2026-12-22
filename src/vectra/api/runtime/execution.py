@@ -107,7 +107,7 @@ class Execution(Generic[C]):
 
     def _validate_types(self) -> None:
         for item in self._recipe._inputs.values():
-            if not item._active(root=True, dev=self.context.dev) and not item.pin:
+            if not item._active(root=True, dev=self.context.dev):
                 continue
             graph = self.context._graph
             selected = graph.resolve_ref(Ref(item.ref))
@@ -205,7 +205,9 @@ class Execution(Generic[C]):
     @cached_property
     def _release_inputs(self) -> ReleaseInputs:
         direct = tuple(map(Ref, declared_requirements(self._recipe)))
-        return release_inputs(self.context._graph, direct) if direct else ReleaseInputs()
+        if not direct and not type(self._recipe).options:
+            return ReleaseInputs()
+        return release_inputs(self.context._graph, direct)
 
     def publish(self, result: Result | None = None) -> Record:
         """Publish prepared files against the original inputs without running any tool."""

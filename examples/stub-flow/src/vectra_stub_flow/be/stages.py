@@ -9,7 +9,6 @@ from vectra_dft.rtl import DftRtlProvider
 from vectra_physical import (
     ATPG_SIMULATION_DATA,
     Netlist,
-    PhysicalData,
     PhysicalLayout,
     RoutedDesign,
     TimingModels,
@@ -37,10 +36,6 @@ class SynthesisContext(DesignContext):
         if self.design.interface_type(DftRtl.id):
             return replace(PHYSICAL_RTL, providers=(DftRtlProvider(),))
         return PHYSICAL_RTL
-
-    def validate_inputs(self) -> None:
-        super().validate_inputs()
-        self.require_pinned_inputs(PhysicalData)
 
     def input_metadata(self) -> dict[str, JSON]:
         return macro_summary(self.physical, self.physical.liberty, self.physical.lef)
@@ -77,7 +72,6 @@ class PnRContext(StubContext):
         self.require_own_stage(netlist)
         if scan:
             self.require_own_stage(scan)
-        self.require_pinned_inputs(PhysicalData)
 
     def input_metadata(self) -> dict[str, JSON]:
         return macro_summary(

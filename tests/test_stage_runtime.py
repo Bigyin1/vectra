@@ -453,7 +453,7 @@ class Consumer(PackageRecipe):
             for package in deps.all(GitDocument):
                 assert package.sources is not None
                 assert (package.sources / "label").read_text() == package.ref.package_name
-        assert trace.installs == 1
+        assert trace.materializations == 1
         with trace_operations() as repeat:
             metadata = deps.topological(metadata_only=True, interface=GitDocument)
             assert all(item.has_source and isinstance(item, GitDocument) for item in metadata)
@@ -594,9 +594,8 @@ class Recipe(PackageRecipe):
         assert tuple(consumer.dependencies) == ("base",)
         assert not consumer.build_inputs and not consumer.dev_inputs
         assert consumer.built_from(release.ref, tools.ref)
-        with pytest.raises(InvalidPackage, match="exact revision"):
-            consumer.built_from(release.ref, tools.ref.without_revision())
-        assert trace.recipe_downloads == 2
+        assert consumer.built_from(release.ref, tools.ref.without_revision())
+        assert trace.recipe_downloads == 3
         assert trace.installs == trace.package_downloads == 0
 
 
@@ -645,11 +644,15 @@ class Consumer(PackageRecipe):
     requires = ("design/1.0", "cells/1.0")
     default_options = {{"cells/*:tracks": "{tracks}"}}
 """)
-        ctx = catalog.prepare(locked_recipe(catalog, path)).context
-        assert ctx.built_from(design.ref, library.ref) == (tracks == "7")
-        assert ctx.built_from(design.ref, seven) == (tracks == "7")
-        assert not ctx.built_from(design.ref, nine)
-        assert not ctx.built_from(design.ref, Ref("cells/1.0#other"))
+        if tracks == "9":
+            with pytest.raises(InvalidPackage, match="Missing Conan binary for design"):
+                _ = catalog.prepare(locked_recipe(catalog, path)).context.dependencies
+            continue
+        outside = catalog.prepare(locked_recipe(catalog, path)).context
+        assert outside.built_from(design.ref, library.ref)
+        assert outside.built_from(design.ref, seven)
+        assert not outside.built_from(design.ref, nine)
+        assert not outside.built_from(design.ref, Ref("cells/1.0#other"))
 
 
 @pytest.mark.conan_remote

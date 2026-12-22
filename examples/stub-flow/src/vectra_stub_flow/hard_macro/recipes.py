@@ -29,6 +29,8 @@ class MacroContext(RtlContext):
     declarations: tuple[Macro, ...]
 
     def validate_inputs(self) -> None:
+        if not self.dev:
+            return
         for macro in self.declarations:
             rtl, layout = Ref(macro.rtl), Ref(macro.pnr)
             if (

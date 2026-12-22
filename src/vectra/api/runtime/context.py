@@ -161,22 +161,8 @@ class Context:
     def built_from(
         self, result: Package | Ref, source: Package | Ref, *, direct: bool = False
     ) -> bool:
-        """Match a recorded build ancestor, optionally requiring a direct build edge."""
+        """Match a direct or transitive build edge in the selected Conan graph."""
         return self._graph._built_from(result, source, direct=direct)
-
-    def require_pinned_inputs(self, *results: type[Package]) -> None:
-        """Require direct build inputs for inherited pins of the specified formats."""
-        missing = [
-            f"{selection.pin} via {selection.source}"
-            for selection in self._graph._inherited_pins()
-            if any(result._matches(selection.pin) for result in results)
-            and selection.pin.ref.package_name not in self.build_inputs
-        ]
-        if missing:
-            raise InvalidPackage(
-                f"{self.ref} requires these pinned packages as direct build inputs: "
-                + ", ".join(missing)
-            )
 
     def validate_inputs(self) -> None:
         """Check flow-specific input combinations before a tool or publication runs."""

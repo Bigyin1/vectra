@@ -11,8 +11,8 @@ from ...api.errors import Conflict, InvalidPackage
 from ...api.records import Record, Ref
 from ..conan import registry
 from ..conan.types import NativeGraph
-from ..packages.history import BuildInput, History
 from ..packages.recipe import StoredRecipe
+from .hooks import INPUT_MODE
 from .preparation import Publication, ReleaseInputs, publishing
 
 if TYPE_CHECKING:
@@ -39,8 +39,10 @@ def publish(catalog: Catalog, publication: Publication, *, lockfile: Path) -> Re
             publication.write_recipe(Path(temporary)),
             lockfile=lockfile,
             output=Path(temporary),
-            options=publication.inputs.options,
         )
+    expected = publication.inputs.package_id
+    if expected and native.root.pref.package_id != expected:
+        raise Conflict(f"Conan selected a different package ID for {publication.ref} during export")
     return _upload(catalog, native)
 
 
@@ -79,29 +81,16 @@ def release_inputs(graph: Graph, declared: tuple[Ref, ...]) -> ReleaseInputs:
     for ref in pins:
         if ref.revision is None:
             raise InvalidPackage(f"Publication input {ref} needs an exact published revision")
-    selections = graph._selected_pins()
     graph._check_publication_binaries()
-    history = History(
-        pins=tuple(item.pin for item in selections),
-        pin_sources={item.pin.ref.package_name: item.steps for item in selections},
-        build_inputs=_build_inputs(graph),
-    )
+    inputs = graph._declarations
     return ReleaseInputs(
-        dependencies=tuple(item.ref for item in graph.dependencies(scope="runtime")),
-        history=history,
-        options=graph._resolved.install_options if history.pins else (),
-    )
-
-
-def _build_inputs(graph: Graph) -> tuple[BuildInput, ...]:
-    direct = graph.dependencies(scope="build")
-    ancestors = {
-        (item.ref, item.package_id)
-        for parent in direct
-        for item in graph._history(parent.ref).build_inputs
-    }
-    parents = {(item.ref, graph.package_id(item.ref)) for item in direct}
-    return tuple(
-        BuildInput(ref=ref, package_id=package_id, direct=(ref, package_id) in parents)
-        for ref, package_id in sorted(ancestors | parents)
+        dependencies=pins,
+        build=tuple(item.ref for item in graph.dependencies(scope="build")),
+        input_options={
+            str(ref): item.options
+            for ref in pins
+            if (item := inputs.get(ref.package_name)) and item.options
+        },
+        package_id=graph.package_id(graph.root_ref),
+        package_id_mode=INPUT_MODE if inputs else None,
     )

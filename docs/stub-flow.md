@@ -54,7 +54,7 @@ Use `Macro("demo-cpu", rtl="1.0", pnr="3.2")` to select `demo-cpu--rtl/1.0`
 and `demo-cpu--pnr/3.2`. For custom names, supply both full references
 by keyword, as in `Macro(rtl="cpu--source/1.0", pnr="cpu--layout/3.2")`.
 Only explicit pairs appear in `HardMacro.MacroContext.macros`. A normal
-invocation gets the RTL and `pnr=None`. Both ordinary preparation and physical lint check
+invocation gets the RTL and `pnr=None`. Physical lint checks
 the PnR build history against the selected RTL before reading layout files.
 An editable view has no verifiable published history. Local runs warn about
 the unchecked pair and publication rejects editable inputs.
@@ -120,7 +120,7 @@ or a full stage reference such as `build.macro_pnr("demo-cpu--layout/3.2")`.
 For a standalone layout package, pass `build.macro_pnr(Ref("layout/3.2"))` with
 `Ref` from `vectra.api.records`. Mixing `build.macro_pnr` and `PnR` raises an error.
 
-The input helpers determine visibility and pinning. Stub Flow
+The input helpers select the scope. Stub Flow
 also assigns local group names. In a synthesis or DFT recipe, `Rtl.own(...)`
 selects the `design` group. `build.memory(...)` and `build.technology(...)` select
 `memories` and `technology`. All three packages can expose RTL, while
@@ -140,40 +140,28 @@ Using a helper from the wrong module fails while loading the recipe.
 Stage references such as `Netlist.own(...)` need the consuming recipe's name
 and expand when its class is defined.
 
-| RTL recipe | Backend or DFT recipe | Pins this choice |
-|---|---|---|
-| `rtl.source(...)` | `Rtl(...)` or `Rtl.own(...)` | No |
-| `Macro(component, rtl=..., pnr=...)` | — | Layout only |
-| — | `DftRtl`, `Netlist`, `ScanTcl` | No |
-| — | `build.macro_pnr(...)` | Yes |
-| — | `PnR` for DFT simulation | No |
-| `rtl.memory(...)`, `rtl.technology(...)` | `build.memory(...)`, `build.technology(...)` | Yes |
-| `rtl.private_memory(...)`, `rtl.private_technology(...)` | `build.private_memory(...)`, `build.private_technology(...)` | No |
-| `rtl.scripts(...)` | `build.scripts(...)` | No |
+| RTL recipe | Backend or DFT recipe |
+|---|---|
+| `rtl.source(...)` | `Rtl(...)` or `Rtl.own(...)` |
+| `Macro(component, rtl=..., pnr=...)` | `build.macro_pnr(...)` |
+| — | `DftRtl`, `Netlist`, `ScanTcl`, `PnR` |
+| `rtl.memory(...)`, `rtl.technology(...)` | `build.memory(...)`, `build.technology(...)` |
+| `rtl.scripts(...)` | `build.scripts(...)` |
 
-RTL helpers declare runtime dependencies except for `rtl.scripts(...)`,
-which selects development files. The layout in a `Macro` pair is also a
-development input. Backend and DFT helpers declare build inputs.
+RTL helpers declare runtime dependencies except for scripts and the layout
+in a `Macro` pair. These development inputs require `lock --dev`. Backend
+and DFT helpers declare build inputs. Conan checks shared versions across
+the graph. Each stage declares the inputs it needs directly.
 
-A private resource leaves the choice open for subsequent stages. It still
-respects inherited pins and shares the current Conan runtime graph.
-
-Each previous stage of the current design must have the same component
-prefix as its consumer. Stub Flow inherits pins automatically when both
-stages have that prefix, as in `cpu--rtl` and `cpu--synth`. Two standalone
-names are also accepted, with no automatic pin inheritance. A `Macro`
-pair with two explicit prefixes must agree on the prefix.
-
-Synthesis and PnR require every inherited pin providing both timing and layout
-as a direct build input. This includes PnR, memory and technology packages. Intermediate stages such as DFT
-insertion can forward those pins without reading the packages. The CPU's
-own internal pins stay private.
+Stub Flow checks that previous stages of the current design have the same
+component prefix as their consumer. Two standalone names are also accepted.
+A `Macro` pair with two explicit prefixes must agree on the prefix.
 
 The [SoC PnR recipe](../examples/stub-flow/projects/soc/backend/pnr/conanfile.py)
 uses build inputs for its netlist, scan script, CPU layout, memories, technology
 library and scripts. Its lint report separates `build_inputs` and runtime
 `dependencies`. A consumer downloading the layout can inspect the build
-history without resolving the intermediate packages.
+graph without downloading the intermediate archives.
 
 ## Add an extension input
 
@@ -193,9 +181,8 @@ class Recipe(HardMacro.SynthesisRecipe):
     inputs = (Rtl.own("1.0"), constraints("cpu-sdc/1.0"))
 ```
 
-`Rtl.own("1.0")` selects `cpu--rtl/1.0` and inherits its pins. The
-`constraints()` function returns an `Input` with its own scope and pin
-settings. Leave its group unset or choose a new name. Stub Flow reserves
+`Rtl.own("1.0")` selects `cpu--rtl/1.0`. The
+`constraints()` function returns an `Input` with its own scope. Leave its group unset or choose a new name. Stub Flow reserves
 the groups above for its built-in roles. The tool decides how to use the
 path returned by `ctx.build_inputs.one(Constraints).sdc`.
 
@@ -220,8 +207,8 @@ The consumer installs its own flow and RTL extension. The UART needs no
 Stub Flow naming convention or tags. If it requires `vendor-fifo/1.0`
 at runtime, the source list includes FIFO, UART and SoC in that order.
 A shared FIFO appears once. Conflicting runtime versions fail during Conan
-resolution. The producer's private build and development inputs, local group
-names and pin choices stay outside the consuming RTL graph.
+resolution. Conan resolves the producer's build requirements, but only runtime
+inputs enter the RTL source list. Local groups and dev inputs stay with the producer.
 
 ## Inspect the RTL graph
 

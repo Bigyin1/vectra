@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from http import HTTPStatus
@@ -15,7 +15,7 @@ from conan.tools.scm import Git  # type: ignore[import-untyped]
 from requests import PreparedRequest, Response, Session
 
 from vectra._internal.conan.client import ConanClient
-from vectra._internal.conan.types import NativeNode
+from vectra._internal.conan.types import NativeGraph, NativeNode, NativePackage
 from vectra._internal.packages.recipe import StoredRecipe
 
 
@@ -23,6 +23,7 @@ from vectra._internal.packages.recipe import StoredRecipe
 class OperationTrace:
     """Snapshot counters: attempts for commands/reads/clones, successful archive GETs."""
 
+    materializations: int = 0
     _commands: list[tuple[str, ...]] = field(default_factory=list, repr=False)
     _archives: list[str] = field(default_factory=list, repr=False)
     _clones: list[str] = field(default_factory=list, repr=False)
@@ -117,4 +118,18 @@ def trace_operations() -> Iterator[OperationTrace]:
         )
         resources.enter_context(patch.object(Session, "send", autospec=True, side_effect=send))
         resources.enter_context(patch.object(Git, "clone", autospec=True, side_effect=clone))
+        materialize = ConanClient.materialize
+
+        def fetch(
+            client: ConanClient,
+            graph: NativeGraph,
+            archives: Mapping[str, NativeNode],
+            sources: tuple[NativePackage, ...],
+        ) -> dict[str, Path]:
+            trace.materializations += 1
+            return materialize(client, graph, archives, sources)
+
+        resources.enter_context(
+            patch.object(ConanClient, "materialize", autospec=True, side_effect=fetch)
+        )
         yield trace

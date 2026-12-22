@@ -61,7 +61,7 @@ def test_metadata_operations_leave_artifacts_on_the_server(
         assert ready.binary_ref == leaf.binary_ref
         assert ready.files["cpu.lib"].read_bytes() == artifact.read_bytes()
         assert graph.get((ref,))[0] is ready
-        assert sum(call.args[0] == "install" for call in commands.call_args_list) == 1
+        assert not any(call.args[0] == "install" for call in commands.call_args_list)
         assert type(next(item for item in graph.records if item.ref == ref)) is Record
 
 
@@ -201,9 +201,8 @@ def test_incomplete_package_is_rejected_before_upload(
         *,
         lockfile: Path | None = None,
         output: Path | None = None,
-        options: tuple[str, ...] = (),
     ) -> NativeGraph:
-        native = export(path, lockfile=lockfile, output=output, options=options)
+        native = export(path, lockfile=lockfile, output=output)
         folder = native.root.conanfile.package_folder
         assert folder is not None
         (Path(folder) / "artifacts/result").unlink()

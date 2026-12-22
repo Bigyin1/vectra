@@ -15,7 +15,7 @@ from tests.graph_helpers import Graph
 from tests.helpers import locked_recipe, rtl_recipe
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
-from vectra.api.errors import CatalogError, Conflict, InvalidPackage
+from vectra.api.errors import CatalogError, InvalidPackage
 from vectra.api.records import Record, Ref
 from vectra.api.runtime import Context, Result
 from vectra.api.workspace import Workspace
@@ -127,7 +127,7 @@ def test_mixed_graph_batches_cached_and_editable_packages(
         assert selected[0].is_editable
         assert not commands.call_args_list
         ready = graph.get(with_sources=True)
-        assert sum(call.args[0] == "install" for call in commands.call_args_list) == 1
+        assert not any(call.args[0] == "install" for call in commands.call_args_list)
     assert len(ready) == 2 and sum(record.is_editable for record in ready) == 1
     with patch.object(catalog._client, "run", side_effect=AssertionError("Conan I/O")):
         assert graph.get(with_sources=True) == ready
@@ -226,8 +226,9 @@ def test_a_cached_snapshot_does_not_silently_switch_to_new_editables(
     workspace = Workspace(catalog, tmp_path / "project/conanws.yml")
     source = workspace.open(rtl.ref)
     monkeypatch.chdir(workspace.path.parent)
-    with pytest.raises(Conflict, match="Workspace changed"):
-        snapshot.get(with_sources=True)
+    cached = snapshot.get((rtl.ref,), with_sources=True)[0]
+    assert not cached.is_editable and cached.ref == rtl.ref
+    assert cached.source is not None and cached.source != source
     ready = Graph(catalog, parent.ref).get((rtl.ref.without_revision(),), with_sources=True)
     assert ready[0].is_editable and ready[0].source == source
 
@@ -268,8 +269,8 @@ class Recipe(PackageRecipe):
         if cls.name == "demo--layout":
             yield Input("zulu/1.0", Package, "runtime")
             yield Input("alpha/1.0", Package, "runtime")
-            yield Input("unavailable/1.0", Package, "build", pin=True)
-            yield Input("editor/1.0", Package, "dev", pin=True)
+            yield Input("unavailable/1.0", Package, "build")
+            yield Input("editor/1.0", Package, "dev")
 """)
         if name != "demo--chip":
             workspace.add(directory)

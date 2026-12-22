@@ -18,38 +18,23 @@ vectra-stub-rtl --log-level status tree --recipe conanfile.py
 | Command | Arguments and options | Result |
 |---|---|---|
 | `lock [RECIPE] [--dev]` | Optional positional recipe path. `--update` checks the remote for newer revisions. | Creates or refreshes `conan.lock` next to the recipe. Without `--update`, Conan uses locally cached revisions when available. |
-| `tree [--dev] [--explain-pins]` | `--recipe FILE` | Shows the Conan dependencies resolved using the recipe's lockfile. `(*)` marks a subtree shown earlier. `(editable)` marks a workspace dependency. |
+| `tree [--dev]` | `--recipe FILE` | Shows the Conan dependencies resolved using the recipe's lockfile. `(*)` marks a subtree shown earlier. `(editable)` marks a workspace dependency. |
 
 Both commands default to `./conanfile.py`. Create and commit `conan.lock`
 before adding editable dependencies. `lock` requires a profile and rejects
 active editables. `tree` uses the existing lockfile and respects
 active editables. `tree` shows resolved options such as `demo.cells/1.0 [tracks=9]`
 without downloading binaries or checking out Git sources. Typed direct
-inputs show their scope, any explicit pin and the local group when declared. The `Inherited pins` branch
-names the stage that supplied each constraint, even if the package is
-absent from the current input list.
+inputs show their scope and the local group when declared.
 
 ```text
 demo-soc--synth/1.0
-├── demo-soc--dft-rtl/1.0 [build]
-├── demo-cpu--pnr/1.0 [build, pinned]
-└── Inherited pins
-    └── demo-cpu--pnr/1.0 via demo-soc--dft-rtl/1.0
+├── demo-soc--dft-rtl/1.0 [build] [group=design]
+└── demo-cpu--pnr/1.0 [build] [group=macros]
 ```
 
-Use `tree --explain-pins` to replace the summary with a trace of both local
-and inherited pins. The trace uses recipe metadata alone. A pin declared
-by several stages shows every source, with `(*)` marking a shared ancestor.
-`Earlier history unavailable` identifies where the recorded chain ends.
-
-```text
-└── Pinned dependencies
-    └── demo-cpu--pnr/1.0
-        ├── [declared here]
-        └── demo-soc--dft-rtl/1.0
-            └── demo-soc--rtl/1.0
-                └── [declared here]
-```
+The tree shows inputs available to the project. Use `conan graph info .`
+to inspect all upstream recipes, including skipped build binaries.
 
 For RTL, see [`init`](rtl/README.md#create-and-check-a-project) and
 [`slang`](rtl/slang.md).
@@ -57,13 +42,7 @@ For RTL, see [`init`](rtl/README.md#create-and-check-a-project) and
 Use `lock --dev` to extend an existing lock with the working recipe's
 development inputs (`dev` scope). Combine it with `--update` to resolve afresh. `tree --dev`
 shows the extended graph. A normal `lock` regenerates only the regular
-graph. A [pinned input](api/recipes.md#shared-constraints) participates
-in an ordinary lock even when only a development tool uses its files.
-The label `[dev, pinned, constraint only]` means the input is hidden from
-`ctx.dev_inputs` in an ordinary run. Conan still resolves its runtime
-requirements in the same host graph. A version conflict there can stop a
-regular `lock`. Keep private implementation inputs of a layout in `build`.
-Leave a development input unpinned if only `--dev` should resolve it.
+graph. Development inputs are absent from ordinary resolution and publication.
 
 ## Workspace commands
 

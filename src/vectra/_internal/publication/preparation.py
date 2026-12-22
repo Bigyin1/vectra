@@ -14,7 +14,6 @@ from frozendict import frozendict
 
 from ...api.errors import Conflict, InvalidPackage
 from ...api.records import JSON, Ref
-from ..packages.history import History
 from ..packages.metadata import InterfaceData, PackageMetadata
 
 
@@ -70,8 +69,10 @@ class ReleaseInputs:
     """The graph selections validated before a release transformation starts."""
 
     dependencies: tuple[Ref, ...] = ()
-    history: History = field(default_factory=History)
-    options: tuple[str, ...] = ()
+    build: tuple[Ref, ...] = ()
+    input_options: Mapping[str, Mapping[str, str | int | bool]] = field(default_factory=dict)
+    package_id: str | None = None
+    package_id_mode: str | None = None
 
 
 @dataclass(frozen=True)
@@ -114,11 +115,19 @@ class Publication:
 
     def conan_data(self) -> dict[str, object]:
         """Return a fresh mutable copy for Conan's YAML export."""
-        return {
-            "requires": sorted(map(str, self.inputs.dependencies)),
+        data: dict[str, object] = {
+            "requires": list(map(str, self.inputs.dependencies)),
             "vectra": json.loads(self.metadata_json),
-            **self.inputs.history.export(),
         }
+        if self.inputs.package_id_mode:
+            data["package_id_mode"] = self.inputs.package_id_mode
+        if self.inputs.build:
+            data["build"] = list(map(str, self.inputs.build))
+        if self.inputs.input_options:
+            data["input_options"] = {
+                key: dict(value) for key, value in self.inputs.input_options.items()
+            }
+        return data
 
     def write_recipe(self, directory: Path) -> Path:
         """Stage a deterministic Conan recipe with only portable declarations."""

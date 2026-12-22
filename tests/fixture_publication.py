@@ -8,8 +8,8 @@ from vectra._internal.conan import lockfile as locks
 from vectra._internal.conan import registry
 from vectra._internal.conan.graph import ResolvedConanGraph
 from vectra._internal.packages.graph import _graph_recipes
-from vectra._internal.packages.history import History
 from vectra._internal.packages.recipe import StoredRecipe
+from vectra._internal.publication.hooks import INPUT_MODE
 from vectra._internal.publication.preparation import (
     PackageInput,
     Publication,
@@ -46,7 +46,7 @@ def publish(  # noqa: PLR0913 - explicit test fixture inputs
     dependencies: tuple[Ref, ...] = (),
     lockfile: Path | None = None,
     seed: bool = False,
-    history: History | None = None,
+    build: tuple[Ref, ...] = (),
 ) -> Record:
     """Create synthetic inputs. Seed models a package uploaded outside Vectra."""
     catalog._client.require_remote()
@@ -57,7 +57,11 @@ def publish(  # noqa: PLR0913 - explicit test fixture inputs
     with TemporaryDirectory(prefix="vectra-test-publish-") as temp:
         output = Path(temp)
         publication = Publication.prepare(
-            recipe_file, record, ReleaseInputs(dependencies, history or History())
+            recipe_file,
+            record,
+            ReleaseInputs(
+                dependencies + build, build, package_id_mode=INPUT_MODE if build else None
+            ),
         )
         if lockfile is None:
             with publishing(publication):

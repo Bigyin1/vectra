@@ -12,29 +12,12 @@ from conan.tools.files import update_conandata  # type: ignore[import-untyped]
 from conan.tools.scm import Git  # type: ignore[import-untyped]
 
 
-def runtime_refs(data: Mapping[str, object]) -> tuple[str, ...]:
+def requirement_refs(data: Mapping[str, object], key: str = "requires") -> tuple[str, ...]:
     """Decode the exported list without importing Vectra in Conan consumers."""
-    refs = data.get("requires", ())
+    refs = data.get(key, ())
     if not isinstance(refs, (list, tuple)) or not all(isinstance(ref, str) for ref in refs):
-        raise ConanException("Expected a sequence of package references in requires")
+        raise ConanException(f"Expected a sequence of package references in {key}")
     return tuple(refs)
-
-
-def pinned_runtime_names(data: Mapping[str, object] | None) -> set[str]:
-    """Only direct runtime requirements can affect the exported binary ID."""
-    if not data or "vectra" not in data:
-        return set()
-    pins = data.get("pins", ())
-    if not isinstance(pins, (list, tuple)):
-        raise ConanException("Expected a list of Vectra pins")
-    runtime = set(runtime_refs(data))
-    names = set()
-    for pin in pins:
-        if not isinstance(pin, Mapping) or not isinstance(pin.get("ref"), str):
-            raise ConanException("Expected a package reference in Vectra pins")
-        if pin["ref"] in runtime:
-            names.add(pin["ref"].partition("/")[0])
-    return names
 
 
 class BinaryRecipe(ConanFile):  # type: ignore[misc]
@@ -56,19 +39,28 @@ class BinaryRecipe(ConanFile):  # type: ignore[misc]
         self.conan_data = publication.conan_data()
 
     def requirements(self) -> None:
-        runtime = runtime_refs(self.conan_data or {})
-        direct = self.conf.get("user.vectra:direct_install", default=False, check_type=bool)
-        for ref in runtime:
-            if direct:
-                self._require_pin(ref)
-            else:
+        data = self.conan_data or {}
+        build = set(requirement_refs(data, "build"))
+        options = data.get("input_options", {})
+        if not isinstance(options, Mapping):
+            raise ConanException("Expected a mapping of input options")
+        mode = data.get("package_id_mode")
+        if mode is not None and not isinstance(mode, str):
+            raise ConanException("Expected a Conan package ID mode")
+        for ref in requirement_refs(data):
+            if mode is None:
                 self.requires(ref)
+            else:
+                self._require(ref, build=ref in build, options=options.get(ref), mode=mode)
 
-    def _require_pin(self, ref: str) -> None:
-        """Keep a host constraint visible without demanding its files downstream."""
-        self.requires(
-            ref, visible=True, headers=False, libs=False, run=False, package_id_mode="full_mode"
+    def _require(
+        self, ref: str, *, build: bool, options: Mapping[str, object] | None, mode: str
+    ) -> None:
+        # The producer sees the whole input, consumers only need its version in the graph.
+        traits = (
+            {"transitive_headers": False, "transitive_libs": False, "run": False} if build else {}
         )
+        self.requires(ref, options=options, package_id_mode=mode, **traits)
 
     def export(self) -> None:
         """Write publication metadata directly into Conan's recipe export."""
@@ -100,13 +92,6 @@ class BinaryRecipe(ConanFile):  # type: ignore[misc]
             raise ConanException(
                 f"Git checkout failed for {self.ref.repr_notime()}: {detail}"
             ) from error
-
-    def package_id(self) -> None:
-        """Keep the package's own options and the selected runtime binary identities."""
-        names = pinned_runtime_names(self.conan_data)
-        requirements = self.info.requires
-        requirements.remove(*(name for name in requirements.pkg_names if name not in names))
-        requirements.full_mode()
 
     def package(self) -> None:
         """Copy the selected output files from their original locations."""
