@@ -29,7 +29,7 @@ class TimingModels(Interface):
 
 
 class PhysicalData(Package):
-    requires: ClassVar[tuple[type[Interface], ...]] = (
+    requires_interfaces: ClassVar[tuple[type[Interface], ...]] = (
         TimingModels,
         PhysicalLayout,
     )
@@ -64,7 +64,7 @@ class RoutedDesign(Interface):
 
 
 class PnRResult(PhysicalData):
-    requires: ClassVar[tuple[type[Interface], ...]] = (RoutedDesign,)
+    requires_interfaces: ClassVar[tuple[type[Interface], ...]] = (RoutedDesign,)
 
     @property
     def design(self) -> RoutedDesign:

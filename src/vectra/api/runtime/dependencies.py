@@ -112,11 +112,10 @@ class Dependencies(Mapping[str, Package]):
                 package._access.load_source = partial(self._graph._store.loader((ref,), {ref}), ref)
 
     def _matches(self, result: type[Package], name: str | None = None) -> list[Ref]:
-        required = result._ids()
         return [
             ref
             for key, ref in self._direct.items()
-            if (name is None or name == key) and required.issubset(self._graph.info(ref).interfaces)
+            if (name is None or name == key) and result._matches(self._graph.info(ref))
         ]
 
     def __getitem__(self, name: str) -> Package:
@@ -147,9 +146,10 @@ class Dependencies(Mapping[str, Package]):
         prefetch: bool,
         keep: Callable[[Ref], bool],
     ) -> tuple[Package, ...]:
-        ids = interface._ids() if interface else frozenset()
         selected = [
-            ref for ref in refs if ids.issubset(self._graph.info(ref).interfaces) and keep(ref)
+            ref
+            for ref in refs
+            if (interface is None or interface._matches(self._graph.info(ref))) and keep(ref)
         ]
 
         def reader(ref: Ref) -> type[Package]:
@@ -264,6 +264,7 @@ class Dependencies(Mapping[str, Package]):
         *,
         select: Callable[[Package], bool] | None = None,
         stop_at: Callable[[Package], bool] | None = None,
+        metadata_only: bool = False,
     ) -> DependencyGraph:
         """Inspect the induced runtime graph without fetching archives or checkouts."""
         stopped: set[Ref] = set()
@@ -274,7 +275,9 @@ class Dependencies(Mapping[str, Package]):
             stopped.add(package.ref)
             return True
 
-        packages = self.topological(select=select, stop_at=cut if stop_at else None)
+        packages = self.topological(
+            select=select, stop_at=cut if stop_at else None, metadata_only=metadata_only
+        )
         nodes = {item.ref: item for item in packages}
         edges = {
             ref: ()

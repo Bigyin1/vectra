@@ -115,11 +115,11 @@ class Catalog:
             raise InvalidPackage(f"Expected {expected.__name__}, got {cls.__name__}")
         return Execution(self, recipe, cls, dev=dev, **options)
 
-    def context(self, ref: Ref) -> Context:
+    def context(self, ref: Ref | Package, *, lockfile: Path | None = None) -> Context:
         """Inspect the inputs of a selected release without creating a working execution."""
-        if not isinstance(ref, Ref):
+        if not isinstance(ref, (Ref, Package)):
             raise InvalidPackage("Expected a published Ref. Use prepare() for a working recipe")
-        graph = self.resolve(ref)
+        graph = self.resolve(ref, lockfile=lockfile)
         return Context(ref=graph.root_ref, _resolve=lambda: graph)
 
     def resolve(

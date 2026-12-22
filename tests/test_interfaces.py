@@ -31,7 +31,7 @@ class Layout(Interface):
 
 
 class Chip(Package):
-    requires: ClassVar[tuple[type[Interface], ...]] = (
+    requires_interfaces: ClassVar[tuple[type[Interface], ...]] = (
         Timing,
         Layout,
     )
@@ -54,15 +54,15 @@ class ObsoleteLayout(Layout):
 
 
 class Consumer(Package):
-    requires: ClassVar[tuple[type[Interface], ...]] = (ConsumerTiming,)
+    requires_interfaces: ClassVar[tuple[type[Interface], ...]] = (ConsumerTiming,)
 
 
 class FullConsumer(Consumer):
-    requires: ClassVar[tuple[type[Interface], ...]] = (Layout,)
+    requires_interfaces: ClassVar[tuple[type[Interface], ...]] = (Layout,)
 
 
 class Unsupported(Consumer):
-    requires: ClassVar[tuple[type[Interface], ...]] = (ObsoleteLayout,)
+    requires_interfaces: ClassVar[tuple[type[Interface], ...]] = (ObsoleteLayout,)
 
 
 @pytest.mark.parametrize(
@@ -83,11 +83,11 @@ def test_inherited_composition_rejects_leaf_declarations(extra: dict[str, object
 
 def test_contract_declarations(tmp_path: Path) -> None:
     with pytest.raises(InvalidPackage, match="Duplicate interface"):
-        type("Invalid", (Package,), {"requires": (Timing, ConsumerTiming)})
+        type("Invalid", (Package,), {"requires_interfaces": (Timing, ConsumerTiming)})
     with pytest.raises(InvalidPackage, match="Interface subclass"):
-        type("Invalid", (Package,), {"requires": (Chip,)})
-    with pytest.raises(InvalidPackage, match="requires on a Package"):
-        type("Invalid", (Interface,), {"requires": (Timing,)})
+        type("Invalid", (Package,), {"requires_interfaces": (Chip,)})
+    with pytest.raises(InvalidPackage, match="requirements on a Package"):
+        type("Invalid", (Interface,), {"requires_interfaces": (Timing,)})
     timing = Timing.create(liberty=tmp_path / "a", corner="ss")
     result = Result.combine(timing, Layout.create(abstract=tmp_path / "b", corner=3))
     assert result.outputs == {
@@ -117,7 +117,7 @@ class ExternalLayout(Interface):
 
 
 class MixedStorage(Package):
-    requires: ClassVar[tuple[type[Interface], ...]] = (
+    requires_interfaces: ClassVar[tuple[type[Interface], ...]] = (
         ExternalLayout,
         Timing,
     )
@@ -379,3 +379,82 @@ def test_tuple_result_checks_interfaces_before_publication() -> None:
         type("Missing", (PackageRecipe,), {"result": ()})
     with pytest.raises(InvalidPackage, match="Interface subclass"):
         type("Nested", (PackageRecipe,), {"result": (Layout, Chip)})
+
+
+class TaggedTiming(Consumer):
+    requires_tags = ("test.timing",)
+
+
+class TaggedMemory(TaggedTiming):
+    requires_tags = ("memory",)
+
+
+@pytest.mark.conan_remote
+def test_tags_filter_every_query_and_validate_typed_inputs(
+    catalog: Catalog, tmp_path: Path
+) -> None:
+    for kind in ("memory", "library"):
+        folder = tmp_path / kind
+        folder.mkdir()
+        path = folder / "conanfile.py"
+        path.write_text(f"""from tests.test_interfaces import Timing
+from vectra.api.recipes import PackageRecipe
+class Release(PackageRecipe):
+    name = "{kind}"
+    version = "1.0"
+    result = Timing
+    tags = ("test.timing", "{kind}", "{kind}")
+    artifacts = {{"shared": "report.txt"}}
+    payload = {{"corner": "ss"}}
+""")
+        (folder / "report.txt").write_text(kind)
+        execution = catalog.prepare(locked_recipe(catalog, path))
+        assert execution.context.package.tags == {kind, "test.timing"}
+        published = execution.publish()
+        assert published.to_dict()["tags"] == (kind, "test.timing")
+    path = tmp_path / "conanfile.py"
+    path.write_text("""from vectra.api.recipes import PackageRecipe
+class Consumer(PackageRecipe):
+    name = "consumer"
+    version = "1.0"
+    requires = ("memory/1.0", "library/1.0")
+""")
+    ctx = catalog.prepare(locked_recipe(catalog, path)).context
+    with trace_operations() as trace:
+        deps = ctx.dependencies
+        assert len(deps.all(TaggedTiming)) == 2
+        memory = deps.one(TaggedMemory)
+        assert memory.tags == {"test.timing", "memory"}
+        assert deps["library"].has_interface(TaggedMemory)
+        with pytest.raises(InvalidPackage, match=r"Missing package tags.*memory"):
+            deps["library"].interface(TaggedMemory)
+        assert (
+            deps.all(TaggedMemory)
+            == deps.direct(interface=TaggedMemory)
+            == deps.topological(interface=TaggedMemory)
+            == (memory,)
+        )
+        assert not trace.installs
+        with pytest.raises(InvalidPackage, match="part of the selection"):
+            ctx.materialize((memory,), sources=(deps["library"],))
+    path.write_text("""from tests.test_interfaces import TaggedMemory
+from vectra.api.recipes import Input, PackageRecipe
+class Consumer(PackageRecipe):
+    name = "consumer"
+    version = "1.0"
+    @classmethod
+    def resolve_inputs(cls):
+        yield Input("library/1.0", TaggedMemory, "runtime")
+""")
+    with pytest.raises(InvalidPackage, match=r"Missing package tags.*memory"):
+        catalog.prepare(locked_recipe(catalog, path))
+
+
+def test_invalid_tag_and_legacy_reader_declarations() -> None:
+    for tags in ("memory", ("",), (" spaced ",)):
+        with pytest.raises(InvalidPackage, match="package tags"):
+            type("Invalid", (PackageRecipe,), {"tags": tags})
+    with pytest.raises(InvalidPackage, match="must declare package tags"):
+        type("MissingTag", (PackageRecipe,), {"result": TaggedMemory})
+    with pytest.raises(InvalidPackage, match="requires_interfaces"):
+        type("Legacy", (Package,), {"requires": (Timing,)})

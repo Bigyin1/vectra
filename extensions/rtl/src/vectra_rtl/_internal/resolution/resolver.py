@@ -6,7 +6,6 @@ import logging
 from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import replace
-from functools import partial
 from itertools import chain
 from pathlib import Path
 from time import perf_counter
@@ -17,11 +16,18 @@ from vectra.api.diagnostics import section
 from vectra.api.package import Package
 from vectra.api.records import Ref
 from vectra.api.runtime import Context
-from vectra_rtl.providers import RtlResolver
+from vectra_rtl.providers import RtlResolver, RtlSelection
 
-from ..model import BuildContext, SourceLayout, SourceList, SourceOrderBlock, TopScope
-from .adapter import RtlGraph, prepare_graph
-from .component import ComponentSources
+from ..model import (
+    BuildContext,
+    RtlInputs,
+    SourceLayout,
+    SourceList,
+    SourceOrderBlock,
+    TargetOverride,
+    TopScope,
+)
+from .adapter import RtlGraph, prepare_graph, project_context, validate_root_targets
 from .targets import select_components
 
 if TYPE_CHECKING:
@@ -44,25 +50,21 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
 ) -> SourceList:
     """Resolve raw inputs once, before tool preparation or a full Slang check."""
     started = perf_counter()
-    graph = prepare_graph(
-        catalog,
-        project,
-        context=context,
-        config=config,
-        lockfile=lockfile,
-        target=target,
-        resolver=resolver,
-    )
+    ctx = project_context(catalog, project, context=context, config=config, lockfile=lockfile)
+    log.info("Collecting RTL sources for %s (target %s)", ctx.ref, target or "default")
+    graph = prepare_graph(ctx, resolver, context)
+    root = graph.select(ctx.ref, "default" if target is None else str(target))
+    if root.dependency_targets:
+        validate_root_targets(ctx, tuple(graph.components), resolver, root.dependency_targets)
     log.debug("RTL build context for %s: %s", graph.root_ref, dict(context))
     with section(log, "Resolve RTL components for %s", graph.root_ref):
-        selections = select_components(graph, top)
-        blocks = _resolve_components(graph, selections, context)
+        selections, overrides = select_components(graph, root, top)
+        blocks = _resolve_components(graph, selections)
         sources = _merge_sources(
-            graph.root_ref,
+            graph,
             blocks,
-            graph.omitted,
-            selections=selections,
-            omitted_tops=graph.blackboxes,
+            selections,
+            overrides,
         )
     log.info(
         "Collected RTL inputs (files=%d, include directories=%d, Verilog libraries=%d) in %.1f ms",
@@ -77,47 +79,40 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
 
 
 def _resolve_components(
-    graph: RtlGraph,
-    selections: Mapping[Ref, ComponentSources],
-    context: BuildContext,
-) -> dict[Ref, SourceList]:
+    graph: RtlGraph, selections: Mapping[Ref, RtlSelection]
+) -> dict[Ref, RtlInputs]:
     resolved = {}
     for ref, selection in selections.items():
-        with section(
-            log,
-            "RTL inputs for %s: target %s, file sets %s",
-            ref,
-            selection.configuration.name,
-            ", ".join(selection.configuration.filesets),
-        ):
-            resolved[ref] = selection.resolve(ref, graph.options[ref], context)
+        node = graph.components[ref]
+        if node is None:
+            continue
+        with section(log, "RTL inputs for %s: target %s", ref, selection.name):
+            resolved[ref] = node.inputs(selection, graph.context)
             _log_skipped_models(ref, resolved[ref])
-
     return resolved
 
 
-def _discover_incdirs(selections: Mapping[Ref, ComponentSources], *, default: bool) -> list[Path]:
+def _discover_incdirs(
+    blocks: Mapping[Ref, RtlInputs], selections: Mapping[Ref, RtlSelection], *, default: bool
+) -> list[Path]:
     directories: list[Path] = []
-    for ref, selection in selections.items():
-        if selection.omitted or selection.provider is not None:
-            continue
-        enabled = default if selection.auto_incdirs is None else selection.auto_incdirs
-        if not enabled:
-            log.debug("Skipping header discovery for %s (auto_incdirs=false)", ref)
+    for ref, block in blocks.items():
+        enabled = selections[ref].auto_incdirs
+        if block.discover_incdirs is None or not (default if enabled is None else enabled):
             continue
         start = perf_counter()
-        local = selection.paths.header_directories()
+        local = tuple(block.discover_incdirs())
         log.debug(
-            "Discovered %d header directories under %s in %.1f ms",
+            "Discovered %d header directories in %s in %.1f ms",
             len(local),
-            selection.root,
+            ref,
             (perf_counter() - start) * 1000,
         )
         directories.extend(local)
     return directories
 
 
-def _log_skipped_models(ref: Ref, block: SourceList) -> None:
+def _log_skipped_models(ref: Ref, block: RtlInputs) -> None:
     if block._has_blackbox_inputs:
         log.info(
             "Blackbox inputs of %s (files=%d, libraries=%d)",
@@ -127,7 +122,7 @@ def _log_skipped_models(ref: Ref, block: SourceList) -> None:
         )
 
 
-def _dependency_tops(block: SourceList) -> tuple[str, ...]:
+def _dependency_tops(block: RtlInputs) -> tuple[str, ...]:
     """A dependency can supply its fixed top through its own skipped models."""
     if not block.tops or not block.blackboxes:
         return block.tops
@@ -136,17 +131,15 @@ def _dependency_tops(block: SourceList) -> tuple[str, ...]:
 
 
 def _merge_sources(
-    root: Ref,
-    resolved: Mapping[Ref, SourceList],
-    omitted: tuple[Ref, ...],
-    *,
-    selections: Mapping[Ref, ComponentSources],
-    omitted_tops: tuple[str, ...],
+    graph: RtlGraph,
+    resolved: Mapping[Ref, RtlInputs],
+    selections: Mapping[Ref, RtlSelection],
+    overrides: tuple[TargetOverride, ...],
 ) -> SourceList:
     blocks = resolved.values()
-    omitted_refs = set(omitted)
-    config = selections[root].manifest
-    discovered = _discover_incdirs(selections, default=config.auto_incdirs)
+    root = graph.root_ref
+    config = selections[root]
+    discovered = _discover_incdirs(resolved, selections, default=bool(config.auto_incdirs))
     blackboxes = (name for block in blocks for name in block.blackboxes)
     # Every explicit search path takes priority over discovered directories.
     explicit = (path for block in blocks for path in block.incdirs)
@@ -160,56 +153,56 @@ def _merge_sources(
     )
     return SourceList(
         files=tuple(files),
-        target=resolved[root].target,
-        context=resolved[root].context,
+        target=config.name,
+        context=graph.context,
         incdirs=tuple(dict.fromkeys(chain(explicit, discovered))),
         _canonical_incdirs=True,
         defines=_merge_defines({ref: block.defines for ref, block in resolved.items()}),
-        dependencies=tuple(ref for ref in resolved if ref != root and ref not in omitted_refs),
-        omitted_dependencies=omitted,
+        dependencies=tuple(ref for ref in resolved if ref != root),
+        omitted_dependencies=graph.omitted,
         tops=resolved[root].tops,
         vlibs=tuple(libraries),
         blackbox_files=tuple(dict.fromkeys(p for block in blocks for p in block.blackbox_files)),
         blackbox_vlibs=tuple(dict.fromkeys(p for block in blocks for p in block.blackbox_vlibs)),
-        blackboxes=tuple(dict.fromkeys(chain(blackboxes, omitted_tops))),
+        blackboxes=tuple(dict.fromkeys(chain(blackboxes, graph.blackboxes))),
         excluded_files=tuple(excluded),
         single_unit=config.single_unit,
-        _layout=_source_layout(root, resolved, selections),
+        _layout=_source_layout(root, resolved, selections, overrides),
     )
 
 
 def _source_layout(
     root: Ref,
-    resolved: Mapping[Ref, SourceList],
-    selections: Mapping[Ref, ComponentSources],
+    resolved: Mapping[Ref, RtlInputs],
+    selections: Mapping[Ref, RtlSelection],
+    overrides: tuple[TargetOverride, ...],
 ) -> SourceLayout:
-    blocks = resolved.values()
-    config = selections[root].manifest
-    omitted = tuple(item for block in blocks for item in block._layout.omitted_filesets)
+    config = selections[root]
+    omitted = tuple(item for block in resolved.values() for item in block.omitted_filesets)
     return SourceLayout(
-        groups=_merge_source_order(resolved),
+        groups=_merge_source_order(resolved, selections),
         omitted_filesets=omitted,
         omission_guards=tuple(
-            partial(item.manifest.skipped_omission_roots, item.paths, item.configuration.filesets)
-            for item in selections.values()
-            if omitted and any(f.blackbox for f in item.manifest.filesets.values())
+            block.omission_guard for block in resolved.values() if omitted and block.omission_guard
         ),
-        auto_incdirs=config.auto_incdirs,
+        auto_incdirs=bool(config.auto_incdirs),
         sort_packages=config.sort_packages,
         auto_incdirs_overrides={
             str(ref): selection.auto_incdirs
             for ref, selection in selections.items()
-            if selection.auto_incdirs is not None and selection.auto_incdirs != config.auto_incdirs
+            if selection.auto_incdirs is not None
+            and selection.auto_incdirs != bool(config.auto_incdirs)
         },
-        target_overrides=tuple(
-            item for selection in selections.values() for item in selection.overrides
-        ),
+        target_overrides=overrides,
         library_owners=tuple(
             (path, ref) for ref, block in resolved.items() for path in block.vlibs
         ),
         top_scopes=tuple(
             TopScope(
-                ref, block.target, block.files, None if ref == root else _dependency_tops(block)
+                ref,
+                selections[ref].name,
+                block.files,
+                None if ref == root else _dependency_tops(block),
             )
             for ref, block in resolved.items()
             if ref == root or block.tops
@@ -217,13 +210,13 @@ def _source_layout(
     )
 
 
-def _merge_source_order(sources: Mapping[Ref, SourceList]) -> tuple[SourceOrderBlock, ...]:
+def _merge_source_order(
+    sources: Mapping[Ref, RtlInputs], selections: Mapping[Ref, RtlSelection]
+) -> tuple[SourceOrderBlock, ...]:
     seen: set[Path] = set()
     order = []
     for ref, component in sources.items():
-        groups = component._layout.groups or (
-            SourceOrderBlock(component.files, ref, component.target),
-        )
+        groups = component.groups or (SourceOrderBlock(component.files, ref, selections[ref].name),)
         for block in groups:
             files = tuple(path for path in block.files if path not in seen)
             if files:

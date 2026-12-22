@@ -8,7 +8,6 @@ from vectra_rtl.context import RtlContext
 from vectra.api.runtime import Artifact, Result
 
 from ..hard_macro.recipes import RtlRecipe
-from .policy import HardMacroRtl
 
 
 def generate_register(context: RtlContext, directory: Path) -> Result:
@@ -21,7 +20,7 @@ def generate_register(context: RtlContext, directory: Path) -> Result:
         "  always_ff @(posedge clk) q <= d;\n"
         "endmodule\n"
     )
-    return Result.combine(GeneratedDesign.create(register=output), HardMacroRtl.create())
+    return GeneratedDesign.create(register=output)
 
 
 class GeneratedDesign(RtlSources):
@@ -32,5 +31,5 @@ class GeneratedDesign(RtlSources):
 
 class GeneratedRtlRecipe(RtlRecipe):
     track_sources = False
-    result = (GeneratedDesign, HardMacroRtl)
+    result = GeneratedDesign
     transform = staticmethod(generate_register)

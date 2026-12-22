@@ -118,8 +118,46 @@ class SourceLayout:
     auto_incdirs_overrides: Mapping[str, bool] = field(default_factory=frozendict)
 
 
+class _Blackboxes:
+    blackboxes: tuple[str, ...]
+    blackbox_files: tuple[Path, ...]
+    blackbox_vlibs: tuple[Path, ...]
+
+    @property
+    def _has_blackbox_inputs(self) -> bool:
+        return bool(self.blackbox_files or self.blackbox_vlibs)
+
+    def _matched_blackboxes(self, names: set[str]) -> set[str]:
+        matched = names.intersection(self.blackboxes)
+        patterns = [p for p in self.blackboxes if any(c in p for c in "*?[")]
+        if patterns:
+            matched.update(
+                name for name in names - matched if any(fnmatchcase(name, p) for p in patterns)
+            )
+        return matched
+
+
+@dataclass(frozen=True, kw_only=True)
+class RtlInputs(_Blackboxes):
+    """One package's contribution, before ordering, deduplication and merging."""
+
+    files: tuple[Path, ...] = ()
+    incdirs: tuple[Path, ...] = ()
+    defines: tuple[str, ...] = ()
+    tops: tuple[str, ...] = ()
+    vlibs: tuple[Path, ...] = ()
+    excluded_files: tuple[Path, ...] = ()
+    blackboxes: tuple[str, ...] = ()
+    blackbox_files: tuple[Path, ...] = ()
+    blackbox_vlibs: tuple[Path, ...] = ()
+    groups: tuple[SourceOrderBlock, ...] = ()
+    omitted_filesets: tuple[OmittedFileset, ...] = ()
+    omission_guard: Callable[[], Iterable[Path]] | None = None
+    discover_incdirs: Callable[[], Iterable[Path]] | None = None
+
+
 @dataclass(frozen=True)
-class SourceList:
+class SourceList(_Blackboxes):
     """HDL paths and compiler options prepared for an EDA tool.
 
     ``files`` lists each dependency's sources before its consumers' sources.
@@ -188,10 +226,6 @@ class SourceList:
                     "Separate the library directories or list the other files individually."
                 )
 
-    @property
-    def _has_blackbox_inputs(self) -> bool:
-        return bool(self.blackbox_files or self.blackbox_vlibs)
-
     @cached_property
     def _skipped_roots(self) -> frozenset[tuple[str, ...]]:
         return frozenset(
@@ -241,15 +275,6 @@ class SourceList:
         if self._canonical_incdirs:
             return self._analysis_incdirs
         return tuple(path.resolve() for path in self._analysis_incdirs)
-
-    def _matched_blackboxes(self, names: set[str]) -> set[str]:
-        matched = names.intersection(self.blackboxes)
-        patterns = [p for p in self.blackboxes if any(c in p for c in "*?[")]
-        if patterns:
-            matched.update(
-                name for name in names - matched if any(fnmatchcase(name, p) for p in patterns)
-            )
-        return matched
 
 
 @dataclass(frozen=True)

@@ -10,54 +10,51 @@ from dataclasses import replace
 from vectra.api.diagnostics import section
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
+from vectra_rtl.providers import RtlSelection
 
-from ..model import RtlTarget, TargetOverride
-from ..sources.manifest import SelectedTarget
+from ..model import TargetOverride
 from .adapter import RtlGraph
-from .component import ComponentSources
 
 log = logging.getLogger("vectra." + __name__)
 
 
-def select_components(graph: RtlGraph, top: str | None) -> dict[Ref, ComponentSources]:
-    root = graph.components[graph.root_ref]
+def select_components(
+    graph: RtlGraph,
+    root: RtlSelection,
+    top: str | None,
+) -> tuple[dict[Ref, RtlSelection], tuple[TargetOverride, ...]]:
     if top is not None:
         if root.fixed_top is not None and root.fixed_top != top:
             raise InvalidPackage(f"Package {graph.root_ref} fixes RTL top {root.fixed_top!r}")
         root = replace(root, fixed_top=top)
-    return _select_sources(graph, root)
-
-
-def _select_sources(graph: RtlGraph, root: ComponentSources) -> dict[Ref, ComponentSources]:
-    root_targets = root.configuration.definition.dependency_targets
+    overrides: list[TargetOverride] = []
     requests: defaultdict[Ref, dict[Ref, str]] = defaultdict(dict)
     selections = {}
     for ref in reversed(tuple(graph.components)):
         if ref == graph.root_ref:
             selected = root
         elif ref in requests:
-            selected = _requested_sources(
-                graph, ref, requests[ref], root_targets.get(ref.package_name)
+            selected, conflicts = _requested_sources(
+                graph, ref, requests[ref], root.dependency_targets.get(ref.package_name)
             )
+            overrides.extend(conflicts)
         else:
             continue
         with section(
             log,
-            "RTL component %s: root=%s requested=%s selected=%s dependency default=%s",
+            "RTL component %s: selected=%s dependency default=%s",
             ref,
-            selected.root,
-            selected.target or RtlTarget.DEFAULT,
-            selected.configuration.name,
-            selected.configuration.dependency_default,
+            selected.name,
+            selected.dependency_default,
         ):
             selections[ref] = selected
-            _request_dependency_targets(graph, ref, selected.configuration, requests)
-    return dict(reversed(selections.items()))
+            _request_dependency_targets(graph, ref, selected, requests)
+    return dict(reversed(selections.items())), tuple(overrides)
 
 
 def _requested_sources(
     graph: RtlGraph, ref: Ref, requests: Mapping[Ref, str], root_target: str | None
-) -> ComponentSources:
+) -> tuple[RtlSelection, tuple[TargetOverride, ...]]:
     """All consumers have submitted their requests before this component is visited."""
     target = root_target or next(iter(requests.values()))
     conflicts = [(ref, value) for ref, value in requests.items() if value != target]
@@ -65,10 +62,10 @@ def _requested_sources(
         details = ", ".join(f"{ref} requests {value!r}" for ref, value in requests.items())
         raise InvalidPackage(f"Conflicting RTL targets for {ref}: {details}")
 
-    selected = replace(graph.components[ref], target=target)
+    selected = graph.select(ref, target)
     if not conflicts:
-        return selected
-    local_target = selected.configuration.name
+        return selected, ()
+    local_target = selected.name
     overrides = tuple(
         TargetOverride(str(ref), str(parent), value, target, local_target)
         for parent, value in conflicts
@@ -83,17 +80,17 @@ def _requested_sources(
             item.requested_by,
             item.requested,
         )
-    return replace(selected, overrides=overrides)
+    return selected, overrides
 
 
 def _request_dependency_targets(
     graph: RtlGraph,
     parent: Ref,
-    selection: SelectedTarget,
+    selection: RtlSelection,
     requests: defaultdict[Ref, dict[Ref, str]],
 ) -> None:
     children = graph.children[parent]
-    targets = selection.definition.dependency_targets
+    targets = selection.dependency_targets
     if parent != graph.root_ref and (unknown := targets.keys() - children.keys()):
         names = ", ".join(sorted(unknown))
         raise InvalidPackage(f"Unknown direct RTL dependencies of {parent}: {names}")

@@ -39,7 +39,7 @@ matching children. Omit `corner` to include unlabelled timing models.
 
 The [example flow](../../examples/stub-flow/src/vectra_stub_flow/common/stage.py)
 selects macros, memories and libraries by their declared groups. For flows
-that identify memories and libraries by interface alone,
+that identify memories and libraries by interfaces and tags,
 `vectra_cells.physical_inputs` collects them from the build context. The returned
 `PhysicalInputs` groups Liberty, LEF and GDS paths in consistent order.
 
@@ -94,7 +94,8 @@ for the expected file layout. `TechnologyLibraryRecipe` and
 
 Import physical and DFT interfaces from `vectra_physical` and `vectra_dft`.
 Use `PhysicalMemory` and `PhysicalLibrary` from `vectra_cells` for physical
-tools. They require the corresponding marker, timing and layout interfaces.
+tools. Both readers require timing and layout. The tags `compiled-memory` and
+`technology-library` distinguish their uses.
 A change to the RTL version leaves these readers usable.
 
 Install `vectra-cells[rtl]` for RTL projects and publishers. Import
@@ -109,8 +110,13 @@ Recipe bases remain in `vectra_cells.recipes`. The independent extensions use th
 | `stub.dft-rtl` | `vectra.dft.rtl` |
 | `stub.scan-tcl` | `vectra.dft.scan-tcl` |
 | `stub.dft-simulation` | `vectra.dft.simulation` |
-| `stub.memory` | `vectra.cells.memory` |
-| `stub.techlib` | `vectra.cells.library` |
+
+
+The former empty interfaces `vectra.cells.memory`, `vectra.cells.library`
+and `stub.hard-macro` have been replaced by the tags `compiled-memory`,
+`technology-library` and `hard-macro`. Replace `Package.requires` on consumer
+readers with `requires_interfaces` and express classification in `requires_tags`.
+Conan recipe dependencies still use `requires`.
 
 There are no aliases for the old IDs. Republish affected inputs in dependency
 order and refresh consumer locks before publishing their results. Interface

@@ -71,6 +71,7 @@ class Execution(Generic[C]):
             ref=recipe.package_ref,
             dev=dev,
             _directory=self._path.parent,
+            _working=recipe,
             _resolve=partial(_working_graph, catalog, recipe, self._lock, dev),
             **settings,
         )

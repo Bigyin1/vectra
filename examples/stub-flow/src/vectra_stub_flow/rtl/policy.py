@@ -1,19 +1,22 @@
 """Stub Flow treats hard macros and compiled memories as physical blocks."""
 
-from vectra_cells import MemoryModel
+from vectra_cells import MEMORY
 from vectra_rtl import RtlResolver, RtlSources
 
 from vectra.api.errors import InvalidPackage
-from vectra.api.runtime import Interface, Package
+from vectra.api.runtime import Package
 
-
-class HardMacroRtl(Interface):
-    id = "stub.hard-macro"
-    version = "1.0"
+HARD_MACRO = "hard-macro"
 
 
 def is_physical_block(package: Package) -> bool:
-    return package.has_interface(HardMacroRtl) or package.has_interface(MemoryModel)
+    if {
+        "stub.hard-macro",
+        "vectra.cells.memory",
+        "vectra.cells.library",
+    } & package.interfaces.keys():
+        raise InvalidPackage(f"Republish {package.ref} with package tags and refresh the lockfile")
+    return not package.tags.isdisjoint((HARD_MACRO, MEMORY))
 
 
 def _tops(package: Package) -> tuple[str, ...]:

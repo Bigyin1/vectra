@@ -230,7 +230,7 @@ def add_slang_command(
         output: _SlangOutput = None,
     ) -> None:
         """Check the selected RTL and write a Slang diagnostics report."""
-        from vectra_rtl.cli import read_rtl_recipe, vectra_config
+        from vectra_rtl.cli import vectra_config
 
         config = vectra_config(ctx)
 
@@ -238,7 +238,7 @@ def add_slang_command(
             catalog = catalog_factory(ctx)
             return resolve_sources(
                 catalog,
-                read_rtl_recipe(catalog, path),
+                catalog.read_recipe(path),
                 top,
                 target,
                 context=context_factory(ctx),

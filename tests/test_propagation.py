@@ -410,3 +410,26 @@ def test_tree_marks_incomplete_history(catalog: Catalog, tmp_path: Path) -> None
     tree = _explain_pins(catalog, path)
     assert "soc--rtl/1.0" in tree and "Earlier history unavailable" in tree
     assert "[declared here]" not in tree
+
+
+def test_inherited_pin_retains_classification(conan_server: LocalServer, tmp_path: Path) -> None:
+    class Library(Package):
+        requires_tags = ("library",)
+
+    class Memory(Package):
+        requires_tags = ("memory",)
+
+    env = Sandbox(conan_server, tmp_path / "registry")
+    cells = env.package(Ref("cells/1.0"))
+    cells.tags = ("memory",)
+    env.publish(cells)
+    rtl = _recipe(tmp_path, "design", '"cells/1.0", Package, "dev", pin=True')
+    env.catalog.prepare(locked_recipe(env.catalog, rtl)).publish()
+    synth = _recipe(tmp_path, "synth", '"design/1.0", Package, "build", inherit_pins=True')
+    reader = env.new_catalog()
+    with trace_operations() as trace:
+        ctx = reader.prepare(locked_recipe(reader, synth)).context
+        ctx.require_pinned_inputs(Library)
+        with pytest.raises(InvalidPackage, match=r"cells/1\.0"):
+            ctx.require_pinned_inputs(Memory)
+        assert trace.package_downloads == 0

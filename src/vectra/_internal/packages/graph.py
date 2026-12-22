@@ -179,7 +179,8 @@ class Graph:
     def reader(self, ref: Ref) -> type[Package]:
         """Resolve the consumer's declaration or its default reader for this format."""
         if self._view.working and ref == self.root_ref:
-            return getattr(self.loaded_recipe(ref), "result", Package)
+            result = getattr(self.loaded_recipe(ref), "result", Package)
+            return Package if isinstance(result, tuple) else result
         return self._view.direct.get(ref.package_name, Package)
 
     def loaded_recipe(self, ref: Ref) -> NativePackage:

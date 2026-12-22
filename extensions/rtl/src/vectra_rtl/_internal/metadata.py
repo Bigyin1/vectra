@@ -5,14 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from vectra.api.errors import InvalidPackage
-from vectra.api.records import Record
 
 from .model import RtlMetadata
-
-
-def rtl_metadata(record: Record) -> RtlMetadata | None:
-    data = record.interfaces.get("vectra.rtl")
-    return read_rtl_metadata(data.metadata) if data else None
 
 
 def read_rtl_metadata(payload: object) -> RtlMetadata | None:

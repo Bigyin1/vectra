@@ -17,7 +17,8 @@ def sources(
 ) -> SourceList:
     """Prepare a local RTL project or a selected dependency's runtime subtree."""
     if root is None:
-        if not isinstance(ctx, RtlContext):
+        if isinstance(ctx, RtlContext):
+            return ctx.sources(target=target, resolver=resolver)
+        if not resolver.providers:
             raise InvalidPackage("Specify an RTL input as root for this context")
-        return ctx.sources(target=target, resolver=resolver)
     return dependency_sources(ctx, root, target=target, resolver=resolver)

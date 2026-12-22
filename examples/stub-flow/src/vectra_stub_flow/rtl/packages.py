@@ -12,7 +12,7 @@ class Abstract(Interface):
 
 
 class PhysicalModel(Package):
-    requires = (
+    requires_interfaces = (
         TimingModels,
         Abstract,
     )

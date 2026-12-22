@@ -1,15 +1,12 @@
 """Consumer-side adapter. The vendor package never imports vectra-rtl."""
 
-from vectra_rtl import BuildContext, SourceList
-
-from vectra.api.runtime import Package
+from vectra_rtl import BuildContext, RtlInputs, RtlProvider
 
 from . import BehavioralModel
 
 
-class AnalogModels:
+class AnalogModels(RtlProvider[BehavioralModel]):
     interface = BehavioralModel
 
-    def sources(self, package: Package, *, target: str, context: BuildContext) -> SourceList:
-        model = package.interface(BehavioralModel)
-        return SourceList(files=(model.model,), target=target, context=context)
+    def sources(self, model: BehavioralModel, *, target: str, context: BuildContext) -> RtlInputs:  # noqa: ARG002
+        return RtlInputs(files=(model.model,))

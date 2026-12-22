@@ -23,7 +23,7 @@ from typer.testing import CliRunner
 from vectra_cells.rtl import TechnologyLibrary
 from vectra_rtl import RtlMetadata, RtlResolver, RtlSources, source_list
 from vectra_rtl.filters import has_rtl_inputs
-from vectra_stub_flow.rtl.policy import PHYSICAL_RTL, HardMacroRtl, is_physical_block
+from vectra_stub_flow.rtl.policy import HARD_MACRO, PHYSICAL_RTL, is_physical_block
 
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_git import (
@@ -160,7 +160,8 @@ def test_hard_macro_recipes_select_their_own_contracts(tmp_path: Path) -> None:
     rtl_recipe = catalog.read_recipe(soc / "rtl/conanfile.py")
     assert isinstance(rtl_recipe, hard_macro.RtlRecipe)
     assert rtl_recipe.fixed_top
-    assert rtl_recipe.result == (RtlSources, HardMacroRtl)
+    assert rtl_recipe.result is RtlSources
+    assert rtl_recipe.tags == (HARD_MACRO,)
     recipe = catalog.read_recipe(soc / "backend/pnr/conanfile.py")
     assert isinstance(recipe, hard_macro.PnRRecipe)
     assert {
@@ -1088,7 +1089,7 @@ def _check_selected_downloads(server: LocalServer, root: Path, ref: Ref) -> None
         rtl = deps.topological(select=has_rtl_inputs, metadata_only=True)
         assert {item.ref.package_name for item in rtl} == (base | macros) - {"demo-soc--rtl"}
         assert {item.ref.package_name for item in rtl if is_physical_block(item)} == macros
-        assert {item.ref.package_name for item in rtl if item.has_interface(HardMacroRtl)} == {
+        assert {item.ref.package_name for item in rtl if HARD_MACRO in item.tags} == {
             "demo-cpu--rtl"
         }
     assert not metadata.commands
@@ -2004,8 +2005,8 @@ def test_dft_design_is_independent_of_model_inputs(
     design = env.publish(env.package(Ref("cpu--rtl/1.0"), sources={"sources.yaml": "{}"}))
     for name in ("library", "memory"):
         item = env.package(Ref(f"{name}/1.0"), files={"view.lef": name})
+        item.tags = ("compiled-memory" if name == "memory" else "technology-library",)
         item.interfaces = {
-            f"vectra.cells.{name}": InterfaceData(version="1.0"),
             "vectra.physical.layout": InterfaceData(version="1.0", artifacts={"lef": "view.lef"}),
             "vectra.timing": InterfaceData(version="1.0"),
             "vectra.rtl": InterfaceData(

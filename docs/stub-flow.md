@@ -37,10 +37,12 @@ class Recipe(HardMacro.RtlRecipe):
 
 Use `Rtl("demo-cpu--rtl/1.0")` for a standalone RTL dependency, whether it is
 a soft IP or a hard macro. The [physical input policy](../examples/stub-flow/src/vectra_stub_flow/rtl/policy.py)
-cuts branches marked by `stub.hard-macro` or `vectra.cells.memory` for synthesis,
+cuts branches tagged `hard-macro` or `compiled-memory` for synthesis,
 DFT insertion and physical lint. Simulation includes their models.
-For older Stub Flow releases that used `rtl_kind`, republish macro RTL with
-the marker and refresh consumer locks before relying on physical filtering.
+Stub Flow owns this filter. The RTL extension runs the callbacks supplied by
+the flow. The macro recipe sets `tags = ("hard-macro",)` and `fixed_top = True`.
+These settings classify the release and fix its exported top independently.
+Republish releases using old markers and refresh consumer locks before filtering.
 Preparing a recipe with a PnR package in
 `Rtl(...)` raises `InvalidPackage` because the expected result is `RtlSources`.
 

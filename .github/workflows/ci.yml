@@ -30,7 +30,10 @@ jobs:
           .core-test/bin/python -c "import vectra_dft"
           uv pip install --python .core-test/bin/python --no-index dist/vectra_physical-*.whl
           .core-test/bin/python -m pytest -o addopts="" tests/test_extensions.py
-          uv pip install --python .core-test/bin/python -c .core-test/constraints.txt dist/vectra_rtl-*.whl dist/vectra_cells-*.whl
+          uv pip install --python .core-test/bin/python -c .core-test/constraints.txt dist/vectra_rtl-*.whl
+          .core-test/bin/python -c "from importlib.util import find_spec; assert find_spec('vectra_cells') is None and find_spec('vectra_stub_flow') is None"
+          .core-test/bin/python -m pytest -o addopts="" tests/test_rtl_providers.py
+          uv pip install --python .core-test/bin/python -c .core-test/constraints.txt dist/vectra_cells-*.whl
           .core-test/bin/python -c "from vectra_cells.recipes import CompiledMemoryRecipe, TechnologyLibraryRecipe"
           uv pip install --python .core-test/bin/python -c .core-test/constraints.txt dist/vectra_stub_flow-*.whl
           .core-test/bin/vectra-stub-be --help

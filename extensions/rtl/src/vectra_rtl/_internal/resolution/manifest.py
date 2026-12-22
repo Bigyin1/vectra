@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping
 from functools import cached_property, partial
 from pathlib import Path
 from subprocess import SubprocessError
@@ -12,74 +11,73 @@ from subprocess import SubprocessError
 from vectra.api.diagnostics import error_detail, section, source_location
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
-from vectra.api.runtime import Package
-from vectra_rtl.providers import RtlProvider
+from vectra.api.runtime import Context, Interface, Package
+from vectra_rtl.packages import RtlSources
+from vectra_rtl.providers import RtlProvider, RtlSelection
 
+from ..metadata import read_rtl_metadata
 from ..model import (
     BuildContext,
     OmittedFileset,
-    SourceLayout,
-    SourceList,
+    RtlInputs,
     SourceOrderBlock,
-    TargetOverride,
 )
 from ..sources.fileset import FileInputs, FileSet, resolve_fileset, unselected_inputs
-from ..sources.manifest import SelectedTarget, SourcesManifest, Target
-from ..sources.paths import SOURCES_MANIFEST, SourcePaths
+from ..sources.manifest import SourcesManifest
+from ..sources.paths import HDL_SUFFIXES, PACKAGED_SOURCES_MANIFEST, SOURCES_MANIFEST, SourcePaths
 
 log = logging.getLogger("vectra." + __name__)
 
 
-@dataclass(frozen=True)
-class ComponentSources:
-    root: Path
-    manifest: SourcesManifest
-    target: str | None
-    models: tuple[Path, ...]
-    ref: Ref
-    variables_hook: Callable[[Path], Mapping[str, str]] | None
-    fixed_top: str | None = None
-    overrides: tuple[TargetOverride, ...] = ()
-    auto_incdirs: bool | None = None
-    provider: RtlProvider | None = None
-    package: Package | None = None
-    omitted: bool = False
+class ManifestProvider(RtlProvider[Interface]):
+    """Read one selected native interface from a checkout or packaged models."""
 
-    @classmethod
-    def empty(cls, ref: Ref) -> ComponentSources:
-        return cls(Path(), SourcesManifest(), None, (), ref, None, omitted=True)
+    def __init__(self, ctx: Context, package: Package) -> None:
+        self.interface = ctx.interface_type(package, RtlSources.id) or RtlSources
+        self.ctx = ctx
+        self.package = package
+        self.ref = package.ref
 
-    @classmethod
-    def external(cls, package: Package, provider: RtlProvider) -> ComponentSources:
-        return cls(
-            Path(),
-            SourcesManifest(),
-            None,
-            (),
-            package.ref,
-            None,
-            package=package,
-            provider=provider,
-        )
+    def needs_checkout(self, model: Interface) -> bool:
+        return model.has_source
 
-    @cached_property
-    def configuration(self) -> SelectedTarget:
+    def select_target(
+        self,
+        model: Interface,
+        *,
+        target: str,
+        context: BuildContext,  # noqa: ARG002
+    ) -> RtlSelection:
+        directory = self.ctx.source_directory(model)
+        if directory is None:
+            self.root, self.manifest, self.models = _packaged_sources(self.ref, model.files)
+        else:
+            self.root = directory
+            self.manifest = SourcesManifest.load(directory)
+            self.models = ()
         try:
-            if self.provider is not None or self.omitted:
-                # A transparent node forwards the requested mode, even for custom targets.
-                name = self.target or "default"
-                return SelectedTarget(name, Target(), name)
-            return self.manifest.select(self.target)
+            self.configuration = self.manifest.select(target)
         except InvalidPackage as error:
             raise InvalidPackage(
                 f"{source_location(self.root / SOURCES_MANIFEST)}: {error}"
             ) from error
+        metadata = read_rtl_metadata(model.payload)
+        local = self.ctx.working and self.ctx.ref == self.ref
+        return RtlSelection(
+            self.configuration.name,
+            self.configuration.dependency_default,
+            self.configuration.definition.dependency_targets,
+            fixed_top=metadata.top if metadata and not local else None,
+            auto_incdirs=self.manifest.auto_incdirs
+            if "auto_incdirs" in self.manifest.model_fields_set
+            else None,
+            single_unit=self.manifest.single_unit,
+            sort_packages=self.manifest.sort_packages,
+        )
 
     def _source_variables(self) -> Mapping[str, str]:
-        if self.variables_hook is None:
-            return {}
         try:
-            values = self.variables_hook(self.root)
+            values = self.ctx.source_variables(self.package, self.interface, self.root)
         except (OSError, ValueError, SubprocessError) as error:
             raise InvalidPackage(
                 f"Could not prepare source variables for {self.ref} "
@@ -95,47 +93,38 @@ class ComponentSources:
     def paths(self) -> SourcePaths:
         return self.manifest.source_paths(self.root, self._source_variables())
 
-    def resolve(
-        self,
-        ref: Ref,
-        options: Mapping[str, str],
-        context: BuildContext,
-    ) -> SourceList:
-        if self.omitted:
-            return SourceList(files=(), target=self.configuration.name, context=context)
-        if self.provider is not None and self.package is not None:
-            return self.provider.sources(
-                self.package, target=self.target or "default", context=context
-            )
+    def sources(self, model: Interface, *, target: str, context: BuildContext) -> RtlInputs:
+        ref, options = self.ref, model.options or {}
         if log.isEnabledFor(logging.DEBUG) and self.manifest.filesets:
             log.debug("Source manifest: %s", source_location(self.root / SOURCES_MANIFEST))
-        log.debug("Preparing source variables for %s", ref)
+        log.debug("Preparing source variables for %s, target %s", ref, target)
         paths = self.paths
+        log.debug("Selected File Sets for %s: %s", ref, ", ".join(self.configuration.filesets))
         inputs = self._inputs(paths, ref, options, context)
         leaf = [item for item in inputs.values() if item.blackbox]
         files = tuple(dict.fromkeys(file for item in inputs.values() for file in item.files))
-        return SourceList(
+        return RtlInputs(
             files=files,
-            target=self.configuration.name,
-            context=context,
             incdirs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.incdirs)),
             defines=tuple(self.configuration.definition.defines),
-            tops=(self.fixed_top,)
-            if self.fixed_top is not None
-            else self.manifest.resolve_tops(self.configuration, lambda name: inputs[name].files),
+            tops=self.manifest.resolve_tops(self.configuration, lambda name: inputs[name].files),
             vlibs=tuple(dict.fromkeys(path for item in inputs.values() for path in item.vlibs)),
             blackbox_files=tuple(dict.fromkeys(p for item in leaf for p in item.files)),
             blackbox_vlibs=tuple(dict.fromkeys(p for item in leaf for p in item.vlibs)),
             blackboxes=tuple(dict.fromkeys(n for item in inputs.values() for n in item.modules)),
             excluded_files=tuple(path for item in inputs.values() for path in item.excluded_files),
-            _layout=SourceLayout(
-                groups=tuple(
-                    SourceOrderBlock(item.files, ref, self.configuration.name, name, item.add)
-                    for name, item in inputs.items()
-                    if item.files
-                ),
-                omitted_filesets=tuple(self._unselected_filesets(paths, ref, options, context)),
+            groups=tuple(
+                SourceOrderBlock(item.files, ref, self.configuration.name, name, item.add)
+                for name, item in inputs.items()
+                if item.files
             ),
+            omitted_filesets=tuple(self._unselected_filesets(paths, ref, options, context)),
+            discover_incdirs=paths.header_directories,
+            omission_guard=partial(
+                self.manifest.skipped_omission_roots, paths, self.configuration.filesets
+            )
+            if any(f.blackbox for f in self.manifest.filesets.values())
+            else None,
         )
 
     def _inputs(
@@ -174,3 +163,22 @@ class ComponentSources:
                 yield OmittedFileset(
                     ref, name, partial(unselected_inputs, paths, definition, cases)
                 )
+
+
+def _packaged_sources(
+    ref: Ref,
+    files: Mapping[str, Path],
+) -> tuple[Path, SourcesManifest, tuple[Path, ...]]:
+    if manifest := files.get(PACKAGED_SOURCES_MANIFEST):
+        root = manifest.parent.resolve()
+        return root, SourcesManifest.load(root, manifest_path=manifest), ()
+    models = tuple(
+        path.resolve()
+        for name, path in files.items()
+        if name.startswith("rtl/") and path.suffix.lower() in HDL_SUFFIXES
+    )
+    if not models:
+        raise InvalidPackage(f"RTL component {ref} has no models under rtl/")
+    if missing := next((path for path in models if not path.is_file()), None):
+        raise InvalidPackage(f"Missing RTL model {missing} for {ref}")
+    return models[0].parent, SourcesManifest(), models

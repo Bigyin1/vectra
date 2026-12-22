@@ -11,7 +11,7 @@ from vectra_rtl.recipes import RtlModelsRecipe
 
 from vectra.api.errors import InvalidPackage
 
-from . import CellLibrary, MemoryModel
+from . import LIBRARY, MEMORY
 
 
 class PhysicalView(str, Enum):
@@ -69,11 +69,13 @@ class PhysicalComponentRecipe(RtlModelsRecipe):
 class TechnologyLibraryRecipe(PhysicalComponentRecipe):
     """Publish technology models and their physical views as one component."""
 
-    result = (CellLibrary, PhysicalLayout, TimingModels, RtlSources)
+    tags = (LIBRARY,)
+    result = (PhysicalLayout, TimingModels, RtlSources)
 
 
 class CompiledMemoryRecipe(PhysicalComponentRecipe):
     """Publish one compiled memory configuration with a fixed RTL top."""
 
-    result = (MemoryModel, PhysicalLayout, TimingModels, RtlSources)
+    tags = (MEMORY,)
+    result = (PhysicalLayout, TimingModels, RtlSources)
     fixed_top = True

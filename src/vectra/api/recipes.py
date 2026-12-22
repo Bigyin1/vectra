@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from .._internal.conan.types import InputScope
 from .._internal.packages.graph import Graph
-from .._internal.packages.metadata import InterfaceData
+from .._internal.packages.metadata import InterfaceData, package_tags
 from .._internal.publication import PackageInput
 from .._internal.publication.hooks import ConanHooks
 from .errors import InvalidPackage
@@ -50,9 +50,7 @@ class Input:
         if self.scope not in ("runtime", "build", "dev"):
             raise InvalidPackage(f"Unknown input scope {self.scope!r} for {self.ref}")
         if not isinstance(self.result, type) or not issubclass(self.result, Package):
-            raise InvalidPackage(
-                f"{self.ref} requires a Package subclass as result or a tuple of interfaces"
-            )
+            raise InvalidPackage(f"{self.ref} requires a Package subclass as result")
 
 
 class PackageRecipe(ConanHooks):
@@ -68,9 +66,11 @@ class PackageRecipe(ConanHooks):
     artifact_roles: ClassVar[Mapping[str, str]] = {}
     payload: ClassVar[JSON] = None
     track_sources: ClassVar[bool] = False
+    tags: ClassVar[tuple[str, ...]] = ()
 
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
+        cls.tags = package_tags(cls.tags)
         cls._check_contract()
         cls.validate_result_type()
         if removed := {"upstream", "dev_requires"} & vars(cls).keys():
@@ -119,6 +119,10 @@ class PackageRecipe(ConanHooks):
             raise InvalidPackage(
                 f"{cls.__name__} requires a Package subclass as result or a tuple of interfaces"
             )
+        if isinstance(cls.result, type) and (
+            missing := set(cls.result.requires_tags).difference(cls.tags)
+        ):
+            raise InvalidPackage(f"{cls.__name__} must declare package tags {sorted(missing)}")
         cls._layout = _ResultLayout(cls.result)
         if not isinstance(cls.context_type, type) or not issubclass(cls.context_type, Context):
             raise InvalidPackage(f"{cls.__name__} requires a Context subclass as context_type")
@@ -198,6 +202,7 @@ class PackageRecipe(ConanHooks):
             self.package_ref,
             payload,
             source=Path(self.recipe_folder) if sources else None,
+            tags=self.tags,
             interfaces=self._interface_data(files, payload, aliases),
             files=files,
             external_names=external,

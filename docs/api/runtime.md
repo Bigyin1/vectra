@@ -32,6 +32,15 @@ that same object. It exposes `ref`, `options` (resolved Conan options),
 `dev` and, for working recipes, `recipe_dir`. The recipe selects a context
 subclass through `context_type`.
 
+`ctx.package` describes the selected root. In a working project it exposes the
+declared files and metadata available before running the transformation.
+For a release it reads the selected package lazily. `ctx.working` identifies
+the local project. Use `ctx.for_package(design)` to scope a tool to a selected
+package and its runtime dependencies. Both contexts share the Conan resolution
+and downloaded files. Use `ctx.interface_type(package, interface_id)` to
+look up the selected reader, including declarations on working tuples.
+See [selective downloads](catalog.md#graph-access-for-extensions).
+
 Use `ctx.dependencies` for runtime inputs, `ctx.build_inputs` for build inputs
 and `ctx.dev_inputs` for enabled development inputs. Each group supports the queries below.
 Iteration yields direct package names in the selected group. Indexing,
@@ -172,7 +181,7 @@ def library_result(lib_path, lef_path):
 
 
 class PhysicalData(Package):
-    requires = (Timing, Layout)
+    requires_interfaces = (Timing, Layout)
 ```
 
 The recipe publishes two entries under `vectra.interfaces` in
@@ -196,7 +205,7 @@ Use the same keys in `artifact_roles` for declared files. Metadata in a
 multi-interface recipe's `payload` uses interface IDs as keys. Inside the
 published interface the role stays `report`.
 
-A reader's `requires` lists the interfaces needed on one package. Subclasses
+A reader's `requires_interfaces` lists the interfaces needed on one package. Subclasses
 add requirements to those inherited from their bases. Each ID must occur
 once. A recipe's Conan `requires` lists dependencies on other packages.
 
@@ -246,6 +255,26 @@ recipe and use `package.interface(T)` for access. Use interface IDs for
 metadata and for qualifying repeated artifact roles. Existing releases
 retain their published per-interface data.
 
+## Package tags
+
+Tags classify a package independently of its data formats. A recipe publishes
+a tuple of non-empty, case-sensitive strings in `tags`. A reader can require
+any subset. Subclasses inherit all tag and interface requirements.
+
+```python
+class Memory(PhysicalData):
+    requires_tags = ("compiled-memory",)
+
+
+memories = ctx.build_inputs.all(Memory)
+```
+
+`package.tags` is a frozen set available from metadata. `has_interface(Memory)`
+checks IDs only. Binding a reader with `interface(Memory)` checks its tags and
+format versions. Typed inputs and dependency queries use the same requirements.
+A tag belongs to the published package. An `Input.group` belongs to the edge
+declared by one consumer.
+
 ## Select inputs before downloading files
 
 ```python
@@ -289,7 +318,7 @@ can use `from vectra_rtl import rtl` and call
 Override `validate_inputs()` to reject incompatible input combinations.
 Use `self.require_pinned_inputs(PnRResult, PhysicalLibrary)`
 to require direct build inputs for all inherited pins of those formats.
-The check uses the interface IDs recorded in each pin. A transitive package or a
+The check uses both interface IDs and tags recorded in each pin. A transitive package or a
 development input alone cannot satisfy it. The error lists all missing
 packages and the stages that supplied their pins. Other formats can
 pass through this stage without being declared again.

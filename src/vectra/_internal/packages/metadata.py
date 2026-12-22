@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from pydantic import BaseModel, ConfigDict, JsonValue
+from pydantic import BaseModel, ConfigDict, JsonValue, field_validator
 
 from ...api.errors import InvalidPackage
 from .references import Ref
@@ -26,6 +26,15 @@ class InterfaceData(BaseModel):
     metadata_schema: Mapping[str, JsonValue] = {}
 
 
+def package_tags(values: tuple[str, ...]) -> tuple[str, ...]:
+    """Canonical representation for both declarations and persisted snapshots."""
+    if not isinstance(values, tuple) or any(
+        not isinstance(tag, str) or not tag or tag.strip() != tag for tag in values
+    ):
+        raise InvalidPackage(f"Expected a tuple of non-empty package tags, got {values!r}")
+    return tuple(sorted(set(values)))
+
+
 class PackageMetadata(BaseModel):
     """The portable vectra section of conandata.yml, without local checkout paths."""
 
@@ -34,6 +43,9 @@ class PackageMetadata(BaseModel):
     files: tuple[str, ...] = ()
     external_files: Mapping[str, Path] = {}
     interfaces: Mapping[str, InterfaceData] = {}
+    tags: tuple[str, ...] = ()
+
+    _normalize_tags = field_validator("tags")(package_tags)
 
     def export(self) -> dict[str, JSON]:
         """Omit empty envelope fields. Nested schemas and the payload keep their defaults."""

@@ -30,6 +30,7 @@ class Record:
     _: KW_ONLY
     file_names: tuple[str, ...] = ()
     has_source: bool = False
+    tags: frozenset[str] = frozenset()
     interfaces: Mapping[str, InterfaceData] = field(default_factory=frozendict)
     is_editable: bool = field(default=False, compare=False)
     source: Path | None = field(default=None, compare=False)
@@ -61,8 +62,10 @@ class Record:
             payload=json.loads(json.dumps(self.payload, allow_nan=False)),
             files=self.file_names,
             interfaces=self.interfaces,
+            tags=tuple(self.tags),
         )
         data.validate_for(self.ref)
+        object.__setattr__(self, "tags", frozenset(data.tags))
         object.__setattr__(self, "payload", deepfreeze(data.payload))
         object.__setattr__(self, "file_names", tuple(sorted((*data.files, *data.external_files))))
         interfaces = {
@@ -109,6 +112,8 @@ class Record:
             "file_names": self.file_names,
             "has_source": self.has_source,
         }
+        if self.tags:
+            result["tags"] = tuple(sorted(self.tags))
         if self.interfaces:
             result["interfaces"] = {
                 key: json.loads(json.dumps(dict(value))) for key, value in self.interfaces.items()

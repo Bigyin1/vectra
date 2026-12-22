@@ -28,6 +28,7 @@ class PackageInput:
     files: dict[str, Path] = field(default_factory=dict)
     external_names: frozenset[str] = frozenset()
     interfaces: dict[str, InterfaceData] = field(default_factory=dict)
+    tags: tuple[str, ...] = ()
 
     def map_artifacts(self, *, generated: bool) -> None:
         """Resolve role names once and share files across interface descriptors."""
@@ -58,6 +59,7 @@ class PackageInput:
             files=tuple(sorted(self.files.keys() - self.external_names)),
             external_files={name: self.files[name] for name in self.external_names},
             interfaces=self.interfaces,
+            tags=self.tags,
         )
         metadata.validate_for(self.ref)
         return metadata.export()

@@ -9,15 +9,13 @@ from vectra_rtl.context import RtlContext
 from vectra_rtl.recipes import RtlRecipe as BaseRtlRecipe
 
 from vectra import get_logger
-from vectra.api.catalog import Graph
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import Input
 from vectra.api.records import Ref
-from vectra.api.runtime import Interface
 
 from ..inputs import Macro, RtlInput, rtl_inputs
 from ..rtl.packages import PhysicalModel
-from ..rtl.policy import HardMacroRtl
+from ..rtl.policy import HARD_MACRO
 
 
 @dataclass(frozen=True)
@@ -33,8 +31,10 @@ class MacroContext(RtlContext):
     def validate_inputs(self) -> None:
         for macro in self.declarations:
             rtl, layout = Ref(macro.rtl), Ref(macro.pnr)
-            graph = Graph.from_context(self)
-            if graph.info(rtl).is_editable or graph.info(layout).is_editable:
+            if (
+                self.for_package(rtl).package.is_editable
+                or self.for_package(layout).package.is_editable
+            ):
                 get_logger(__name__).warning(
                     "Cannot verify the build history of %s against %s with editable inputs",
                     layout,
@@ -58,7 +58,7 @@ class MacroContext(RtlContext):
 
 
 class RtlRecipe(BaseRtlRecipe):
-    result: ClassVar[tuple[type[Interface], ...]] = (RtlSources, HardMacroRtl)
+    tags = (HARD_MACRO,)
     fixed_top = True
     context_type = MacroContext
     inputs: ClassVar[tuple[RtlInput, ...]] = ()

@@ -28,7 +28,7 @@ remote name to select a registry. See [Conan profiles](../cli.md#selecting-conan
 | --- | --- |
 | `read_recipe(path="conanfile.py")` | Loads a local `PackageRecipe` through Conan. Pass the file path. |
 | `prepare(recipe, *, expected=None, dev=False, **options)` | Returns an [Execution](runtime.md#execution) for a working recipe. Access tool inputs through `execution.context`. |
-| `context(ref)` | Resolves a published `Ref` and returns its [input context](runtime.md#context). |
+| `context(ref, *, lockfile=None)` | Resolves a published `Ref` or typed `Package` and returns its [input context](runtime.md#context). |
 | `resolve(project, *, lockfile=None)` | Returns a reusable `Graph`. A working recipe uses its own lockfile. A reference or a typed package accepts a consumer lockfile. A typed package selects the root reader. |
 | `info(ref)` | Returns a metadata-only `Record`. A version-only reference selects the latest available revision. |
 | `get(ref)` | Fetches package files. Accepts a `Ref`, a recipe reference string or a full binary reference string. |
@@ -36,31 +36,25 @@ remote name to select a registry. See [Conan profiles](../cli.md#selecting-conan
 
 ## Graph access for extensions
 
-Use [context queries](runtime.md#query-a-group-and-its-graph) to inspect
-selected edges and package options. Extensions that need Conan records,
-recipe directories or explicit checkout control can also reuse the underlying graph.
+Use the [context](runtime.md#context) to select packages before accessing files.
+The following example downloads only selected archives without Git checkouts.
 
 ```python
-from vectra.api.catalog import Graph
-
-graph = Graph.from_context(ctx)
+design = ctx.build_inputs["design"]
+subtree = ctx.for_package(design)
+graph = subtree.dependencies.graph(metadata_only=True)
+selected = [p for p in graph.topological() if p.has_output("model")]
+subtree.materialize(selected, sources=())
+models = [p.file("model") for p in selected]
 ```
 
-The first access resolves the graph if necessary. Later calls share the same
-graph, selected revisions and downloaded files.
-
-`graph.dependencies()` lists all direct inputs. Pass `scope="runtime"`,
-`"build"` or `"dev"` to select one group in declaration order for typed
-recipes. Published packages expose only runtime dependencies.
-
-`graph.reader(ref)` returns the selected Python class or generic `Package`.
-Call `graph.walk(roots, select=..., stop_at=...)` with root references to read
-metadata in dependency order, including the roots. These low-level predicates
-receive `Record` objects. For typed package predicates, use
-[context queries](runtime.md#select-inputs-before-downloading-files).
-`graph.for_package(package)` scopes queries to the package and its runtime
-dependencies, keeping the reader selected by the caller. Passing a `Ref`
-uses the graph's reader for that reference.
+`materialize(packages)` uses each bound reader's Git source declaration.
+Pass a subset of the selected packages in `sources` to request specific
+checkouts. Bound interfaces share the loaded files. A second query on the
+same context reuses downloaded data. `source_directory(package)` locates
+the recipe inside a materialized checkout, including a nested recipe.
+`source_variables(package, interface, directory)` calls the local recipe hook
+or the consumer's hook for a published format.
 
 Conan resolves recipes for the whole graph to enforce versions. During
 installation Vectra requests binaries for selected inputs and keeps

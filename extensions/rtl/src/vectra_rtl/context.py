@@ -39,7 +39,7 @@ class RtlContext(Context):
 
 def dependency_sources(
     context: Context,
-    rtl: Package,
+    rtl: Package | None,
     *,
     target: str | None,
     resolver: RtlResolver = DEFAULT_RESOLVER,

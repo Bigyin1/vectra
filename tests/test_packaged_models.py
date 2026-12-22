@@ -34,7 +34,7 @@ class TechnologyData(Interface):
 
 
 class Technology(Package):
-    requires = (
+    requires_interfaces = (
         TechnologyData,
         RtlSources,
     )
@@ -512,7 +512,7 @@ class ConsumerModels(Interface):
 
 
 class LibraryModels(Package):
-    requires = (ConsumerModels,)
+    requires_interfaces = (ConsumerModels,)
 
 
 @pytest.mark.conan_remote
@@ -598,6 +598,22 @@ class Models(RtlRecipe):
         patch.setattr(CustomModels, "version", "3.0")
         with pytest.raises(InvalidPackage, match=r"CustomModels expects 3\.0"):
             models.sources(catalog)
+
+
+@pytest.mark.conan_remote
+def test_working_tuple_respects_its_own_rtl_version(catalog: Catalog, tmp_path: Path) -> None:
+    recipe = _library_recipe(
+        tmp_path,
+        """    from tests.test_packaged_models import CustomModels, TechnologyData
+    result = (CustomModels, TechnologyData)
+    artifacts = {"rtl/model.sv": "cell.sv"}
+""",
+    )
+    (tmp_path / "cell.sv").write_text("module cell_model; endmodule")
+    project = locked_recipe(catalog, recipe)
+    ctx = catalog.prepare(project).context
+    assert ctx.interface_type(ctx.package, RtlSources.id) is CustomModels
+    assert source_list(catalog, project).files == (tmp_path / "cell.sv",)
 
 
 @pytest.mark.conan_remote

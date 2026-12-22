@@ -13,6 +13,7 @@ from .errors import InvalidPackage
 from .fields import Artifact, Metadata
 
 if TYPE_CHECKING:
+    from .._internal.packages.history import Pin
     from .._internal.packages.metadata import InterfaceData
     from .records import JSON, Record, Ref
 
@@ -119,7 +120,8 @@ class Package:
 
     _contracts: ClassVar[Mapping[str, type[Interface]]] = {}
     _source_policy: ClassVar[Literal["none", "optional", "required"]] = "none"
-    requires: ClassVar[tuple[type[Interface], ...]] = ()
+    requires_interfaces: ClassVar[tuple[type[Interface], ...]] = ()
+    requires_tags: ClassVar[tuple[str, ...]] = ()
 
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
@@ -127,10 +129,14 @@ class Package:
             raise InvalidPackage("Declare id and version on an Interface")
         if {"required_outputs", "external_outputs"} & vars(cls).keys():
             raise InvalidPackage("Declare files with Artifact() or Artifact(external=True)")
+        if "requires" in vars(cls):
+            raise InvalidPackage("Use requires_interfaces for package readers")
         cls._declare_fields()
 
     @classmethod
     def _declare_fields(cls) -> None:
+        from .._internal.packages.metadata import package_tags
+
         if cls._declarations() or any(
             hasattr(cls, key) for key in ("id", "version", "optional_roles")
         ):
@@ -141,9 +147,12 @@ class Package:
             if issubclass(base, Package)
             for contract in base._contracts.values()
         )
-        cls._contracts = _contracts((*inherited, *vars(cls).get("requires", ())))
-        cls.requires = tuple(cls._contracts.values())
-        if any(reader._source_policy == "required" for reader in cls.requires):
+        cls._contracts = _contracts((*inherited, *vars(cls).get("requires_interfaces", ())))
+        cls.requires_interfaces = tuple(cls._contracts.values())
+        tags = package_tags(vars(cls).get("requires_tags", ()))
+        inherited_tags = (base.requires_tags for base in cls.__bases__ if issubclass(base, Package))
+        cls.requires_tags = tuple(sorted(set(tags).union(*inherited_tags)))
+        if any(reader._source_policy == "required" for reader in cls.requires_interfaces):
             cls._source_policy = "required"
 
     @classmethod
@@ -190,7 +199,18 @@ class Package:
         return None
 
     @classmethod
+    def _matches(cls, record: Record | Pin) -> bool:
+        return cls._ids().issubset(record.interfaces) and set(cls.requires_tags).issubset(
+            record.tags
+        )
+
+    @classmethod
     def _check_input(cls, record: Record) -> None:
+        if missing := set(cls.requires_tags) - record.tags:
+            raise InvalidPackage(
+                f"Missing package tags {sorted(missing)} for {record.ref}, "
+                f"found {sorted(record.tags)}"
+            )
         for reader in cls._contracts.values():
             reader._check_version(record)
         if cls._source_policy == "required" and not record.has_source:
@@ -200,6 +220,11 @@ class Package:
     def interfaces(self) -> Mapping[str, InterfaceData]:
         """Published IDs, including interfaces unknown to this consumer."""
         return self._record.interfaces
+
+    @property
+    def tags(self) -> frozenset[str]:
+        """Classifications published by the producer, independent of edge groups."""
+        return self._record.tags
 
     def has_interface(self, reader: type[Package]) -> bool:
         """Test presence without checking compatibility or loading files."""
@@ -243,6 +268,11 @@ class Package:
     def has_source(self) -> bool:
         """Whether the recipe declares a source checkout."""
         return self._record.has_source
+
+    @property
+    def uses_sources(self) -> bool:
+        """Whether the bound reader declares a Git source field for this package."""
+        return self.has_source and self._source_policy != "none"
 
     def _contents(self) -> Record:
         return self._access.contents()
@@ -355,8 +385,8 @@ class Interface(Package):
     @classmethod
     def _declare_fields(cls) -> None:
         declarations = cls._declarations()
-        if cls.requires:
-            raise InvalidPackage("Declare requires on a Package subclass")
+        if cls.requires_interfaces or cls.requires_tags:
+            raise InvalidPackage("Declare interface requirements on a Package subclass")
         cls._contracts = {"": cls}
         cls._artifacts = {k: v for k, v in declarations.items() if isinstance(v, Artifact)}
         cls._metadata_fields = {k: v for k, v in declarations.items() if isinstance(v, Metadata)}

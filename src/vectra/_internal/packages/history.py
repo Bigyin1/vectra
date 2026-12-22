@@ -8,6 +8,7 @@ from graphlib import TopologicalSorter
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_serializer, field_validator
 
 from ...api.errors import InvalidPackage
+from .metadata import package_tags
 from .references import Ref
 
 
@@ -37,6 +38,9 @@ class PackageIdentity(BaseModel):
 
 class Pin(PackageIdentity):
     interfaces: tuple[str, ...] = ()
+    tags: tuple[str, ...] = ()
+
+    _normalize_tags = field_validator("tags")(package_tags)
 
 
 class BuildInput(PackageIdentity):

@@ -56,18 +56,15 @@ For published model path variables, supply an RTL interface with a
 `RtlResolver` attaches a flow's adapter and traversal choices to one call.
 The built-in reader follows runtime dependencies that provide `vectra.rtl`
 with a Git checkout or packaged models under `rtl/`. A branch without
-a supported format ends there. The root is always a native RTL project.
+a supported format ends there by default. Supply `traverse_unknown(package)`
+to pass the target through selected intermediate nodes without reading their
+files. The root and its dependencies can use any registered provider.
 
 ```python
 from vectra_rtl import RtlResolver
-from vectra_cells import MemoryModel
 
-
-def memory(package):
-    return package.has_interface(MemoryModel)
-
-
-policy = RtlResolver(select=lambda p: not memory(p), stop_at=memory)
+# The flow defines which dependency branches to exclude.
+policy = RtlResolver(select=lambda p: not exclude(p), stop_at=exclude)
 inputs = ctx.sources(target="synth", resolver=policy)
 ```
 
@@ -89,20 +86,40 @@ policy](../../examples/stub-flow/src/vectra_stub_flow/rtl/policy.py).
 
 ### Adapt another format
 
-An `RtlProvider` declares an `interface` class and implements
-`sources(package, *, target, context)`. Return a local `SourceList` with
-only this dependency's files and options. The resolver applies the root's
-target overrides and merges all contributions
-in dependency order. A provider with its own file layout supplies its
-own include paths. The flow explicitly installs each adapter in Python.
+Implement `RtlProvider[T]` for a consumer-owned interface. Each call receives
+a validated instance of `T`. Return one package's local `RtlInputs`. Vectra
+combines them into a `SourceList` in dependency order, preserving File Set
+boundaries for sorting. The native `ManifestProvider` handles `sources.yaml`.
 
 ```python
-from examples.analog.rtl import AnalogModels
-from vectra_rtl import RtlResolver
+from examples.analog import BehavioralModel
+from vectra_rtl import BuildContext, RtlInputs, RtlProvider, RtlResolver
+
+
+class AnalogModels(RtlProvider[BehavioralModel]):
+    interface = BehavioralModel
+
+    def sources(self, model: BehavioralModel, *, target: str, context: BuildContext) -> RtlInputs:
+        return RtlInputs(files=(model.model,))
+
 
 resolver = RtlResolver(providers=(AnalogModels(),))
 inputs = ctx.sources(target="sim", resolver=resolver)
 ```
+
+Override `select_target(model, *, target, context)` to return an
+`RtlSelection` with the local target name, default child target and
+`dependency_targets` overrides. By default the provider forwards the
+requested name. The root controls `single_unit`, `sort_packages` and the
+default for `auto_incdirs`. A provider may set `fixed_top` or return
+suggested tops in `RtlInputs`.
+
+For an external root use `source_list(catalog, recipe, resolver=resolver)`,
+`source_list(catalog, ref, resolver=resolver)` or `rtl.sources(ctx, resolver=resolver)`.
+The reusable Slang command accepts the same resolver. A provider reads
+archives by default and requests Git only for a declared Git field. Override
+`needs_checkout(model)` for finer control. Set `metadata_only = True` when
+the adapter can work without any files.
 
 Declare `analog-pll/1.0` as a runtime dependency with Conan `requires` or
 yield `Input("analog-pll/1.0", BehavioralModel, "runtime")` from the flow's
@@ -112,8 +129,11 @@ Registering it does not add dependencies.
 The [PLL recipe](../../examples/analog/__init__.py) publishes a behavioral
 model and a SPICE netlist. Its [consumer adapter](../../examples/analog/rtl.py)
 reads only the behavioral model. Explicit providers take precedence over
-native RTL reading. Multiple matches or an incompatible version fail
-before fetching the selected archives. The protocol is local to Python.
+native RTL reading. For multiple matches, supply
+`choose(package, candidates, context)` on `RtlResolver` to return one of
+the registered candidates. Unresolved ambiguity and incompatible versions
+fail before downloading archives. The Python distribution version governs
+provider compatibility. Each serialized interface keeps its own ID and version.
 No capability ID or Python implementation travels with the Conan package.
 
 ## Simulation

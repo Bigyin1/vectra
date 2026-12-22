@@ -4,26 +4,22 @@ from vectra_rtl import RtlSources
 
 from vectra.api.runtime import Package
 
-from . import CellLibrary, MemoryModel, PhysicalLibrary, PhysicalMemory
+from . import LIBRARY, MEMORY, PhysicalLibrary, PhysicalMemory
 
 
 class LibraryRtl(Package):
-    requires = (
-        RtlSources,
-        CellLibrary,
-    )
+    requires_interfaces = (RtlSources,)
+    requires_tags = (LIBRARY,)
 
 
 class MemoryRtl(Package):
-    requires = (
-        RtlSources,
-        MemoryModel,
-    )
+    requires_interfaces = (RtlSources,)
+    requires_tags = (MEMORY,)
 
 
 class TechnologyLibrary(PhysicalLibrary):
-    requires = (RtlSources,)
+    requires_interfaces = (RtlSources,)
 
 
 class CompiledMemory(PhysicalMemory):
-    requires = (RtlSources,)
+    requires_interfaces = (RtlSources,)

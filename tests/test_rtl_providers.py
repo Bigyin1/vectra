@@ -3,17 +3,18 @@
 from pathlib import Path
 
 import pytest
-from vectra_rtl import BuildContext, RtlResolver, SourceList, source_list
+from vectra_rtl import BuildContext, RtlInputs, RtlResolver, RtlSelection, rtl, source_list
 
 from examples.analog import BehavioralModel, Spice
 from examples.analog.rtl import AnalogModels
 from tests.fixture_git import write_files
 from tests.helpers import locked_recipe, write_rtl_recipe
 from tests.operation_trace import trace_operations
+from tests.sandbox import Sandbox
+from vectra._internal.packages.metadata import InterfaceData
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
-from vectra.api.runtime import Package
 from vectra.testing import LocalServer
 
 
@@ -27,10 +28,10 @@ class NewAdapter(AnalogModels):
 
 
 class TrackingModels(AnalogModels):
-    def sources(self, package: Package, *, target: str, context: BuildContext) -> SourceList:
+    def sources(self, model: BehavioralModel, *, target: str, context: BuildContext) -> RtlInputs:
         assert target == "behavioral"
         assert context["mode"] == "fast"
-        return super().sources(package, target=target, context=context)
+        return super().sources(model, target=target, context=context)
 
 
 @pytest.mark.conan_remote
@@ -89,3 +90,126 @@ targets:
     assert inputs.files_for(release.ref) == inputs.files[:1]
     assert inputs.files[0].read_text() == "module pll; endmodule"
     assert Spice(reader.get(release.ref)).circuit.read_text().startswith(".subckt")
+
+
+class RoutingModels(TrackingModels):
+    def select_target(
+        self, model: BehavioralModel, *, target: str, context: BuildContext
+    ) -> RtlSelection:
+        assert target == "sim" and context["mode"] == "fast"
+        assert model.ref.package_name == "analog-pll"
+        return RtlSelection("behavioral", "default", {"helper": "sim"}, fixed_top="pll")
+
+
+class ModelNames(AnalogModels):
+    metadata_only = True
+
+    def sources(self, model: BehavioralModel, *, target: str, context: BuildContext) -> RtlInputs:
+        assert target == "default" and not context
+        assert model.has_output("behavioral-model")
+        return RtlInputs(blackboxes=("pll",))
+
+
+@pytest.mark.conan_remote
+def test_external_project_routes_to_native_child(conan_server: LocalServer, tmp_path: Path) -> None:
+    env = Sandbox(conan_server, tmp_path / "producer")
+    env.publish(
+        env.package(
+            Ref("helper/1.0"),
+            sources={
+                "helper.sv": "module helper; endmodule",
+                "sources.yaml": (
+                    "filesets: {rtl: {add: [helper.sv]}}\ntargets: {sim: {filesets: [rtl]}}"
+                ),
+            },
+        )
+    )
+    project = tmp_path / "vendor"
+    write_files(
+        project,
+        {
+            "conanfile.py": """from examples.analog import PllRecipe
+class Analog(PllRecipe):
+    name = "analog-pll"
+    version = "1.0"
+    requires = ("helper/1.0",)
+""",
+            "pll.sv": "module pll; helper h(); endmodule",
+            "pll.sp": ".subckt pll out\n.ends",
+        },
+    )
+    recipe = locked_recipe(env.catalog, project / "conanfile.py")
+    execution = env.catalog.prepare(recipe)
+    release = execution.publish()
+    reader = env.new_catalog()
+    policy = RtlResolver(
+        providers=(NewAdapter(), RoutingModels()),
+        choose=lambda _package, candidates, context: candidates[
+            1 if context["mode"] == "fast" else 0
+        ],
+    )
+    for root in (recipe, release.ref):
+        inputs = source_list(
+            reader, root, target="sim", context=BuildContext(mode="fast"), resolver=policy
+        )
+        assert [p.name for p in inputs.files] == ["helper.sv", "pll.sv"]
+        assert inputs.tops == ("pll",)
+        assert inputs.target == "behavioral"
+    ctx = execution.context
+    assert ctx.package.interface(BehavioralModel).model == project / "pll.sv"
+    assert rtl.sources(ctx, resolver=RtlResolver(providers=(AnalogModels(),))).files == (
+        project / "pll.sv",
+    )
+    with pytest.raises(InvalidPackage, match="not a candidate"):
+        source_list(
+            reader,
+            release.ref,
+            resolver=RtlResolver(providers=policy.providers, choose=lambda *_args: AnalogModels()),
+        )
+
+
+@pytest.mark.conan_remote
+def test_transparent_package_and_per_provider_downloads(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    env = Sandbox(conan_server, tmp_path / "producer")
+    hybrid = env.package(
+        Ref("vendor/1.0"),
+        sources={"secret.txt": "unused source"},
+        files={"pll.sv": "module pll; endmodule"},
+    )
+    hybrid.interfaces = {
+        BehavioralModel.id: InterfaceData(version="1.0", artifacts={"behavioral-model": "pll.sv"})
+    }
+    leaf = env.publish(hybrid)
+    wrapper = env.publish(
+        env.package(Ref("wrapper/1.0"), files={"other.dat": "unused"}), dependencies=(leaf.ref,)
+    )
+    path = write_rtl_recipe(
+        tmp_path / "project", Ref("chip/1.0"), '    requires = ("wrapper/1.0",)\n'
+    )
+    (path.parent / "sources.yaml").write_text("{}")
+    reader = env.new_catalog()
+    ctx = reader.prepare(locked_recipe(reader, path)).context
+    with trace_operations() as trace:
+        assert not rtl.sources(ctx, resolver=RtlResolver(providers=(AnalogModels(),))).files
+        names = rtl.sources(
+            ctx,
+            resolver=RtlResolver(
+                providers=(ModelNames(),), traverse_unknown=lambda p: p.ref == wrapper.ref
+            ),
+        )
+        assert names.blackboxes == ("pll",)
+        assert trace.package_downloads == trace.source_clones == trace.installs == 0
+    policy = RtlResolver(
+        providers=(AnalogModels(),), traverse_unknown=lambda p: p.ref == wrapper.ref
+    )
+    with trace_operations() as fetch:
+        inputs = rtl.sources(ctx, resolver=policy)
+        assert [p.name for p in inputs.files] == ["pll.sv"]
+        assert inputs.dependencies == (leaf.ref,)
+        assert fetch.downloaded_packages == ("vendor",)
+        assert fetch.source_clones == 0
+    with trace_operations() as repeat:
+        assert rtl.sources(ctx, resolver=policy) == inputs
+        assert not repeat.commands
