@@ -16,19 +16,19 @@ commands and `vectra-rtl[slang]` for optional checks. The [quickstart](../../doc
    `vectra_rtl.context`. The
    [RTL API](../../docs/api/rtl.md) describes source generation and CLI registration.
 2. Republish RTL packages with the updated imports. The default `RtlSources`
-   uses format `1.0`. It records the classification in its `rtl_kind` metadata field
-   and reserves `rtl` for the fixed top. Keep compilation settings in `sources.yaml`. An old Conan recipe importing a removed module can fail
+   uses format `1.0`. Set `fixed_top = True` on a recipe to publish its fixed top.
+   The consuming flow chooses graph filters through `RtlResolver`.
+   Keep compilation settings in `sources.yaml`. An old Conan recipe importing a removed module can fail
    to load before its metadata is available.
 3. Refresh each consumer's `conan.lock` for the new RTL revision and
    rebuild downstream results against it.
 
 Packages that only contribute models can inherit `RtlModelsRecipe` and
-declare a separate package type. The stub technology library uses
-`result = TechnologyLibrary`. Its physical
-views belong to `TechnologyLibrary`. The extension resolves models through
-`source_list(catalog, library.ref)`.
+include `RtlSources` in the tuple of published interfaces. Other file
+formats can use an [RTL provider](../../docs/api/rtl.md#adapt-another-format)
+supplied by the consumer.
 
-The recipe's `result` selects the reader for source resolution. For instance, a technology library
+The consumer's typed Input selects the reader for source resolution. For instance, a technology library
 may declare format `2.1` while ordinary RTL stays at `1.0`. Use the specialized
 reader for that package. Loading it through the generic `1.x` reader fails.
 

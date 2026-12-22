@@ -4,7 +4,7 @@
 
 ## source_list
 
-`vectra_rtl.source_list(catalog, project, top=None, *, target=None, context=BuildContext(), exclude_macros=False, config=None)`
+`vectra_rtl.source_list(catalog, project, top=None, *, target=None, context=BuildContext(), resolver=DEFAULT_RESOLVER, config=None)`
 prepares a `SourceList` for a tool. Pass a working RTL recipe with its
 `conan.lock` or a published `Ref`. The top overrides the suggested tops.
 An omitted target selects `default`. An undeclared standard target falls
@@ -45,7 +45,7 @@ from vectra_rtl import rtl
 
 simulation = rtl.sources(rtl_ctx, target="sim")
 design = synth_ctx.build_inputs["demo-cpu--rtl"]
-inputs = rtl.sources(synth_ctx, root=design, target="synth", exclude_macros=True)
+inputs = rtl.sources(synth_ctx, root=design, target="synth")
 ```
 
 For published model path variables, supply an RTL interface with a
@@ -53,29 +53,68 @@ For published model path variables, supply an RTL interface with a
 
 ## Select RTL dependencies
 
-```python
-from vectra_rtl.filters import has_rtl_inputs, is_macro_package, rtl_kind_of
+`RtlResolver` attaches a flow's adapter and traversal choices to one call.
+The built-in reader follows runtime dependencies that provide `vectra.rtl`
+with a Git checkout or packaged models under `rtl/`. A branch without
+a supported format ends there. The root is always a native RTL project.
 
-rtl = ctx.dependencies.topological(
-    select=has_rtl_inputs,
-    stop_at=lambda package: not has_rtl_inputs(package) or is_macro_package(package),
-    metadata_only=True,
-)
-for package in rtl:
-    print(package.ref, rtl_kind_of(package))
+```python
+from vectra_rtl import RtlResolver
+from vectra_cells import MemoryModel
+
+
+def memory(package):
+    return package.has_interface(MemoryModel)
+
+
+policy = RtlResolver(select=lambda p: not memory(p), stop_at=memory)
+inputs = ctx.sources(target="synth", resolver=policy)
 ```
 
-This lists RTL inputs up to and including macro boundaries. The filters
-read the producer's `rtl_kind` and declared contents. A technology library
-can contribute packaged models without inheriting `RtlSources`.
-`is_macro_package` matches hard macros and compiled memories.
+Both callbacks inspect dependency metadata before Vectra fetches archives.
+Leave file access to providers. The defaults select all supported nodes
+and continue through them. Conan still resolves versions for the full graph.
 
-For compilation use `ctx.sources(target="synth", exclude_macros=True)`.
-It retains the macro references in `SourceList.macros` and skips their files
-and private subtrees. Inputs reached on another RTL path remain available.
-Conan resolves the full runtime graph before file selection. Conflicting
-versions of the same RTL package still fail with `exclude_macros=True`.
-A macro's private PnR selection stays in its own transformation chain.
+| `select(p)` | `stop_at(p)` | Files of p | Visit children |
+|---|---|---|---|
+| True | False | Include | Yes |
+| False | False | Omit | Yes |
+| True | True | Include | No |
+| False | True | Omit | No |
+
+A shared child remains available on other paths. Omitted nodes pass the
+requested target to their children. Supply `blackboxes(package)` to return
+a tuple of module names for an omitted dependency. See the [Stub Flow
+policy](../../examples/stub-flow/src/vectra_stub_flow/rtl/policy.py).
+
+### Adapt another format
+
+An `RtlProvider` declares an `interface` class and implements
+`sources(package, *, target, context)`. Return a local `SourceList` with
+only this dependency's files and options. The resolver applies the root's
+target overrides and merges all contributions
+in dependency order. A provider with its own file layout supplies its
+own include paths. The flow explicitly installs each adapter in Python.
+
+```python
+from examples.analog.rtl import AnalogModels
+from vectra_rtl import RtlResolver
+
+resolver = RtlResolver(providers=(AnalogModels(),))
+inputs = ctx.sources(target="sim", resolver=resolver)
+```
+
+Declare `analog-pll/1.0` as a runtime dependency with Conan `requires` or
+yield `Input("analog-pll/1.0", BehavioralModel, "runtime")` from the flow's
+`resolve_inputs()`. The provider interprets data on an existing edge.
+Registering it does not add dependencies.
+
+The [PLL recipe](../../examples/analog/__init__.py) publishes a behavioral
+model and a SPICE netlist. Its [consumer adapter](../../examples/analog/rtl.py)
+reads only the behavioral model. Explicit providers take precedence over
+native RTL reading. Multiple matches or an incompatible version fail
+before fetching the selected archives. The protocol is local to Python.
+No capability ID or Python implementation travels with the Conan package.
 
 ## Simulation
 
@@ -110,36 +149,27 @@ Use the values in their supplied order.
 | Fields | Use |
 | --- | --- |
 | `files`, `package_files` | Compile the ordered files once. The second tuple identifies files declaring SystemVerilog packages within the list. |
-| `soft_ip_files` | Compilation paths from selected soft IP dependencies in tool order, including transitive dependencies. Excludes the current component and model packages. |
+| `files_for(*refs)` | Compilation files for selected resolved references, in final tool order |
 | `incdirs`, `defines`, `vlibs` | Include directories, preprocessor definitions and Verilog library files or directories |
 | `target`, `tops`, `context` | The selected mode, elaboration roots and flow options |
 | `single_unit` | Shared or separate compilation units |
-| `macros`, `macro_inputs` | With `exclude_macros=True`, references to excluded macro branches and their `MacroInput(kind, package_id)` metadata |
+| `dependencies`, `omitted_dependencies` | Resolved references of included and explicitly omitted nodes. Descendants behind a cut are absent unless reached separately. |
 | `excluded_files`, `blackboxes` | Explicit exclusions and module names or patterns used for validation |
 | `blackbox_files`, `blackbox_vlibs` | Inputs retained for the real tool and skipped during analysis |
 
-For a working RTL component, use the existing `RtlContext` to collect
-only soft IP files up to the macro boundaries.
-
-```python
-inputs = ctx.sources(target="synth", exclude_macros=True)
-files = inputs.soft_ip_files
-```
-
-A downstream stage with a direct RTL input can call
-`vectra_rtl.context.dependency_sources(ctx, rtl, target="synth", exclude_macros=True)`
-and use the same property. The tuple is a subset of `inputs.files`.
-Include directories, defines and Verilog libraries belong to the full input list.
+To obtain all dependency files in final order, call
+`inputs.files_for(*inputs.dependencies)`. Include directories, defines
+and Verilog libraries belong to the full input list.
 
 See [compilation rules](../rtl/compilation.md) and [model handling](../rtl/variants.md).
 
 ## RtlSources
 
-`RtlSources(record)` reads the `vectra.rtl` format. A composite `Package` can include it with `rtl = RtlSources.bind()`. RTL discovery reads its `rtl_kind`. `ref`, `rtl_kind`,
-`files` and `source` describe the supplied record. Optional `metadata` is an
+`RtlSources(record)` reads the `vectra.rtl` format. A local `Package` reader
+can require it alongside other interfaces. `ref`, `files` and `source` describe the supplied record. Optional `metadata` is an
 `RtlMetadata` object whose `top` identifies a fixed logical design top.
 
-- `sources(catalog, module=None, *, target=None, context=BuildContext(), exclude_macros=False, lockfile=None, config=None)`
+- `sources(catalog, module=None, *, target=None, context=BuildContext(), resolver=DEFAULT_RESOLVER, lockfile=None, config=None)`
   prepares this release's source list. Use `lockfile` to apply a consumer's lock.
 
 Read direct dependencies through `ctx.dependencies`. For a published design,
