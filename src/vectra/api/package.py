@@ -121,7 +121,6 @@ class Package:
     _contracts: ClassVar[Mapping[str, type[Interface]]] = {}
     _source_policy: ClassVar[Literal["none", "optional", "required"]] = "none"
     requires_interfaces: ClassVar[tuple[type[Interface], ...]] = ()
-    requires_tags: ClassVar[tuple[str, ...]] = ()
 
     def __init_subclass__(cls) -> None:
         super().__init_subclass__()
@@ -135,8 +134,6 @@ class Package:
 
     @classmethod
     def _declare_fields(cls) -> None:
-        from .._internal.packages.metadata import package_tags
-
         if cls._declarations() or any(
             hasattr(cls, key) for key in ("id", "version", "optional_roles")
         ):
@@ -149,9 +146,6 @@ class Package:
         )
         cls._contracts = _contracts((*inherited, *vars(cls).get("requires_interfaces", ())))
         cls.requires_interfaces = tuple(cls._contracts.values())
-        tags = package_tags(vars(cls).get("requires_tags", ()))
-        inherited_tags = (base.requires_tags for base in cls.__bases__ if issubclass(base, Package))
-        cls.requires_tags = tuple(sorted(set(tags).union(*inherited_tags)))
         if any(reader._source_policy == "required" for reader in cls.requires_interfaces):
             cls._source_policy = "required"
 
@@ -200,17 +194,10 @@ class Package:
 
     @classmethod
     def _matches(cls, record: Record | Pin) -> bool:
-        return cls._ids().issubset(record.interfaces) and set(cls.requires_tags).issubset(
-            record.tags
-        )
+        return cls._ids().issubset(record.interfaces)
 
     @classmethod
     def _check_input(cls, record: Record) -> None:
-        if missing := set(cls.requires_tags) - record.tags:
-            raise InvalidPackage(
-                f"Missing package tags {sorted(missing)} for {record.ref}, "
-                f"found {sorted(record.tags)}"
-            )
         for reader in cls._contracts.values():
             reader._check_version(record)
         if cls._source_policy == "required" and not record.has_source:
@@ -228,7 +215,7 @@ class Package:
 
     def has_interface(self, reader: type[Package]) -> bool:
         """Test presence without checking compatibility or loading files."""
-        return reader._ids().issubset(self.interfaces)
+        return reader._matches(self._record)
 
     def interface(self, reader: type[ContractT]) -> ContractT:
         """Bind a consumer-owned interface to this selection."""
@@ -385,7 +372,7 @@ class Interface(Package):
     @classmethod
     def _declare_fields(cls) -> None:
         declarations = cls._declarations()
-        if cls.requires_interfaces or cls.requires_tags:
+        if cls.requires_interfaces:
             raise InvalidPackage("Declare interface requirements on a Package subclass")
         cls._contracts = {"": cls}
         cls._artifacts = {k: v for k, v in declarations.items() if isinstance(v, Artifact)}

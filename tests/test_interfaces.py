@@ -381,19 +381,9 @@ def test_tuple_result_checks_interfaces_before_publication() -> None:
         type("Nested", (PackageRecipe,), {"result": (Layout, Chip)})
 
 
-class TaggedTiming(Consumer):
-    requires_tags = ("test.timing",)
-
-
-class TaggedMemory(TaggedTiming):
-    requires_tags = ("memory",)
-
-
 @pytest.mark.conan_remote
-def test_tags_filter_every_query_and_validate_typed_inputs(
-    catalog: Catalog, tmp_path: Path
-) -> None:
-    for kind in ("memory", "library"):
+def test_tags_are_optional_metadata_for_consumer_filters(catalog: Catalog, tmp_path: Path) -> None:
+    for kind, tags in (("memory", ("vendor.sram", "custom", "vendor.sram")), ("library", ())):
         folder = tmp_path / kind
         folder.mkdir()
         path = folder / "conanfile.py"
@@ -403,58 +393,57 @@ class Release(PackageRecipe):
     name = "{kind}"
     version = "1.0"
     result = Timing
-    tags = ("test.timing", "{kind}", "{kind}")
+    tags = {tags!r}
     artifacts = {{"shared": "report.txt"}}
     payload = {{"corner": "ss"}}
 """)
         (folder / "report.txt").write_text(kind)
         execution = catalog.prepare(locked_recipe(catalog, path))
-        assert execution.context.package.tags == {kind, "test.timing"}
+        assert execution.context.package.tags == set(tags)
         published = execution.publish()
-        assert published.to_dict()["tags"] == (kind, "test.timing")
+        assert published.to_dict().get("tags", ()) == tuple(sorted(set(tags)))
     path = tmp_path / "conanfile.py"
-    path.write_text("""from vectra.api.recipes import PackageRecipe
-class Consumer(PackageRecipe):
-    name = "consumer"
-    version = "1.0"
-    requires = ("memory/1.0", "library/1.0")
-""")
-    ctx = catalog.prepare(locked_recipe(catalog, path)).context
-    with trace_operations() as trace:
-        deps = ctx.dependencies
-        assert len(deps.all(TaggedTiming)) == 2
-        memory = deps.one(TaggedMemory)
-        assert memory.tags == {"test.timing", "memory"}
-        assert deps["library"].has_interface(TaggedMemory)
-        with pytest.raises(InvalidPackage, match=r"Missing package tags.*memory"):
-            deps["library"].interface(TaggedMemory)
-        assert (
-            deps.all(TaggedMemory)
-            == deps.direct(interface=TaggedMemory)
-            == deps.topological(interface=TaggedMemory)
-            == (memory,)
-        )
-        assert not trace.installs
-        with pytest.raises(InvalidPackage, match="part of the selection"):
-            ctx.materialize((memory,), sources=(deps["library"],))
-    path.write_text("""from tests.test_interfaces import TaggedMemory
+    path.write_text("""from tests.test_interfaces import Consumer
 from vectra.api.recipes import Input, PackageRecipe
-class Consumer(PackageRecipe):
+class Design(PackageRecipe):
     name = "consumer"
     version = "1.0"
     @classmethod
     def resolve_inputs(cls):
-        yield Input("library/1.0", TaggedMemory, "runtime")
+        yield Input("memory/1.0", Consumer, "runtime", group="memories")
+        yield Input("library/1.0", Consumer, "runtime", group="technology")
 """)
-    with pytest.raises(InvalidPackage, match=r"Missing package tags.*memory"):
-        catalog.prepare(locked_recipe(catalog, path))
+    ctx = catalog.prepare(locked_recipe(catalog, path)).context
+
+    def is_memory(package: Package) -> bool:
+        return bool(package.tags & {"compiled-memory", "vendor.sram"})
+
+    with trace_operations() as trace:
+        deps = ctx.dependencies
+        memory, library = deps.all(Consumer)
+        assert memory.tags == {"vendor.sram", "custom"}
+        assert not library.tags
+        assert (
+            deps.direct(interface=Consumer)
+            == deps.topological(interface=Consumer)
+            == (memory, library)
+        )
+        assert deps.group("technology").one(Consumer).ref == library.ref
+        assert deps.group("memories").one(Consumer).ref == memory.ref
+        assert deps.one(Consumer, name="memory") is memory
+        with pytest.raises(InvalidPackage, match="exactly one"):
+            deps.one(Consumer)
+        assert deps.direct(interface=Consumer, select=is_memory) == (memory,)
+        assert deps.topological(interface=Consumer, select=is_memory) == (memory,)
+        assert library.interface(ConsumerTiming).corner == "ss"
+        assert not trace.installs
+        with pytest.raises(InvalidPackage, match="part of the selection"):
+            ctx.materialize((memory,), sources=(library,))
 
 
 def test_invalid_tag_and_legacy_reader_declarations() -> None:
     for tags in ("memory", ("",), (" spaced ",)):
         with pytest.raises(InvalidPackage, match="package tags"):
             type("Invalid", (PackageRecipe,), {"tags": tags})
-    with pytest.raises(InvalidPackage, match="must declare package tags"):
-        type("MissingTag", (PackageRecipe,), {"result": TaggedMemory})
     with pytest.raises(InvalidPackage, match="requires_interfaces"):
         type("Legacy", (Package,), {"requires": (Timing,)})

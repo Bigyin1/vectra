@@ -257,23 +257,33 @@ retain their published per-interface data.
 
 ## Package tags
 
-Tags classify a package independently of its data formats. A recipe publishes
-a tuple of non-empty, case-sensitive strings in `tags`. A reader can require
-any subset. Subclasses inherit all tag and interface requirements.
+A producer can publish optional, case-sensitive strings with `tags = ("vendor.sram",)`.
+Consumers see a frozen set in `package.tags`, empty by default. Tags have no
+effect on interface matching, version checks or inherited pins.
+
+Use a working recipe's input groups when the project knows each dependency's
+purpose. A memory and a technology library can expose the same interfaces
+and both can omit tags.
 
 ```python
-class Memory(PhysicalData):
-    requires_tags = ("compiled-memory",)
-
-
-memories = ctx.build_inputs.all(Memory)
+memories = ctx.build_inputs.group("memories").all(PhysicalData)
+libraries = ctx.build_inputs.group("technology").all(PhysicalData)
 ```
 
-`package.tags` is a frozen set available from metadata. `has_interface(Memory)`
-checks IDs only. Binding a reader with `interface(Memory)` checks its tags and
-format versions. Typed inputs and dependency queries use the same requirements.
-A tag belongs to the published package. An `Input.group` belongs to the edge
-declared by one consumer.
+For a published graph, the flow can supply its own selection rule. This
+example recognizes two producers' labels before any files are downloaded.
+
+```python
+def is_memory(package: Package) -> bool:
+    return bool(package.tags & {"compiled-memory", "vendor.sram"})
+
+
+memories = ctx.dependencies.topological(interface=PhysicalData, select=is_memory)
+```
+
+Only this filter skips unlabelled packages. To include every package that
+provides the requested interfaces, omit `select`. Use `stop_at` separately
+when a match should also stop traversal of its children.
 
 ## Select inputs before downloading files
 
@@ -316,9 +326,9 @@ can use `from vectra_rtl import rtl` and call
 ## Validate inputs
 
 Override `validate_inputs()` to reject incompatible input combinations.
-Use `self.require_pinned_inputs(PnRResult, PhysicalLibrary)`
+Use `self.require_pinned_inputs(PhysicalData)`
 to require direct build inputs for all inherited pins of those formats.
-The check uses both interface IDs and tags recorded in each pin. A transitive package or a
+The check uses the interface IDs recorded in each pin. A transitive package or a
 development input alone cannot satisfy it. The error lists all missing
 packages and the stages that supplied their pins. Other formats can
 pass through this stage without being declared again.

@@ -13,11 +13,12 @@ from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
 from vectra._internal.conan.lockfile import create_lockfile
 from vectra._internal.packages.history import History, Pin
+from vectra._internal.packages.metadata import InterfaceData
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import Conflict, InvalidPackage
 from vectra.api.records import Ref
-from vectra.api.runtime import Package
+from vectra.api.runtime import Interface, Package
 from vectra.api.workspace import Workspace
 from vectra.testing import LocalServer
 from vectra.tools.cli import add_tree_command
@@ -412,16 +413,19 @@ def test_tree_marks_incomplete_history(catalog: Catalog, tmp_path: Path) -> None
     assert "[declared here]" not in tree
 
 
-def test_inherited_pin_retains_classification(conan_server: LocalServer, tmp_path: Path) -> None:
-    class Library(Package):
-        requires_tags = ("library",)
+def test_inherited_pin_uses_interfaces_only(conan_server: LocalServer, tmp_path: Path) -> None:
+    class Timing(Interface):
+        id = "test.timing"
+        version = "1.0"
 
-    class Memory(Package):
-        requires_tags = ("memory",)
+    class Layout(Interface):
+        id = "test.layout"
+        version = "1.0"
 
     env = Sandbox(conan_server, tmp_path / "registry")
     cells = env.package(Ref("cells/1.0"))
-    cells.tags = ("memory",)
+    cells.tags = ("vendor.sram",)
+    cells.interfaces = {Timing.id: InterfaceData(version="1.0")}
     env.publish(cells)
     rtl = _recipe(tmp_path, "design", '"cells/1.0", Package, "dev", pin=True')
     env.catalog.prepare(locked_recipe(env.catalog, rtl)).publish()
@@ -429,7 +433,7 @@ def test_inherited_pin_retains_classification(conan_server: LocalServer, tmp_pat
     reader = env.new_catalog()
     with trace_operations() as trace:
         ctx = reader.prepare(locked_recipe(reader, synth)).context
-        ctx.require_pinned_inputs(Library)
+        ctx.require_pinned_inputs(Layout)
         with pytest.raises(InvalidPackage, match=r"cells/1\.0"):
-            ctx.require_pinned_inputs(Memory)
+            ctx.require_pinned_inputs(Timing)
         assert trace.package_downloads == 0

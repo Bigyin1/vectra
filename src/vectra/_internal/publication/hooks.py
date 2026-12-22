@@ -103,7 +103,6 @@ class ConanHooks(BinaryRecipe):
                 ref=Ref(package.ref.repr_notime()),
                 package_id=package.pref.package_id,
                 interfaces=tuple(sorted(metadata.get("interfaces", {}))),
-                tags=metadata.get("tags", ()),
             )
             if name in selected or pin != pins[name].pin:
                 local = SelectedPin(pin, {".": PinStep(declared=True)})

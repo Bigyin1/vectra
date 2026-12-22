@@ -4,13 +4,12 @@ from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 
-from vectra_cells import PhysicalLibrary, PhysicalMemory
 from vectra_dft import DftRtl, ScanTcl, scan_tcl
 from vectra_physical import (
     ATPG_SIMULATION_DATA,
     Netlist,
+    PhysicalData,
     PhysicalLayout,
-    PnRResult,
     RoutedDesign,
     TimingModels,
 )
@@ -39,7 +38,7 @@ class SynthesisContext(StubContext):
 
     def validate_inputs(self) -> None:
         self.require_own_stage(self.design)
-        self.require_pinned_inputs(PnRResult, PhysicalLibrary, PhysicalMemory)
+        self.require_pinned_inputs(PhysicalData)
 
     def input_metadata(self) -> dict[str, JSON]:
         return macro_summary(self.physical, self.physical.liberty, self.physical.lef)
@@ -81,7 +80,7 @@ class PnRContext(StubContext):
         self.require_own_stage(netlist)
         if scan:
             self.require_own_stage(scan)
-        self.require_pinned_inputs(PnRResult, PhysicalLibrary, PhysicalMemory)
+        self.require_pinned_inputs(PhysicalData)
 
     def input_metadata(self) -> dict[str, JSON]:
         return macro_summary(

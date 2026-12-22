@@ -8,8 +8,6 @@ from typing import ClassVar, Literal
 
 import vectra_dft as dft
 import vectra_physical as physical
-from vectra_cells import PhysicalLibrary, PhysicalMemory
-from vectra_cells.rtl import LibraryRtl, MemoryRtl
 from vectra_rtl import RtlSources
 
 from vectra.api.errors import InvalidPackage
@@ -151,24 +149,23 @@ class MacroPnR(_Reference):
         super().__init__(str(ref))
 
 
-class Memory(_Reference):
-    group = "memories"
-    reader = PhysicalMemory
-    rtl_reader = MemoryRtl
+class _Cell(_Reference):
+    reader = physical.PhysicalData
+    rtl_reader = RtlSources
     rtl_scope = "runtime"
     pinned = True
+
+
+class Memory(_Cell):
+    group = "memories"
 
 
 class PrivateMemory(Memory):
     pinned = False
 
 
-class TechLib(_Reference):
+class TechLib(_Cell):
     group = "technology"
-    reader = PhysicalLibrary
-    rtl_reader = LibraryRtl
-    rtl_scope = "runtime"
-    pinned = True
 
 
 class PrivateTechLib(TechLib):

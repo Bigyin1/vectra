@@ -27,7 +27,7 @@ The recipe author chooses the inputs. The flow author supplies the result
 formats, context and optional transformation. `Result` holds prepared
 outputs during a run. Consumers access published data through `Package`
 objects. Each `Interface` defines one versioned data format. A `Package` subclass
-lists the formats its consumer needs with `requires_interfaces` and optional classifications with `requires_tags`.
+lists the formats its consumer needs with `requires_interfaces`.
 For example, Stub Flow's `PhysicalData` requests both timing and layout from
 the same package. The RTL classes come from the optional extension.
 

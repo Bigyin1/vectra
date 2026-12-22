@@ -42,7 +42,10 @@ DFT insertion and physical lint. Simulation includes their models.
 Stub Flow owns this filter. The RTL extension runs the callbacks supplied by
 the flow. The macro recipe sets `tags = ("hard-macro",)` and `fixed_top = True`.
 These settings classify the release and fix its exported top independently.
-Republish releases using old markers and refresh consumer locks before filtering.
+The physical filter treats packages with unknown or absent tags as ordinary
+RTL. Extend the flow predicate to recognize other vendors' labels. Direct
+build inputs use the groups declared by `Memory` and `TechLib` regardless
+of package tags.
 Preparing a recipe with a PnR package in
 `Rtl(...)` raises `InvalidPackage` because the expected result is `RtlSources`.
 
@@ -142,8 +145,8 @@ stages have that prefix, as in `cpu--rtl` and `cpu--synth`. Two standalone
 names are also accepted, with no automatic pin inheritance. A `Macro`
 pair with two explicit prefixes must agree on the prefix.
 
-Synthesis and PnR require every inherited layout, memory and technology
-library pin as a direct build input. Intermediate stages such as DFT
+Synthesis and PnR require every inherited pin providing both timing and layout
+as a direct build input. This includes PnR, memory and technology packages. Intermediate stages such as DFT
 insertion can forward those pins without reading the packages. The CPU's
 own internal pins stay private.
 

@@ -5,8 +5,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import ClassVar
 
-from vectra_cells import PhysicalLibrary, PhysicalMemory
-from vectra_physical import PhysicalFiles, PhysicalInputs, PnRResult
+from vectra_physical import PhysicalData, PhysicalFiles, PhysicalInputs, PnRResult
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import Input, PackageRecipe
@@ -36,9 +35,9 @@ class StubContext(Context):
         return PhysicalInputs(
             macros=(
                 *inputs.group("macros").all(PnRResult),
-                *inputs.group("memories").all(PhysicalMemory),
+                *inputs.group("memories").all(PhysicalData),
             ),
-            libraries=inputs.group("technology").all(PhysicalLibrary),
+            libraries=inputs.group("technology").all(PhysicalData),
         )
 
     @property

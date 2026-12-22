@@ -20,7 +20,6 @@ from requests import PreparedRequest, Response, Session
 from rich.text import Text
 from typer import Typer
 from typer.testing import CliRunner
-from vectra_cells.rtl import TechnologyLibrary
 from vectra_rtl import RtlMetadata, RtlResolver, RtlSources, source_list
 from vectra_rtl.filters import has_rtl_inputs
 from vectra_stub_flow.rtl.policy import HARD_MACRO, PHYSICAL_RTL, is_physical_block
@@ -1318,7 +1317,8 @@ class Recipe(TechnologyLibraryRecipe):
         "custom-library.lef",
         "custom-library.gds",
     }
-    library = TechnologyLibrary(record)
+    library = physical.PhysicalData(record)
+    assert library.has_interface(RtlSources)
     if shared_storage:
         assert source_list(reader, library.ref, "cells", target="synth").files == (
             gds.parent / "cells.sv",
@@ -2005,7 +2005,7 @@ def test_dft_design_is_independent_of_model_inputs(
     design = env.publish(env.package(Ref("cpu--rtl/1.0"), sources={"sources.yaml": "{}"}))
     for name in ("library", "memory"):
         item = env.package(Ref(f"{name}/1.0"), files={"view.lef": name})
-        item.tags = ("compiled-memory" if name == "memory" else "technology-library",)
+        item.tags = ("vendor.sram",) if name == "memory" else ()
         item.interfaces = {
             "vectra.physical.layout": InterfaceData(version="1.0", artifacts={"lef": "view.lef"}),
             "vectra.timing": InterfaceData(version="1.0"),

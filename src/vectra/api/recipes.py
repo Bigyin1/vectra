@@ -119,10 +119,6 @@ class PackageRecipe(ConanHooks):
             raise InvalidPackage(
                 f"{cls.__name__} requires a Package subclass as result or a tuple of interfaces"
             )
-        if isinstance(cls.result, type) and (
-            missing := set(cls.result.requires_tags).difference(cls.tags)
-        ):
-            raise InvalidPackage(f"{cls.__name__} must declare package tags {sorted(missing)}")
         cls._layout = _ResultLayout(cls.result)
         if not isinstance(cls.context_type, type) or not issubclass(cls.context_type, Context):
             raise InvalidPackage(f"{cls.__name__} requires a Context subclass as context_type")

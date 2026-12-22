@@ -192,10 +192,11 @@ can require it alongside other interfaces. `ref`, `files` and `source` describe 
 - `sources(catalog, module=None, *, target=None, context=BuildContext(), resolver=DEFAULT_RESOLVER, lockfile=None, config=None)`
   prepares this release's source list. Use `lockfile` to apply a consumer's lock.
 
-Read direct dependencies through `ctx.dependencies`. For a published design,
-`catalog.context(design.ref).dependencies.one(LibraryRtl)` selects the
-technology library by its published RTL and library interfaces. Import
-`LibraryRtl` from `vectra_cells.rtl`.
+With a working recipe, `ctx.dependencies.group("technology").one(RtlSources)`
+selects the RTL of a direct input declared in the technology group.
+For a published design, use a known name such as
+`catalog.context(design.ref).dependencies.one(RtlSources, name="techlib")`
+or supply a [selection rule](runtime.md#package-tags).
 
 ## sort_packages
 

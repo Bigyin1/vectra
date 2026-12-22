@@ -10,12 +10,6 @@ HARD_MACRO = "hard-macro"
 
 
 def is_physical_block(package: Package) -> bool:
-    if {
-        "stub.hard-macro",
-        "vectra.cells.memory",
-        "vectra.cells.library",
-    } & package.interfaces.keys():
-        raise InvalidPackage(f"Republish {package.ref} with package tags and refresh the lockfile")
     return not package.tags.isdisjoint((HARD_MACRO, MEMORY))
 
 
