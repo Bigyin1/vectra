@@ -45,12 +45,14 @@ For recipes with declared files and no transformation use `execution.publish()`.
 
 Run `lock` next to each recipe before publishing it. Publish dependencies
 before consumers. Conan resolves the graph from the lock. Vectra exports
-the runtime requirements and records build input revisions and package IDs.
+runtime requirements and private build requirements. Both contribute to the
+package ID. The [binary history](api/recipes.md#binary-build-history) records
+the build inputs of the selected configuration.
 Use [shared constraints](api/recipes.md#shared-constraints) for inputs
 that must agree across stages. Use `pin=True` on the input to fix its
 identity. A direct `build` input with `inherit_pins=True`
 carries those pins forward. Vectra checks exact revisions and package IDs
-during Conan resolution. For relationships such as the ancestry of a netlist, use
+after Conan resolves the graph. For relationships such as the ancestry of a netlist, use
 [validate_inputs](api/runtime.md#validate-inputs) to reject an invalid combination
 before invoking a tool.
 

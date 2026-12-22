@@ -486,6 +486,7 @@ class Resource(PackageRecipe):
     name = "{name}"
     version = "{version}"
     payload = {generation}
+    tags = ("generation-{generation}",)
 
     @classmethod
     def resolve_inputs(cls):
@@ -596,7 +597,7 @@ class Recipe(PackageRecipe):
         assert consumer.built_from(release.ref, tools.ref)
         with pytest.raises(InvalidPackage, match="exact revision"):
             consumer.built_from(release.ref, tools.ref.without_revision())
-        assert trace.recipe_downloads == 2
+        assert trace.recipe_downloads == 3
         assert trace.installs == trace.package_downloads == 0
 
 
@@ -631,8 +632,7 @@ class Design(PackageRecipe):
 """)
     design = catalog.prepare(locked_recipe(catalog, path)).publish()
     outside = catalog.context(design.ref)
-    with pytest.raises(InvalidPackage, match="package ID"):
-        outside.built_from(design.ref, Package(catalog.info(seven.ref)))
+    assert outside.built_from(design.ref, Package(catalog.info(seven.ref)))
     assert outside.built_from(design.ref, seven.ref)
     for direct in (True, False):
         assert outside.built_from(design.ref, seven, direct=direct)

@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from vectra_rtl import BuildContext, RtlInputs, RtlProvider, RtlResolver
 
 from vectra.api.errors import InvalidPackage
-from vectra.api.recipes import PackageRecipe, Transformation
+from vectra.api.recipes import Input, PackageRecipe, Transformation
 from vectra.api.runtime import Artifact, Context, Interface, Metadata, Result
 
 
@@ -20,6 +20,21 @@ class GeneratedRtl(Interface):
     version = "1.0"
     rtl = Artifact("rtl/fabric.sv")
     top = Metadata(str)
+
+
+def fabric(
+    ref: str,
+    *,
+    variant: Literal["small", "large"] | None = None,
+    config_clk: bool | None = None,
+) -> Input:
+    """Select the generated RTL of a particular FPGA configuration."""
+    options: dict[str, str | bool] = {}
+    if variant is not None:
+        options["variant"] = variant
+    if config_clk is not None:
+        options["config_clk"] = config_clk
+    return Input(ref, GeneratedRtl, "build", pin=True, options=options)
 
 
 class FabricProvider(RtlProvider[GeneratedRtl]):

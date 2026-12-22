@@ -30,7 +30,7 @@ remote name to select a registry. See [Conan profiles](../cli.md#selecting-conan
 | `prepare(recipe, *, expected=None, dev=False, parameters=None, **options)` | Returns an [Execution](runtime.md#execution) for a working recipe. Pass [per-run settings](runtime.md#tool-parameters) in `parameters`. Access tool inputs through `execution.context`. |
 | `context(ref, *, lockfile=None)` | Resolves a published `Ref` or typed `Package` and returns its [input context](runtime.md#context). |
 | `resolve(project, *, lockfile=None)` | Returns a reusable `Graph`. A working recipe uses its own lockfile. A reference or a typed package accepts a consumer lockfile. A typed package selects the root reader. |
-| `info(ref)` | Returns a metadata-only `Record`. A version-only reference selects the latest available revision. |
+| `info(ref)` | Selects a binary with the current profile and returns a metadata-only `Record` including its package ID. A version-only reference selects the latest available revision. |
 | `get(ref)` | Fetches package files. Accepts a `Ref`, a recipe reference string or a full binary reference string. |
 | `get(ref, with_sources=True)` | Also obtains the declared Git checkout when available. With a binary reference, the installed package must match the exact pin. |
 
@@ -79,8 +79,9 @@ A full binary reference includes the package ID and binary revision,
 `vectra.api.records.Record` holds package metadata and any materialized contents.
 Use `file_names` to inspect available artifacts before fetching the package.
 
-For a stage result, `conandata.yml` stores the interface IDs and versions, artifact roles,
-file names and flow-defined data. The consumer supplies the Python class.
+For a stage result, `conandata.yml` stores the interface IDs and versions,
+artifact roles and metadata schemas. The selected binary provides the file
+names and flow-defined data through [Conan metadata](recipes.md#binary-build-history). The consumer supplies the Python class.
 When a tool requests the result, Vectra resolves the artifact paths and passes
 the record to that class. External files retain their declared absolute paths.
 

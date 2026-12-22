@@ -119,7 +119,7 @@ def test_explicit_lockfile_must_exist(catalog: Catalog, tmp_path: Path, publishe
         Graph(catalog, root, dependencies=requirements, lockfile=path)
     assert not path.exists()
     Graph(catalog, root, dependencies=requirements).create_lockfile(path)
-    dependency.payload = {"generation": 2}
+    dependency.tags = ("v2",)
     second = publish(catalog, FIXTURE_RECIPE, dependency, seed=True)
     assert second.ref != first.ref
     assert (

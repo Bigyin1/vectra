@@ -66,9 +66,8 @@ def test_mixed_package_resolves_both_paths_and_installs_only_embedded_files(
     )
     recipe_folder = catalog._stored_recipe(published.ref).directory
     exported = yaml.safe_load((recipe_folder / "conandata.yml").read_text())["vectra"]
-    assert exported["payload"] == {"stage": "route"}
-    assert exported["external_files"] == {"gds": str(layout)}
-    assert exported["files"] == ["run.log"]
+    assert exported == {"format": 2}
+    assert catalog.info(published.ref).payload == {"stage": "route"}
     layout.unlink()
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
 

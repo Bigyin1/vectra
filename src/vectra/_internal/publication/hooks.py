@@ -8,12 +8,13 @@ from typing import TYPE_CHECKING, ClassVar
 
 from ...api.errors import Conflict
 from ..packages.history import ROOT, History, Pin, PinSources, PinStep
-from ..packages.metadata import PackageMetadata
+from ..packages.metadata import RecipeSpec
 from ..packages.references import Ref
 from .binary import BinaryRecipe
 
 if TYPE_CHECKING:
     from ...api.recipes import Input
+    from ..conan.commands import ConanCommands
 
 
 @dataclass(frozen=True)
@@ -86,16 +87,23 @@ class ConanHooks(BinaryRecipe):
         consumer = self._conan_node.recipe == "Consumer"
         dev = consumer and self.conf.get("user.vectra:dev", default=False, check_type=bool)
         for item in self._inputs.values():
-            if item._active(root=consumer, dev=dev):
-                self.requires(item.ref)
-            elif consumer and item.pin:
-                self._require_pin(item.ref)
+            active = item._active(root=consumer, dev=dev)
+            if active or (consumer and item.pin):
+                # A working consumer also needs the runtime closure of its build inputs.
+                # Only the published recipe makes those edges private.
+                scope = "runtime" if item.scope == "build" else item.scope
+                self._require_input(item.ref, scope, item.options, inactive=not active)
 
-    def validate(self) -> None:
+    def _binary_inputs(self) -> set[str]:
+        if not self._inputs:
+            return {dep.ref.name for dep in self.dependencies.direct_host.values()}
+        return {name for name, item in self._inputs.items() if item.scope != "dev"}
+
+    def _check_pins(self, client: ConanCommands, *, refresh: bool) -> None:
         """Check the resolved choices before Conan writes a lock or starts a tool."""
         if self._conan_node.recipe != "Consumer" or not self._inputs:
             return
-        pins = self._inherited_pins()
+        pins = self._inherited_pins(client, refresh=refresh)
         selected = {name for name, item in self._inputs.items() if item.pin}
         # A visible runtime dependency can select a pinned package transitively.
         for package in self.dependencies.host.values():
@@ -105,11 +113,13 @@ class ConanHooks(BinaryRecipe):
             if not package.ref.revision:
                 self._check_editable_pin(Ref(str(package.ref)), pins.get(name))
                 continue
-            metadata = PackageMetadata.read(package.conan_data or {})
+            ref = Ref(package.ref.repr_notime())
+            data = package.conan_data or {}
+            interfaces = RecipeSpec.read(data["vectra"], ref).interfaces if "vectra" in data else {}
             pin = Pin(
-                ref=Ref(package.ref.repr_notime()),
+                ref=ref,
                 package_id=package.pref.package_id,
-                interfaces=tuple(sorted(metadata.interfaces)),
+                interfaces=tuple(sorted(interfaces)),
             )
             if name in selected or pin != pins[name].pin:
                 local = SelectedPin(pin, {ROOT: PinStep(declared=True)})
@@ -128,7 +138,9 @@ class ConanHooks(BinaryRecipe):
             "Only its version can be checked against inherited pins."
         )
 
-    def _inherited_pins(self) -> dict[str, SelectedPin]:
+    def _inherited_pins(self, client: ConanCommands, *, refresh: bool) -> dict[str, SelectedPin]:
+        from ..conan.metadata import documents
+
         pins: dict[str, SelectedPin] = {}
         for package in self.dependencies.direct_host.values():
             item = self._inputs[package.ref.name]
@@ -141,7 +153,9 @@ class ConanHooks(BinaryRecipe):
                 )
                 continue
             ref = Ref(package.ref.repr_notime())
-            history = History.read(package.conan_data or {}, ref)
+            if "vectra" not in (package.conan_data or {}):
+                continue
+            history = documents(client, package.pref.repr_notime(), refresh=refresh).history
             parent = f"{ref}:{package.pref.package_id}"
             for pin in history.pins:
                 _add_pin(pins, SelectedPin.inherited(pin, parent, history), str(self.ref))

@@ -70,15 +70,14 @@ def _validate_sources(steps: PinSources, inputs: set[str]) -> None:
 class History(BaseModel):
     """One validated entry per pin name and per distinct build identity."""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    options: dict[str, str] = {}
     pins: tuple[Pin, ...] = ()
     build_inputs: tuple[BuildInput, ...] = ()
     pin_sources: dict[str, PinSources] = {}
 
     @classmethod
     def read(cls, data: Mapping[str, object], owner: Ref) -> History:
-        if "vectra" not in data:
-            return cls()
         if {"upstream_pins", "pin_schemas", "built_with", "direct_build_inputs"} & data.keys():
             raise InvalidPackage(f"Obsolete build history for {owner}. Republish this package.")
         try:

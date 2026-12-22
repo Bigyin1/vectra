@@ -74,7 +74,7 @@ def test_published_explicit_pin_keeps_its_revision(
     library = PackageInput(Ref("shared.stdlib/1.2"))
     first = env.publish(library)
     macro = env.publish(PackageInput(env.ref("macro")), dependencies=(first.ref,))
-    library.payload = {"changed": True}
+    library.tags = ("v2",)
     second = publish(env.catalog, FIXTURE_RECIPE, library, seed=True)
     assert first.ref != second.ref
     assert Graph(env.new_catalog(), macro.ref).requirements == (first.ref,)

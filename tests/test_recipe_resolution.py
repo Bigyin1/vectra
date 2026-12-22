@@ -10,7 +10,6 @@ import pytest
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_publication import export_recipe, publish
 from tests.graph_helpers import Graph
-from tests.native_recipes import LocalRecipe
 from vectra._internal.publication import PackageInput
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError
@@ -91,13 +90,24 @@ def test_unpinned_graph_resolves_before_metadata_reads(
         assert "--update" not in commands.call_args.args
 
 
+def _external_recipe(directory: Path, ref: Ref, dependency: Ref) -> None:
+    directory.mkdir()
+    (directory / "conanfile.py").write_text(
+        "from conan import ConanFile\nclass Native(ConanFile):\n"
+        f"    name = {ref.package_name!r}\n    version = {ref.version!r}\n"
+        f"    requires = '{dependency}'\n"
+    )
+
+
 def test_floating_requirements_use_latest_revision(catalog: Catalog, tmp_path: Path) -> None:
     ref = Ref("soc.leaf.rtl.default/1.0")
     publish(catalog, FIXTURE_RECIPE, PackageInput(ref, {"generation": 1}))
     root = PackageInput(Ref("soc.external.rtl.default/1.0"))
-    LocalRecipe(root, (str(ref),)).write(tmp_path / "recipe")
+    _external_recipe(tmp_path / "recipe", root.ref, ref)
     catalog._client.upload(export_recipe(catalog, tmp_path / "recipe"))
-    second = publish(catalog, FIXTURE_RECIPE, PackageInput(ref, {"generation": 2}), seed=True)
+    second = publish(
+        catalog, FIXTURE_RECIPE, PackageInput(ref, {"generation": 2}, tags=("v2",)), seed=True
+    )
     assert Graph(catalog, root.ref).dependencies() == (second,)
 
 
@@ -116,13 +126,15 @@ def test_pinned_external_recipe_refreshes_floating_dependencies(
     logical = Ref("soc.leaf.rtl.default/1.0")
     first = publish(catalog, FIXTURE_RECIPE, PackageInput(logical, {"generation": 1}))
     external = PackageInput(Ref("soc.external.rtl.default/1.0"))
-    LocalRecipe(external, (str(logical),)).write(tmp_path / "recipe")
+    _external_recipe(tmp_path / "recipe", external.ref, logical)
     pinned = export_recipe(catalog, tmp_path / "recipe")
     catalog._client.upload(pinned)
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
     ref = Ref(pinned)
     lock = Graph(reader, ref).create_lockfile(tmp_path / "external.lock")
-    second = publish(catalog, FIXTURE_RECIPE, PackageInput(logical, {"generation": 2}), seed=True)
+    second = publish(
+        catalog, FIXTURE_RECIPE, PackageInput(logical, {"generation": 2}, tags=("v2",)), seed=True
+    )
     with patch.object(reader._client, "run", wraps=reader._client.run) as commands:
         assert Graph(reader, ref).requirements == (second.ref,)
         calls = [call.args for call in commands.call_args_list]

@@ -147,7 +147,7 @@ install per query. Repeated queries and subgraphs reuse fetched contents.
 ### Check build ancestry
 
 `ctx.built_from(result, source)` inspects the result's recorded
-[build history](recipes.md#build-history-in-conandatayml) without fetching
+[build history](recipes.md#binary-build-history) without fetching
 its inputs. It follows build edges only. All declared build inputs count,
 even if the tool never opened a particular file. With `direct=True` only
 immediate build inputs count.
@@ -233,7 +233,7 @@ class PhysicalData(Package):
 ```
 
 The recipe publishes two entries under `vectra.interfaces` in
-`conandata.yml`. Each has its own version, artifacts and metadata.
+`conandata.yml`. Each declares its version, artifact roles and metadata schema. The binary provides their values.
 `Result.combine()` accepts individual results in any order. Vectra
 checks the set of interfaces against the recipe before publishing.
 Use `result = Timing` for one interface.

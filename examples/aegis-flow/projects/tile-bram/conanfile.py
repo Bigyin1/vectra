@@ -1,4 +1,4 @@
-from vectra_aegis_flow.fabric import GeneratedRtl
+from vectra_aegis_flow.fabric import fabric
 from vectra_aegis_flow.physical import Pdk, TileRecipe
 
 from vectra.api.recipes import Input
@@ -9,6 +9,6 @@ class Recipe(TileRecipe):
     version = "1.0"
     module = "BramTile"
     inputs = (
-        Input("aegis-fabric/1.0", GeneratedRtl, "build", pin=True),
+        fabric("aegis-fabric/1.0"),
         Input("demo-pdk/1.0", Pdk, "build", pin=True),
     )

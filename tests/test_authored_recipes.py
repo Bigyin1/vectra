@@ -278,7 +278,7 @@ class Report(PackageRecipe):
     recipe = locked_recipe(catalog, path)
     execution = catalog.prepare(recipe)
     assert execution.context.dependencies["tools"].ref == first.ref
-    second = publish(catalog, FIXTURE_RECIPE, PackageInput(tools, {"generation": 2}))
+    second = publish(catalog, FIXTURE_RECIPE, PackageInput(tools, {"generation": 2}, tags=("v2",)))
     create_lockfile(catalog, tmp_path)
     with pytest.raises(Conflict, match=r"conan\.lock changed"):
         execution.publish()
@@ -367,8 +367,10 @@ class Cpu(Producer):
     assert path.read_text() == declaration
     stored = catalog._stored_recipe(published.ref)
     assert "publisher_flow" not in (stored.directory / "conanfile.py").read_text()
-    assert stored.data["pins"] == [{"ref": str(lib.ref), "package_id": lib.package_id}]
-    assert stored.data["build_inputs"] == [
+    assert "pins" not in stored.data and "build_inputs" not in stored.data
+    history = catalog.resolve(published.ref)._history(published.ref).export()
+    assert history["pins"] == [{"ref": str(lib.ref), "package_id": lib.package_id}]
+    assert history["build_inputs"] == [
         {"ref": str(netlist.ref), "package_id": netlist.package_id, "direct": True}
     ]
 
@@ -391,7 +393,9 @@ def _check_standalone_install(cache: Path, tmp_path: Path, published: Ref, runti
         standalone=True,
     )
     nodes = json.loads(output.read_text())["graph"]["nodes"].values()
-    assert {node["ref"] for node in nodes if node["name"]} == {str(runtime), str(published)}
+    refs = {node["ref"] for node in nodes if node["name"]}
+    assert {str(runtime), str(published)} <= refs
+    assert any(ref.startswith("netlist/1.0#") for ref in refs)
     _native(cache, tmp_path, "install", *args, "--build=never", standalone=True)
     assert Catalog(cache).get(published).files["lef"].read_text() == "macro"
 

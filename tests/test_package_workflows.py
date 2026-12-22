@@ -180,21 +180,22 @@ def test_retry_publication_after_upload_failure_keeps_the_original_lock_choice(
             history.publisher,
             FIXTURE_RECIPE,
             local,
-            dependencies=(history.first.ref.without_revision(),),
+            dependencies=graph.requirements,
             lockfile=lock,
         )
     assert registry_refs(history.publisher, "*.result.*/*#*") == ()
     second = history.advance()
+    locked = Graph(history.publisher, local, dependencies=(history.local.ref,), lockfile=lock)
     published = publish(
         history.publisher,
         FIXTURE_RECIPE,
         local,
-        dependencies=(history.first.ref.without_revision(),),
+        dependencies=locked.requirements,
         lockfile=lock,
     )
-    locked = Graph(history.publisher, local, dependencies=(history.local.ref,), lockfile=lock)
     assert locked.requirements == (history.first.ref,)
-    assert Graph(history.publisher, published.ref).requirements == (second.ref,)
+    assert second.ref != history.first.ref
+    assert Graph(history.publisher, published.ref).requirements == (history.first.ref,)
     assert len(registry_refs(history.publisher, "*.result.*/*#*")) == 1
     assert graph.get((history.first.ref,), with_sources=True)[0].payload == {"generation": 1}
 

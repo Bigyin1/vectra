@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 from pydantic import BaseModel, ConfigDict, JsonValue, field_validator
 
@@ -41,7 +41,7 @@ def package_tags(values: tuple[str, ...]) -> tuple[str, ...]:
 
 
 class PackageMetadata(BaseModel):
-    """The portable vectra section of conandata.yml, without local checkout paths."""
+    """Combined recipe declarations and the selected binary result."""
 
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     payload: JsonValue
@@ -126,4 +126,89 @@ def validate_artifact_name(name: str, *, external: bool = False) -> None:
             raise InvalidPackage(f"Invalid external artifact name: {name!r}")
         raise InvalidPackage(
             f"Artifact would escape the package directory or alias a file: {name!r}"
+        )
+
+
+class InterfaceSpec(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    version: str
+    roles: tuple[str, ...] = ()
+    metadata_schema: Mapping[str, JsonValue] = {}
+
+
+class InterfaceValues(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    artifacts: Mapping[str, str] = {}
+    metadata: Mapping[str, JsonValue] = {}
+
+
+class BinaryResult(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    payload: JsonValue
+    files: tuple[str, ...] = ()
+    external_files: Mapping[str, Path] = {}
+    interfaces: Mapping[str, InterfaceValues] = {}
+
+
+class RecipeSpec(BaseModel):
+    """Only declarations that are invariant across package IDs."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    format: Literal[2]
+    interfaces: Mapping[str, InterfaceSpec] = {}
+    tags: tuple[str, ...] = ()
+
+    @classmethod
+    def read(cls, spec: object, owner: Ref) -> RecipeSpec:
+        if not isinstance(spec, Mapping):
+            raise InvalidPackage("Vectra metadata must be a mapping")
+        if "format" not in spec:
+            raise InvalidPackage(f"Obsolete package format for {owner}. Republish this package.")
+        try:
+            return cls.model_validate(spec)
+        except ValueError as error:
+            raise InvalidPackage(f"Invalid recipe declarations for {owner}: {error}") from error
+
+    @classmethod
+    def split(
+        cls, data: PackageMetadata, roles: Mapping[str, tuple[str, ...]]
+    ) -> tuple[RecipeSpec, BinaryResult]:
+        specs = {}
+        values = {}
+        for key, interface in data.interfaces.items():
+            specs[key] = InterfaceSpec(
+                version=interface.version,
+                roles=tuple(sorted(roles.get(key, tuple(interface.artifacts)))),
+                metadata_schema=interface.metadata_schema,
+            )
+            values[key] = InterfaceValues(
+                artifacts=interface.artifacts, metadata=interface.metadata
+            )
+        return cls(format=2, interfaces=specs, tags=data.tags), BinaryResult(
+            payload=data.payload,
+            files=data.files,
+            external_files=data.external_files,
+            interfaces=values,
+        )
+
+    def bind(self, result: BinaryResult | None) -> PackageMetadata:
+        if result and self.interfaces.keys() != result.interfaces.keys():
+            raise InvalidPackage("Result interfaces differ from the recipe")
+        interfaces = {}
+        for key, spec in self.interfaces.items():
+            values = result.interfaces[key] if result else InterfaceValues()
+            if values.artifacts.keys() - set(spec.roles):
+                raise InvalidPackage(f"Undeclared artifact role for {key}")
+            interfaces[key] = InterfaceData(
+                version=spec.version,
+                metadata_schema=spec.metadata_schema,
+                metadata=values.metadata,
+                artifacts=values.artifacts,
+            )
+        return PackageMetadata(
+            payload=result.payload if result else None,
+            tags=self.tags,
+            interfaces=interfaces,
+            files=result.files if result else (),
+            external_files=result.external_files if result else {},
         )

@@ -10,7 +10,8 @@ from typing import TYPE_CHECKING
 from ...api.errors import Conflict, InvalidPackage
 from ...api.records import Record, Ref
 from ..conan import registry
-from ..conan.types import NativeGraph
+from ..conan.metadata import cache_publication, documents, restore_metadata
+from ..conan.types import NativeGraph, resolved_options
 from ..packages.history import BuildInput, History
 from ..packages.recipe import StoredRecipe
 from .preparation import Publication, ReleaseInputs, publishing
@@ -41,16 +42,18 @@ def publish(catalog: Catalog, publication: Publication, *, lockfile: Path) -> Re
             output=Path(temporary),
             options=publication.inputs.options,
         )
-    return _upload(catalog, native)
+    return _upload(catalog, native, publication)
 
 
-def _upload(catalog: Catalog, native: NativeGraph) -> Record:
+def _upload(catalog: Catalog, native: NativeGraph, publication: Publication) -> Record:
     client = catalog._client
     reference = native.root.ref
     if reference is None:
         raise InvalidPackage("Conan did not return the exported recipe reference")
     pinned = reference.repr_notime()
-    stored = StoredRecipe(client.cache_path(pinned), reference=pinned)
+    _check_export(native, publication.inputs)
+    docs = publication.documents
+    stored = StoredRecipe(client.cache_path(pinned), reference=pinned, documents=docs)
     installed = stored.installed(native.root.conanfile, with_sources=False)
     binary = native.root.pref.repr_notime()
     logical_ref = installed.ref.without_revision()
@@ -61,12 +64,28 @@ def _upload(catalog: Catalog, native: NativeGraph) -> Record:
             client.run("remove", binary, "--confirm")
         raise Conflict(f"A different release is already published for {logical_ref}")
     if accepted:
+        existing = documents(client, binary, refresh=True)
+        if existing != docs:
+            restore_metadata(client, binary, existing)
+            raise Conflict(f"Different metadata already published for {binary}")
         log.info("Using the already published package %s", logical_ref)
     else:
         log.debug("Uploading Conan binary %s", binary)
         client.upload(binary)
+        cache_publication(client, binary, docs)
         log.info("Published %s to %s", logical_ref, client.remote)
     return installed
+
+
+def _check_export(native: NativeGraph, inputs: ReleaseInputs) -> None:
+    root = native.root.conanfile
+    if resolved_options(root) != inputs.history.options:
+        raise Conflict("Exported Conan options differ from the prepared configuration")
+    if inputs.package_id and native.root.pref.package_id != inputs.package_id:
+        raise Conflict(
+            f"Exported Conan package ID {native.root.pref.package_id} differs from "
+            f"the prepared configuration {inputs.package_id}. Check input options."
+        )
 
 
 def release_inputs(graph: Graph, declared: tuple[Ref, ...]) -> ReleaseInputs:
@@ -82,14 +101,29 @@ def release_inputs(graph: Graph, declared: tuple[Ref, ...]) -> ReleaseInputs:
     selections = graph._selected_pins()
     graph._check_publication_binaries()
     history = History(
+        options=graph.options(graph.root_ref),
         pins=tuple(item.pin for item in selections),
         pin_sources={item.pin.ref.package_name: item.steps for item in selections},
         build_inputs=_build_inputs(graph),
     )
+    runtime = tuple(item.ref for item in graph.dependencies(scope="runtime"))
+    build = tuple(item.ref for item in graph.dependencies(scope="build"))
+    direct = runtime + build
+    declarations = graph._declarations
     return ReleaseInputs(
-        dependencies=tuple(item.ref for item in graph.dependencies(scope="runtime")),
+        dependencies=runtime,
+        build=build,
         history=history,
-        options=graph._resolved.install_options if history.pins else (),
+        input_options={
+            str(ref): item.options
+            for ref in direct
+            if (item := declarations.get(ref.package_name)) and item.options
+        },
+        package_id=graph.package_id(graph.root_ref),
+        options=tuple(
+            f"{graph.root_ref.package_name}/*:{key}={value}"
+            for key, value in history.options.items()
+        ),
     )
 
 

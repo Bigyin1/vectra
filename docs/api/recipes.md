@@ -69,8 +69,9 @@ Use `Execution.publish()` to publish prepared artifacts. Vectra stages a
 temporary `conanfile.py` for `conan export-pkg`, reuses the project lock and
 keeps Git coordinates relative to the original checkout. The generated recipe
 preserves the name, version, declarative `options`, `default_options` and
-`package_type`. The pinned runtime graph, shared constraints, build history
-and artifact metadata travel in `conandata.yml`.
+`package_type`. The generated `conandata.yml` contains exact runtime and private build
+references, declared input options, tags and interface specifications. Conan
+stores the result and its history with each binary.
 
 With a registry configured, `conan install --requires=demo-cpu--pnr/1.0 --build=never`
 can consume a graph of these releases using Conan alone. A consumer using the
@@ -93,7 +94,7 @@ changed artifacts if all exported metadata and binary options stay the same.
 ## Typed inputs
 
 Set `inputs` to a tuple or list of `Input(ref, result, scope, *, group=None,
-pin=False, inherit_pins=False)` declarations. For one input use `(item,)` or `[item]`.
+pin=False, inherit_pins=False, options=...)` declarations. For one input use `(item,)` or `[item]`.
 An extension can provide a [function returning an Input](extensions.md#write-a-standalone-extension).
 Declaration order determines the order of direct queries. Conan determines topological order.
 
@@ -141,8 +142,8 @@ index. Each package name can occur once, and the recipe cannot depend on itself.
 | Scope | Working context | Publication by default |
 | --- | --- | --- |
 | `runtime` | `ctx.dependencies` | Pinned Conan requirement |
-| `build` | `ctx.build_inputs` | Build history in `conandata.yml` |
-| `dev` | `ctx.dev_inputs` with `dev=True` | Omitted unless pinned |
+| `build` | `ctx.build_inputs` | Private host requirement and binary build history |
+| `dev` | `ctx.dev_inputs` with `dev=True` | No exported requirement. A pin can be recorded in history. |
 
 `scope` controls visibility. An optional `group` records why this recipe
 selected the input. The consumer above can call
@@ -159,6 +160,24 @@ each active input's [reader](runtime.md#consumer-defined-readers) before
 invoking the flow's validation hook. Pinned dev inputs also undergo this
 check in ordinary runs. See the
 [Stub Flow declarations](../../examples/stub-flow/src/vectra_stub_flow/inputs/).
+
+### Options on direct inputs
+
+```python
+inputs = (Input("cells/1.0", Package, "build", options={"tracks": "9", "fast": False}),)
+```
+
+Use unscoped names with string, integer or boolean values. An extension
+can offer [typed keyword arguments](../../examples/aegis-flow/README.md#four-binaries-from-one-recipe)
+for a specific producer. Omitted values keep Conan defaults. A host profile or
+CLI setting can override individual values. Read the selected values from
+`ctx.build_inputs["cells"].options`. Avoid combining `Input.options` with
+`default_options` targeting the same dependency. Vectra rejects that combination.
+
+The selection applies to one edge. To configure every private use of a
+library, share a profile across builds or make the choice in every direct
+consumer. Changes to declared values affect the consuming recipe revision.
+Profile changes select binaries of the same recipe.
 
 ## Shared constraints
 
@@ -196,51 +215,31 @@ fail during lock creation or preparation. Editable packages have no
 published pins. Vectra checks known versions and warns when it cannot
 verify a revision. Publication requires published inputs.
 
-Conan resolves all runtime requirements together, regardless of `pin`.
-A pinned direct runtime input also participates in the producer's binary
-ID through Conan's `full_mode`. Reuse the host profile and options with
-the Conan lock to reproduce a particular binary.
+Conan resolves visible runtime requirements together. Every direct runtime
+and build dependency contributes its version, recipe revision and package ID
+through Conan's `full_mode`. A change propagates through derived packages.
+The `pin` and `inherit_pins` switches control consistency checks independently.
+A dev dependency contributes no package ID to the release. Use the same
+host profile and options with the Conan lock to reproduce a particular binary.
 
-### Build history in `conandata.yml`
+### Binary build history
 
-`pins` records choices that constrain later stages of this component.
-`build_inputs` records the inputs used to build this particular result.
-Each list is omitted when empty. A build input that is also reachable
-through another input has a single entry with `direct: true`.
+`metadata/vectra/history.json` stores the resolved options, `pins`,
+`pin_sources` and `build_inputs` of one binary. Each build input includes
+its exact recipe revision, package ID and a `direct` flag. Shared ancestors
+appear once per binary identity. A pin records interface IDs and the
+paths that led to it. The current recipe uses `.` until it has a revision.
 
-```yaml
-pins:
-  - ref: "demo-cpu--pnr/1.0#abc123"
-    package_id: "c1d2"
-    interfaces: [vectra.physical.routed-design, vectra.physical.layout, vectra.timing]
-pin_sources:
-  demo-cpu--pnr:
-    ".":
-      via: ["demo-top--synth/2.0#def456:a1b2"]
-    "demo-top--synth/2.0#def456:a1b2":
-      via: ["demo-top--rtl/1.0#abc123:a3b4"]
-    "demo-top--rtl/1.0#abc123:a3b4":
-      declared: true
-build_inputs:
-  - ref: "demo-top--synth/2.0#def456"
-    package_id: "a1b2"
-    direct: true
-  - ref: "demo-top--rtl/1.0#abc123"
-    package_id: "a3b4"
-    direct: false
-```
+`metadata/vectra/result.json` contains the payload, interface values,
+artifact mappings and external paths. Reading either document requires
+the selected binary to exist. Vectra can retrieve both without downloading
+the artifact archive. Conan metadata can be replaced by an external
+forced upload. Vectra rejects conflicting repeat publications.
 
-`pin_sources` explains each pin. The current recipe uses `.` until it
-has a published revision. Each `via` entry identifies an input by recipe
-revision and package ID. A stage can declare the same pin and inherit it
-from multiple inputs. Shared ancestors appear once per pin. When an older
-package supplies `pins` without `pin_sources`, the pins still apply and
-[`tree --explain-pins`](../cli.md) stops at that package.
-
-**Migration.** Republish packages with the former build history or pin
-fields in dependency order. Refresh the consumer's `conan.lock` after
-publishing each input. Vectra identifies obsolete data by package reference
-and stops. Packages without history or pins remain readable.
+**Migration.** Republish Vectra packages in dependency order and refresh
+consumer locks. The new reader requires format 2 and both metadata documents.
+Use Vectra's `lock` to validate inherited pins before replacing `conan.lock`.
+Native Conan commands resolve the requirements and package IDs independently.
 
 ## Runtime-only recipes
 

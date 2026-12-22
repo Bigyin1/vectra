@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Literal
 
 from conan.api.conan_api import ConanAPI  # type: ignore[import-untyped]
+from conan.api.model import RecipeReference  # type: ignore[import-untyped]
 from conan.api.subapi.workspace import _load_workspace  # type: ignore[import-untyped]
 from conan.internal.errors import (  # type: ignore[import-untyped]
     ConanReferenceDoesNotExistInDB,
@@ -19,8 +20,20 @@ from conan.internal.graph.graph_error import (  # type: ignore[import-untyped]
     GraphLoopError,
     GraphMissingError,
 )
+from conan.internal.model.recipe_ref import ref_matches  # type: ignore[import-untyped]
 
-from .types import NativeAPI
+from .types import NativeAPI, NativePackage
+
+
+def dependency_identity(package: NativePackage) -> int:
+    """Conan 2.35 wraps each dependency. A ref alone can select multiple private nodes."""
+    return id(getattr(package, "_conanfile", package))
+
+
+def matches_option_pattern(reference: str, key: str) -> bool:
+    pattern, sep, _ = key.partition(":")
+    return bool(sep and ref_matches(RecipeReference.loads(reference), pattern, is_consumer=False))
+
 
 MISSING_REFERENCE = (ConanReferenceDoesNotExistInDB, NotFoundException)
 

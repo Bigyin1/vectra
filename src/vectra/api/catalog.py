@@ -8,6 +8,8 @@ from typing import TypeVar, overload
 
 from .._internal.conan import registry, workspace
 from .._internal.conan.client import ConanClient
+from .._internal.conan.graph import ResolvedConanGraph
+from .._internal.conan.metadata import documents
 from .._internal.packages.graph import Graph as Graph
 from .._internal.packages.recipe import StoredRecipe
 from .._internal.packages.references import binary_recipe
@@ -33,8 +35,21 @@ class Catalog:
         self._client = ConanClient(Path(home) if home is not None else None, remote, timeout)
 
     def info(self, ref: Ref) -> Record:
-        """Read recipe metadata, selecting the latest revision for a version-only ref."""
-        return self._stored_recipe(ref).record
+        """Read metadata for the binary selected by the current Conan configuration."""
+        if not isinstance(ref, Ref):
+            raise InvalidPackage("This operation requires a Ref with an exact version")
+        return self._selected_recipe(ref).record
+
+    def _selected_recipe(self, ref: Ref) -> StoredRecipe:
+        if not ref.revision and not workspace.editable(self._client, str(ref)):
+            latest = registry.list_recipes(self._client, f"{ref}#latest")
+            if not latest:
+                raise NotFound(ref)
+            ref = Ref(latest[0])
+        native = self._client.graph(requires=(str(ref),))
+        (direct,) = native.root.conanfile.dependencies.direct_host.values()
+        selected = Ref(direct.ref.repr_notime())
+        return StoredRecipe.selected(self._client, ResolvedConanGraph(native).nodes[selected])
 
     def _stored_recipe(self, ref: Ref) -> StoredRecipe:
         if not isinstance(ref, Ref):
@@ -55,17 +70,24 @@ class Catalog:
             ref = Ref(ref)
         if not isinstance(ref, Ref):
             raise InvalidPackage("Expected a recipe reference or a full Conan binary reference")
-        if workspace.editable(self._client, str(ref)) is not None:
+        stored = self._selected_recipe(ref)
+        if stored.is_editable:
             return self.resolve(ref).get((ref,), with_sources=with_sources)[0]
-        return self._stored_recipe(ref).install(self._client, with_sources=with_sources)
+        return stored.install(self._client, with_sources=with_sources)
 
     def _get_binary(self, ref: str, *, with_sources: bool) -> Record:
         recipe, _, suffix = ref.partition(":")
         stored = self._stored_recipe(binary_recipe(recipe, suffix))
+        if not stored.native:
+            registry.require_binary(self._client, ref)
+            stored = StoredRecipe(
+                stored.directory,
+                reference=recipe,
+                documents=documents(self._client, ref),
+                binary=ref,
+            )
         if with_sources and stored.has_source:
             return stored.install(self._client, with_sources=True, binary=ref)
-        if not stored.needs_archive:
-            registry.require_binary(self._client, ref)
         return stored.fetch_binary(self._client, ref)
 
     def read_recipe(self, path: str | Path = "conanfile.py") -> PackageRecipe:

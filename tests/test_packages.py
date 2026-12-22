@@ -19,7 +19,7 @@ from tests.native_recipes import LocalRecipe
 from vectra._internal.conan.types import declared_requirements
 from vectra._internal.packages.recipe import StoredRecipe
 from vectra._internal.publication import PackageInput
-from vectra._internal.publication.binary import pinned_runtime_names
+from vectra._internal.publication.binary import runtime_refs
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage, NotFound
 from vectra.api.records import Record, Ref
@@ -99,7 +99,7 @@ def test_pinned_source_round_trip_uses_conan_scm(checkout: Path, *, catalog: Cat
     folder = catalog._stored_recipe(record.ref).directory
     assert "exports_sources" not in (folder / "conanfile.py").read_text()
     data = yaml.safe_load((folder / "conandata.yml").read_text())
-    assert set(data["vectra"]) == {"payload"}
+    assert data["vectra"] == {"format": 2}
     assert data["scm"]["commit"] == _commit(checkout)
     assert str(checkout) not in (folder / "conanfile.py").read_text()
     fetched = catalog.get(record.ref, with_sources=True)
@@ -229,7 +229,7 @@ def test_recipe_declares_requires_and_conandata_tracks_scm(
     )
     recipe = catalog._stored_recipe(parent.ref)
     data = yaml.safe_load((recipe.directory / "conandata.yml").read_text())
-    assert data["vectra"] == {"payload": None}
+    assert data["vectra"] == {"format": 2}
     assert not (recipe.directory / "record.json").exists()
     assert set(data) == {"scm", "requires", "vectra"}
     native = catalog._client.inspect_recipe(recipe.directory / "conanfile.py")
@@ -257,24 +257,13 @@ class Foreign(ConanFile):
     (tmp_path / "conandata.yml").write_text("pins: [Y1, Y2]\nfiles: [rtl/foo.v]\n")
     recipe = catalog._client.inspect_recipe(path)
     assert declared_requirements(recipe) == ("cells/1.0",)
-    assert not pinned_runtime_names(recipe.conan_data)
     stored = StoredRecipe(tmp_path, reference="foreign/1.0#rev")
     assert stored.native and not stored.history.pins and not stored.inputs
 
 
-@pytest.mark.parametrize(
-    ("field", "value", "message"),
-    [
-        ("pins", "invalid", "list of Vectra pins"),
-        ("pins", ["Y1"], "package reference"),
-        ("requires", "cells/1.0", "sequence of package references"),
-    ],
-)
-def test_standalone_recipe_rejects_malformed_pin_data(
-    field: str, value: object, message: str
-) -> None:
-    with pytest.raises(ConanException, match=message):
-        pinned_runtime_names({"vectra": {"payload": None}, field: value})
+def test_standalone_recipe_rejects_malformed_requirements() -> None:
+    with pytest.raises(ConanException, match="sequence of package references"):
+        runtime_refs({"requires": "cells/1.0"})
 
 
 def test_native_conandata_requirements_can_be_inspected(catalog: Catalog, tmp_path: Path) -> None:
@@ -289,7 +278,7 @@ def test_native_conandata_requirements_can_be_inspected(catalog: Catalog, tmp_pa
         "requires": ["ordinary-library/1.0"],
         "scm": {"url": "managed-by-conan", "commit": "main", "extra": {"option": True}},
         "patches": [],
-        "vectra": record._metadata(),
+        "vectra": {"format": 2},
     }
     (tmp_path / "conandata.yml").write_text(yaml.safe_dump(data))
     recipe = StoredRecipe(tmp_path, reference=str(record.ref))
@@ -304,9 +293,7 @@ def test_absent_or_empty_scm_does_not_request_sources(
 ) -> None:
     record = PackageInput(Ref.from_fields("soc.cpu.rtl.default", "1.0"))
     LocalRecipe(record).write(tmp_path)
-    (tmp_path / "conandata.yml").write_text(
-        yaml.safe_dump({"scm": scm, "vectra": record._metadata()})
-    )
+    (tmp_path / "conandata.yml").write_text(yaml.safe_dump({"scm": scm, "vectra": {"format": 2}}))
     assert not StoredRecipe(tmp_path, reference=str(record.ref)).has_source
 
 

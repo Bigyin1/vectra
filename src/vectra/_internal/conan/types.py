@@ -131,6 +131,17 @@ class _Commands(Protocol):
 
 class _Remote(Protocol):
     name: str
+    url: str
+
+
+class _Download(Protocol):
+    def package_metadata(
+        self, pref: PkgReference, remote: _Remote, metadata: list[str], folder: str
+    ) -> None: ...
+
+
+class _Cache(Protocol):
+    def package_metadata_path(self, pref: PkgReference) -> str: ...
 
 
 class _Remotes(Protocol):
@@ -180,6 +191,8 @@ class NativeProfiles(Protocol):
 
 
 class NativeAPI(Protocol):
+    download: _Download
+    cache: _Cache
     command: _Commands
     remotes: _Remotes
     workspace: _Workspace
@@ -220,9 +233,9 @@ def declared_requirements(recipe: NativePackage) -> tuple[str, ...]:
         )
     data = recipe.conan_data
     if data and "vectra" in data and "requires" in data:
-        from ..publication.binary import runtime_refs
+        from ..publication.binary import build_refs, runtime_refs
 
-        return runtime_refs(data)
+        return runtime_refs(data) + build_refs(data)
     # Conan replaces instance.requires during resolution. The class retains the declaration.
     value = getattr(type(recipe), "requires", None)
     return (value,) if isinstance(value, str) else tuple(value or ())

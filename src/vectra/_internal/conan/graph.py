@@ -4,14 +4,13 @@ from __future__ import annotations
 
 from ...api.errors import InvalidPackage
 from ...api.records import Ref
-from ..publication.binary import pinned_runtime_names
+from .compat import dependency_identity
 from .types import (
     NativeGraph,
     NativeNode,
     NativePackage,
     declared_requirements,
     is_editable,
-    missing_binary,
     resolved_options,
 )
 
@@ -21,7 +20,6 @@ class ResolvedConanGraph:
 
     def __init__(self, graph: NativeGraph) -> None:
         self.native = graph
-        self._options: dict[str, dict[str, str]] = {}
         hosts = self._host_nodes()
         self.nodes: dict[Ref, NativeNode] = {}
         selected: dict[str, Ref] = {}
@@ -30,14 +28,10 @@ class ResolvedConanGraph:
             ref = Ref(package.ref.repr_notime())
             if selected.setdefault(ref._logical, ref) != ref:
                 raise InvalidPackage(f"Conan selected multiple revisions for {ref._logical}")
-            if str(ref) not in hosts:
+            identity = dependency_identity(package)
+            if identity not in hosts:
                 raise InvalidPackage(f"Conan did not return the recipe for {ref}")
-            node = hosts[str(ref)]
-            if missing_binary(node) and pinned_runtime_names(node.conanfile.conan_data):
-                raise InvalidPackage(
-                    f"Missing Conan binary for {ref}:{node.pref.package_id}. "
-                    "Check the selected profile and options."
-                )
+            node = hosts[identity]
             self.nodes[ref] = node
         if graph.options_conflicts:
             details = ", ".join(
@@ -45,27 +39,38 @@ class ResolvedConanGraph:
             )
             raise InvalidPackage(f"Incompatible Conan options for {details}")
 
-    def _host_nodes(self) -> dict[str, NativeNode]:
-        """The graph owns the recipe instances, dependency interfaces only supply order."""
+    def _host_nodes(self) -> dict[int, NativeNode]:
         hosts = {}
         for node in self.native.nodes:
             for reference in declared_requirements(node.conanfile):
                 Ref(reference)
-            if node is self.native.root or node.ref is None or node.conanfile.context != "host":
-                continue
-            current = resolved_options(node.conanfile)
-            if self._options.setdefault(node.ref.name, current) != current:
-                raise InvalidPackage(f"Incompatible Conan options for {node.ref.name}")
-            hosts[node.ref.repr_notime()] = node
+            if node is not self.native.root and node.ref and node.conanfile.context == "host":
+                hosts[id(node.conanfile)] = node
         return hosts
 
-    @property
-    def install_options(self) -> tuple[str, ...]:
-        """Replay the resolved options when materializing this graph's inputs."""
+    def private_variants(self, roots: tuple[Ref, ...]) -> set[str]:
+        """Find root options that would reconfigure a private package in a batch."""
+        configured = {
+            ref.package_name: options
+            for ref in roots
+            if (options := resolved_options(self.package(ref)))
+        }
+        if not configured:
+            return set()
+        return {
+            node.ref.name
+            for node in self.native.nodes
+            if node.ref
+            and node.ref.name in configured
+            and resolved_options(node.conanfile) != configured[node.ref.name]
+        }
+
+    def install_options(self, roots: tuple[Ref, ...]) -> tuple[str, ...]:
+        """Only replay the options of packages promoted to install roots."""
         return tuple(
-            f"{package}/*:{option}={value}"
-            for package, options in self._options.items()
-            for option, value in options.items()
+            f"{ref.package_name}/*:{option}={value}"
+            for ref in roots
+            for option, value in resolved_options(self.package(ref)).items()
         )
 
     @property

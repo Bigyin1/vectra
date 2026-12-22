@@ -92,7 +92,8 @@ def test_external_library_models_participate_in_the_source_list(
     techlib = _publish_techlib(catalog, tmp_path / "techlib", shared)
 
     exported = catalog._client.cache_path(str(techlib)) / "conandata.yml"
-    assert set(yaml.safe_load(exported.read_text())["vectra"]["files"]) == {
+    assert "files" not in yaml.safe_load(exported.read_text())["vectra"]
+    assert set(catalog.resolve(techlib)._recipe(techlib).bundled_files) == {
         "rtl/sources.yaml",
         "rtl/support.sv",
     }

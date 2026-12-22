@@ -7,6 +7,7 @@ from typing import cast
 from vectra._internal.conan import lockfile as locks
 from vectra._internal.conan import registry
 from vectra._internal.conan.graph import ResolvedConanGraph
+from vectra._internal.conan.metadata import Documents
 from vectra._internal.packages.graph import _graph_recipes
 from vectra._internal.packages.history import History
 from vectra._internal.packages.recipe import StoredRecipe
@@ -64,7 +65,7 @@ def publish(  # noqa: PLR0913 - explicit test fixture inputs
                 graph = catalog._client.graph(
                     recipe_file, update=catalog._client.remote is not None
                 )
-                _graph_recipes(ResolvedConanGraph(graph))
+                _graph_recipes(ResolvedConanGraph(graph), catalog._client)
                 lockfile = output / "conan.lock"
                 locks.save_lockfile(graph, lockfile)
         if not seed:
@@ -75,7 +76,8 @@ def publish(  # noqa: PLR0913 - explicit test fixture inputs
             native = client.export_package(recipe_file, lockfile=lockfile, output=output)
         assert native.root.ref is not None
         ref = native.root.ref.repr_notime()
-        stored = StoredRecipe(client.cache_path(ref), reference=ref)
+        docs = Documents(result=publication.result, history=publication.inputs.history)
+        stored = StoredRecipe(client.cache_path(ref), reference=ref, documents=docs)
         client.upload(native.root.pref.repr_notime())
         return stored.installed(native.root.conanfile, with_sources=False)
 

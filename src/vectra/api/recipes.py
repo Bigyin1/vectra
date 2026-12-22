@@ -8,6 +8,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar, Generic, TypeVar, get_args
 
+from frozendict import frozendict
+
+from .._internal.conan.compat import matches_option_pattern
 from .._internal.conan.types import InputScope
 from .._internal.packages.graph import Graph
 from .._internal.packages.metadata import InterfaceData, package_tags
@@ -64,8 +67,10 @@ class Input:
     group: str | None = field(default=None, kw_only=True)
     inherit_pins: bool = field(default=False, kw_only=True)
     pin: bool = field(default=False, kw_only=True)
+    options: Mapping[str, str | int | bool] = field(default_factory=frozendict, kw_only=True)
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "options", self._checked_options())
         if self.group is not None and (
             not isinstance(self.group, str) or not self.group or self.group != self.group.strip()
         ):
@@ -84,6 +89,16 @@ class Input:
     def _active(self, *, root: bool, dev: bool) -> bool:
         """Runtime inputs follow every consumer. Only the working root builds or runs tools."""
         return self.scope == "runtime" or (root and (self.scope == "build" or dev))
+
+    def _checked_options(self) -> Mapping[str, str | int | bool]:
+        if not isinstance(self.options, Mapping):
+            raise InvalidPackage(f"Expected a mapping of Conan options for {self.ref}")
+        for key, value in self.options.items():
+            if not isinstance(key, str) or not key or ":" in key or key.strip() != key:
+                raise InvalidPackage(f"Expected an unscoped option name for {self.ref}: {key!r}")
+            if type(value) not in (str, int, bool):
+                raise InvalidPackage(f"Expected str, int or bool for {self.ref} option {key}")
+        return frozendict(self.options)
 
 
 class PackageRecipe(ConanHooks):
@@ -158,6 +173,10 @@ class PackageRecipe(ConanHooks):
                 raise InvalidPackage(f"Package {name!r} cannot depend on itself ({item.ref})")
             if name in inputs:
                 raise InvalidPackage(f"Declare input package {name!r} only once")
+            if item.options and any(
+                matches_option_pattern(item.ref, key) for key in (cls.default_options or {})
+            ):
+                raise InvalidPackage(f"Use either Input.options or default_options for {item.ref}")
             inputs[name] = item
         if inputs and cls.requires:
             raise InvalidPackage("Use typed inputs or Conan requires separately")
@@ -254,6 +273,10 @@ class PackageRecipe(ConanHooks):
             payload,
             source=Path(self.recipe_folder) if sources else None,
             tags=self.tags,
+            roles={
+                contract.id: tuple(reader._role_keys[name])
+                for name, contract in reader._contracts.items()
+            },
             interfaces=self._interface_data(files, payload, aliases),
             files=files,
             external_names=external,

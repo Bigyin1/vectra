@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from tests.fixture_catalog import FIXTURE_RECIPE
-from tests.fixture_publication import export_recipe, publish, registry_refs
+from tests.fixture_publication import publish, registry_refs
 from tests.graph_helpers import Graph
 from tests.native_recipes import LocalRecipe
 from vectra._internal.conan import registry
@@ -67,7 +67,7 @@ def test_lockfile_and_graph_keep_old_files_after_new_revision(
     second = publish(
         catalog,
         FIXTURE_RECIPE,
-        PackageInput(ref, {"generation": 2}, files={"report": file}),
+        PackageInput(ref, {"generation": 2}, tags=("v2",), files={"report": file}),
         seed=True,
     )
     assert graph.requirements == (first.ref,)
@@ -75,8 +75,10 @@ def test_lockfile_and_graph_keep_old_files_after_new_revision(
     assert Graph(catalog, root, dependencies=(ref,)).requirements == (second.ref,)
     locked = Graph(catalog, root, dependencies=(ref,), lockfile=lock)
     assert locked.requirements == (first.ref,)
-    published = publish(catalog, FIXTURE_RECIPE, root, dependencies=(ref,), lockfile=lock)
-    assert Graph(catalog, published.ref).dependencies() == (second,)
+    published = publish(
+        catalog, FIXTURE_RECIPE, root, dependencies=locked.requirements, lockfile=lock
+    )
+    assert Graph(catalog, published.ref).dependencies() == (first,)
     assert lock.read_bytes() == contents
     with pytest.raises(CatalogError, match="lockfile"):
         Graph(catalog, root, dependencies=(second.ref,), lockfile=lock)
@@ -108,14 +110,16 @@ def test_external_unpinned_requirements_resolve_independently(
         root,
         tuple(str(record.ref.without_revision()) for record in leaves),
     ).write(tmp_path)
-    catalog._client.upload(export_recipe(catalog, tmp_path))
+    catalog._client.upload(
+        catalog._client.export_package(tmp_path).root.conanfile.ref.repr_notime()
+    )
     assert Graph(catalog, root.ref).dependencies() == leaves
 
 
 def test_latest_lookup_needs_only_one_registry_query(catalog: Catalog) -> None:
     ref = Ref("cell/1.0")
     publish(catalog, FIXTURE_RECIPE, PackageInput(ref, {"generation": 1}))
-    newest = publish(catalog, FIXTURE_RECIPE, PackageInput(ref, {"generation": 2}))
+    newest = publish(catalog, FIXTURE_RECIPE, PackageInput(ref, {"generation": 2}, tags=("v2",)))
     with patch.object(registry, "list_recipes", wraps=registry.list_recipes) as queries:
         assert catalog.info(ref).ref == newest.ref
     queries.assert_called_once_with(catalog._client, "cell/1.0#latest")
@@ -127,7 +131,7 @@ def test_publish_checks_the_exact_older_revision(catalog: Catalog, tmp_path: Pat
     output.write_text("original")
     old = PackageInput(ref, {"generation": 1}, files={"summary": output})
     first = publish(catalog, FIXTURE_RECIPE, old)
-    latest = publish(catalog, FIXTURE_RECIPE, PackageInput(ref, {"generation": 2}))
+    latest = publish(catalog, FIXTURE_RECIPE, PackageInput(ref, {"generation": 2}, tags=("v2",)))
     output.write_text("replacement")
     with pytest.raises(Conflict, match="different release"):
         publish(catalog, FIXTURE_RECIPE, old)

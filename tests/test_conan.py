@@ -181,7 +181,7 @@ def test_external_ci_recipe_is_readable(conan_catalog: Catalog, tmp_path: Path) 
         str(build / "conan.lock"),
         "--no-remote",
     )
-    cli.upload(export_recipe(conan_catalog, build))
+    cli.upload(cli.export_package(build).root.conanfile.ref.repr_notime())
     assert conan_catalog.get(Ref.from_fields(**be.ref.to_dict())).ref.without_revision() == be.ref
     graph = Graph(conan_catalog, be.ref)
     assert tuple(sorted(graph.edges)) == ((graph.record.ref, rtl.ref),)

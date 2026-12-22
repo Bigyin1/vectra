@@ -475,17 +475,21 @@ def test_tree_shows_resolved_options_and_expands_shared_subtrees_once(
         '    options = {"tracks": [7, 9], "layout": ["compact", "wide"]}\n'
         '    default_options = {"tracks": 7, "layout": "compact"}\n',
     )
+    profile = catalog._client.home / "profiles/default"
+    initial = profile.read_text()
+    profile.write_text(initial + "\n[options]\ndemo-ip.shared/*:tracks=9\n")
     shared = catalog.prepare(locked_recipe(catalog, shared_path)).publish()
-    left, right = (
+    branches = (
         publish(
             catalog,
             FIXTURE_RECIPE,
             PackageInput(Ref(f"demo-ip.{side}/v1")),
             dependencies=(shared.ref,),
         )
-        for side in ("left", "right")
+        for side in ("right", "left")
     )
-    requires = tuple(str(record.ref.without_revision()) for record in (right, left))
+    requires = tuple(str(record.ref.without_revision()) for record in branches)
+    profile.write_text(initial)
     path = write_rtl_recipe(
         tmp_path / "project",
         Ref("demo.root/1.0"),

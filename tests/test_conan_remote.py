@@ -69,7 +69,7 @@ def test_remote_round_trip_external_ci_and_cache_independence(
     external = tmp_path / "ci"
     LocalRecipe(local_record(new_rtl)).write(external)
     create_lockfile(remote_catalog, external)
-    pinned = export_recipe(remote_catalog, external)
+    pinned = remote_catalog._client.export_package(external).root.conanfile.ref.repr_notime()
     remote_catalog._client.upload(pinned)
     assert (
         reader.get(Ref.from_fields(**new_rtl.ref.to_dict())).ref.without_revision() == new_rtl.ref
@@ -97,7 +97,7 @@ def test_cached_package_is_not_published_until_remote_upload_succeeds(
         with pytest.raises(CatalogError, match="Simulated upload failure"):
             record = publish(catalog, FIXTURE_RECIPE, local_record(record))
     directory = remote_catalog._client.cache_path(str(record.ref))
-    assert StoredRecipe(directory, reference=str(record.ref)).record == record
+    assert StoredRecipe(directory, reference=str(record.ref)).record.payload is None
     assert registry_refs(catalog) == ()
 
     # A prepared local package must not block another attempt to publish to the server.
@@ -228,7 +228,7 @@ def test_warm_operations_do_not_redownload_recipes(
     downloads = [args[1] for args in calls if args[0] == "download"]
     assert not downloads
     assert sum(args[:2] == ("graph", "info") for args in calls) == (
-        operation in ("resolve", "publish")
+        operation in ("get", "resolve", "publish")
     )
     assert sum(args[0] == "install" for args in calls) == (operation == "get")
 
@@ -293,7 +293,9 @@ def test_remote_latest_and_locked_graphs_survive_new_revisions(
     root = PackageInput(Ref.from_fields("soc.top.rtl.default", "1.0"))
     graph = Graph(reader, root, dependencies=(dependency,))
     lock = graph.create_lockfile(tmp_path / "old.lock")
-    second = publish(remote_catalog, FIXTURE_RECIPE, PackageInput(logical, {"generation": 2}))
+    second = publish(
+        remote_catalog, FIXTURE_RECIPE, PackageInput(logical, {"generation": 2}, tags=("v2",))
+    )
     assert reader.get(dependency).ref == second.ref
     assert Graph(reader, root, dependencies=(dependency,)).requirements == (second.ref,)
     assert Graph(reader, root, dependencies=(dependency,), lockfile=lock).requirements == (

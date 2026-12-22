@@ -55,7 +55,7 @@ def test_lock_keeps_revision_without_preselection(registry: Registry, tmp_path: 
     newer = publish(
         registry.publisher,
         FIXTURE_RECIPE,
-        PackageInput(original.without_revision(), payload={"new": True}),
+        PackageInput(original.without_revision(), tags=("v2",)),
         dependencies=(dataset.records[0].ref,),
         seed=True,
     )

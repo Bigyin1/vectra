@@ -56,9 +56,22 @@ file names for all four package IDs. The binary contains the selected geometry
 in `device.json`, generated `rtl/fabric.sv`, two example scripts and a techmap
 placeholder. The Dart source stays with the producer.
 
-Keep the profile alongside each set of Conan locks. A downstream recipe records
-its precise build inputs, including their package IDs. Switching the fabric can
-therefore change the recipe revision of a tile even at the same version.
+A direct consumer can also choose its own defaults in the recipe.
+
+```python
+from vectra_aegis_flow.fabric import fabric
+
+inputs = (fabric("aegis-fabric/1.0", variant="large", config_clk=True),)
+```
+
+The helper declares a pinned build input for generated RTL. Host profile
+settings override its defaults. Selecting Fabric in PnR only configures that
+direct input. Use the same settings for each tile and synthesis.
+
+Keep the profile alongside the Conan locks. Switching the profile changes
+the package IDs of Fabric, the tiles, synthesis, PnR and GDS while preserving
+their recipe revisions. The PDK stays unchanged. A missing tile configuration
+stops resolution before the placement tool runs.
 
 ## Follow the files
 

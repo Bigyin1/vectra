@@ -235,15 +235,30 @@ def test_composition_reads_published_interfaces_without_producer_classes(tmp_pat
     (tmp_path / "conandata.yml").write_text("""\
 requires: []
 vectra:
-  payload: null
-  files: [cells.dat]
+  format: 2
   interfaces:
     test.timing:
       version: "2.0"
-      artifacts: {shared: cells.dat}
-      metadata: {corner: ss}
+      roles: [shared]
 """)
-    record = StoredRecipe(tmp_path, reference="cells/1.0#rev").record
+    from vectra._internal.conan.metadata import Documents
+
+    docs = Documents.model_validate(
+        {
+            "history": {},
+            "result": {
+                "payload": None,
+                "files": ["cells.dat"],
+                "interfaces": {
+                    "test.timing": {
+                        "artifacts": {"shared": "cells.dat"},
+                        "metadata": {"corner": "ss"},
+                    }
+                },
+            },
+        }
+    )
+    record = StoredRecipe(tmp_path, reference="cells/1.0#rev", documents=docs).record
     package = Package(record)
     assert package.has_interface(Consumer)
     assert not package.has_interface(FullConsumer)
@@ -531,6 +546,19 @@ class Design(ConstraintsRecipe):
 """)
     with pytest.raises(CatalogError, match=message):
         catalog.read_recipe(path)
+
+
+def test_direct_input_options_require_immutable_unscoped_scalar_values() -> None:
+    values = {"count": 0}
+    item = Input("logic/1.0", Package, "build", options=values)
+    values["count"] = 1
+    assert item.options == {"count": 0}
+    with pytest.raises(TypeError):
+        item.options["count"] = 1  # type: ignore[index]
+    with pytest.raises(InvalidPackage, match="unscoped"):
+        Input("logic/1.0", Package, "build", options={"foo/*:count": 1})
+    with pytest.raises(InvalidPackage, match="str, int or bool"):
+        Input("logic/1.0", Package, "build", options={"ratio": 0.1})  # type: ignore[dict-item]
 
 
 def test_declarative_input_errors_identify_the_recipe() -> None:

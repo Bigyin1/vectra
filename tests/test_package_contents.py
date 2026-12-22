@@ -79,7 +79,8 @@ def test_native_binary_identity_and_immutable_recipe_revision(
     first = publish(catalog, FIXTURE_RECIPE, PackageInput(ref, files={"result.bin": artifact}))
     folder = catalog._stored_recipe(first.ref).directory
     metadata = yaml.safe_load((folder / "conandata.yml").read_text())["vectra"]
-    assert metadata == {"files": ["result.bin"], "payload": None}
+    assert metadata == {"format": 2}
+    assert catalog.info(first.ref).file_names == ("result.bin",)
     assert not (folder / "record.json").exists()
     assert not (folder / "artifacts").exists()
     assert first.binary_ref is not None

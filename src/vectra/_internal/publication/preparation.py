@@ -14,8 +14,9 @@ from frozendict import frozendict
 
 from ...api.errors import Conflict, InvalidPackage
 from ...api.records import JSON, Ref
+from ..conan.metadata import Documents
 from ..packages.history import History
-from ..packages.metadata import InterfaceData, PackageMetadata
+from ..packages.metadata import BinaryResult, InterfaceData, PackageMetadata, RecipeSpec
 
 
 @dataclass
@@ -29,6 +30,7 @@ class PackageInput:
     external_names: frozenset[str] = frozenset()
     interfaces: dict[str, InterfaceData] = field(default_factory=dict)
     tags: tuple[str, ...] = ()
+    roles: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     def map_artifacts(self, *, generated: bool) -> None:
         """Resolve role names once and share files across interface descriptors."""
@@ -50,6 +52,9 @@ class PackageInput:
             self.interfaces[key] = data.model_copy(update={"artifacts": names})
 
     def _metadata(self) -> dict[str, JSON]:
+        return self.metadata().export()
+
+    def metadata(self) -> PackageMetadata:
         if self.external_names - self.files.keys():
             raise InvalidPackage("External artifact names refer to undeclared files")
         metadata = PackageMetadata(
@@ -62,7 +67,7 @@ class PackageInput:
             tags=self.tags,
         )
         metadata.validate_for(self.ref)
-        return metadata.export()
+        return metadata
 
 
 @dataclass(frozen=True)
@@ -72,6 +77,9 @@ class ReleaseInputs:
     dependencies: tuple[Ref, ...] = ()
     history: History = field(default_factory=History)
     options: tuple[str, ...] = ()
+    build: tuple[Ref, ...] = ()
+    input_options: Mapping[str, Mapping[str, str | int | bool]] = field(default_factory=dict)
+    package_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -82,7 +90,8 @@ class Publication:
     ref: Ref
     inputs: ReleaseInputs
     declarations: str
-    metadata_json: str
+    spec: RecipeSpec
+    result: BinaryResult
     source: Path | None
     files: Mapping[str, Path]
     _file_stamps: Mapping[str, tuple[int, int, int, int, int]]
@@ -96,7 +105,8 @@ class Publication:
         *,
         attributes: Mapping[str, object] | None = None,
     ) -> Publication:
-        metadata = record._metadata()
+        metadata = record.metadata()
+        spec, result = RecipeSpec.split(metadata, record.roles)
         source = _local_path(record.source) if record.source is not None else None
         if source is not None and not source.is_dir():
             raise InvalidPackage(f"Git source path must be a repository directory: {source}")
@@ -106,7 +116,8 @@ class Publication:
             record.ref,
             inputs,
             _declarations(record.ref, attributes or {}),
-            json.dumps(metadata),
+            spec,
+            result,
             source,
             frozendict(files),
             frozendict({name: _file_stamp(path) for name, path in files.items()}),
@@ -114,11 +125,22 @@ class Publication:
 
     def conan_data(self) -> dict[str, object]:
         """Return a fresh mutable copy for Conan's YAML export."""
-        return {
+        data: dict[str, object] = {
             "requires": sorted(map(str, self.inputs.dependencies)),
-            "vectra": json.loads(self.metadata_json),
-            **self.inputs.history.export(),
+            "vectra": self.spec.model_dump(mode="json", exclude_defaults=True),
         }
+        if self.inputs.build:
+            data["build"] = sorted(map(str, self.inputs.build))
+        if self.inputs.input_options:
+            data["input_options"] = {
+                key: dict(sorted(value.items()))
+                for key, value in sorted(self.inputs.input_options.items())
+            }
+        return data
+
+    @property
+    def documents(self) -> Documents:
+        return Documents(history=self.inputs.history, result=self.result)
 
     def write_recipe(self, directory: Path) -> Path:
         """Stage a deterministic Conan recipe with only portable declarations."""

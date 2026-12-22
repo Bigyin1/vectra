@@ -73,9 +73,6 @@ class ConanCommands:
         except CatalogError:
             raise
         except Exception as exc:
-            # Conan wraps exceptions raised by a working recipe's validate() hook.
-            if arguments[0] in ("lock", "graph") and isinstance(exc.__context__, Conflict):
-                raise Conflict(_command_detail(arguments, str(exc.__context__))) from exc
             # Native commands can also report failures using regular Python exceptions.
             raise self._command_error(arguments, exc) from exc
 
@@ -93,12 +90,13 @@ class ConanCommands:
         message = _command_detail(arguments, message)
         if native_missing or download_missing:
             return NotFound(f"A required package is unavailable: {message}")
-        if message.startswith("Lockfile doesn't exist:"):
+        if "Cannot load recipe." in message or message.startswith("Lockfile doesn't exist:"):
             return InvalidPackage(message)
         if "not in lockfile" in message:
             return InvalidPackage(f"Recipe dependency is absent from its lockfile: {message}")
         if "Duplicated requirement:" in message:
             return InvalidPackage(f"Duplicate dependency: {message}")
+        command = "lock" if "--lockfile-out" in arguments else arguments[0]
         operation = {
             "graph": "resolve dependencies",
             "install": "retrieve package contents",
@@ -110,7 +108,7 @@ class ConanCommands:
             "lock": "create the dependency lockfile",
             "cache": "locate cached package data",
             "workspace": "update the workspace",
-        }.get(arguments[0], f"run Conan {arguments[0]}")
+        }.get(command, f"run Conan {command}")
         return CatalogError(f"Could not {operation}: {message}")
 
     @property
@@ -132,7 +130,7 @@ class ConanCommands:
             cleanup.enter_context(
                 cache_workspace(conan, enabled=arguments[:2] == ("graph", "info"))
             )
-            if arguments[:2] == ("lock", "create"):
+            if arguments[:2] == ("lock", "create") or "--lockfile-out" in arguments:
                 check_lock_editables(conan)
             _log_default_profiles(conan.profiles, arguments)
             Cli(conan).add_commands()
@@ -216,9 +214,9 @@ def _check_command_result(result: Mapping[str, object]) -> None:
 
 
 def _log_default_profiles(profiles: NativeProfiles, arguments: tuple[str, ...]) -> None:
-    command = arguments[0]
+    command = "lock" if "--lockfile-out" in arguments else arguments[0]
     # Commands such as graph info and install already print the profiles they load.
-    needs_profile_log = command == "export-pkg" or arguments[:2] == ("lock", "create")
+    needs_profile_log = command in {"lock", "export-pkg"}
     if not needs_profile_log or not ConanOutput.level_allowed(LEVEL_STATUS):
         return
     try:

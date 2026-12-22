@@ -141,9 +141,9 @@ def test_foreign_rtl_graph_and_private_inputs(
         recipe = locked_recipe(reader, path)
         ctx = reader.prepare(recipe, expected=RtlContext, dev=True).context
         assert not ctx.build_inputs and not ctx.dev_inputs
-        assert trace.recipe_downloads == 2
+        assert trace.recipe_downloads == 3
         lock = recipe.lockfile.read_text()
-        assert "vendor-generator" not in lock and "vendor-check" not in lock
+        assert "vendor-generator" in lock and "vendor-check" not in lock
         uart = ctx.dependencies.one(RtlSources, name="vendor-uart")
         assert uart.published_version == "1.4"
         children = ctx.dependencies.subgraph(uart)

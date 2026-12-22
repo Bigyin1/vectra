@@ -42,18 +42,36 @@ def create_lockfile(
     client: ConanCommands, recipe: Path, *, update: bool = False, dev: bool = False
 ) -> Path:
     """Resolve the recipe afresh and write its native lockfile alongside it."""
+    from ..packages.recipe import StoredRecipe
+    from .commands import command_graph
+    from .graph import ResolvedConanGraph
+    from .types import project_recipe
+
     output = recipe.with_name("conan.lock")
-    client.run(
-        "lock",
-        "create",
-        str(recipe),
-        f"--lockfile={output}" if dev and output.exists() and not update else "--lockfile=",
-        *development_args(dev),
-        "--lockfile-out",
-        str(output),
-        *(("--update",) if update else ()),
-        *client.source_args,
-    )
+    extend = dev and output.exists() and not update
+    with TemporaryDirectory(dir=output.parent) as temp:
+        target = Path(temp) / "conan.lock"
+        graph = command_graph(
+            client.run(
+                "graph",
+                "info",
+                str(recipe),
+                *((f"--lockfile={output}", "--lockfile-partial") if extend else ("--lockfile=",)),
+                *development_args(dev),
+                "--lockfile-out",
+                str(target),
+                *(("--update",) if update else ()),
+                *client.source_args,
+            )
+        )
+        resolved = ResolvedConanGraph(graph)
+        if update:
+            available = (node for node in resolved.nodes.values() if node.binary != "Missing")
+            for node in available:
+                StoredRecipe.selected(client, node, refresh=True)
+        if project := project_recipe(graph.root.conanfile):
+            project._check_pins(client, refresh=False)
+        target.replace(output)
     return output
 
 

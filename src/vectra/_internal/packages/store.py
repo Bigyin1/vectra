@@ -10,6 +10,7 @@ from ...api.errors import Conflict, InvalidPackage
 from ...api.records import Record, Ref
 from ..conan import lockfile as locks
 from ..conan.graph import ResolvedConanGraph
+from ..conan.types import resolved_options
 from .recipe import StoredRecipe
 
 if TYPE_CHECKING:
@@ -53,7 +54,7 @@ class PackageStore:
                 binary = self.resolved.package(selected).pref.repr_notime()
                 record = recipe.fetch_binary(self._client, binary)
             else:
-                record = recipe.record._with_contents()
+                record = recipe.record._with_contents(binary_ref=recipe.record.binary_ref)
             self._fetched[selected] = record
         return self._fetched[selected]
 
@@ -89,13 +90,31 @@ class PackageStore:
             )
 
     def _install(self, recipes: list[StoredRecipe], checkouts: set[Ref]) -> tuple[Record, ...]:
+        # CLI option patterns apply to all nodes of the same name, even private ones.
+        variants = self.resolved.private_variants(tuple(r.record.ref for r in recipes))
+        shared = []
+        installed: list[Record] = []
+        for recipe in recipes:
+            ref = recipe.record.ref
+            if ref.package_name not in variants:
+                shared.append(recipe)
+            elif ref in checkouts and recipe.has_source:
+                installed.extend(self._install_batch([recipe], checkouts))
+            else:
+                installed.append(self.artifact(ref))
+        if shared:
+            installed.extend(self._install_batch(shared, checkouts))
+        return tuple(installed)
+
+    def _install_batch(
+        self, recipes: list[StoredRecipe], checkouts: set[Ref]
+    ) -> tuple[Record, ...]:
         selected = {recipe.record.ref for recipe in recipes if recipe.has_source} & checkouts
         sources = {str(ref): ref in selected for ref in self.resolved.nodes}
         requires = tuple(recipe.reference for recipe in recipes)
+        options = self.resolved.install_options(tuple(r.record.ref for r in recipes))
         with locks.install_lockfile(self.resolved.native, self._lockfile) as lockfile:
-            native = self._client.install(
-                requires, sources, lockfile=lockfile, options=self.resolved.install_options
-            )
+            native = self._client.install(requires, sources, lockfile=lockfile, options=options)
         installed = ResolvedConanGraph(native)
         self._check_install(installed, recipes)
         return tuple(
@@ -118,5 +137,8 @@ class PackageStore:
             for ref in requested
         ):
             raise Conflict("Installed package IDs differ from the resolved graph")
-        if not set(installed.install_options).issubset(self.resolved.install_options):
+        if any(
+            resolved_options(installed.package(ref)) != resolved_options(self.resolved.package(ref))
+            for ref in requested
+        ):
             raise Conflict("Installed Conan options differ from the resolved graph")

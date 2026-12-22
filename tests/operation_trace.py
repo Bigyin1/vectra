@@ -15,6 +15,7 @@ from conan.tools.scm import Git  # type: ignore[import-untyped]
 from requests import PreparedRequest, Response, Session
 
 from vectra._internal.conan.client import ConanClient
+from vectra._internal.conan.metadata import Documents
 from vectra._internal.conan.types import NativeNode
 from vectra._internal.packages.recipe import StoredRecipe
 
@@ -85,15 +86,19 @@ def trace_operations() -> Iterator[OperationTrace]:
         trace._commands.append(arguments)
         return originals[0](client, *arguments, workspace=workspace)
 
-    def read(
+    def read(  # noqa: PLR0913 - Match the wrapped constructor.
         recipe: StoredRecipe,
         directory: Path,
         *,
         reference: str,
         node: NativeNode | None = None,
+        documents: Documents | None = None,
+        binary: str | None = None,
     ) -> None:
         trace._recipes.append(reference)
-        originals[1](recipe, directory, reference=reference, node=node)
+        originals[1](
+            recipe, directory, reference=reference, node=node, documents=documents, binary=binary
+        )
 
     def send(session: Session, request: PreparedRequest, **kwargs: object) -> Response:
         response = originals[2](session, request, **kwargs)

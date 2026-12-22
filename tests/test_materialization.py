@@ -83,7 +83,10 @@ def test_local_metadata_uses_names_and_record_decodes_package_paths(tmp_path: Pa
     assert local._metadata() == {"payload": local.payload, "files": ["timing/cpu.lib"]}
     local.source = None
     LocalRecipe(local).write(tmp_path / "downloaded")
-    record = StoredRecipe(tmp_path / "downloaded", reference=str(local.ref)).record
+    from vectra._internal.conan.metadata import Documents
+
+    docs = Documents.model_validate({"history": {}, "result": local._metadata()})
+    record = StoredRecipe(tmp_path / "downloaded", reference=str(local.ref), documents=docs).record
     assert record.file_names == ("timing/cpu.lib",)
     assert not record.files and record.source is None
     assert record.payload == local.payload
@@ -110,5 +113,5 @@ def test_package_source_metadata_belongs_to_conan(tmp_path: Path, field: str) ->
     data = yaml.safe_load(path.read_text())
     data["vectra"][field] = "unexpected"
     path.write_text(yaml.safe_dump(data))
-    with pytest.raises(InvalidPackage, match="Conan SCM"):
+    with pytest.raises(InvalidPackage, match="Extra inputs"):
         StoredRecipe(tmp_path, reference=str(local.ref))

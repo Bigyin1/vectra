@@ -30,25 +30,16 @@ if TYPE_CHECKING:
     from ...api.catalog import Catalog
     from ...api.recipes import Input, PackageRecipe
     from ...api.runtime import Context
+    from ..conan.commands import ConanCommands
     from ..publication.hooks import SelectedPin
 
 
 log = logging.getLogger(__name__)
 
 
-def _graph_recipes(graph: ResolvedConanGraph) -> dict[str, StoredRecipe]:
+def _graph_recipes(graph: ResolvedConanGraph, client: ConanCommands) -> dict[str, StoredRecipe]:
     """Read each resolved recipe's Vectra record in Conan dependency order."""
-    recipes = {}
-    for ref, node in graph.nodes.items():
-        package = node.conanfile
-        if package.recipe_folder is None:
-            raise InvalidPackage(f"Conan did not provide the recipe directory for {ref}")
-        recipes[ref._logical] = StoredRecipe(
-            Path(package.recipe_folder),
-            reference=str(ref),
-            node=node,
-        )
-    return recipes
+    return {ref._logical: StoredRecipe.selected(client, node) for ref, node in graph.nodes.items()}
 
 
 @dataclass(frozen=True)
@@ -137,7 +128,7 @@ class Graph:
         working = mode != "published"
         if working:
             native.validate_root(ref)
-        recipes = frozendict(_graph_recipes(native))
+        recipes = frozendict(_graph_recipes(native, catalog._client))
         project = project_recipe(native.native.root.conanfile) if working else None
         inputs = project._inputs if project else {}
         direct = frozendict({name: item.result for name, item in inputs.items()})
@@ -307,6 +298,8 @@ class Graph:
             for item in package.dependencies.direct_host.values()
         }
         inputs = self._declarations if root else self._recipe(target).inputs
+        if not root and (runtime := self._recipe(target).runtime_names) is not None:
+            selected = {name: value for name, value in selected.items() if name in runtime}
         if not root and inputs:
             # Editable packages only expose their runtime inputs.
             selected = {

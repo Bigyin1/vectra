@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.fixture_catalog import FIXTURE_RECIPE
-from tests.fixture_publication import export_recipe, publish
+from tests.fixture_publication import publish
 from tests.graph_helpers import Graph
 from tests.native_recipes import LocalRecipe
 from vectra._internal.conan.types import NativeGraph
@@ -183,7 +183,9 @@ def test_unpinned_external_requirement_stays_at_resolved_revision(
         dependencies=(parent,),
     )
     LocalRecipe(PackageInput(leaf.ref, {"new": "revision"})).write(tmp_path / "new-leaf")
-    catalog._client.upload(export_recipe(catalog, tmp_path / "new-leaf"))
+    catalog._client.upload(
+        catalog._client.export_package(tmp_path / "new-leaf").root.conanfile.ref.repr_notime()
+    )
     assert graph.get((parent,), with_sources=True)[0].source is not None
     assert catalog.get(leaf.ref).ref == leaf.ref
     assert catalog.get(leaf.ref.without_revision()).ref != leaf.ref
@@ -229,11 +231,10 @@ def test_required_parent_does_not_fetch_unselected_transitive_source(
 
 
 def test_metadata_only_record_is_not_installed_with_source_packages(
-    catalog: Catalog, checkout: Path, tmp_path: Path
+    catalog: Catalog, checkout: Path
 ) -> None:
     metadata = Ref.from_fields("soc.meta.run.default", "1.0")
-    LocalRecipe(PackageInput(metadata, {"meta": True})).write(tmp_path / "recipe-only")
-    catalog._client.upload(export_recipe(catalog, tmp_path / "recipe-only"))
+    publish(catalog, FIXTURE_RECIPE, PackageInput(metadata, {"meta": True}))
     dependency = publish(
         catalog,
         FIXTURE_RECIPE,

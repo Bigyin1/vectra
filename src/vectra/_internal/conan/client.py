@@ -8,7 +8,7 @@ from pathlib import Path
 from ...api.errors import CatalogError, NotFound
 from .commands import ConanCommands, command_graph
 from .lockfile import development_args
-from .types import NativeGraph, declared_requirements
+from .types import NativeGraph, declared_requirements, project_recipe
 
 
 def _require_args(references: tuple[str, ...]) -> tuple[str, ...]:
@@ -68,6 +68,8 @@ class ConanClient(ConanCommands):
         if not update and lockfile is None and self.remote and self._floating_requirements(graph):
             # A pinned recipe can still depend on packages without a pinned revision.
             return self.graph(path, requires=requires, update=True, dev=dev)
+        if project := project_recipe(graph.root.conanfile):
+            project._check_pins(self, refresh=update)
         return graph
 
     def _floating_requirements(self, graph: NativeGraph) -> bool:

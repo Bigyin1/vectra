@@ -17,7 +17,7 @@ vectra-stub-rtl --log-level status tree --recipe conanfile.py
 
 | Command | Arguments and options | Result |
 |---|---|---|
-| `lock [RECIPE] [--dev]` | Optional positional recipe path. `--update` checks the remote for newer revisions. | Creates or refreshes `conan.lock` next to the recipe. Without `--update`, Conan uses locally cached revisions when available. |
+| `lock [RECIPE] [--dev]` | Optional positional recipe path. `--update` checks for newer revisions and refreshes metadata for available binaries. | Creates or refreshes `conan.lock` next to the recipe. Without `--update`, Conan uses locally cached revisions when available. |
 | `tree [--dev] [--explain-pins]` | `--recipe FILE` | Shows the Conan dependencies resolved using the recipe's lockfile. `(*)` marks a subtree shown earlier. `(editable)` marks a workspace dependency. |
 
 Both commands default to `./conanfile.py`. Create and commit `conan.lock`
@@ -38,7 +38,7 @@ demo-soc--synth/1.0
 ```
 
 Use `tree --explain-pins` to replace the summary with a trace of both local
-and inherited pins. The trace uses recipe metadata alone. A pin declared
+and inherited pins. The trace reads binary metadata without downloading archive contents. A pin declared
 by several stages shows every source, with `(*)` marking a shared ancestor.
 `Earlier history unavailable` identifies where the recorded chain ends.
 
