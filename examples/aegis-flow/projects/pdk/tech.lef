@@ -1,0 +1,5 @@
+# Stub technology file
+LAYER metal1
+  TYPE ROUTING ;
+  DIRECTION HORIZONTAL ;
+END metal1

@@ -29,7 +29,9 @@ uv build --all-packages
 Tests use separate Conan homes and temporary servers on local ports. CI
 requires 95% coverage across the unit and integration suites. To run only the
 tests marked as registry integration tests, run
-`uv run --frozen pytest -m 'conan_remote and not rtl_corpus'`.
+`uv run --frozen pytest -m 'conan_remote and not rtl_corpus and not aegis'`.
+The [Aegis integration suite](../examples/aegis-flow/README.md#run-locally)
+uses Dart and ROHD in a separate CI job.
 
 The performance suite measures SDK overhead and SystemVerilog package sorting.
 It also checks the number of Conan commands and PySlang compilations.
@@ -132,8 +134,9 @@ Follow a request through these packages under `src/vectra`.
 ## Python extensions
 
 The uv workspace includes the [extensions](api/extensions.md) in `extensions/`
-and the application in `examples/stub-flow`. The development group installs
-them together. Build the six distributions with `uv build --all-packages`.
+and the [SoC](stub-flow.md) and [FPGA](../examples/aegis-flow/README.md) examples.
+The development group installs them together. Build the distributions with
+`uv build --all-packages`.
 CI checks the installed core first, then adds extensions and runs the example CLI.
 
 ## RTL code map

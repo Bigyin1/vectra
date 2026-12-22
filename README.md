@@ -23,6 +23,10 @@ A standalone [synthesis recipe](docs/api/extensions.md#use-synthesis-without-a-f
 can run with the default context. A team can share the same tool and add
 its own naming, input validation and CLI conventions through a Python flow.
 
+The [Aegis FPGA example](examples/aegis-flow/README.md) generates SystemVerilog
+from Dart with ROHD and publishes it as a Conan binary. Its downstream tools
+use the packaged RTL without a source checkout.
+
 The same flow can use published dependencies in CI and local Git checkouts
 during development, whether the recipes live in one repository or several.
 

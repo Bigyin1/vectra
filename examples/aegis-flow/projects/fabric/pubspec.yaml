@@ -1,0 +1,6 @@
+name: aegis_fabric
+publish_to: none
+environment:
+  sdk: ^3.11.2
+dependencies:
+  rohd: 0.6.8
