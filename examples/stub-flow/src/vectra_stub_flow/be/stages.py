@@ -15,17 +15,17 @@ from vectra_physical import (
     TimingModels,
 )
 from vectra_rtl import RtlResolver
-from vectra_rtl.context import RtlInputContext
 
 from vectra.api.records import JSON
 from vectra.api.runtime import Result
 
 from ..common.reports import macro_summary
-from ..common.stage import GeneratedRecipe, StubContext
+from ..common.stage import DesignContext, GeneratedRecipe, StubContext
+from ..inputs import Groups
 from ..rtl.policy import PHYSICAL_RTL
 
 
-class SynthesisContext(RtlInputContext, StubContext):
+class SynthesisContext(DesignContext):
     command = "synth"
 
     @cached_property
@@ -37,7 +37,6 @@ class SynthesisContext(RtlInputContext, StubContext):
 
     def validate_inputs(self) -> None:
         super().validate_inputs()
-        self.require_own_stage(self.design)
         self.require_pinned_inputs(PhysicalData)
 
     def input_metadata(self) -> dict[str, JSON]:
@@ -65,11 +64,11 @@ class PnRContext(StubContext):
 
     @property
     def netlist(self) -> Netlist:
-        return self.build_inputs.group("netlist").one(Netlist)
+        return self.build_inputs.group(Groups.NETLIST).one(Netlist)
 
     @cached_property
     def scan(self) -> ScanTcl | None:
-        return scan_tcl(self, self.netlist, group="scan")
+        return scan_tcl(self, self.netlist, scripts=self.build_inputs.group(Groups.SCAN))
 
     def validate_inputs(self) -> None:
         netlist, scan = self.netlist, self.scan

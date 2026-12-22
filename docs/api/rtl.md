@@ -53,42 +53,31 @@ For published model path variables, supply an RTL interface with a
 
 ## Use a design input
 
-For synthesis, DFT insertion or another tool that consumes an existing
-design, set the recipe's `context_type` to `vectra_rtl.context.RtlInputContext`
-or a subclass. By default it expects one build input in the `design` group
-and requests the `synth` target. A flow can change both names and register
-providers for additional formats.
+The flow selects a design from the build inputs and passes it to
+`rtl.sources()`. Other inputs can provide RTL models without becoming
+candidates for the design. This tool reads the DFT result from a group
+named `logic`.
 
 ```python
-from vectra.api.recipes import Input, PackageRecipe
+from vectra.api.runtime import Context
 from vectra_dft import DftRtl
 from vectra_dft.rtl import DftRtlProvider
-from vectra_rtl import RtlResolver
-from vectra_rtl.context import RtlInputContext
+from vectra_rtl import RtlResolver, SourceList, rtl
 
 
-class ToolContext(RtlInputContext):
-    design_group = "logic"
-    rtl_target = "synth"
+def synthesis_sources(ctx: Context) -> SourceList:
+    design = ctx.build_inputs.group("logic").one(DftRtl)
     resolver = RtlResolver(providers=(DftRtlProvider(),))
-
-
-class Recipe(PackageRecipe):
-    name = "chip--synth"
-    version = "1.0"
-    context_type = ToolContext
-
-    @classmethod
-    def resolve_inputs(cls):
-        yield Input("chip--dft-rtl/1.0", DftRtl, "build", group="logic")
+    return rtl.sources(ctx, root=design, target="synth", resolver=resolver)
 ```
 
-Preparation checks the group and whether the resolver supports the selected
-package. `ctx.design` retains the recipe's reader. The first access to
-`ctx.rtl_sources` builds a `SourceList` from that design and its runtime
-dependencies. Tools and the transformation share it for this invocation.
-See the [Stub Flow synthesis context](../../examples/stub-flow/src/vectra_stub_flow/be/stages.py)
-for selecting a resolver from the declared input interface.
+When a recipe can choose between original and DFT RTL from one package,
+use `group.direct()` to retain the declared reader. Check that the group
+contains exactly one input, then select the resolver based on
+`design.interface_type(DftRtl.id)`. The
+[Stub Flow synthesis context](../../examples/stub-flow/src/vectra_stub_flow/be/stages.py)
+uses this approach. Its [DesignContext](../../examples/stub-flow/src/vectra_stub_flow/common/stage.py)
+caches the source list for all tools in one invocation.
 
 ## Select RTL dependencies
 

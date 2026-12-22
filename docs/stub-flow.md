@@ -125,7 +125,8 @@ selects the `design` group. `Memory(...)` and `TechLib(...)` select
 The remaining groups are `macros`, `netlist`, `scan`, `layout` and `scripts`.
 No extra arguments are required in project recipes.
 
-DFT insertion and synthesis share [RtlInputContext](api/rtl.md#use-a-design-input).
+Stub Flow defines the group names in [Groups](../examples/stub-flow/src/vectra_stub_flow/inputs.py).
+DFT insertion and synthesis share its [DesignContext](api/rtl.md#use-a-design-input).
 Both read `ctx.rtl_sources`. Synthesis uses the DFT provider when the recipe
 declares `DftRtl`. Declaring `Rtl` selects the original sources even when the
 same package also publishes the transformed design.
@@ -160,6 +161,30 @@ uses build inputs for its netlist, scan script, CPU layout, memories, technology
 library and scripts. Its lint report separates `build_inputs` and runtime
 `dependencies`. A consumer downloading the layout can inspect the build
 history without resolving the intermediate packages.
+
+## Consume external Soft IP
+
+A published UART from another flow can be a regular runtime dependency.
+Use its exact Conan reference. The package needs a compatible `vectra.rtl`
+interface with Git sources and `sources.yaml` or packaged RTL under `rtl/`.
+
+```python
+from vectra_stub_flow import HardMacro
+from vectra_stub_flow.inputs import Rtl
+
+
+class Soc(HardMacro.RtlRecipe):
+    name = "soc--rtl"
+    version = "1.0"
+    inputs = (Rtl("vendor-uart/2.1"),)
+```
+
+The consumer installs its own flow and RTL extension. The UART needs no
+Stub Flow naming convention or tags. If it requires `vendor-fifo/1.0`
+at runtime, the source list includes FIFO, UART and SoC in that order.
+A shared FIFO appears once. Conflicting runtime versions fail during Conan
+resolution. The producer's private build and development inputs, local group
+names and pin choices stay outside the consuming RTL graph.
 
 ## Inspect the RTL graph
 

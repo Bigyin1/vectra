@@ -122,15 +122,20 @@ Editable results have no published build history.
 
 A working recipe can assign a local purpose to each direct input. For example,
 a DFT tool needs one design even when its memory and library inputs also
-publish RTL models.
+publish RTL models. Extension functions can accept a `Dependencies` selection
+or a `DependencyGraph` from `vectra.api.runtime`. The flow chooses the names
+of the groups and passes the selected inputs to those functions.
 
 ```python
+from vectra.api.runtime import Dependencies, DependencyGraph
 from vectra_rtl import RtlSources
 from vectra_rtl.filters import has_rtl_inputs
 
-designs = ctx.build_inputs.group("design")
+designs: Dependencies = ctx.build_inputs.group("design")
 design = designs.one(RtlSources)
-graph = designs.graph(select=has_rtl_inputs, stop_at=lambda p: not has_rtl_inputs(p))
+graph: DependencyGraph = designs.graph(
+    select=has_rtl_inputs, stop_at=lambda p: not has_rtl_inputs(p)
+)
 for package in graph.topological():
     print(package.ref, package.options, [child.ref for child in graph.dependencies(package)])
 ```

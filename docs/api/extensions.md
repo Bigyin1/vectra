@@ -10,7 +10,7 @@ a Conan graph without installing the producer's Python flow.
 | --- | --- | --- |
 | [`vectra-rtl`](../../extensions/rtl/README.md) | Core | `RtlSources`, recipes, source list assembly and optional CLI tools |
 | [`vectra-physical`](../../extensions/physical/src/vectra_physical) | Core | Netlists, layout and timing interfaces, graph queries |
-| [`vectra-dft`](../../extensions/dft/src/vectra_dft) | Core | DFT results and scan ancestry checks. Optional RTL adapter and simulation context |
+| [`vectra-dft`](../../extensions/dft/src/vectra_dft) | Core | DFT results and scan ancestry checks. Optional RTL adapter and simulation inputs |
 | [`vectra-cells`](../../extensions/cells/src/vectra_cells) | Core, physical | Cell labels and, with the `rtl` extra, memory and technology recipes |
 
 The table shows dependencies within the Vectra workspace. In this checkout
@@ -39,10 +39,13 @@ matching children. Omit `corner` to include unlabelled timing models.
 
 | Decision | Owner |
 |---|---|
-| Which package revisions to resolve and when to fetch files | Conan and Vectra |
+| Package names, versions and options to request | The project recipe |
+| Input groups, naming conventions, pinning and CLI commands | The flow |
+| Package revisions and dependency conflicts | Conan |
+| Graph queries, history, interface checks and lazy access to files | Vectra |
 | Which interfaces a tool needs | Its reader declares `requires_interfaces` |
 | Which published versions and metadata the reader understands | The consuming extension implements `accepts_version()` and `validate_metadata()` |
-| Which input plays a role, which graph branches to visit and how to combine their files | The flow uses input groups, predicates and tool-specific adapters |
+| How to turn selected packages into tool inputs | Extensions supply algorithms and the flow chooses traversal rules and adapters |
 
 Vectra checks the requested IDs and invokes the consumer's compatibility
 rules. Two extensions can share an interface without importing each other.
@@ -87,7 +90,7 @@ from vectra_dft import scan_tcl
 from vectra_physical import Netlist
 
 netlist = ctx.build_inputs.one(Netlist)
-scan = scan_tcl(ctx, netlist)
+scan = scan_tcl(ctx, netlist, scripts=ctx.build_inputs.group("scan"))
 script = scan.scan_tcl if scan else None
 ```
 
@@ -96,14 +99,21 @@ your tools.
 
 - `vectra-dft[rtl]` provides `vectra_dft.rtl.DftRtlProvider`. It reads the
   `dft-rtl` artifact and contributes it to the [RTL source list](rtl.md#use-a-design-input).
-- `vectra-dft[physical]` provides `vectra_dft.physical.SimulationContext`.
-  It selects a `RoutedDesign` and checks its ATPG artifact in metadata before
-  fetching files. The tool reads `ctx.layout.routed_netlist` and `ctx.atpg_data`.
-  Override `layout_group` to change the default group name `layout`.
+- `vectra-dft[physical]` provides `simulation_inputs()`. It checks the selected
+  routed design for ATPG data before fetching files.
 
-A flow can require more interfaces in the input declaration. Stub Flow
-requests a full `PnRResult` and checks the component name. Call
-`super().validate_inputs()` when adding checks in a context subclass.
+```python
+from vectra_dft.physical import simulation_inputs
+from vectra_physical import RoutedDesign
+
+layout = ctx.build_inputs.group("implementation").one(RoutedDesign)
+simulation = simulation_inputs(layout)
+run_tool(simulation.routed_netlist, simulation.atpg_data)
+```
+
+The example chooses the group `implementation`. Stub Flow uses `layout`,
+requests a full `PnRResult` and checks the component name. Both flows can
+use the same DFT helper without sharing their group names.
 
 ## Use a recipe without Stub Flow
 

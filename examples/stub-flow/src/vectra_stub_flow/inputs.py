@@ -18,6 +18,19 @@ from vectra.api.runtime import Package
 from .rtl.packages import PhysicalModel
 
 
+class Groups:
+    """Local purposes for direct inputs in Stub Flow recipes."""
+
+    DESIGN = "design"
+    MACROS = "macros"
+    MEMORIES = "memories"
+    TECHNOLOGY = "technology"
+    NETLIST = "netlist"
+    SCAN = "scan"
+    LAYOUT = "layout"
+    SCRIPTS = "scripts"
+
+
 def component_name(ref: Ref | str) -> str | None:
     """Interpret the stub flow's component--stage convention."""
     package = ref.package_name if isinstance(ref, Ref) else ref
@@ -54,8 +67,8 @@ class Macro:
         object.__setattr__(self, "pnr", str(pnr_ref))
 
     def rtl_inputs(self) -> Iterator[Input]:
-        yield Input(self.rtl, RtlSources, "runtime", group="macros")
-        yield Input(self.pnr, PhysicalModel, "dev", pin=True, group="macros")
+        yield Input(self.rtl, RtlSources, "runtime", group=Groups.MACROS)
+        yield Input(self.pnr, PhysicalModel, "dev", pin=True, group=Groups.MACROS)
 
 
 @dataclass(frozen=True)
@@ -84,9 +97,8 @@ class _Own:
     role: type[_Stage]
     version: str
 
-    def resolve(self, owner: str | None) -> _Stage:
-        component, separator, _ = (owner or "").partition("--")
-        if not separator:
+    def resolve(self, component: str | None) -> _Stage:
+        if component is None:
             raise InvalidPackage(f"{self.role.__name__}.own() requires a component--stage recipe")
         return self.role(str(stage_ref(component, self.role.stage, self.version)))
 
@@ -102,26 +114,26 @@ class _Stage(_Reference):
 
 class Rtl(_Stage):
     stage = "rtl"
-    group = "design"
+    group = Groups.DESIGN
     reader = RtlSources
     rtl_scope = "runtime"
 
 
 class DftRtl(_Stage):
     stage = "dft-rtl"
-    group = "design"
+    group = Groups.DESIGN
     reader = dft.DftRtl
 
 
 class Netlist(_Stage):
     stage = "synth"
-    group = "netlist"
+    group = Groups.NETLIST
     reader = physical.Netlist
 
 
 class ScanTcl(_Stage):
     stage = "scan-tcl"
-    group = "scan"
+    group = Groups.SCAN
     reader = dft.ScanTcl
 
 
@@ -129,14 +141,14 @@ class PnR(_Stage):
     """The layout of this design for post-layout simulation."""
 
     stage = "pnr"
-    group = "layout"
+    group = Groups.LAYOUT
     reader = physical.PnRResult
 
 
 class MacroPnR(_Reference):
     """A physical dependency shared between synthesis and PnR."""
 
-    group = "macros"
+    group = Groups.MACROS
     reader = physical.PnRResult
     pinned = True
 
@@ -144,7 +156,7 @@ class MacroPnR(_Reference):
         """Expand component/version. A Ref always names the exact layout package."""
         if isinstance(ref, str):
             component, _, version = ref.partition("/")
-            if "--" not in component:
+            if component_name(component) is None:
                 ref = stage_ref(component, PnR.stage, version)
         super().__init__(str(ref))
 
@@ -157,7 +169,7 @@ class _Cell(_Reference):
 
 
 class Memory(_Cell):
-    group = "memories"
+    group = Groups.MEMORIES
 
 
 class PrivateMemory(Memory):
@@ -165,7 +177,7 @@ class PrivateMemory(Memory):
 
 
 class TechLib(_Cell):
-    group = "technology"
+    group = Groups.TECHNOLOGY
 
 
 class PrivateTechLib(TechLib):
@@ -173,7 +185,7 @@ class PrivateTechLib(TechLib):
 
 
 class TclScripts(_Reference):
-    group = "scripts"
+    group = Groups.SCRIPTS
     reader = Package
     rtl_scope = "dev"
 
@@ -194,7 +206,7 @@ def tool_inputs(
 ) -> Iterator[Input]:
     component = component_name(owner) if owner else None
     for entry in inputs:
-        item = entry.resolve(owner) if isinstance(entry, _Own) else entry
+        item = entry.resolve(component) if isinstance(entry, _Own) else entry
         if not isinstance(item, _Reference):
             raise InvalidPackage(f"Unsupported tool input {item!r}")
         if isinstance(item, (PnR, MacroPnR)) and not isinstance(item, layout):

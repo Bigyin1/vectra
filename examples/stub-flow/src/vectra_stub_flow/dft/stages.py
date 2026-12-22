@@ -4,25 +4,25 @@ from functools import cached_property
 from pathlib import Path
 
 from vectra_dft import DftRtl, DftSimulation, ScanTcl
-from vectra_dft.physical import SimulationContext as VectorSimulationContext
-from vectra_physical import Netlist
-from vectra_rtl.context import RtlInputContext
+from vectra_dft.physical import SimulationInputs, simulation_inputs
+from vectra_physical import Netlist, RoutedDesign
+from vectra_rtl import RtlSources
 
+from vectra.api.errors import InvalidPackage
 from vectra.api.records import JSON
 from vectra.api.runtime import Result
 
-from ..common.stage import GeneratedRecipe, StubContext
-from ..inputs import PnR
-from ..rtl.policy import PHYSICAL_RTL
+from ..common.stage import DesignContext, GeneratedRecipe, StubContext
+from ..inputs import Groups, PnR
 
 
-class DftInsertionContext(RtlInputContext, StubContext):
+class DftInsertionContext(DesignContext):
     command = "dft-rtl"
-    resolver = PHYSICAL_RTL
 
     def validate_inputs(self) -> None:
+        if not self.design.interface_type(RtlSources.id):
+            raise InvalidPackage(f"DFT insertion requires original RTL, got {self.design.ref}")
         super().validate_inputs()
-        self.require_own_stage(self.design)
 
     def input_metadata(self) -> dict[str, JSON]:
         return {"sources": [path.name for path in self.rtl_sources.files]}
@@ -45,7 +45,7 @@ class ScanContext(StubContext):
 
     @cached_property
     def netlist(self) -> Netlist:
-        return self.build_inputs.group("netlist").one(Netlist)
+        return self.build_inputs.group(Groups.NETLIST).one(Netlist)
 
     def validate_inputs(self) -> None:
         self.require_own_stage(self.netlist)
@@ -58,19 +58,24 @@ def generate_scan_tcl(ctx: ScanContext, directory: Path) -> Result:
     )
 
 
-class SimulationContext(VectorSimulationContext, StubContext):
+class SimulationContext(StubContext):
     command = "dft-sim"
 
+    @cached_property
+    def simulation(self) -> SimulationInputs:
+        layout = self.build_inputs.group(Groups.LAYOUT).one(RoutedDesign)
+        self.require_own_stage(layout)
+        return simulation_inputs(layout)
+
     def validate_inputs(self) -> None:
-        self.require_own_stage(self.layout)
-        super().validate_inputs()
+        _ = self.simulation
 
 
 def simulate_vectors(ctx: SimulationContext, directory: Path) -> Result:
     return ctx.write_outputs(
         DftSimulation.create(vectors=directory / "vectors.json"),
-        netlist=ctx.layout.routed_netlist,
-        atpg_simulation_data=ctx.atpg_data,
+        netlist=ctx.simulation.routed_netlist,
+        atpg_simulation_data=ctx.simulation.atpg_data,
     )
 
 

@@ -2,10 +2,11 @@
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.runtime import Context, Package
-from vectra_rtl import SourceList
+from vectra_rtl import BuildContext, SourceList
 from vectra_rtl.providers import DEFAULT_RESOLVER, RtlResolver
 
-from .context import RtlContext, dependency_sources
+from .context import RtlContext
+from .sources import _prepared_sources
 
 
 def sources(
@@ -21,4 +22,6 @@ def sources(
             return ctx.sources(target=target, resolver=resolver)
         if not resolver.providers:
             raise InvalidPackage("Specify an RTL input as root for this context")
-    return dependency_sources(ctx, root, target=target, resolver=resolver)
+    return _prepared_sources(
+        ctx, root, None, target, context=BuildContext(), config=None, resolver=resolver
+    )

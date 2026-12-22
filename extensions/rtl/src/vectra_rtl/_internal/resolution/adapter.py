@@ -12,8 +12,7 @@ from vectra.api.config import VectraConfig
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import PackageRecipe
 from vectra.api.records import Ref
-from vectra.api.runtime import Context, Interface, Package
-from vectra.api.runtime.dependencies import DependencyGraph
+from vectra.api.runtime import Context, DependencyGraph, Interface, Package
 from vectra_rtl.context import RtlContext
 from vectra_rtl.providers import RtlProvider, RtlResolver, RtlSelection
 

@@ -6,13 +6,15 @@ from pathlib import Path
 from typing import ClassVar
 
 from vectra_physical import PhysicalFiles, PhysicalInputs
+from vectra_rtl import RtlResolver, SourceList, rtl
 
 from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import Input, PackageRecipe
 from vectra.api.records import JSON
 from vectra.api.runtime import Context, Package, Result
 
-from ..inputs import MacroPnR, PnR, ToolInput, component_name, tool_inputs
+from ..inputs import Groups, MacroPnR, PnR, ToolInput, component_name, tool_inputs
+from ..rtl.policy import PHYSICAL_RTL
 from .reports import StageReport, input_summary
 
 
@@ -33,16 +35,16 @@ class StubContext(Context):
     def physical(self) -> PhysicalInputs:
         inputs = self.build_inputs
         return PhysicalInputs.from_groups(
-            macros=inputs.group("macros"),
-            memories=inputs.group("memories"),
-            libraries=inputs.group("technology"),
+            macros=inputs.group(Groups.MACROS),
+            memories=inputs.group(Groups.MEMORIES),
+            libraries=inputs.group(Groups.TECHNOLOGY),
         )
 
     @property
     def tcl_scripts(self) -> tuple[Path, ...]:
         return tuple(
             path
-            for package in self.build_inputs.group("scripts").direct()
+            for package in self.build_inputs.group(Groups.SCRIPTS).direct()
             for path in package.files.values()
             if path.suffix == ".tcl"
         )
@@ -76,6 +78,34 @@ class StubContext(Context):
             },
             **self.input_metadata(),
         }
+
+
+class DesignContext(StubContext):
+    """DFT insertion and synthesis consume one design alongside physical models."""
+
+    @cached_property
+    def design(self) -> Package:
+        inputs = self.build_inputs.group(Groups.DESIGN)
+        if len(inputs) != 1:
+            names = ", ".join(inputs) or "none"
+            raise InvalidPackage(
+                f"{self.ref} requires exactly one input in {Groups.DESIGN!r}, got {names}"
+            )
+        # Keep the declared reader if the package offers both original and DFT RTL.
+        return inputs.direct()[0]
+
+    @property
+    def resolver(self) -> RtlResolver:
+        return PHYSICAL_RTL
+
+    def validate_inputs(self) -> None:
+        self.require_own_stage(self.design)
+        if not self.resolver.supports(self.design):
+            raise InvalidPackage(f"No RTL provider for {self.design.ref} in {Groups.DESIGN!r}")
+
+    @cached_property
+    def rtl_sources(self) -> SourceList:
+        return rtl.sources(self, root=self.design, target="synth", resolver=self.resolver)
 
 
 class GeneratedRecipe(PackageRecipe):

@@ -2067,4 +2067,42 @@ class Recipe(HardMacro.SynthesisRecipe):
 """)
         recipe = locked_recipe(reader, path)
         ctx = reader.prepare(recipe, expected=SynthesisContext).context
-        assert [file.name for file in ctx.rtl_sources.files] == [expected]
+        sources = ctx.rtl_sources
+        assert [file.name for file in sources.files] == [expected]
+        with trace_operations() as repeat:
+            assert ctx.rtl_sources is sources
+            assert not repeat.commands
+
+
+@pytest.mark.conan_remote
+def test_design_group_validation_precedes_download(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    env = Sandbox(conan_server, tmp_path / "producer")
+    for name in ("rtl", "other"):
+        item = env.package(Ref(f"chip--{name}/1.0"), files={"scan.sv": "module scan; endmodule"})
+        item.interfaces = {
+            RtlSources.id: InterfaceData(version="1.0"),
+            dft.DftRtl.id: InterfaceData(version="1.0", artifacts={"dft-rtl": "scan.sv"}),
+        }
+        env.publish(item)
+
+    reader = env.new_catalog()
+    path = tmp_path / "conanfile.py"
+    for inputs, message in (
+        ("", "exactly one input.*none"),
+        ('Rtl.own("1.0"), Rtl("chip--other/1.0")', "exactly one input.*chip--rtl.*chip--other"),
+        ('Rtl.own("1.0"),', "No RTL provider"),
+        ('DftRtl("chip--other/1.0"),', "requires original RTL"),
+    ):
+        path.write_text(f"""from vectra_stub_flow import HardMacro
+from vectra_stub_flow.inputs import Rtl, DftRtl
+class Recipe(HardMacro.DftInsertionRecipe):
+    name = "chip--dft-rtl"
+    version = "1.0"
+    inputs = ({inputs})
+""")
+        recipe = locked_recipe(reader, path)
+        with trace_operations() as trace, pytest.raises(InvalidPackage, match=message):
+            reader.prepare(recipe)
+        assert trace.package_downloads == trace.source_clones == 0

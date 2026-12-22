@@ -37,6 +37,7 @@ jobs:
           .core-test/bin/python -c "from vectra_cells.recipes import CompiledMemoryRecipe, TechnologyLibraryRecipe"
           uv pip install --python .core-test/bin/python -c .core-test/constraints.txt dist/vectra_stub_flow-*.whl
           .core-test/bin/vectra-stub-be --help
+          .core-test/bin/python -m pytest -o addopts="" tests/test_external_soft_ip.py
   integration:
     runs-on: ubuntu-latest
     timeout-minutes: 15

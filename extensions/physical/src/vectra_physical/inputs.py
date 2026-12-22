@@ -5,8 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from vectra.api.runtime import Package
-from vectra.api.runtime.dependencies import Dependencies
+from vectra.api.runtime import Dependencies, Package
 
 from .interfaces import PhysicalData, PhysicalLayout, PnRResult, TimingModels
 

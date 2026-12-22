@@ -6,7 +6,7 @@ import pytest
 import yaml  # type: ignore[import-untyped]
 from vectra_rtl import RtlSources, rtl, source_list
 from vectra_rtl._internal.slang.pipeline import check_sources
-from vectra_rtl.context import RtlContext, dependency_sources
+from vectra_rtl.context import RtlContext
 
 from tests.fixture_catalog import FIXTURE_RECIPE
 from tests.fixture_git import git_commit, git_repository, git_upstream, write_files
@@ -476,7 +476,7 @@ def test_thin_verilog_library_prepares_its_own_path_variables(
     ctx = reader.prepare(recipe, expected=RtlContext).context
     assert ctx.sources("top", target="synth").vlibs == sources.vlibs
     with trace_operations() as repeat:
-        assert dependency_sources(ctx, ctx.dependencies.one(LocalModels), target="synth").vlibs == (
+        assert rtl.sources(ctx, root=ctx.dependencies.one(LocalModels), target="synth").vlibs == (
             installation / "models",
         )
         assert ctx.sources("top", target="synth").vlibs == sources.vlibs

@@ -10,6 +10,7 @@ from vectra_rtl.context import RtlContext
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import JSON
 
+from ..inputs import Groups
 from .packages import PhysicalModel
 from .policy import PHYSICAL_RTL
 
@@ -34,8 +35,8 @@ class RtlChecks:
         report = _source_report(sources)
         layouts: tuple[PhysicalModel, ...] = (
             (
-                *self.context.dev_inputs.group("macros").all(PhysicalModel),
-                *self.context.dependencies.group("memories").all(PhysicalModel),
+                *self.context.dev_inputs.group(Groups.MACROS).all(PhysicalModel),
+                *self.context.dependencies.group(Groups.MEMORIES).all(PhysicalModel),
             )
             if physical
             else ()

@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 from vectra_rtl import BuildContext, RtlInputs, RtlResolver, RtlSelection, rtl, source_list
-from vectra_rtl.context import RtlInputContext
 
 from examples.analog import BehavioralModel, Spice
 from examples.analog.rtl import AnalogModels
@@ -232,43 +231,31 @@ def test_design_input_uses_external_provider_without_stub_flow(
     path = tmp_path / "conanfile.py"
     reader = env.new_catalog()
 
-    def write_recipe(pll_group: str, script_group: str) -> None:
-        path.write_text(f"""from examples.analog.rtl import AnalogModels
-from vectra.api.recipes import Input, PackageRecipe
+    path.write_text("""from vectra.api.recipes import Input, PackageRecipe
 from vectra.api.runtime import Package
-from vectra_rtl import RtlResolver
-from vectra_rtl.context import RtlInputContext
-
-class Tool(RtlInputContext):
-    design_group = "model"
-    rtl_target = "sim"
-    resolver = RtlResolver(providers=(AnalogModels(),))
 
 class Recipe(PackageRecipe):
     name = "tool"
     version = "1.0"
-    context_type = Tool
 
     @classmethod
     def resolve_inputs(cls):
-        yield Input("pll/1.0", Package, "build", group="{pll_group}")
-        yield Input("scripts/1.0", Package, "build", group="{script_group}")
+        yield Input("pll/1.0", Package, "build", group="model")
+        yield Input("scripts/1.0", Package, "build", group="support")
 """)
-
-    write_recipe("model", "support")
     recipe = locked_recipe(reader, path)
+    resolver = RtlResolver(providers=(AnalogModels(),))
     with trace_operations() as trace:
-        ctx = reader.prepare(recipe, expected=RtlInputContext).context
-        assert ctx.design.ref.package_name == "pll"
+        ctx = reader.prepare(recipe).context
+        design = ctx.build_inputs.group("model").one(BehavioralModel)
+        assert design.ref.package_name == "pll"
+        assert resolver.supports(design)
+        assert not resolver.supports(ctx.build_inputs["scripts"])
         assert trace.package_downloads == 0
-        sources = ctx.rtl_sources
+        sources = rtl.sources(ctx, root=design, target="sim", resolver=resolver)
         assert sources.target == "sim"
         assert [p.name for p in sources.files] == ["behavior.sv"]
         assert trace.downloaded_packages == ("pll",)
     with trace_operations() as repeat:
-        assert ctx.rtl_sources is sources
+        assert rtl.sources(ctx, root=design, target="sim", resolver=resolver) == sources
         assert not repeat.commands
-    for group, message in (("model", "exactly one input"), ("support", "No RTL provider")):
-        write_recipe(group, "model")
-        with pytest.raises(InvalidPackage, match=message):
-            reader.prepare(locked_recipe(reader, path))

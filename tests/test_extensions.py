@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pytest
 import vectra_physical as physical
-from vectra_dft.physical import SimulationContext
+from vectra_dft import ScanTcl, scan_tcl
+from vectra_dft.physical import simulation_inputs
 
 from tests.helpers import locked_recipe
 from tests.operation_trace import trace_operations
@@ -82,16 +83,11 @@ def test_simulation_needs_only_routed_design(
     env.publish(item)
     path = tmp_path / "conanfile.py"
     path.write_text("""from vectra.api.recipes import Input, PackageRecipe
-from vectra_dft.physical import SimulationContext
 from vectra_physical import RoutedDesign
-
-class Check(SimulationContext):
-    layout_group = "implementation"
 
 class Recipe(PackageRecipe):
     name = "vectors"
     version = "1.0"
-    context_type = Check
 
     @classmethod
     def resolve_inputs(cls):
@@ -100,13 +96,53 @@ class Recipe(PackageRecipe):
     reader = env.new_catalog()
     recipe = locked_recipe(reader, path)
     with trace_operations() as trace:
+        ctx = reader.prepare(recipe).context
+        layout = ctx.build_inputs.group("implementation").one(physical.RoutedDesign)
         if not with_atpg:
             with pytest.raises(InvalidPackage, match=r"route/1\.0.*lacks ATPG"):
-                reader.prepare(recipe)
+                simulation_inputs(layout)
             assert trace.package_downloads == 0
             return
-        ctx = reader.prepare(recipe, expected=SimulationContext).context
+        simulation = simulation_inputs(layout)
         assert trace.package_downloads == 0
-        assert ctx.atpg_data.read_text() == "setup"
-        assert ctx.layout.routed_netlist.read_text() == "netlist"
+        assert simulation.atpg_data.read_text() == "setup"
+        assert simulation.routed_netlist.read_text() == "netlist"
         assert trace.downloaded_packages == ("route",)
+
+
+@pytest.mark.conan_remote
+def test_scan_tcl_uses_only_the_supplied_group(conan_server: LocalServer, tmp_path: Path) -> None:
+    env = Sandbox(conan_server, tmp_path / "producer")
+    env.publish(env.package(Ref("logic/1.0"), files={"logic.v": "netlist"}))
+    for name in ("first", "second"):
+        item = env.package(Ref(f"{name}/1.0"), files={"scan.tcl": name})
+        item.interfaces = {
+            ScanTcl.id: InterfaceData(version="1.0", artifacts={"scan-tcl": "scan.tcl"})
+        }
+        env.publish(item)
+    path = tmp_path / "conanfile.py"
+    path.write_text("""from vectra.api.recipes import Input, PackageRecipe
+from vectra.api.runtime import Package
+from vectra_dft import ScanTcl
+
+class Recipe(PackageRecipe):
+    name = "route"
+    version = "1.0"
+
+    @classmethod
+    def resolve_inputs(cls):
+        yield Input("logic/1.0", Package, "build")
+        yield Input("first/1.0", ScanTcl, "build", group="constraints")
+        yield Input("second/1.0", ScanTcl, "build", group="other")
+""")
+    reader = env.new_catalog()
+    ctx = reader.prepare(locked_recipe(reader, path)).context
+    inputs = ctx.build_inputs
+    netlist = inputs["logic"]
+    with trace_operations() as trace:
+        assert scan_tcl(ctx, netlist, scripts=inputs.group("empty")) is None
+        with pytest.raises(InvalidPackage, match="at most one Scan Tcl"):
+            scan_tcl(ctx, netlist, scripts=inputs)
+        with pytest.raises(InvalidPackage, match=r"first/1.0.*does not depend on logic/1.0"):
+            scan_tcl(ctx, netlist, scripts=inputs.group("constraints"))
+    assert not trace.commands

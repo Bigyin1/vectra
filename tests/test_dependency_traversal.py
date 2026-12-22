@@ -10,7 +10,7 @@ from tests.sandbox import Sandbox
 from vectra.api.catalog import Catalog
 from vectra.api.errors import InvalidPackage
 from vectra.api.records import Ref
-from vectra.api.runtime import Artifact, Interface, Package
+from vectra.api.runtime import Artifact, Dependencies, DependencyGraph, Interface, Package
 from vectra.testing import LocalServer
 
 pytestmark = pytest.mark.conan_remote
@@ -187,7 +187,9 @@ def test_dependency_graph_cuts_only_the_selected_edge(
     top = env.publish(env.package(Ref("top/1.0")), dependencies=(left.ref, right.ref))
     deps = env.new_catalog().context(top.ref).dependencies
     with trace_operations() as trace:
+        assert isinstance(deps, Dependencies)
         graph = deps.graph(stop_at=lambda p: p.ref == left.ref)
+        assert isinstance(graph, DependencyGraph)
         nodes = {node.ref: node for node in graph.topological()}
         assert next(iter(nodes)) == leaf
         assert {item.ref for item in graph.dependencies()} == {left.ref, right.ref}
