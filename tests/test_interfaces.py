@@ -6,6 +6,7 @@ from typing import ClassVar
 import pytest
 from typing_extensions import assert_type
 
+from examples.constraints import Constraints
 from tests.helpers import locked_recipe
 from tests.operation_trace import trace_operations
 from vectra._internal.packages.recipe import StoredRecipe
@@ -447,3 +448,76 @@ def test_invalid_tag_and_legacy_reader_declarations() -> None:
             type("Invalid", (PackageRecipe,), {"tags": tags})
     with pytest.raises(InvalidPackage, match="requires_interfaces"):
         type("Legacy", (Package,), {"requires": (Timing,)})
+
+
+@pytest.mark.conan_remote
+def test_standalone_extension_without_flow(catalog: Catalog, tmp_path: Path) -> None:
+    producer = tmp_path / "conanfile.py"
+    producer.write_text("""from examples.constraints import ConstraintsRecipe
+
+class Recipe(ConstraintsRecipe):
+    name = "cpu-sdc"
+    version = "1.0"
+""")
+    (tmp_path / "design.sdc").write_text("create_clock -period 10 clk")
+    catalog.prepare(locked_recipe(catalog, producer)).publish()
+
+    consumer = tmp_path / "analysis/conanfile.py"
+    consumer.parent.mkdir()
+    consumer.write_text("""from examples.constraints import constraints
+from vectra.api.recipes import PackageRecipe
+
+class Recipe(PackageRecipe):
+    name = "analysis"
+    version = "1.0"
+    inputs = (constraints("cpu-sdc/1.0"),)
+""")
+    recipe = locked_recipe(catalog, consumer)
+    execution = catalog.prepare(recipe)
+    ctx = execution.context
+    assert not ctx.dependencies
+    assert ctx.build_inputs.one(Constraints).sdc.read_text() == "create_clock -period 10 clk"
+    release = execution.publish()
+    assert not catalog.context(release.ref).dependencies
+
+
+@pytest.mark.parametrize(
+    ("role", "filename", "message"),
+    [
+        ("typo", "file.sdc", "unknown artifact role 'typo'.*constraints.sdc"),
+        ("constraints.sdc", "typo.sdc", "undeclared file 'typo.sdc'"),
+    ],
+)
+def test_invalid_artifact_binding_fails_on_recipe_load(
+    catalog: Catalog, tmp_path: Path, *, role: str, filename: str, message: str
+) -> None:
+    path = tmp_path / "conanfile.py"
+    path.write_text(f"""from examples.constraints import ConstraintsRecipe
+
+class Design(ConstraintsRecipe):
+    name = "cpu-sdc"
+    version = "1.0"
+    artifacts = {{"file.sdc": "design.sdc"}}
+    artifact_roles = {{{role!r}: {filename!r}}}
+""")
+    with pytest.raises(CatalogError, match=message):
+        catalog.read_recipe(path)
+
+
+def test_declarative_input_errors_identify_the_recipe() -> None:
+    item = Input("logic/1.0", Package, "build")
+    with pytest.raises(InvalidPackage, match=r"Design.inputs.*tuple"):
+        type("Design", (PackageRecipe,), {"inputs": item})
+    with pytest.raises(InvalidPackage, match=r"Design input \[1\].*Input.*str"):
+        type("Design", (PackageRecipe,), {"inputs": (item, "typo")})
+    with pytest.raises(InvalidPackage, match="only once"):
+        type("Design", (PackageRecipe,), {"inputs": (item, item)})
+    with pytest.raises(InvalidPackage, match="surrounding whitespace"):
+        Input("logic/1.0", Package, "build", group="logic ")
+    for invalid in (None, {item}, {"key": item}, item):
+        with pytest.raises(InvalidPackage, match=r"Design.resolve_inputs.*ordered Input"):
+            type(
+                "Design",
+                (PackageRecipe,),
+                {"resolve_inputs": staticmethod(lambda value=invalid: value)},
+            )

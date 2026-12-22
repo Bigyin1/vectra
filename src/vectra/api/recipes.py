@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Set
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, cast
 
 from .._internal.conan.types import InputScope
 from .._internal.packages.graph import Graph
@@ -41,8 +41,12 @@ class Input:
     pin: bool = field(default=False, kw_only=True)
 
     def __post_init__(self) -> None:
-        if self.group is not None and (not isinstance(self.group, str) or not self.group.strip()):
-            raise InvalidPackage(f"Expected a non-empty input group for {self.ref}")
+        if self.group is not None and (
+            not isinstance(self.group, str) or not self.group or self.group != self.group.strip()
+        ):
+            raise InvalidPackage(
+                f"Expected a non-empty input group without surrounding whitespace for {self.ref}"
+            )
         if not isinstance(self.inherit_pins, bool) or (self.inherit_pins and self.scope != "build"):
             raise InvalidPackage(f"inherit_pins requires a build input for {self.ref}")
         if not isinstance(self.pin, bool):
@@ -56,6 +60,7 @@ class Input:
 class PackageRecipe(ConanHooks):
     """Standalone resources and common operations for all Vectra recipes."""
 
+    inputs: ClassVar[tuple[object, ...]] = ()
     _inputs: ClassVar[Mapping[str, Input]] = {}
     external_names: ClassVar[frozenset[str]] = frozenset()
     result: ClassVar[type[Package] | tuple[type[Interface], ...]] = Package
@@ -93,12 +98,34 @@ class PackageRecipe(ConanHooks):
     @classmethod
     def resolve_inputs(cls) -> Iterable[Input]:
         """Expand the flow's declarations into ordered, typed Conan requirements."""
-        return ()
+        # A flow can narrow inputs to its own declarations and override this hook.
+        # All hooks go through the same checks during class creation.
+        return cast(tuple[Input, ...], cls.inputs)
+
+    @classmethod
+    def _checked_inputs(cls) -> Iterator[Input]:
+        if not isinstance(cls.inputs, tuple):
+            raise InvalidPackage(
+                f"{cls.__name__}.inputs must be a tuple. For one input use (item,)"
+            )
+        resolved = cls.resolve_inputs()
+        if not isinstance(resolved, Iterable) or isinstance(resolved, (str, bytes, Mapping, Set)):
+            raise InvalidPackage(
+                f"{cls.__name__}.resolve_inputs() must return ordered Input values"
+            )
+        for index, item in enumerate(resolved):
+            if not isinstance(item, Input):
+                raise InvalidPackage(
+                    f"{cls.__name__} input [{index}] expected Input, got {type(item).__name__}"
+                )
+            if not isinstance(item.ref, str):
+                raise InvalidPackage(f"{cls.__name__} input [{index}] expected a string reference")
+            yield item
 
     @classmethod
     def _index_inputs(cls) -> Mapping[str, Input]:
         inputs: dict[str, Input] = {}
-        for item in cls.resolve_inputs():
+        for item in cls._checked_inputs():
             name = Ref(item.ref).package_name
             if name == cls.name:
                 raise InvalidPackage(f"Package {name!r} cannot depend on itself ({item.ref})")
@@ -190,6 +217,8 @@ class PackageRecipe(ConanHooks):
         files = self.declared_files() if result is None else dict(result.outputs)
         external = self.external_names if result is None else result.external_outputs
         aliases = self.artifact_roles if result is None else {}
+        if aliases:
+            reader._check_aliases(self.package_ref, aliases, files)
         external |= frozenset(aliases.get(key, key) for key in reader._external_roles).intersection(
             files
         )

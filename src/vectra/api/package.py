@@ -444,6 +444,21 @@ class _ResultLayout:
         self._required_roles = frozenset(fields)
         self._external_roles = frozenset(key for key, field in fields.items() if field.external)
 
+    def _check_aliases(
+        self, owner: Ref, aliases: Mapping[str, str], files: Mapping[str, Path]
+    ) -> None:
+        """Check exact role names, including qualified roles shared across interfaces."""
+        known = {key for group in self._role_keys.values() for key in group.values()}
+        for role, filename in aliases.items():
+            if role not in known:
+                raise InvalidPackage(
+                    f"{owner}: unknown artifact role {role!r}. Expected one of {sorted(known)}"
+                )
+            if filename not in files:
+                raise InvalidPackage(
+                    f"{owner}: artifact role {role!r} refers to undeclared file {filename!r}"
+                )
+
     def _check_metadata(self, values: object) -> None:
         if not self._contracts or "" in self._contracts or values is None:
             return

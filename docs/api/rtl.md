@@ -150,8 +150,8 @@ archives by default and requests Git only for a declared Git field. Override
 the adapter can work without any files.
 
 Declare `analog-pll/1.0` as a runtime dependency with Conan `requires` or
-yield `Input("analog-pll/1.0", BehavioralModel, "runtime")` from the flow's
-`resolve_inputs()`. The provider interprets data on an existing edge.
+add `Input("analog-pll/1.0", BehavioralModel, "runtime")` to the recipe's
+`inputs` tuple. The provider interprets data on an existing edge.
 Registering it does not add dependencies.
 
 The [PLL recipe](../../examples/analog/__init__.py) publishes a behavioral

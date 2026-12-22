@@ -2106,3 +2106,56 @@ class Recipe(HardMacro.DftInsertionRecipe):
         with trace_operations() as trace, pytest.raises(InvalidPackage, match=message):
             reader.prepare(recipe)
         assert trace.package_downloads == trace.source_clones == 0
+
+
+@pytest.mark.conan_remote
+def test_custom_input_composes_with_stub_roles(conan_server: LocalServer, tmp_path: Path) -> None:
+    from examples.constraints import Constraints
+
+    env = Sandbox(conan_server, tmp_path / "registry")
+    env.publish(env.package(Ref("cpu--rtl/1.0"), sources={"sources.yaml": "{}"}))
+    sdc = env.package(Ref("cpu-sdc/1.0"), files={"constraints.sdc": "create_clock"})
+    sdc.interfaces = {
+        Constraints.id: InterfaceData(
+            version="1.0", artifacts={"constraints.sdc": "constraints.sdc"}
+        )
+    }
+    env.publish(sdc)
+    path = tmp_path / "conanfile.py"
+    path.write_text("""from examples.constraints import constraints
+from vectra_stub_flow import HardMacro
+from vectra_stub_flow.inputs import Rtl
+
+class Recipe(HardMacro.SynthesisRecipe):
+    name = "cpu--synth"
+    version = "1.0"
+    inputs = (Rtl.own("1.0"), constraints("cpu-sdc/1.0"))
+""")
+    reader = env.new_catalog()
+    recipe = locked_recipe(reader, path)
+    rtl, extra = recipe.resolve_inputs()
+    assert rtl.inherit_pins and not extra.inherit_pins
+    with trace_operations() as trace:
+        ctx = reader.prepare(recipe).context
+        assert tuple(ctx.build_inputs) == ("cpu--rtl", "cpu-sdc")
+        assert trace.package_downloads == 0
+        assert ctx.build_inputs.one(Constraints).sdc.read_text() == "create_clock"
+        assert trace.downloaded_packages == ("cpu-sdc",)
+        assert trace.source_clones == 0
+
+
+def test_stub_extension_inputs_preserve_flow_roles() -> None:
+    from vectra_stub_flow import HardMacro
+
+    from vectra.api.recipes import Input
+
+    probe = Input("probe/1.0", RtlSources, "dev", group="probe")
+
+    class WithProbe(HardMacro.RtlRecipe):
+        inputs = (probe,)
+
+    assert tuple(WithProbe.resolve_inputs()) == (probe,)
+    for base in (HardMacro.RtlRecipe, HardMacro.SynthesisRecipe):
+        design = Input("probe/1.0", RtlSources, "build", group="design")
+        with pytest.raises(InvalidPackage, match=r"design.*reserved"):
+            type("Bad", (base,), {"inputs": (design,)})

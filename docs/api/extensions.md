@@ -17,6 +17,58 @@ The table shows dependencies within the Vectra workspace. In this checkout
 `uv sync --frozen` installs the development environment. Use
 `uv build --all-packages` to build separate wheels for deployment.
 
+## Write a standalone extension
+
+The [SDC example](../../examples/constraints.py) depends only on Vectra.
+It defines a file contract, a recipe that publishes `design.sdc` and an
+optional shortcut for consumers. The shortcut is a regular Python function.
+
+```python
+from vectra.api.recipes import Input
+from vectra.api.runtime import Artifact, Interface
+
+
+class Constraints(Interface):
+    id = "example.sdc"
+    version = "1.0"
+    sdc = Artifact("constraints.sdc")
+
+
+def constraints(ref: str) -> Input:
+    return Input(ref, Constraints, "build")
+```
+
+In this checkout, put the producer's `conanfile.py` next to `design.sdc`.
+For a separate project, move the example module into an importable Python
+package and adjust the imports.
+
+```python
+from examples.constraints import ConstraintsRecipe
+
+
+class Recipe(ConstraintsRecipe):
+    name = "cpu-sdc"
+    version = "1.0"
+```
+
+After publishing the producer, a consumer can use the shortcut directly.
+
+```python
+from examples.constraints import constraints
+from vectra.api.recipes import PackageRecipe
+
+
+class Recipe(PackageRecipe):
+    name = "analysis"
+    version = "1.0"
+    inputs = (constraints("cpu-sdc/1.0"),)
+```
+
+In the tool or transformation, import `Constraints` and read
+`ctx.build_inputs.one(Constraints).sdc` to obtain the local path. Vectra
+checks compatibility when preparing the recipe and fetches the file on
+demand. The same shortcut works [alongside Stub Flow roles](../stub-flow.md#add-an-extension-input).
+
 ## Query a dependency graph
 
 A tool that only needs Liberty can import one extension. Pass the input

@@ -13,7 +13,7 @@ from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import Input
 from vectra.api.records import Ref
 
-from ..inputs import Macro, RtlInput, rtl_inputs
+from ..inputs import Macro, Role, rtl_inputs
 from ..rtl.packages import PhysicalModel
 from ..rtl.policy import HARD_MACRO
 
@@ -61,7 +61,7 @@ class RtlRecipe(BaseRtlRecipe):
     tags = (HARD_MACRO,)
     fixed_top = True
     context_type = MacroContext
-    inputs: ClassVar[tuple[RtlInput, ...]] = ()
+    inputs: ClassVar[tuple[Input | Role, ...]] = ()
 
     @classmethod
     def resolve_inputs(cls) -> Iterable[Input]:

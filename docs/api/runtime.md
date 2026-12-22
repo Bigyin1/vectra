@@ -206,9 +206,10 @@ A package-wide `chip.file("report")` raises an ambiguity error if the files diff
 
 `Result.combine()` prefixes repeated artifact roles with the interface ID,
 for example `example.timing.report`. Unique roles keep their short names.
-Use the same keys in `artifact_roles` for declared files. Metadata in a
-multi-interface recipe's `payload` uses interface IDs as keys. Inside the
-published interface the role stays `report`.
+For declared files, `artifact_roles` maps each such key to an entry in
+`artifacts`. Vectra rejects unknown roles and undeclared file names when
+loading the recipe. For a multi-interface recipe, use interface IDs as
+keys in `payload`. Inside the published interface the role stays `report`.
 
 A reader's `requires_interfaces` lists the interfaces needed on one package. Subclasses
 add requirements to those inherited from their bases. Each ID must occur

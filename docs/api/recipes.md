@@ -30,6 +30,7 @@ extending an existing policy. Keep hooks safe to run during recipe loading.
 
 | Method | When it runs |
 |---|---|
+| `resolve_inputs(cls)` | Class method that expands [input declarations](#typed-inputs) when the class is defined. The default reads the recipe's `inputs` tuple. |
 | `validate_result_type(cls)` | Class method called after core validation. Check the IDs in `cls.result_interfaces()` for single and composite results. |
 | `artifact_paths(self)` | Supplies declared names and paths for a working recipe. Relative paths resolve from the recipe directory. |
 | `interface_metadata(self, interface_id, metadata)` | Returns metadata for one interface in editable and published recipes. Use the ID to distinguish formats. |
@@ -90,29 +91,36 @@ changed artifacts if all exported metadata and binary options stay the same.
 
 ## Typed inputs
 
-Override `resolve_inputs()` on a flow recipe to return a sequence of
-`Input(ref, result, scope, *, group=None, pin=False, inherit_pins=False)` from `vectra.api.recipes`. Expand domain objects
-such as a macro with two views into individual requirements. Each package
-name can occur once. Keep the declarations ordered for predictable direct
-queries. Conan determines topological order.
+Set `inputs` to a tuple of `Input(ref, result, scope, *, group=None,
+pin=False, inherit_pins=False)` declarations. For one input use `(item,)`.
+An extension can provide a [function returning an Input](extensions.md#write-a-standalone-extension).
+The tuple sets the order for direct queries. Conan determines topological order.
 
 ```python
 from vectra.api.recipes import Input, PackageRecipe
 from vectra.api.runtime import Package
+from vectra_physical import PhysicalLayout
 from vectra_rtl import RtlSources
-from vectra_stub_flow.rtl.packages import PhysicalModel
 
 
 class Design(PackageRecipe):
     name = "demo-top--rtl"
     version = "1.0"
 
-    @classmethod
-    def resolve_inputs(cls):
-        yield Input("demo-cpu--rtl/1.0", RtlSources, "runtime")
-        yield Input("scripts/1.0", Package, "build", group="scripts")
-        yield Input("demo-cpu--pnr/1.0", PhysicalModel, "dev", pin=True)
+    inputs = (
+        Input("demo-cpu--rtl/1.0", RtlSources, "runtime"),
+        Input("scripts/1.0", Package, "build", group="scripts"),
+        Input("demo-cpu--pnr/1.0", PhysicalLayout, "dev", pin=True),
+    )
 ```
+
+Override the class method `resolve_inputs()` only for flow-specific rules,
+such as expanding one macro declaration into two inputs. The override
+replaces the default expansion. Iterate over `cls.inputs` to interpret
+shorthand, or use `yield from super().resolve_inputs()` to keep ordinary
+inputs and add more. Return an ordered iterable of `Input` objects. Vectra
+checks the expanded declarations when the recipe class is defined. Each
+package name can occur once, and the recipe cannot depend on itself.
 
 | Scope | Working context | Publication by default |
 | --- | --- | --- |
@@ -224,7 +232,7 @@ For a project with only runtime dependencies, use Conan `requires` with
 one reference or a tuple. Each entry must be an exact `name/version`,
 optionally with `#revision`. Publication pins the resolved revisions.
 To declare build or development inputs, move all references into
-`resolve_inputs()`.
+`inputs`.
 
 ```python
 from vectra.api.recipes import PackageRecipe

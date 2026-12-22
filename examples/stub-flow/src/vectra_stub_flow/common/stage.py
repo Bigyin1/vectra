@@ -13,7 +13,7 @@ from vectra.api.recipes import Input, PackageRecipe
 from vectra.api.records import JSON
 from vectra.api.runtime import Context, Package, Result
 
-from ..inputs import Groups, MacroPnR, PnR, ToolInput, component_name, tool_inputs
+from ..inputs import Groups, MacroPnR, PnR, Role, component_name, tool_inputs
 from ..rtl.policy import PHYSICAL_RTL
 from .reports import StageReport, input_summary
 
@@ -89,7 +89,7 @@ class DesignContext(StubContext):
         if len(inputs) != 1:
             names = ", ".join(inputs) or "none"
             raise InvalidPackage(
-                f"{self.ref} requires exactly one input in {Groups.DESIGN!r}, got {names}"
+                f"{self.ref} requires exactly one input in {Groups.DESIGN.value!r}, got {names}"
             )
         # Keep the declared reader if the package offers both original and DFT RTL.
         return inputs.direct()[0]
@@ -101,7 +101,9 @@ class DesignContext(StubContext):
     def validate_inputs(self) -> None:
         self.require_own_stage(self.design)
         if not self.resolver.supports(self.design):
-            raise InvalidPackage(f"No RTL provider for {self.design.ref} in {Groups.DESIGN!r}")
+            raise InvalidPackage(
+                f"No RTL provider for {self.design.ref} in {Groups.DESIGN.value!r}"
+            )
 
     @cached_property
     def rtl_sources(self) -> SourceList:
@@ -111,7 +113,7 @@ class DesignContext(StubContext):
 class GeneratedRecipe(PackageRecipe):
     """Team tools share Git tracking and a context with a CLI command name."""
 
-    inputs: ClassVar[tuple[ToolInput, ...]] = ()
+    inputs: ClassVar[tuple[Input | Role, ...]] = ()
     layout_input: ClassVar[type[PnR] | type[MacroPnR]] = MacroPnR
 
     @classmethod

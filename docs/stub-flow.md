@@ -162,6 +162,30 @@ library and scripts. Its lint report separates `build_inputs` and runtime
 `dependencies`. A consumer downloading the layout can inspect the build
 history without resolving the intermediate packages.
 
+## Add an extension input
+
+Use an ordinary `Input` alongside the built-in roles. For example, the
+[standalone SDC extension](api/extensions.md#write-a-standalone-extension)
+adds a private build dependency to synthesis.
+
+```python
+from examples.constraints import constraints
+from vectra_stub_flow import HardMacro
+from vectra_stub_flow.inputs import Rtl
+
+
+class Recipe(HardMacro.SynthesisRecipe):
+    name = "cpu--synth"
+    version = "1.0"
+    inputs = (Rtl.own("1.0"), constraints("cpu-sdc/1.0"))
+```
+
+`Rtl.own("1.0")` selects `cpu--rtl/1.0` and inherits its pins. The
+`constraints()` function returns an `Input` with its own scope and pin
+settings. Leave its group unset or choose a new name. Stub Flow reserves
+the groups above for its built-in roles. The tool decides how to use the
+path returned by `ctx.build_inputs.one(Constraints).sdc`.
+
 ## Consume external Soft IP
 
 A published UART from another flow can be a regular runtime dependency.

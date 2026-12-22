@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from enum import Enum
 from typing import ClassVar, Literal
 
 import vectra_dft as dft
@@ -18,7 +19,7 @@ from vectra.api.runtime import Package
 from .rtl.packages import PhysicalModel
 
 
-class Groups:
+class Groups(str, Enum):
     """Local purposes for direct inputs in Stub Flow recipes."""
 
     DESIGN = "design"
@@ -47,8 +48,18 @@ def stage_ref(component: str, stage: str, version: str) -> Ref:
     return ref
 
 
+class Role:
+    """Stub Flow shorthand for inputs whose meaning depends on the consuming recipe."""
+
+    def rtl_inputs(self) -> Iterator[Input]:
+        raise InvalidPackage(f"Unsupported RTL input {self!r}")
+
+    def tool_input(self, _component: str | None, /) -> Input:
+        raise InvalidPackage(f"Unsupported tool input {self!r}")
+
+
 @dataclass(frozen=True, init=False)
-class Macro:
+class Macro(Role):
     """Pair two versions of one macro, or supply two full references by keyword."""
 
     rtl: str
@@ -72,13 +83,23 @@ class Macro:
 
 
 @dataclass(frozen=True)
-class _Reference:
+class _Reference(Role):
     ref: str
     reader: ClassVar[type[Package]]
     rtl_reader: ClassVar[type[Package] | None] = None
     group: ClassVar[str]
     pinned: ClassVar[bool] = False
     rtl_scope: ClassVar[Literal["runtime", "dev"] | None] = None
+
+    def tool_input(self, component: str | None, /) -> Input:
+        inherit = (
+            isinstance(self, _Stage)
+            and component is not None
+            and component_name(Ref(self.ref)) == component
+        )
+        return Input(
+            self.ref, self.reader, "build", pin=self.pinned, inherit_pins=inherit, group=self.group
+        )
 
     def rtl_inputs(self) -> Iterator[Input]:
         if self.rtl_scope is None:
@@ -93,14 +114,15 @@ class _Reference:
 
 
 @dataclass(frozen=True)
-class _Own:
+class _Own(Role):
     role: type[_Stage]
     version: str
 
-    def resolve(self, component: str | None) -> _Stage:
+    def tool_input(self, component: str | None, /) -> Input:
         if component is None:
             raise InvalidPackage(f"{self.role.__name__}.own() requires a component--stage recipe")
-        return self.role(str(stage_ref(component, self.role.stage, self.version)))
+        ref = stage_ref(component, self.role.stage, self.version)
+        return self.role(str(ref)).tool_input(component)
 
 
 class _Stage(_Reference):
@@ -190,32 +212,37 @@ class TclScripts(_Reference):
     rtl_scope = "dev"
 
 
-RtlInput = Rtl | Macro | Memory | TechLib | TclScripts
-ToolInput = _Own | _Stage | MacroPnR | Memory | TechLib | TclScripts
+def _extension_input(item: Input) -> Input:
+    """Extra inputs cannot impersonate built-in roles and bypass their pin rules."""
+    if item.group in tuple(Groups):
+        raise InvalidPackage(f"{item.ref}: group {item.group!r} is reserved for a Stub Flow role")
+    return item
 
 
-def rtl_inputs(inputs: tuple[RtlInput, ...]) -> Iterator[Input]:
+def rtl_inputs(inputs: tuple[Input | Role, ...]) -> Iterator[Input]:
     for item in inputs:
-        if not isinstance(item, (_Reference, Macro)):
+        if isinstance(item, Input):
+            yield _extension_input(item)
+        elif isinstance(item, Role):
+            yield from item.rtl_inputs()
+        else:
             raise InvalidPackage(f"Unsupported RTL input {item!r}")
-        yield from item.rtl_inputs()
 
 
 def tool_inputs(
-    inputs: tuple[ToolInput, ...], layout: type[PnR] | type[MacroPnR], *, owner: str | None = None
+    inputs: tuple[Input | Role, ...],
+    layout: type[PnR] | type[MacroPnR],
+    *,
+    owner: str | None = None,
 ) -> Iterator[Input]:
     component = component_name(owner) if owner else None
-    for entry in inputs:
-        item = entry.resolve(component) if isinstance(entry, _Own) else entry
-        if not isinstance(item, _Reference):
+    for item in inputs:
+        if isinstance(item, Input):
+            yield _extension_input(item)
+            continue
+        if not isinstance(item, Role):
             raise InvalidPackage(f"Unsupported tool input {item!r}")
-        if isinstance(item, (PnR, MacroPnR)) and not isinstance(item, layout):
-            raise InvalidPackage(f"Use {layout.__name__} for layout input {item.ref}")
-        inherit = (
-            isinstance(item, _Stage)
-            and component is not None
-            and component_name(Ref(item.ref)) == component
-        )
-        yield Input(
-            item.ref, item.reader, "build", pin=item.pinned, inherit_pins=inherit, group=item.group
-        )
+        resolved = item.tool_input(component)
+        if resolved.group in (Groups.MACROS, Groups.LAYOUT) and resolved.group != layout.group:
+            raise InvalidPackage(f"Use {layout.__name__} for layout input {resolved.ref}")
+        yield resolved

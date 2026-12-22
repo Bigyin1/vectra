@@ -34,11 +34,11 @@ class VendorRecipe(RtlRecipe):
     result = VendorRtl
     tags = ("vendor.peripheral",)
 
-    @classmethod
-    def resolve_inputs(cls):
-        yield Input("vendor-fifo/1.0", Package, "runtime", group="logic")
-        yield Input("vendor-generator/1.0", Package, "build")
-        yield Input("vendor-check/1.0", Package, "dev", pin=True)
+    inputs = (
+        Input("vendor-fifo/1.0", Package, "runtime", group="logic"),
+        Input("vendor-generator/1.0", Package, "build"),
+        Input("vendor-check/1.0", Package, "dev", pin=True),
+    )
 """
 
 _PUBLISH = """import sys
