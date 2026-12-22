@@ -111,31 +111,42 @@ class Dependencies(Mapping[str, Package]):
             if ref not in sources and package.has_source:
                 package._access.load_source = partial(self._graph._store.loader((ref,), {ref}), ref)
 
-    def _matches(self, result: type[Package], name: str | None = None) -> list[Ref]:
-        return [
-            ref
-            for key, ref in self._direct.items()
-            if (name is None or name == key) and result._matches(self._graph.info(ref))
-        ]
+    def _matches(
+        self, result: type[Package], *, declared_only: bool, name: str | None = None
+    ) -> list[Ref]:
+        if not isinstance(declared_only, bool):
+            raise InvalidPackage("declared_only must be a boolean")
+        required = result._ids()
+        matches = []
+        for key, ref in self._direct.items():
+            if name is not None and name != key:
+                continue
+            if declared_only and not self._graph._declares(key, required):
+                continue
+            if required.issubset(self._graph.info(ref).interfaces):
+                matches.append(ref)
+        return matches
 
     def __getitem__(self, name: str) -> Package:
         return self._load((self._direct[name],), self._graph.reader)[0]
 
-    def one(self, result: type[T], *, name: str | None = None) -> T:
-        """Require one direct input. Ambiguity never selects an arbitrary package."""
-        matches = self._matches(result, name)
+    def one(self, result: type[T], *, name: str | None = None, declared_only: bool = False) -> T:
+        """Require one direct match, optionally limited to explicitly requested interfaces."""
+        matches = self._matches(result, name=name, declared_only=declared_only)
         if len(matches) != 1:
             requested = f" named {name!r}" if name else ""
+            kind = "declared " if declared_only else ""
             raise InvalidPackage(
-                f"{self._graph.root_ref} requires exactly one {result.__name__}{requested}. "
+                f"{self._graph.root_ref} requires exactly one {kind}{result.__name__}{requested}. "
                 f"Matches: {', '.join(map(str, matches)) or 'none'}. "
                 f"Direct {self._scope} inputs: {', '.join(self._direct) or 'none'}"
             )
         return cast(T, self._load(matches, lambda _: result)[0])
 
-    def all(self, result: type[T]) -> tuple[T, ...]:
-        """Read every direct input of this format through the requested class."""
-        return cast(tuple[T, ...], self._load(self._matches(result), lambda _: result))
+    def all(self, result: type[T], *, declared_only: bool = False) -> tuple[T, ...]:
+        """Read direct matches in order, optionally requiring the recipe to request them."""
+        matches = self._matches(result, declared_only=declared_only)
+        return cast(tuple[T, ...], self._load(matches, lambda _: result))
 
     def _select(
         self,

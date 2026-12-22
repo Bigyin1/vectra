@@ -26,6 +26,7 @@ class Context:
 
     ref: Ref
     dev: bool = False
+    parameters: Mapping[str, object] = field(default_factory=frozendict, repr=False)
     _resolve: Callable[[], Graph] = field(repr=False)
     _directory: Path | None = field(default=None, repr=False)
     _working: PackageRecipe | None = field(default=None, repr=False)

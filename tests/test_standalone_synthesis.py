@@ -66,7 +66,7 @@ class Recipe(SynthesisRecipe):
     bad = locked_recipe(reader, path)
     with (
         trace_operations() as trace,
-        pytest.raises(InvalidPackage, match=r"one declared RTL design.*core.*library"),
+        pytest.raises(InvalidPackage, match=r"one declared RtlSources.*core.*library"),
     ):
         reader.prepare(bad).run()
     assert trace.package_downloads == trace.source_clones == 0

@@ -173,6 +173,8 @@ def test_subgraph_preserves_reader_for_shared_dependency(catalog: Catalog, tmp_p
         original = subtree["book"]
         assert original.ref == book.ref
         assert isinstance(original, TextView)
+        assert not subtree.all(TextView, declared_only=True)
+        assert ctx.dependencies.one(TextView, declared_only=True).ref == book.ref
     assert not trace.commands
 
 
@@ -548,6 +550,7 @@ def test_prepared_run_uses_project_settings(catalog: Catalog, tmp_path: Path) ->
     view = catalog.context(Ref("book/1.0"))
     assert view.ref == published.ref
     assert view.options == {"style": "bold"}
+    assert not view.parameters
     hidden = ("catalog", "graph", "recipe", "lockfile", "run", "publish", "run_and_publish")
     for ctx in (view, execution.context):
         graph = Graph.from_context(ctx)
@@ -561,3 +564,107 @@ def test_prepared_run_uses_project_settings(catalog: Catalog, tmp_path: Path) ->
         catalog.prepare(recipe, dev=True).run_and_publish()
     with pytest.raises(InvalidPackage, match="boolean"):
         catalog.prepare(recipe, **{"dev": "false"})  # type: ignore[call-overload]
+
+
+class ReportRecipe(PackageRecipe):
+    result = Document
+    label = "base"
+
+    def context_options(self) -> dict[str, object]:
+        return {"parameters": {"mode": "slow", "format": "plain"}}
+
+    @classmethod
+    def transform(cls, ctx: Context, directory: Path) -> Result:
+        text = directory / "report.txt"
+        text.write_text(f"{cls.label} {ctx.parameters['mode']} {ctx.parameters['format']}")
+        return Document.create(text=text, pages=1)
+
+
+@pytest.mark.conan_remote
+def test_classmethod_and_tool_parameters_share_the_prepared_context(
+    catalog: Catalog, tmp_path: Path
+) -> None:
+    path = _recipe(
+        tmp_path,
+        "tool",
+        """from tests.test_stage_context import ReportRecipe
+
+class Recipe(ReportRecipe):
+    name = "report"
+    version = "1.0"
+    label = "project"
+""",
+    )
+    recipe = locked_recipe(catalog, path)
+    options = {"mode": "fast"}
+    execution = catalog.prepare(recipe, parameters=options)
+    options.clear()
+    ctx = execution.context
+    assert type(ctx) is Context
+    assert ctx.parameters == {"mode": "fast", "format": "plain"}
+    with pytest.raises(TypeError):
+        ctx.parameters["format"] = "html"  # type: ignore[index]
+    assert catalog.prepare(recipe).context.parameters["mode"] == "slow"
+    assert not ctx.options
+    record = execution.run_and_publish()
+    assert Document(record).text.read_text() == "project fast plain"
+    assert not catalog.context(record.ref).parameters
+
+
+@pytest.mark.conan_remote
+def test_callable_tool_and_function_share_graph_without_a_custom_context(
+    catalog: Catalog, tmp_path: Path
+) -> None:
+    producer = locked_recipe(catalog, _recipe(tmp_path, "project", _PROJECT))
+    catalog.prepare(producer).run_and_publish()
+    path = _recipe(
+        tmp_path,
+        "analysis",
+        """from tests.test_stage_context import Document
+from vectra.api.recipes import PackageRecipe, Input
+
+class Analyze:
+    def __call__(self, ctx, directory):
+        source = ctx.build_inputs.one(Document, declared_only=True)
+        text = directory / "analysis.txt"
+        text.write_text(source.text.read_text() + ctx.parameters["suffix"])
+        return Document.create(text=text, pages=source.pages)
+
+class Recipe(PackageRecipe):
+    name = "analysis"
+    version = "1.0"
+    inputs = [Input("book/1.0", Document, "build")]
+    result = Document
+    transform = Analyze()
+""",
+    )
+    recipe = locked_recipe(catalog, path)
+    with trace_operations() as trace:
+        execution = catalog.prepare(recipe, parameters={"suffix": "!"})
+        ctx = execution.context
+        assert ctx.build_inputs.one(Document).pages == 1
+        assert not ctx.build_inputs.subgraph(ctx.build_inputs["book"])
+        assert trace.package_downloads == 0
+        result = execution.run()
+        assert result.outputs["text"].read_text() == "Draft!"
+        assert len([cmd for cmd in trace.commands if cmd[:2] == ("graph", "info")]) == 1
+
+
+@pytest.mark.conan_remote
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        ("None", "context_options.*mapping"),
+        ("{'parameters': 1}", "parameters.*mapping"),
+        ("{'parameters': {1: 'bad'}}", "parameters.*string keys"),
+        ("{'dev': True}", "cannot override.*dev"),
+    ],
+)
+def test_invalid_context_settings_precede_graph_resolution(
+    catalog: Catalog, tmp_path: Path, settings: str, message: str
+) -> None:
+    project = _PROJECT + f"    def context_options(self):\n        return {settings}\n"
+    recipe = catalog.read_recipe(_recipe(tmp_path, "project", project))
+    with trace_operations() as trace, pytest.raises(InvalidPackage, match=message):
+        catalog.prepare(recipe)
+    assert not trace.commands

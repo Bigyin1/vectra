@@ -30,7 +30,7 @@ extending an existing policy. Keep hooks safe to run during recipe loading.
 
 | Method | When it runs |
 |---|---|
-| `resolve_inputs(cls)` | Class method that expands [input declarations](#typed-inputs) when the class is defined. The default reads the recipe's `inputs` tuple. |
+| `resolve_inputs(cls)` | Class method that expands [input declarations](#typed-inputs) when the class is defined. The default reads the recipe's `inputs` tuple or list. |
 | `validate_result_type(cls)` | Class method called after core validation. Check the IDs in `cls.result_interfaces()` for single and composite results. |
 | `artifact_paths(self)` | Supplies declared names and paths for a working recipe. Relative paths resolve from the recipe directory. |
 | `interface_metadata(self, interface_id, metadata)` | Returns metadata for one interface in editable and published recipes. Use the ID to distinguish formats. |
@@ -85,16 +85,17 @@ without downloading archives. `publish()` runs the same checks for prepared file
 The generated recipe describes prebuilt packages. Custom Conan behavior such
 as `configure()`, `requirements()`, `package_id()` and `package()` cannot be
 transferred to the standalone recipe. Publication rejects these overrides.
-Keep transformation logic in the flow. Changes confined to the working Python
-code may leave the exported recipe revision unchanged. Use a new version for
+The transformation can live in the recipe, a shared extension or a flow.
+Changes confined to working Python code may leave the exported recipe revision
+unchanged. Use a new version for
 changed artifacts if all exported metadata and binary options stay the same.
 
 ## Typed inputs
 
-Set `inputs` to a tuple of `Input(ref, result, scope, *, group=None,
-pin=False, inherit_pins=False)` declarations. For one input use `(item,)`.
+Set `inputs` to a tuple or list of `Input(ref, result, scope, *, group=None,
+pin=False, inherit_pins=False)` declarations. For one input use `(item,)` or `[item]`.
 An extension can provide a [function returning an Input](extensions.md#write-a-standalone-extension).
-The tuple sets the order for direct queries. Conan determines topological order.
+Declaration order determines the order of direct queries. Conan determines topological order.
 
 ```python
 from vectra.api.recipes import Input, PackageRecipe
@@ -114,13 +115,28 @@ class Design(PackageRecipe):
     )
 ```
 
-Override the class method `resolve_inputs()` only for flow-specific rules,
-such as expanding one macro declaration into two inputs. The override
-replaces the default expansion. Iterate over `cls.inputs` to interpret
-shorthand, or use `yield from super().resolve_inputs()` to keep ordinary
-inputs and add more. Return an ordered iterable of `Input` objects. Vectra
-checks the expanded declarations when the recipe class is defined. Each
-package name can occur once, and the recipe cannot depend on itself.
+A custom `resolve_inputs()` can read any declaration format. For example,
+a project can use a mapping from package references to interface readers.
+
+```python
+from collections.abc import Iterator
+from vectra_physical import TimingModels
+
+
+class Project(PackageRecipe):
+    inputs = {"core/1.0": RtlSources, "library/1.0": TimingModels}
+
+    @classmethod
+    def resolve_inputs(cls) -> Iterator[Input]:
+        for ref, reader in cls.inputs.items():
+            yield Input(ref, reader, "build")
+```
+
+To extend the default list or tuple, start with
+`yield from super().resolve_inputs()`. Return an ordered iterable of `Input`
+objects. Vectra validates and indexes the expanded inputs when the recipe
+class is defined. Later changes to the list or mapping do not update that
+index. Each package name can occur once, and the recipe cannot depend on itself.
 
 | Scope | Working context | Publication by default |
 | --- | --- | --- |
@@ -260,10 +276,18 @@ and supply their own Conan coordinates and requirements.
 | --- | --- | --- |
 | `result` | `Package` | Use an `Interface` for one format, a tuple of interfaces for several formats or `Package` for untyped files |
 | `context_type` | `Context` | Working context supplied to tools and the transformation |
-| `transform` | `None` | Optional `staticmethod(function)` accepting the context and output directory and returning a `Result` |
+| `transform` | `None` | Optional callable accepting the context and output directory and returning a `Result` |
 
 Conan uses `recipe.context` for its host or build context. Set `context_type`
 to customize the Vectra context. See [a complete transformation](../advanced/stages.md).
+
+A transformation can be a function, a callable object or a class method.
+Vectra looks it up on the recipe class and calls it with `(ctx, directory)`.
+Use `@classmethod` to access settings on the concrete recipe subclass.
+
+For per-run values on the base context, return a mapping such as
+`{"parameters": {"mode": "fast"}}` from `context_options()`. See
+[tool parameters](runtime.md#tool-parameters).
 
 Override `context_options()` to pass project settings to a typed context.
 A transformation can then read `ctx.output_name` directly.

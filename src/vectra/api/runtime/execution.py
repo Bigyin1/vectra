@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from dataclasses import replace
 from functools import cached_property, partial
+from inspect import getattr_static
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
-from typing import TYPE_CHECKING, Generic, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Generic, TypeVar, cast
 
 from frozendict import deepfreeze, frozendict
 
@@ -47,6 +49,31 @@ def _working_graph(catalog: Catalog, recipe: PackageRecipe, lock: bytes | None, 
     return recipe._resolve(catalog, dev=dev)
 
 
+def _mapping(value: object, label: str) -> Mapping[str, object]:
+    if not isinstance(value, Mapping) or not all(isinstance(key, str) for key in value):
+        raise InvalidPackage(f"{label} must be a mapping with string keys")
+    return value
+
+
+def _context_settings(recipe: PackageRecipe, overrides: Mapping[str, object]) -> dict[str, Any]:
+    defaults = _mapping(recipe.context_options(), f"{recipe.package_ref} context_options()")
+    settings = {**defaults, **overrides}
+    reserved = settings.keys() & {"ref", "dev", "_working", "_directory", "_resolve"}
+    if reserved:
+        raise InvalidPackage(
+            f"{recipe.package_ref} cannot override context fields {sorted(reserved)}"
+        )
+    if "parameters" in settings:
+        label = f"{recipe.package_ref} context parameters"
+        settings["parameters"] = frozendict(
+            {
+                **_mapping(defaults.get("parameters", {}), label),
+                **_mapping(overrides.get("parameters", {}), label),
+            }
+        )
+    return settings
+
+
 class Execution(Generic[C]):
     """Own the recipe, lock and transformation for a single prepared invocation."""
 
@@ -62,18 +89,19 @@ class Execution(Generic[C]):
         self._catalog = catalog
         self._recipe = recipe
         self._result = recipe._layout
+        # Class methods bind a fresh method object on every lookup.
+        self._transform_declaration = getattr_static(type(recipe), "transform")
         self._transform = type(recipe).transform
         self._origin = object()
         self._path = Path(recipe.recipe_folder) / "conanfile.py"
         self._lock = _contents(recipe.lockfile)
-        settings = {**recipe.context_options(), **options}
         self._context = context_type(
             ref=recipe.package_ref,
             dev=dev,
             _directory=self._path.parent,
             _working=recipe,
             _resolve=partial(_working_graph, catalog, recipe, self._lock, dev),
-            **settings,
+            **_context_settings(recipe, options),
         )
         self._validate_types()
         self._context.validate_inputs()
@@ -107,7 +135,7 @@ class Execution(Generic[C]):
         if (
             self._recipe.result is not self._result.declaration
             or self._recipe.context_type is not type(self.context)
-            or type(self._recipe).transform is not self._transform
+            or getattr_static(type(self._recipe), "transform") is not self._transform_declaration
         ):
             raise Conflict("The recipe changed during the run. Prepare the recipe again.")
 

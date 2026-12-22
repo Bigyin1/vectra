@@ -2,19 +2,16 @@
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypeVar
 
 from vectra_physical import Netlist, PhysicalFiles, PhysicalLayout, TimingModels
 from vectra_rtl import RtlSources, SourceList, rtl
 
-from vectra.api.errors import InvalidPackage
 from vectra.api.recipes import PackageRecipe
-from vectra.api.runtime import Context, Dependencies, Interface, Result
+from vectra.api.runtime import Context, Result
 
 from .reports import write_outputs
 
 _EMPTY = PhysicalFiles((), ())
-_T = TypeVar("_T", bound=Interface)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -42,25 +39,14 @@ def synthesize(inputs: SynthesisInputs, directory: Path) -> Result:
     )
 
 
-def _declared(inputs: Dependencies, reader: type[_T]) -> tuple[_T, ...]:
-    # A technology library may also publish RTL models. Only consider the
-    # interfaces requested in the recipe and leave unrelated archives alone.
-    return inputs.direct(
-        interface=reader, select=lambda item: item.interface_type(reader.id) is not None
-    )
-
-
 def synthesis_inputs(ctx: Context) -> SynthesisInputs:
     """Use one unambiguous RTL root and treat direct physical inputs as libraries."""
     inputs = ctx.build_inputs
-    designs = _declared(inputs, RtlSources)
-    if len(designs) != 1:
-        names = ", ".join(str(item.ref) for item in designs) or "none"
-        raise InvalidPackage(f"{ctx.ref} requires one declared RTL design, got {names}")
-    timing = _declared(inputs, TimingModels)
-    layouts = _declared(inputs, PhysicalLayout)
+    design = inputs.one(RtlSources, declared_only=True)
+    timing = inputs.all(TimingModels, declared_only=True)
+    layouts = inputs.all(PhysicalLayout, declared_only=True)
     return SynthesisInputs(
-        sources=rtl.sources(ctx, root=designs[0], target="synth"),
+        sources=rtl.sources(ctx, root=design, target="synth"),
         liberty=PhysicalFiles((), tuple(item.liberty for item in timing)),
         lef=PhysicalFiles((), tuple(item.lef for item in layouts)),
     )

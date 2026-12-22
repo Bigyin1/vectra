@@ -6,7 +6,7 @@ import json
 from collections.abc import Callable, Iterable, Iterator, Mapping, Set
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from .._internal.conan.types import InputScope
 from .._internal.packages.graph import Graph
@@ -60,7 +60,8 @@ class Input:
 class PackageRecipe(ConanHooks):
     """Standalone resources and common operations for all Vectra recipes."""
 
-    inputs: ClassVar[tuple[object, ...]] = ()
+    # A flow with its own resolve_inputs() chooses the declaration format.
+    inputs: ClassVar[object] = ()
     _inputs: ClassVar[Mapping[str, Input]] = {}
     external_names: ClassVar[frozenset[str]] = frozenset()
     result: ClassVar[type[Package] | tuple[type[Interface], ...]] = Package
@@ -98,16 +99,14 @@ class PackageRecipe(ConanHooks):
     @classmethod
     def resolve_inputs(cls) -> Iterable[Input]:
         """Expand the flow's declarations into ordered, typed Conan requirements."""
-        # A flow can narrow inputs to its own declarations and override this hook.
-        # All hooks go through the same checks during class creation.
-        return cast(tuple[Input, ...], cls.inputs)
+        if not isinstance(cls.inputs, (tuple, list)):
+            raise InvalidPackage(
+                f"{cls.__name__}.inputs must be a tuple or list. For one input use (item,)"
+            )
+        return tuple(cls.inputs)
 
     @classmethod
     def _checked_inputs(cls) -> Iterator[Input]:
-        if not isinstance(cls.inputs, tuple):
-            raise InvalidPackage(
-                f"{cls.__name__}.inputs must be a tuple. For one input use (item,)"
-            )
         resolved = cls.resolve_inputs()
         if not isinstance(resolved, Iterable) or isinstance(resolved, (str, bytes, Mapping, Set)):
             raise InvalidPackage(

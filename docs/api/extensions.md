@@ -99,6 +99,16 @@ file downloads. It selects Liberty and LEF through the timing and layout
 interfaces requested by the recipe. A library declared with `TimingModels`
 can also publish RTL models without becoming a second design.
 
+```python
+inputs = ctx.build_inputs
+design = inputs.one(RtlSources, declared_only=True)
+libraries = inputs.all(TimingModels, declared_only=True)
+```
+
+Omit `declared_only` to discover every provider, including a library's
+optional RTL models. If two declared RTL inputs serve different purposes,
+the caller can select one by name or [input group](runtime.md#query-dependencies).
+
 The tool consumes `SynthesisInputs`. A developer can supply a source list
 directly without creating a catalog or loading a recipe.
 
@@ -136,13 +146,17 @@ matching children. Omit `corner` to include unlabelled timing models.
 
 ## Divide responsibility between Vectra and extensions
 
-| Decision | Owner |
+The following split is one example. A standalone tool can make the same
+choices in its own Python code. Vectra has no required flow class, registry,
+package naming convention or set of group names.
+
+| Decision | Owner in this example |
 |---|---|
 | Package names, versions and options to request | The project recipe |
 | Input groups, naming conventions, pinning and CLI commands | The flow |
 | Package revisions and dependency conflicts | Conan |
 | Graph queries, history, interface checks and lazy access to files | Vectra |
-| Which interfaces a tool needs | Its reader declares `requires_interfaces` |
+| Which interfaces a tool needs | The tool requests individual interfaces or a composite reader with `requires_interfaces` |
 | Which published versions and metadata the reader understands | The consuming extension implements `accepts_version()` and `validate_metadata()` |
 | How to turn selected packages into tool inputs | Extensions supply algorithms and the flow chooses traversal rules and adapters |
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TypeVar, overload
 
@@ -84,6 +85,7 @@ class Catalog:
         *,
         expected: type[ContextT],
         dev: bool = False,
+        parameters: Mapping[str, object] | None = None,
         **options: object,
     ) -> Execution[ContextT]: ...
 
@@ -94,6 +96,7 @@ class Catalog:
         *,
         expected: None = None,
         dev: bool = False,
+        parameters: Mapping[str, object] | None = None,
         **options: object,
     ) -> Execution[Context]: ...
 
@@ -103,6 +106,7 @@ class Catalog:
         *,
         expected: type[Context] | None = None,
         dev: bool = False,
+        parameters: Mapping[str, object] | None = None,
         **options: object,
     ) -> Execution[Context]:
         """Prepare a working recipe without running its transformation."""
@@ -113,6 +117,8 @@ class Catalog:
         cls = recipe.context_type
         if expected is not None and not issubclass(cls, expected):
             raise InvalidPackage(f"Expected {expected.__name__}, got {cls.__name__}")
+        if parameters is not None:
+            options["parameters"] = parameters
         return Execution(self, recipe, cls, dev=dev, **options)
 
     def context(self, ref: Ref | Package, *, lockfile: Path | None = None) -> Context:

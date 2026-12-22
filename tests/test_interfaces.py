@@ -13,7 +13,15 @@ from vectra._internal.packages.recipe import StoredRecipe
 from vectra.api.catalog import Catalog
 from vectra.api.errors import CatalogError, InvalidPackage
 from vectra.api.recipes import Input, PackageRecipe
-from vectra.api.runtime import Artifact, GitSources, Interface, Metadata, Package, Result
+from vectra.api.runtime import (
+    Artifact,
+    Dependencies,
+    GitSources,
+    Interface,
+    Metadata,
+    Package,
+    Result,
+)
 from vectra.testing import LocalServer
 
 
@@ -272,6 +280,23 @@ class Recipe(PackageRecipe):
     assert Chip(release).interface(Layout).corner == 3
 
 
+def _check_declared_inputs(deps: Dependencies, item: Package) -> None:
+    # The producer also offers Layout, but this recipe only asks for timing.
+    assert deps.one(Layout).corner == 3
+    assert not deps.all(Layout, declared_only=True)
+    assert not deps.all(FullConsumer, declared_only=True)
+    with pytest.raises(InvalidPackage, match="declared_only"):
+        deps.all(Layout, declared_only="false")  # type: ignore[arg-type]
+    with pytest.raises(InvalidPackage, match="one declared Layout"):
+        deps.one(Layout, name="cells", declared_only=True)
+    assert deps.group("cells").one(Timing, declared_only=True).corner == "ss"
+    timing_inputs = assert_type(
+        deps.all(ConsumerTiming, declared_only=True), tuple[ConsumerTiming, ...]
+    )
+    assert timing_inputs == (deps.one(ConsumerTiming, name="cells", declared_only=True),)
+    assert deps.one(Consumer, declared_only=True) is item
+
+
 @pytest.mark.conan_remote
 def test_independent_composite_reader(conan_server: LocalServer, tmp_path: Path) -> None:
     _publish_chip(conan_server, tmp_path)
@@ -284,13 +309,17 @@ from vectra.api.recipes import Input,PackageRecipe
 class Recipe(PackageRecipe):
     name = "chip"
     version = "1.0"
+    inputs = {"cells/1.0": Consumer}
+
     @classmethod
     def resolve_inputs(cls):
-        yield Input("cells/1.0",Consumer,"runtime")
+        for ref, reader in cls.inputs.items():
+            yield Input(ref, reader, "runtime", group="cells")
 """)
     deps = consumer.prepare(locked_recipe(consumer, recipe)).context.dependencies
     with trace_operations() as trace:
         item = deps["cells"]
+        _check_declared_inputs(deps, item)
         assert item.has_interface(ObsoleteLayout)
         assert item.has_interface(Unsupported)
         with pytest.raises(InvalidPackage, match=r"test\.layout"):

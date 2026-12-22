@@ -192,6 +192,11 @@ class Graph:
     def package_id(self, ref: Ref) -> str:
         return self.loaded_recipe(ref).pref.package_id
 
+    def _declares(self, name: str, required: frozenset[str]) -> bool:
+        """Only direct edges of the working root carry local input declarations."""
+        reader = self._view.direct.get(name)
+        return self._view.working and reader is not None and required.issubset(reader._ids())
+
     def _input_group(self, name: str) -> str | None:
         """Input purposes are local to the recipe that declared the edge."""
         if not self._view.working:

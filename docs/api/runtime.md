@@ -28,13 +28,14 @@ raises `InvalidPackage`.
 ## Context
 
 A working `Execution` owns one context for its lifetime. Use it to select
-inputs and check their relationships. A recipe chooses a context type only
-when tools need shared project-specific queries. A published package contains
+inputs and check their relationships. Multiple tools can share that context
+and its resolved graph. Pass settings specific to one tool directly to that
+tool. A recipe can choose a context type for shared project-specific queries. A published package contains
 artifacts and metadata. Its consumer opens a fresh context for the selected
 graph without loading the producer's Python context.
 
-When writing a reusable tool, separate the selection of dependencies from
-the operation on files. For example, the [synthesis recipe](extensions.md#use-synthesis-without-a-flow)
+A tool can read the context directly or accept plain Python arguments.
+For example, the [synthesis recipe](extensions.md#use-synthesis-without-a-flow)
 selects `SynthesisInputs` from the context. The tool takes those arguments
 and an output directory. The execution validates the returned `Result`.
 
@@ -51,6 +52,27 @@ package and its runtime dependencies. Both contexts share the Conan resolution
 and downloaded files. Use `ctx.interface_type(package, interface_id)` to
 look up the selected reader, including declarations on working tuples.
 See [selective downloads](catalog.md#graph-access-for-extensions).
+
+### Tool parameters
+
+Pass settings for a working execution without defining a context subclass.
+
+```python
+execution = catalog.prepare(recipe, parameters={"mode": "fast", "jobs": 4})
+ctx = execution.context
+check_inputs(ctx)
+result = execution.run()  # The transformation also sees ctx.parameters["mode"].
+```
+
+The recipe can supply defaults in `context_options()["parameters"]`.
+Explicit keys win. Vectra copies the top-level mapping and makes it read-only.
+Keys are strings. Values can be Python objects and remain shared with the
+caller. These settings stay local to the execution. A published context or
+`ctx.for_package(...)` starts with empty parameters. Only Conan options
+(`ctx.options`) participate in Conan's option selection. If a setting
+distinguishes published variants, model it in the package identity.
+
+### Query dependencies
 
 Use `ctx.dependencies` for runtime inputs, `ctx.build_inputs` for build inputs
 and `ctx.dev_inputs` for enabled development inputs. Each group supports the queries below.
@@ -70,6 +92,8 @@ are mutually exclusive.
 | `deps.one(Netlist)` | Exactly one direct match. Missing or ambiguous inputs raise `InvalidPackage` |
 | `deps.one(Netlist, name="demo-cpu--synth")` | Require the name and a compatible result format |
 | `deps.all(Netlist)` | All direct matches, possibly an empty tuple |
+| `deps.one(Netlist, declared_only=True)` | Require one direct input explicitly requesting the netlist interface |
+| `deps.all(Netlist, declared_only=True)` | All direct inputs requesting that interface |
 | `deps.group("design")` | Restrict direct roots to inputs declared with this local purpose |
 | `deps.graph()` | Inspect the selected runtime edges and dependency order |
 | `deps.direct()` | All immediate inputs in the group's iteration order |
@@ -81,6 +105,14 @@ are mutually exclusive.
 | `deps.topological(interface=PhysicalModel)` | Select matching contracts in dependency order |
 | `deps.subgraph(package)` | Query the runtime inputs of one direct package in this group |
 | `ctx.built_from(scan, netlist)` | Whether the published scan result records this netlist as a build input, directly or transitively |
+
+By default `one()` and `all()` search the interfaces offered by each producer.
+With `declared_only=True`, the working recipe must also request all the
+queried interface IDs on that input. The requested reader still validates
+versions and metadata. This filter combines with `group()` and the optional
+name in `one()`. Published graphs, dependency subgraphs and plain Conan
+requirements have no local typed declarations and yield no matches with
+this filter.
 
 Use `direct()` to inspect one level. Both `direct()` and `topological()` return
 `tuple[Package, ...]` by default. Pass `interface=T` to get `tuple[T, ...]` for matches.
