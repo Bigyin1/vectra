@@ -12,6 +12,8 @@ from .._internal.errors import InvalidPackage
 from .._internal.log_sections import file_links
 from .._internal.packages.catalog import Catalog
 from .._internal.packages.install import install
+from .._internal.packages.lookup import StoredPackage
+from .._internal.packages.records import Ref
 from .._internal.rtl.formats import as_yaml, file_list
 from .._internal.rtl.inputs import BuildContext, source_list
 from .._internal.rtl.model import SourceList
@@ -40,8 +42,12 @@ app = typer.Typer(no_args_is_help=True, help="Prepare hardware dependencies and 
 @app.callback()
 def configure(
     ctx: typer.Context,
+    *,
     conan_home: Path | None = None,
     remote: str | None = None,
+    no_remote: Annotated[
+        bool, typer.Option("--no-remote", help="Use only the Conan cache.")
+    ] = False,
     _log_level: LogLevelOption = None,
     _log_file: LogFileOption = None,
     links: Annotated[
@@ -51,13 +57,30 @@ def configure(
 ) -> None:
     if links is not None:
         ctx.with_resource(file_links(enabled=links))
-    ctx.obj = partial(Catalog, conan_home, remote=remote)
+    if no_remote and remote is not None:
+        raise typer.BadParameter("Choose either --remote or --no-remote")
+    ctx.obj = partial(Catalog, conan_home, remote="" if no_remote else remote)
 
 
 add_lock_command(app)
 add_tree_command(app)
 add_slang_command(app)
 app.add_typer(create_workspace_app(), name="workspace")
+
+
+@app.command()
+def requirements(
+    ctx: typer.Context, ref: str, *, as_json: Annotated[bool, typer.Option("--json")] = False
+) -> None:
+    """List direct dependencies recorded in a published Vectra recipe."""
+    with command_errors():
+        recipe = StoredPackage(catalog_for_context(ctx), Ref(ref)).recipe()
+        refs = sorted(map(str, recipe.requirements))
+        if as_json:
+            typer.echo(json.dumps({"ref": recipe.reference, "requires": refs}))
+        else:
+            for dependency in refs:
+                typer.echo(dependency)
 
 
 @app.command("install")

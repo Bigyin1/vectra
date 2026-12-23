@@ -1,7 +1,8 @@
 import * as vscode from 'vscode';
 import { Client } from './client';
-import { CommandEntry, RecipeTree, packagePattern, recipeActions, rtlInputs } from './model';
-import { Item, Panel, dependencyItem, packageItems, recipeItems } from './views';
+import { CommandEntry, RecipeTree, packagePattern, packageSources, recipeActions, rtlInputs } from './model';
+import { packageSource } from './packages';
+import { Item, Panel, dependencyItem, recipeItems } from './views';
 
 const { workspace, window, commands } = vscode;
 const ignore = '**/{.git,.venv,.vectra,.conan2,node_modules,dist,__pycache__}/**';
@@ -169,18 +170,16 @@ class Explorer {
         try {
             const remotes = await client.remotes(signal);
             if (signal.aborted) { return; }
-            const choices = [{ label: 'Local Cache', remote: undefined as string | undefined },
-                ...remotes.map(remote => ({ label: remote, remote }))];
+            const choices = packageSources(remotes);
             const picked = remotes.length ? await window.showQuickPick(choices, {
-                title: 'Search ' + pattern, placeHolder: 'Choose a package source',
-            }) : choices[0];
+                title: 'Search ' + pattern, placeHolder: 'Choose one or more sources',
+                canPickMany: true,
+            }) : choices;
             if (signal.aborted) { return; }
-            if (!picked) { this.packages.show([search()]); return; }
-            this.packages.view.description = picked.label + ' · ' + pattern;
-            this.packages.show([], 'Searching…');
-            const groups = await client.versions(pattern, picked.remote, signal);
-            if (signal.aborted) { return; }
-            this.packages.show(packageItems(groups, ref), groups.length ? undefined : 'No matching packages.');
+            if (!picked?.length) { this.packages.show([search()]); return; }
+            const sources = picked.map(({ remote }) =>
+                packageSource(client, pattern, remote, signal, this.log, ref));
+            this.packages.show(sources, remotes.length ? undefined : 'No enabled Conan remotes. Searching the local cache.');
             await commands.executeCommand('vectra.packages.focus');
         } catch (error) {
             if (!signal.aborted) { this.failure(this.packages, error); }

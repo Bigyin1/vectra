@@ -6,6 +6,43 @@ const { join } = require('node:path');
 const vscode = require('vscode');
 const { Client } = require('../out/client');
 const { recipeItems } = require('../out/views');
+const { packageSource } = require('../out/packages');
+
+async function checkPackageSearch() {
+    const controller = new AbortController();
+    const calls = [];
+    const errors = [];
+    const stub = {
+        versions: async (pattern, remote) => {
+            if (remote === 'unavailable') { throw new Error('offline'); }
+            return [['lab.board', ['lab.board/1.0']]];
+        },
+        requirements: async (ref, remote) => {
+            calls.push([ref, remote]);
+            return ref === 'lab.board/1.0'
+                ? {ref: 'lab.board/1.0#aaa', requires: ['lab.child/1.0#bbb']}
+                : {ref, requires: []};
+        },
+    };
+    const source = remote => packageSource(stub, 'lab.*/*', remote, controller.signal,
+        {appendLine: text => errors.push(text)});
+    const [failure] = await source('unavailable').getChildren();
+    assert.equal(failure.command.command, 'vectra.log');
+    assert.deepEqual(errors, ['offline']);
+    const [group] = await source('office').getChildren();
+    const [version] = group.children;
+    assert.equal(calls.length, 0);
+    const [child] = await version.getChildren();
+    assert.equal(child.ref, 'lab.child/1.0#bbb');
+    assert.equal((await child.getChildren())[0].label, 'No published dependencies');
+    await version.getChildren();
+    assert.deepEqual(calls, [['lab.board/1.0', 'office'], ['lab.child/1.0#bbb', 'office']]);
+    const [local] = await source(undefined).getChildren();
+    await local.children[0].getChildren();
+    assert.deepEqual(calls[2], ['lab.board/1.0', undefined]);
+    controller.abort();
+    assert.deepEqual(await source('office').getChildren(), []);
+}
 
 exports.run = async () => {
     const folder = vscode.workspace.workspaceFolders[0];
@@ -52,6 +89,7 @@ exports.run = async () => {
     assert.ok(Array.isArray(await client.remotes(signal)));
     assert.ok(Array.isArray(await client.versions('lab.*/*', undefined, signal)));
     await execute('vectra.packages.focus');
+    await checkPackageSearch();
 
     const report = vscode.Uri.file(join(nested, 'conanfile.py'));
     await execute('vectra.select', report);

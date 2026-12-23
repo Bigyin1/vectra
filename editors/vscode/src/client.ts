@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { dirname } from 'node:path';
 import { promisify } from 'node:util';
 import * as vscode from 'vscode';
-import { RecipeTree, groupVersions, tools } from './model';
+import { PublishedRequirements, RecipeTree, groupVersions, tools } from './model';
 
 const exec = promisify(execFile);
 
@@ -58,6 +58,16 @@ export class Client {
         const args = ['list', pattern, '--format=json'];
         if (remote) { args.push('--remote', remote); }
         return groupVersions(await this.read<Parameters<typeof groupVersions>[0]>(this.programs.conan, args, signal));
+    }
+
+    async requirements(ref: string, remote: string | undefined, signal: AbortSignal) {
+        const source = remote ? ['--remote', remote] : ['--no-remote'];
+        const result = await this.read<PublishedRequirements>(
+            this.programs.vectra, [...source, 'requirements', ref, '--json'], signal);
+        if (!result.ref || !Array.isArray(result.requires)) {
+            throw new Error('Expected published requirements for ' + ref);
+        }
+        return result;
     }
 
     async run(title: string, args: string[]) {

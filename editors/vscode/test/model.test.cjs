@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { groupVersions, packageDetails, packagePattern, recipeActions, tools } = require('../out/model');
+const { groupVersions, packageDetails, packagePattern, packageSources, recipeActions, tools } = require('../out/model');
 
 test('search accepts names and Conan version patterns, not switches', () => {
     assert.equal(packagePattern(' demo.cpu '), 'demo.cpu/*');
@@ -8,6 +8,12 @@ test('search accepts names and Conan version patterns, not switches', () => {
     for (const bad of ['', '--remote', 'demo /1', 'a;b', 'demo.cpu/1#rev']) {
         assert.throws(() => packagePattern(bad));
     }
+});
+
+test('local and remote sources are distinct, with only the cache selected initially', () => {
+    const choices = packageSources(['office', 'archive']);
+    assert.deepEqual(choices.map(c => c.remote), [undefined, 'office', 'archive']);
+    assert.deepEqual(choices.filter(c => c.picked).map(c => c.label), ['Local Cache']);
 });
 
 test('versions keep distinct references and sort numerically within each package', () => {

@@ -1,5 +1,6 @@
 """Exercise native Conan scopes through Vectra's CLI and an isolated registry."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -56,6 +57,42 @@ def _stage(env: Sandbox, name: str, declarations: str) -> Path:
     (folder / "result.txt").write_text(name)
     create_lockfile(env.catalog._client, path)
     return path
+
+
+def test_browse_published_requirements_without_installing(
+    conan_server: LocalServer, tmp_path: Path
+) -> None:
+    env = Sandbox(conan_server, tmp_path)
+    _rtl(env, "core")
+    _rtl(env, "vip")
+    path = _stage(
+        env,
+        "board.reports.summary",
+        "    test_requires = 'demo.vip/1.0'\n"
+        "    def requirements(self):\n"
+        "        self.build_input('demo.core/1.0')\n",
+    )
+    published = env.catalog.publish(env.catalog.read_recipe(path))
+    home = env.new_catalog()._client.home
+    common = ["--conan-home", str(home)]
+    query = ["requirements", str(published.ref.without_revision()), "--json"]
+    with trace_operations() as trace:
+        assert CliRunner().invoke(app, [*common, "--no-remote", *query]).exit_code == 1
+        assert trace.recipe_downloads == 0
+        remote = CliRunner().invoke(app, [*common, "--remote", conan_server.remote, *query])
+        assert remote.exit_code == 0, remote.output
+        result = json.loads(remote.stdout)
+        assert result["ref"] == str(published.ref)
+        (core,) = result["requires"]
+        assert core.startswith("demo.core/1.0#")
+        assert trace.recipe_downloads == 1
+        assert CliRunner().invoke(app, [*common, "--no-remote", *query]).stdout == remote.stdout
+        leaf = CliRunner().invoke(
+            app, [*common, "--remote", conan_server.remote, "requirements", core, "--json"]
+        )
+        assert json.loads(leaf.stdout) == {"ref": core, "requires": []}
+        assert trace.recipe_downloads == 2
+        assert trace.installs == trace.package_downloads == trace.source_clones == 0
 
 
 def test_private_rtl_is_available_to_dft_but_skipped_for_its_consumer(

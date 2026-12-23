@@ -36,6 +36,18 @@ export function packagePattern(text: string): string {
     return name.includes('/') ? name : name + '/*';
 }
 
+export interface PublishedRequirements {
+    ref: string;
+    requires: string[];
+}
+
+export function packageSources(remotes: string[]) {
+    return [
+        { label: 'Local Cache', remote: undefined, picked: true, description: 'Offline' },
+        ...remotes.map(remote => ({ label: remote, remote, picked: false, description: 'Remote' })),
+    ];
+}
+
 export function groupVersions(data: Record<string, Record<string, unknown>>) {
     const groups = new Map<string, string[]>();
     for (const [source, entries] of Object.entries(data)) {

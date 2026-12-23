@@ -9,6 +9,8 @@ export class Item extends vscode.TreeItem {
         this.iconPath = new vscode.ThemeIcon(icon);
     }
 
+    getChildren(): Item[] | Promise<Item[]> { return this.children; }
+
     onClick(command: string, ...args: unknown[]) {
         this.command = { command, title: String(this.label), arguments: args };
         return this;
@@ -27,7 +29,7 @@ export class Panel implements vscode.TreeDataProvider<Item> {
     }
 
     getTreeItem(item: Item) { return item; }
-    getChildren(item?: Item) { return item ? item.children : this.items; }
+    getChildren(item?: Item) { return item ? item.getChildren() : this.items; }
 
     show(items: Item[], message?: string) {
         this.items = items;
@@ -82,23 +84,4 @@ export function recipeItems(recipe: vscode.Uri, files: string[], tree?: RecipeTr
     const commands = new Item('Commands', 'terminal', actions);
     commands.collapsibleState = State.Expanded;
     return [...items, commands];
-}
-
-export function packageItems(groups: [string, string[]][], selected?: string) {
-    return groups.map(([name, refs]) => {
-        const versions = refs.map(ref => {
-            const item = new Item(ref.slice(name.length + 1), 'tag', [], ref);
-            item.contextValue = 'vectra.version';
-            item.tooltip = ref;
-            if (ref === selected?.split('#')[0]) {
-                item.description = 'selected';
-                item.iconPath = new vscode.ThemeIcon('check');
-            }
-            return item;
-        });
-        const group = new Item(name, 'package', versions);
-        group.description = String(versions.length);
-        if (groups.length === 1) { group.collapsibleState = State.Expanded; }
-        return group;
-    });
 }

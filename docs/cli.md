@@ -11,6 +11,7 @@ logs the preparation and elaboration steps. Use `--file-links` or
 | `vectra rtl init demo.counter.rtl` | Create missing RTL templates and update `.gitignore`. |
 | `vectra lock` | Refresh `conan.lock`. Add `--update` to check remote revisions. |
 | `vectra tree` | Show scopes and options without installing binaries. Use `--json` for editor integration. |
+| `vectra --remote NAME requirements demo.cpu/1.0` | Show direct dependencies recorded at publication. Use `--no-remote` instead of `--remote NAME` for the local cache. |
 | `vectra install` | Write [`inputs.yaml`](recipes.md#dependency-installation) and prepare [macro synthesis inputs](recipes.md#synthesis-inputs) for downstream stages. Use `--output-dir` to change the directory. |
 | `vectra rtl sources -t synth -o sources.f` | Write the file list. Omit `-o` for stdout or use `--format yaml` for scripts. |
 | `vectra rtl sources --input demo.soc -t synth -o soc.f` | Select a direct RTL input with the consumer's Conan options. |
@@ -21,6 +22,12 @@ from the selected recipe directory. The result contains `recipe` (`rtl` or
 `package`), `output_manifest` (a declared filename or null) and a `root` node.
 Nodes expose `ref`, `kind`, `options`, `scope`, `editable`, `repeated` and
 `children`. Shared subtrees appear once. Add `--dev` to include test inputs.
+
+`vectra requirements REF --json` returns the resolved recipe `ref` and its
+published `requires` list. Pass a reference with a revision to follow a
+specific dependency. The command reads Vectra metadata without running
+the recipe or installing binaries. An empty list means no recorded direct
+dependencies. A missing recipe or missing metadata produces an error.
 
 ## Development dependencies
 

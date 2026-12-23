@@ -170,7 +170,8 @@ class ConanCommands:
 
     def _configured_remote(self, api: NativeAPI, requested: str | None) -> str | None:
         if requested is not None:
-            return requested
+            # An explicit empty remote selects the cache even with enabled registries.
+            return requested or None
         try:
             with conan_output():
                 remotes = api.remotes.list()

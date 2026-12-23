@@ -85,6 +85,14 @@ class StoredRecipe:
         )
 
     @property
+    def requirements(self) -> tuple[Ref, ...]:
+        """Direct host requirements recorded at publication, without executing the recipe."""
+        refs = self._data.get("requires")
+        if not isinstance(refs, list) or not all(isinstance(item, str) for item in refs):
+            raise InvalidPackage(f"Missing or invalid published requirements for {self.reference}")
+        return tuple(Ref(item) for item in refs)
+
+    @property
     def has_source(self) -> bool:
         return self.record.has_source
 

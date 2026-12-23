@@ -3,7 +3,7 @@
 Use the Vectra activity bar icon to inspect a hardware project, switch
 between Conan recipes, and run tools from the selected recipe directory.
 The extension requires a trusted workspace, VS Code 1.108 or newer and
-a Vectra CLI with `vectra tree --json`. Install the CLI from the same
+a Vectra CLI with `tree --json` and `requirements --json`. Install the CLI from the same
 checkout as the extension.
 
 ## Getting started
@@ -32,11 +32,25 @@ checkout as the extension.
   at their first occurrence. The beaker toggles development inputs for
   the tree, install, file lists and Slang. Simulators use their normal
   CLI defaults. Refresh after changing a dependency or editing a lockfile.
-- **Packages** searches the local Conan cache or one enabled remote.
-  Search by name or glob, for example `demo.cpu`, `demo.*` or
-  `demo.cpu/1.*`. Use the versions button on a tree node to search
-  that package directly. The check marks the selected recipe version.
-  Copy a reference from either view. Browsing does not modify requirements.
+- **Packages** searches installed and published versions. Use the versions
+  button on a dependency to search its name and mark its selected version.
+
+## Explore published dependencies
+
+1. Search for a name or glob such as `demo.cpu`, `demo.*` or `demo.cpu/1.*`.
+2. Select **Local Cache**, one or more enabled Conan remotes, or both.
+   The cache is preselected. With no enabled remotes, search runs locally.
+   Check `conan remote list` in the same Conan home if a registry is missing.
+3. Expand a source, package and version. Expand each dependency to follow the
+   revisions recorded at publication. Hover to see the full reference or use
+   the copy button. Results from different registries stay in separate branches.
+
+Expansion reads the recipe metadata on demand. A remote lookup can cache a
+recipe, without installing binaries or fetching Git checkouts. Local searches
+stay offline even when a dependency is missing. Dependency browsing requires
+Vectra publication metadata. It includes runtime and private build inputs
+without scope labels. Development inputs belong to the working recipe only.
+Repeat the search to refresh results.
 
 ## Environment
 
@@ -52,7 +66,7 @@ tools on the extension host.
 | `vectra.conanHome` | Optional Conan home shared by both commands |
 | `vectra.remote` | Registry name for Vectra when multiple remotes are enabled |
 
-The Packages view uses `conan list` and asks for a source independently.
+The Packages view uses `conan list` and lets you choose sources independently.
 Install optional simulation or Slang dependencies in the same environment
 as the CLI. Task output appears in the terminal. Use **Show Vectra Output**
 to inspect a failed query.
