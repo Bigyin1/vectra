@@ -10,22 +10,36 @@ from ..errors import InvalidPackage
 from ..rtl.metadata import has_rtl_inputs
 from .catalog import Catalog
 from .graph import Dependency
+from .records import Record
+
+
+def _artifact(record: Record, role: str, name: str) -> Path:
+    path = record.files.get(name)
+    if path is None or not path.is_file():
+        raise InvalidPackage(f"Missing artifact {role!r} from {record.ref}: {path or name}")
+    return path
+
+
+def _artifacts(dep: Dependency) -> dict[str, list[str]]:
+    record = dep.record
+    roles = dep.roles() or {name: [name] for name in record.files}
+    artifacts = {}
+    for role, selection in roles.items():
+        if isinstance(selection, list):
+            artifacts[role] = [str(_artifact(record, role, name)) for name in selection]
+        else:
+            entry = _artifact(record, role, selection["entrypoint"])
+            artifacts[role] = [str(entry.parent)]
+    return artifacts
 
 
 def _entry(dep: Dependency, scope: str) -> dict[str, object]:
     record = dep.record
-    files = record.files
-    roles = dep.roles() or {name: [name] for name in files}
-    for role, names in roles.items():
-        for name in names:
-            path = files.get(name)
-            if path is None or not path.is_file():
-                raise InvalidPackage(f"Missing artifact {role!r} from {record.ref}: {path or name}")
     item: dict[str, object] = {
         "ref": str(record.ref),
         **record.ref.to_dict(),
         "scope": scope,
-        "artifacts": {role: [str(files[n]) for n in names] for role, names in roles.items()},
+        "artifacts": _artifacts(dep),
     }
     if record.source is not None:
         item["source"] = str(dep.recipe_source_directory())

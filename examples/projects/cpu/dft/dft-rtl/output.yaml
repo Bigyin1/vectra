@@ -1,2 +1,2 @@
 artifacts:
-  dft_rtl: {path: dft.sv}
+  dft_rtl: {directory: rtl, entrypoint: sources.f}

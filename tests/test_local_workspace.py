@@ -213,3 +213,34 @@ def test_short_name_with_underscore_is_native_editable(
     installed = graph.records[0]
     assert installed.ref == ref and installed.source == directory
     assert installed.is_editable
+
+
+def test_installed_directory_tracks_local_dft_output(
+    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    directory = tmp_path / "dft"
+    directory.mkdir()
+    (directory / "conanfile.py").write_text(
+        "from vectra.api import PackageRecipe\nclass Dft(PackageRecipe):\n"
+        "    name = 'soc.cpu.dft.output'\n    version = '1.0'\n"
+        "    outputs = {'dft_rtl': {'directory': 'build/rtl', 'entrypoint': 'sources.f'}}\n"
+    )
+    workspace = Workspace(catalog, tmp_path / "synth/conanws.yml")
+    workspace.add(directory)
+    monkeypatch.chdir(workspace.path.parent)
+    path = workspace.path.parent / "conanfile.py"
+    path.write_text(
+        "from vectra.api import PackageRecipe\nclass Synth(PackageRecipe):\n"
+        "    name = 'soc.cpu.be'\n    version = '1.0'\n"
+        "    requires = 'soc.cpu.dft.output/1.0'\n"
+    )
+    project = locked_recipe(catalog, path)
+    with pytest.raises(InvalidPackage, match=r"Missing artifact 'dft_rtl'.*sources\.f"):
+        install(catalog, project)
+    rtl = directory / "build/rtl"
+    rtl.mkdir(parents=True)
+    (rtl / "sources.f").write_text("cpu.sv\n")
+    (rtl / "cpu.sv").touch()
+    manifest = install(catalog, project)
+    (entry,) = yaml.safe_load(manifest.read_text())["inputs"]["dft.output"]
+    assert entry["artifacts"] == {"dft_rtl": [str(rtl)]}

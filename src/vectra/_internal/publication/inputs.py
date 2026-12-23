@@ -15,6 +15,7 @@ from ..errors import Conflict, InvalidPackage
 from ..packages.recipe import _validate_packaged_name
 from ..packages.records import (
     JSON,
+    ArtifactRoles,
     Ref,
     _validate_external_files,
 )
@@ -33,7 +34,7 @@ class PackageInput:
     files: dict[str, Path] = field(default_factory=dict)
     external_names: frozenset[str] = frozenset()
     component_kind: ComponentKind | None = None
-    roles: dict[str, list[str]] = field(default_factory=dict)
+    roles: ArtifactRoles = field(default_factory=dict)
 
     @property
     def _packaged_files(self) -> dict[str, Path]:
@@ -117,11 +118,12 @@ def publishing(publication: Publication) -> Iterator[None]:
 
 def _prepare(record: PackageInput) -> PackageInput:
     files: dict[str, Path] = {}
-    for name, path in record._packaged_files.items():
+    packaged = record._packaged_files
+    for name, path in packaged.items():
         local = _local_path(path)
         if not local.is_file():
             raise InvalidPackage(f"Artifact is not a regular file: {path}")
-        if any(name.startswith(other + "/") or other.startswith(name + "/") for other in files):
+        if any(parent.as_posix() in packaged for parent in Path(name).parents):
             raise InvalidPackage("Artifact paths cannot overlap")
         files[name] = local
     source = record.source

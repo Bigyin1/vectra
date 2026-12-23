@@ -52,7 +52,8 @@ for the ordered HDL list.
 
 ## Prepared results
 
-This DFT stage takes the SoC RTL as a private input and publishes one file.
+This [DFT stage](../examples/projects/soc/dft/dft-rtl) takes the SoC RTL as a
+private input and publishes a directory of generated RTL.
 
 ```python
 from vectra.api import PackageRecipe
@@ -61,7 +62,7 @@ from vectra.api import PackageRecipe
 class Dft(PackageRecipe):
     name = "demo.soc.dft.output"
     version = "1.3"
-    outputs = {"dft_rtl": "dft.sv"}
+    outputs = {"dft_rtl": {"directory": "rtl", "entrypoint": "sources.f"}}
 
     def requirements(self):
         self.build_input("demo.soc/1.0")
@@ -73,8 +74,12 @@ class Dft(PackageRecipe):
 2. Run `vectra install`. For the DFT recipe above, your script can read
    `.vectra/inputs.yaml` or use `vectra sources --input demo.soc` to
    include the public RTL dependencies of `demo.soc`.
-3. Run your DFT tool to produce `dft.sv`, then `vectra --remote NAME publish`.
-   Publication checks existing outputs and rejects editable inputs.
+3. Have the DFT script write the generated files under `rtl/` and list them
+   in `rtl/sources.f` in compilation order. Use paths relative to `rtl/`.
+   For example, list `lib/scan_pkg.sv` on the first line and `dft.sv` on the next.
+4. Run `vectra --remote NAME publish`. Vectra checks that `sources.f` exists
+   and packages the directory tree. The DFT script owns the file list and
+   its contents. No `sources.yaml` is needed for this output.
 
 A synthesis recipe that calls `self.build_input("demo.soc.dft.output/1.3")`
 gets this entry in its own `inputs.yaml` (abbreviated).
@@ -91,8 +96,11 @@ inputs:
       revision: abc123
       scope: build
       artifacts:
-        dft_rtl: [/cache/artifacts/dft.sv]
+        dft_rtl: [/cache/artifacts/rtl]
 ```
+
+Run the consuming tool with the `dft_rtl` directory as its working directory
+and pass `-f sources.f`. The list works across Conan caches and local workspaces.
 
 **Only direct inputs appear.** The group is the suffix after `namespace.component`,
 or `rtl` for unsuffixed RTL packages and `packages` for other unsuffixed packages.
@@ -109,6 +117,7 @@ In YAML, put the same names under `artifacts`.
 
 ```yaml
 artifacts:
+  dft_rtl: {directory: rtl, entrypoint: sources.f}
   netlist: {path: build/top.v, destination: generated/top.v}
   liberty: "*.lib"
   report: {path: reports/timing.txt, required: false}
@@ -118,6 +127,9 @@ artifacts:
 - Paths start at the recipe directory. Required outputs must exist.
   A missing optional output gives an empty list.
 - Globs return sorted matches. Only individual files support `destination`.
+- `directory` packages all files in a dedicated subdirectory, including nested
+  files. Give `entrypoint` as a filename directly inside it. Use literal paths
+  without symlinks. The role exposes a single directory path in `inputs.yaml`.
 - `external: true` keeps an absolute path on shared storage. Consumers need
   access to it at installation.
 - Use `payload` for optional JSON metadata.

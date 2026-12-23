@@ -2,6 +2,7 @@
 
 import json
 import shutil
+import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
@@ -34,6 +35,23 @@ def _cli(catalog: Catalog, project: Path, *args: str) -> str:
     )
     assert result.exit_code == 0, (result.output, result.exception)
     return result.stdout.strip()
+
+
+def _check_dft_output(entry: dict[str, object]) -> None:
+    artifacts = entry["artifacts"]
+    assert isinstance(artifacts, dict) and set(artifacts) == {"dft_rtl"}
+    (directory,) = artifacts["dft_rtl"]
+    rtl = Path(directory)
+    assert rtl.is_dir() and not (rtl / "sources.yaml").exists()
+    listing = (rtl / "sources.f").read_text().splitlines()
+    assert listing == ["lib/scan_pkg.sv", "dft.sv"]
+    assert all((rtl / name).is_file() for name in listing)
+    if compiler := shutil.which("iverilog"):
+        subprocess.run(  # noqa: S603
+            [compiler, "-g2012", "-t", "null", "-s", "soc", "-f", "sources.f"],
+            cwd=rtl,
+            check=True,
+        )
 
 
 def _publish_demo(env: Sandbox) -> Path:
@@ -110,6 +128,8 @@ def test_demo_install_and_sources(conan_server: LocalServer, tmp_path: Path) -> 
         assert len(groups["mem.result"]) == 2
         assert all(item["scope"] == "build" for group in groups.values() for item in group)
         assert groups["be.result"][0]["ref"].startswith("demo.cpu.be.result/3.0#")
+        (output,) = groups.pop("dft.output")
+        _check_dft_output(output)
         assert all(
             Path(path).is_file()
             for entries in groups.values()
@@ -289,6 +309,9 @@ def test_edam_and_native_arguments_include_libraries(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "spec",
     [
+        "artifacts: {rtl: {directory: ., entrypoint: out}}",
+        "artifacts: {rtl: {directory: sub, entrypoint: ../out}}",
+        "artifacts: {rtl: {directory: out, entrypoint: sources.f, external: true}}",
         "artifacts: {gds: {path: ../outside.gds}}",
         "artifacts: {gds: {path: out, destination: ../outside.gds}}",
         "artifacts: {gds: {path: '*.gds', destination: layout.gds}}",
@@ -308,3 +331,20 @@ def test_outputs_reject_bad_selections(tmp_path: Path, spec: str) -> None:
     (tmp_path / "output.yaml").write_text(spec)
     with pytest.raises(InvalidPackage):
         collect_outputs(PackageInput(Ref("demo.block.be/1.0")), tmp_path, "output.yaml")
+
+
+def test_directory_requires_a_local_entrypoint(tmp_path: Path) -> None:
+    from vectra._internal.publication import PackageInput
+    from vectra._internal.publication.outputs import collect_outputs
+
+    record = PackageInput(Ref("demo.block.dft.output/1.0"))
+    outputs = {"dft_rtl": {"directory": "rtl", "entrypoint": "sources.f"}}
+    rtl = tmp_path / "rtl"
+    rtl.mkdir()
+    (rtl / "top.sv").touch()
+    with pytest.raises(InvalidPackage, match=r"dft_rtl.*sources\.f"):
+        collect_outputs(record, tmp_path, outputs)
+    (rtl / "sources.f").write_text("top.sv\n")
+    (rtl / "link").symlink_to(tmp_path)
+    with pytest.raises(InvalidPackage, match="symbolic links"):
+        collect_outputs(record, tmp_path, outputs)

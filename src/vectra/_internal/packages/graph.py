@@ -8,17 +8,20 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from pydantic import TypeAdapter, ValidationError
+
 from ..conan.graph import host_inputs, host_nodes, validate_graph
 from ..conan.types import NativeGraph, NativeNode, NativePackage, resolved_options
 from ..errors import InvalidPackage
 from .recipe import StoredRecipe
-from .records import Record, Ref
+from .records import ArtifactRoles, Record, Ref
 from .references import from_conan_reference
 
 if TYPE_CHECKING:
     from .catalog import Catalog
 
 log = logging.getLogger(__name__)
+_ROLES = TypeAdapter(ArtifactRoles)
 
 
 @dataclass(frozen=True)
@@ -43,18 +46,15 @@ class Dependency:
             raise InvalidPackage("Working package sources point into package storage")
         return cls(node.conanfile, recipe, record)
 
-    def roles(self) -> dict[str, list[str]]:
+    def roles(self) -> ArtifactRoles:
         """Return the producer's mapping without loading its output manifest."""
         data = self.recipe.data["vectra"]
         if not isinstance(data, dict):
             raise InvalidPackage(f"Invalid metadata for {self.record.ref}")
-        roles = data.get("roles", {})
-        if not isinstance(roles, dict) or any(
-            not isinstance(names, list) or not all(isinstance(n, str) for n in names)
-            for names in roles.values()
-        ):
-            raise InvalidPackage(f"Invalid artifact roles for {self.record.ref}")
-        return roles
+        try:
+            return _ROLES.validate_python(data.get("roles", {}), strict=True)
+        except ValidationError as error:
+            raise InvalidPackage(f"Invalid artifact roles for {self.record.ref}") from error
 
     def recipe_source_directory(self) -> Path:
         """Locate the published recipe within its checkout or use its editable directory."""

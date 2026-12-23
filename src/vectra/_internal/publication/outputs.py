@@ -3,12 +3,14 @@
 from collections.abc import Mapping
 from glob import has_magic, iglob
 from pathlib import Path
+from typing import ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..config import _read_yaml
 from ..errors import InvalidPackage
 from ..packages.recipe import _validate_packaged_name
+from ..packages.records import DirectoryRole
 from .inputs import PackageInput
 
 
@@ -33,7 +35,9 @@ class _Selection(BaseModel):
             if has_magic(self.path):
                 raise InvalidPackage(f"{role}: destination requires a single file path")
 
-    def files(self, root: Path, role: str, *, editable: bool) -> list[Path]:
+    def resolve(
+        self, root: Path, role: str, *, editable: bool
+    ) -> tuple[dict[str, Path], list[str]]:
         self._validate_paths(role)
         matches = (root / name for name in iglob(self.path, root_dir=root, recursive=True))
         files = sorted({path for path in matches if path.is_file()})
@@ -44,7 +48,8 @@ class _Selection(BaseModel):
             files = [root / self.path]
         if not self.external and any(not p.resolve().is_relative_to(root) for p in files):
             raise InvalidPackage(f"{role}: output escapes project directory")
-        return files
+        stored = {self.stored_name(root, path, role, i): path for i, path in enumerate(files)}
+        return stored, list(stored)
 
     def stored_name(self, root: Path, path: Path, role: str, index: int) -> str:
         if self.destination is not None:
@@ -54,9 +59,42 @@ class _Selection(BaseModel):
         return path.relative_to(root).as_posix()
 
 
+class _Directory(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    directory: str = Field(min_length=1)
+    entrypoint: str = Field(min_length=1)
+    external: ClassVar[bool] = False
+
+    def resolve(
+        self, root: Path, role: str, *, editable: bool
+    ) -> tuple[dict[str, Path], DirectoryRole]:
+        _validate_packaged_name(self.directory)
+        if (
+            has_magic(self.directory)
+            or has_magic(self.entrypoint)
+            or Path(self.entrypoint).name != self.entrypoint
+            or self.entrypoint == ".."
+        ):
+            raise InvalidPackage(f"{role}: expected a literal directory and entrypoint filename")
+        folder = root / self.directory
+        entry = folder / self.entrypoint
+        if folder.resolve() != folder or entry.is_symlink():
+            raise InvalidPackage(f"{role}: symbolic links are not allowed in directory outputs")
+        name = entry.relative_to(root).as_posix()
+        if editable:
+            return {name: entry}, {"entrypoint": name}
+        if not entry.is_file():
+            raise InvalidPackage(f"Missing required entrypoint for {role!r}: {entry}")
+        paths = sorted(folder.rglob("*"))
+        if any(path.is_symlink() for path in paths):
+            raise InvalidPackage(f"{role}: symbolic links are not allowed in directory outputs")
+        files = {path.relative_to(root).as_posix(): path for path in paths if path.is_file()}
+        return files, {"entrypoint": name}
+
+
 class _Manifest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    artifacts: dict[str, _Selection] = Field(min_length=1)
+    artifacts: dict[str, _Selection | _Directory] = Field(min_length=1)
 
 
 def _load_manifest(root: Path, outputs: str | Mapping[str, object]) -> _Manifest:
@@ -82,9 +120,8 @@ def collect_outputs(
     for role, selection in manifest.artifacts.items():
         if not role.strip() or "/" in role or role in (".", ".."):
             raise InvalidPackage(f"Invalid artifact role {role!r} in {record.ref}")
-        names = record.roles[role] = []
-        for output in selection.files(root, role, editable=editable):
-            name = selection.stored_name(root, output, role, len(names))
+        files, record.roles[role] = selection.resolve(root, role, editable=editable)
+        for name, output in files.items():
             if name in record.files and (
                 record.files[name] != output or selection.external != (name in external)
             ):
@@ -92,5 +129,4 @@ def collect_outputs(
             if selection.external:
                 external.add(name)
             record.files[name] = output
-            names.append(name)
     record.external_names = frozenset(external)

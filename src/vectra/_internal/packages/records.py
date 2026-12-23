@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TypeAlias
 
 from frozendict import deepfreeze, frozendict
+from typing_extensions import TypedDict
 
 from ..errors import InvalidPackage
 from .references import Ref
@@ -17,6 +18,15 @@ from .references import Ref
 JSON: TypeAlias = (
     bool | int | float | str | Mapping[str, "JSON"] | list["JSON"] | tuple["JSON", ...] | None
 )
+
+
+class DirectoryRole(TypedDict):
+    """The packaged file whose parent directory is exposed to consumers."""
+
+    entrypoint: str
+
+
+ArtifactRoles: TypeAlias = dict[str, list[str] | DirectoryRole]
 
 
 class ComponentKind(str, Enum):
