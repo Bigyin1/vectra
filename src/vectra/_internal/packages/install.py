@@ -12,7 +12,7 @@ from .catalog import Catalog
 from .graph import Dependency
 
 
-def _entry(dep: Dependency) -> dict[str, object]:
+def _entry(dep: Dependency, scope: str) -> dict[str, object]:
     record = dep.record
     files = record.files
     roles = dep.roles() or {name: [name] for name in files}
@@ -23,6 +23,7 @@ def _entry(dep: Dependency) -> dict[str, object]:
                 raise InvalidPackage(f"Missing artifact {role!r} from {record.ref}: {path or name}")
     item: dict[str, object] = {
         "ref": str(record.ref),
+        "scope": scope,
         "artifacts": {role: [str(files[n]) for n in names] for role, names in roles.items()},
     }
     if record.source is not None:
@@ -33,22 +34,23 @@ def _entry(dep: Dependency) -> dict[str, object]:
 
 
 def install(
-    catalog: Catalog, project: PackageRecipe, *, output_dir: Path | None = None
+    catalog: Catalog, project: PackageRecipe, *, output_dir: Path | None = None, dev: bool = False
 ) -> Path | None:
     """Warm the RTL cache, or write a manifest of direct inputs for a general recipe."""
-    graph = catalog.resolve(project, install=True)
+    graph = catalog.resolve(project, install=True, dev=dev)
     if isinstance(project, RtlRecipe):
         return None
 
     groups: dict[str, list[dict[str, object]]] = {}
     inputs = (
-        Dependency.load(catalog, node, installed=True) for node in host_nodes(graph, direct=True)
+        (scope, Dependency.load(catalog, node, installed=True))
+        for scope, node in host_nodes(graph, direct=True)
     )
-    for dep in sorted(inputs, key=lambda d: d.record.ref):
+    for scope, dep in sorted(inputs, key=lambda pair: pair[1].record.ref):
         item = dep.record
         suffix = ".".join(item.ref.package_name.split(".")[2:])
         group = suffix or ("rtl" if has_rtl_inputs(item) else "packages")
-        groups.setdefault(group, []).append(_entry(dep))
+        groups.setdefault(group, []).append(_entry(dep, scope))
     path = (output_dir or Path(project.recipe_folder) / ".vectra") / "inputs.yaml"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump({"inputs": groups}, sort_keys=False), encoding="utf-8")

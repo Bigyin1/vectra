@@ -8,7 +8,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ..conan.graph import host_nodes, validate_graph
+from ..conan.graph import host_inputs, host_nodes, validate_graph
 from ..conan.types import NativeGraph, NativeNode, NativePackage, resolved_options
 from ..errors import InvalidPackage
 from .recipe import StoredRecipe
@@ -32,7 +32,9 @@ class Dependency:
         recipe = StoredRecipe.from_node(node)
         record = recipe.record
         if installed or recipe.is_editable:
-            record = recipe.installed(node.conanfile, with_sources=recipe.has_source)
+            record = recipe.installed(
+                node.conanfile, source_client=catalog._client if recipe.has_source else None
+            )
         if (
             record.is_editable
             and record.source
@@ -78,7 +80,8 @@ class Graph:
         if local is None:
             validate_graph(native)
         self._dependencies: dict[str, Dependency] = {}
-        for node in host_nodes(native):
+        self._local = local
+        for _, node in host_nodes(native):
             dep = Dependency.load(catalog, node, installed=installed)
             key = dep.record.ref._logical
             if key in self._dependencies:
@@ -132,12 +135,15 @@ class Graph:
         return resolved_options(self.loaded_recipe(ref))
 
     def dependencies(self, ref: Ref | None = None) -> tuple[Record, ...]:
-        package = self.loaded_recipe(self.root_ref if ref is None else ref)
+        parent = self.root_ref if ref is None else ref
+        inputs = host_inputs(
+            self.loaded_recipe(parent), direct=True, public_only=parent != self._local
+        )
         return tuple(
             sorted(
                 (
                     self.info(from_conan_reference(item.ref.repr_notime()))
-                    for item in package.dependencies.direct_host.values()
+                    for item in inputs.values()
                 ),
                 key=lambda record: record.ref,
             )

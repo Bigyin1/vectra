@@ -69,10 +69,13 @@ def test_demo_install_and_sources(conan_server: LocalServer, tmp_path: Path) -> 
         assert [cmd[0] for cmd in trace.commands] == ["install"]
         assert trace.recipe_reads == 0
         assert not (soc / "rtl/.vectra").exists()
+        assert "demo.cpu.be.result" not in _cli(client, soc / "rtl", "tree")
+        assert "demo.cpu.be.result/3.0 [dev]" in _cli(client, soc / "rtl", "tree", "--dev")
         manifest = Path(_cli(client, soc / "backend/synth", "install"))
         groups = yaml.safe_load(manifest.read_text())["inputs"]
         assert set(groups) == {"be.result", "dft.output", "mem.result", "tech.library", "packages"}
         assert len(groups["mem.result"]) == 2
+        assert all(item["scope"] == "build" for group in groups.values() for item in group)
         assert groups["be.result"][0]["ref"].startswith("demo.cpu.be.result/3.0#")
         assert all(
             Path(path).is_file()

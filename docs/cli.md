@@ -9,11 +9,34 @@ when present. Specify a remote if several are enabled.
 | --- | --- |
 | `vectra init demo.counter.rtl` | Create missing RTL templates and update `.gitignore`. |
 | `vectra lock` | Create or refresh the adjacent Conan lock. Use `--update` to check remote revisions. |
-| `vectra tree` | Show dependencies and options. |
+| `vectra tree` | Show active dependencies, their scopes and options. |
 | `vectra install` | Fetch RTL dependencies or prepare a [direct input manifest](recipes.md). |
 | `vectra sources -t synth -o sources.f` | Write the ordered file list. Omit `-o` to use stdout. |
 | `vectra sources --input demo.soc --format yaml` | Select a direct RTL dependency from another recipe. |
 | `vectra publish` | Publish the current checkout or existing output files. |
+
+## Development dependencies
+
+`install`, `sources`, `tree` and `slang` include runtime and private build
+inputs by default. Pass `--dev` to include the working recipe's
+[`test_requires`](recipes.md#dependency-scopes). Selecting the `sim` target
+alone does not enable them. Both simulators enable them by default.
+Use `--no-dev` to run a simulator without them.
+
+```sh
+vectra tree --dev
+vectra install --dev
+vectra sources -t sim --dev
+vectra slang soc_tb -t sim --dev
+vectra icarus run soc_tb --no-dev
+```
+
+`sources --input NAME` selects an active direct RTL input. It follows that
+input's public dependencies. Private and development inputs of other
+recipes stay out of the list. `vectra lock` always includes development
+inputs of the working recipe. `vectra publish` always skips them.
+
+## Workspace
 
 Use `vectra workspace init` and `vectra workspace add PATH` for a local
 checkout. `vectra workspace open demo.cpu/1.0` checks out a published Git
@@ -60,7 +83,7 @@ missing modules, including misspelled names.
 
 ## Using Vectra from scripts
 
-Run `vectra sources -t sim --format yaml -o sim-inputs.yaml` to get the
+Run `vectra sources -t sim --dev --format yaml -o sim-inputs.yaml` to get the
 resolved file list for a script. To generate an EDAM description, run
 `vectra icarus run soc_tb --generate-only` and read
 `.vectra/icarus/soc_tb/edam.json`.

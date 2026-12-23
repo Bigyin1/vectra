@@ -39,6 +39,7 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     config: VectraConfig,
     lockfile: Path | None = None,
     input_name: str | None = None,
+    dev: bool = False,
 ) -> SourceList:
     """Resolve the target and collect its inputs in declaration order."""
     started = perf_counter()
@@ -52,7 +53,9 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
         )
         graph = Graph(catalog, native)
     else:
-        graph = Graph(catalog, catalog.resolve(project, install=True), local=project._package_ref)
+        graph = Graph(
+            catalog, catalog.resolve(project, install=True, dev=dev), local=project._package_ref
+        )
     ref, root = _source_root(graph, project, input_name, target)
     if top is not None:
         root = replace(root, fixed_top=top)

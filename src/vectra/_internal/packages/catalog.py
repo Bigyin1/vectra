@@ -54,9 +54,13 @@ class Catalog:
             raise InvalidPackage(f"{file} must inherit from PackageRecipe")
         return recipe
 
-    def resolve(self, recipe: PackageRecipe, *, install: bool = False) -> NativeGraph:
+    def resolve(
+        self, recipe: PackageRecipe, *, install: bool = False, dev: bool = False
+    ) -> NativeGraph:
         resolve = self._client.install if install else self._client.graph
-        graph = resolve(Path(recipe.recipe_folder) / "conanfile.py", lockfile=recipe.lockfile)
+        graph = resolve(
+            Path(recipe.recipe_folder) / "conanfile.py", lockfile=recipe.lockfile, dev=dev
+        )
         validate_root(graph, recipe._package_ref)
         return graph
 

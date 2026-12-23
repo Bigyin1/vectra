@@ -8,3 +8,10 @@ class Recipe(RtlRecipe):
 
     # Run vectra lock after changing the inputs.
     # requires = ("demo.stdlib/1.0", "demo.memory/2.0")
+
+    # Local simulation and commands with --dev can use verification packages.
+    # test_requires = ("demo.verification.vip/1.0",)
+
+    # Private inputs are only needed to prepare this project.
+    # def requirements(self):
+    #     self.requires("demo.cpu.be.result/1.0", visible=False)

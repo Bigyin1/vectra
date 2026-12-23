@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import yaml  # type: ignore[import-untyped]
 
@@ -13,6 +13,9 @@ from ..errors import CatalogError, InvalidPackage
 from .records import ComponentKind, Record, Ref
 from .references import from_conan_reference
 from .repository import Repository
+
+if TYPE_CHECKING:
+    from ..conan.client import ConanClient
 
 
 def _validate_packaged_name(name: str) -> None:
@@ -122,7 +125,9 @@ class StoredRecipe:
             files[name] = Path(path)
         return files
 
-    def installed(self, package: NativePackage, *, with_sources: bool) -> Record:
+    def installed(
+        self, package: NativePackage, *, source_client: ConanClient | None = None
+    ) -> Record:
         """Read paths from the native package, keeping editable paths outside the cache."""
         if self.is_editable:
             if package.recipe_folder is None:
@@ -146,10 +151,12 @@ class StoredRecipe:
             )
         files = self._installed_files(package)
         source = None
-        if with_sources:
-            if package.folders.source_folder is None:
-                raise CatalogError(f"Package source directory is unavailable for {self.reference}")
-            source = Path(package.folders.source_folder) / "source"
+        if source_client is not None:
+            # Conan sets source_folder only on the first node of a shared binary.
+            folder = package.folders.source_folder or source_client.cache_path(
+                self.reference, source=True
+            )
+            source = Path(folder) / "source"
         binary = package.pref.repr_notime()
         return self.record._with_contents(source=source, files=files, binary_ref=binary)
 

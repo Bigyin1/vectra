@@ -33,12 +33,20 @@ class NativeOptions(NativeConfiguration, Protocol):
     def serialize(self) -> Mapping[str, str | None]: ...
 
 
+class NativeRequirement(Protocol):
+    visible: bool
+    test: bool
+    build: bool
+
+
 class NativeDependencies(Protocol):
     host: NativeDependencies
     direct_host: NativeDependencies
-    build: NativeDependencies
+    direct_build: NativeDependencies
     topological_sort: NativeDependencies
 
+    def filter(self, require_filter: dict[str, bool]) -> NativeDependencies: ...
+    def items(self) -> Iterable[tuple[NativeRequirement, NativePackage]]: ...
     def values(self) -> Iterable[NativePackage]: ...
 
 
@@ -60,7 +68,12 @@ class NativePackage(Protocol):
     options: NativeOptions
 
 
+class NativeDependency(Protocol):
+    node: NativeNode
+
+
 class NativeNode(Protocol):
+    transitive_deps: Mapping[NativeRequirement, NativeDependency]
     pref: NativeBinaryReference
     recipe: str
     ref: NativeReference | None
@@ -123,6 +136,7 @@ class NativeProfiles(Protocol):
 
 class _Cache(Protocol):
     def export_path(self, ref: RecipeReference) -> str: ...
+    def source_path(self, ref: RecipeReference) -> str: ...
 
     def package_path(self, pref: PkgReference) -> str: ...
 

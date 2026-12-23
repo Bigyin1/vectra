@@ -17,7 +17,9 @@ dependencies, generate file lists, run tools and publish packages.
 
 `RtlRecipe` extends `PackageRecipe`. DFT, synthesis, place and route, libraries
 and scripts can all use the same general recipe. Each recipe owns its version
-and declares its dependencies with Conan `requires`.
+and declares [dependencies](docs/recipes.md#dependency-scopes) with Conan.
+Use `requires` for shared RTL and `test_requires` for local verification.
+Keep inputs used only to prepare an output private with `visible=False`.
 
 ```python
 from vectra.api import PackageRecipe
@@ -26,8 +28,11 @@ from vectra.api import PackageRecipe
 class Synthesis(PackageRecipe):
     name = "demo.soc.be.netlist"
     version = "2.0"
-    requires = ("demo.soc.dft.output/1.3", "demo.cpu.be.result/3.0")
     outputs = "output.yaml"
+
+    def requirements(self):
+        self.requires("demo.soc.dft.output/1.3", visible=False)
+        self.requires("demo.cpu.be.result/3.0", visible=False)
 ```
 
 The prefix `demo.soc` helps people identify related packages. It implies no

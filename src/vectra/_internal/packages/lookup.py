@@ -48,7 +48,7 @@ class StoredPackage:
         if workspace.is_editable(self._client, self.ref._logical):
             graph = self._client.graph(requires=(str(self.ref),))
             validate_graph(graph)
-            (node,) = host_nodes(graph, direct=True)
+            ((_, node),) = host_nodes(graph, direct=True)
             return Dependency.load(self._catalog, node, installed=False).record
         recipe = self.recipe()
         fetch_source = with_sources and recipe.has_source
@@ -56,9 +56,11 @@ class StoredPackage:
             return recipe.record._with_contents()
         graph = self._client.install(requires=(recipe.reference,), sources=fetch_source)
         validate_graph(graph)
-        (node,) = host_nodes(graph, direct=True)
+        ((_, node),) = host_nodes(graph, direct=True)
         if node.recipe == "Editable":
             raise Conflict("Workspace changed; resolve the project again")
         if node.conanfile.ref.repr_notime() != recipe.reference:
             raise InvalidPackage(f"Conan selected a different revision for {recipe.reference}")
-        return recipe.installed(node.conanfile, with_sources=fetch_source)
+        return recipe.installed(
+            node.conanfile, source_client=self._client if fetch_source else None
+        )

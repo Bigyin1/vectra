@@ -157,6 +157,9 @@ LogFileOption = Annotated[
     ),
 ]
 
+DevOption = Annotated[
+    bool, typer.Option("--dev/--no-dev", help="Include the working recipe's test_requires.")
+]
 RecipeOption = Annotated[
     Path, typer.Option("--recipe", exists=True, dir_okay=False, readable=True, help="Recipe file.")
 ]

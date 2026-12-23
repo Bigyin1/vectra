@@ -11,6 +11,7 @@ from conan.errors import ConanException  # type: ignore[import-untyped]
 
 from ..errors import InvalidPackage
 from ..log_sections import error_detail
+from .graph import test_requirement_args
 from .output import conan_output
 from .types import NativeAPI
 
@@ -37,6 +38,7 @@ def create_lockfile(client: ConanCommands, recipe: Path, *, update: bool = False
         "lock",
         "create",
         str(recipe),
+        *test_requirement_args(dev=True),
         "--lockfile=",
         "--lockfile-out",
         str(output),

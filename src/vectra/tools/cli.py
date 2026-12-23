@@ -17,6 +17,7 @@ from ._completion import RtlTarget, RtlTop, _empty_build_context
 from ._init import RtlInitContext, initialize_project
 from ._options import (
     ConfigOption,
+    DevOption,
     LogFileOption,
     LogLevelOption,
     RecipeOption,
@@ -106,13 +107,14 @@ def add_slang_command(
     """Register the optional Slang check."""
 
     @app.command()
-    def slang(
+    def slang(  # noqa: PLR0913 - CLI options.
         ctx: typer.Context,
         top: RtlTop = None,
         *,
         path: RecipeOption = Path("conanfile.py"),
         target: RtlTarget = None,
         exclude_macros: _ExcludeMacros = False,
+        dev: DevOption = False,
     ) -> None:
         """Run slang on the selected RTL without blackbox models."""
         with command_errors():
@@ -128,6 +130,7 @@ def add_slang_command(
                 target=target,
                 context=context_factory(ctx),
                 exclude_macros=exclude_macros,
+                dev=dev,
                 config=config,
             )
             if not run_slang(inputs, args=options.args):
@@ -141,11 +144,13 @@ def add_tree_command(
     """Register ``tree`` to show the recipe's resolved Conan dependencies."""
 
     @app.command()
-    def tree(ctx: typer.Context, *, path: RecipeOption = Path("conanfile.py")) -> None:
+    def tree(
+        ctx: typer.Context, *, path: RecipeOption = Path("conanfile.py"), dev: DevOption = False
+    ) -> None:
         """Show the dependency tree. (*) marks a subtree shown above."""
         with command_errors():
             catalog = catalog_factory(ctx)
-            graph = catalog.resolve(catalog.read_recipe(path))
+            graph = catalog.resolve(catalog.read_recipe(path), dev=dev)
             Console().print(dependency_tree(graph), soft_wrap=True)
 
 

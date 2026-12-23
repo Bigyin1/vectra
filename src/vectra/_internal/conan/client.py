@@ -10,6 +10,7 @@ from conan.api.model import PkgReference, RecipeReference  # type: ignore[import
 
 from ..errors import NotFound
 from .commands import ConanCommands
+from .graph import test_requirement_args
 from .output import conan_output
 from .types import NativeGraph, declared_requirements
 
@@ -38,10 +39,12 @@ class ConanClient(ConanCommands):
         self.run("download", reference, *options, "--remote", self.remote)
         return self.cache_path(reference)
 
-    def cache_path(self, reference: str) -> Path:
+    def cache_path(self, reference: str, *, source: bool = False) -> Path:
         try:
             with conan_output():
                 cache = self.api().cache
+                if source:
+                    return Path(cache.source_path(RecipeReference.loads(reference)))
                 if ":" in reference:
                     return Path(cache.package_path(PkgReference.loads(reference)))
                 return Path(cache.export_path(RecipeReference.loads(reference)))
@@ -55,6 +58,7 @@ class ConanClient(ConanCommands):
         requires: tuple[str, ...] = (),
         lockfile: Path | None = None,
         update: bool = False,
+        dev: bool = False,
     ) -> NativeGraph:
         consumer = (str(path),) if path is not None else _require_args(requires)
         graph = self._run_graph(
@@ -63,18 +67,20 @@ class ConanClient(ConanCommands):
             "--conf:host",
             "*:tools.build:download_source=False",
             *consumer,
+            dev=dev,
             lockfile=lockfile,
             update=update,
         )
         if not update and lockfile is None and self.remote and self._floating_requirements(graph):
             # A pinned recipe can still depend on packages without a pinned revision.
-            return self.graph(path, requires=requires, update=True)
+            return self.graph(path, requires=requires, update=True, dev=dev)
         return graph
 
     def _floating_requirements(self, graph: NativeGraph) -> bool:
         return any(
             "#" not in reference
             for node in graph.nodes
+            if node.conanfile.context == "host"
             for reference in declared_requirements(node.conanfile)
         )
 
@@ -90,7 +96,7 @@ class ConanClient(ConanCommands):
             lockfile=lockfile,
         )
 
-    def install(
+    def install(  # noqa: PLR0913 - Independent native install options.
         self,
         path: Path | None = None,
         *,
@@ -98,6 +104,7 @@ class ConanClient(ConanCommands):
         lockfile: Path | None = None,
         update: bool = False,
         sources: bool = True,
+        dev: bool = False,
     ) -> NativeGraph:
         """Resolve and install the original consumer, leaving options and caching to Conan."""
         consumer = (str(path),) if path is not None else _require_args(requires)
@@ -108,13 +115,17 @@ class ConanClient(ConanCommands):
             "--conf:host",
             f"*:tools.build:download_source={sources}",
             "--envs-generation=false",
+            dev=dev,
             lockfile=lockfile,
             update=update,
         )
 
-    def _run_graph(self, *args: str, lockfile: Path | None, update: bool = False) -> NativeGraph:
+    def _run_graph(
+        self, *args: str, lockfile: Path | None, update: bool = False, dev: bool = False
+    ) -> NativeGraph:
         result = self.run(
             *args,
+            *test_requirement_args(dev=dev),
             "--lockfile",
             str(lockfile.expanduser().absolute()) if lockfile is not None else "",
             *(("--update",) if update else ()),

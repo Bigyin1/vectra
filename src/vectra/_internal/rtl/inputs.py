@@ -35,6 +35,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     config: VectraConfig | None = None,
     lockfile: Path | None = None,
     input_name: str | None = None,
+    dev: bool = False,
 ) -> SourceList:
     """Generate the source list of a local recipe or published RTL package.
 
@@ -65,6 +66,7 @@ def source_list(  # noqa: PLR0913 - Separate project, tool and graph inputs.
             config=settings,
             lockfile=lockfile,
             input_name=input_name,
+            dev=dev,
         )
         return prepare_inputs(sources, sort_packages=settings.sort_packages)
 
@@ -85,7 +87,9 @@ def testbench_sources(  # noqa: PLR0913 - Separate project, tool and graph input
     """
     if target is None:
         raise InvalidPackage("Testbench target cannot be None. Omit target to use 'sim'.")
-    inputs = source_list(catalog, project, module, target=target, context=context, config=config)
+    inputs = source_list(
+        catalog, project, module, target=target, context=context, config=config, dev=True
+    )
     if not inputs.tops:
         raise InvalidPackage(f"Select a testbench top for {project._package_ref}")
     return {name: replace(inputs, tops=(name,)) for name in inputs.tops}

@@ -18,6 +18,7 @@ from ..api import RtlRecipe
 from ._completion import RtlTarget, RtlTop
 from ._options import (
     ConfigOption,
+    DevOption,
     LogFileOption,
     LogLevelOption,
     RecipeOption,
@@ -61,11 +62,12 @@ def install_command(
     *,
     recipe: RecipeOption = Path("conanfile.py"),
     output_dir: Path | None = None,
+    dev: DevOption = False,
 ) -> None:
     """Download dependencies. Write inputs.yaml for non-RTL projects."""
     with command_errors():
         catalog = catalog_for_context(ctx)
-        path = install(catalog, catalog.read_recipe(recipe), output_dir=output_dir)
+        path = install(catalog, catalog.read_recipe(recipe), output_dir=output_dir, dev=dev)
         if path:
             typer.echo(path)
 
@@ -90,6 +92,7 @@ def sources(  # noqa: PLR0913
     output: Annotated[Path | None, typer.Option("--output", "-o")] = None,
     fmt: Annotated[str, typer.Option("--format")] = "f",
     exclude_macros: bool = False,
+    dev: DevOption = False,
 ) -> None:
     """Export a native file list or YAML for this recipe or a direct RTL input."""
     with command_errors():
@@ -105,6 +108,7 @@ def sources(  # noqa: PLR0913
             top,
             target=target,
             input_name=input_name,
+            dev=dev,
             exclude_macros=exclude_macros,
             config=vectra_config(ctx),
         )
@@ -119,13 +123,14 @@ def _simulator(tool: str) -> typer.Typer:
     commands = typer.Typer(no_args_is_help=True)
 
     @commands.command()
-    def run(
+    def run(  # noqa: PLR0913 - CLI options.
         ctx: typer.Context,
         top: RtlTop = None,
         *,
         recipe: RecipeOption = Path("conanfile.py"),
         target: RtlTarget = "sim",
         generate_only: bool = False,
+        dev: DevOption = True,
     ) -> None:
         """Simulate an explicit top or each top listed for the target."""
         with command_errors():
@@ -140,6 +145,7 @@ def _simulator(tool: str) -> typer.Typer:
                 top,
                 target=target,
                 context=BuildContext(eda_vendor=vendor),
+                dev=dev,
                 config=vectra_config(ctx),
             )
             if not data.tops:

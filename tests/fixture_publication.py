@@ -20,7 +20,7 @@ from vectra._internal.publication.release import publish as publish_recipe
 
 def _validate_inputs(graph: NativeGraph) -> None:
     validate_graph(graph)
-    for node in host_nodes(graph):
+    for _, node in host_nodes(graph):
         StoredRecipe.from_node(node)
 
 
@@ -33,7 +33,7 @@ def save_lockfile(graph: NativeGraph, output: Path) -> None:
 def create_lockfile(catalog: Catalog, directory: Path) -> None:
     """Prepare native fixture locks, including graphs with unpublished editables."""
     client = catalog._client
-    graph = client.graph(directory / "conanfile.py", update=client.remote is not None)
+    graph = client.graph(directory / "conanfile.py", update=client.remote is not None, dev=True)
     save_lockfile(graph, directory / "conan.lock")
 
 
@@ -89,7 +89,7 @@ def publish(  # noqa: PLR0913 - explicit test fixture inputs
         ref = native.root.ref.repr_notime()
         stored = StoredRecipe(client.cache_path(ref), reference=ref)
         client.upload(native.root.pref.repr_notime())
-        return stored.installed(native.root.conanfile, with_sources=False)
+        return stored.installed(native.root.conanfile)
 
 
 def registry_refs(catalog: Catalog, pattern: str = "*/*#*") -> tuple[Ref, ...]:

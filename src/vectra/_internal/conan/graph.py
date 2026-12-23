@@ -6,7 +6,47 @@ from collections.abc import Iterator
 
 from ..errors import InvalidPackage
 from ..packages.records import Ref
-from .types import NativeGraph, NativeNode, NativePackage, declared_requirements
+from .types import (
+    NativeDependencies,
+    NativeGraph,
+    NativeNode,
+    NativePackage,
+    NativeRequirement,
+    declared_requirements,
+)
+
+
+def test_requirement_args(*, dev: bool) -> tuple[str, ...]:
+    """Only the project under development can contribute test requirements."""
+    return (
+        "--conf:host",
+        "~&:tools.graph:skip_test=True",
+        "--conf:host",
+        f"&:tools.graph:skip_test={not dev}",
+        "--conf:build",
+        "*:tools.graph:skip_test=True",
+    )
+
+
+def input_scope(requirement: NativeRequirement) -> str:
+    """Describe an edge, not the package it points to."""
+    if requirement.build:
+        return "tool"
+    if requirement.test:
+        return "dev"
+    return "runtime" if requirement.visible else "build"
+
+
+def host_inputs(
+    package: NativePackage, *, direct: bool = False, public_only: bool = False
+) -> NativeDependencies:
+    """Use Conan's host selection, including active tests of the working recipe."""
+    traits = {"build": False, "skip": False}
+    if direct:
+        traits["direct"] = True
+    if public_only:
+        traits.update(visible=True, test=False)
+    return package.dependencies.filter(traits)
 
 
 def validate_graph(graph: NativeGraph) -> None:
@@ -17,9 +57,11 @@ def validate_graph(graph: NativeGraph) -> None:
         )
         raise InvalidPackage(f"Incompatible Conan options for {details}")
     for node in graph.nodes:
+        if node.conanfile.context != "host":
+            continue
         for reference in declared_requirements(node.conanfile):
             Ref(reference)
-    for package in graph.root.conanfile.dependencies.host.values():
+    for package in host_inputs(graph.root.conanfile).values():
         _validate_package(package)
 
 
@@ -30,26 +72,25 @@ def validate_root(graph: NativeGraph, root: Ref) -> None:
             raise InvalidPackage("Conan graph root differs from the requested reference")
         _validate_package(graph.root.conanfile)
     elif any(
-        dep.ref.name == root.package_name for dep in graph.root.conanfile.dependencies.host.values()
+        dep.ref.name == root.package_name for dep in host_inputs(graph.root.conanfile).values()
     ):
         raise InvalidPackage(f"Dependency cycle through the local root {root}")
 
 
-def host_nodes(graph: NativeGraph, *, direct: bool = False) -> Iterator[NativeNode]:
+def host_nodes(graph: NativeGraph, *, direct: bool = False) -> Iterator[tuple[str, NativeNode]]:
     """Pair Conan's dependency order with the loaded recipe and editable status."""
+    # Only index the consumer's own edges. Private branches elsewhere in graph.nodes
+    # can contain skipped copies of the same ref. Conan may also alias requirement keys.
     nodes = {
-        node.ref: node
-        for node in graph.nodes
-        if node is not graph.root and node.conanfile.context == "host"
+        dep.node.ref: dep.node for edge, dep in graph.root.transitive_deps.items() if not edge.build
     }
-    dependencies = graph.root.conanfile.dependencies
-    selected = dependencies.direct_host if direct else dependencies.host.topological_sort
-    for package in selected.values():
-        yield nodes[package.ref]
+    selected = host_inputs(graph.root.conanfile, direct=direct)
+    if not direct:
+        selected = selected.topological_sort
+    for requirement, package in selected.items():
+        yield input_scope(requirement), nodes[package.ref]
 
 
 def _validate_package(package: NativePackage) -> None:
-    if package.context != "host" or package.settings.dumps():
-        raise InvalidPackage("Conan settings and build dependencies are unsupported")
-    if tuple(package.dependencies.build.values()):
-        raise InvalidPackage("Build requirements are unsupported")
+    if package.settings.dumps():
+        raise InvalidPackage("Conan settings are unsupported for Vectra host packages")

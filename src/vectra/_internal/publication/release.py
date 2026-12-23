@@ -54,7 +54,7 @@ def _upload(catalog: Catalog, native: NativeGraph) -> Record:
         raise InvalidPackage("Conan did not return the exported recipe reference")
     pinned = reference.repr_notime()
     stored = StoredRecipe(client.cache_path(pinned), reference=pinned)
-    installed = stored.installed(native.root.conanfile, with_sources=False)
+    installed = stored.installed(native.root.conanfile)
     binary = native.root.pref.repr_notime()
     logical_ref = installed.ref.without_revision()
     revisions = registry.list_packages(client, f"{logical_ref}#*")

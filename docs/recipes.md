@@ -4,6 +4,39 @@ Inherit from `PackageRecipe` or `RtlRecipe` in `vectra.api`.
 Each concrete recipe is a Conan recipe in its own directory. Several such
 directories can share a Git repository.
 
+## Dependency scopes
+
+Choose the scope on each Conan requirement. The same CPU layout can be a
+development input for [SoC RTL](../examples/projects/soc/rtl/conanfile.py)
+and a private build input for [synthesis](../examples/projects/soc/backend/synth/conanfile.py).
+
+| Scope | Conan declaration | When Vectra uses it |
+| --- | --- | --- |
+| `runtime` | `requires = "demo.cpu/1.0"` | The current project and its consumers need this package, including its public dependencies. |
+| `build` | `self.requires("demo.cpu/1.0", visible=False)` in `requirements()` | A local stage needs this input to prepare a result. Its consumers do not inherit the input. |
+| `dev` | `test_requires = "demo.vip/1.0"` | The working project needs a verification package for simulation or an explicit `--dev` run. |
+| `tool` | `tool_requires = "generator/1.0"` | Conan resolves the executable in the build context. It stays out of RTL lists and `inputs.yaml`. |
+
+Private build inputs are data in the Conan **host** context. For example,
+DFT can read a private CPU RTL package and all its public RTL dependencies.
+A consumer of the published DFT result can still fetch the private recipes
+during resolution. With Conan's default binary skipping it can use the
+result without downloading the private archives or cloning their sources.
+A workspace with editable packages may need more files.
+
+Run `vectra lock` after changing any requirement. The lock includes the
+working recipe's development dependencies and their public dependencies.
+Conan reports conflicting versions, including conflicts with verification
+packages. A test requirement does not contribute to the project's package ID.
+Vectra leaves version resolution and package IDs to Conan.
+
+`vectra publish` skips development dependencies and omits them from the
+resolved requirements in `conandata.yml`. The exported Python recipe still
+contains its declarations. Vectra uses Conan 2.35's experimental
+`tools.graph:skip_test` setting to skip test requirements of dependencies,
+including during local simulation. Running Conan directly without those
+settings can resolve a different graph.
+
 ## Dependency installation
 
 Both `vectra install` and `vectra sources` run Conan install once for the
@@ -61,20 +94,24 @@ from vectra.api import PackageRecipe
 class Layout(PackageRecipe):
     name = "demo.cpu.be.result"
     version = "3.0"
-    requires = ("demo.cpu.be.netlist/2.0", "demo.cpu.dft.scan/1.2")
     outputs = "output.yaml"
+
+    def requirements(self):
+        self.requires("demo.cpu.be.netlist/2.0", visible=False)
+        self.requires("demo.cpu.dft.scan/1.2", visible=False)
 ```
 
 Run `vectra lock` after editing dependencies, then commit `conan.lock`.
 `vectra install` writes `.vectra/inputs.yaml`. Set `--output-dir` to change
 its directory. Each group holds a list of direct packages. For example, a
-manifest for a recipe that requires the layout above can contain this entry
+manifest for a recipe that uses the layout as a private build input can contain this entry
 with abbreviated paths and revisions.
 
 ```yaml
 inputs:
   be.result:
     - ref: "demo.cpu.be.result/3.0#abc123"
+      scope: build
       binary_ref: "demo.cpu.be.result/3.0#abc123:abc456#abc789"
       artifacts:
         gds: [/cache/artifacts/cpu.gds]

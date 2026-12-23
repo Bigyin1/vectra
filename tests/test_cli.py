@@ -423,11 +423,11 @@ def test_tree_shows_resolved_options_and_expands_shared_subtrees_once(
     assert result.exit_code == 0, (result.output, result.exception)
     assert result.stdout.splitlines() == [
         "demo.root/1.0 [trace=False]",
-        "├── demo-ip.left.release/v1",
-        "│   └── demo-ip.shared.release/v1 [layout=compact, tracks=9]",
-        "│       └── demo-ip.leaf.release/v1",
-        "└── demo-ip.right.release/v1",
-        "    └── demo-ip.shared.release/v1 [layout=compact, tracks=9] (*)",
+        "├── demo-ip.left.release/v1 [runtime]",
+        "│   └── demo-ip.shared.release/v1 [layout=compact, tracks=9] [runtime]",
+        "│       └── demo-ip.leaf.release/v1 [runtime]",
+        "└── demo-ip.right.release/v1 [runtime]",
+        "    └── demo-ip.shared.release/v1 [layout=compact, tracks=9] [runtime] (*)",
     ]
     assert trace.installs == trace.package_downloads == trace.source_clones == 0
     assert trace.recipe_reads == 0

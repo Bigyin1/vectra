@@ -5,6 +5,8 @@ class Recipe(RtlRecipe):
     name = "demo.soc"
     version = "1.0"
     component_kind = ComponentKind.HARD_MACRO
+    # Optional CPU layout for local physical checks.
+    test_requires = "demo.cpu.be.result/3.0"
     requires = (
         "demo.cpu/1.0",
         "demo.stdlib/1.0",
