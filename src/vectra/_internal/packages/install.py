@@ -4,7 +4,7 @@ from pathlib import Path
 
 import yaml  # type: ignore[import-untyped]
 
-from ...api import PackageRecipe, RtlRecipe
+from ...api import PackageRecipe
 from ..conan.graph import host_nodes
 from ..errors import InvalidPackage
 from ..rtl.metadata import has_rtl_inputs
@@ -23,6 +23,7 @@ def _entry(dep: Dependency, scope: str) -> dict[str, object]:
                 raise InvalidPackage(f"Missing artifact {role!r} from {record.ref}: {path or name}")
     item: dict[str, object] = {
         "ref": str(record.ref),
+        **record.ref.to_dict(),
         "scope": scope,
         "artifacts": {role: [str(files[n]) for n in names] for role, names in roles.items()},
     }
@@ -35,11 +36,9 @@ def _entry(dep: Dependency, scope: str) -> dict[str, object]:
 
 def install(
     catalog: Catalog, project: PackageRecipe, *, output_dir: Path | None = None, dev: bool = False
-) -> Path | None:
-    """Warm the RTL cache, or write a manifest of direct inputs for a general recipe."""
+) -> Path:
+    """Install dependencies and list direct inputs for the project's tools."""
     graph = catalog.resolve(project, install=True, dev=dev)
-    if isinstance(project, RtlRecipe):
-        return None
 
     groups: dict[str, list[dict[str, object]]] = {}
     inputs = (

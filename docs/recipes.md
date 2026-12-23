@@ -44,6 +44,12 @@ class Controller(RtlRecipe):
   alongside physical files. See [memory](../examples/projects/sram-256x32)
   and [technology library](../examples/projects/techlib) recipes.
 
+For physical checks, run `vectra install --dev` in the
+[SoC RTL project](../examples/projects/soc/rtl/conanfile.py). The manifest
+lists RTL checkouts, the CPU layout and all artifacts of the SRAMs and
+technology library, including their models. Run `vectra sources` separately
+for the ordered HDL list.
+
 ## Prepared results
 
 This DFT stage takes the SoC RTL as a private input and publishes one file.
@@ -77,6 +83,12 @@ gets this entry in its own `inputs.yaml` (abbreviated).
 inputs:
   dft.output:
     - ref: "demo.soc.dft.output/1.3#abc123"
+      namespace: demo
+      component: soc
+      version: "1.3"
+      team: dft
+      type: output
+      revision: abc123
       scope: build
       artifacts:
         dft_rtl: [/cache/artifacts/dft.sv]
@@ -84,8 +96,11 @@ inputs:
 
 **Only direct inputs appear.** The group is the suffix after `namespace.component`,
 or `rtl` for unsuffixed RTL packages and `packages` for other unsuffixed packages.
-Entries may include `source` and `binary_ref`. Paths are local to the installation.
-Run `vectra install` again after changing the workspace or cache.
+Use the parsed fields directly in scripts. Vectra omits absent `team`, `type`
+and `revision` fields. Entries may include `source` and `binary_ref`.
+
+Paths are local to the installation. Each successful `vectra install`
+rewrites the manifest, even when the selection is empty (`inputs: {}`).
 
 ## Outputs
 

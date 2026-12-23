@@ -3,10 +3,11 @@
 Vectra uses Conan to prepare hardware projects for EDA tools. Each project
 declares its dependencies in `conanfile.py` and pins revisions in `conan.lock`.
 
-| Project | Recipe | What `vectra install` does |
-| --- | --- | --- |
-| RTL or simulation models | [RtlRecipe](examples/projects/soc/rtl/conanfile.py) | Downloads dependencies. Run `vectra sources` when you need a file list. |
-| DFT, synthesis, layout or other artifacts | [PackageRecipe](examples/projects/soc/backend/synth/conanfile.py) | Writes paths to direct inputs in `.vectra/inputs.yaml` for your scripts. |
+`vectra install` writes paths to all direct inputs in
+[`.vectra/inputs.yaml`](docs/recipes.md#dependency-installation) for both
+[RtlRecipe](examples/projects/soc/rtl/conanfile.py) and
+[PackageRecipe](examples/projects/soc/backend/synth/conanfile.py).
+For an ordered HDL file list including transitive RTL, run `vectra sources`.
 
 **Your tools produce the results.** `vectra publish` records the RTL checkout
 or packages the files you declare in [`outputs`](docs/recipes.md#outputs).

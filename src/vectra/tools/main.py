@@ -64,12 +64,11 @@ def install_command(
     output_dir: Path | None = None,
     dev: DevOption = False,
 ) -> None:
-    """Download dependencies. Write inputs.yaml for non-RTL projects."""
+    """Install dependencies and write direct inputs to inputs.yaml."""
     with command_errors():
         catalog = catalog_for_context(ctx)
         path = install(catalog, catalog.read_recipe(recipe), output_dir=output_dir, dev=dev)
-        if path:
-            typer.echo(path)
+        typer.echo(path)
 
 
 @app.command()

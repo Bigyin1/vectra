@@ -58,17 +58,50 @@ def _publish_demo(env: Sandbox) -> Path:
     return projects / "soc"
 
 
+def _check_rtl_manifest(client: Catalog, project: Path) -> None:
+    with (
+        trace_operations() as trace,
+        patch(
+            "vectra._internal.rtl.sources.manifest.SourcesManifest.load", side_effect=AssertionError
+        ),
+    ):
+        manifest = Path(_cli(client, project, "install", "--dev"))
+    assert [cmd[0] for cmd in trace.commands] == ["install"]
+    assert manifest == project / ".vectra/inputs.yaml"
+    groups = yaml.safe_load(manifest.read_text())["inputs"]
+    (backend,) = groups.pop("be.result")
+    assert backend["scope"] == "dev"
+    assert backend["namespace"] == "demo" and backend["component"] == "cpu"
+    assert backend["team"] == "be" and backend["type"] == "result"
+    assert backend["version"] == "3.0"
+    assert backend["ref"] == f"demo.cpu.be.result/3.0#{backend['revision']}"
+    assert Path(backend["artifacts"]["gds"][0]).is_file()
+
+    assert set(groups) == {"rtl", "mem.result", "tech.library"}
+    assert [entry["component"] for entry in groups["rtl"]] == ["cpu", "irq-router", "stdlib"]
+    cpu = groups["rtl"][0]
+    assert cpu["scope"] == "runtime" and cpu["artifacts"] == {}
+    assert (Path(cpu["source"]) / "cpu.sv").is_file()
+    assert len(groups["mem.result"]) == 2
+    for group in ("mem.result", "tech.library"):
+        for entry in groups[group]:
+            assert entry["scope"] == "runtime"
+            assert set(entry["artifacts"]) == {"rtl", "gds", "liberty", "lef"}
+            assert all(
+                Path(path).is_file() for paths in entry["artifacts"].values() for path in paths
+            )
+
+    assert Path(_cli(client, project, "install")) == manifest
+    assert yaml.safe_load(manifest.read_text())["inputs"] == groups
+
+
 @pytest.mark.conan_remote
 def test_demo_install_and_sources(conan_server: LocalServer, tmp_path: Path) -> None:
     env = Sandbox(conan_server, tmp_path)
     soc = _publish_demo(env)
     client = env.new_catalog()
     with patch("pyslang.driver.Driver", side_effect=AssertionError("unexpected analysis")):
-        with trace_operations() as trace:
-            assert not _cli(client, soc / "rtl", "install")
-        assert [cmd[0] for cmd in trace.commands] == ["install"]
-        assert trace.recipe_reads == 0
-        assert not (soc / "rtl/.vectra").exists()
+        _check_rtl_manifest(client, soc / "rtl")
         assert "demo.cpu.be.result" not in _cli(client, soc / "rtl", "tree")
         assert "demo.cpu.be.result/3.0 [dev]" in _cli(client, soc / "rtl", "tree", "--dev")
         manifest = Path(_cli(client, soc / "backend/synth", "install"))
@@ -88,6 +121,8 @@ def test_demo_install_and_sources(conan_server: LocalServer, tmp_path: Path) -> 
         manifest = Path(_cli(client, dft, "install"))
         rtl = yaml.safe_load(manifest.read_text())["inputs"]["rtl"]
         assert len(rtl) == 1 and (Path(rtl[0]["source"]) / "soc.sv").is_file()
+        assert rtl[0]["namespace"] == "demo" and rtl[0]["component"] == "soc"
+        assert "team" not in rtl[0] and "type" not in rtl[0]
         with trace_operations() as trace:
             result = yaml.safe_load(
                 _cli(client, dft, "sources", "--input", "demo.soc", "--format", "yaml")
@@ -108,7 +143,8 @@ def test_demo_install_and_sources(conan_server: LocalServer, tmp_path: Path) -> 
 def test_manual_tops_and_simulators(catalog: Catalog, tmp_path: Path) -> None:
     path = write_rtl_recipe(tmp_path, Ref("ip.test.rtl/1.0"))
     locked_recipe(catalog, path)
-    assert not _cli(catalog, tmp_path, "install")
+    installed = Path(_cli(catalog, tmp_path, "install"))
+    assert yaml.safe_load(installed.read_text()) == {"inputs": {}}
     (tmp_path / "tb_auto.sv").write_text("module bench; initial $finish; endmodule\n")
     manifest = tmp_path / "sources.yaml"
     manifest.write_text("filesets: {rtl: {add: [tb_auto.sv]}}\ntargets: {sim: {filesets: [rtl]}}\n")
@@ -143,7 +179,7 @@ def _publish_layout(catalog: Catalog, directory: Path, shared: Path, *, inline: 
         f'    version = "2.0"\n    outputs = {declaration!r}\n'
     )
     recipe = locked_recipe(catalog, path)
-    assert install(catalog, recipe) is not None
+    install(catalog, recipe)
     if not inline:
         (directory / "release.yaml").write_text(yaml.safe_dump({"artifacts": outputs}))
     for library in ("slow.lib", "fast.lib"):

@@ -14,6 +14,7 @@ from tests.operation_trace import trace_operations
 from tests.sandbox import Sandbox
 from vectra._internal.errors import Conflict, InvalidPackage
 from vectra._internal.packages.catalog import Catalog
+from vectra._internal.packages.install import install
 from vectra._internal.packages.records import Ref
 from vectra._internal.packages.workspace import Workspace
 from vectra._internal.publication import PackageInput
@@ -83,6 +84,13 @@ def test_external_library_models_participate_in_the_source_list(
     assert package.files["rtl/0/stdcells.sv"] == shared / "stdcells.sv"
     assert package.files["gds/0/stdcells.gds"] == shared / "stdcells.gds"
 
+    assert install(reader, project, output_dir=tmp_path) == tmp_path / "inputs.yaml"
+    (entry,) = yaml.safe_load((tmp_path / "inputs.yaml").read_text())["inputs"]["tech.library"]
+    assert entry["artifacts"] == {
+        "support": [str(package.files["rtl/support.sv"])],
+        "rtl": [str(shared / "stdcells.sv")],
+        "gds": [str(shared / "stdcells.gds")],
+    }
     sources = source_list(reader, project, "top", exclude_macros=True, target="synth")
     assert sources.files == (
         package.files["rtl/support.sv"],
@@ -266,9 +274,8 @@ def test_external_memory_model_with_a_manifest(
         "    component_kind = ComponentKind.COMPILED_MEMORY\n"
         '    outputs = "output.yaml"\n',
     )
-    manifest = path.parent / "rtl/sources.yaml"
-    manifest.parent.mkdir()
-    manifest.write_text(f"""filesets:
+    (path.parent / "rtl").mkdir()
+    (path.parent / "rtl/sources.yaml").write_text(f"""filesets:
   rtl: {{add: ['{model}'], incdirs: ['{compiled}']}}
 targets:
   synth:
@@ -294,6 +301,13 @@ targets:
     published = catalog.publish(recipe)
     assert set(published.file_names) == {"rtl/0/model.sv", "rtl/sources.yaml"}
     reader = Catalog(conan_server.configure(tmp_path / "reader"))
+    top = write_rtl_recipe(
+        tmp_path / "consumer", Ref("demo.top/1.0"), '    requires = "demo.memory.mem.result/1.0"\n'
+    )
+    inputs = install(reader, locked_recipe(reader, top))
+    assert yaml.safe_load(inputs.read_text())["inputs"]["mem.result"][0]["artifacts"] == {
+        "rtl": [str(model)]
+    }
     sources = source_list(reader, published.ref, target="synth")
     assert sources.files == (model,)
     assert sources.tops == ("memory",)

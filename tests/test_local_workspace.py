@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import yaml  # type: ignore[import-untyped]
 
 from tests.graph_helpers import Graph
 from tests.helpers import locked_recipe, write_rtl_recipe
@@ -75,8 +76,9 @@ def test_native_recipe_reads_project_edits_without_sync(
     assert old.requirements == () and old.record.payload is None
 
 
+@pytest.mark.parametrize("base", ["PackageRecipe", "RtlRecipe"])
 def test_local_source_and_missing_artifact_paths_come_from_recipe(
-    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: str
 ) -> None:
     directory = tmp_path / "cpu"
     ref = local_package(directory)
@@ -96,7 +98,7 @@ def test_local_source_and_missing_artifact_paths_come_from_recipe(
     assert not artifact.exists()
     path = workspace.path.parent / "conanfile.py"
     path.write_text(
-        "from vectra.api import PackageRecipe\nclass Consumer(PackageRecipe):\n"
+        f"from vectra.api import {base}\nclass Consumer({base}):\n"
         "    name = 'soc.cpu.be'\n    version = '1.0'\n"
         f"    requires = '{ref}'\n"
     )
@@ -109,7 +111,9 @@ def test_local_source_and_missing_artifact_paths_come_from_recipe(
     artifact.write_text("library")
     assert graph.records[0].files["cpu.lib"].read_text() == "library"
     manifest = install(catalog, project)
-    assert manifest is not None and str(artifact) in manifest.read_text()
+    (entry,) = yaml.safe_load(manifest.read_text())["inputs"]["rtl"]
+    assert entry["team"] == "rtl" and "type" not in entry and "revision" not in entry
+    assert entry["artifacts"]["timing"] == [str(artifact)]
 
 
 def test_native_add_preserves_an_existing_user_recipe(catalog: Catalog, tmp_path: Path) -> None:
