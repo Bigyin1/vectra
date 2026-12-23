@@ -16,7 +16,7 @@ from ...log_sections import section
 from ...packages.graph import Graph
 from ...packages.records import Ref
 from ..metadata import has_rtl_inputs
-from ..model import BuildContext, SourceLayout, SourceList, SourceOrderBlock
+from ..model import _DEFAULT_CONTEXT, BuildContext, SourceLayout, SourceList, SourceOrderBlock
 from ..ordering import prepare_inputs
 from .component import ComponentSources, declared_sources, working_sources
 from .targets import select_components
@@ -43,7 +43,6 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
     dev: bool = False,
 ) -> SourceList:
     """Resolve the target and collect its inputs in declaration order."""
-    started = perf_counter()
     if isinstance(project, Ref):
         native = catalog._client.install(
             requires=(str(project),),
@@ -58,17 +57,31 @@ def resolve_sources(  # noqa: PLR0913 - Separate project, tool and graph inputs.
             catalog, catalog.resolve(project, install=True, dev=dev), local=project._package_ref
         )
     ref, root = _source_root(graph, project, input_name, target)
-    options = root.manifest
     if config is not None:
-        options = options.model_copy(update=config.model_dump(exclude_unset=True))
+        manifest = root.manifest.model_copy(update=config.model_dump(exclude_unset=True))
+        root = replace(root, manifest=manifest)
+    if top is not None:
+        root = replace(root, fixed_top=top)
+    return collect_sources(graph, ref, root, context=context, exclude_macros=exclude_macros)
+
+
+def collect_sources(
+    graph: Graph,
+    ref: Ref,
+    root: ComponentSources,
+    *,
+    context: BuildContext = _DEFAULT_CONTEXT,
+    exclude_macros: bool = False,
+) -> SourceList:
+    """Collect ordered RTL from an already installed Conan graph."""
+    started = perf_counter()
+    options = root.manifest
     log.debug(
         "RTL resolution: single_unit=%s sort_packages=%s auto_incdirs=%s",
         options.single_unit,
         options.sort_packages,
         options.auto_incdirs,
     )
-    if top is not None:
-        root = replace(root, fixed_top=top)
     log.debug("RTL build context for %s: %s", ref, dict(context))
     with section(log, "Resolve RTL components for %s", ref):
         selections, macros = select_components(graph, ref, root, exclude_macros=exclude_macros)

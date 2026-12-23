@@ -10,6 +10,7 @@ import yaml  # type: ignore[import-untyped]
 
 from tests.graph_helpers import Graph
 from tests.helpers import locked_recipe, write_rtl_recipe
+from tests.operation_trace import trace_operations
 from vectra._internal.errors import InvalidPackage
 from vectra._internal.packages.catalog import Catalog
 from vectra._internal.packages.install import install
@@ -243,3 +244,50 @@ def test_installed_directory_tracks_local_dft_output(
     manifest = install(catalog, project)
     (entry,) = yaml.safe_load(manifest.read_text())["inputs"]["dft.output"]
     assert entry["artifacts"] == {"dft_rtl": [str(rtl)]}
+
+
+def test_synthesis_inputs_follow_workspace_edits(
+    catalog: Catalog, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = tmp_path / "synth"
+    workspace = Workspace(catalog, project / "conanws.yml")
+    for name in ("cpu", "dsp"):
+        directory = tmp_path / name
+        write_rtl_recipe(
+            directory,
+            Ref(f"soc.{name}.rtl/1.0"),
+            "    component_kind = ComponentKind.HARD_MACRO\n",
+        )
+        (directory / f"{name}.sv").write_text(f"module {name}; endmodule\n")
+        (directory / "sources.yaml").write_text(
+            "filesets: {rtl: {add: ['*.sv']}}\ntargets: {default: {filesets: [rtl]}}\n"
+        )
+        workspace.add(directory)
+    monkeypatch.chdir(project)
+    recipe = project / "conanfile.py"
+    recipe.write_text(
+        "from vectra.api import PackageRecipe\nclass Synth(PackageRecipe):\n"
+        "    name = 'soc.top.be.netlist'\n    version = '1.0'\n"
+        "    def requirements(self):\n"
+        "        self.build_input('soc.cpu.rtl/1.0')\n"
+        "        self.build_input('soc.dsp.rtl/1.0')\n"
+    )
+    consumer = locked_recipe(catalog, recipe)
+    output = Path("build/inputs")
+    with trace_operations() as trace:
+        install(catalog, consumer, output_dir=output)
+    assert trace.installs == 1
+    entries = yaml.safe_load((output / "inputs.yaml").read_text())["inputs"]["rtl"]
+    assert len(entries) == trace.recipe_reads == 2
+    for entry in entries:
+        name = entry["component"]
+        (folder,) = entry["artifacts"]["synth_rtl"]
+        assert Path(folder) == project / output / "rtl" / f"soc.{name}.rtl"
+        assert (Path(folder) / "sources.f").read_text() == f"{tmp_path}/{name}/{name}.sv\n"
+    (tmp_path / "cpu/extra.sv").touch()
+    install(catalog, consumer, output_dir=output)
+    assert (output / "rtl/soc.cpu.rtl/sources.f").read_text().splitlines() == [
+        str(tmp_path / "cpu/cpu.sv"),
+        str(tmp_path / "cpu/extra.sv"),
+    ]
+    assert not (project / ".vectra").exists()

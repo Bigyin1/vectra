@@ -7,7 +7,8 @@ declares its dependencies in `conanfile.py` and pins revisions in `conan.lock`.
 [`.vectra/inputs.yaml`](docs/recipes.md#dependency-installation) for both
 [RtlRecipe](examples/projects/soc/rtl/conanfile.py) and
 [PackageRecipe](examples/projects/soc/backend/synth/conanfile.py).
-For an ordered HDL file list including transitive RTL, run `vectra sources`.
+DFT and synthesis projects also receive a ready-to-use [synthesis file list](docs/recipes.md#synthesis-inputs)
+for each direct RTL macro. RTL projects use `vectra sources` on demand.
 
 **Your tools produce the results.** `vectra publish` records the RTL checkout
 or packages the files you declare in [`output.yaml`](docs/recipes.md#outputs).

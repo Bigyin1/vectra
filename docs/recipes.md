@@ -109,8 +109,8 @@ nested files and reject symlinks. Keep logs and temporary files elsewhere.
 ## Publishing artifacts
 
 1. After changing requirements, run `vectra lock` and commit `conan.lock`.
-   For DFT, use `vectra install` to prepare inputs and `vectra sources --input demo.soc`
-   to obtain the RTL file list including public dependencies.
+   For DFT, run `vectra install` and read `sources.f` from the
+   [synth_rtl directory](#synthesis-inputs) listed in `inputs.yaml`.
 2. Run the DFT script. In this example it writes `rtl/lib/scan_pkg.sv`,
    `rtl/dft.sv` and `rtl/sources.f`. The DFT and synthesis scripts agree that
    `sources.f` lists paths relative to `rtl/` in compilation order.
@@ -167,6 +167,36 @@ and `revision` fields. Entries may include `source` and `binary_ref`.
 
 Paths are local to the installation. Each successful `vectra install`
 rewrites the manifest, even when the selection is empty (`inputs: {}`).
+
+## Synthesis inputs
+
+When a DFT or synthesis project uses `PackageRecipe` and directly requires
+the RTL of a `HARD_MACRO`, `vectra install` prepares a local `sources.f`
+for that input. For example, the [DFT recipe](../examples/projects/soc/dft/dft-rtl/conanfile.py)
+gets this entry in `inputs.yaml` (abbreviated).
+
+```yaml
+inputs:
+  rtl:
+    - component: soc
+      scope: build
+      source: /cache/soc/source
+      artifacts:
+        synth_rtl: [/project/.vectra/rtl/demo.soc]
+```
+
+The list matches `vectra sources --input demo.soc -t synth`. It includes
+the selected transitive RTL, including nested macros and memories.
+The usual [target fallback](sources-yaml.md#dependency-targets) applies.
+The list uses absolute paths into the current cache, workspace and shared
+storage. Run `vectra install` again after changing the file selection or
+moving to another machine. The published package stays unchanged.
+
+Each direct macro gets its own directory under `rtl/<package-name>/` next
+to `inputs.yaml`, including with `--output-dir`. The artifact name
+`synth_rtl` is reserved for that directory. Consumers can use `sources.f`
+from either `synth_rtl` or the DFT producer's `dft_rtl` directory.
+For an `RtlRecipe` project, file lists remain on demand.
 
 See the [example projects](../examples/projects) and their
 [publication order](../tests/test_install.py).

@@ -11,7 +11,7 @@ logs the preparation and elaboration steps. Use `--file-links` or
 | `vectra init demo.counter.rtl` | Create missing RTL templates and update `.gitignore`. |
 | `vectra lock` | Refresh `conan.lock`. Add `--update` to check remote revisions. |
 | `vectra tree` | Show scopes and options without installing binaries. |
-| `vectra install` | Install dependencies and print the path to [`inputs.yaml`](recipes.md#dependency-installation). Use `--output-dir` to change its directory. |
+| `vectra install` | Write [`inputs.yaml`](recipes.md#dependency-installation) and prepare [macro synthesis inputs](recipes.md#synthesis-inputs) for downstream stages. Use `--output-dir` to change the directory. |
 | `vectra sources -t synth -o sources.f` | Write the file list. Omit `-o` for stdout or use `--format yaml` for scripts. |
 | `vectra sources --input demo.soc` | Select a direct RTL input with the consumer's Conan options. |
 | `vectra --remote NAME publish` | Publish the checkout or prepared files. |
