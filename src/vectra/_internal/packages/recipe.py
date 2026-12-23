@@ -158,7 +158,7 @@ class StoredRecipe:
                     for name in self.record._packaged_names
                 },
             )
-        files = self._installed_files(package)
+        files = self._files_in(self._artifact_root(package)) if self.record._packaged_names else {}
         source = None
         if source_client is not None:
             # Conan sets source_folder only on the first node of a shared binary.
@@ -169,20 +169,24 @@ class StoredRecipe:
         binary = package.pref.repr_notime()
         return self.record._with_contents(source=source, files=files, binary_ref=binary)
 
-    def _installed_files(self, package: NativePackage) -> dict[str, Path]:
-        if not self.record._packaged_names:
-            return {}
+    def _artifact_root(self, package: NativePackage) -> Path:
+        if self.is_editable:
+            return self.directory.resolve()
         if package.package_folder is None:
             raise CatalogError(f"Package files are unavailable for {self.reference}")
-        return self._files_in(Path(package.package_folder))
+        return Path(package.package_folder) / "artifacts"
+
+    def artifact_directory(self, package: NativePackage, name: str) -> Path:
+        """Resolve a declared directory from the workspace or the installed binary."""
+        _validate_packaged_name(name)
+        return self._artifact_root(package) / name
 
     def artifact(self, package_folder: Path, binary_ref: str) -> Record:
         return self.record._with_contents(
-            files=self._files_in(package_folder), binary_ref=binary_ref
+            files=self._files_in(package_folder / "artifacts"), binary_ref=binary_ref
         )
 
-    def _files_in(self, package_folder: Path) -> dict[str, Path]:
-        folder = package_folder / "artifacts"
+    def _files_in(self, folder: Path) -> dict[str, Path]:
         files = {name: folder / name for name in self.record._packaged_names}
         for path in files.values():
             if not path.is_file():

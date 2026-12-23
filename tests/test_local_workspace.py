@@ -223,7 +223,7 @@ def test_installed_directory_tracks_local_dft_output(
     (directory / "conanfile.py").write_text(
         "from vectra.api import PackageRecipe\nclass Dft(PackageRecipe):\n"
         "    name = 'soc.cpu.dft.output'\n    version = '1.0'\n"
-        "    outputs = {'dft_rtl': {'directory': 'build/rtl', 'entrypoint': 'sources.f'}}\n"
+        "    outputs = {'dft_rtl': {'directory': 'build/rtl'}}\n"
     )
     workspace = Workspace(catalog, tmp_path / "synth/conanws.yml")
     workspace.add(directory)
@@ -235,11 +235,10 @@ def test_installed_directory_tracks_local_dft_output(
         "    requires = 'soc.cpu.dft.output/1.0'\n"
     )
     project = locked_recipe(catalog, path)
-    with pytest.raises(InvalidPackage, match=r"Missing artifact 'dft_rtl'.*sources\.f"):
+    with pytest.raises(InvalidPackage, match=r"Missing directory 'dft_rtl'.*build/rtl"):
         install(catalog, project)
     rtl = directory / "build/rtl"
     rtl.mkdir(parents=True)
-    (rtl / "sources.f").write_text("cpu.sv\n")
     (rtl / "cpu.sv").touch()
     manifest = install(catalog, project)
     (entry,) = yaml.safe_load(manifest.read_text())["inputs"]["dft.output"]

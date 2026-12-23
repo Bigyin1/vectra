@@ -21,9 +21,9 @@ JSON: TypeAlias = (
 
 
 class DirectoryRole(TypedDict):
-    """The packaged file whose parent directory is exposed to consumers."""
+    """A directory exposed as a single path to consumers."""
 
-    entrypoint: str
+    directory: str
 
 
 ArtifactRoles: TypeAlias = dict[str, list[str] | DirectoryRole]

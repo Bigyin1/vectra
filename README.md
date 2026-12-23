@@ -10,7 +10,8 @@ declares its dependencies in `conanfile.py` and pins revisions in `conan.lock`.
 For an ordered HDL file list including transitive RTL, run `vectra sources`.
 
 **Your tools produce the results.** `vectra publish` records the RTL checkout
-or packages the files you declare in [`outputs`](docs/recipes.md#outputs).
+or packages the files you declare in [`output.yaml`](docs/recipes.md#outputs).
+See [how artifacts are published](docs/recipes.md#publishing-artifacts).
 
 ## Try RTL locally
 

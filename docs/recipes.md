@@ -62,32 +62,82 @@ from vectra.api import PackageRecipe
 class Dft(PackageRecipe):
     name = "demo.soc.dft.output"
     version = "1.3"
-    outputs = {"dft_rtl": {"directory": "rtl", "entrypoint": "sources.f"}}
+    outputs = "output.yaml"
 
     def requirements(self):
         self.build_input("demo.soc/1.0")
 ```
 
+The project defines the name `dft_rtl` in [`output.yaml`](../examples/projects/soc/dft/dft-rtl/output.yaml).
+
+```yaml
+artifacts:
+  dft_rtl: {directory: rtl}
+```
+
+## Outputs
+
+Both recipe bases accept `outputs = "output.yaml"` or an inline mapping such
+as `outputs = {"dft_rtl": {"directory": "rtl"}}`. A file path is relative to
+the recipe directory. Only the YAML form uses the top-level `artifacts` key.
+
+`artifacts` is a nonempty mapping. Each key is a name chosen by the producer
+and used by consumer scripts in `inputs.yaml`. Names cannot be blank, contain
+`/` or equal `.` or `..`. Each value selects files or one directory.
+
+```yaml
+artifacts:
+  dft_rtl: {directory: rtl}
+  netlist: {path: build/top.v, destination: generated/top.v}
+  liberty: "build/*.lib"
+  report: {path: reports/timing.txt, required: false}
+  gds: {path: /nfs/cpu.gds, external: true}
+```
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `path` | Required for files | A file or glob. A plain string is shorthand for `{path: …}`. Matches are sorted. |
+| `required` | `true` | If `false`, a missing file or unmatched glob produces an empty list. |
+| `destination` | Original relative path for packaged files | Set the stored name of a single file. Globs cannot use this field. |
+| `external` | `false` | Use an absolute path on shared storage such as NFS. Both producer and consumer need access. Only the path is published. |
+| `directory` | Required for a directory | Use this field alone. Give a literal, relative subdirectory containing at least one regular file. |
+
+Unknown fields are rejected. Local paths and destinations must stay inside
+their respective project and package directories. Directory outputs include
+nested files and reject symlinks. Keep logs and temporary files elsewhere.
+
+## Publishing artifacts
+
+1. After changing requirements, run `vectra lock` and commit `conan.lock`.
+   For DFT, use `vectra install` to prepare inputs and `vectra sources --input demo.soc`
+   to obtain the RTL file list including public dependencies.
+2. Run the DFT script. In this example it writes `rtl/lib/scan_pkg.sv`,
+   `rtl/dft.sv` and `rtl/sources.f`. The DFT and synthesis scripts agree that
+   `sources.f` lists paths relative to `rtl/` in compilation order.
+3. Run `vectra --remote NAME publish`. Vectra resolves the declared outputs,
+   checks the lock for pinned recipe revisions and resolves the Conan graph
+   without dev inputs. Editable dependencies in that graph block publication.
+4. Vectra uses Conan `export-pkg` to package the prepared files. It checks for
+   conflicting paths and changes to files during copying. Every regular file
+   under `rtl/` goes into the binary, even if omitted from `sources.f`.
+   Publication skips DFT execution and neither requires nor parses `sources.f`.
+5. Vectra uploads the result to the configured remote. Repeating an identical
+   publication reuses the release. For this DFT package, change the version
+   if the recipe revision changes or a binary for the same package ID changes.
+
+The exported recipe contains `conanfile.py` and `conandata.yml`. The latter
+records direct host dependencies with recipe revisions, relative file names,
+artifact roles, external paths and optional `payload` metadata. The `dft_rtl`
+role records only `directory: rtl`. The binary preserves the directory tree
+under `artifacts/rtl/`. For example, `rtl/lib/scan_pkg.sv` becomes
+`artifacts/rtl/lib/scan_pkg.sv`. The project's `output.yaml`, `conan.lock` and DFT scripts
+stay in the project unless explicitly selected as outputs.
+
 ## Dependency installation
 
-1. Run `vectra lock` after changing requirements and commit `conan.lock`.
-2. Run `vectra install`. For the DFT recipe above, your script can read
-   `.vectra/inputs.yaml` or use `vectra sources --input demo.soc` to
-   include the public RTL dependencies of `demo.soc`.
-3. Have the DFT script write the generated files under `rtl/` and list them
-   in `rtl/sources.f` in compilation order. Use paths relative to `rtl/`.
-   For example, list `lib/scan_pkg.sv` on the first line and `dft.sv` on the next.
-4. Run `vectra --remote NAME publish`. Vectra checks that `sources.f` exists
-   and packages every regular file under `rtl/`, including files absent from
-   the list. Keep logs and scratch files outside this directory. The DFT
-   script is responsible for the paths and ordering in `sources.f`.
-
-Publication requires a `conan.lock` with pinned recipe revisions and rejects
-editable dependencies in the release graph. Conan exports `conanfile.py` and
-`conandata.yml` with the direct host references, relative file names and
-`dft_rtl` entrypoint. The binary contains the generated tree under
-`artifacts/rtl/`. Consumers need neither the producer's `output.yaml` nor a
-`sources.yaml` for the generated RTL.
+Run `vectra install` in the consuming project. Vectra resolves paths from the
+installed package or the local workspace. The generated DFT output needs no
+`sources.yaml`. Vectra exposes the whole directory as one path.
 
 A synthesis recipe that calls `self.build_input("demo.soc.dft.output/1.3")`
 gets this entry in its own `inputs.yaml` (abbreviated).
@@ -117,30 +167,6 @@ and `revision` fields. Entries may include `source` and `binary_ref`.
 
 Paths are local to the installation. Each successful `vectra install`
 rewrites the manifest, even when the selection is empty (`inputs: {}`).
-
-## Outputs
-
-Either recipe accepts an inline mapping or `outputs = "output.yaml"`.
-In YAML, put the same names under `artifacts`.
-
-```yaml
-artifacts:
-  dft_rtl: {directory: rtl, entrypoint: sources.f}
-  netlist: {path: build/top.v, destination: generated/top.v}
-  liberty: "*.lib"
-  report: {path: reports/timing.txt, required: false}
-  gds: {path: /nfs/cpu.gds, external: true}
-```
-
-- Paths start at the recipe directory. Required outputs must exist.
-  A missing optional output gives an empty list.
-- Globs return sorted matches. Only individual files support `destination`.
-- `directory` packages all files in a dedicated subdirectory, including nested
-  files. Give `entrypoint` as a filename directly inside it. Use literal paths
-  without symlinks. The role exposes a single directory path in `inputs.yaml`.
-- `external: true` keeps an absolute path on shared storage. Consumers need
-  access to it at installation.
-- Use `payload` for optional JSON metadata.
 
 See the [example projects](../examples/projects) and their
 [publication order](../tests/test_install.py).

@@ -28,8 +28,10 @@ def _artifacts(dep: Dependency) -> dict[str, list[str]]:
         if isinstance(selection, list):
             artifacts[role] = [str(_artifact(record, role, name)) for name in selection]
         else:
-            entry = _artifact(record, role, selection["entrypoint"])
-            artifacts[role] = [str(entry.parent)]
+            folder = dep.recipe.artifact_directory(dep.package, selection["directory"])
+            if not folder.is_dir():
+                raise InvalidPackage(f"Missing directory {role!r} from {record.ref}: {folder}")
+            artifacts[role] = [str(folder)]
     return artifacts
 
 

@@ -190,6 +190,7 @@ def _publish_layout(catalog: Catalog, directory: Path, shared: Path, *, inline: 
     outputs = {
         "layout": {"path": str(shared), "external": True},
         "liberty": "*.lib",
+        "models": {"directory": "generated/models"},
         "reports": {"path": "*.rpt", "required": False},
     }
     declaration = outputs if inline else "release.yaml"
@@ -202,6 +203,9 @@ def _publish_layout(catalog: Catalog, directory: Path, shared: Path, *, inline: 
     install(catalog, recipe)
     if not inline:
         (directory / "release.yaml").write_text(yaml.safe_dump({"artifacts": outputs}))
+    models = directory / "generated/models/cells"
+    models.mkdir(parents=True)
+    (models / "cell.v").write_text("module cell_model; endmodule")
     for library in ("slow.lib", "fast.lib"):
         (directory / library).write_text(library)
     with pytest.raises(InvalidPackage, match="Missing required artifact"):
@@ -231,6 +235,9 @@ def test_external_and_optional_outputs(
     (entry,) = yaml.safe_load(output.read_text())["inputs"]["be.result"]
     artifacts = entry["artifacts"]
     assert [Path(file).read_text() for file in artifacts.pop("liberty")] == ["fast.lib", "slow.lib"]
+    (models,) = artifacts.pop("models")
+    assert (Path(models) / "cells/cell.v").read_text() == "module cell_model; endmodule"
+    assert not (Path(models) / "sources.f").exists()
     assert artifacts == {"layout": [str(shared)], "reports": []}
     shared.unlink()
     with pytest.raises(InvalidPackage, match="Missing"):
@@ -309,9 +316,10 @@ def test_edam_and_native_arguments_include_libraries(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "spec",
     [
-        "artifacts: {rtl: {directory: ., entrypoint: out}}",
-        "artifacts: {rtl: {directory: sub, entrypoint: ../out}}",
-        "artifacts: {rtl: {directory: out, entrypoint: sources.f, external: true}}",
+        "artifacts: {rtl: {directory: .}}",
+        "artifacts: {rtl: {directory: 'generated/*'}}",
+        "artifacts: {rtl: {directory: ../out}}",
+        "artifacts: {rtl: {directory: out, external: true}}",
         "artifacts: {gds: {path: ../outside.gds}}",
         "artifacts: {gds: {path: out, destination: ../outside.gds}}",
         "artifacts: {gds: {path: '*.gds', destination: layout.gds}}",
@@ -333,18 +341,21 @@ def test_outputs_reject_bad_selections(tmp_path: Path, spec: str) -> None:
         collect_outputs(PackageInput(Ref("demo.block.be/1.0")), tmp_path, "output.yaml")
 
 
-def test_directory_requires_a_local_entrypoint(tmp_path: Path) -> None:
+def test_directory_must_supply_packaged_files(tmp_path: Path) -> None:
     from vectra._internal.publication import PackageInput
     from vectra._internal.publication.outputs import collect_outputs
 
     record = PackageInput(Ref("demo.block.dft.output/1.0"))
-    outputs = {"dft_rtl": {"directory": "rtl", "entrypoint": "sources.f"}}
+    outputs = {"dft_rtl": {"directory": "rtl"}}
     rtl = tmp_path / "rtl"
-    rtl.mkdir()
-    (rtl / "top.sv").touch()
-    with pytest.raises(InvalidPackage, match=r"dft_rtl.*sources\.f"):
+    with pytest.raises(InvalidPackage, match=r"Missing required directory.*dft_rtl"):
         collect_outputs(record, tmp_path, outputs)
-    (rtl / "sources.f").write_text("top.sv\n")
+    rtl.mkdir()
+    with pytest.raises(InvalidPackage, match="contains no files"):
+        collect_outputs(record, tmp_path, outputs)
+    (rtl / "top.sv").touch()
+    collect_outputs(record, tmp_path, outputs)
+    assert record._metadata()["roles"] == {"dft_rtl": {"directory": "rtl"}}
     (rtl / "link").symlink_to(tmp_path)
     with pytest.raises(InvalidPackage, match="symbolic links"):
         collect_outputs(record, tmp_path, outputs)

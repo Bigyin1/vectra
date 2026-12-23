@@ -122,7 +122,7 @@ def test_invalid_directory_role_reports_the_recipe_when_read(tmp_path: Path) -> 
     recipe = StoredRecipe(
         tmp_path,
         reference="demo.soc.dft.output/1.3",
-        conan_data={"vectra": {"payload": None, "roles": {"dft_rtl": {"entrypoint": 42}}}},
+        conan_data={"vectra": {"payload": None, "roles": {"dft_rtl": {"directory": 42}}}},
     )
     with pytest.raises(
         InvalidPackage, match=r"Invalid artifact roles for demo\.soc\.dft\.output/1\.3"

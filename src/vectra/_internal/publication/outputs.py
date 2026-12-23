@@ -61,34 +61,32 @@ class _Selection(BaseModel):
 class _Directory(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     directory: str = Field(min_length=1)
-    entrypoint: str = Field(min_length=1)
     external: ClassVar[bool] = False
 
     def resolve(
         self, root: Path, role: str, *, editable: bool
     ) -> tuple[dict[str, Path], DirectoryRole]:
         _validate_packaged_name(self.directory)
-        if (
-            has_magic(self.directory)
-            or has_magic(self.entrypoint)
-            or Path(self.entrypoint).name != self.entrypoint
-            or self.entrypoint == ".."
-        ):
-            raise InvalidPackage(f"{role}: expected a literal directory and entrypoint filename")
+        if has_magic(self.directory):
+            raise InvalidPackage(f"{role}: expected a literal directory path")
         folder = root / self.directory
-        entry = folder / self.entrypoint
-        if folder.resolve() != folder or entry.is_symlink():
+        if folder.resolve() != folder:
             raise InvalidPackage(f"{role}: symbolic links are not allowed in directory outputs")
-        name = entry.relative_to(root).as_posix()
-        if editable:
-            return {name: entry}, {"entrypoint": name}
-        if not entry.is_file():
-            raise InvalidPackage(f"Missing required entrypoint for {role!r}: {entry}")
+        selection: DirectoryRole = {"directory": folder.relative_to(root).as_posix()}
+        files = {} if editable else self._collect_files(root, folder, role)
+        return files, selection
+
+    @staticmethod
+    def _collect_files(root: Path, folder: Path, role: str) -> dict[str, Path]:
+        if not folder.is_dir():
+            raise InvalidPackage(f"Missing required directory for {role!r}: {folder}")
         paths = sorted(folder.rglob("*"))
         if any(path.is_symlink() for path in paths):
             raise InvalidPackage(f"{role}: symbolic links are not allowed in directory outputs")
         files = {path.relative_to(root).as_posix(): path for path in paths if path.is_file()}
-        return files, {"entrypoint": name}
+        if not files:
+            raise InvalidPackage(f"Output directory for {role!r} contains no files: {folder}")
+        return files
 
 
 class _Manifest(BaseModel):
