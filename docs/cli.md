@@ -8,12 +8,12 @@ logs the preparation and elaboration steps. Use `--file-links` or
 
 | Command | Result |
 | --- | --- |
-| `vectra init demo.counter.rtl` | Create missing RTL templates and update `.gitignore`. |
+| `vectra rtl init demo.counter.rtl` | Create missing RTL templates and update `.gitignore`. |
 | `vectra lock` | Refresh `conan.lock`. Add `--update` to check remote revisions. |
 | `vectra tree` | Show scopes and options without installing binaries. |
-| `vectra install` | Install dependencies and print the path to [`inputs.yaml`](recipes.md#dependency-installation). Use `--output-dir` to change its directory. |
-| `vectra sources -t synth -o sources.f` | Write the file list. Omit `-o` for stdout or use `--format yaml` for scripts. |
-| `vectra sources --input demo.soc` | Select a direct RTL input with the consumer's Conan options. |
+| `vectra install` | Write [`inputs.yaml`](recipes.md#dependency-installation) and prepare [macro synthesis inputs](recipes.md#synthesis-inputs) for downstream stages. Use `--output-dir` to change the directory. |
+| `vectra rtl sources -t synth -o sources.f` | Write the file list. Omit `-o` for stdout or use `--format yaml` for scripts. |
+| `vectra rtl sources --input demo.soc -t synth -o soc.f` | Select a direct RTL input with the consumer's Conan options. |
 | `vectra --remote NAME publish` | Publish the checkout or prepared files. |
 
 ## Development dependencies
@@ -22,13 +22,13 @@ Only the working recipe contributes [`test_requires`](recipes.md#dependency-scop
 
 | Commands | Development inputs |
 | --- | --- |
-| `install`, `sources`, `tree`, `slang` | Off by default. Add `--dev`. |
+| `install`, `rtl sources`, `tree`, `slang` | Off by default. Add `--dev`. |
 | `icarus run`, `xcelium sim`, `xcelium elab`, `xcelium gui` | On by default. Add `--no-dev` to skip. |
 | `lock` | Included. Conan checks version conflicts. |
 | `publish` | Excluded from resolution and `conandata.yml` requirements. |
 
 **For a simulation file list with verification packages, run**
-`vectra sources -t sim --dev`. The target selects files and `--dev` adds packages.
+`vectra rtl sources -t sim --dev`. The target selects files and `--dev` adds packages.
 
 Test requirements leave the package ID unchanged. The Python recipe retains
 the declarations. A direct Conan invocation can resolve a different graph

@@ -75,7 +75,7 @@ def test_private_rtl_is_available_to_dft_but_skipped_for_its_consumer(
     assert "demo.vip" in (dft.parent / "conan.lock").read_text()
     reader = env.new_catalog()
     with trace_operations() as trace:
-        files = _command(reader, dft, "sources", "--input", "demo.core")
+        files = _command(reader, dft, "rtl", "sources", "--input", "demo.core")
     assert [Path(f).name for f in files.splitlines()] == ["base.sv", "core.sv"]
     assert trace.installs == 1 and trace.package_downloads == trace.source_clones == 2
 
@@ -105,7 +105,9 @@ def _check_dev_inputs(reader: Catalog, dft: Path) -> None:
     tree = _command(reader, dft, "tree", "--dev")
     assert "demo.core/1.0 [build]" in tree and "demo.vip/1.0 [dev]" in tree
     assert "demo.base/1.0 [runtime]" in tree
-    assert _command(reader, dft, "sources", "--input", "demo.vip", "--dev").endswith("vip.sv")
+    assert _command(reader, dft, "rtl", "sources", "--input", "demo.vip", "--dev").endswith(
+        "vip.sv"
+    )
     path = Path(_command(reader, dft, "install", "--dev"))
     rtl = yaml.safe_load(path.read_text())["inputs"]["rtl"]
     assert [item["scope"] for item in rtl] == ["build", "dev"]
@@ -135,9 +137,9 @@ def test_dev_rtl_keeps_its_runtime_graph_and_uses_simulator_defaults(
     (tmp_path / "top.sv").write_text("module top; vip dut(); endmodule\n")
     create_lockfile(env.catalog._client, top)
     reader = env.new_catalog()
-    normal = _command(reader, top, "sources", "-t", "sim")
+    normal = _command(reader, top, "rtl", "sources", "-t", "sim")
     assert [Path(f).name for f in normal.splitlines()] == ["shared.sv", "top.sv"]
-    dev = _command(reader, top, "sources", "-t", "sim", "--dev")
+    dev = _command(reader, top, "rtl", "sources", "-t", "sim", "--dev")
     files = [Path(f).name for f in dev.splitlines()]
     assert sorted(files) == ["helper.sv", "shared.sv", "top.sv", "vip.sv"]
     assert files.index("helper.sv") < files.index("vip.sv") < files.index("top.sv")
@@ -174,7 +176,7 @@ def test_private_edges_of_editable_dependency_stay_private(
     monkeypatch.chdir(tmp_path / "top")
     editable_lock(env.catalog, tmp_path / "top")
     top = tmp_path / "top/conanfile.py"
-    files = _command(env.catalog, top, "sources", "--dev")
+    files = _command(env.catalog, top, "rtl", "sources", "--dev")
     assert sorted(Path(f).name for f in files.splitlines()) == ["block.sv", "shared.sv", "top.sv"]
     tree = _command(env.catalog, top, "tree", "--dev")
     assert "demo.hidden" not in tree and tree.count("demo.shared") == 1

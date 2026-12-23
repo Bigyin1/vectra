@@ -100,7 +100,7 @@ def test_editable_workspace_uses_the_existing_release_lock(
     assert "Conan editable packages are active: demo.dep/1.0" in result.stderr
     assert lockfile.read_bytes() == original
 
-    result = runner.invoke(app, ["sources", "-o", "inputs.f"])
+    result = runner.invoke(app, ["rtl", "sources", "-o", "inputs.f"])
     assert result.exit_code == 0, result.output
     assert "editable.sv" in Path("inputs.f").read_text()
     assert lockfile.read_bytes() == original

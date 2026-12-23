@@ -7,7 +7,8 @@ declares its dependencies in `conanfile.py` and pins revisions in `conan.lock`.
 [`.vectra/inputs.yaml`](docs/recipes.md#dependency-installation) for both
 [RtlRecipe](examples/projects/soc/rtl/conanfile.py) and
 [PackageRecipe](examples/projects/soc/backend/synth/conanfile.py).
-For an ordered HDL file list including transitive RTL, run `vectra sources`.
+DFT and synthesis projects also receive a ready-to-use [synthesis file list](docs/recipes.md#synthesis-inputs)
+for each direct RTL macro. RTL projects use `vectra rtl sources` on demand.
 
 **Your tools produce the results.** `vectra publish` records the RTL checkout
 or packages the files you declare in [`output.yaml`](docs/recipes.md#outputs).
@@ -22,10 +23,10 @@ Skip `conan profile detect` if you already have a default profile.
 python -m pip install .
 conan profile detect
 mkdir example && cd example
-vectra init demo.counter.rtl
+vectra rtl init demo.counter.rtl
 echo 'module counter; endmodule' > counter.sv
 vectra lock
-vectra sources
+vectra rtl sources
 ```
 
 The last command prints the path to `counter.sv`. Edit `sources.yaml` to
