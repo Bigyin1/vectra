@@ -6,6 +6,7 @@ import pytest
 from typer import Typer
 from typer.testing import CliRunner
 
+from vectra._internal.rtl.sources.manifest import SourcesManifest
 from vectra.tools.cli import RtlInitContext, add_init_rtl_project_command, add_lock_command
 
 
@@ -33,6 +34,11 @@ def test_init_rtl_project_keeps_existing_files(app: Typer, tmp_path: Path) -> No
     assert ".vectra/" in ignore.read_text()
     assert "conan.lock" not in ignore.read_text()
     assert not (root / "vectra.yaml").exists()
+    manifest = SourcesManifest.load(root)
+    assert manifest.model_fields_set == {"filesets", "targets"}
+    assert manifest.single_unit and manifest.sort_packages
+    assert manifest.tool_cwd == Path(".")
+    assert not manifest.auto_incdirs
     for name in ("conanfile.py", "sources.yaml"):
         (root / name).write_text("# custom\n")
     before = {path: path.read_bytes() for path in root.iterdir()}

@@ -31,8 +31,9 @@ targets:
 
 ## RTL settings
 
-Place these keys alongside `filesets` and `targets` in `sources.yaml`.
-The example shows the defaults.
+All RTL settings are optional. To override a default, add the key alongside
+`filesets` and `targets` in `sources.yaml`. Vectra uses these defaults when
+the keys are omitted.
 
 ```yaml
 single_unit: true

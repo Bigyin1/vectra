@@ -1,9 +1,9 @@
-# Settings for the entire RTL design.
-single_unit: true
-sort_packages: true
+# Optional RTL settings. Uncomment only the defaults you want to change.
+# single_unit: true
+# sort_packages: true
+# tool_cwd: "."
 # Dependencies inherit header discovery unless they set it explicitly.
 # auto_incdirs: false
-# tool_cwd: "."
 # slang:
 #   args: ["--timescale", "1ns/1ps"]
 
